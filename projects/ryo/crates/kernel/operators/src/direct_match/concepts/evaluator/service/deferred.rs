@@ -1,39 +1,40 @@
 //! Deferred file-stream and group-window drain helpers for `EvaluatorReader`.
 
-use super::super::types::{EvalSpanKey, FactRow, WinKey};
+use super::super::types::{
+    DeferredOutput, EvalSpanKey, FactRow, FilePartition, Occurrence, RepeatedFacts, WinKey,
+};
 use super::row_eval::{BoundLookup, RowWorkBufs};
 use super::window::GroupWinResult;
 use super::{row_eval, window, window_eval, window_stream};
-use crate::direct_match::schema::{ClauseId, CompiledClause, DirectProgram};
+use crate::direct_match::schema::internal::PartitionKey;
+use crate::direct_match::schema::{
+    BoundSlot, ClauseId, CompiledClause, DirectProgram, RowStrategy, SourceBytes,
+};
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::Flag;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_plan::pattern_plan::types::MatchExtent;
 use ryo_table::table::types::Count;
-use std::cmp::Reverse;
+use std::cmp::{Ordering, Reverse};
+use std::collections::BTreeMap;
+use std::mem;
 
-/// Return the capture slot used as the window grouping key for `extent`.
-#[inline]
-const fn extent_group_slot(extent: MatchExtent) -> Count {
-    match extent {
-        MatchExtent::Keyed(slot) | MatchExtent::Exclude(slot) => slot,
-        MatchExtent::ExcludeSpan(_)
-        | MatchExtent::First
-        | MatchExtent::Single
-        | MatchExtent::Line
-        | MatchExtent::Span(_)
-        | MatchExtent::Bounds(..) => Count(0),
-    }
+/// Compare anchors in the same file order used by the general stream.
+fn compare_occurrences<N>(left: &Occurrence<N>, right: &Occurrence<N>) -> Ordering {
+    window::binding_order(&left.anchor)
+        .cmp(&window::binding_order(&right.anchor))
+        .then(left.seq.cmp(&right.seq))
 }
 
-/// One buffered file-stream row tagged with its owning clause and insertion sequence.
-struct StreamEntry<N> {
-    /// Owning clause ordinal.
-    clause: ClauseId,
-    /// Monotonic insertion sequence preserving original order within a clause.
-    seq: usize,
-    /// Surviving row payload.
-    row: FactRow<N>,
+/// Free the partition keys before delivering the repeats.
+fn ordered_repeats<N>(state: RepeatedFacts<N>) -> Vec<Occurrence<N>> {
+    let RepeatedFacts { first, mut kept } = state;
+    drop(first);
+    if !kept.is_sorted_by(|left, right| compare_occurrences(left, right) != Ordering::Greater) {
+        kept.sort_unstable_by(compare_occurrences);
+    }
+    kept
 }
 
 /// One buffered group-window row tagged with its grouping key and insertion sequence.
@@ -46,10 +47,50 @@ struct GroupEntry<N> {
     row: FactRow<N>,
 }
 
+/// Grouping after a file window and direct grouping use the same key.
+fn group_rows<N>(
+    rows: impl Iterator<Item = FactRow<N>>,
+    extent: MatchExtent,
+    clause: ClauseId,
+    base: Count,
+) -> impl Iterator<Item = GroupEntry<N>>
+where
+    N: Copy,
+{
+    let slot = match extent {
+        MatchExtent::Keyed(slot) | MatchExtent::Exclude(slot) => slot,
+        MatchExtent::ExcludeSpan(_)
+        | MatchExtent::First
+        | MatchExtent::Single
+        | MatchExtent::Line
+        | MatchExtent::Span(_)
+        | MatchExtent::Bounds(..) => Count(0),
+    };
+    rows.filter_map(move |row| {
+        let BoundLookup::Found(bound) = row_eval::find_bound(&row.bindings, slot) else {
+            return None;
+        };
+        Some((row, bound))
+    })
+    .enumerate()
+    .map(move |(idx, (row, bound))| GroupEntry {
+        key: WinKey {
+            clause,
+            id: bound.id,
+            span: EvalSpanKey {
+                start: bound.start,
+                end: bound.end,
+            },
+        },
+        seq: base.0 + idx,
+        row,
+    })
+}
+
 /// Flat deferred file-stream and group-window queues accumulated during one file evaluation pass.
 pub(super) struct DeferredQueue<N> {
-    /// Flat buffer of file-stream rows grouped by sorting on drain.
-    stream_entries: Vec<StreamEntry<N>>,
+    /// Ordered by clause at insertion, including across chunk boundaries.
+    streams: BTreeMap<ClauseId, FilePartition<N>>,
     /// Flat buffer of group-window rows grouped by sorting on drain.
     group_entries: Vec<GroupEntry<N>>,
 }
@@ -61,29 +102,39 @@ where
     /// Construct an empty flat deferred queue.
     pub(super) const fn new() -> Self {
         Self {
-            stream_entries: Vec::new(),
+            streams: BTreeMap::new(),
             group_entries: Vec::new(),
         }
     }
 
-    /// Insert `row` into `self.group_entries` keyed by `clause.extent` when the key slot is bound.
-    fn push_window_group(&mut self, clause: &CompiledClause, clause_id: ClauseId, row: FactRow<N>) {
-        let key_slot = extent_group_slot(clause.extent);
-        if let BoundLookup::Found(bound) = row_eval::find_bound(&row.bindings, key_slot) {
-            let seq = self.group_entries.len();
-            self.group_entries.push(GroupEntry {
-                key: WinKey {
-                    clause: clause_id,
-                    id: bound.id,
-                    span: EvalSpanKey {
-                        start: bound.start,
-                        end: bound.end,
-                    },
-                },
-                seq,
-                row,
-            });
+    /// Bind the key to the earliest anchor for this clause.
+    pub(super) fn repeat(
+        &mut self,
+        clause: ClauseId,
+        bytes: SourceBytes<'_>,
+        first: BoundSlot<N>,
+    ) -> Result<(), WalkError> {
+        let FilePartition::Repeated(state) = self.streams.entry(clause).or_insert_with(|| {
+            FilePartition::Repeated(RepeatedFacts {
+                first: FxHashMap::with_hasher(FxBuildHasher),
+                kept: Vec::new(),
+            })
+        }) else {
+            return Err(WalkError::Library);
+        };
+        let seq = Count(state.first.len() + state.kept.len());
+        let mut current = Occurrence { anchor: first, seq };
+        if let Some(earliest) = state.first.get_mut(bytes.0) {
+            if compare_occurrences(&current, earliest) == Ordering::Less {
+                mem::swap(&mut current, earliest);
+            }
+            state.kept.push(current);
+        } else {
+            state
+                .first
+                .extend([(PartitionKey(Box::from(bytes.0)), current)]);
         }
+        Ok(())
     }
 
     /// Route expanded rows for `clause` into stream buffers, window groups, or `on_emit`.
@@ -92,27 +143,35 @@ where
         clause: &CompiledClause,
         clause_id: ClauseId,
         rows: &mut Vec<FactRow<N>>,
-        mut on_emit: F,
+        on_emit: F,
     ) -> Result<(), WalkError>
     where
         F: FnMut(FactRow<N>) -> Result<(), WalkError>,
     {
-        let is_stream = window::clause_has_file_stream(clause) == Flag::Raised;
-        for row in rows.drain(..) {
-            if is_stream {
-                let seq = self.stream_entries.len();
-                self.stream_entries.push(StreamEntry {
-                    clause: clause_id,
-                    seq,
-                    row,
-                });
-            } else if clause.has_window == Flag::Raised {
-                self.push_window_group(clause, clause_id, row);
-            } else {
-                on_emit(row)?;
-            }
+        if rows.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        if matches!(clause.rows, RowStrategy::File | RowStrategy::Repeated(_)) {
+            let FilePartition::Ordered(dst) = self
+                .streams
+                .entry(clause_id)
+                .or_insert_with(|| FilePartition::Ordered(Vec::new()))
+            else {
+                return Err(WalkError::Library);
+            };
+            dst.append(rows);
+            return Ok(());
+        }
+        if clause.rows == RowStrategy::Group {
+            self.group_entries.extend(group_rows(
+                rows.drain(..),
+                clause.extent,
+                clause_id,
+                Count(self.group_entries.len()),
+            ));
+            return Ok(());
+        }
+        rows.drain(..).try_for_each(on_emit)
     }
 
     /// Drain deferred file-stream clauses and window groups through one shared emission callback.
@@ -125,7 +184,7 @@ where
     ) -> Result<(), WalkError>
     where
         T: SyntaxTreeServicePort<Node = N>,
-        F: FnMut(&CompiledClause, ClauseId, FactRow<N>, &[Count]) -> Result<(), WalkError>,
+        F: FnMut(&CompiledClause, ClauseId, DeferredOutput<N>, &[Count]) -> Result<(), WalkError>,
     {
         let mut drainer = DeferredDrainer {
             tree,
@@ -134,7 +193,7 @@ where
             bufs,
             on_row,
         };
-        drainer.drain_stream_clauses(self.stream_entries)?;
+        drainer.drain_stream_clauses(self.streams)?;
         drainer.drain_window_groups()
     }
 }
@@ -153,13 +212,6 @@ struct DeferredDrainer<'a, 'b, 't, T: SyntaxTreeServicePort, F> {
     on_row: F,
 }
 
-/// Sort buffered file-stream entries descending by `clause`, breaking ties ascending by `seq`.
-///
-/// Parameterized only by `N` (not `T` or closure `F`) to avoid duplicate `core::slice::sort` codegen.
-fn sort_stream_entries<N>(entries: &mut [StreamEntry<N>]) {
-    entries.sort_unstable_by_key(|entry| (Reverse(entry.clause), entry.seq));
-}
-
 /// Sort buffered group-windowed entries descending by `key`, breaking ties ascending by `seq`.
 ///
 /// Parameterized only by `N` (not `T` or closure `F`) to avoid duplicate `core::slice::sort` codegen.
@@ -170,7 +222,7 @@ fn sort_group_entries<N>(entries: &mut [GroupEntry<N>]) {
 impl<'a, T, F> DeferredDrainer<'a, '_, '_, T, F>
 where
     T: SyntaxTreeServicePort,
-    F: FnMut(&CompiledClause, ClauseId, FactRow<T::Node>, &[Count]) -> Result<(), WalkError>,
+    F: FnMut(&CompiledClause, ClauseId, DeferredOutput<T::Node>, &[Count]) -> Result<(), WalkError>,
 {
     /// Route surviving stream rows into `self.group_entries` (if windowed) or directly to `self.on_row`.
     fn dispatch_stream_kept(
@@ -179,57 +231,53 @@ where
         cid: ClauseId,
         kept: Vec<FactRow<T::Node>>,
     ) -> Result<(), WalkError> {
-        let has_group = window::clause_has_group_win(clause) == Flag::Raised;
-        if !has_group {
-            self.bufs.populate_lines_for_extent(clause.extent);
+        if window::clause_has_group_win(clause) == Flag::Raised {
+            self.group_entries.extend(group_rows(
+                kept.into_iter(),
+                clause.extent,
+                cid,
+                Count(self.group_entries.len()),
+            ));
+            return Ok(());
         }
-        let key_slot = extent_group_slot(clause.extent);
+        self.bufs.populate_lines_for_extent(clause.extent);
         for row in kept {
-            if has_group {
-                if let BoundLookup::Found(bound) = row_eval::find_bound(&row.bindings, key_slot) {
-                    let seq = self.group_entries.len();
-                    self.group_entries.push(GroupEntry {
-                        key: WinKey {
-                            clause: cid,
-                            id: bound.id,
-                            span: EvalSpanKey {
-                                start: bound.start,
-                                end: bound.end,
-                            },
-                        },
-                        seq,
-                        row,
-                    });
-                }
-            } else {
-                (self.on_row)(clause, cid, row, &self.bufs.line_starts)?;
-            }
+            (self.on_row)(
+                clause,
+                cid,
+                DeferredOutput::Row(row),
+                &self.bufs.line_starts,
+            )?;
         }
         Ok(())
     }
 
-    /// Evaluate all buffered file-stream clauses in ascending `ClauseId` order using O(1) tail drains.
+    /// Drain all file partitions by ascending clause before group windows.
     fn drain_stream_clauses(
         &mut self,
-        mut stream_entries: Vec<StreamEntry<T::Node>>,
+        streams: BTreeMap<ClauseId, FilePartition<T::Node>>,
     ) -> Result<(), WalkError> {
-        if stream_entries.is_empty() {
-            return Ok(());
-        }
-        sort_stream_entries(&mut stream_entries);
-        while let Some(last) = stream_entries.last() {
-            let cid = last.clause;
-            let run_start = stream_entries.partition_point(|entry| entry.clause > cid);
-            let stream_rows: Vec<FactRow<T::Node>> = stream_entries
-                .drain(run_start..)
-                .map(|entry| entry.row)
-                .collect();
+        // Each disjoint partition is consumed once, already in clause order.
+        streams.into_iter().try_for_each(|(cid, partition)| {
             let clause = self
                 .program
                 .body
                 .clauses
                 .get(cid.0)
                 .ok_or(WalkError::Library)?;
+            let stream_rows = match partition {
+                FilePartition::Ordered(rows) => rows,
+                FilePartition::Repeated(state) => {
+                    return ordered_repeats(state).into_iter().try_for_each(|item| {
+                        (self.on_row)(
+                            clause,
+                            cid,
+                            DeferredOutput::Anchor(item.anchor),
+                            &self.bufs.line_starts,
+                        )
+                    });
+                }
+            };
             let kept = window_stream::filter_file_stream_rows(
                 self.tree,
                 clause,
@@ -239,9 +287,8 @@ where
                 &mut self.bufs.line_starts,
                 &mut self.bufs.eval,
             )?;
-            self.dispatch_stream_kept(clause, cid, kept)?;
-        }
-        Ok(())
+            self.dispatch_stream_kept(clause, cid, kept)
+        })
     }
 
     /// Filter one window group's rows against `wins` and deliver survivors to `self.on_row`.
@@ -260,7 +307,12 @@ where
                 .eval_window_row(self.tree, wins, &clause.anc_count_queries, &row)?
                 == Flag::Raised
             {
-                (self.on_row)(clause, clause_id, row, &self.bufs.line_starts)?;
+                (self.on_row)(
+                    clause,
+                    clause_id,
+                    DeferredOutput::Row(row),
+                    &self.bufs.line_starts,
+                )?;
             }
         }
         Ok(())
@@ -271,7 +323,7 @@ where
         if self.group_entries.is_empty() {
             return Ok(());
         }
-        let mut group_entries = std::mem::take(&mut self.group_entries);
+        let mut group_entries = mem::take(&mut self.group_entries);
         sort_group_entries(&mut group_entries);
         while let Some(last) = group_entries.last() {
             let group_key = last.key;

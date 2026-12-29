@@ -7,7 +7,7 @@ use super::super::types::{
     EdgeKeyOwned, FloatKeyText, HashedKey, KeyHash, KeyNum, MatchKeyProbe, SiblingKeyCache,
 };
 use super::{MatcherCore, checks, local};
-use crate::direct_match::schema::internal::DirectBoundNode;
+use crate::direct_match::schema::internal::{self, DirectBoundNode};
 use crate::direct_match::schema::{BoundSlot, SourceBytes};
 use rustc_hash::FxHasher;
 use ryo_language::connection::errors::WalkError;
@@ -173,7 +173,7 @@ where
             })
         }
         (MatchProperty::Fact(fact_prop), EdgeKeyOwned::Text(wanted_text))
-            if local::is_borrowed_text_fact(fact_prop) == Flag::Raised =>
+            if internal::is_borrowed_text_fact(fact_prop) == Flag::Raised =>
         {
             if let DirectBoundNode::Node(node) = slot.node {
                 return Ok(
@@ -316,7 +316,7 @@ where
             ))))
         }
         MatchProperty::Fact(fact_prop) => {
-            if local::is_borrowed_text_fact(fact_prop) == Flag::Raised
+            if internal::is_borrowed_text_fact(fact_prop) == Flag::Raised
                 && let DirectBoundNode::Node(node) = slot.node
             {
                 return match session.tree.with_fact_bytes(node, fact_prop, |bytes| {
@@ -392,7 +392,7 @@ where
             ))))
         }
         MatchProperty::Fact(fact_prop) => {
-            if local::is_borrowed_text_fact(fact_prop) == Flag::Raised
+            if internal::is_borrowed_text_fact(fact_prop) == Flag::Raised
                 && let DirectBoundNode::Node(node) = slot.node
             {
                 return match session.tree.with_fact_bytes(node, fact_prop, |bytes| {

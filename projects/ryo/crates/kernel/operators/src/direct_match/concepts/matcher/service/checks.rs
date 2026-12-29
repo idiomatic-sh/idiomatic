@@ -14,7 +14,7 @@ use crate::direct_match::concepts::vm_ir::schema::{
 };
 use crate::direct_match::concepts::vm_ir::search::MatchedByteGroup;
 use crate::direct_match::schema::internal::{
-    AncCountQuery, AncKindsRef, DirectBoundNode, SlotAncCount,
+    self, AncCountQuery, AncKindsRef, DirectBoundNode, SlotAncCount,
 };
 use crate::direct_match::schema::{BoundSlot, NodeIdentity};
 use ryo_language::connection::errors::WalkError;
@@ -262,7 +262,7 @@ where
         let mut any = Flag::Lowered;
         for test in tests {
             let matched = if let Cand::Node { node, .. } = cand
-                && local::is_borrowed_text_fact(test.property) == Flag::Raised
+                && internal::is_borrowed_text_fact(test.property) == Flag::Raised
             {
                 self.test_borrowed(node, test)?
             } else {
@@ -599,7 +599,7 @@ where
         C: TupleColCodec,
     {
         if let DirectBoundNode::Node(node) = bound.node
-            && local::is_borrowed_text_fact(prop) == Flag::Raised
+            && internal::is_borrowed_text_fact(prop) == Flag::Raised
         {
             let mut status: Result<(), WalkError> = Ok(());
             let found = self.svc.tree.with_fact_bytes(node, prop, |bytes| {

@@ -4,6 +4,7 @@ use super::super::types::{AxisEval, AxisStep, Cand, ThroughWorkItem, VmRun};
 use super::{MatcherCore, cache, local};
 use crate::direct_match::concepts::vm_ir::ops::{CompiledChildThrough, CompiledWrapperBranch};
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, KindFilter, OpSpellingFilter};
+use crate::direct_match::schema::internal;
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -115,7 +116,7 @@ where
         }
     }
     for test in &branch.fact_tests {
-        let passed = if local::is_borrowed_text_fact(test.property) == Flag::Raised {
+        let passed = if internal::is_borrowed_text_fact(test.property) == Flag::Raised {
             session_svc
                 .tree
                 .with_fact_bytes(node, test.property, |bytes| {

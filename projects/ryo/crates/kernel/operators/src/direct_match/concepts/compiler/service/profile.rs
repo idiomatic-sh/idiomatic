@@ -142,7 +142,7 @@ impl<'a> ProfileBuilder<'a> {
             self.prof.cfg_needing_clauses.0 += 1;
             track.cfg = Flag::Raised;
         }
-        if clause.has_window == Flag::Raised {
+        if classify::has_window(clause.rows) == Flag::Raised {
             self.prof.window_clauses.0 += 1;
         }
         track.profile.or_groups.0 += clause.file_or_groups.len() + clause.or_groups.len();

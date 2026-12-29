@@ -10,12 +10,14 @@ use super::super::concepts::vm_ir::search::{
 };
 use super::{BitWord, ClauseId, DescendBits, KindFlagBits, KindTokCount, RequiredAdjacentToken};
 use rustc_hash::FxHashSet;
+use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SyntaxToken, TokenSelection};
-use ryo_language::{Flag, KindBits, Offset, SyntaxProperty};
+use ryo_language::{Flag, KindBits, NameText, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, EdgeKey, EdgePath, MatchElement, Navigation, PolicyScope, Seal,
 };
 use ryo_table::table::types::Count;
+use std::borrow::Borrow;
 
 /// Maximum number of live lexically-scoped node/token registers in one VM frame.
 pub(crate) const MAX_VM_REGS: usize = 24;
@@ -84,6 +86,58 @@ pub(crate) enum FactBytes<'a> {
     Absent,
     /// Borrowed UTF-8 byte slice of the fact value.
     Bytes(&'a [u8]),
+}
+
+/// Return `Flag::Raised` for single-valued textual properties that support zero-alloc `with_fact_bytes`.
+#[inline]
+pub(crate) const fn is_borrowed_text_fact(prop: SyntaxProperty) -> Flag {
+    if matches!(
+        prop,
+        SyntaxProperty::StaticName
+            | SyntaxProperty::QualifiedName
+            | SyntaxProperty::BindingKind
+            | SyntaxProperty::StringDecoded
+            | SyntaxProperty::StringRaw
+            | SyntaxProperty::NumericDigits
+            | SyntaxProperty::NumericSuffix
+            | SyntaxProperty::DecorationTarget
+            | SyntaxProperty::ConstantKey
+            | SyntaxProperty::PatternFlags
+    ) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Project a text-like `SyntaxValue` into borrowed UTF-8 bytes.
+#[inline]
+pub(crate) fn syntax_value_bytes(val: &SyntaxValue) -> FactBytes<'_> {
+    match val {
+        SyntaxValue::BindingState(state) => FactBytes::Bytes(NameText::from(*state).0.as_bytes()),
+        SyntaxValue::BindingAccess(access) => {
+            FactBytes::Bytes(NameText::from(*access).0.as_bytes())
+        }
+        SyntaxValue::PatternStatus(status) => {
+            FactBytes::Bytes(NameText::from(*status).0.as_bytes())
+        }
+        SyntaxValue::Text(text) => FactBytes::Bytes(text.as_bytes()),
+        SyntaxValue::Absent
+        | SyntaxValue::Number(_)
+        | SyntaxValue::Expression(_)
+        | SyntaxValue::FloatOrder { .. }
+        | SyntaxValue::Items(_) => FactBytes::Absent,
+    }
+}
+
+/// Exact bytes of a distinct textual partition. No allocation on repeat lookups.
+#[derive(Hash, Eq, PartialEq)]
+pub(crate) struct PartitionKey(pub(crate) Box<[u8]>);
+
+impl Borrow<[u8]> for PartitionKey {
+    fn borrow(&self) -> &[u8] {
+        &self.0
+    }
 }
 
 /// Optional maximum byte offset bound for a clause anchor.

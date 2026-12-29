@@ -1,5 +1,6 @@
 //! Compile-time classification of syntax-independent rules that remain sound on rejected files.
 
+use super::classify;
 use crate::direct_match::concepts::vm_ir::ops::VmOp;
 use crate::direct_match::concepts::vm_ir::schema::{DynNeedleTarget, SlotTarget};
 use crate::direct_match::concepts::vm_ir::trie::FusedBucket;
@@ -259,26 +260,6 @@ fn clause_binds_slot0_only_on_root(clause: &CompiledClause) -> Flag {
     saw_slot0
 }
 
-/// Return `Flag::Raised` iff any condition or `or`-group branch on `clause` uses a file-stream operator.
-fn clause_has_file_stream_cond(clause: &CompiledClause) -> Flag {
-    let has_stream = clause
-        .conditions
-        .iter()
-        .chain(
-            clause
-                .or_groups
-                .iter()
-                .flat_map(|group| group.0.iter())
-                .flat_map(|branch| branch.iter()),
-        )
-        .any(|cond| cond.meta.has_file_stream == Flag::Raised);
-    if has_stream {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
 /// Inputs required to classify per-rule chunk-streaming eligibility at pack compile time.
 pub(super) struct ChunkStreamInputs<'a> {
     /// Total compiled rule count.
@@ -385,8 +366,7 @@ pub(super) fn compute_chunk_streamable_rules(inputs: &ChunkStreamInputs<'_>) -> 
         let clause_ok = phase != ClauseStreamPhase::NonStreamable
             && policy_ok == Flag::Raised
             && !matches!(clause.extent, MatchExtent::First | MatchExtent::Keyed(_))
-            && clause.has_window == Flag::Lowered
-            && clause_has_file_stream_cond(clause) == Flag::Lowered
+            && classify::has_window(clause.rows) == Flag::Lowered
             && clause_binds_slot0_only_on_root(clause) == Flag::Raised;
         if !clause_ok {
             *state = RuleStreamState::Disqualified;

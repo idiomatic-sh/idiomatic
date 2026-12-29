@@ -10,7 +10,7 @@ use crate::direct_match::concepts::vm_ir::ops::{VmOp, VmProgram};
 use crate::direct_match::schema::hit_slab::HitSlab;
 use crate::direct_match::schema::internal::{CompiledPolicy, TokenRootPresence};
 use crate::direct_match::schema::{
-    ClauseId, CompiledClause, DescendBits, RuleOrdinal, SourceBytes,
+    ClauseId, CompiledClause, DescendBits, RowStrategy, RuleOrdinal, SourceBytes,
 };
 use instrumentation::{Instruments as _, Off};
 use rustc_hash::{FxBuildHasher, FxHashMap};
@@ -222,7 +222,7 @@ where
         regex_ids: Box::new([]),
         needs_tokens: Flag::Lowered,
         needs_cfg: Flag::Lowered,
-        has_window: Flag::Lowered,
+        rows: RowStrategy::Scalar,
         uses_index: Flag::Lowered,
         indexed_slots: Box::new([]),
         first_byte: [0; 2],
@@ -295,7 +295,7 @@ fn trivial_emit_clause() -> CompiledClause {
         regex_ids: Box::new([]),
         needs_tokens: Flag::Lowered,
         needs_cfg: Flag::Lowered,
-        has_window: Flag::Lowered,
+        rows: RowStrategy::Scalar,
         uses_index: Flag::Lowered,
         indexed_slots: Box::new([]),
         first_byte: [0; 2],

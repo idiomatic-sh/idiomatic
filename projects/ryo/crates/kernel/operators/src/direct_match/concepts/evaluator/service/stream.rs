@@ -2,26 +2,32 @@
 //! bounding `HitSlab` and `OutState::governed` memory across mega-hit files.
 
 use super::super::interface::EvalStreamServicePort;
-use super::super::types::{DirectiveMarks, DirectiveTarget, OutState, PublishedHit};
+use super::super::types::{
+    DeferredOutput, DirectiveMarks, DirectiveTarget, OutState, PublishedHit,
+};
 use super::deferred::DeferredQueue;
 use super::extent::TreeLineSource;
-use super::row_eval::RowWorkBufs;
+use super::row_eval::{self, BoundLookup, RowWorkBufs};
 use super::{
     EvaluatorPoint, EvaluatorReader, EvaluatorService, directives, directives_parse, extent, window,
 };
 use crate::direct_match::concepts::flow_reachability::interface::FlowReachabilityServicePort;
 use crate::direct_match::schema::hit_slab::{HitHeader, HitSlab};
-use crate::direct_match::schema::internal::{CommentDirectiveGrammar, CompiledPolicy};
+use crate::direct_match::schema::internal::{
+    self, CommentDirectiveGrammar, CompiledPolicy, DirectBoundNode, FactBytes,
+};
 use crate::direct_match::schema::{
     CompiledClause, DirectHit, DirectHitSink, DirectProgram, FileContext, NodeIdentity,
-    RuleOrdinal, SourceBytes,
+    RowStrategy, RuleOrdinal, SourceBytes,
 };
 use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
 use ryo_language::{Flag, KindBits, Offset};
 use ryo_table::table::types::Count;
+use std::slice;
 
 /// Minimum `out.published` length before triggering periodic in-place deduplication during chunk flushes.
 const COMPACT_PUBLISHED_MIN: usize = 65_536;
@@ -46,7 +52,7 @@ fn estimate_simple_caps(clauses: &[CompiledClause], headers: &[HitHeader]) -> (u
         if let Some(clause) = clauses.get(header.clause.0)
             && clause.conditions.is_empty()
             && clause.or_groups.is_empty()
-            && window::is_simple_clause(clause) == Flag::Raised
+            && clause.rows == RowStrategy::Scalar
         {
             match clause.policy {
                 CompiledPolicy::Unconditional => pub_n += 1,
@@ -472,7 +478,39 @@ where
                 .ok_or(WalkError::Library)?;
             let bindings = hits.bindings_of(header)?;
             let anc_counts = hits.anc_counts_of(header)?;
-            if window::is_simple_clause(clause) == Flag::Raised {
+            if let RowStrategy::Repeated(read) = clause.rows {
+                let tree = self.reader.tree;
+                let BoundLookup::Found(bound) = row_eval::find_bound(bindings, read.slot) else {
+                    continue;
+                };
+                let anchor = row_eval::find_bound(bindings, Count(0));
+                let mut accept = |bytes: SourceBytes<'_>| {
+                    let BoundLookup::Found(first) = anchor else {
+                        return Ok(());
+                    };
+                    self.deferred.repeat(clause_id, bytes, first)
+                };
+                match bound.node {
+                    DirectBoundNode::Node(node) => {
+                        if let FactBytesMatch::Found(res) =
+                            tree.with_fact_bytes(node, read.property, |bytes| {
+                                accept(SourceBytes(bytes))
+                            })?
+                        {
+                            res?;
+                        }
+                    }
+                    DirectBoundNode::Token { owner, token } => {
+                        let val = tree.token_fact(owner, token, read.property)?;
+                        if let FactBytes::Bytes(bytes) = internal::syntax_value_bytes(&val) {
+                            accept(SourceBytes(bytes))?;
+                        }
+                    }
+                    DirectBoundNode::Leaf => {}
+                }
+                continue;
+            }
+            if clause.rows == RowStrategy::Scalar {
                 if self
                     .bufs
                     .eval_simple_clause(self.reader.tree, clause, bindings, anc_counts)?
@@ -492,9 +530,7 @@ where
             }
             self.reader
                 .expand_clause_rows(clause, bindings, anc_counts, &mut self.bufs)?;
-            if window::clause_has_file_stream(clause) == Flag::Lowered
-                && clause.has_window == Flag::Lowered
-            {
+            if clause.rows == RowStrategy::Expand {
                 self.bufs.populate_lines_for_extent(clause.extent);
             }
             let line_starts = &self.bufs.line_starts;
@@ -527,7 +563,7 @@ where
                 .ok_or(WalkError::Library)?;
             let bindings = hits.bindings_of(header)?;
             let anc_counts = hits.anc_counts_of(header)?;
-            if window::is_simple_clause(clause) == Flag::Raised {
+            if clause.rows == RowStrategy::Scalar {
                 if self
                     .bufs
                     .eval_simple_clause(self.reader.tree, clause, bindings, anc_counts)?
@@ -650,7 +686,11 @@ where
                     self.program,
                     &mut self.bufs,
                     |clause, cid, row, starts| {
-                        reader.record_with_policy(clause, cid, &row.bindings, source, starts, out)
+                        let bindings = match &row {
+                            DeferredOutput::Row(full) => full.bindings.as_slice(),
+                            DeferredOutput::Anchor(anchor) => slice::from_ref(anchor),
+                        };
+                        reader.record_with_policy(clause, cid, bindings, source, starts, out)
                     },
                 )?;
                 self.deferred = DeferredQueue::new();

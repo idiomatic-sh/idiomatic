@@ -1,10 +1,22 @@
 //! Wave B end-to-end tests: natural keys, text max, file-preorder streams, and correlated `not exists`.
 
-use super::harness::{
-    FixtureNode, FixtureProvider, make_leaf_node, make_node, run_fixture_plans, span,
+use super::super::concepts::compiler::interface::CompilerServicePort as _;
+use super::super::concepts::evaluator::interface::{
+    EvalStreamServicePort as _, EvaluatorServicePort, EvaluatorSessionServicePort as _,
+    ExtractStreamServicePort as _,
 };
+use super::super::concepts::{compiler, evaluator, flow_reachability};
+use super::super::schema::hit_slab::HitSlab;
+use super::super::schema::{ClauseId, FileContext, RowStrategy, SourceBytes};
+use super::harness::{
+    self, DirectTestError, FixtureNode, FixtureProvider, FixtureTree, QuietKit, make_leaf_node,
+    make_node, span,
+};
+use crate::compare::schema::{CompareCell, CompiledExtractColumn, CompiledExtractSpec};
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, OperatorTag};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort as _;
 use ryo_language::{FieldCode, KindBits, SyntaxAcceptance, SyntaxProperty};
+use ryo_plan::compare_plan::types::{CompareCellType, ExtractExpr};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause,
     MatchCondition, MatchElement, MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation,
@@ -134,8 +146,9 @@ fn wave_b1_lower_natural_key_and_text_max_evaluate_end_to_end() {
         alternatives: Vec::new(),
     };
 
-    let hits = run_fixture_plans(&provider, &[], &[rule_nat, rule_text_max], "TEST.PY", src)
-        .expect("execute wave b1");
+    let hits =
+        harness::run_fixture_plans(&provider, &[], &[rule_nat, rule_text_max], "TEST.PY", src)
+            .expect("execute wave b1");
     let got: Vec<(usize, u32, u32)> = hits
         .iter()
         .map(|hit| (hit.rule.0, hit.start.0, hit.end.0))
@@ -163,11 +176,8 @@ fn wave_b2_provider() -> FixtureProvider {
     }
 }
 
-#[test]
-fn wave_b2_file_preorder_stream_functions_evaluate_linearly() {
-    let src = b"alpha beta beta alpha";
-    let provider = wave_b2_provider();
-    let make_clause = |conditions: Vec<MatchCondition>, or_groups: Vec<OrBranches>| MatchPlan {
+fn file_clause(conditions: Vec<MatchCondition>, or_groups: Vec<OrBranches>) -> MatchPlan {
+    MatchPlan {
         first: MatchClause {
             root: StructuralMatch {
                 line_spatial: LineSpatialFilter::Any,
@@ -183,10 +193,16 @@ fn wave_b2_file_preorder_stream_functions_evaluate_linearly() {
             suppression: EmissionPolicy::Unconditional,
         },
         alternatives: Vec::new(),
-    };
+    }
+}
+
+#[test]
+fn wave_b2_file_preorder_stream_functions_evaluate_linearly() {
+    let src = b"alpha beta beta alpha";
+    let provider = wave_b2_provider();
     let name_expr = MatchValue::Read(Count(0), MatchProperty::Fact(SyntaxProperty::StaticName));
 
-    let rule_prev = make_clause(
+    let rule_prev = file_clause(
         vec![MatchCondition {
             left: MatchValue::PrevInFile(Box::new(name_expr.clone())),
             comparison: Comparison::Equal,
@@ -194,7 +210,8 @@ fn wave_b2_file_preorder_stream_functions_evaluate_linearly() {
         }],
         Vec::new(),
     );
-    let rule_counts = make_clause(
+    let repeats = prior_occurrences(SyntaxProperty::StaticName);
+    let rule_counts = file_clause(
         vec![
             MatchCondition {
                 left: MatchValue::PriorCountInFile(Box::new(name_expr.clone())),
@@ -209,7 +226,7 @@ fn wave_b2_file_preorder_stream_functions_evaluate_linearly() {
         ],
         Vec::new(),
     );
-    let rule_or = make_clause(
+    let rule_or = file_clause(
         Vec::new(),
         vec![OrBranches(vec![
             vec![MatchCondition {
@@ -225,10 +242,10 @@ fn wave_b2_file_preorder_stream_functions_evaluate_linearly() {
         ])],
     );
 
-    let hits = run_fixture_plans(
+    let hits = harness::run_fixture_plans(
         &provider,
         &[],
-        &[rule_prev, rule_counts, rule_or],
+        &[rule_prev, rule_counts.clone(), rule_or, repeats.clone()],
         "a.py",
         src,
     )
@@ -246,8 +263,125 @@ fn wave_b2_file_preorder_stream_functions_evaluate_linearly() {
             (2, 6, 10),
             (2, 11, 15),
             (2, 16, 21),
+            (3, 11, 15),
+            (3, 16, 21),
         ]
     );
+
+    // Each key appears twice. A late arrival can displace a previously
+    // withheld anchor, so compare to the full ordered count expression.
+    let mut out_of_order = wave_b2_provider();
+    out_of_order.nodes[0].children = vec![4, 3, 1, 2];
+    let shuffled =
+        harness::run_fixture_plans(&out_of_order, &[], &[repeats, rule_counts], "sample", src)
+            .expect("out-of-order duplicates");
+    let spans: Vec<_> = shuffled
+        .iter()
+        .map(|hit| (hit.rule.0, hit.start.0, hit.end.0))
+        .collect();
+    assert_eq!(
+        spans,
+        vec![(0, 11, 15), (0, 16, 21), (1, 11, 15), (1, 16, 21)]
+    );
+}
+
+fn prior_occurrences(property: SyntaxProperty) -> MatchPlan {
+    file_clause(
+        vec![MatchCondition {
+            left: MatchValue::PriorCountInFile(Box::new(MatchValue::Read(
+                Count(0),
+                MatchProperty::Fact(property),
+            ))),
+            comparison: Comparison::Greater,
+            right: MatchValue::Number(0_i64.into()),
+        }],
+        Vec::new(),
+    )
+}
+
+#[test]
+fn wave_b2_numeric_flags_partition_by_value() -> Result<(), DirectTestError> {
+    let mut provider = wave_b2_provider();
+    for (node, flag) in provider.nodes[1..].iter_mut().zip([0, 1, 0, 1]) {
+        node.fact_number = Some(flag);
+    }
+    let hits = harness::run_fixture_plans(
+        &provider,
+        &[],
+        &[prior_occurrences(SyntaxProperty::StringRaw)],
+        "sample",
+        b"alpha beta beta alpha",
+    )?;
+    let starts: Vec<_> = hits.iter().map(|hit| hit.start.0).collect();
+    assert_eq!(starts, [11, 16]);
+    Ok(())
+}
+
+#[test]
+fn wave_b2_exact_ties_and_displaced_first_across_chunks() -> Result<(), DirectTestError> {
+    let reader = evaluator::factory::new(flow_reachability::factory::new(QuietKit), QuietKit);
+    check_repeat_chunks(&reader)
+}
+
+fn check_repeat_chunks<E>(reader: &E) -> Result<(), DirectTestError>
+where
+    E: EvaluatorServicePort,
+{
+    let mut provider = wave_b2_provider();
+    // Identical source positions use arrival order. The other key arrives
+    // backwards, so its earlier occurrence displaces the first chunk's row.
+    provider.nodes[4].facts.span = provider.nodes[1].facts.span;
+    provider.nodes[4].facts.kind = KindBits(3);
+    let mut plan = prior_occurrences(SyntaxProperty::StaticName);
+    plan.first.root.kinds.push(KindBits(3));
+    let program = compiler::factory::new(QuietKit).compile_with_capabilities(
+        &[],
+        provider.capabilities(),
+        &[plan],
+    )?;
+    assert!(matches!(
+        program.body.clauses[0].rows,
+        RowStrategy::Repeated(_)
+    ));
+    let tree = FixtureTree(&provider);
+    let session = E::Session::from((reader, &tree));
+    let file = FileContext::from("sample");
+    let source = SourceBytes(b"alpha beta beta alpha");
+    let specs = [CompiledExtractSpec {
+        relation_index: 0,
+        columns: Box::new([CompiledExtractColumn {
+            cell_type: CompareCellType::Number,
+            expr: ExtractExpr::Scalar(MatchValue::Read(Count(0), MatchProperty::Start)),
+            regexes: Box::new([]),
+            reads: Box::new([]),
+        }]),
+    }];
+    let mut findings = session.begin_evaluate(&program, file, source);
+    let mut extraction = session.begin_extract(&program, &specs, file, source);
+    let mut hits = Vec::new();
+    for nodes in [[1, 3], [4, 2]] {
+        let mut rows = HitSlab::new();
+        let mut captures = HitSlab::new();
+        for index in nodes {
+            let facts = provider.nodes[index].facts;
+            rows.push_single_root(ClauseId(0), Count(0), index, facts)?;
+            captures.push_single_root(ClauseId(0), Count(0), index, facts)?;
+        }
+        findings.push_chunk(&mut rows, &mut hits)?;
+        extraction.push_chunk(&mut captures)?;
+    }
+    let tail = findings.finish(&mut HitSlab::new(), &mut hits)?;
+    hits.extend(tail);
+    let anchors: Vec<_> = hits
+        .iter()
+        .map(|hit| (hit.start.0, hit.id.kind.0))
+        .collect();
+    assert_eq!(anchors, [(0, 3), (11, 2)]);
+    let extracted = extraction.finish(&mut HitSlab::new())?;
+    assert_eq!(extracted.len(), 2);
+    assert_eq!(extracted[0].row.cells.as_ref(), &[CompareCell::Number(0)]);
+    assert_eq!(extracted[1].row.cells.as_ref(), &[CompareCell::Number(11)]);
+    Ok(())
 }
 
 fn wave_b3_provider() -> FixtureProvider {
@@ -399,7 +533,7 @@ fn wave_b3_correlated_not_exists_joins_enforce_root_and_sibling_order() {
         alternatives: Vec::new(),
     };
 
-    let hits = run_fixture_plans(&provider, &[], &[rule_sibling, rule_root], "a.py", src)
+    let hits = harness::run_fixture_plans(&provider, &[], &[rule_sibling, rule_root], "a.py", src)
         .expect("execute wave b3");
     let got: Vec<(usize, u32, u32)> = hits
         .iter()

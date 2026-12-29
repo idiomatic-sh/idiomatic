@@ -22,22 +22,75 @@ use crate::direct_match::concepts::vm_ir::ops::VmProgram;
 use crate::direct_match::concepts::vm_ir::schema::{CapturePattern, SlotTarget};
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::internal::{
-    ClauseSpatialRef, CompiledEdge, CompiledShape, FactRead, MaxByteOffset, ScreenId,
+    self, ClauseSpatialRef, CompiledEdge, CompiledPolicy, CompiledShape, FactRead, MaxByteOffset,
+    ScreenId,
 };
 use crate::direct_match::schema::{
     CompiledClause, CompiledCondition, CompiledOrGroup, DescendBits, RequiredAdjacentToken,
-    RuleOrdinal,
+    RowStrategy, RuleOrdinal,
 };
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
-    CaptureMode, Comparison, EdgeKey, MatchClause, MatchProperty, MatchValue, Navigation,
-    StructuralMatch, StructuralTest,
+    CaptureMode, Comparison, EdgeKey, MatchClause, MatchExtent, MatchProperty, MatchValue,
+    Navigation, StructuralMatch, StructuralTest,
 };
 use ryo_relations::description::types::PropertySupport;
 use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Derive the row operator from the conditions remaining after pushdown.
+/// Window state is scoped to either an entire file or one group of anchors.
+fn row_strategy(
+    pre: &ClausePreScan,
+    extent: MatchExtent,
+    policy: &CompiledPolicy,
+    conditions: &[CompiledCondition],
+    groups: &[CompiledOrGroup],
+) -> RowStrategy {
+    if pre.has_window == Flag::Raised {
+        // The first-by-key reduction is exact only for the whole condition.
+        // Slot zero alone must suffice to project and govern the finding.
+        if extent == MatchExtent::Single
+            && !matches!(policy, CompiledPolicy::SuppressAttributes { .. })
+            && groups.is_empty()
+            && let [predicate] = conditions
+            && let MatchValue::PriorCountInFile(inner) = &predicate.condition.left
+            && matches!(inner.as_ref(), MatchValue::Read(_, MatchProperty::Fact(_)))
+            && predicate.condition.comparison == Comparison::Greater
+            && let MatchValue::Number(zero) = &predicate.condition.right
+            && i64::from(*zero) == 0
+            && let [read] = predicate.reads.as_ref()
+            // A byte comparison can reject numbers. A partition must count
+            // them, including raw-string flags that some providers expose as 0/1.
+            && read.property != SyntaxProperty::StringRaw
+            && internal::is_borrowed_text_fact(read.property) == Flag::Raised
+        {
+            return RowStrategy::Repeated(*read);
+        }
+
+        if conditions
+            .iter()
+            .chain(groups.iter().flat_map(|group| group.0.iter().flatten()))
+            .any(|cond| cond.meta.has_file_stream == Flag::Raised)
+        {
+            return RowStrategy::File;
+        }
+        return RowStrategy::Group;
+    }
+    if conditions
+        .iter()
+        .any(|cond| matches!(cond.condition.right, MatchValue::Path(_)))
+        || conditions
+            .iter()
+            .flat_map(|cond| cond.reads.iter())
+            .any(|read| classify::is_col(read.property) == Flag::Raised)
+    {
+        return RowStrategy::Expand;
+    }
+    RowStrategy::Scalar
+}
 
 /// Bindings used for keying and positional comparisons in the clause.
 struct ClauseSlots {
@@ -113,7 +166,7 @@ struct ClausePreScan {
     /// Sorted capture slots with an observable field ordinal.
     indexed_slots: Box<[Count]>,
     /// Deduplicated `(slot, kinds)` queries referenced by `MatchValue::AncestorCount`.
-    anc_count_queries: Vec<crate::direct_match::schema::internal::AncCountQuery>,
+    anc_count_queries: Vec<internal::AncCountQuery>,
 }
 
 /// Scans all conditions and OR-groups in `clause` for window, field-index, and ancestor-count use.
@@ -500,6 +553,13 @@ impl DraftAssembly<'_> {
     ) -> Result<DraftClause, DirectCompileError> {
         let mut root = self.root;
         let policy = screening_policy::compile_policy(&clause.suppression, self.pack)?;
+        let rows = row_strategy(
+            &self.pre,
+            clause.extent,
+            &policy,
+            &self.cond_list,
+            &self.or_groups,
+        );
         let max_root_end = match stable_root_slot(&root, &self.col_slots) {
             SlotTarget::Absent => MaxByteOffset::Unbounded,
             SlotTarget::Slot(_) => gates::extract_max_end(&root, &self.cond_list),
@@ -552,6 +612,7 @@ impl DraftAssembly<'_> {
                 extent: clause.extent,
                 file_guards: self.file_guards.into_boxed_slice(),
                 file_or_groups: self.file_or_groups.into_boxed_slice(),
+                rows,
                 conditions: self.cond_list.into_boxed_slice(),
                 or_groups: self.or_groups.into_boxed_slice(),
                 policy,
@@ -559,7 +620,6 @@ impl DraftAssembly<'_> {
                 regex_ids: self.regex_ids.into_boxed_slice(),
                 needs_tokens: self.needs_tokens,
                 needs_cfg: self.needs_cfg,
-                has_window: self.pre.has_window,
                 uses_index: self.pre.uses_index,
                 indexed_slots: self.pre.indexed_slots,
                 first_byte: derived.first_byte.0,

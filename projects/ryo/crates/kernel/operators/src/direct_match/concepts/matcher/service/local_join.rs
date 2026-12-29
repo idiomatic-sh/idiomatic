@@ -5,7 +5,7 @@ use super::super::types::{
 };
 use super::{MatcherCore, checks, local};
 use crate::direct_match::concepts::vm_ir::schema::{CompiledJoinTest, JoinAffix, JoinTarget};
-use crate::direct_match::schema::internal::DirectBoundNode;
+use crate::direct_match::schema::internal::{self, DirectBoundNode};
 use crate::direct_match::schema::{BoundSlot, SourceBytes};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FloatPrecision, SyntaxValue};
@@ -417,8 +417,8 @@ where
             MatchProperty::Fact(lhs_prop),
             MatchProperty::Fact(rhs_prop),
         ) = (cand, join_test.self_prop, join_test.other_prop)
-            && local::is_borrowed_text_fact(lhs_prop) == Flag::Raised
-            && local::is_borrowed_text_fact(rhs_prop) == Flag::Raised
+            && internal::is_borrowed_text_fact(lhs_prop) == Flag::Raised
+            && internal::is_borrowed_text_fact(rhs_prop) == Flag::Raised
         {
             let RootNode::Bound(rhs_node) = self.resolve_other_node(cand, join_test.other) else {
                 return Ok(Flag::Lowered);
@@ -431,13 +431,13 @@ where
             MatchProperty::Fact(lhs_prop),
             MatchProperty::Text,
         ) = (cand, join_test.self_prop, join_test.other_prop)
-            && local::is_borrowed_text_fact(lhs_prop) == Flag::Raised
+            && internal::is_borrowed_text_fact(lhs_prop) == Flag::Raised
         {
             return self.check_borrowed_fact_vs_text(run, cand, lhs_node, lhs_prop, join_test);
         }
         if let (MatchProperty::Text, MatchProperty::Fact(rhs_prop)) =
             (join_test.self_prop, join_test.other_prop)
-            && local::is_borrowed_text_fact(rhs_prop) == Flag::Raised
+            && internal::is_borrowed_text_fact(rhs_prop) == Flag::Raised
         {
             let RootNode::Bound(rhs_node) = self.resolve_other_node(cand, join_test.other) else {
                 return Ok(Flag::Lowered);

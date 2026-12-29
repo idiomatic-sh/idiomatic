@@ -1,6 +1,8 @@
 //! Passive data types for post-structural evaluation, windowing, and comment directives.
 
-use crate::direct_match::schema::internal::{AncCountQuery, DirectBoundNode, SlotAncCount};
+use crate::direct_match::schema::internal::{
+    AncCountQuery, DirectBoundNode, PartitionKey, SlotAncCount,
+};
 use crate::direct_match::schema::{
     BoundSlot, ClauseId, CompiledCondition, DirectHit, FileContext, NodeIdentity, RuleOrdinal,
     SourceBytes,
@@ -453,4 +455,47 @@ pub(super) struct WindowValue<'a> {
     pub(super) cond: &'a CompiledCondition,
     /// Precomputed aggregate integer result.
     pub(super) value: Result<EvalInt, EvalReject>,
+}
+
+/// Preorder sort key ordering rows by ascending start offset and descending end offset.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct PreorderKey {
+    /// Start byte offset of slot 0.
+    pub(super) start: Offset,
+    /// Bitwise-inverted end offset so wider spans precede narrower ones at the same start.
+    pub(super) inv_end: Offset,
+}
+
+/// Projection required by a deferred sink. Extraction always needs the full row.
+pub(super) enum DeferredOutput<N> {
+    /// Expanded or extracted row.
+    Row(FactRow<N>),
+    /// A single observable binding, with its original identity.
+    Anchor(BoundSlot<N>),
+}
+
+/// A sole prior-count test partitions on its fact and discards just the
+/// first occurrence in file order. Other windows require the ordered rows.
+pub(super) enum FilePartition<N> {
+    /// Expressions consuming complete rows.
+    Ordered(Vec<FactRow<N>>),
+    /// First occurrence by key and all confirmed repeats.
+    Repeated(RepeatedFacts<N>),
+}
+
+/// Stable file order includes the arrival ordinal for tied spans.
+pub(super) struct Occurrence<N> {
+    /// The only binding needed after the window.
+    pub(super) anchor: BoundSlot<N>,
+    /// Order across all input chunks for the clause.
+    pub(super) seq: Count,
+}
+
+/// The earliest anchor is withheld even when a later chunk reaches an
+/// earlier source location. Repeats retain no facts, strings, or row vectors.
+pub(super) struct RepeatedFacts<N> {
+    /// One outstanding minimum per distinct value.
+    pub(super) first: FxHashMap<PartitionKey, Occurrence<N>>,
+    /// All rows that already have a predecessor.
+    pub(super) kept: Vec<Occurrence<N>>,
 }

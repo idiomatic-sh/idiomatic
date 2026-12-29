@@ -5,10 +5,10 @@ use super::super::types::{
 };
 use super::scalars;
 use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
-use crate::direct_match::schema::internal::FactBytes;
+use crate::direct_match::schema::internal::{self, FactBytes};
 use crate::direct_match::schema::{BoundSlot, SourceBytes};
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_language::{Count, Flag, KindBits, NameText, Offset};
+use ryo_language::{Count, Flag, KindBits, Offset};
 use ryo_plan::pattern_plan::types::MatchProperty;
 use std::borrow::Cow;
 
@@ -38,26 +38,6 @@ fn slice_bytes(
         .get(lo..hi)
         .map(SourceBytes)
         .ok_or(EvalReject::Undefined)
-}
-
-/// Borrow the byte representation of a text-like `SyntaxValue`, if present.
-#[inline]
-fn syntax_value_bytes(val: &SyntaxValue) -> FactBytes<'_> {
-    match val {
-        SyntaxValue::BindingState(state) => FactBytes::Bytes(NameText::from(*state).0.as_bytes()),
-        SyntaxValue::BindingAccess(access) => {
-            FactBytes::Bytes(NameText::from(*access).0.as_bytes())
-        }
-        SyntaxValue::PatternStatus(status) => {
-            FactBytes::Bytes(NameText::from(*status).0.as_bytes())
-        }
-        SyntaxValue::Text(text) => FactBytes::Bytes(text.as_bytes()),
-        SyntaxValue::Absent
-        | SyntaxValue::Number(_)
-        | SyntaxValue::Expression(_)
-        | SyntaxValue::FloatOrder { .. }
-        | SyntaxValue::Items(_) => FactBytes::Absent,
-    }
 }
 
 /// Look up `slot` in `bindings` using direct O(1) indexing when dense, checking remaining slots otherwise.
@@ -204,7 +184,7 @@ where
         | SyntaxValue::PatternStatus(_)
         | SyntaxValue::BindingState(_)
         | SyntaxValue::BindingAccess(_)
-        | SyntaxValue::Items(_) => match syntax_value_bytes(val) {
+        | SyntaxValue::Items(_) => match internal::syntax_value_bytes(val) {
             FactBytes::Bytes(bytes) => Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(bytes)))),
             FactBytes::Absent => Err(EvalReject::Undefined),
         },

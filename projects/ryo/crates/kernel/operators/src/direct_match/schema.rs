@@ -317,6 +317,21 @@ pub(crate) enum RequiredAdjacentToken {
     Kind(KindBits),
 }
 
+/// Physical row operator selected once after structural predicate pushdown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RowStrategy {
+    /// No expansion or ordered state.
+    Scalar,
+    /// Expand collections or paths and publish surviving rows.
+    Expand,
+    /// Group by the extent anchor.
+    Group,
+    /// Emit every occurrence after the earliest matching textual fact.
+    Repeated(FactRead),
+    /// Evaluate file-order expressions before any group windows.
+    File,
+}
+
 /// One compiled clause inside a `DirectProgram`.
 #[derive(Clone, Debug)]
 pub struct CompiledClause {
@@ -356,8 +371,8 @@ pub struct CompiledClause {
     pub(crate) needs_tokens: Flag,
     /// Raised when this clause requires CFG reachability.
     pub(crate) needs_cfg: Flag,
-    /// Raised when any condition uses a file-level window aggregate.
-    pub(crate) has_window: Flag,
+    /// How this clause consumes its structural matches.
+    pub(crate) rows: RowStrategy,
     /// Raised when any shape inspects `field_index`.
     pub(crate) uses_index: Flag,
     /// Sorted capture slots with an observable field ordinal.

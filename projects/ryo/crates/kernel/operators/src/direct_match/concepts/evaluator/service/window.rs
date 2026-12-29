@@ -1,7 +1,7 @@
 //! Pure window-aggregate, file-preorder stream, and row-classification helpers for `evaluator`.
 
 use super::super::types::{
-    EvalInt, EvalReject, FactEntry, FactRow, PriorBest, WinScalar, WindowValue,
+    EvalInt, EvalReject, FactEntry, FactRow, PreorderKey, PriorBest, WinScalar, WindowValue,
 };
 use super::condition;
 use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
@@ -15,15 +15,6 @@ use ryo_language::{Count, Flag, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{MatchValue, Series};
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
-
-/// Preorder sort key ordering rows by ascending start offset and descending end offset.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct PreorderKey {
-    /// Start byte offset of slot 0.
-    start: Offset,
-    /// Bitwise-inverted end offset so wider spans precede narrower ones at the same start.
-    inv_end: Offset,
-}
 
 /// Precomputed group-window values for one condition in a window group.
 pub(super) enum GroupWinResult<'a> {
@@ -183,23 +174,6 @@ pub(super) fn or_group_has_file_stream(or_group: &CompiledOrGroup) -> Flag {
     }
 }
 
-/// Return whether `clause` uses any file-stream condition or `or` group.
-pub(super) fn clause_has_file_stream(clause: &CompiledClause) -> Flag {
-    if clause
-        .conditions
-        .iter()
-        .any(|cond| cond_has_file_stream(cond) == Flag::Raised)
-        || clause
-            .or_groups
-            .iter()
-            .any(|group| or_group_has_file_stream(group) == Flag::Raised)
-    {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
 /// Return whether `clause` contains any group-window condition.
 pub(super) fn clause_has_group_win(clause: &CompiledClause) -> Flag {
     if clause
@@ -210,26 +184,6 @@ pub(super) fn clause_has_group_win(clause: &CompiledClause) -> Flag {
         Flag::Raised
     } else {
         Flag::Lowered
-    }
-}
-
-/// Return whether `clause` can run on the single-row fast path without row expansion or windows.
-#[inline]
-pub(super) fn is_simple_clause(clause: &CompiledClause) -> Flag {
-    if clause.has_window != Flag::Lowered
-        || clause
-            .conditions
-            .iter()
-            .any(|cond| matches!(cond.condition.right, MatchValue::Path(_)))
-        || clause
-            .conditions
-            .iter()
-            .flat_map(|cond| cond.reads.iter())
-            .any(|read| condition::is_collection_prop(read.property) == Flag::Raised)
-    {
-        Flag::Lowered
-    } else {
-        Flag::Raised
     }
 }
 
@@ -639,13 +593,18 @@ pub(super) fn is_classic_int_window(expr: &MatchValue) -> Flag {
     }
 }
 
+/// File preorder uses widest-first among identical starts.
+pub(super) const fn binding_order<N>(slot: &BoundSlot<N>) -> PreorderKey {
+    PreorderKey {
+        start: slot.start,
+        inv_end: Offset(u32::MAX - slot.end.0),
+    }
+}
+
 /// Compute the preorder sort key for `row` based on capture slot 0.
 pub(super) fn row_preorder_key<N>(row: &FactRow<N>) -> PreorderKey {
     match row.bindings.iter().find(|bound| bound.slot == Count(0)) {
-        Some(slot0) => PreorderKey {
-            start: slot0.start,
-            inv_end: Offset(u32::MAX - slot0.end.0),
-        },
+        Some(slot0) => binding_order(slot0),
         None => PreorderKey {
             start: Offset(u32::MAX),
             inv_end: Offset(u32::MAX),

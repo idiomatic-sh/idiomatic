@@ -6,6 +6,7 @@ use super::super::types::{ByteSliceRef, CompilerByte, RarityScore};
 use crate::direct_match::concepts::vm_ir::schema::{
     AncScope, KeyOrigin, LineExact, OpSpellingFilter, RequiredNeedle, SibKeyMode,
 };
+use crate::direct_match::schema::RowStrategy;
 use crate::direct_match::schema::internal::{CompiledEdge, CompiledShape};
 use rustc_hash::FxHashSet;
 use ryo_language::{Flag, SyntaxProperty};
@@ -595,5 +596,13 @@ pub(super) fn add_needle_ref(list: &mut Vec<RequiredNeedle>, cand: &RequiredNeed
         if list.len() > MAX_NEEDLES {
             list.truncate(MAX_NEEDLES);
         }
+    }
+}
+
+/// Whether the physical operator depends on other rows.
+pub(super) const fn has_window(rows: RowStrategy) -> Flag {
+    match rows {
+        RowStrategy::Scalar | RowStrategy::Expand => Flag::Lowered,
+        RowStrategy::Group | RowStrategy::File | RowStrategy::Repeated(_) => Flag::Raised,
     }
 }

@@ -6,37 +6,15 @@ use crate::direct_match::concepts::vm_ir::schema::{
     CompiledFactConst, CompiledFactTest, CompiledNeedle, CompiledRegex, InlineKinds, JoinAffix,
     KIND_WILDCARD, KindFilter, KindSpec, RequiredNeedle,
 };
-use crate::direct_match::schema::internal::{AncKindsRef, DirectBoundNode, FactBytes};
+use crate::direct_match::schema::internal::{self, AncKindsRef, DirectBoundNode, FactBytes};
 use crate::direct_match::schema::{BoundSlot, NodeIdentity, SourceBytes};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     Compatibility, ExpressionKey, SyntaxItemKey, SyntaxValue,
 };
-use ryo_language::{ByteSpan, Count, Flag, KindBits, NameText, SyntaxProperty};
+use ryo_language::{ByteSpan, Count, Flag, KindBits};
 use ryo_plan::pattern_plan::types::Comparison;
 use std::cmp::Ordering;
-
-/// Return `Flag::Raised` for single-valued textual properties that support zero-alloc `with_fact_bytes`.
-#[inline]
-pub(super) const fn is_borrowed_text_fact(prop: SyntaxProperty) -> Flag {
-    if matches!(
-        prop,
-        SyntaxProperty::StaticName
-            | SyntaxProperty::QualifiedName
-            | SyntaxProperty::BindingKind
-            | SyntaxProperty::StringDecoded
-            | SyntaxProperty::StringRaw
-            | SyntaxProperty::NumericDigits
-            | SyntaxProperty::NumericSuffix
-            | SyntaxProperty::DecorationTarget
-            | SyntaxProperty::ConstantKey
-            | SyntaxProperty::PatternFlags
-    ) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
 
 /// Borrow only textual comparisons. Numeric predicates require typed ordering.
 #[inline]
@@ -44,7 +22,7 @@ pub(super) const fn borrows_fact(test: &CompiledFactTest) -> Flag {
     if matches!(test.expected, CompiledFactConst::Number(_)) {
         Flag::Lowered
     } else {
-        is_borrowed_text_fact(test.property)
+        internal::is_borrowed_text_fact(test.property)
     }
 }
 
@@ -231,26 +209,6 @@ pub(crate) fn apply_join_affix<'a>(affix: &JoinAffix, bytes: SourceBytes<'a>) ->
     }
 }
 
-/// Project a text-like `SyntaxValue` into borrowed UTF-8 bytes.
-#[inline]
-pub(super) fn syntax_value_bytes(val: &SyntaxValue) -> FactBytes<'_> {
-    match val {
-        SyntaxValue::BindingState(state) => FactBytes::Bytes(NameText::from(*state).0.as_bytes()),
-        SyntaxValue::BindingAccess(access) => {
-            FactBytes::Bytes(NameText::from(*access).0.as_bytes())
-        }
-        SyntaxValue::PatternStatus(status) => {
-            FactBytes::Bytes(NameText::from(*status).0.as_bytes())
-        }
-        SyntaxValue::Text(text) => FactBytes::Bytes(text.as_bytes()),
-        SyntaxValue::Absent
-        | SyntaxValue::Number(_)
-        | SyntaxValue::Expression(_)
-        | SyntaxValue::FloatOrder { .. }
-        | SyntaxValue::Items(_) => FactBytes::Absent,
-    }
-}
-
 /// Compare two `ExpressionKey` values respecting structural compatibility.
 #[inline]
 pub(super) fn compare_expr_keys(lhs: &ExpressionKey, rhs: &ExpressionKey) -> Ordering {
@@ -349,7 +307,7 @@ pub(crate) fn check_fact_bytes(
         | SyntaxValue::BindingState(_)
         | SyntaxValue::BindingAccess(_)
         | SyntaxValue::Expression(_)
-        | SyntaxValue::FloatOrder { .. } => match syntax_value_bytes(val) {
+        | SyntaxValue::FloatOrder { .. } => match internal::syntax_value_bytes(val) {
             FactBytes::Bytes(bytes) => apply_ord(op, bytes.cmp(expected.0)),
             FactBytes::Absent => apply_ord(op, Ordering::Greater),
         },
@@ -489,7 +447,7 @@ pub(crate) fn check_fact_test(val: &SyntaxValue, test: &CompiledFactTest) -> Fla
             | SyntaxValue::BindingState(_)
             | SyntaxValue::BindingAccess(_)
             | SyntaxValue::Expression(_)
-            | SyntaxValue::FloatOrder { .. } => match syntax_value_bytes(val) {
+            | SyntaxValue::FloatOrder { .. } => match internal::syntax_value_bytes(val) {
                 FactBytes::Bytes(bytes) => check_fact_test_bytes(bytes, test),
                 FactBytes::Absent => Flag::Lowered,
             },

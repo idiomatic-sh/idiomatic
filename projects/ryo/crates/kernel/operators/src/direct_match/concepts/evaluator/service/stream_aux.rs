@@ -1,14 +1,16 @@
 //! Incremental streaming Phase-2 exclusion (`ExcludeStream`) and Stage-1 extraction (`ExtractStream`).
 
 use super::super::interface::{ExcludeStreamServicePort, ExtractStreamServicePort};
-use super::super::types::{EvalSpanKey, ExcludedKey, HitKey, OutState};
+use super::super::types::{DeferredOutput, EvalSpanKey, ExcludedKey, HitKey, OutState};
 use super::deferred::DeferredQueue;
 use super::row_eval::RowWorkBufs;
 use super::{EvaluatorPoint, EvaluatorReader, EvaluatorService, extent, extract, window};
 use crate::compare::schema::{CompiledExtractSpec, ExtractedRow};
 use crate::direct_match::concepts::flow_reachability::interface::FlowReachabilityServicePort;
 use crate::direct_match::schema::hit_slab::HitSlab;
-use crate::direct_match::schema::{DirectHit, DirectProgram, FileContext, SourceBytes};
+use crate::direct_match::schema::{
+    DirectHit, DirectProgram, FileContext, RowStrategy, SourceBytes,
+};
 use instrumentation::Instruments;
 use ryo_language::Flag;
 use ryo_language::connection::errors::WalkError;
@@ -64,7 +66,7 @@ where
                 .ok_or(WalkError::Library)?;
             let bindings = hits.bindings_of(header)?;
             let anc_counts = hits.anc_counts_of(header)?;
-            if window::is_simple_clause(clause) == Flag::Raised {
+            if clause.rows == RowStrategy::Scalar {
                 if self
                     .bufs
                     .eval_simple_clause(self.reader.tree, clause, bindings, anc_counts)?
@@ -201,7 +203,7 @@ where
                 .ok_or(WalkError::Library)?;
             let bindings = hits.bindings_of(header)?;
             let anc_counts = hits.anc_counts_of(header)?;
-            if window::is_simple_clause(clause) == Flag::Raised {
+            if clause.rows == RowStrategy::Scalar {
                 if self
                     .bufs
                     .eval_simple_clause(self.reader.tree, clause, bindings, anc_counts)?
@@ -223,9 +225,7 @@ where
             }
             self.reader
                 .expand_clause_rows(clause, bindings, anc_counts, &mut self.bufs)?;
-            if window::clause_has_file_stream(clause) == Flag::Lowered
-                && clause.has_window == Flag::Lowered
-            {
+            if clause.rows == RowStrategy::Expand {
                 self.bufs.populate_lines_for_extent(clause.extent);
             }
             let line_starts = &self.bufs.line_starts;
@@ -288,6 +288,9 @@ where
                     self.program,
                     &mut self.bufs,
                     |clause, cid, row, starts| {
+                        let DeferredOutput::Row(row) = row else {
+                            return Err(WalkError::Library);
+                        };
                         reader.record_extract_with_policy(clause, cid, row, source, starts, state)
                     },
                 )?;

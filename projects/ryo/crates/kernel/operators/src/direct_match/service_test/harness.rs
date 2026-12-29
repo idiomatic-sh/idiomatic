@@ -307,7 +307,10 @@ impl SyntaxTreeServicePort for FixtureTree<'_> {
                     SyntaxValue::Text(name.as_str().into())
                 }));
         }
-        if property == SyntaxProperty::NumericValue {
+        if matches!(
+            property,
+            SyntaxProperty::NumericValue | SyntaxProperty::StringRaw
+        ) {
             return Ok(self.0.nodes[node]
                 .fact_number
                 .map_or(SyntaxValue::Absent, |val| SyntaxValue::Number(val.into())));

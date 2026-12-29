@@ -102,7 +102,7 @@ impl TupleColParser {
 
 /// Extracts eligible indexed tuple-set `In`/`NotIn` conditions from `clause` into inline VM checks.
 pub(super) fn extract_vm_tuple_checks(clause: &mut CompiledClause) -> Vec<VmTupleSetCheck> {
-    if clause.has_window == Flag::Raised
+    if classify::has_window(clause.rows) == Flag::Raised
         || has_column_fact_reads(&clause.conditions, &clause.or_groups) == Flag::Raised
     {
         return Vec::new();
@@ -313,7 +313,7 @@ pub(super) fn compute_live_export_slots(
         collector.collect_value(&cond.condition.right);
     }
     collector.collect_shape_external_refs(root);
-    if clause.has_window == Flag::Raised {
+    if classify::has_window(clause.rows) == Flag::Raised {
         collector.collect_all_bound(root);
     }
     collector.live
