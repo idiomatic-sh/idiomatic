@@ -3,6 +3,9 @@
 use super::super::types::{
     ChildCollector, FieldFilter, InterestFilter, OptionalNode, OxcNode, ParentContext,
 };
+use super::early_syntax::{EarlySyntaxChecker, VisitTask, has_use_strict};
+use super::early_syntax_redecl::{ScopeKind, ScriptStrictness};
+use super::early_syntax_redecl_bind::RedeclBinder;
 use super::{child_emit, children, ts_type_children};
 use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
@@ -13,12 +16,13 @@ use oxc_ast::ast::{
     ArrowFunctionExpression, Class, ClassType, ExportAllDeclaration, ExportNamedDeclaration,
     Function, FunctionType, ImportDeclaration, ImportDeclarationSpecifier, JSXElementName,
     JSXMemberExpressionObject, ModuleExportName, PropertyKey, TSEnumDeclaration, TSEnumMemberName,
-    TSImportEqualsDeclaration, TSModuleReference, WithClause,
+    TSImportEqualsDeclaration, TSModuleDeclaration, TSModuleDeclarationBody, TSModuleReference,
+    WithClause,
 };
-use ryo_language::KindBits;
-use ryo_language::Offset;
+use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
+use ryo_language::{Flag, KindBits, Offset};
 use strum::EnumCount as _;
 
 /// Compile-time guarantee that all TypeScript `Node` kind codes fit inside four 64-bit words.
@@ -422,4 +426,46 @@ impl<'a> PresentNodes<'a> {
             }
         }
     }
+}
+
+/// Enter a `TsModule` scope for a namespace block or nested dotted namespace declaration.
+pub(super) fn visit_ts_module<'a>(
+    checker: &mut EarlySyntaxChecker<'a, '_>,
+    module_decl: &'a TSModuleDeclaration<'a>,
+    strict: ScriptStrictness,
+) -> Result<(), WalkError> {
+    let Some(body) = &module_decl.body else {
+        return Ok(());
+    };
+    match body {
+        TSModuleDeclarationBody::TSModuleBlock(block) => {
+            checker.present.mark(Node::TSModuleBlock);
+            if !block.directives.is_empty() {
+                checker.present.mark(Node::ExpressionStatement);
+                checker.present.mark(Node::Literal);
+            }
+            let inner_strict = if strict == ScriptStrictness::Strict
+                || has_use_strict(&block.directives) == Flag::Raised
+            {
+                ScriptStrictness::Strict
+            } else {
+                ScriptStrictness::Sloppy
+            };
+            checker
+                .redecl
+                .enter_scope(ScopeKind::TsModule, inner_strict)?;
+            checker.stack.push(VisitTask::PopScope);
+            checker
+                .stack
+                .push(VisitTask::Stmts(&block.body, inner_strict));
+        }
+        TSModuleDeclarationBody::TSModuleDeclaration(inner) => {
+            checker.mark_ts_module_header(inner);
+            checker.redecl.enter_scope(ScopeKind::TsModule, strict)?;
+            checker.stack.push(VisitTask::PopScope);
+            RedeclBinder(&mut checker.redecl).bind_ts_module(inner, checker.out)?;
+            checker.stack.push(VisitTask::TsModule(inner, strict));
+        }
+    }
+    Ok(())
 }

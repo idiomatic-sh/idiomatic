@@ -8,10 +8,10 @@ use super::super::passes::{
     expressions, facts, flow_reach, patterns, patterns_carrier, semantics, semantics_locate,
 };
 use super::super::types::{
-    ImportTable, LazyScoping, LazySemantic, NativeLookup, NodeKey, OxcKind, OxcNode, OxcTreePoint,
+    ImportTable, LazySemantic, NativeLookup, NodeKey, OxcKind, OxcNode, OxcTreePoint,
     PatternEvalCtx, ResolveCtx, ScopingRef, StaticNameBytes,
 };
-use super::OxcTreeReader;
+use super::{LazyScoping, OxcTreeReader};
 use core::fmt::Write as _;
 use oxc_allocator::GetAddress as _;
 use oxc_ast::AstKind;

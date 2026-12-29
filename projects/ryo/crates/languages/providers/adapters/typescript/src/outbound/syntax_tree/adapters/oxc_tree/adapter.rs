@@ -12,16 +12,40 @@ use super::passes::{
 };
 use super::schemas;
 use super::types::{
-    AccessCounts, CachedPattern, DeferredFacts, ImportTable, LazyScoping, LazySemantic,
-    NativeLookup, NodeIdx, NodeKey, OxcExpressionEffect, OxcNode, OxcTreeInput, OxcTreePoint,
-    OxcTreeScratch, OxcTreeStorage, OxcViewSpec, ScopingRef, SemanticEdgeQuery, SourceText,
-    TokenScratch,
+    AccessCounts, CachedPattern, DeferredFacts, ImportTable, LazySemantic, NativeLookup, NodeIdx,
+    NodeKey, OxcExpressionEffect, OxcNode, OxcTreeInput, OxcTreePoint, OxcTreeScratch,
+    OxcTreeStorage, ScopingRef, SemanticEdgeQuery, SourceText, TokenScratch,
 };
 use crate::domain::syntax::types::{Dialect, Kind};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::cell::OnceCell;
 use oxc_allocator::{Address, Allocator};
 use oxc_parser::{Parser, ParserReturn};
+use oxc_semantic::Semantic;
+
+/// Lazy `Scoping`-only semantic model built on first binding/edge query when no full model exists.
+enum LazyScoping<'ast> {
+    /// No scoping model has been constructed yet.
+    Unbuilt,
+    /// Lazily constructed `Scoping`-only `Semantic` (`with_build_nodes(false)`, `with_cfg(false)`).
+    Built(Box<Semantic<'ast>>),
+}
+
+/// Per-file parse inputs passed to `SyntaxTreeViewServicePort::view`.
+struct OxcViewSpec<'ast> {
+    /// Parsed Oxc program and optional tokens.
+    pub parsed: &'ast ParserReturn<'ast>,
+    /// Live Oxc arena.
+    pub arena: &'ast Allocator,
+    /// Validated UTF-8 source text.
+    pub source: SourceText<'ast>,
+    /// Source byte length.
+    pub source_len: Offset,
+    /// Sound absent-node bitmask fused into `early_syntax::collect`.
+    pub absent_nodes: KindMask,
+    /// Worker-local reusable non-`'ast` scratch buffers lent for this file walk.
+    pub scratch: &'ast mut OxcTreeScratch,
+}
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort;
 use ryo_language::author::types::ByteSlice;

@@ -725,14 +725,6 @@ pub(super) enum StaticNameBytes<R> {
     Found(R),
 }
 
-/// Lazy `Scoping`-only semantic model built on first binding/edge query when no full model exists.
-pub(super) enum LazyScoping<'ast> {
-    /// No scoping model has been constructed yet.
-    Unbuilt,
-    /// Lazily constructed `Scoping`-only `Semantic` (`with_build_nodes(false)`, `with_cfg(false)`).
-    Built(Box<Semantic<'ast>>),
-}
-
 /// Bundled query parameters for `semantics_locate::resolve_and_locate_edge`.
 #[derive(Clone, Copy)]
 pub(super) struct SemanticEdgeQuery<'ast> {
@@ -779,20 +771,4 @@ pub(super) enum ScopingRef<'a> {
     Absent,
     /// Active scoping table ready for O(1) symbol/reference queries.
     Present(&'a oxc_semantic::Scoping),
-}
-
-/// Per-file parse inputs passed to `SyntaxTreeViewServicePort::view`.
-pub(super) struct OxcViewSpec<'ast> {
-    /// Parsed Oxc program and optional tokens.
-    pub parsed: &'ast ParserReturn<'ast>,
-    /// Live Oxc arena.
-    pub arena: &'ast Allocator,
-    /// Validated UTF-8 source text.
-    pub source: SourceText<'ast>,
-    /// Source byte length.
-    pub source_len: Offset,
-    /// Sound absent-node bitmask fused into `early_syntax::collect`.
-    pub absent_nodes: KindMask,
-    /// Worker-local reusable non-`'ast` scratch buffers lent for this file walk.
-    pub scratch: &'ast mut OxcTreeScratch,
 }

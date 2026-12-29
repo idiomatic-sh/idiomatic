@@ -21,10 +21,8 @@ use std::borrow::Borrow;
 
 /// Maximum number of live lexically-scoped node/token registers in one VM frame.
 pub(crate) const MAX_VM_REGS: usize = 24;
-
 /// Maximum number of bound capture slots in one match row.
 pub(crate) const MAX_VM_SLOTS: usize = 24;
-
 /// Fast-gate flag: clause has a maximum end byte offset bound.
 pub(crate) const FG_HAS_MAX_END: u8 = 1 << 0;
 /// Fast-gate flag: clause has an ASCII first-byte mask.
@@ -37,7 +35,6 @@ pub(crate) const FG_NEEDS_PREV: u8 = 1 << 3;
 pub(crate) const FG_NEEDS_NEXT: u8 = 1 << 4;
 /// Fast-gate flag: clause requires the same needle byte at least twice.
 pub(crate) const FG_NEEDLE_TWICE: u8 = 1 << 5;
-
 /// Screened-clause flag: clause belongs to a rule's exclude set.
 pub(crate) const SC_IS_EXCLUDE: u8 = 1 << 0;
 /// Screened-clause flag: clause requires descending unknown kinds (`>= 1024`).

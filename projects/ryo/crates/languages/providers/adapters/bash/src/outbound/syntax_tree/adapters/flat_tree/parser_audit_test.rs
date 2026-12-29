@@ -690,22 +690,14 @@ fn f10_capabilities_match_runtime_fact_and_token_fact() {
             .without(SyntaxProperty::ConstantKey),
         caps.supported_properties
     );
-    assert_eq!(
-        caps.token_properties.without(SyntaxProperty::ConstantKey),
-        caps.token_properties
-    );
-    assert_eq!(
-        caps.token_properties.without(SyntaxProperty::BindingReads),
-        caps.token_properties
-    );
-    assert_eq!(
-        caps.token_properties.without(SyntaxProperty::ExpressionKey),
-        caps.token_properties
-    );
-    assert_eq!(
-        caps.token_properties.without(SyntaxProperty::ScopeId),
-        caps.token_properties
-    );
+    for prop in [
+        SyntaxProperty::ConstantKey,
+        SyntaxProperty::BindingReads,
+        SyntaxProperty::ExpressionKey,
+        SyntaxProperty::ScopeId,
+    ] {
+        assert_eq!(caps.token_properties.without(prop), caps.token_properties);
+    }
     assert_eq!(
         caps.token_properties.with(SyntaxProperty::StaticName),
         caps.token_properties
@@ -720,11 +712,7 @@ fn f10_capabilities_match_runtime_fact_and_token_fact() {
         if *prop == SyntaxProperty::StaticName {
             assert!(res.is_ok(), "StaticName token_fact must succeed");
         } else {
-            assert_eq!(
-                *res,
-                Err(WalkError::Unsupported),
-                "unsupported token property {prop:?} must return WalkError::Unsupported"
-            );
+            assert_eq!(*res, Err(WalkError::Unsupported), "{prop:?}");
         }
     }
 }
@@ -734,20 +722,20 @@ fn unescape_toml_basic(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut chars = raw.chars();
     while let Some(ch) = chars.next() {
-        if ch == '\\' {
-            match chars.next() {
-                Some('n') => out.push('\n'),
-                Some('r') => out.push('\r'),
-                Some('t') => out.push('\t'),
-                Some('"') => out.push('"'),
-                Some('\\') | None => out.push('\\'),
-                Some(other) => {
-                    out.push('\\');
-                    out.push(other);
-                }
-            }
-        } else {
+        if ch != '\\' {
             out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
+            Some('"') => out.push('"'),
+            Some('\\') | None => out.push('\\'),
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
         }
     }
     out
@@ -757,19 +745,15 @@ fn unescape_toml_basic(raw: &str) -> String {
 fn shellcheck_corpus_all_132_rules_parse_and_validate_cleanly() {
     let rules_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("benchmarks/linters/shellcheck/rules");
-    let entries = std::fs::read_dir(&rules_dir)
-        .unwrap_or_else(|err| panic!("failed reading {rules_dir:?}: {err}"));
-    let mut rule_count = 0_usize;
-    let mut case_count = 0_usize;
+    let entries = std::fs::read_dir(&rules_dir).expect("read shellcheck rules dir");
+    let (mut rule_count, mut case_count) = (0_usize, 0_usize);
     for entry in entries {
-        let dir = entry.unwrap_or_else(|err| panic!("dir entry err: {err}"));
-        let cases_path = dir.path().join("cases.toml");
+        let cases_path = entry.expect("dir entry").path().join("cases.toml");
         if !cases_path.is_file() {
             continue;
         }
         rule_count = rule_count.saturating_add(1_usize);
-        let content = std::fs::read_to_string(&cases_path)
-            .unwrap_or_else(|err| panic!("failed reading {cases_path:?}: {err}"));
+        let content = std::fs::read_to_string(&cases_path).expect("read cases.toml");
         for line in content.lines() {
             let Some((_, rest)) = line.split_once(".sh\" = \"") else {
                 continue;
@@ -783,7 +767,7 @@ fn shellcheck_corpus_all_132_rules_parse_and_validate_cleanly() {
             assert_eq!(
                 status,
                 SyntaxAcceptance::Accepted,
-                "expected ShellCheck case in {cases_path:?} to parse cleanly: {script:?}"
+                "{cases_path:?}: {script:?}"
             );
             case_count = case_count.saturating_add(1_usize);
         }
@@ -791,6 +775,6 @@ fn shellcheck_corpus_all_132_rules_parse_and_validate_cleanly() {
     assert_eq!(rule_count, 132_usize, "expected all 132 ShellCheck rules");
     assert!(
         case_count >= 400_usize,
-        "expected >= 400 ShellCheck cases, got {case_count}"
+        "expected >= 400 cases, got {case_count}"
     );
 }

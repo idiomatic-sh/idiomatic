@@ -2,6 +2,8 @@
 
 mod fuzzer;
 mod p0_linear_and_iterative;
+mod prior_extrema;
+mod prior_extrema_ordinals;
 mod tree;
 
 use super::super::concepts::compiler;

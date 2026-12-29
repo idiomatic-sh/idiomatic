@@ -14,7 +14,7 @@ use oxc_ast::ast::{
     ArrowFunctionExpression, AssignmentTarget, BindingPattern, CatchClause, Class, Declaration,
     ExportDefaultDeclarationKind, Expression, ForStatementInit, ForStatementLeft, Function,
     JSXElement, JSXFragment, Program, Statement, SwitchCase, TSEnumDeclaration, TSEnumMemberName,
-    TSModuleDeclaration, TSModuleDeclarationBody, TSModuleDeclarationName, VariableDeclaration,
+    TSModuleDeclaration, TSModuleDeclarationName, VariableDeclaration,
 };
 use oxc_span::SourceType;
 use ryo_language::connection::errors::WalkError;
@@ -67,7 +67,7 @@ pub(super) struct EarlySyntaxChecker<'a, 'out> {
     /// Active strictness context for the task currently being processed.
     pub(super) strict: ScriptStrictness,
     /// Flat-stack lexical/binding redeclaration tracker.
-    redecl: RedeclTracker<'a>,
+    pub(super) redecl: RedeclTracker<'a>,
     /// Active iterative traversal worklist.
     pub(super) stack: Vec<VisitTask<'a>>,
     /// Present `ESTree` node kinds accumulated during early-syntax traversal.
@@ -78,7 +78,7 @@ pub(super) struct EarlySyntaxChecker<'a, 'out> {
 
 /// Whether `directives` contains a `"use strict"` prologue directive.
 #[inline]
-fn has_use_strict(directives: &[oxc_ast::ast::Directive<'_>]) -> Flag {
+pub(super) fn has_use_strict(directives: &[oxc_ast::ast::Directive<'_>]) -> Flag {
     if directives
         .iter()
         .any(|dir| dir.directive.as_str() == "use strict")
@@ -423,7 +423,7 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
 
     /// Mark the header kinds (`TSModuleDeclaration` + id) of a `TSModuleDeclaration`.
     #[inline]
-    fn mark_ts_module_header(&mut self, module_decl: &TSModuleDeclaration<'_>) {
+    pub(super) fn mark_ts_module_header(&mut self, module_decl: &TSModuleDeclaration<'_>) {
         self.present.mark(Node::TSModuleDeclaration);
         match &module_decl.id {
             TSModuleDeclarationName::Identifier(_) => self.present.mark(Node::Identifier),
@@ -681,7 +681,7 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
                 }
             }
             VisitTask::TsModule(module_decl, strict) => {
-                self.visit_ts_module(module_decl, strict)?;
+                super::early_syntax_nodes::visit_ts_module(self, module_decl, strict)?;
             }
             VisitTask::Stmt(stmt, strict) => {
                 self.strict = strict;
@@ -716,44 +716,6 @@ impl<'a> EarlySyntaxChecker<'a, '_> {
                 self.present.mark(Node::JSXClosingFragment);
                 self.strict = strict;
                 EarlySyntaxExpr(self).push_jsx_children(&frag.children);
-            }
-        }
-        Ok(())
-    }
-
-    /// Enter a `TsModule` scope for a namespace block or nested dotted namespace declaration.
-    fn visit_ts_module(
-        &mut self,
-        module_decl: &'a TSModuleDeclaration<'a>,
-        strict: ScriptStrictness,
-    ) -> Result<(), WalkError> {
-        let Some(body) = &module_decl.body else {
-            return Ok(());
-        };
-        match body {
-            TSModuleDeclarationBody::TSModuleBlock(block) => {
-                self.present.mark(Node::TSModuleBlock);
-                if !block.directives.is_empty() {
-                    self.present.mark(Node::ExpressionStatement);
-                    self.present.mark(Node::Literal);
-                }
-                let inner_strict = if strict == ScriptStrictness::Strict
-                    || has_use_strict(&block.directives) == Flag::Raised
-                {
-                    ScriptStrictness::Strict
-                } else {
-                    ScriptStrictness::Sloppy
-                };
-                self.redecl.enter_scope(ScopeKind::TsModule, inner_strict)?;
-                self.stack.push(VisitTask::PopScope);
-                self.stack.push(VisitTask::Stmts(&block.body, inner_strict));
-            }
-            TSModuleDeclarationBody::TSModuleDeclaration(inner) => {
-                self.mark_ts_module_header(inner);
-                self.redecl.enter_scope(ScopeKind::TsModule, strict)?;
-                self.stack.push(VisitTask::PopScope);
-                RedeclBinder(&mut self.redecl).bind_ts_module(inner, self.out)?;
-                self.stack.push(VisitTask::TsModule(inner, strict));
             }
         }
         Ok(())
