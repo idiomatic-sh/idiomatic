@@ -2,6 +2,7 @@
 
 mod field;
 
+use super::super::types::{BranchTarget, TrailIndex, TrieFrame};
 use super::DecisionDagState;
 use super::dag_emit::{DagEmitMut, DagTrail, LeafEmitReq, emit_direct_hit, emit_resume_hit};
 use super::gates::{
@@ -11,18 +12,17 @@ use super::lookup::{
     kind_lut_all_dead, kind_lut_get, live_or_empty, lookup_split, split_branches_all_dead,
     trie_is_empty, trie_is_live,
 };
-use super::stack::{PoppedFrame, TrailPush, TrieFrame, TrieFrameStack};
+use super::stack::{PoppedFrame, TrieFrameStack};
 use crate::direct_match::concepts::decision_dag::interface::{DecisionDagInput, DecisionDagOutput};
 use crate::direct_match::concepts::screener::types::ActiveScreenView;
 use crate::direct_match::concepts::vm_ir::schema::{TRIE_EMPTY, TrieId};
-use crate::direct_match::concepts::vm_ir::trie::eval::is_terminal_leaf;
 use crate::direct_match::concepts::vm_ir::trie::{
     DirectLeafData, KindLut, LeafOverrideLookup, MultiLeafData, ResumeLeafData, SplitKey, TrieNode,
 };
 use crate::direct_match::schema::{BitWord, ClauseId, DedupGen};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, NodeFacts};
+use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{FieldCode, Flag};
 
 /// Zero-overhead iterator over set bit positions (`0..64`) of a single `u64` word.
@@ -44,7 +44,7 @@ impl Iterator for SetBits {
 
 /// Fields unpacked from `TrieNode::Field`.
 pub(super) struct FieldBranch<'a> {
-    /// Syntax field queried on `cursor.cur`.
+    /// Syntax field queried on the active register.
     field: FieldCode,
     /// Kind lookup table for matching field children.
     by_kind: &'a KindLut,
@@ -62,10 +62,8 @@ pub(super) struct FieldBranch<'a> {
 
 /// Mutable register-carrying traversal cursor threaded through per-node trie dispatch steps.
 pub(super) struct DispatchCursor<'a, 'out, Node> {
-    /// Current syntax node under inspection.
-    pub(super) cur: Node,
-    /// Cached node facts for `cur`.
-    pub(super) cur_facts: NodeFacts,
+    /// Active path register. Resetting to the root preserves earlier captures.
+    pub(super) register: TrailIndex,
     /// Current trie node identifier.
     pub(super) cur_id: TrieId,
     /// Current deduplication generation for non-capturing clauses.
@@ -107,13 +105,11 @@ impl<Node: Copy> DispatchCursor<'_, '_, Node> {
     pub(super) fn push_if_live(&mut self, trie_live: &[BitWord], id: TrieId) {
         if trie_is_empty(id) == Flag::Lowered && trie_is_live(trie_live, id) == Flag::Raised {
             self.stack.push(TrieFrame {
-                cur: self.cur,
-                cur_facts: self.cur_facts,
                 id,
                 dedup_gen: self.dedup_gen,
                 non_cap_dedup_gen: self.non_cap_dedup_gen,
-                trail_len: self.trail.len(),
-                trail_push: TrailPush::None,
+                mark: self.trail.mark(),
+                target: BranchTarget::Register(self.register),
             });
         }
     }
@@ -418,13 +414,8 @@ impl<Node: Copy> DispatchCursor<'_, '_, Node> {
             self.cur_id = live_or_empty(trie_live, wildcard);
             return Ok(());
         }
-        let sub = match lookup_split(tree, input, key, self.cur, self.cur_facts) {
-            Ok(id) => id,
-            Err(err) => {
-                self.stack.reset();
-                return Err(err);
-            }
-        };
+        let (current, facts) = self.trail.full_at(tree, self.register)?;
+        let sub = lookup_split(tree, input, key, current, facts)?;
         if trie_is_empty(sub) == Flag::Lowered && trie_is_live(trie_live, sub) == Flag::Raised {
             if trie_is_empty(wildcard) == Flag::Lowered {
                 self.push_if_live(trie_live, wildcard);
@@ -438,21 +429,18 @@ impl<Node: Copy> DispatchCursor<'_, '_, Node> {
 
     /// Evaluate a `TrieNode::Parent` dispatch node, binding the ascended parent onto `self.trail`.
     #[inline(never)]
-    fn step_parent_node<T>(
+    fn step_parent_node(
         &mut self,
-        tree: &T,
         active: ActiveScreenView<'_>,
         input: &DecisionDagInput<'_, Node>,
         steps: u8,
         by_kind: &KindLut,
         wildcard: TrieId,
-    ) where
-        T: SyntaxTreeServicePort<Node = Node>,
-    {
+    ) -> Result<(), WalkError> {
         let trie_live = active.trie_live;
         if kind_lut_all_dead(active, by_kind) == Flag::Raised {
             self.cur_id = live_or_empty(trie_live, wildcard);
-            return;
+            return Ok(());
         }
         let step_n = usize::from(steps);
         if let Some(anc_idx) = input.ancestors.len().checked_sub(step_n)
@@ -461,19 +449,13 @@ impl<Node: Copy> DispatchCursor<'_, '_, Node> {
             let sub_live = live_or_empty(trie_live, kind_lut_get(by_kind, par.kind));
             if trie_is_empty(sub_live) == Flag::Lowered {
                 self.push_if_live(trie_live, wildcard);
-                if is_terminal_leaf(&input.program.body.trie_arena, sub_live) == Flag::Lowered {
-                    let par_facts = tree.node(par.node);
-                    self.cur = par.node;
-                    self.cur_facts = par_facts;
-                    self.trail.push_full(par.node, par_facts);
-                } else {
-                    self.trail.push_node_only(par.node);
-                }
+                self.register = self.trail.push(par.node)?;
                 self.cur_id = sub_live;
-                return;
+                return Ok(());
             }
         }
         self.cur_id = live_or_empty(trie_live, wildcard);
+        Ok(())
     }
 
     /// Evaluate a `TrieNode::ChildKind` dispatch node.
@@ -484,16 +466,17 @@ impl<Node: Copy> DispatchCursor<'_, '_, Node> {
         active: ActiveScreenView<'_>,
         by_kind: &KindLut,
         wildcard: TrieId,
-    ) where
+    ) -> Result<(), WalkError>
+    where
         T: SyntaxTreeServicePort<Node = Node>,
     {
         let trie_live = active.trie_live;
         if kind_lut_all_dead(active, by_kind) == Flag::Raised {
             self.cur_id = live_or_empty(trie_live, wildcard);
-            return;
+            return Ok(());
         }
         let base = self.field_buf.len();
-        tree.children(self.cur, self.field_buf);
+        tree.children(self.trail.node_at(self.register)?, self.field_buf);
         let end = self.field_buf.len();
         let mut pushed_any = Flag::Lowered;
         if base < end {
@@ -518,13 +501,11 @@ impl<Node: Copy> DispatchCursor<'_, '_, Node> {
                         pushed_any = Flag::Raised;
                     }
                     self.stack.push(TrieFrame {
-                        cur: self.cur,
-                        cur_facts: self.cur_facts,
                         id: sub_live,
                         dedup_gen: cur_gen,
                         non_cap_dedup_gen: cur_non_cap_gen,
-                        trail_len: self.trail.len(),
-                        trail_push: TrailPush::None,
+                        mark: self.trail.mark(),
+                        target: BranchTarget::Register(self.register),
                     });
                 }
             }
@@ -535,6 +516,7 @@ impl<Node: Copy> DispatchCursor<'_, '_, Node> {
         } else {
             TRIE_EMPTY
         };
+        Ok(())
     }
 
     /// Drive the single canonical explicit-stack cursor loop starting from a verified-live `first_node`.
@@ -580,8 +562,7 @@ impl<Node: Copy> DispatchCursor<'_, '_, Node> {
                 }
                 TrieNode::Leaf(leaf) => self.step_leaf(tree, active, input, leaf)?,
                 TrieNode::ResetToRoot { next } => {
-                    self.cur = input.root;
-                    self.cur_facts = input.root_facts;
+                    self.register = TrailIndex(0);
                     self.cur_id = live_or_empty(active.trie_live, *next);
                 }
                 TrieNode::Field {
@@ -606,42 +587,35 @@ impl<Node: Copy> DispatchCursor<'_, '_, Node> {
                         wildcard: *wildcard,
                         stream_children: *stream_children,
                     },
-                ),
+                )?,
                 TrieNode::Parent {
                     steps,
                     by_kind,
                     wildcard,
                 } => {
-                    self.step_parent_node(tree, active, input, *steps, by_kind, *wildcard);
+                    self.step_parent_node(active, input, *steps, by_kind, *wildcard)?;
                 }
                 TrieNode::ChildKind { by_kind, wildcard } => {
-                    self.step_child_kind_node(tree, active, by_kind, *wildcard);
+                    self.step_child_kind_node(tree, active, by_kind, *wildcard)?;
                 }
             }
             if trie_is_empty(self.cur_id) == Flag::Raised {
                 let PoppedFrame::Frame(frame) = self.stack.pop() else {
                     return Ok(());
                 };
-                self.cur = frame.cur;
-                self.cur_facts = frame.cur_facts;
                 self.cur_id = frame.id;
                 self.dedup_gen = frame.dedup_gen;
                 self.non_cap_dedup_gen = frame.non_cap_dedup_gen;
-                self.trail.truncate(frame.trail_len);
-                match frame.trail_push {
-                    TrailPush::None => {}
-                    TrailPush::PushFull => self.trail.push_full(frame.cur, frame.cur_facts),
-                    TrailPush::PushNodeOnly => self.trail.push_node_only(frame.cur),
-                }
+                self.trail.rewind(frame.mark);
+                self.register = match frame.target {
+                    BranchTarget::Register(register) => register,
+                    BranchTarget::Child(child) => self.trail.push(child)?,
+                };
             }
             let Ok(node_idx) = usize::try_from(self.cur_id.0) else {
-                self.stack.reset();
                 return Err(WalkError::Library);
             };
-            let Some(next_node) = arena.get(node_idx) else {
-                self.stack.reset();
-                return Err(WalkError::Library);
-            };
+            let next_node = arena.get(node_idx).ok_or(WalkError::Library)?;
             node = next_node;
         }
     }

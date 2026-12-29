@@ -4,13 +4,14 @@ use super::{DispatchCursor, FieldBranch};
 use crate::direct_match::concepts::decision_dag::service::lookup::{
     kind_lut_all_dead, kind_lut_get, live_or_empty, trie_is_empty,
 };
-use crate::direct_match::concepts::decision_dag::service::stack::{TrailPush, TrieFrame};
+use crate::direct_match::concepts::decision_dag::types::{BranchTarget, TrailIndex, TrieFrame};
 use crate::direct_match::concepts::screener::types::ActiveScreenView;
 use crate::direct_match::concepts::vm_ir::schema::{TRIE_EMPTY, TrieId};
 use crate::direct_match::concepts::vm_ir::trie::eval::is_terminal_leaf;
 use crate::direct_match::concepts::vm_ir::trie::{KindLut, TrieNode};
 use crate::direct_match::schema::{BitWord, DedupGen};
 use ryo_language::Flag;
+use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{FieldChild, KindMask};
 
@@ -31,7 +32,7 @@ struct MultiFieldCtx<'a> {
     /// Raised iff children must stream without kind deduplication.
     streaming: Flag,
     /// Base trail length restored before pushing each child.
-    base_trail_len: u8,
+    base_mark: TrailIndex,
     /// Non-capturing deduplication generation for pushed children.
     cur_gen: DedupGen,
     /// Capturing/streaming deduplication generation for pushed children.
@@ -62,11 +63,11 @@ fn step_absent_field<Node>(
 fn step_single_field_child<T>(
     cursor: &mut DispatchCursor<'_, '_, T::Node>,
     tree: &T,
-    arena: &[TrieNode],
     trie_live: &[BitWord],
     child: T::Node,
     branch: &FieldBranch<'_>,
-) where
+) -> Result<(), WalkError>
+where
     T: SyntaxTreeServicePort,
 {
     let child_kind = tree.node_kind(child);
@@ -76,26 +77,15 @@ fn step_single_field_child<T>(
     let has_any = trie_is_empty(any_live) == Flag::Lowered;
     if has_sub || has_any {
         cursor.push_if_live(trie_live, branch.wildcard);
-        let sub_needs_child = has_sub && is_terminal_leaf(arena, sub_live) == Flag::Lowered;
-        let any_needs_child = has_any && is_terminal_leaf(arena, any_live) == Flag::Lowered;
-        if sub_needs_child || any_needs_child {
-            let child_facts = tree.node(child);
-            cursor.cur = child;
-            cursor.cur_facts = child_facts;
-            cursor.trail.push_full(child, child_facts);
-        } else {
-            cursor.trail.push_node_only(child);
-        }
+        cursor.register = cursor.trail.push(child)?;
         if has_sub {
             if has_any {
                 cursor.stack.push(TrieFrame {
-                    cur: cursor.cur,
-                    cur_facts: cursor.cur_facts,
                     id: any_live,
                     dedup_gen: cursor.dedup_gen,
                     non_cap_dedup_gen: cursor.non_cap_dedup_gen,
-                    trail_len: cursor.trail.len(),
-                    trail_push: TrailPush::None,
+                    mark: cursor.trail.mark(),
+                    target: BranchTarget::Register(cursor.register),
                 });
             }
             cursor.cur_id = sub_live;
@@ -105,6 +95,7 @@ fn step_single_field_child<T>(
     } else {
         cursor.cur_id = live_or_empty(trie_live, branch.wildcard);
     }
+    Ok(())
 }
 
 /// Inspect one child inside a multi-valued field and push its matching continuation frame(s).
@@ -119,64 +110,57 @@ fn push_multi_field_child<T>(
     T: SyntaxTreeServicePort,
 {
     let streaming = mctx.streaming == Flag::Raised;
-    let (sub_live, sub_is_leaf) = if mctx.has_by_kind == Flag::Raised {
+    let sub_live = if mctx.has_by_kind == Flag::Raised {
         let child_kind = tree.node_kind(child);
         if !streaming && (*seen_leaf_kinds)[child_kind] == Flag::Raised {
-            (TRIE_EMPTY, Flag::Lowered)
+            TRIE_EMPTY
         } else {
             let cand = live_or_empty(
                 mctx.trie_live,
                 kind_lut_get(mctx.branch.by_kind, child_kind),
             );
-            if trie_is_empty(cand) == Flag::Raised {
-                if !streaming {
-                    seen_leaf_kinds.extend([child_kind]);
-                }
-                (TRIE_EMPTY, Flag::Lowered)
-            } else if is_terminal_leaf(mctx.arena, cand) == Flag::Raised {
-                if !streaming {
-                    seen_leaf_kinds.extend([child_kind]);
-                }
-                (cand, Flag::Raised)
-            } else {
-                (cand, Flag::Lowered)
+            if !streaming
+                && (trie_is_empty(cand) == Flag::Raised
+                    || is_terminal_leaf(mctx.arena, cand) == Flag::Raised)
+            {
+                seen_leaf_kinds.extend([child_kind]);
             }
+            cand
         }
     } else {
-        (TRIE_EMPTY, Flag::Lowered)
+        TRIE_EMPTY
     };
     let has_sub = trie_is_empty(sub_live) == Flag::Lowered;
     if !has_sub && mctx.any_per_child == Flag::Lowered {
         return;
     }
-    let any_needs_facts = mctx.any_per_child == Flag::Raised
-        && is_terminal_leaf(mctx.arena, mctx.any_live) == Flag::Lowered;
-    let sub_needs_facts = has_sub && sub_is_leaf == Flag::Lowered;
-    let (frame_cur, frame_facts, trail_push) = if any_needs_facts || sub_needs_facts {
-        (child, tree.node(child), TrailPush::PushFull)
-    } else {
-        (child, cursor.cur_facts, TrailPush::PushNodeOnly)
-    };
     if mctx.any_per_child == Flag::Raised {
+        // The kind-specific branch runs first and appends this child.
+        // Keep its register live for the sibling branch, including any
+        // facts already resolved by that first branch.
+        let (mark, target) = if has_sub {
+            (
+                TrailIndex(mctx.base_mark.0 + 1),
+                BranchTarget::Register(mctx.base_mark),
+            )
+        } else {
+            (mctx.base_mark, BranchTarget::Child(child))
+        };
         cursor.stack.push(TrieFrame {
-            cur: frame_cur,
-            cur_facts: frame_facts,
             id: mctx.any_live,
             dedup_gen: mctx.cur_gen,
             non_cap_dedup_gen: mctx.cur_non_cap_gen,
-            trail_len: mctx.base_trail_len,
-            trail_push,
+            mark,
+            target,
         });
     }
     if has_sub {
         cursor.stack.push(TrieFrame {
-            cur: frame_cur,
-            cur_facts: frame_facts,
             id: sub_live,
             dedup_gen: mctx.cur_gen,
             non_cap_dedup_gen: mctx.cur_non_cap_gen,
-            trail_len: mctx.base_trail_len,
-            trail_push,
+            mark: mctx.base_mark,
+            target: BranchTarget::Child(child),
         });
     }
 }
@@ -215,7 +199,7 @@ fn step_multi_field_children<T>(
         Flag::Raised
     };
     if has_any || has_by_kind == Flag::Raised {
-        let base_trail_len = cursor.trail.len();
+        let base_mark = cursor.trail.mark();
         let cur_gen = cursor.advance_gen(cursor.dedup_gen);
         let cur_non_cap_gen = if streaming == Flag::Raised {
             cursor.non_cap_dedup_gen
@@ -224,13 +208,11 @@ fn step_multi_field_children<T>(
         };
         if has_any && any_is_leaf == Flag::Raised {
             cursor.stack.push(TrieFrame {
-                cur: cursor.cur,
-                cur_facts: cursor.cur_facts,
                 id: any_live,
                 dedup_gen: cur_gen,
                 non_cap_dedup_gen: cur_non_cap_gen,
-                trail_len: base_trail_len,
-                trail_push: TrailPush::None,
+                mark: base_mark,
+                target: BranchTarget::Register(cursor.register),
             });
         }
         if has_by_kind == Flag::Raised || any_per_child == Flag::Raised {
@@ -242,7 +224,7 @@ fn step_multi_field_children<T>(
                 any_per_child,
                 has_by_kind,
                 streaming,
-                base_trail_len,
+                base_mark,
                 cur_gen,
                 cur_non_cap_gen,
             };
@@ -266,7 +248,8 @@ pub(super) fn step_field_node<T>(
     arena: &[TrieNode],
     active: ActiveScreenView<'_>,
     branch: &FieldBranch<'_>,
-) where
+) -> Result<(), WalkError>
+where
     T: SyntaxTreeServicePort,
 {
     let trie_live = active.trie_live;
@@ -276,16 +259,17 @@ pub(super) fn step_field_node<T>(
         && trie_is_empty(live_or_empty(trie_live, branch.multi_only)) == Flag::Raised
     {
         cursor.cur_id = live_or_empty(trie_live, branch.wildcard);
-        return;
+        return Ok(());
     }
-    match tree.field_child(cursor.cur, branch.field) {
+    let owner = cursor.trail.node_at(cursor.register)?;
+    match tree.field_child(owner, branch.field) {
         FieldChild::Absent => step_absent_field(cursor, trie_live, branch.absent, branch.wildcard),
         FieldChild::Single(child) => {
-            step_single_field_child(cursor, tree, arena, trie_live, child, branch);
+            step_single_field_child(cursor, tree, trie_live, child, branch)?;
         }
         FieldChild::Multiple => {
             let base = cursor.field_buf.len();
-            tree.field_children(cursor.cur, branch.field, cursor.field_buf);
+            tree.field_children(owner, branch.field, cursor.field_buf);
             let end = cursor.field_buf.len();
             let count = end - base;
             if count == 0 {
@@ -295,7 +279,7 @@ pub(super) fn step_field_node<T>(
                 let single = cursor.field_buf.get(base).copied();
                 cursor.field_buf.truncate(base);
                 if let Some(child) = single {
-                    step_single_field_child(cursor, tree, arena, trie_live, child, branch);
+                    step_single_field_child(cursor, tree, trie_live, child, branch)?;
                 } else {
                     cursor.cur_id = live_or_empty(trie_live, branch.wildcard);
                 }
@@ -304,4 +288,5 @@ pub(super) fn step_field_node<T>(
             }
         }
     }
+    Ok(())
 }

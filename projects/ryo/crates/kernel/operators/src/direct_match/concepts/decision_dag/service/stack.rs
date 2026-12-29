@@ -1,44 +1,12 @@
 //! Inline-first explicit branch stack for `DecisionDagReader` (zero heap allocation in common cases).
 
-use crate::direct_match::concepts::vm_ir::schema::TrieId;
-use crate::direct_match::schema::DedupGen;
-use ryo_language::walk::concepts::syntax_tree::schema::NodeFacts;
+use super::super::types::TrieFrame;
 
 /// Inline capacity of `TrieFrameStack` before spilling to heap overflow.
 const INLINE_STACK_CAP: usize = 8;
 
 /// Maximum retained overflow capacity of `TrieFrameStack` after resetting.
 const OVERFLOW_STACK_RETAIN_CAP: usize = 32;
-
-/// How a popped `TrieFrame` updates `DispatchCursor::trail`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum TrailPush {
-    /// Rewind `trail.len` to `frame.trail_len` without pushing a new entry.
-    None,
-    /// Rewind to `frame.trail_len` and push `(frame.cur, frame.cur_facts)` as a full entry.
-    PushFull,
-    /// Rewind to `frame.trail_len` and push `frame.cur` with lazy facts resolution.
-    PushNodeOnly,
-}
-
-/// Deferred trie branch frame stored on the explicit traversal stack.
-#[derive(Clone, Copy)]
-pub(super) struct TrieFrame<Node> {
-    /// Syntax node active at this branch.
-    pub(super) cur: Node,
-    /// Cached node facts for `cur`.
-    pub(super) cur_facts: NodeFacts,
-    /// Target trie node identifier.
-    pub(super) id: TrieId,
-    /// Deduplication generation for non-capturing clauses inherited by this branch.
-    pub(super) dedup_gen: DedupGen,
-    /// Deduplication generation for capturing/streaming clauses inherited by this branch.
-    pub(super) non_cap_dedup_gen: DedupGen,
-    /// `DagTrail` watermark to restore when popping this frame.
-    pub(super) trail_len: u8,
-    /// Optional push applied to `DagTrail` immediately after rewinding to `trail_len`.
-    pub(super) trail_push: TrailPush,
-}
 
 /// Closed inline stack slot avoiding `Option` and `unsafe`.
 #[derive(Clone, Copy)]

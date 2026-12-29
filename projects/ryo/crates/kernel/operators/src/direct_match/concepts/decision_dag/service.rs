@@ -1,11 +1,5 @@
 //! Stateless profiled `DecisionDagServicePort` implementation.
 
-mod cursor;
-mod dag_emit;
-mod gates;
-mod lookup;
-mod stack;
-
 use self::cursor::DispatchCursor;
 use self::dag_emit::DagTrail;
 use self::gates::SiblingEdgesCache;
@@ -15,12 +9,19 @@ use super::interface::{
     DecisionDagInput, DecisionDagOutput, DecisionDagScratch, DecisionDagServicePort,
     DecisionDagSessionServicePort,
 };
+use super::types::TrailIndex;
 use crate::direct_match::concepts::screener::types::ActiveScreenView;
 use crate::direct_match::schema::DedupGen;
 use instrumentation::{Instruments, PointName};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{Count, Flag};
+
+mod cursor;
+mod dag_emit;
+mod gates;
+mod lookup;
+mod stack;
 
 /// Alias for internal cursor code mutating per-worker deduplication state.
 pub(super) type DecisionDagState = DecisionDagScratch;
@@ -139,8 +140,7 @@ impl<I: Instruments, T: SyntaxTreeServicePort> DecisionDagSessionServicePort<T::
                 }
                 trail.reset_root(input.root, input.root_facts);
                 let mut cursor = DispatchCursor {
-                    cur: input.root,
-                    cur_facts: input.root_facts,
+                    register: TrailIndex(0),
                     cur_id: input.trie_id,
                     dedup_gen: DedupGen(0),
                     non_cap_dedup_gen: DedupGen(0),
@@ -151,7 +151,11 @@ impl<I: Instruments, T: SyntaxTreeServicePort> DecisionDagSessionServicePort<T::
                     stack,
                     out,
                 };
-                cursor.run(tree, active, &input, root_node)
+                let result = cursor.run(tree, active, &input, root_node);
+                if result.is_err() {
+                    cursor.stack.reset();
+                }
+                result
             })
     }
 }

@@ -4,7 +4,7 @@ use super::super::factory;
 use super::super::interface::{
     DecisionDagInput, DecisionDagOutput, DecisionDagServicePort, DecisionDagSessionServicePort as _,
 };
-use super::{active_view, empty_program_with_arena};
+use super::active_view;
 use crate::direct_match::concepts::vm_ir::schema::{ClauseFastGate, TRIE_EMPTY, TrieId};
 use crate::direct_match::concepts::vm_ir::trie::{
     ClauseSet, KindLut, MultiLeafData, SplitKey, TextTrie, TrieNode,
@@ -334,7 +334,7 @@ fn child_kind_deduplicates_1000_children_to_one_step_per_distinct_kind() {
             wildcard: TRIE_EMPTY,
         },
     ];
-    let program = empty_program_with_arena(arena, vec![trivial; 4]);
+    let program = super::empty_program_with_arena(arena, vec![trivial; 4]);
     let out = dispatch_counting(&tree, &program, TrieId(4), &src);
     assert_eq!(out, vec![ClauseId(0), ClauseId(1)]);
     assert_eq!(
@@ -368,7 +368,7 @@ fn multi_valued_field_short_circuits_terminal_leaf_branches() {
             stream_children: Flag::Lowered,
         },
     ];
-    let prog_leaf = empty_program_with_arena(arena_by_kind_leaf, vec![trivial; 4]);
+    let prog_leaf = super::empty_program_with_arena(arena_by_kind_leaf, vec![trivial; 4]);
     let out_leaf = dispatch_counting(&tree, &prog_leaf, TrieId(2), &src);
     assert_eq!(out_leaf, vec![ClauseId(0), ClauseId(1), ClauseId(2)]);
     assert_eq!(
@@ -390,7 +390,7 @@ fn multi_valued_field_short_circuits_terminal_leaf_branches() {
             stream_children: Flag::Lowered,
         },
     ];
-    let prog_any_leaf = empty_program_with_arena(arena_any_leaf, vec![trivial; 6]);
+    let prog_any_leaf = super::empty_program_with_arena(arena_any_leaf, vec![trivial; 6]);
     let out_any_leaf = dispatch_counting(&tree, &prog_any_leaf, TrieId(1), &src);
     assert_eq!(out_any_leaf, vec![ClauseId(3), ClauseId(4)]);
     assert_eq!(tree.node_calls.get(), 0);
@@ -427,7 +427,8 @@ fn multi_valued_field_preserves_non_leaf_child_inspection() {
             stream_children: Flag::Lowered,
         },
     ];
-    let prog_non_leaf_by_kind = empty_program_with_arena(arena_non_leaf_by_kind, vec![trivial; 4]);
+    let prog_non_leaf_by_kind =
+        super::empty_program_with_arena(arena_non_leaf_by_kind, vec![trivial; 4]);
     let out_non_leaf_by_kind = dispatch_counting(&tree, &prog_non_leaf_by_kind, TrieId(2), &src);
     assert_eq!(
         out_non_leaf_by_kind,
@@ -460,11 +461,53 @@ fn multi_valued_field_preserves_non_leaf_child_inspection() {
             stream_children: Flag::Lowered,
         },
     ];
-    let prog_non_leaf_any = empty_program_with_arena(arena_non_leaf_any, vec![trivial; 4]);
+    let prog_non_leaf_any = super::empty_program_with_arena(arena_non_leaf_any, vec![trivial; 4]);
     let out_non_leaf_any = dispatch_counting(&tree, &prog_non_leaf_any, TrieId(2), &src);
     assert_eq!(
         out_non_leaf_any,
         vec![ClauseId(0)],
         "non-leaf any_kind branch must still inspect every child"
     );
+}
+
+#[test]
+fn multi_valued_field_reuses_one_child_register_across_splits() {
+    let (tree, src) = build_1000_child_tree();
+    let trivial = ClauseFastGate::empty();
+    let split = |next| TrieNode::Split {
+        key: SplitKey::Text(TextTrie::from(vec![(
+            b"needle".to_vec().into_boxed_slice(),
+            next,
+        )])),
+        wildcard: TRIE_EMPTY,
+    };
+    let arena = vec![
+        TrieNode::SingleLeaf {
+            cid: 0,
+            word: 0,
+            bit: 1_u64,
+            gate: trivial,
+        },
+        TrieNode::SingleLeaf {
+            cid: 1,
+            word: 0,
+            bit: 2_u64,
+            gate: trivial,
+        },
+        split(TrieId(0)),
+        split(TrieId(1)),
+        TrieNode::Field {
+            field: FieldCode(1),
+            by_kind: KindLut::One(20_u16, TrieId(2)),
+            any_kind: TrieId(3),
+            absent: TRIE_EMPTY,
+            multi_only: TRIE_EMPTY,
+            wildcard: TRIE_EMPTY,
+            stream_children: Flag::Lowered,
+        },
+    ];
+    let program = super::empty_program_with_arena(arena, vec![trivial; 2]);
+    let hits = dispatch_counting(&tree, &program, TrieId(4), &src);
+    assert_eq!(hits, vec![ClauseId(0), ClauseId(1)]);
+    assert_eq!(tree.node_calls.get(), 1_000);
 }

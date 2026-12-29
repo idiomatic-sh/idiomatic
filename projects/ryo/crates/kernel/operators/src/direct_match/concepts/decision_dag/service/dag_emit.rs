@@ -1,5 +1,6 @@
 //! Inline full-depth `DagTrail`, `DirectLeaf` hit emission, and `ResumeLeaf` handoff helpers.
 
+use super::super::types::TrailIndex;
 use super::DecisionDagState;
 use super::gates::{SiblingEdgesCache, admit_leaf_gate, gate_is_trivial, resolve_sib_edges};
 use crate::direct_match::concepts::decision_dag::interface::{
@@ -65,40 +66,33 @@ impl<Node: Copy> DagTrail<Node> {
 
     /// Return the current trail length.
     #[inline]
-    pub(super) const fn len(&self) -> u8 {
-        self.len
+    pub(super) const fn mark(&self) -> TrailIndex {
+        TrailIndex(self.len)
     }
 
-    /// Rewind the trail length back to `new_len`.
+    /// Restore the saved prefix and keep its resolved facts.
     #[inline]
-    pub(super) fn truncate(&mut self, new_len: u8) {
-        self.len = new_len.min(self.len);
+    pub(super) fn rewind(&mut self, mark: TrailIndex) {
+        self.len = mark.0.min(self.len);
     }
 
-    /// Push one node with lazy `NodeFacts` resolution onto the trail.
+    /// Append a path register. Resolve its facts only when a split or projection needs them.
     #[inline]
-    pub(super) fn push_node_only(&mut self, node: Node) {
-        let idx = usize::from(self.len);
-        if let Some(slot) = self.slots.get_mut(idx) {
-            *slot = DagTrailSlot::NodeOnly(node);
-            self.len += 1;
-        }
+    pub(super) fn push(&mut self, node: Node) -> Result<TrailIndex, WalkError> {
+        let register = self.len;
+        let slot = self
+            .slots
+            .get_mut(usize::from(register))
+            .ok_or(WalkError::Library)?;
+        *slot = DagTrailSlot::NodeOnly(node);
+        self.len += 1;
+        Ok(TrailIndex(register))
     }
 
-    /// Push one node with already-materialized `NodeFacts` onto the trail.
+    /// Read a node without materializing its facts.
     #[inline]
-    pub(super) fn push_full(&mut self, node: Node, facts: NodeFacts) {
-        let idx = usize::from(self.len);
-        if let Some(slot) = self.slots.get_mut(idx) {
-            *slot = DagTrailSlot::Full { node, facts };
-            self.len += 1;
-        }
-    }
-
-    /// Read the node handle stored at `trail_idx`.
-    #[inline]
-    pub(super) fn node_at(&self, trail_idx: u8) -> Result<Node, WalkError> {
-        let idx = usize::from(trail_idx);
+    pub(super) fn node_at(&self, trail_idx: TrailIndex) -> Result<Node, WalkError> {
+        let idx = usize::from(trail_idx.0);
         if idx >= usize::from(self.len) {
             return Err(WalkError::Library);
         }
@@ -113,12 +107,12 @@ impl<Node: Copy> DagTrail<Node> {
     pub(super) fn full_at<T>(
         &mut self,
         tree: &T,
-        trail_idx: u8,
+        trail_idx: TrailIndex,
     ) -> Result<(Node, NodeFacts), WalkError>
     where
         T: SyntaxTreeServicePort<Node = Node>,
     {
-        let idx = usize::from(trail_idx);
+        let idx = usize::from(trail_idx.0);
         if idx >= usize::from(self.len) {
             return Err(WalkError::Library);
         }
@@ -256,7 +250,7 @@ where
         anc_ref: AncKindsRef::None,
     }; MAX_VM_SLOTS];
     for (dst, bind) in buf.iter_mut().zip(plan.binds.iter()) {
-        let (node, facts) = ctx.trail.full_at(tree, bind.trail_idx)?;
+        let (node, facts) = ctx.trail.full_at(tree, TrailIndex(bind.trail_idx))?;
         *dst = BoundSlot {
             slot: Count(usize::from(bind.slot)),
             id: NodeIdentity {
@@ -362,7 +356,7 @@ where
     }
     let mut nodes = [input.root; MAX_DAG_RESUME_NODES];
     for (dst, &trail_idx) in nodes.iter_mut().zip(spec.trail_indices.iter()) {
-        *dst = ctx.trail.node_at(trail_idx)?;
+        *dst = ctx.trail.node_at(TrailIndex(trail_idx))?;
     }
     ctx.state.resume_leaf_emits += 1;
     ctx.out.resumes.push(DagResumeHit {

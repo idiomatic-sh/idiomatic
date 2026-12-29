@@ -487,3 +487,65 @@ fn invalid_trie_id_returns_walk_error_library() {
     );
     assert_eq!(out, Vec::new());
 }
+
+#[test]
+fn reset_to_root_keeps_the_deferred_child_and_restores_the_outer_wildcard() {
+    let (mut tree, _) = fast_path_test_program();
+    tree.nodes[0].span.end = Offset::from(8_u32);
+    tree.nodes[1].span.start = Offset::from(4_u32);
+    tree.nodes[1].span.end = Offset::from(8_u32);
+    tree.field_child = FieldChild::Single(1);
+    let split = |word: &[u8], next| TrieNode::Split {
+        key: SplitKey::Text(TextTrie::from(vec![(
+            word.to_vec().into_boxed_slice(),
+            next,
+        )])),
+        wildcard: TRIE_EMPTY,
+    };
+    let gate = ClauseFastGate::empty();
+    let arena = vec![
+        TrieNode::SingleLeaf {
+            cid: 0,
+            word: 0,
+            bit: 1_u64,
+            gate,
+        },
+        TrieNode::SingleLeaf {
+            cid: 1,
+            word: 0,
+            bit: 2_u64,
+            gate,
+        },
+        TrieNode::SingleLeaf {
+            cid: 2,
+            word: 0,
+            bit: 4_u64,
+            gate,
+        },
+        split(b"pingpong", TrieId(0)),
+        TrieNode::ResetToRoot { next: TrieId(3) },
+        split(b"pong", TrieId(1)),
+        split(b"pingpong", TrieId(2)),
+        TrieNode::Field {
+            field: FieldCode(1),
+            by_kind: KindLut::One(9, TrieId(4)),
+            any_kind: TrieId(5),
+            absent: TRIE_EMPTY,
+            multi_only: TRIE_EMPTY,
+            wildcard: TrieId(6),
+            stream_children: Flag::Lowered,
+        },
+    ];
+    let program = empty_program_with_arena(arena, vec![gate; 3]);
+    let live = [BitWord(u64::MAX)];
+    let req = DispatchFixture {
+        program: &program,
+        tree: &tree,
+        active: active_view(&live, &live),
+        ancestors: &[],
+        source: b"pingpong",
+    };
+    let mut hits = Vec::new();
+    run_with(&factory::new(Off), &req, TrieId(7), &mut hits);
+    assert_eq!(hits, vec![ClauseId(0), ClauseId(1), ClauseId(2)]);
+}
