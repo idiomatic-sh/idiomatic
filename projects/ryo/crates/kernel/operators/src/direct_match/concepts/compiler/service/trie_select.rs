@@ -6,6 +6,7 @@ use super::super::constants::{
     USED_HAS_SHADOWED, USED_PARENT_ASCEND, USED_QUALIFIED_NAME, WILDCARD_KIND_THRESHOLD,
 };
 use super::super::types::{Entry, ParentKinds, ParentTarget, TextSet, TrieMask, WordSlice};
+use super::trie_splits::drain::{ActiveShapeIr, active_shape_ir};
 use super::{classify, gates};
 use crate::direct_match::concepts::vm_ir::schema::{CompiledFactConst, OpSpellingFilter};
 use crate::direct_match::concepts::vm_ir::trie::ClauseSet;
@@ -145,7 +146,11 @@ pub(super) fn has_parent_ascend_candidate(
     multi_valued_fields: &MultiValuedFields,
 ) -> Flag {
     if entries.iter().any(|entry| {
-        shape_has_parent_ascend(entry.shape, max_kind, multi_valued_fields) == Flag::Raised
+        let shape = match active_shape_ir(entry) {
+            ActiveShapeIr::Ir(shape_ir) => &shape_ir.vm_shape,
+            ActiveShapeIr::Raw(raw) => raw,
+        };
+        shape_has_parent_ascend(shape, max_kind, multi_valued_fields) == Flag::Raised
     }) {
         Flag::Raised
     } else {
@@ -162,13 +167,31 @@ pub(super) fn has_remaining_root_split(
 ) -> Flag {
     let mask = used.0;
     let check = ((mask & USED_HAS_SHADOWED) == 0
-        && entries.iter().any(|entry| {
-            has_positive_semantic_edge(entry.shape, SemanticEdge::Shadowed) == Flag::Raised
+        && entries.iter().any(|entry| match active_shape_ir(entry) {
+            ActiveShapeIr::Ir(shape_ir) => shape_ir.hints.has_shadowed == Flag::Raised,
+            ActiveShapeIr::Raw(raw) => {
+                has_positive_semantic_edge(raw, SemanticEdge::Shadowed) == Flag::Raised
+            }
         }))
         || ((mask & USED_QUALIFIED_NAME) == 0
-            && entries
-                .iter()
-                .any(|entry| matches!(exact_qualified_name_set(entry.shape), TextSet::Set(_))))
+            && entries.iter().any(|entry| match active_shape_ir(entry) {
+                ActiveShapeIr::Ir(shape_ir) => {
+                    entry.atoms_rem != 0
+                        && shape_ir.atoms.iter().enumerate().any(|(idx, atom)| {
+                            (entry.atoms_rem & (1_u64 << idx)) != 0
+                                && matches!(
+                                    atom,
+                                    super::dag_ir::DagAtom::FactExact {
+                                        property: SyntaxProperty::QualifiedName,
+                                        ..
+                                    }
+                                )
+                        })
+                }
+                ActiveShapeIr::Raw(raw) => {
+                    matches!(exact_qualified_name_set(raw), TextSet::Set(_))
+                }
+            }))
         || ((mask & USED_PARENT_ASCEND) == 0
             && has_parent_ascend_candidate(entries, max_kind, multi_valued_fields) == Flag::Raised);
     if check { Flag::Raised } else { Flag::Lowered }
@@ -344,7 +367,6 @@ pub(super) fn direct_parent_kinds(shape: &CompiledShape, max_kind: Count) -> Par
                     Flag::Lowered
                 };
                 ParentKinds::Edge {
-                    edge_idx: Count(idx),
                     kinds: edge.target.kinds.as_ref(),
                     fully_proven,
                 }

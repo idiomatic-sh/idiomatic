@@ -381,7 +381,7 @@ fn bytes_eq_ascii_lower(actual: &[u8], expected_lower_ascii: &[u8]) -> Flag {
 
 /// Evaluate a compiled fact predicate directly against raw borrowed UTF-8 bytes.
 #[inline]
-pub(super) fn check_fact_test_bytes(actual: &[u8], test: &CompiledFactTest) -> Flag {
+pub(crate) fn check_fact_test_bytes(actual: &[u8], test: &CompiledFactTest) -> Flag {
     let matched = match &test.expected {
         CompiledFactConst::Number(_) => return Flag::Lowered,
         CompiledFactConst::Bytes(expected) => {

@@ -2,11 +2,15 @@
 
 pub(crate) mod dag;
 pub(crate) mod eval;
+pub(crate) mod split_data;
 
 pub(crate) use self::dag::{
     DIRECT_PLAN_ROOT_SLOT0, DagRegBind, DagResumeSpec, DagSlotBind, DirectLeafData, DirectPlan,
     DirectSlotBind, LeafOverride, LeafOverrideLookup, MAX_DAG_RESUME_NODES, MultiLeafData,
     ResumeLeafData,
+};
+pub(crate) use self::split_data::{
+    ChildFactScanData, ChildScanFact, FactRegexSplit, ScopedGuardsSplit, TextRegexSplit,
 };
 
 use super::fused::{ExactLineMap, ExcludePrefixIndex, MinLenIndex, OwnerKindMap};
@@ -432,6 +436,12 @@ pub(crate) enum SplitKey {
         /// Target child trie node when `StringDecoded` is present and not excluded.
         next: TrieId,
     },
+    /// Guard matching or excluding a regex/affix against a borrowed textual syntax fact.
+    FactRegex(Box<FactRegexSplit>),
+    /// Guard matching or excluding a regex/affix against the node's source text.
+    TextRegex(Box<TextRegexSplit>),
+    /// Guard checking hoisted scoped-ancestor guard bitmasks against `active_guards` (zero tree calls).
+    ScopedGuards(Box<ScopedGuardsSplit>),
 }
 
 /// SIMD pre-check run before a `FusedRegexChunk`'s `CompiledByteRegexSet`.
@@ -739,6 +749,8 @@ pub(crate) enum TrieNode {
         /// Unconditional wildcard trie node.
         wildcard: TrieId,
     },
+    /// Closed direct-child existence/absence scan on kind + optional borrowed-text fact.
+    ChildFactScan(Box<ChildFactScanData>),
     /// Upward parent transition (`steps` hops above the active node).
     Parent {
         /// Number of parent hops (`1` = immediate parent).

@@ -1,11 +1,13 @@
 //! Pure compiled program, profile, and hit data contracts for `direct_match`.
 
 pub(crate) mod binding_root;
+pub mod dag_contract;
 pub mod hit_slab;
 pub(crate) mod internal;
 pub mod observer;
 pub mod profile;
 
+pub use self::dag_contract::{DagCoverageSummary, DagRequiredOp, UnfusedDagOp};
 pub use self::observer::{ExecutionObserver, ProfiledObserver, QuietObserver};
 pub use self::profile::{
     ClauseOwner, ExecutionProfile, FirstStepSignature, KindFanout, MatcherBreakdown,
@@ -336,7 +338,7 @@ pub(crate) enum RowStrategy {
 pub(crate) const FG_HAS_SCOPED_GUARDS: u8 = 1 << 6;
 
 /// Positive (`req`) and negative (`forbid`) hoisted scoped-ancestor guard bitmasks for one clause.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct ClauseScopedGuards {
     /// Bitmask of scoped ancestor guards that MUST be active (`1`) for this clause to match.
     pub(crate) req: u64,

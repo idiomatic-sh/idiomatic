@@ -4,22 +4,21 @@ use super::super::super::constants::{
     ASCII_LIMIT, MAX_HAS_BYTE_DEPTH, MAX_TRIE_ARENA_NODES, USED_CHILD_KIND, USED_FIRST_BYTE,
     USED_PARENT, USED_PARENT_ASCEND, WORD_MASK, WORD_SHIFT,
 };
-use super::super::super::types::local::DagStepKind;
 use super::super::super::types::{
-    ActiveFieldEdge, BuildCtx, CompilerByte, DagPathNode, EdgeRef, Entry, KindBucket, KindCodeKey,
-    ParentTarget, RarityScore, TrieAscent, TrieBuildState, TrieChoice, TrieDepth, TrieMask,
+    BuildCtx, CompilerByte, Entry, KindBucket, KindCodeKey, ParentTarget, RarityScore, TrieAscent,
+    TrieBuildState, TrieChoice, TrieDepth, TrieMask,
 };
+use super::super::dag_ir::ClauseIr;
 use super::super::{classify, gates, trie_select};
+use super::drain::{ActiveShapeIr, active_shape_ir, consume_atom};
 use super::{compile_kind_lut, push_entry_for_kinds};
-use crate::direct_match::concepts::vm_ir::schema::{
-    CompiledNeedle, EdgeId, RequiredNeedle, TrieId,
-};
+use crate::direct_match::concepts::vm_ir::schema::{CompiledNeedle, RequiredNeedle, TrieId};
 use crate::direct_match::concepts::vm_ir::trie::{
     ClauseSet, FirstByteSplit, KindLut, SplitKey, TrieNode,
 };
 use crate::direct_match::schema::internal::{CompiledShape, MAX_VM_REGS};
 use rustc_hash::FxHashMap;
-use ryo_language::{Count, Flag};
+use ryo_language::{Count, Flag, KindBits};
 use ryo_plan::pattern_plan::types::{EdgePath, MatchElement, Navigation};
 use ryo_relations::description::types::MultiValuedFields;
 
@@ -51,35 +50,76 @@ fn needle_group_common_mask(alts: &[CompiledNeedle]) -> [u64; 4] {
     common
 }
 
-/// Computes the 256-bit mask of all bytes required by at least one needle disjunction on `shape`.
-fn shape_required_byte_mask(shape: &CompiledShape) -> [u64; 4] {
-    let mut required = [0_u64; 4];
-    for RequiredNeedle::AnyOf(alts) in &shape.required_needles {
-        let common = needle_group_common_mask(alts);
-        required[0] |= common[0];
-        required[1] |= common[1];
-        required[2] |= common[2];
-        required[3] |= common[3];
+/// Computes the 256-bit mask of all bytes required by at least one needle disjunction on `entry`.
+fn entry_required_byte_mask(entry: &Entry<'_>) -> [u64; 4] {
+    match active_shape_ir(entry) {
+        ActiveShapeIr::Ir(shape_ir) => shape_ir.hints.required_byte_mask,
+        ActiveShapeIr::Raw(shape) => {
+            let mut required = [0_u64; 4];
+            for RequiredNeedle::AnyOf(alts) in &shape.required_needles {
+                let common = needle_group_common_mask(alts);
+                required[0] |= common[0];
+                required[1] |= common[1];
+                required[2] |= common[2];
+                required[3] |= common[3];
+            }
+            required
+        }
     }
-    required
 }
 
-/// Finds the narrowest direct positive `Child` edge on `shape`, if any.
-fn best_child_edge(shape: &CompiledShape, max_kind: Count) -> EdgeRef<'_> {
-    match shape
-        .edges
-        .iter()
-        .filter(|ed| {
-            classify::pos_seal(ed.seal) == Flag::Raised
-                && ed.navigation == Navigation::Child
-                && matches!(ed.through, EdgePath::Direct)
-                && ed.target.element == MatchElement::Node
-                && trie_select::is_narrow_kind_set(&ed.target, max_kind) == Flag::Raised
-        })
-        .min_by_key(|ed| ed.target.kinds.len())
-    {
-        Some(ed) => EdgeRef::Found(ed),
-        None => EdgeRef::Absent,
+/// Extract the ASCII first-byte mask hint for `entry`.
+fn entry_first_byte_info(entry: &Entry<'_>) -> gates::FirstByteInfo {
+    match active_shape_ir(entry) {
+        ActiveShapeIr::Ir(shape_ir) => shape_ir.hints.first_byte,
+        ActiveShapeIr::Raw(shape) => gates::shape_first_byte_info(shape),
+    }
+}
+
+/// Extract narrow positive direct child kinds (and optional `ClosedChildScan` atom bit) for `ChildKind`.
+enum ChildKindPick<'a> {
+    /// Entry has no narrow positive direct child edge.
+    Absent,
+    /// Narrow direct child kinds plus optional `DagAtom::ClosedChildScan` bit (`u8::MAX` if none).
+    Found {
+        /// Allowed narrow child kinds.
+        kinds: &'a [KindBits],
+        /// Optional atom bit discharged by taking this `ChildKind` branch (`u8::MAX` if filter-only).
+        atom_bit: u8,
+    },
+}
+
+/// Inspect `entry` for a narrow direct positive `Child` edge eligible for `TrieNode::ChildKind`.
+fn extract_entry_child_kinds<'a>(entry: &Entry<'a>, max_kind: Count) -> ChildKindPick<'a> {
+    match active_shape_ir(entry) {
+        ActiveShapeIr::Ir(shape_ir) => {
+            if shape_ir.hints.child_kind_hint.is_empty() {
+                ChildKindPick::Absent
+            } else {
+                ChildKindPick::Found {
+                    kinds: shape_ir.hints.child_kind_hint.as_ref(),
+                    atom_bit: shape_ir.hints.child_kind_atom_idx,
+                }
+            }
+        }
+        ActiveShapeIr::Raw(shape) => match shape
+            .edges
+            .iter()
+            .filter(|ed| {
+                classify::pos_seal(ed.seal) == Flag::Raised
+                    && ed.navigation == Navigation::Child
+                    && matches!(ed.through, EdgePath::Direct)
+                    && ed.target.element == MatchElement::Node
+                    && trie_select::is_narrow_kind_set(&ed.target, max_kind) == Flag::Raised
+            })
+            .min_by_key(|ed| ed.target.kinds.len())
+        {
+            Some(ed) => ChildKindPick::Found {
+                kinds: ed.target.kinds.as_ref(),
+                atom_bit: u8::MAX,
+            },
+            None => ChildKindPick::Absent,
+        },
     }
 }
 
@@ -149,7 +189,7 @@ pub(in super::super) fn build_first_byte_split(
         Vec::with_capacity(entries.len());
     let mut wildcard = Vec::with_capacity(entries.len());
     for (idx, &entry) in entries.iter().enumerate() {
-        let info = gates::shape_first_byte_info(entry.shape);
+        let info = entry_first_byte_info(&entry);
         if info.mask.0 == [u64::MAX; 2] {
             wildcard.push(entry);
         } else {
@@ -276,7 +316,7 @@ pub(in super::super) fn build_has_byte_split(
     }
     let mut counts = ByteCounts([0_u16; 256]);
     for entry in entries {
-        let required = shape_required_byte_mask(entry.shape);
+        let required = entry_required_byte_mask(entry);
         counts.add_word(0, required[0] & !excluded_mask[0]);
         counts.add_word(64, required[1] & !excluded_mask[1]);
         counts.add_word(128, required[2] & !excluded_mask[2]);
@@ -305,7 +345,7 @@ pub(in super::super) fn build_has_byte_split(
     let best_word_idx = usize::from(best_byte >> WORD_SHIFT);
     let best_bit_mask = 1_u64 << (best_byte & WORD_MASK);
     for &entry in entries {
-        let mask = shape_required_byte_mask(entry.shape);
+        let mask = entry_required_byte_mask(&entry);
         if mask
             .get(best_word_idx)
             .is_some_and(|&word| (word & best_bit_mask) != 0)
@@ -335,6 +375,14 @@ pub(in super::super) fn build_has_byte_split(
     ))
 }
 
+/// Borrow the underlying `CompiledShape` containing any remaining non-empty `Parent` edges for `entry`.
+fn entry_parent_source_shape<'a>(entry: &Entry<'a>) -> &'a CompiledShape {
+    match active_shape_ir(entry) {
+        ActiveShapeIr::Ir(shape_ir) => &shape_ir.vm_shape,
+        ActiveShapeIr::Raw(shape) => shape,
+    }
+}
+
 /// Counts discriminated and total entries eligible for a `steps`-hop parent ascent split.
 fn score_parent_ascend_steps(
     entries: &[Entry<'_>],
@@ -345,8 +393,9 @@ fn score_parent_ascend_steps(
     let mut disc_count = 0_usize;
     let mut total_count = 0_usize;
     for entry in entries {
+        let shape = entry_parent_source_shape(entry);
         if let ParentTarget::Found { target, .. } =
-            trie_select::parent_chain_target(entry.shape, steps, max_kind)
+            trie_select::parent_chain_target(shape, steps, max_kind)
         {
             let has_disc =
                 trie_select::shape_has_parent_discriminator(target, max_kind, multi_valued_fields)
@@ -384,6 +433,25 @@ fn best_parent_ascend_steps(
     best_steps
 }
 
+/// Restore an overflowed parent-ascent entry back to its root shape view.
+fn reset_parent_overflow_entry(entry: Entry<'_>) -> Entry<'_> {
+    let (node_idx, raw_shape) = match entry.ir {
+        ClauseIr::Node(ir) => (
+            0_u16,
+            ir.nodes
+                .first()
+                .map_or(entry.raw_shape, |root_ir| &root_ir.vm_shape),
+        ),
+        ClauseIr::Passthrough { .. } => (u16::MAX, entry.raw_shape),
+    };
+    Entry {
+        raw_shape,
+        node_idx,
+        atoms_rem: entry.root_atoms_rem,
+        ..entry
+    }
+}
+
 /// Attempts to build a 1- to 4-step `Parent` ascent split at root depth.
 pub(in super::super) fn build_parent_ascend_split(
     state: &mut TrieBuildState,
@@ -404,8 +472,9 @@ pub(in super::super) fn build_parent_ascend_split(
     let mut by_kind: Vec<Vec<Entry<'_>>> = vec![Vec::new(); ctx.max_kind.0];
     let mut wildcard = Vec::with_capacity(entries.len());
     for &entry in entries {
+        let shape = entry_parent_source_shape(&entry);
         if let ParentTarget::Found { kinds, target } =
-            trie_select::parent_chain_target(entry.shape, best_steps, ctx.max_kind)
+            trie_select::parent_chain_target(shape, best_steps, ctx.max_kind)
             && (best_steps >= 2
                 || trie_select::shape_has_parent_discriminator(
                     target,
@@ -414,10 +483,9 @@ pub(in super::super) fn build_parent_ascend_split(
                 ) == Flag::Raised)
         {
             let next = Entry {
-                shape: target,
-                active_field: ActiveFieldEdge::None,
-                cur_trail_idx: ctx.trail_len,
-                cur_edge_id: EdgeId(0),
+                raw_shape: target,
+                node_idx: u16::MAX,
+                atoms_rem: 0,
                 ..entry
             };
             push_entry_for_kinds(&mut by_kind, kinds, next);
@@ -449,6 +517,7 @@ pub(in super::super) fn build_parent_ascend_split(
         multi_valued_fields: ctx.multi_valued_fields,
         binding_target_source: ctx.binding_target_source,
         in_multi_field: ctx.in_multi_field,
+        after_child_kind: ctx.after_child_kind,
         ascent: TrieAscent::AscendedParent,
     };
     let fb_mask = TrieMask(ctx.used_mask.0 | USED_PARENT_ASCEND);
@@ -458,13 +527,12 @@ pub(in super::super) fn build_parent_ascend_split(
         ..ctx
     };
     let compiled = compile_kind_lut(state, buckets, par_ctx);
-    wildcard.extend(compiled.overflow.into_iter().map(|entry| Entry {
-        shape: entry.root,
-        active_field: ActiveFieldEdge::None,
-        cur_trail_idx: 0,
-        cur_edge_id: EdgeId(0),
-        ..entry
-    }));
+    wildcard.extend(
+        compiled
+            .overflow
+            .into_iter()
+            .map(reset_parent_overflow_entry),
+    );
     let wild_id = state.build_node(&wildcard, fb_ctx);
     if matches!(compiled.lut, KindLut::Empty) {
         TrieChoice::Built(wild_id)
@@ -495,9 +563,9 @@ pub(in super::super) fn build_child_kind_split(
     let eligible = entries
         .iter()
         .filter(|entry| {
-            matches!(
-                best_child_edge(entry.shape, ctx.max_kind),
-                EdgeRef::Found(_)
+            !matches!(
+                extract_entry_child_kinds(entry, ctx.max_kind),
+                ChildKindPick::Absent
             )
         })
         .count();
@@ -507,21 +575,21 @@ pub(in super::super) fn build_child_kind_split(
     let mut by_kind: Vec<Vec<Entry<'_>>> = vec![Vec::new(); ctx.max_kind.0];
     let mut wildcard = Vec::with_capacity(entries.len());
     for &entry in entries {
-        if let EdgeRef::Found(ed) = best_child_edge(entry.shape, ctx.max_kind) {
-            let path_head = state.push_path(DagPathNode {
-                parent: entry.path_head,
-                trail_idx: entry.cur_trail_idx,
-                src_trail_idx: entry.cur_trail_idx,
-                kind: DagStepKind::ChildKindBarrier,
-            });
-            let next = Entry { path_head, ..entry };
-            push_entry_for_kinds(&mut by_kind, &ed.target.kinds, next);
-        } else {
-            wildcard.push(entry);
+        match extract_entry_child_kinds(&entry, ctx.max_kind) {
+            ChildKindPick::Found { kinds, atom_bit } => {
+                let next = if atom_bit == u8::MAX {
+                    entry
+                } else {
+                    consume_atom(entry, usize::from(atom_bit))
+                };
+                push_entry_for_kinds(&mut by_kind, kinds, next);
+            }
+            ChildKindPick::Absent => wildcard.push(entry),
         }
     }
     let next_ctx = BuildCtx {
         used_mask: TrieMask(ctx.used_mask.0 | USED_CHILD_KIND),
+        after_child_kind: Flag::Raised,
         ..ctx
     };
     let buckets: Vec<KindBucket<'_>> = by_kind
@@ -536,7 +604,22 @@ pub(in super::super) fn build_child_kind_split(
         })
         .collect();
     let compiled = compile_kind_lut(state, buckets, next_ctx);
-    wildcard.extend(compiled.overflow);
+    // Restore ClosedChildScan bit on any overflow entries so drain_remaining_dag_atom handles them.
+    for entry in compiled.overflow {
+        if let ActiveShapeIr::Ir(shape_ir) = active_shape_ir(&entry)
+            && shape_ir.hints.child_kind_atom_idx != u8::MAX
+        {
+            let mut restored = entry;
+            let bit = usize::from(shape_ir.hints.child_kind_atom_idx);
+            restored.atoms_rem |= 1_u64 << bit;
+            if restored.node_idx == 0 {
+                restored.root_atoms_rem |= 1_u64 << bit;
+            }
+            wildcard.push(restored);
+        } else {
+            wildcard.push(entry);
+        }
+    }
     let wild_id = state.build_node(&wildcard, next_ctx);
     if matches!(compiled.lut, KindLut::Empty) {
         TrieChoice::Built(wild_id)

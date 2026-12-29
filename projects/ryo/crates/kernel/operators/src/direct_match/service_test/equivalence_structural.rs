@@ -288,6 +288,7 @@ fn program_max_kind_lut_slots(trie_arena: &[TrieNode]) -> usize {
             | TrieNode::Split { .. }
             | TrieNode::Field { .. }
             | TrieNode::ChildKind { .. }
+            | TrieNode::ChildFactScan(_)
             | TrieNode::Parent { .. }
             | TrieNode::ResetToRoot { .. } => None,
         })

@@ -581,43 +581,56 @@ fn build_dag_differential_plans() -> Vec<MatchPlan> {
     dag_plans
 }
 
-fn demote_dag_to_plain_matcher(prog: &DirectProgram) -> DirectProgram {
-    let mut plain = prog.clone();
-    for node in &mut plain.body.trie_arena {
-        match node {
-            TrieNode::DirectLeaf(data) => {
-                *node = TrieNode::SingleLeaf {
-                    cid: data.cid,
-                    word: data.word,
-                    bit: data.bit,
-                    gate: data.gate,
-                };
+/// Brute-force reference evaluator for the 3 multi-field `DirectLeaf`/`ResumeLeaf` plans appended
+/// to `build_dag_differential_plans`.
+fn eval_extra_dag_plans_reference(
+    provider: &FixtureProvider,
+    base_rule_count: usize,
+) -> Vec<DirectHit> {
+    let tree = ReferenceTree::new(provider);
+    let mut expected = Vec::new();
+    let mut seen: Vec<(usize, usize)> = Vec::new();
+    let mut push_unique = |rule_idx: usize, node_idx: usize| {
+        if !seen.contains(&(rule_idx, node_idx)) {
+            seen.push((rule_idx, node_idx));
+            expected.push(tree.hit_for(rule_idx, node_idx));
+        }
+    };
+    for cur in &provider.nodes {
+        if cur.facts.kind == KindBits(K_BLOCK) {
+            for &child in &cur.children {
+                let cnode = &provider.nodes[child];
+                if cnode.facts.field == FieldCode(1) && cnode.facts.kind == KindBits(K_CALL) {
+                    for &grand in &cnode.children {
+                        let gnode = &provider.nodes[grand];
+                        if gnode.facts.field == FieldCode(1)
+                            && gnode.facts.kind == KindBits(K_IDENT)
+                        {
+                            push_unique(base_rule_count, grand);
+                        }
+                    }
+                    let mut stack = cnode.children.clone();
+                    while let Some(desc) = stack.pop() {
+                        let dnode = &provider.nodes[desc];
+                        if dnode.facts.kind == KindBits(K_IDENT) {
+                            push_unique(base_rule_count + 2, desc);
+                        }
+                        stack.extend(&dnode.children);
+                    }
+                }
             }
-            TrieNode::ResumeLeaf(data) => {
-                *node = TrieNode::SingleLeaf {
-                    cid: data.cid,
-                    word: data.word,
-                    bit: data.bit,
-                    gate: data.gate,
-                };
+        }
+        if cur.facts.kind == KindBits(K_CALL) {
+            for &child in &cur.children {
+                let cnode = &provider.nodes[child];
+                if cnode.facts.field == FieldCode(1) && cnode.facts.kind == KindBits(K_IDENT) {
+                    push_unique(base_rule_count + 1, child);
+                }
             }
-            TrieNode::Leaf(multi) => {
-                multi.overrides_start = 0;
-                multi.overrides_len = 0;
-            }
-            TrieNode::Field {
-                stream_children, ..
-            } => {
-                *stream_children = Flag::Lowered;
-            }
-            TrieNode::SingleLeaf { .. }
-            | TrieNode::Split { .. }
-            | TrieNode::ChildKind { .. }
-            | TrieNode::Parent { .. }
-            | TrieNode::ResetToRoot { .. } => {}
         }
     }
-    plain
+    expected.sort_unstable();
+    expected
 }
 
 #[test]
@@ -626,14 +639,23 @@ fn differential_fused_decision_dag_direct_and_resume_vs_plain_matcher()
     let started = Instant::now();
     let corpus_cases = corpus::build_adversarial_corpus();
     let grammar = corpus::synthetic_grammar();
+    let base_count = plans::comprehensive_pack().len();
     let dag_plans = build_dag_differential_plans();
 
     let compiler_svc = compiler::factory::new(QuietKit);
     let prog_dag = compiler_svc.compile_with_capabilities(&grammar, verbatim_caps(), &dag_plans)?;
-    let has_direct = prog_dag.body.trie_arena.iter().any(|node| {
-        matches!(node, TrieNode::DirectLeaf(_))
-            || matches!(node, TrieNode::Leaf(multi) if multi.overrides_len > 0)
-    });
+    let mut direct_cids = Vec::new();
+    for node in &prog_dag.body.trie_arena {
+        if let TrieNode::DirectLeaf(data) = node {
+            direct_cids.push(usize::from(data.cid));
+        }
+    }
+    let has_direct = !direct_cids.is_empty()
+        || prog_dag
+            .body
+            .trie_arena
+            .iter()
+            .any(|node| matches!(node, TrieNode::Leaf(multi) if multi.overrides_len > 0));
     assert!(
         has_direct,
         "compiled pack must emit DirectLeaf/Direct overrides"
@@ -642,11 +664,58 @@ fn differential_fused_decision_dag_direct_and_resume_vs_plain_matcher()
         !prog_dag.body.resume_specs.is_empty(),
         "compiled pack must emit ResumeLeaf/Resume specs"
     );
+    // Zero-fallback structural invariant: every DirectLeaf clause carries an empty VmProgram.
+    for cid in direct_cids {
+        assert!(
+            prog_dag.body.clauses[cid].vm.ops.is_empty(),
+            "DirectLeaf clause {cid} must carry zero fallback VM bytecode"
+        );
+    }
 
-    let prog_plain = demote_dag_to_plain_matcher(&prog_dag);
-    let summary = assert_programs_equivalent(&prog_dag, &prog_plain, &corpus_cases)?;
+    // 1. Compare fused multi-rule pack against compiling every plan independently (unfused).
+    let single_progs: Vec<DirectProgram> = dag_plans
+        .iter()
+        .map(|plan| {
+            compiler_svc.compile_with_capabilities(
+                &grammar,
+                verbatim_caps(),
+                std::slice::from_ref(plan),
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut total_hits = 0_usize;
+    for case in &corpus_cases {
+        let fused_hits = execute_sorted(&prog_dag, case)?;
+        let mut expected_single = Vec::new();
+        for (rule_idx, single_prog) in single_progs.iter().enumerate() {
+            for mut hit in execute_sorted(single_prog, case)? {
+                hit.rule = RuleOrdinal(rule_idx);
+                expected_single.push(hit);
+            }
+        }
+        expected_single.sort_unstable();
+        assert_eq!(
+            fused_hits, expected_single,
+            "fused DecisionDag diverged from per-plan execution on `{}`",
+            case.name
+        );
+
+        // 2. Independently verify the 3 multi-field DirectLeaf/ResumeLeaf rules against ReferenceTree.
+        let extra_actual: Vec<DirectHit> = fused_hits
+            .iter()
+            .copied()
+            .filter(|hit| hit.rule.0 >= base_count)
+            .collect();
+        let extra_expected = eval_extra_dag_plans_reference(&case.provider, base_count);
+        assert_eq!(
+            extra_actual, extra_expected,
+            "multi-field DirectLeaf/ResumeLeaf diverged from ReferenceTree on `{}`",
+            case.name
+        );
+        total_hits += fused_hits.len();
+    }
     assert!(
-        summary.total_hits.0 > 0,
+        total_hits > 0,
         "fused decision-DAG differential test must verify non-zero hits"
     );
     assert!(

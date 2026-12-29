@@ -102,7 +102,7 @@ impl FirstByteBuilder {
 }
 
 /// First-byte allow-mask paired with whether non-ASCII or empty source slices remain possible.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct FirstByteInfo {
     /// 128-bit ASCII first-byte allow mask.
     pub(super) mask: FirstByteMask,

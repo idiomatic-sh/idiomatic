@@ -1,6 +1,7 @@
 //! Compile-time (`ProgramProfile`) and live execution (`ExecutionProfile`, `WalkBreakdown`,
 //! `MatcherBreakdown`) profiling data contracts for `direct_match`.
 
+use super::dag_contract::DagCoverageSummary;
 use super::{DirectProgram, RuleOrdinal};
 use ryo_language::{KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{MatchElement, Navigation, PlanProfile, Seal};
@@ -180,6 +181,8 @@ pub struct ProgramProfile {
     pub shared_prefix_groups: Box<[SharedPrefixGroup]>,
     /// Static compile-time pre-parse screening coverage, compiled lane/chunk counts, and pruning ROI.
     pub screen_summary: ScreenSummary,
+    /// Compile-time `DecisionDag` fusion coverage audit and any unfused `DagRequired` op stop sites.
+    pub dag_coverage: DagCoverageSummary,
 }
 
 impl ProgramProfile {
@@ -213,6 +216,7 @@ impl ProgramProfile {
             rule_profiles: Box::new([]),
             shared_prefix_groups: Box::new([]),
             screen_summary: ScreenSummary::empty(),
+            dag_coverage: DagCoverageSummary::empty(),
         }
     }
 }

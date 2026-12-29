@@ -54,6 +54,11 @@ fn collapse_kind_root(trie_live: &[BitWord], arena: &[TrieNode], root_id: TrieId
             {
                 cur = *wildcard;
             }
+            TrieNode::ChildFactScan(scan)
+                if trie_is_live(trie_live, scan.next) == Flag::Lowered =>
+            {
+                cur = scan.wildcard;
+            }
             TrieNode::ResetToRoot { next } => {
                 cur = *next;
             }
@@ -64,6 +69,7 @@ fn collapse_kind_root(trie_live: &[BitWord], arena: &[TrieNode], root_id: TrieId
             | TrieNode::Split { .. }
             | TrieNode::Field { .. }
             | TrieNode::ChildKind { .. }
+            | TrieNode::ChildFactScan(_)
             | TrieNode::Parent { .. } => {
                 return cur;
             }

@@ -9,6 +9,7 @@ use super::super::super::types::local::{PruneOutcome, PruneStats};
 use super::super::super::types::{
     BuiltTries, ByteBox, CommentSpec, CompilerStr, DraftClause, ScreenRemap,
 };
+use super::super::dag_ir::{ClauseIr, ScreenPruneHints};
 use super::super::{profile, screening};
 use crate::direct_match::concepts::vm_ir::search::{CompiledByteRegex, NamedGroupLookup};
 use crate::direct_match::errors::DirectCompileError;
@@ -19,53 +20,11 @@ use crate::direct_match::schema::internal::{
 use crate::direct_match::schema::{ClauseId, CompiledClause};
 use regex_syntax::hir::{Hir, HirKind};
 use rustc_hash::FxHashSet;
-use ryo_language::{Flag, KindBits, SyntaxProperty};
-use ryo_plan::pattern_plan::types::{Comparison, EdgePath, MatchElement, Navigation};
+use ryo_language::{Flag, KindBits};
+use ryo_plan::pattern_plan::types::MatchElement;
 use ryo_relations::description::types::EscapeIntroducers;
 use ryo_table::table::types::Count;
 use std::mem;
-
-/// Returns whether a root shape has a tight source-text or identifier-name filter.
-fn has_selective_root_filter(root: &CompiledShape) -> Flag {
-    let has_src = root.source_one_of.len() == 1
-        && root
-            .source_one_of
-            .first()
-            .is_some_and(|first| !first.is_empty() && first.len() <= 16);
-    let has_name_fact = root.fact_tests.iter().any(|ft| {
-        matches!(
-            ft.property,
-            SyntaxProperty::StaticName
-                | SyntaxProperty::QualifiedName
-                | SyntaxProperty::BindingTarget
-        ) && matches!(ft.operator, Comparison::Equal | Comparison::In)
-    });
-    if has_src || has_name_fact {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
-/// Returns whether a root shape has an expensive navigation edge (semantic, descendant, ancestor,
-/// nearest, non-direct path, or parent with nested probes).
-fn has_expensive_root_edge(root: &CompiledShape) -> Flag {
-    if root.edges.iter().any(|edge| {
-        matches!(
-            edge.navigation,
-            Navigation::Declaration
-                | Navigation::Shadowed
-                | Navigation::Descendant
-                | Navigation::Ancestor
-                | Navigation::Nearest
-        ) || (edge.navigation == Navigation::Parent && !edge.target.edges.is_empty())
-            || !matches!(edge.through, EdgePath::Direct)
-    }) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
 
 /// Returns whether a literal screen group has 1..=3 long content words suitable for lazy screening.
 fn is_high_selectivity_lazy_group(group: &[ScreenId], needles: &[ByteBox]) -> Flag {
@@ -177,13 +136,13 @@ impl UnscreenedPackPruner<'_> {
         draft: &mut DraftClause,
         text_coverage: TextIndexCoverage,
         kind_coverage: KindScreenCoverage,
-        keeps_heavy_fact_screen: Flag,
+        hints: ScreenPruneHints,
     ) {
         let clause = &mut draft.clause;
         if !(draft.root.element == MatchElement::Node
             && text_coverage == TextIndexCoverage::Full
             && kind_coverage == KindScreenCoverage::Partial
-            && keeps_heavy_fact_screen == Flag::Lowered
+            && hints.keeps_heavy_fact_screen == Flag::Lowered
             && (clause.needs_cfg == Flag::Lowered || self.pack_needs.cfg == Flag::Raised)
             && (clause.needs_tokens == Flag::Lowered || self.pack_needs.tokens == Flag::Raised))
         {
@@ -193,8 +152,8 @@ impl UnscreenedPackPruner<'_> {
         if before_lit == 0 {
             return;
         }
-        if has_selective_root_filter(&draft.root) == Flag::Lowered
-            && has_expensive_root_edge(&draft.root) == Flag::Raised
+        if hints.has_selective_root_filter == Flag::Lowered
+            && hints.has_expensive_root_edge == Flag::Raised
         {
             let lazy_groups: Vec<Box<[ScreenId]>> = clause
                 .literal_groups
@@ -226,7 +185,7 @@ impl UnscreenedPackPruner<'_> {
         draft: &mut DraftClause,
         text_coverage: TextIndexCoverage,
         kind_coverage: KindScreenCoverage,
-        keeps_heavy_fact_screen: Flag,
+        hints: ScreenPruneHints,
     ) {
         let clause = &mut draft.clause;
         if clause.regex_ids.is_empty()
@@ -247,10 +206,10 @@ impl UnscreenedPackPruner<'_> {
             clause.regex_ids = Box::new([]);
         } else {
             let drop_ci = kind_coverage == KindScreenCoverage::Partial
-                && has_expensive_root_edge(&draft.root) == Flag::Lowered
-                && keeps_heavy_fact_screen == Flag::Lowered;
+                && hints.has_expensive_root_edge == Flag::Lowered
+                && hints.keeps_heavy_fact_screen == Flag::Lowered;
             let drop_general = kind_coverage == KindScreenCoverage::Partial
-                && keeps_heavy_fact_screen == Flag::Lowered;
+                && hints.keeps_heavy_fact_screen == Flag::Lowered;
             let kept: Vec<ScreenId> = clause
                 .regex_ids
                 .iter()
@@ -285,52 +244,19 @@ impl UnscreenedPackPruner<'_> {
         &mut self,
         idx: usize,
         draft: &mut DraftClause,
+        hints: ScreenPruneHints,
         text_coverage: TextIndexCoverage,
     ) {
         let kind_coverage = draft_kind_screen_coverage(&draft.root, &self.screened_kinds);
-        let keeps_heavy_fact_screen = if draft.root.element == MatchElement::Node
-            && draft
-                .root
-                .fact_tests
-                .iter()
-                .chain(
-                    draft
-                        .root
-                        .edges
-                        .iter()
-                        .flat_map(|edge| edge.target.fact_tests.iter()),
-                )
-                .any(|ft| {
-                    matches!(
-                        ft.property,
-                        SyntaxProperty::BindingTarget
-                            | SyntaxProperty::PatternStatus
-                            | SyntaxProperty::PatternIssue
-                            | SyntaxProperty::PatternClass
-                            | SyntaxProperty::PatternCharacter
-                            | SyntaxProperty::PatternReference
-                            | SyntaxProperty::PatternSequence
-                    ) || (ft.property == SyntaxProperty::StringDecoded
-                        && ft.operator == Comparison::Matches)
-                }) {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        };
-        self.prune_draft_literals(
-            idx,
-            draft,
-            text_coverage,
-            kind_coverage,
-            keeps_heavy_fact_screen,
-        );
-        self.prune_draft_regexes(draft, text_coverage, kind_coverage, keeps_heavy_fact_screen);
+        self.prune_draft_literals(idx, draft, text_coverage, kind_coverage, hints);
+        self.prune_draft_regexes(draft, text_coverage, kind_coverage, hints);
     }
 }
 
 /// Drops redundant pre-parse screens when unscreened clauses already force full parsing.
 pub(super) fn prune_screens_for_unscreened_pack(
     drafts: &mut [DraftClause],
+    clause_irs: &[ClauseIr],
     by_kind: &[Vec<ClauseId>],
     built: &BuiltTries,
     needles: &[ByteBox],
@@ -381,8 +307,9 @@ pub(super) fn prune_screens_for_unscreened_pack(
         lazy_recovered: FxHashSet::default(),
         stats: profile::empty_prune_stats(),
     };
-    for (idx, (draft, &is_text)) in drafts
+    for (idx, ((draft, ir), &is_text)) in drafts
         .iter_mut()
+        .zip(clause_irs.iter())
         .zip(built.fully_text_indexed.iter())
         .enumerate()
     {
@@ -390,7 +317,7 @@ pub(super) fn prune_screens_for_unscreened_pack(
             Flag::Raised => TextIndexCoverage::Full,
             Flag::Lowered => TextIndexCoverage::Partial,
         };
-        pruner.prune_draft(idx, draft, text_coverage);
+        pruner.prune_draft(idx, draft, ir.screen_hints(), text_coverage);
     }
     PruneOutcome {
         lazy_recovered: pruner.lazy_recovered,

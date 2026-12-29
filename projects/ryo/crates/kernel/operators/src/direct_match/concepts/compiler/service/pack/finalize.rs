@@ -4,13 +4,13 @@ use super::{
     KindBuckets, PackScreens, build_flat_token_dispatch, build_kind_clause_sets,
     build_node_token_dispatch, slots,
 };
-use crate::direct_match::concepts::compiler::service::dag_patch::PatchedDagTables;
 use crate::direct_match::concepts::compiler::service::scoped_guards::ScopedGuardTable;
 use crate::direct_match::concepts::compiler::service::{
     fused_dispatch, screening_admit, syntax_indep,
 };
 use crate::direct_match::concepts::compiler::types::{AdmitTables, BuiltTries};
 use crate::direct_match::concepts::vm_ir::schema::ClauseFastGate;
+use crate::direct_match::concepts::vm_ir::trie::{DagResumeSpec, DirectPlan, LeafOverride};
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::internal::TokenRootPresence;
 use crate::direct_match::schema::{ClauseId, CompiledClause, DirectProgramBody};
@@ -42,8 +42,14 @@ pub(super) struct FinalizeInputs {
     pub(super) buckets: KindBuckets,
     /// Compiled `DispatchTrie` arena and liveness masks.
     pub(super) built: BuiltTries,
-    /// Patched direct-emit plans, resume specs, and multi-leaf overrides.
-    pub(super) dag_tables: PatchedDagTables,
+    /// Direct-emit slot-binding plans indexed by `plan_id`.
+    pub(super) direct_plans: Box<[DirectPlan]>,
+    /// Prefix-handoff resume specs indexed by `spec_id`.
+    pub(super) resume_specs: Box<[DagResumeSpec]>,
+    /// Flat arena of sorted `(cid, LeafOverride)` slices indexed by `MultiLeafData`.
+    pub(super) leaf_overrides: Box<[(u16, LeafOverride)]>,
+    /// Per-clause flag raised iff capture slot `0` is bound strictly on root node `0`.
+    pub(super) slot0_only_on_root: Box<[Flag]>,
     /// Compiled pack-wide literal, regex, and comment screens.
     pub(super) screens: PackScreens,
     /// Pack-wide deduplicated table of hoisted closed ancestor guards.
@@ -56,12 +62,17 @@ struct RuleClassification {
     syntax_independent: Box<[Flag]>,
     /// Per-rule chunk-streaming eligibility flags.
     chunk_streamable: Box<[Flag]>,
+    /// Raised iff any clause requires semantic summary facts.
+    any_semantic_summary: Flag,
+    /// Raised iff any clause carries ancestor-count queries.
+    has_anc_count_queries: Flag,
 }
 
 /// Compute per-rule syntax-independence and chunk-streaming flags for the compiled pack.
 fn classify_rules(
     rule_count: usize,
     clauses: &[CompiledClause],
+    slot0_only_on_root: &[Flag],
     buckets: &KindBuckets,
     line_buckets: &fused_dispatch::LineDispatchBuckets,
 ) -> RuleClassification {
@@ -76,6 +87,7 @@ fn classify_rules(
         syntax_indep::compute_chunk_streamable_rules(&syntax_indep::ChunkStreamInputs {
             rule_count,
             clauses,
+            slot0_only_on_root,
             binding_root_clauses: &buckets.binding_root_clauses,
             file_clauses: &buckets.file_clauses,
             line_dispatch: &line_buckets.current,
@@ -83,9 +95,24 @@ fn classify_rules(
             line_next_dispatch: &line_buckets.next,
             rule_exclude_clauses: &buckets.rule_exclude_clauses,
         });
+    let any_semantic_summary = if clauses
+        .iter()
+        .any(|cl| cl.required_semantic.is_empty() == Flag::Lowered)
+    {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    };
+    let has_anc_count_queries = if clauses.iter().any(|cl| !cl.anc_count_queries.is_empty()) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    };
     RuleClassification {
         syntax_independent,
         chunk_streamable,
+        any_semantic_summary,
+        has_anc_count_queries,
     }
 }
 
@@ -100,7 +127,10 @@ pub(super) fn finalize_program_body(
         fast_gates,
         buckets,
         built,
-        dag_tables,
+        direct_plans,
+        resume_specs,
+        leaf_overrides,
+        slot0_only_on_root,
         screens,
         scoped_guards,
     } = inputs;
@@ -120,14 +150,6 @@ pub(super) fn finalize_program_body(
         kind_reuse_tok_sets: &kind_sets.reuse_tok,
         binding_root_clauses: &buckets.binding_root_clauses,
     })?;
-    let any_semantic_summary = if clauses
-        .iter()
-        .any(|cl| cl.required_semantic.is_empty() == Flag::Lowered)
-    {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    };
     let token_root_clauses = collect_token_root_clauses(&clauses);
     let spatial_sets = slots::intern_spatial_sets(&mut clauses)?;
     let (node_token_dispatch, node_any_token_dispatch) = build_node_token_dispatch(
@@ -140,12 +162,13 @@ pub(super) fn finalize_program_body(
         build_flat_token_dispatch(&clauses, &fast_gates, max_kind)?;
     let line_buckets =
         fused_dispatch::build_line_dispatch(&clauses, &fast_gates, &buckets.line_clauses)?;
-    let rule_class = classify_rules(rule_count, &clauses, &buckets, &line_buckets);
-    let has_anc_count_queries = if clauses.iter().any(|cl| !cl.anc_count_queries.is_empty()) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    };
+    let rule_class = classify_rules(
+        rule_count,
+        &clauses,
+        &slot0_only_on_root,
+        &buckets,
+        &line_buckets,
+    );
     let rule_exclude_clauses = buckets
         .rule_exclude_clauses
         .into_iter()
@@ -155,14 +178,14 @@ pub(super) fn finalize_program_body(
         clauses: clauses.into_boxed_slice(),
         fast_gates,
         trie_arena: built.arena.into_boxed_slice(),
-        direct_plans: dag_tables.direct_plans,
-        resume_specs: dag_tables.resume_specs,
-        leaf_overrides: dag_tables.leaf_overrides,
+        direct_plans,
+        resume_specs,
+        leaf_overrides,
         kind_tries: built.kind_tries,
         exclude_kind_tries: built.exclude_kind_tries,
         rule_exclude_clauses,
         binding_root_clauses: buckets.binding_root_clauses.into_boxed_slice(),
-        any_semantic_summary,
+        any_semantic_summary: rule_class.any_semantic_summary,
         node_token_dispatch,
         node_any_token_dispatch,
         flat_token_dispatch,
@@ -181,7 +204,7 @@ pub(super) fn finalize_program_body(
         comment_grammar: screens.comment_grammar,
         syntax_independent_rules: rule_class.syntax_independent,
         rule_chunk_streamable: rule_class.chunk_streamable,
-        has_anc_count_queries,
+        has_anc_count_queries: rule_class.has_anc_count_queries,
         scoped_guards,
         scoped_guard_kind_masks,
     })

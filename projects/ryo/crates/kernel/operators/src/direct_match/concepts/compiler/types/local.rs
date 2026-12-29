@@ -1,15 +1,15 @@
 //! Compiler-local intermediate data types used by clause, shape, edge, and pushdown passes.
 
-use crate::direct_match::concepts::vm_ir::schema::{CompiledFactConst, EdgeId, JoinAffix, TrieId};
+use crate::direct_match::concepts::vm_ir::schema::{CompiledFactConst, JoinAffix, TrieId};
 use crate::direct_match::schema::internal::{CompiledEdge, CompiledShape};
 use crate::direct_match::schema::{
     CompiledOrGroup, FirstStepSignature, SharedPrefixGroup, TargetKindSummary,
 };
 use rustc_hash::FxHashSet;
-use ryo_language::{Count, FieldCode, Flag, KindBits, SyntaxProperty};
+use ryo_language::{Count, FieldCode, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{Comparison, MatchProperty};
 
-use super::{CostBucket, PendingChildSplit, RarityScore};
+use super::{CostBucket, RarityScore};
 
 /// Owned UTF-8 string wrapper used internally by condition/glob compilation.
 #[repr(transparent)]
@@ -304,59 +304,37 @@ pub(in super::super) struct RankedPrefixGroup {
     pub(in super::super) group: SharedPrefixGroup,
 }
 
-/// Sentinel parent index for root entries in `TrieBuildState::path_pool`.
-pub(in super::super) const NO_DAG_PATH: u32 = u32::MAX;
+/// Sentinel parent index for empty `TrieBuildState::field_bindings` chains.
+pub(in super::super) const NO_FIELD_BIND: u32 = u32::MAX;
 
-/// Provenance action recorded along one entry's compile-time dispatch-trie path.
+/// One entered `DagFieldRef` trail binding along a `DecisionDag` path.
 #[derive(Clone, Copy, Debug)]
-pub(in super::super) enum DagStepKind {
-    /// Descended `Navigation::Field(field)` matching `edge_id` at `trie_node_idx`.
-    FieldEdge {
-        /// Traversed AST field code.
-        field: FieldCode,
-        /// Exact compiled edge identity on the source shape.
-        edge_id: EdgeId,
-        /// Raised iff `by_kind` LUT verified the target's narrow kind set.
-        narrow_kind_checked: Flag,
-        /// Arena index of the `TrieNode::Field` node.
-        trie_node_idx: u32,
-    },
-    /// Proved a local predicate split on the node bound by `shape_edge_id` (`EdgeId(0)` = root).
-    LocalSplit {
-        /// Compiled edge identity whose target shape was split (`EdgeId(0)` = clause root).
-        shape_edge_id: EdgeId,
-        /// Discharged local split kind.
-        split: PendingChildSplit,
-    },
-    /// Multi-branch `ChildKind` barrier preventing downstream child-streaming fields from relying on zero `non_cap_dedup_gen`.
-    ChildKindBarrier,
-}
-
-/// One immutable node in the parent-linked compile-time DAG provenance arena.
-#[derive(Clone, Copy, Debug)]
-pub(in super::super) struct DagPathNode {
-    /// Parent index in `path_pool`, or [`NO_DAG_PATH`] at root.
+pub(in super::super) struct FieldBindNode {
+    /// Parent link in `field_bindings`, or [`NO_FIELD_BIND`] at root.
     pub(in super::super) parent: u32,
-    /// `DagTrail` index holding the active node (`0` = root, `1..MAX_VM_REGS` = descended node).
+    /// Lowered node index (`1..64`) inside `NodeClauseIr::nodes`.
+    pub(in super::super) field_node_idx: u16,
+    /// Runtime `DagTrail` slot index holding the bound child node.
     pub(in super::super) trail_idx: u8,
-    /// `DagTrail` index of the source node before this step.
-    pub(in super::super) src_trail_idx: u8,
-    /// Provenance action performed at this step.
-    pub(in super::super) kind: DagStepKind,
+    /// Arena index of the `TrieNode::Field` node that bound this child.
+    pub(in super::super) trie_node_idx: u32,
 }
 
-/// Compile-time provenance links for every clause entry reaching one allocated trie leaf.
-pub(in super::super) struct LeafPathRecord {
+/// One clause entry reaching a finalized trie leaf with its exact consumed `DagFieldRef` bindings.
+#[derive(Clone, Copy, Debug)]
+pub(in super::super) struct LeafEntryBinding {
+    /// Compact 16-bit clause ordinal.
+    pub(in super::super) cid: u16,
+    /// Bitmask of `NodeClauseIr::nodes` indices (`1..64`) descended along this leaf's path.
+    pub(in super::super) consumed_fields: u64,
+    /// Head index in `BuiltTries::field_bindings` (`NO_FIELD_BIND` if none).
+    pub(in super::super) field_bind_head: u32,
+}
+
+/// Compile-time field-binding records for every clause entry reaching one allocated trie leaf.
+pub(in super::super) struct LeafBindingRecord {
     /// Arena index of the allocated `SingleLeaf` or `Leaf` node.
     pub(in super::super) leaf_id: TrieId,
-    /// `(cid, path_head)` pairs for every clause reaching `leaf_id`.
-    pub(in super::super) entries: Box<[(u16, u32)]>,
-}
-
-/// Compile-time mapping from emitted VM instruction indices to exact `CompiledEdge::id`s.
-pub(in super::super) struct VmOpMap {
-    /// Sorted `(op_pc, edge_id)` pairs for emitted `FieldNode` and `FieldNodeMulti` opcodes.
-    pub(in super::super) field_edges: Box<[(u16, EdgeId)]>,
-    /// Sorted `(op_pc, shape_edge_id)` pairs for emitted local predicate opcodes (`EdgeId(0)` = root).
-    pub(in super::super) local_shapes: Box<[(u16, EdgeId)]>,
+    /// Deduplicated per-clause field bindings reaching `leaf_id`.
+    pub(in super::super) entries: Box<[LeafEntryBinding]>,
 }

@@ -4838,6 +4838,23 @@ pub(crate) mod structural {
                 sc.lazy_recovered_clauses.0,
                 sc.pruned_regex_clauses.0,
             );
+            let dc = &sp.dag_coverage;
+            let unfused_summary: Vec<String> = dc
+                .unfused_dag_required
+                .iter()
+                .map(|entry| {
+                    let rule = owners.get(entry.rule.0).map_or("?", String::as_str);
+                    format!("{rule}[{}]:{:?}", entry.clause_in_rule.0, entry.op)
+                })
+                .collect();
+            eprintln!(
+                "[RYOQL EXPLAIN] dag_coverage: direct={} resume={} matcher={} unfused_dag_required({})={:?}",
+                dc.direct_leaf_entries.0,
+                dc.resume_leaf_entries.0,
+                dc.matcher_leaf_entries.0,
+                dc.unfused_dag_required.len(),
+                unfused_summary,
+            );
             eprintln!(
                 "[RYOQL EXPLAIN] compiled_rules({}): {:?}",
                 owners.len(),

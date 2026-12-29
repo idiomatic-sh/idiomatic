@@ -101,7 +101,9 @@ impl TupleColParser {
 }
 
 /// Extracts eligible indexed tuple-set `In`/`NotIn` conditions from `clause` into inline VM checks.
-pub(super) fn extract_vm_tuple_checks(clause: &mut CompiledClause) -> Vec<VmTupleSetCheck> {
+pub(in super::super) fn extract_vm_tuple_checks(
+    clause: &mut CompiledClause,
+) -> Vec<VmTupleSetCheck> {
     if classify::has_window(clause.rows) == Flag::Raised
         || has_column_fact_reads(&clause.conditions, &clause.or_groups) == Flag::Raised
     {
@@ -266,7 +268,7 @@ impl<'a> LiveSlotCollector<'a> {
 
 /// Computes all capture slots read outside their binding edge so non-exported `Exists` edges
 /// lower to short-circuiting `AxisExec::ProbeExists` instead of streaming every witness.
-pub(super) fn compute_live_export_slots(
+pub(in super::super) fn compute_live_export_slots(
     clause: &CompiledClause,
     root: &CompiledShape,
     extra_exported: &[Count],
@@ -390,7 +392,7 @@ impl<'a> OwnerDepCollector<'a> {
 }
 
 /// Computes the bitmask of capture slots whose owner node is referenced by any condition.
-pub(super) fn compute_owner_dep_slots(
+pub(in super::super) fn compute_owner_dep_slots(
     conditions: &[CompiledCondition],
     or_groups: &[CompiledOrGroup],
 ) -> u64 {

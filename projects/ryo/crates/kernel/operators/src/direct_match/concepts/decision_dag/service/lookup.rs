@@ -1,13 +1,14 @@
 //! Trie lookup and split-key dispatch helpers for `DecisionDagService`.
 
 use crate::direct_match::concepts::decision_dag::interface::DecisionDagInput;
+use crate::direct_match::concepts::matcher::local_eval::regex_is_match;
 use crate::direct_match::concepts::screener::types::ActiveScreenView;
 use crate::direct_match::concepts::vm_ir::schema::{TRIE_EMPTY, TrieId};
 use crate::direct_match::concepts::vm_ir::trie::eval as trie_eval;
 pub(super) use crate::direct_match::concepts::vm_ir::trie::eval::{
     ascii_mask_contains, kind_lut_get, live_or_empty, text_trie_get, trie_is_empty, trie_is_live,
 };
-use crate::direct_match::concepts::vm_ir::trie::{KindLut, SpanBound, SplitKey};
+use crate::direct_match::concepts::vm_ir::trie::{FactRegexSplit, KindLut, SpanBound, SplitKey};
 use crate::direct_match::schema::SourceBytes;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{SyntaxItemKey, SyntaxValue};
@@ -124,7 +125,10 @@ where
         | SplitKey::HasSemanticEdge { .. }
         | SplitKey::NotInText { .. }
         | SplitKey::NotInStaticName { .. }
-        | SplitKey::NotInStringDecoded { .. } => TRIE_EMPTY,
+        | SplitKey::NotInStringDecoded { .. }
+        | SplitKey::FactRegex(_)
+        | SplitKey::TextRegex(_)
+        | SplitKey::ScopedGuards(_) => TRIE_EMPTY,
     })
 }
 
@@ -228,7 +232,10 @@ where
         | SplitKey::HasSemanticEdge { .. }
         | SplitKey::NotInText { .. }
         | SplitKey::NotInStaticName { .. }
-        | SplitKey::NotInStringDecoded { .. } => TRIE_EMPTY,
+        | SplitKey::NotInStringDecoded { .. }
+        | SplitKey::FactRegex(_)
+        | SplitKey::TextRegex(_)
+        | SplitKey::ScopedGuards(_) => TRIE_EMPTY,
     })
 }
 
@@ -240,6 +247,7 @@ pub(super) const fn split_needs_facts(key: &SplitKey) -> Flag {
         SplitKey::Tag(_)
             | SplitKey::Text(_)
             | SplitKey::NotInText { .. }
+            | SplitKey::TextRegex(_)
             | SplitKey::FirstByte(_)
             | SplitKey::HasByte { .. }
             | SplitKey::FactCmpSpan { .. }
@@ -288,6 +296,23 @@ where
         .unwrap_or(TRIE_EMPTY))
 }
 
+/// Evaluate one borrowed-text fact regex/affix check through a single shared closure type.
+#[inline]
+fn lookup_fact_regex<T>(tree: &T, cur: T::Node, split: &FactRegexSplit) -> Result<TrieId, WalkError>
+where
+    T: SyntaxTreeServicePort,
+{
+    Ok(tree
+        .with_fact_bytes(cur, split.property, |bytes| {
+            if regex_is_match(&split.regex, SourceBytes(bytes)) == split.expect_match {
+                split.next
+            } else {
+                TRIE_EMPTY
+            }
+        })?
+        .unwrap_or(TRIE_EMPTY))
+}
+
 /// Evaluate a fact-free `SplitKey` against `cur` without calling `tree.node(cur)`.
 #[inline]
 pub(super) fn lookup_split_node_only<T>(
@@ -317,6 +342,16 @@ where
         }
         SplitKey::NotInStringDecoded { excluded, next } => {
             lookup_fact_not_in_trie(tree, cur, SyntaxProperty::StringDecoded, excluded, *next)?
+        }
+        SplitKey::FactRegex(split) => lookup_fact_regex(tree, cur, split)?,
+        SplitKey::ScopedGuards(split) => {
+            if (input.active_guards & split.req) == split.req
+                && (input.active_guards & split.forbid) == 0
+            {
+                split.next
+            } else {
+                TRIE_EMPTY
+            }
         }
         SplitKey::Op(branches) => match tree.operator(cur) {
             NodeOperator::Present { span, .. } => {
@@ -353,6 +388,7 @@ where
         SplitKey::Tag(_)
         | SplitKey::Text(_)
         | SplitKey::NotInText { .. }
+        | SplitKey::TextRegex(_)
         | SplitKey::FirstByte(_)
         | SplitKey::HasByte { .. }
         | SplitKey::FactCmpSpan { .. } => TRIE_EMPTY,
@@ -396,6 +432,18 @@ where
                 TRIE_EMPTY
             }
         }
+        SplitKey::TextRegex(split) => {
+            let bytes = if cur_facts.span == input.root_facts.span {
+                input.nbytes
+            } else {
+                slice_span(input.source, cur_facts.span)?
+            };
+            if regex_is_match(&split.regex, bytes) == split.expect_match {
+                split.next
+            } else {
+                TRIE_EMPTY
+            }
+        }
         SplitKey::HasByte { byte, next } => {
             let bytes = if cur_facts.span == input.root_facts.span {
                 input.nbytes
@@ -414,6 +462,8 @@ where
         SplitKey::StaticName(_)
         | SplitKey::NotInStaticName { .. }
         | SplitKey::NotInStringDecoded { .. }
+        | SplitKey::FactRegex(_)
+        | SplitKey::ScopedGuards(_)
         | SplitKey::QualifiedName(_)
         | SplitKey::BindingKind(_)
         | SplitKey::BindingTargetText(_)

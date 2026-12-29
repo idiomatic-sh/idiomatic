@@ -50,33 +50,18 @@ pub(super) const USED_NOT_IN_TEXT: u32 = 1 << 22;
 pub(super) const USED_NOT_IN_STATIC_NAME: u32 = 1 << 23;
 /// Trie split bit for negated exact string-decoded membership tests.
 pub(super) const USED_NOT_IN_STRING_DECODED: u32 = 1 << 24;
-
-/// Proven-fact bit indicating static name was already checked by the trie.
-pub(super) const PROVEN_STATIC_NAME: u16 = 1 << 0;
-/// Proven-fact bit indicating qualified name was already checked by the trie.
-pub(super) const PROVEN_QUALIFIED_NAME: u16 = 1 << 1;
-/// Proven-fact bit indicating binding state was already checked by the trie.
-pub(super) const PROVEN_BINDING_STATE: u16 = 1 << 2;
-/// Proven-fact bit indicating binding access was already checked by the trie.
-pub(super) const PROVEN_BINDING_ACCESS: u16 = 1 << 3;
-/// Proven-fact bit indicating binding kind was already checked by the trie.
-pub(super) const PROVEN_BINDING_KIND: u16 = 1 << 4;
-/// Proven-fact bit indicating zero binding reads was already checked by the trie.
-pub(super) const PROVEN_BINDING_READS_ZERO: u16 = 1 << 5;
-/// Proven-fact bit indicating zero binding value reads was already checked by the trie.
-pub(super) const PROVEN_BINDING_VALUE_READS_ZERO: u16 = 1 << 6;
-/// Proven-fact bit indicating binding target was already checked by the trie.
-pub(super) const PROVEN_BINDING_TARGET: u16 = 1 << 7;
-/// Proven-fact bit indicating zero numeric exactness was already checked by the trie.
-pub(super) const PROVEN_NUMERIC_EXACT_ZERO: u16 = 1 << 8;
-/// Proven-fact bit indicating zero string escapedness was already checked by the trie.
-pub(super) const PROVEN_STRING_ESCAPED_ZERO: u16 = 1 << 9;
-/// Proven-fact bit indicating zero expression purity was already checked by the trie.
-pub(super) const PROVEN_EXPRESSION_PURE_ZERO: u16 = 1 << 10;
-/// Proven-fact bit indicating zero flow reachability was already checked by the trie.
-pub(super) const PROVEN_FLOW_REACHABLE_ZERO: u16 = 1 << 11;
-/// Proven-fact bit indicating zero flow implicit return was already checked by the trie.
-pub(super) const PROVEN_FLOW_IMPLICIT_RETURN_ZERO: u16 = 1 << 12;
+/// Trie split bit for positive borrowed-text fact regex/affix tests.
+pub(super) const USED_FACT_REGEX_MATCH: u32 = 1 << 25;
+/// Trie split bit for negative borrowed-text fact regex/affix tests.
+pub(super) const USED_FACT_REGEX_EXCLUDE: u32 = 1 << 26;
+/// Trie split bit for positive source-text regex/affix tests.
+pub(super) const USED_TEXT_REGEX_MATCH: u32 = 1 << 27;
+/// Trie split bit for negative source-text regex/affix tests.
+pub(super) const USED_TEXT_REGEX_EXCLUDE: u32 = 1 << 28;
+/// Trie split bit for closed positive direct-child fact scans.
+pub(super) const USED_CHILD_SCAN_EXISTS: u32 = 1 << 29;
+/// Trie split bit for closed negative direct-child fact scans.
+pub(super) const USED_CHILD_SCAN_ABSENT: u32 = 1 << 30;
 
 /// Compile-time arena node budget bounding deep field-chain fusion in large rule packs.
 pub(super) const MAX_TRIE_ARENA_NODES: usize = 65_536;

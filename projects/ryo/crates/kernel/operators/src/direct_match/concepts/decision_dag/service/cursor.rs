@@ -14,10 +14,14 @@ use super::lookup::{
 };
 use super::stack::{PoppedFrame, TrieFrameStack};
 use crate::direct_match::concepts::decision_dag::interface::{DecisionDagInput, DecisionDagOutput};
+use crate::direct_match::concepts::matcher::local_eval::{
+    check_fact_test_bytes, kind_filter_matches,
+};
 use crate::direct_match::concepts::screener::types::ActiveScreenView;
 use crate::direct_match::concepts::vm_ir::schema::{TRIE_EMPTY, TrieId};
 use crate::direct_match::concepts::vm_ir::trie::{
-    DirectLeafData, KindLut, LeafOverrideLookup, MultiLeafData, ResumeLeafData, SplitKey, TrieNode,
+    ChildFactScanData, ChildScanFact, DirectLeafData, KindLut, LeafOverrideLookup, MultiLeafData,
+    ResumeLeafData, SplitKey, TrieNode,
 };
 use crate::direct_match::schema::{BitWord, ClauseId, DedupGen};
 use ryo_language::connection::errors::WalkError;
@@ -524,6 +528,57 @@ impl<Node: Copy> DispatchCursor<'_, '_, Node> {
         Ok(())
     }
 
+    /// Evaluate a closed `TrieNode::ChildFactScan` direct-child existence/absence node.
+    #[inline(never)]
+    fn step_child_fact_scan<T>(
+        &mut self,
+        tree: &T,
+        active: ActiveScreenView<'_>,
+        scan: &ChildFactScanData,
+    ) -> Result<(), WalkError>
+    where
+        T: SyntaxTreeServicePort<Node = Node>,
+    {
+        let trie_live = active.trie_live;
+        if trie_is_live(trie_live, scan.next) == Flag::Lowered {
+            self.cur_id = live_or_empty(trie_live, scan.wildcard);
+            return Ok(());
+        }
+        let base = self.field_buf.len();
+        tree.children(self.trail.node_at(self.register)?, self.field_buf);
+        let end = self.field_buf.len();
+        let mut found = Flag::Lowered;
+        for idx in base..end {
+            let Some(&child) = self.field_buf.get(idx) else {
+                break;
+            };
+            let child_kind = tree.node_kind(child);
+            if kind_filter_matches(&scan.kinds, child_kind) == Flag::Lowered {
+                continue;
+            }
+            let matched = match &scan.fact {
+                ChildScanFact::Any => Flag::Raised,
+                ChildScanFact::Borrowed(test) => tree
+                    .with_fact_bytes(child, test.property, |bytes| {
+                        check_fact_test_bytes(bytes, test)
+                    })?
+                    .unwrap_or(Flag::Lowered),
+            };
+            if matched == Flag::Raised {
+                found = Flag::Raised;
+                break;
+            }
+        }
+        self.field_buf.truncate(base);
+        if found == scan.expect_exists {
+            self.push_if_live(trie_live, scan.wildcard);
+            self.cur_id = scan.next;
+        } else {
+            self.cur_id = live_or_empty(trie_live, scan.wildcard);
+        }
+        Ok(())
+    }
+
     /// Drive the single canonical explicit-stack cursor loop starting from a verified-live `first_node`.
     #[inline]
     pub(super) fn run<T>(
@@ -602,6 +657,9 @@ impl<Node: Copy> DispatchCursor<'_, '_, Node> {
                 }
                 TrieNode::ChildKind { by_kind, wildcard } => {
                     self.step_child_kind_node(tree, active, by_kind, *wildcard)?;
+                }
+                TrieNode::ChildFactScan(scan) => {
+                    self.step_child_fact_scan(tree, active, scan)?;
                 }
             }
             if trie_is_empty(self.cur_id) == Flag::Raised {

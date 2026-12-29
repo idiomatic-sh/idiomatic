@@ -7,7 +7,7 @@
 //! each live guard once upon entering its trigger scope and exposes the active guard bitmask to
 //! `DecisionDag` leaf gates in two bitwise instructions.
 
-use super::vm::{EmitProven, VmCompileConfig};
+use super::vm::VmCompileConfig;
 use super::{classify, vm};
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::internal::{
@@ -84,10 +84,9 @@ impl ScopedGuardTable {
         let needs_ancestors = classify::shape_needs_ancestors(target);
         let (parent_mask, has_parent_mask, grandparent_mask, has_grandparent_mask) =
             extract_parent_prefilters(target);
-        let (vm_prog, _op_map) = vm::compile_vm(
+        let vm_prog = vm::compile_vm(
             target,
             VmCompileConfig {
-                proven: EmitProven::NONE,
                 track_anc_all: Flag::Lowered,
                 owner_dep_slots: 0,
                 node_kinds,

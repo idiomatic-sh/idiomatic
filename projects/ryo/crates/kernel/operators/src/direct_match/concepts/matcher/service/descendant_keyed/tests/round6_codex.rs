@@ -10,9 +10,19 @@ use super::super::super::MatcherService;
 use super::{ChainNode, ChainTree, default_test_caps, make_eval_session, mk_facts};
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
+use crate::direct_match::concepts::decision_dag;
+use crate::direct_match::concepts::decision_dag::interface::{
+    DecisionDagInput, DecisionDagOutput, DecisionDagScratch, DecisionDagServicePort,
+    DecisionDagSessionServicePort,
+};
 use crate::direct_match::concepts::evaluator;
 use crate::direct_match::concepts::evaluator::interface::EvaluatorSessionServicePort as _;
-use crate::direct_match::schema::{ClauseId, FileContext, SourceBytes};
+use crate::direct_match::concepts::screener;
+use crate::direct_match::concepts::screener::interface::{
+    ScreenerServicePort, ScreenerTableSessionServicePort as _,
+};
+use crate::direct_match::concepts::screener::types::ScreenerScratch;
+use crate::direct_match::schema::{FileContext, SourceBytes};
 use crate::direct_walk::schema::AncestorFrame;
 use instrumentation::Off;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort as _;
@@ -35,6 +45,127 @@ pub(super) struct Round6Metrics {
     pub(super) retained_cands: usize,
 }
 
+fn make_screener_session<'a, S>(
+    svc: &'a S,
+    scratch: &'a mut ScreenerScratch,
+    tree: &'a ChainTree,
+) -> S::TableSession<'a, ChainTree>
+where
+    S: ScreenerServicePort,
+{
+    S::TableSession::from((svc, scratch, tree))
+}
+
+fn make_dag_session<'a, D>(
+    svc: &'a D,
+    scratch: &'a mut DecisionDagScratch,
+    tree: &'a ChainTree,
+) -> D::Session<'a, ChainTree>
+where
+    D: DecisionDagServicePort,
+{
+    D::Session::from((svc, scratch, tree))
+}
+
+struct RootDispatchCtx<'a> {
+    prog: &'a crate::direct_match::schema::DirectProgram,
+    tree: &'a ChainTree,
+    active: screener::types::ActiveScreenView<'a>,
+    src: &'a [u8],
+}
+
+fn dispatch_one_root<D>(
+    dag_session: &mut D,
+    matcher_session: &mut super::super::super::MatcherSessionService<
+        '_,
+        MatcherService<Off>,
+        ChainTree,
+    >,
+    ctx: &RootDispatchCtx<'_>,
+    root_id: usize,
+    base_anc: &[AncestorFrame<usize>],
+    hits: &mut crate::direct_match::schema::hit_slab::HitSlab<usize>,
+) where
+    D: DecisionDagSessionServicePort<usize>,
+{
+    let mut base_counts = vec![0_u32; 32];
+    for frame in base_anc {
+        let kidx = usize::from(u16::from(frame.kind));
+        if kidx < base_counts.len() {
+            base_counts[kidx] += 1;
+        }
+    }
+    let root_facts = ctx.tree.node(root_id);
+    let root_trie = ctx
+        .prog
+        .body
+        .kind_tries
+        .get(usize::from(u16::from(root_facts.kind)))
+        .copied()
+        .unwrap_or(crate::direct_match::concepts::vm_ir::schema::TRIE_EMPTY);
+    let mut candidates = Vec::new();
+    let mut resumes = Vec::new();
+    let start = usize::try_from(root_facts.span.start.0).unwrap_or(0);
+    let end = usize::try_from(root_facts.span.end.0).unwrap_or(0);
+    let nbytes = ctx.src.get(start..end).unwrap_or(&[]);
+    let dag_in = DecisionDagInput {
+        program: ctx.prog,
+        trie_id: root_trie,
+        root: root_id,
+        root_facts,
+        source: SourceBytes(ctx.src),
+        nbytes: SourceBytes(nbytes),
+        ancestors: base_anc,
+        active_guards: 0,
+    };
+    let dag_out = DecisionDagOutput {
+        candidates: &mut candidates,
+        resumes: &mut resumes,
+        hits,
+    };
+    dag_session
+        .dispatch(ctx.active, dag_in, dag_out)
+        .expect("dag dispatch succeeds");
+    let mut line_starts = Vec::new();
+    let mut extra_ancestors = Vec::new();
+    let mut step = NodeStep {
+        source: SourceBytes(ctx.src),
+        line_starts: &mut line_starts,
+        base_ancestors: base_anc,
+        base_anc_counts: &base_counts,
+        extra_ancestors: &mut extra_ancestors,
+        line_tokens: &[],
+    };
+    matcher_session.begin_node(root_id, RootTokenCache::Direct);
+    let mut target = MatchTarget {
+        step: &mut step,
+        hits,
+    };
+    for &cid in &candidates {
+        matcher_session
+            .match_root(
+                &mut target,
+                cid,
+                root_id,
+                root_facts,
+                &ctx.prog.body.clauses[cid.0],
+            )
+            .expect("match_root succeeds");
+    }
+    for resume in &resumes {
+        matcher_session
+            .match_root_resume(
+                &mut target,
+                ctx.prog,
+                resume,
+                root_id,
+                root_facts,
+                &ctx.prog.body.clauses[resume.cid.0],
+            )
+            .expect("match_root_resume succeeds");
+    }
+}
+
 pub(super) fn eval_roots_with_ancestors(
     plan: MatchPlan,
     tree: &ChainTree,
@@ -44,44 +175,47 @@ pub(super) fn eval_roots_with_ancestors(
     let prog = compiler::factory::new(Off)
         .compile_with_capabilities(&[], default_test_caps(), &[plan])
         .expect("compile plan");
+    let eval_for_screen = evaluator::factory::new(
+        crate::direct_match::concepts::flow_reachability::factory::new(Off),
+        Off,
+    );
+    let screener_svc = screener::factory::new(eval_for_screen, Off);
+    let mut screen_scratch = screener_svc.new_scratch();
+    let dag_svc = decision_dag::factory::new(Off);
+    let mut dag_scratch = dag_svc.new_scratch();
     let matcher = MatcherService::new(Off);
     let mut scratch = matcher.new_scratch();
     let mut session =
         super::super::super::MatcherSessionService::from((&matcher, &mut scratch, tree));
-    let mut line_starts = Vec::new();
-    let mut extra_ancestors = Vec::new();
     let mut hits = crate::direct_match::schema::hit_slab::HitSlab::new();
     let src = vec![b'x'; src_len];
+    let _admitted = screener_svc.screen_file(
+        &mut screen_scratch,
+        &prog,
+        FileContext::from("r6.py"),
+        SourceBytes(&src),
+    );
+    {
+        let mut table_sess = make_screener_session(&screener_svc, &mut screen_scratch, tree);
+        let _tok_plan = table_sess.prepare_tables(&prog, SourceBytes(&src));
+    }
+    let active = screener_svc.active_view(&screen_scratch);
+    let mut dag_session = make_dag_session(&dag_svc, &mut dag_scratch, tree);
+    let ctx = RootDispatchCtx {
+        prog: &prog,
+        tree,
+        active,
+        src: &src,
+    };
     for (root_id, base_anc) in roots_and_ancs {
-        let mut base_counts = vec![0_u32; 32];
-        for frame in base_anc {
-            let kidx = usize::from(u16::from(frame.kind));
-            if kidx < base_counts.len() {
-                base_counts[kidx] += 1;
-            }
-        }
-        let mut step = NodeStep {
-            source: SourceBytes(&src),
-            line_starts: &mut line_starts,
-            base_ancestors: base_anc,
-            base_anc_counts: &base_counts,
-            extra_ancestors: &mut extra_ancestors,
-            line_tokens: &[],
-        };
-        session.begin_node(*root_id, RootTokenCache::Direct);
-        let mut target = MatchTarget {
-            step: &mut step,
-            hits: &mut hits,
-        };
-        session
-            .match_root(
-                &mut target,
-                ClauseId(0),
-                *root_id,
-                tree.node(*root_id),
-                &prog.body.clauses[0],
-            )
-            .expect("match_root succeeds");
+        dispatch_one_root(
+            &mut dag_session,
+            &mut session,
+            &ctx,
+            *root_id,
+            base_anc,
+            &mut hits,
+        );
     }
     let total_built_cands = session.core.state.desc_index.total_built_cands;
     let owner_lookup_steps = session.core.state.desc_index.owner_lookup_steps;

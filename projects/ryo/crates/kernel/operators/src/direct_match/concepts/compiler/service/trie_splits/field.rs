@@ -1,20 +1,22 @@
-//! Field-descent `DispatchTrie` split builder (`TrieNode::Field`).
+//! Single-IR field-descent `DispatchTrie` split builder (`TrieNode::Field`).
 
 use super::super::super::constants::MAX_TRIE_ARENA_NODES;
-use super::super::super::types::local::DagStepKind;
 use super::super::super::types::{
-    AbsentFieldEdge, ActiveFieldEdge, BuildCtx, ChildSingleTest, DagPathNode, Entry, FieldPick,
-    FieldTargetEdge, NO_DAG_PATH, ProvenEdges, TrieAscent, TrieBuildState, TrieChoice, TrieDepth,
-    TrieMask,
+    BuildCtx, CostBucket, Entry, FieldBindNode, FieldPick, FieldScore, TrieAscent, TrieBuildState,
+    TrieChoice, TrieDepth, TrieMask,
 };
+use super::super::dag_ir::{ClauseIr, DagAtom, DagFieldRef, ShapeIr};
 use super::super::trie_select;
-use crate::direct_match::concepts::vm_ir::schema::{EdgeId, TRIE_EMPTY, TrieId};
+use super::super::trie_select::fields::ThroughFieldKinds;
+use super::drain::{ActiveShapeIr, AtomBitLookup, active_shape_ir, consume_atom, find_atom_bit};
+use crate::direct_match::concepts::vm_ir::schema::{AxisExec, TRIE_EMPTY, TrieId};
 use crate::direct_match::concepts::vm_ir::trie::{ClauseSet, KindLut, TrieNode};
 use crate::direct_match::schema::internal::MAX_VM_REGS;
+use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
-use ryo_language::{FieldCode, Flag, KindBits};
-use ryo_plan::pattern_plan::types::{EdgePath, Seal};
-use ryo_relations::description::types::FieldMultiplicity;
+use ryo_language::{Count, FieldCode, Flag, KindBits};
+use ryo_plan::pattern_plan::types::{EdgePath, Navigation};
+use ryo_relations::description::types::{FieldMultiplicity, MultiValuedFields};
 
 /// Reports whether two `KindMask` bitsets share no raised bits in O(1) time.
 fn kind_masks_disjoint(lhs: KindMask, rhs: KindMask) -> Flag {
@@ -43,6 +45,258 @@ fn kind_masks_disjoint(lhs: KindMask, rhs: KindMask) -> Flag {
     }
 }
 
+/// Rank one candidate `DagFieldRef` child so constrained edges win over bare sibling edges on the same field.
+fn dag_field_edge_priority(edge: &DagFieldRef, nodes: &[ShapeIr]) -> (u8, u8, u8, usize, usize) {
+    let Some(child_ir) = nodes.get(usize::from(edge.child_idx)) else {
+        return (0, 0, 0, 0, 0);
+    };
+    let has_exact = u8::from(child_ir.atoms.iter().any(|atom| {
+        matches!(
+            atom,
+            DagAtom::SourceExact(_) | DagAtom::OpExact(_) | DagAtom::FactExact { .. }
+        )
+    }));
+    let has_atom = u8::from(!child_ir.atoms.is_empty());
+    let has_sub = u8::from(!child_ir.dag_fields.is_empty() || !child_ir.vm_shape.edges.is_empty());
+    (
+        has_exact,
+        has_atom,
+        has_sub,
+        child_ir.atoms.len(),
+        child_ir.dag_fields.len(),
+    )
+}
+
+/// Return the highest-priority unconsumed [`DagFieldRef`] on `shape_ir` matching `field`.
+fn find_eligible_dag_field<'a>(
+    shape_ir: &'a ShapeIr,
+    entry: &Entry<'_>,
+    field: FieldCode,
+    multi_valued_fields: &MultiValuedFields,
+    after_child_kind: Flag,
+) -> DagFieldPick<'a> {
+    // Never descend from a child field node while that child still has unconsumed DagAtoms
+    // (descending overwrites `entry.atoms_rem`, which would drop the child's remaining atoms).
+    if entry.node_idx != 0 && entry.atoms_rem != 0 {
+        return DagFieldPick::Absent;
+    }
+    let is_multi = multi_valued_fields.multiplicity(field) == FieldMultiplicity::Multiple;
+    if is_multi && (entry.atoms_rem != 0 || entry.root_atoms_rem != 0) {
+        return DagFieldPick::Absent;
+    }
+    let ClauseIr::Node(node_clause) = entry.ir else {
+        return DagFieldPick::Absent;
+    };
+    let mut best: DagFieldPick<'a> = DagFieldPick::Absent;
+    let mut best_rank = (0_u8, 0_u8, 0_u8, 0_usize, 0_usize);
+    for edge in &shape_ir.dag_fields {
+        if edge.field != field {
+            continue;
+        }
+        if (entry.consumed_fields & (1_u64 << edge.child_idx)) != 0 {
+            continue;
+        }
+        if after_child_kind == Flag::Raised && edge.exec == AxisExec::StreamExists {
+            continue;
+        }
+        let rank = dag_field_edge_priority(edge, &node_clause.nodes);
+        if matches!(best, DagFieldPick::Absent) || rank > best_rank {
+            best = DagFieldPick::Found(edge);
+            best_rank = rank;
+        }
+    }
+    best
+}
+
+/// Outcome of locating an unconsumed [`DagFieldRef`] for `field`.
+enum DagFieldPick<'a> {
+    /// No eligible unconsumed field edge for `field`.
+    Absent,
+    /// Eligible [`DagFieldRef`].
+    Found(&'a DagFieldRef),
+}
+
+/// Record one candidate field score contribution into `scores`.
+fn record_field_score(
+    scores: &mut FxHashMap<FieldCode, FieldScore>,
+    field: FieldCode,
+    has_text: Flag,
+    has_tag_or_fb: Flag,
+    has_sub: Flag,
+) {
+    let entry = scores.entry(field).or_insert(FieldScore {
+        has_text: CostBucket(0),
+        has_tag_or_fb: CostBucket(0),
+        has_sub: CostBucket(0),
+        count: Count(0),
+    });
+    if has_text == Flag::Raised {
+        entry.has_text = CostBucket(1);
+    }
+    if has_tag_or_fb == Flag::Raised {
+        entry.has_tag_or_fb = CostBucket(1);
+    }
+    if has_sub == Flag::Raised {
+        entry.has_sub = CostBucket(1);
+    }
+    entry.count.0 += 1;
+}
+
+/// Score all eligible candidate fields for one `ShapeIr` entry.
+fn score_ir_entry_fields(
+    entry: &Entry<'_>,
+    shape_ir: &ShapeIr,
+    used_fields: &[FieldCode],
+    ascent: TrieAscent,
+    multi_valued_fields: &MultiValuedFields,
+    seen_for_entry: &mut Vec<FieldCode>,
+    scores: &mut FxHashMap<FieldCode, FieldScore>,
+) {
+    let ClauseIr::Node(node_clause) = entry.ir else {
+        return;
+    };
+    if entry.node_idx != 0 && entry.atoms_rem != 0 {
+        return;
+    }
+    for edge in &shape_ir.dag_fields {
+        let field = edge.field;
+        if used_fields.contains(&field)
+            || seen_for_entry.contains(&field)
+            || (entry.consumed_fields & (1_u64 << edge.child_idx)) != 0
+        {
+            continue;
+        }
+        let is_multi = multi_valued_fields.multiplicity(field) == FieldMultiplicity::Multiple;
+        if is_multi
+            && (ascent == TrieAscent::AscendedParent
+                || entry.atoms_rem != 0
+                || entry.root_atoms_rem != 0)
+        {
+            continue;
+        }
+        seen_for_entry.push(field);
+        let Some(child_ir) = node_clause.nodes.get(usize::from(edge.child_idx)) else {
+            continue;
+        };
+        let has_text = if child_ir.atoms.iter().any(|atom| {
+            matches!(
+                atom,
+                DagAtom::SourceExact(_) | DagAtom::OpExact(_) | DagAtom::FactExact { .. }
+            )
+        }) {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        };
+        let has_tag_or_fb = if child_ir
+            .atoms
+            .iter()
+            .any(|atom| matches!(atom, DagAtom::Tag(_)))
+            || child_ir.hints.first_byte.mask.0 != [u64::MAX; 2]
+        {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        };
+        let has_sub = if !child_ir.dag_fields.is_empty() || !child_ir.vm_shape.edges.is_empty() {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        };
+        record_field_score(scores, field, has_text, has_tag_or_fb, has_sub);
+    }
+    let mut rem = entry.atoms_rem;
+    while rem != 0 {
+        let Ok(bit) = usize::try_from(rem.trailing_zeros()) else {
+            break;
+        };
+        rem &= rem - 1;
+        if let Some(DagAtom::AbsentField(field)) = shape_ir.atoms.get(bit)
+            && !used_fields.contains(field)
+            && !seen_for_entry.contains(field)
+        {
+            seen_for_entry.push(*field);
+            record_field_score(scores, *field, Flag::Lowered, Flag::Lowered, Flag::Lowered);
+        }
+    }
+    for &field in &shape_ir.hints.multi_fields {
+        if !used_fields.contains(&field) && !seen_for_entry.contains(&field) {
+            seen_for_entry.push(field);
+            record_field_score(scores, field, Flag::Lowered, Flag::Lowered, Flag::Lowered);
+        }
+    }
+    for &(field, _) in &shape_ir.hints.through_fields {
+        if !used_fields.contains(&field) && !seen_for_entry.contains(&field) {
+            seen_for_entry.push(field);
+            record_field_score(scores, field, Flag::Lowered, Flag::Lowered, Flag::Lowered);
+        }
+    }
+}
+
+/// Score all eligible candidate fields across `entries` and return the highest-value unused field.
+pub(in super::super) fn pick_best_field_for_entries(
+    entries: &[Entry<'_>],
+    used_fields: &[FieldCode],
+    max_kind: Count,
+    node_kinds: KindMask,
+    ascent: TrieAscent,
+    multi_valued_fields: &MultiValuedFields,
+) -> FieldPick {
+    let mut scores: FxHashMap<FieldCode, FieldScore> = FxHashMap::default();
+    let mut seen_for_entry: Vec<FieldCode> = Vec::new();
+    for entry in entries {
+        seen_for_entry.clear();
+        match active_shape_ir(entry) {
+            ActiveShapeIr::Ir(shape_ir) => score_ir_entry_fields(
+                entry,
+                shape_ir,
+                used_fields,
+                ascent,
+                multi_valued_fields,
+                &mut seen_for_entry,
+                &mut scores,
+            ),
+            ActiveShapeIr::Raw(shape) => {
+                for edge in &shape.edges {
+                    if let Navigation::Field(field) = edge.navigation
+                        && !used_fields.contains(&field)
+                        && !seen_for_entry.contains(&field)
+                        && matches!(edge.through, EdgePath::Direct)
+                        && trie_select::is_node_only_target(&edge.target, node_kinds)
+                            == Flag::Raised
+                    {
+                        if ascent == TrieAscent::AscendedParent
+                            && multi_valued_fields.multiplicity(field)
+                                == FieldMultiplicity::Multiple
+                        {
+                            continue;
+                        }
+                        if trie_select::is_narrow_kind_set(&edge.target, max_kind) == Flag::Raised
+                            || edge.target.kinds.is_empty()
+                        {
+                            seen_for_entry.push(field);
+                            record_field_score(
+                                &mut scores,
+                                field,
+                                Flag::Lowered,
+                                Flag::Lowered,
+                                Flag::Lowered,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    match scores
+        .into_iter()
+        .max_by(|(lf, ls), (rf, rs)| ls.cmp(rs).then_with(|| rf.0.cmp(&lf.0)))
+    {
+        Some((field, _)) => FieldPick::Field(field),
+        None => FieldPick::Absent,
+    }
+}
+
 /// Buckets produced by partitioning entries along a selected field edge.
 struct FieldPartition<'a> {
     /// Direct narrow-kind field entries indexed by child kind code.
@@ -63,40 +317,76 @@ struct FieldPartition<'a> {
     wildcard: Vec<Entry<'a>>,
 }
 
-/// Computes provenance updates when descending into a direct root field edge.
-fn root_field_provenance(
-    entry: Entry<'_>,
-    edge_idx: ryo_language::Count,
+/// Partition one `ShapeIr` entry into its field bucket inside `part`.
+fn partition_ir_field_entry<'a>(
+    state: &mut TrieBuildState,
+    entry: Entry<'a>,
+    shape_ir: &'a ShapeIr,
+    field: FieldCode,
+    field_node_id: TrieId,
     ctx: BuildCtx<'_>,
-) -> (ProvenEdges, ActiveFieldEdge) {
-    let mut proven_edges = entry.proven_edges;
-    let mut active_field = ActiveFieldEdge::None;
-    if ctx.depth.0 == 0
-        && edge_idx.0 < 64
-        && trie_select::is_node_only_target(entry.root, ctx.node_kinds) == Flag::Raised
-        && let Some(ed) = entry.root.edges.get(edge_idx.0)
-        && matches!(ed.seal, Seal::Exists | Seal::First | Seal::Last)
-        && trie_select::is_node_only_target(&ed.target, ctx.node_kinds) == Flag::Raised
-        && matches!(ed.through, EdgePath::Direct)
-        && ed.target.has_captures == Flag::Lowered
-        && ed.target.edges.is_empty()
-        && ed.target.requires_after == Flag::Lowered
-        && ed.target.requires_before == Flag::Lowered
-        && ed.target.field_index_tests.is_empty()
-        && (trie_select::is_narrow_kind_set(&ed.target, ctx.max_kind) == Flag::Raised
-            || ed.target.kinds.is_empty())
+    part: &mut FieldPartition<'a>,
+) {
+    let ClauseIr::Node(node_clause) = entry.ir else {
+        part.wildcard.push(entry);
+        return;
+    };
+    if ctx.depth.0 == 0 && shape_ir.hints.multi_fields.contains(&field) {
+        part.multi_entries.push(entry);
+    } else if let DagFieldPick::Found(dag_edge) = find_eligible_dag_field(
+        shape_ir,
+        &entry,
+        field,
+        ctx.multi_valued_fields,
+        ctx.after_child_kind,
+    ) && let Some(child_ir) = node_clause.nodes.get(usize::from(dag_edge.child_idx))
     {
-        match trie_select::fields::classify_child_single_test(&ed.target) {
-            ChildSingleTest::None => {
-                proven_edges = ProvenEdges(proven_edges.0 | (1_u64 << edge_idx.0));
-            }
-            ChildSingleTest::One(split) => {
-                active_field = ActiveFieldEdge::Pending { edge_idx, split };
-            }
-            ChildSingleTest::Other => {}
+        let bind_head = state.push_field_bind(FieldBindNode {
+            parent: entry.field_bind_head,
+            field_node_idx: dag_edge.child_idx,
+            trail_idx: ctx.trail_len,
+            trie_node_idx: field_node_id.0,
+        });
+        let next = Entry {
+            raw_shape: &child_ir.vm_shape,
+            node_idx: dag_edge.child_idx,
+            atoms_rem: child_ir.all_atoms_mask(),
+            consumed_fields: entry.consumed_fields | (1_u64 << dag_edge.child_idx),
+            field_bind_head: bind_head,
+            ..entry
+        };
+        if dag_edge.narrow_kind == Flag::Raised {
+            part.occupied_kinds.extend(dag_edge.kinds.iter().copied());
+            super::push_entry_for_kinds(&mut part.by_kind, &dag_edge.kinds, next);
+        } else {
+            part.any_kind_entries.push(next);
         }
+    } else if let AtomBitLookup::Bit(bit) = find_atom_bit(shape_ir, entry.atoms_rem, |atom| {
+        if matches!(atom, DagAtom::AbsentField(af) if *af == field) {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }) {
+        part.absent_entries.push(consume_atom(entry, bit));
+    } else if ctx.depth.0 == 0
+        && let Some((_, through)) = shape_ir
+            .hints
+            .through_fields
+            .iter()
+            .find(|(tf, _)| *tf == field)
+    {
+        match through {
+            ThroughFieldKinds::Narrow(kinds) => {
+                let kind_mask: KindMask = kinds.iter().copied().collect();
+                part.through_narrow.push((entry, kinds.clone(), kind_mask));
+            }
+            ThroughFieldKinds::Any => part.through_present.push(entry),
+            ThroughFieldKinds::Absent => part.wildcard.push(entry),
+        }
+    } else {
+        part.wildcard.push(entry);
     }
-    (proven_edges, active_field)
 }
 
 /// Partitions `entries` across direct, through-wrapped, absent, multi, and wildcard buckets.
@@ -118,86 +408,45 @@ fn partition_field_entries<'a>(
         wildcard: Vec::new(),
     };
     for &entry in entries {
-        if ctx.depth.0 == 0
-            && trie_select::fields::requires_multi_field(entry.shape, field, ctx.node_kinds)
-                == Flag::Raised
-        {
-            part.multi_entries.push(entry);
-        } else if let FieldTargetEdge::Found { edge_idx, target } =
-            trie_select::fields::find_field_target_edge(
-                entry.shape,
+        match active_shape_ir(&entry) {
+            ActiveShapeIr::Ir(shape_ir) => partition_ir_field_entry(
+                state,
+                entry,
+                shape_ir,
                 field,
-                ctx.max_kind,
-                ctx.node_kinds,
-            )
-        {
-            let narrow = trie_select::is_narrow_kind_set(target, ctx.max_kind);
-            let (proven_edges, active_field) = root_field_provenance(entry, edge_idx, ctx);
-            let edge_id = entry
-                .shape
-                .edges
-                .get(edge_idx.0)
-                .map_or(EdgeId(0), |ed| ed.id);
-            let path_head = if edge_id == EdgeId(0) {
-                NO_DAG_PATH
-            } else {
-                state.push_path(DagPathNode {
-                    parent: entry.path_head,
-                    trail_idx: ctx.trail_len,
-                    src_trail_idx: entry.cur_trail_idx,
-                    kind: DagStepKind::FieldEdge {
-                        field,
-                        edge_id,
-                        narrow_kind_checked: narrow,
-                        trie_node_idx: field_node_id.0,
-                    },
-                })
-            };
-            let next = Entry {
-                shape: target,
-                proven_edges,
-                active_field,
-                path_head,
-                cur_trail_idx: ctx.trail_len,
-                cur_edge_id: edge_id,
-                ..entry
-            };
-            if narrow == Flag::Raised {
-                part.occupied_kinds.extend(target.kinds.iter().copied());
-                super::push_entry_for_kinds(&mut part.by_kind, &target.kinds, next);
-            } else {
-                part.any_kind_entries.push(next);
-            }
-        } else if trie_select::fields::has_absent_field_guard(entry.shape, field) == Flag::Raised {
-            let mut proven_edges = entry.proven_edges;
-            if ctx.depth.0 == 0
-                && trie_select::is_node_only_target(entry.root, ctx.node_kinds) == Flag::Raised
-                && let AbsentFieldEdge::Found(edge_idx) =
-                    trie_select::fields::find_absent_field_edge(entry.root, field)
-                && edge_idx.0 < 64
-            {
-                proven_edges = ProvenEdges(proven_edges.0 | (1_u64 << edge_idx.0));
-            }
-            part.absent_entries.push(Entry {
-                proven_edges,
-                ..entry
-            });
-        } else if ctx.depth.0 == 0 {
-            match trie_select::fields::through_field_allowed_kinds(
-                entry.shape,
-                field,
-                ctx.max_kind,
-                ctx.node_kinds,
-            ) {
-                trie_select::fields::ThroughFieldKinds::Narrow(kinds) => {
-                    let kind_mask: KindMask = kinds.iter().copied().collect();
-                    part.through_narrow.push((entry, kinds, kind_mask));
+                field_node_id,
+                ctx,
+                &mut part,
+            ),
+            ActiveShapeIr::Raw(shape) => {
+                if let Some(edge) = shape.edges.iter().find(|ed| {
+                    ed.navigation == Navigation::Field(field)
+                        && matches!(ed.through, EdgePath::Direct)
+                        && super::super::classify::pos_seal(ed.seal) == Flag::Raised
+                        && trie_select::is_node_only_target(&ed.target, ctx.node_kinds)
+                            == Flag::Raised
+                }) {
+                    let narrow = trie_select::is_narrow_kind_set(&edge.target, ctx.max_kind);
+                    let next = Entry {
+                        raw_shape: &edge.target,
+                        node_idx: u16::MAX,
+                        atoms_rem: 0,
+                        ..entry
+                    };
+                    if narrow == Flag::Raised {
+                        part.occupied_kinds
+                            .extend(edge.target.kinds.iter().copied());
+                        super::push_entry_for_kinds(&mut part.by_kind, &edge.target.kinds, next);
+                    } else {
+                        part.any_kind_entries.push(next);
+                    }
+                } else if trie_select::fields::has_absent_field_guard(shape, field) == Flag::Raised
+                {
+                    part.absent_entries.push(entry);
+                } else {
+                    part.wildcard.push(entry);
                 }
-                trie_select::fields::ThroughFieldKinds::Any => part.through_present.push(entry),
-                trie_select::fields::ThroughFieldKinds::Absent => part.wildcard.push(entry),
             }
-        } else {
-            part.wildcard.push(entry);
         }
     }
     part
@@ -240,11 +489,7 @@ impl<'a> FieldPartition<'a> {
                 }
                 pairs.push((ku, state.build_node(&sub, child_ctx)));
             } else {
-                self.any_kind_entries
-                    .extend(sub.into_iter().map(|entry| Entry {
-                        path_head: NO_DAG_PATH,
-                        ..entry
-                    }));
+                self.any_kind_entries.extend(sub);
             }
         }
         for (kind_idx, sub) in through_by_kind.into_iter().enumerate() {
@@ -270,8 +515,7 @@ impl<'a> FieldPartition<'a> {
         KindLut::from_pairs(pairs, ClauseSet::from(branch_cids))
     }
 
-    /// Compile the `any_kind` branch of `TrieNode::Field`, routing through-wrapped entries to
-    /// `wildcard` when inside a multi-valued field or competing with direct `any_kind` entries.
+    /// Compile the `any_kind` branch of `TrieNode::Field`.
     fn build_any_kind(
         &mut self,
         state: &mut TrieBuildState,
@@ -307,7 +551,7 @@ pub(in super::super) fn build_field_split(
     if state.arena.len() >= MAX_TRIE_ARENA_NODES || usize::from(ctx.trail_len) >= MAX_VM_REGS {
         return TrieChoice::Unbuilt;
     }
-    let FieldPick::Field(field) = trie_select::fields::pick_best_field(
+    let FieldPick::Field(field) = pick_best_field_for_entries(
         entries,
         ctx.used_fields,
         ctx.max_kind,
@@ -357,6 +601,7 @@ pub(in super::super) fn build_field_split(
         multi_valued_fields: ctx.multi_valued_fields,
         binding_target_source: ctx.binding_target_source,
         in_multi_field: child_in_multi,
+        after_child_kind: ctx.after_child_kind,
         ascent: ctx.ascent,
     };
     let mut next_used = ctx.used_fields.to_vec();

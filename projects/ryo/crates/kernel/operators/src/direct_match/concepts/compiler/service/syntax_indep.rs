@@ -2,7 +2,7 @@
 
 use super::classify;
 use crate::direct_match::concepts::vm_ir::ops::VmOp;
-use crate::direct_match::concepts::vm_ir::schema::{DynNeedleTarget, SlotTarget};
+use crate::direct_match::concepts::vm_ir::schema::DynNeedleTarget;
 use crate::direct_match::concepts::vm_ir::trie::FusedBucket;
 use crate::direct_match::schema::binding_root::BindingRootClause;
 use crate::direct_match::schema::internal::{CompiledPolicy, TokenRootPresence};
@@ -231,41 +231,14 @@ enum RuleStreamState {
     Disqualified,
 }
 
-/// Return `Flag::Raised` iff `clause` binds capture slot `0` strictly on root register `0`.
-fn clause_binds_slot0_only_on_root(clause: &CompiledClause) -> Flag {
-    let mut saw_slot0 = Flag::Lowered;
-    for op in &clause.vm.ops {
-        if let VmOp::CaptureWhole { reg, slot } = op
-            && slot.0 == 0
-        {
-            if *reg != 0 {
-                return Flag::Lowered;
-            }
-            saw_slot0 = Flag::Raised;
-        } else if let VmOp::CapturePattern {
-            reg,
-            slot: SlotTarget::Slot(slot),
-            ..
-        } = op
-            && slot.0 == 0
-        {
-            if *reg != 0 {
-                return Flag::Lowered;
-            }
-            saw_slot0 = Flag::Raised;
-        } else {
-            // Non-slot-0 operations do not bind finding identity slot 0.
-        }
-    }
-    saw_slot0
-}
-
 /// Inputs required to classify per-rule chunk-streaming eligibility at pack compile time.
 pub(super) struct ChunkStreamInputs<'a> {
     /// Total compiled rule count.
     pub(super) rule_count: usize,
     /// Flat compiled clause array.
     pub(super) clauses: &'a [CompiledClause],
+    /// Per-clause flag raised iff capture slot `0` is bound strictly on root node `0`.
+    pub(super) slot0_only_on_root: &'a [Flag],
     /// Indexed binding-root clauses.
     pub(super) binding_root_clauses: &'a [BindingRootClause],
     /// File-root clause ordinals.
@@ -363,11 +336,16 @@ pub(super) fn compute_chunk_streamable_rules(inputs: &ChunkStreamInputs<'_>) -> 
             }
             CompiledPolicy::AuditComments(_) => Flag::Lowered,
         };
+        let slot0_root = inputs
+            .slot0_only_on_root
+            .get(idx)
+            .copied()
+            .unwrap_or(Flag::Lowered);
         let clause_ok = phase != ClauseStreamPhase::NonStreamable
             && policy_ok == Flag::Raised
             && !matches!(clause.extent, MatchExtent::First | MatchExtent::Keyed(_))
             && classify::has_window(clause.rows) == Flag::Lowered
-            && clause_binds_slot0_only_on_root(clause) == Flag::Raised;
+            && slot0_root == Flag::Raised;
         if !clause_ok {
             *state = RuleStreamState::Disqualified;
             continue;

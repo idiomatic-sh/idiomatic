@@ -1,7 +1,7 @@
 //! Edge axis instruction emission for `VmBuilder`.
 
 use super::super::types::{ExportCaps, TokenScopeNeed, VmBuilder, VmReg, VmRootStep};
-use super::vm::{EmitProven, EmitShapeCtx};
+use super::vm::EmitShapeCtx;
 use super::{classify, shape, trie_select, vm_analysis};
 use crate::direct_match::concepts::vm_ir::ops::{
     ChildAxisData, DescAxisData, NodeAxisData, OrderedProbe, SemanticEdgeData, SibAxisData,
@@ -635,13 +635,6 @@ impl VmEdgeEmitter<'_> {
         let op_idx = self.0.ops.len();
         let spec = build_edge_emit_spec(self.0, edge, ctx.src, dst, sub_export)?;
         let placeholder = self.build_edge_op(edge, spec)?;
-        if matches!(
-            placeholder,
-            VmOp::FieldNode { .. } | VmOp::FieldNodeMulti(_)
-        ) && let Ok(pc_u16) = u16::try_from(op_idx)
-        {
-            self.0.field_op_edges.push((pc_u16, edge.id));
-        }
         self.0.ops.push(placeholder);
 
         let before_max = self.0.max_slots;
@@ -656,7 +649,7 @@ impl VmEdgeEmitter<'_> {
             step: VmRootStep::Nested,
             export_caps: child_export,
             slots_so_far: ctx.slots_so_far,
-            shape_edge_id: edge.id,
+            prebound_anchor: SlotTarget::Absent,
         };
         let temp_key_slot = match edge.key {
             EdgeKey::Equal { sibling, .. } if self.0.live_slots.insert(sibling) => {
@@ -664,9 +657,7 @@ impl VmEdgeEmitter<'_> {
             }
             EdgeKey::Unkeyed | EdgeKey::Equal { .. } => SlotTarget::Absent,
         };
-        let emit_res = self
-            .0
-            .emit_shape(&mut edge.target, child_ctx, EmitProven::NONE);
+        let emit_res = self.0.emit_shape(&mut edge.target, child_ctx);
         if let SlotTarget::Slot(sibling) = temp_key_slot
             && self.0.live_slots.remove(&sibling)
         {}

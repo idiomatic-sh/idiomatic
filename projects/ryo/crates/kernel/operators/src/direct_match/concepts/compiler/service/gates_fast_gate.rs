@@ -482,9 +482,16 @@ fn compute_fast_gate_base(draft: &DraftClause) -> ClauseFastGate {
     }
 }
 
-/// Derives the compact pre-matcher `ClauseFastGate` for a fully text-indexed draft clause.
-pub(super) fn compute_fast_gate_indexed(draft: &DraftClause) -> ClauseFastGate {
-    compute_fast_gate_base(draft)
+/// Strips needle and first-byte gate fields when the clause is already fully text-indexed by the DAG.
+pub(super) fn strip_text_indexed_fields(gate: &mut ClauseFastGate) {
+    gate.needle_a = 0;
+    gate.needle_b = 0;
+    gate.flags &= !(FG_HAS_FIRST_BYTE | FG_HAS_NEEDLES | FG_NEEDLE_TWICE);
+}
+
+/// Strips `FG_HAS_SCOPED_GUARDS` when `DagAtom::ScopedGuards` is already proven by `DecisionDag`.
+pub(super) fn strip_dag_proven_scoped_guards(gate: &mut ClauseFastGate) {
+    gate.flags &= !FG_HAS_SCOPED_GUARDS;
 }
 
 /// Derives the compact pre-matcher `ClauseFastGate` for a non-text-indexed draft clause.

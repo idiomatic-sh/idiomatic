@@ -494,3 +494,160 @@ fn scoped_ancestor_guards_hoist_and_deduplicate_across_rules() -> Result<(), Dir
     );
     Ok(())
 }
+
+fn canonical_plan_for_dag_op(
+    op: crate::direct_match::schema::DagRequiredOp,
+    kind: u16,
+) -> ryo_plan::pattern_plan::types::MatchPlan {
+    use crate::direct_match::schema::DagRequiredOp;
+    use ryo_language::KindBits;
+    use ryo_plan::pattern_plan::types::{EdgeKey, EdgePath, StructuralEdge};
+
+    let local = |test| node_shape(kind, vec![test], Vec::new(), CaptureMode::Project);
+    let root = match op {
+        DagRequiredOp::SingleTag => local(StructuralTest::Tag(vec![KindBits::from(99_u16)])),
+        DagRequiredOp::ExactOp => local(StructuralTest::OpSpelling(vec![WordText::from("+")])),
+        DagRequiredOp::ExactSource => {
+            local(StructuralTest::SourceOneOf(vec![WordText::from("exact")]))
+        }
+        DagRequiredOp::NotInSource => {
+            local(StructuralTest::ExcludeSourceOneOf(vec![WordText::from(
+                "bad",
+            )]))
+        }
+        DagRequiredOp::SourcePrefix => local(StructuralTest::StartsWith(WordText::from("pre_"))),
+        DagRequiredOp::SourceExcludePrefix => {
+            local(StructuralTest::NotStartsWith(WordText::from("skip_")))
+        }
+        DagRequiredOp::SingleSourceRegex => local(StructuralTest::EndsWith(WordText::from("_end"))),
+        DagRequiredOp::DagFact => local(StructuralTest::Fact {
+            property: SyntaxProperty::StaticName,
+            comparison: Comparison::Matches,
+            value: StructuralFactValue::Bytes(WordText::from("^[a-z][a-zA-Z0-9]*$")),
+        }),
+        DagRequiredOp::DirectField => node_shape(
+            kind,
+            Vec::new(),
+            vec![StructuralEdge {
+                navigation: Navigation::Field(FieldCode(1)),
+                through: EdgePath::Direct,
+                seal: Seal::Exists,
+                key: EdgeKey::Unkeyed,
+                target: node_shape(
+                    kind + 100,
+                    vec![StructuralTest::Fact {
+                        property: SyntaxProperty::StaticName,
+                        comparison: Comparison::Equal,
+                        value: StructuralFactValue::Bytes(WordText::from("key")),
+                    }],
+                    Vec::new(),
+                    CaptureMode::Local,
+                ),
+            }],
+            CaptureMode::Project,
+        ),
+        DagRequiredOp::ClosedChildScan => node_shape(
+            kind,
+            Vec::new(),
+            vec![StructuralEdge {
+                navigation: Navigation::Child,
+                through: EdgePath::Direct,
+                seal: Seal::Absent,
+                key: EdgeKey::Unkeyed,
+                target: node_shape(
+                    kind + 100,
+                    vec![StructuralTest::Fact {
+                        property: SyntaxProperty::StaticName,
+                        comparison: Comparison::In,
+                        value: StructuralFactValue::ByteSet(vec![
+                            WordText::from("example"),
+                            WordText::from("examples"),
+                        ]),
+                    }],
+                    Vec::new(),
+                    CaptureMode::Local,
+                ),
+            }],
+            CaptureMode::Project,
+        ),
+    };
+    single_clause_plan(root, Vec::new())
+}
+
+#[test]
+fn dag_contract_every_required_op_compiles_to_direct_leaf() -> Result<(), DirectCompileError> {
+    use crate::direct_match::schema::DagRequiredOp;
+    use ryo_plan::pattern_plan::types::{EdgeKey, EdgePath, StructuralEdge};
+
+    let all_ops = [
+        DagRequiredOp::SingleTag,
+        DagRequiredOp::ExactOp,
+        DagRequiredOp::ExactSource,
+        DagRequiredOp::NotInSource,
+        DagRequiredOp::SourcePrefix,
+        DagRequiredOp::SourceExcludePrefix,
+        DagRequiredOp::SingleSourceRegex,
+        DagRequiredOp::DagFact,
+        DagRequiredOp::DirectField,
+        DagRequiredOp::ClosedChildScan,
+    ];
+    let mut plans = Vec::with_capacity(all_ops.len() + 2);
+    for (idx, op) in all_ops.into_iter().enumerate() {
+        let kind = u16::try_from(idx + 10).unwrap_or(10);
+        plans.push(canonical_plan_for_dag_op(op, kind));
+    }
+    // Also cover positive ClosedChildScan (`no-$ref-siblings` shape) & negated FactRegex (`Excludes`).
+    plans.push(single_clause_plan(
+        node_shape(
+            50,
+            Vec::new(),
+            vec![StructuralEdge {
+                navigation: Navigation::Child,
+                through: EdgePath::Direct,
+                seal: Seal::Exists,
+                key: EdgeKey::Unkeyed,
+                target: node_shape(
+                    51,
+                    vec![StructuralTest::Fact {
+                        property: SyntaxProperty::StaticName,
+                        comparison: Comparison::Unequal,
+                        value: StructuralFactValue::Bytes(WordText::from("$ref")),
+                    }],
+                    Vec::new(),
+                    CaptureMode::Local,
+                ),
+            }],
+            CaptureMode::Project,
+        ),
+        Vec::new(),
+    ));
+    plans.push(single_clause_plan(
+        node_shape(
+            52,
+            vec![StructuralTest::Fact {
+                property: SyntaxProperty::QualifiedName,
+                comparison: Comparison::Excludes,
+                value: StructuralFactValue::Bytes(WordText::from("^x-")),
+            }],
+            Vec::new(),
+            CaptureMode::Project,
+        ),
+        Vec::new(),
+    ));
+
+    let compiler = factory::new(Off);
+    let prog = compiler.compile_with_capabilities(&[], normalized_caps(), &plans)?;
+    assert!(
+        prog.profile.dag_coverage.unfused_dag_required.is_empty(),
+        "every DagRequiredOp must fuse into DecisionDag with zero leaks, got: {:?}",
+        prog.profile.dag_coverage.unfused_dag_required
+    );
+    assert_eq!(
+        prog.profile.dag_coverage.direct_leaf_entries,
+        Count(plans.len()),
+        "all {} canonical DagRequiredOp plans must promote to DirectLeaf",
+        plans.len()
+    );
+    assert_eq!(prog.profile.dag_coverage.matcher_leaf_entries, Count(0));
+    Ok(())
+}

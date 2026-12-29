@@ -1,21 +1,22 @@
-//! Individual `DispatchTrie` split-node builders (`Text`/`Op`, `FactZero`, `SemanticEdge`, `FactCmpSpan`).
+//! Individual `DispatchTrie` split-node builders (`Text`/`Op`, `FactZero`, `SemanticEdge`, `FactCmpSpan`, `NotIn`).
 
+pub(super) mod drain;
 pub(super) mod field;
+pub(super) mod regex_and_child;
 pub(super) mod root;
 pub(super) mod structural;
 
+use self::drain::{ActiveShapeIr, AtomBitLookup, active_shape_ir, consume_atom, find_atom_bit};
 use super::super::constants::{
-    PROVEN_BINDING_ACCESS, PROVEN_BINDING_KIND, PROVEN_BINDING_STATE, PROVEN_BINDING_TARGET,
-    PROVEN_QUALIFIED_NAME, PROVEN_STATIC_NAME, USED_BINDING_ACCESS, USED_BINDING_KIND,
-    USED_BINDING_STATE, USED_BINDING_TARGET, USED_FACT_CMP_SPAN, USED_NOT_IN_STATIC_NAME,
-    USED_NOT_IN_STRING_DECODED, USED_NOT_IN_TEXT, USED_OP, USED_QUALIFIED_NAME, USED_STATIC_NAME,
-    USED_TEXT,
+    USED_BINDING_ACCESS, USED_BINDING_KIND, USED_BINDING_STATE, USED_BINDING_TARGET,
+    USED_FACT_CMP_SPAN, USED_NOT_IN_STATIC_NAME, USED_NOT_IN_STRING_DECODED, USED_NOT_IN_TEXT,
+    USED_OP, USED_QUALIFIED_NAME, USED_STATIC_NAME, USED_TEXT,
 };
-use super::super::types::local::DagStepKind;
 use super::super::types::{
-    ActiveFieldEdge, BuildCtx, DagPathNode, Entry, FactSpanCmpKey, KindBucket, PendingChildSplit,
-    ProvenFacts, RootFactSpanCmp, SplitKind, TextSet, TrieBuildState, TrieChoice, TrieMask,
+    BuildCtx, Entry, FactSpanCmpKey, KindBucket, RootFactSpanCmp, SplitKind, TextSet,
+    TrieBuildState, TrieChoice, TrieMask, WordSlice,
 };
+use super::dag_ir::DagAtom;
 use super::trie_select;
 use crate::direct_match::concepts::vm_ir::schema::{CompiledFactConst, TRIE_EMPTY, TrieId};
 use crate::direct_match::concepts::vm_ir::trie::{
@@ -37,53 +38,6 @@ pub(super) struct FactZeroSpec {
     pub(super) property: SyntaxProperty,
     /// `used_mask` bit marking this split as consumed.
     pub(super) used_bit: TrieMask,
-    /// `proven_facts` bit set when split at root depth.
-    pub(super) proven_bit: ProvenFacts,
-    /// Pending child split kind discharged when split at depth 1.
-    pub(super) pending: PendingChildSplit,
-}
-
-/// Returns the `proven_facts` bit associated with a text/fact split kind.
-const fn split_proven_fact_bit(kind: SplitKind) -> ProvenFacts {
-    match kind {
-        SplitKind::StaticName => ProvenFacts(PROVEN_STATIC_NAME),
-        SplitKind::QualifiedName => ProvenFacts(PROVEN_QUALIFIED_NAME),
-        SplitKind::BindingState => ProvenFacts(PROVEN_BINDING_STATE),
-        SplitKind::BindingAccess => ProvenFacts(PROVEN_BINDING_ACCESS),
-        SplitKind::BindingKind => ProvenFacts(PROVEN_BINDING_KIND),
-        SplitKind::BindingTarget => ProvenFacts(PROVEN_BINDING_TARGET),
-        SplitKind::Text | SplitKind::Op => ProvenFacts(0),
-    }
-}
-
-/// Maps a `SplitKind` to its corresponding `PendingChildSplit` provenance tag.
-const fn split_kind_to_pending(kind: SplitKind) -> PendingChildSplit {
-    match kind {
-        SplitKind::Text => PendingChildSplit::Text,
-        SplitKind::Op => PendingChildSplit::Op,
-        SplitKind::StaticName => PendingChildSplit::StaticName,
-        SplitKind::QualifiedName => PendingChildSplit::QualifiedName,
-        SplitKind::BindingState => PendingChildSplit::BindingState,
-        SplitKind::BindingAccess => PendingChildSplit::BindingAccess,
-        SplitKind::BindingKind => PendingChildSplit::BindingKind,
-        SplitKind::BindingTarget => PendingChildSplit::BindingTarget,
-    }
-}
-
-/// Reports whether `kind` discharges the pending child single-test `pending`.
-const fn split_matches_pending(kind: SplitKind, pending: PendingChildSplit) -> Flag {
-    let matched = matches!(
-        (kind, pending),
-        (SplitKind::Text, PendingChildSplit::Text)
-            | (SplitKind::Op, PendingChildSplit::Op)
-            | (SplitKind::StaticName, PendingChildSplit::StaticName)
-            | (SplitKind::QualifiedName, PendingChildSplit::QualifiedName)
-            | (SplitKind::BindingState, PendingChildSplit::BindingState)
-            | (SplitKind::BindingAccess, PendingChildSplit::BindingAccess)
-            | (SplitKind::BindingKind, PendingChildSplit::BindingKind)
-            | (SplitKind::BindingTarget, PendingChildSplit::BindingTarget)
-    );
-    if matched { Flag::Raised } else { Flag::Lowered }
 }
 
 /// Returns the `used_mask` bit for `kind`.
@@ -100,17 +54,85 @@ const fn split_used_bit(kind: SplitKind) -> TrieMask {
     }
 }
 
-/// Extracts the exact byte-set constraint corresponding to `kind` from `shape`.
-fn extract_split_set(kind: SplitKind, shape: &CompiledShape) -> TextSet<'_> {
+/// Map a fact-backed `SplitKind` to its `SyntaxProperty` (`StaticName` default for Text/Op).
+const fn split_kind_fact_prop(kind: SplitKind) -> SyntaxProperty {
     match kind {
-        SplitKind::Text => trie_select::exact_source_set(shape),
-        SplitKind::Op => trie_select::exact_op_set(shape),
-        SplitKind::StaticName => trie_select::exact_static_name_set(shape),
-        SplitKind::QualifiedName => trie_select::exact_qualified_name_set(shape),
-        SplitKind::BindingState => trie_select::exact_binding_state_set(shape),
-        SplitKind::BindingAccess => trie_select::exact_binding_access_set(shape),
-        SplitKind::BindingKind => trie_select::exact_binding_kind_set(shape),
-        SplitKind::BindingTarget => trie_select::exact_binding_target_set(shape),
+        SplitKind::StaticName | SplitKind::Text | SplitKind::Op => SyntaxProperty::StaticName,
+        SplitKind::QualifiedName => SyntaxProperty::QualifiedName,
+        SplitKind::BindingState => SyntaxProperty::BindingState,
+        SplitKind::BindingAccess => SyntaxProperty::BindingAccess,
+        SplitKind::BindingKind => SyntaxProperty::BindingKind,
+        SplitKind::BindingTarget => SyntaxProperty::BindingTarget,
+    }
+}
+
+/// Extracted exact word slice paired with an optional `DagAtom` bit to consume.
+enum ExactTextPick<'a> {
+    /// Entry has no exact constraint for this split dimension.
+    Absent,
+    /// Entry matched a `DagAtom` at `bit` (clears bit on descent).
+    Atom {
+        /// Atom bit ordinal inside `ShapeIr::atoms`.
+        bit: usize,
+        /// Accepted exact byte words.
+        words: WordSlice<'a>,
+    },
+    /// Passthrough / ascended-parent filter match (no `DagAtom` bit).
+    Raw(WordSlice<'a>),
+}
+
+/// Extract an exact byte-set constraint for `kind` from `entry` (consuming `DagAtom` on `Ir`).
+fn extract_entry_exact_set<'a>(kind: SplitKind, entry: &Entry<'a>) -> ExactTextPick<'a> {
+    match active_shape_ir(entry) {
+        ActiveShapeIr::Ir(shape_ir) => {
+            let match_atom = |atom: &DagAtom| -> Flag {
+                let matched = match kind {
+                    SplitKind::Text => matches!(atom, DagAtom::SourceExact(_)),
+                    SplitKind::Op => matches!(atom, DagAtom::OpExact(_)),
+                    SplitKind::StaticName
+                    | SplitKind::QualifiedName
+                    | SplitKind::BindingState
+                    | SplitKind::BindingAccess
+                    | SplitKind::BindingKind
+                    | SplitKind::BindingTarget => matches!(
+                        atom,
+                        DagAtom::FactExact { property, .. } if *property == split_kind_fact_prop(kind)
+                    ),
+                };
+                if matched { Flag::Raised } else { Flag::Lowered }
+            };
+            let AtomBitLookup::Bit(bit) = find_atom_bit(shape_ir, entry.atoms_rem, match_atom)
+            else {
+                return ExactTextPick::Absent;
+            };
+            match shape_ir.atoms.get(bit) {
+                Some(
+                    DagAtom::SourceExact(words)
+                    | DagAtom::OpExact(words)
+                    | DagAtom::FactExact { words, .. },
+                ) => ExactTextPick::Atom {
+                    bit,
+                    words: WordSlice(words.as_ref()),
+                },
+                _ => ExactTextPick::Absent,
+            }
+        }
+        ActiveShapeIr::Raw(shape) => {
+            let set = match kind {
+                SplitKind::Text => trie_select::exact_source_set(shape),
+                SplitKind::Op => trie_select::exact_op_set(shape),
+                SplitKind::StaticName => trie_select::exact_static_name_set(shape),
+                SplitKind::QualifiedName => trie_select::exact_qualified_name_set(shape),
+                SplitKind::BindingState => trie_select::exact_binding_state_set(shape),
+                SplitKind::BindingAccess => trie_select::exact_binding_access_set(shape),
+                SplitKind::BindingKind => trie_select::exact_binding_kind_set(shape),
+                SplitKind::BindingTarget => trie_select::exact_binding_target_set(shape),
+            };
+            match set {
+                TextSet::Set(words) => ExactTextPick::Raw(words),
+                TextSet::Absent => ExactTextPick::Absent,
+            }
+        }
     }
 }
 
@@ -129,7 +151,7 @@ fn wrap_split_key(kind: SplitKind, trie: TextTrie) -> SplitKey {
 }
 
 /// Lowers `BindingState` text entries into a dense 4-slot dispatch table.
-fn build_binding_state_key(entries: Vec<(Box<[u8]>, TrieId)>) -> SplitKey {
+pub(super) fn build_binding_state_key(entries: Vec<(Box<[u8]>, TrieId)>) -> SplitKey {
     let mut table = [TRIE_EMPTY; BindingState::COUNT];
     for (word, id) in entries {
         let ParsedEnum::Matched(state) = BindingState::from_bytes(word.as_ref()) else {
@@ -143,7 +165,7 @@ fn build_binding_state_key(entries: Vec<(Box<[u8]>, TrieId)>) -> SplitKey {
 }
 
 /// Lowers `BindingAccess` text entries into a dense 5-slot dispatch table.
-fn build_binding_access_key(entries: Vec<(Box<[u8]>, TrieId)>) -> SplitKey {
+pub(super) fn build_binding_access_key(entries: Vec<(Box<[u8]>, TrieId)>) -> SplitKey {
     let mut table = [TRIE_EMPTY; BindingAccess::COUNT];
     for (word, id) in entries {
         let ParsedEnum::Matched(access) = BindingAccess::from_bytes(word.as_ref()) else {
@@ -240,57 +262,34 @@ pub(super) fn build_text_split<'a>(
     if (ctx.used_mask.0 & used_bit.0) != 0
         || !entries
             .iter()
-            .any(|entry| matches!(extract_split_set(kind, entry.shape), TextSet::Set(_)))
+            .any(|entry| !matches!(extract_entry_exact_set(kind, entry), ExactTextPick::Absent))
     {
         return TrieChoice::Unbuilt;
     }
     let mut by_key: FxHashMap<&'a [u8], Vec<Entry<'a>>> = FxHashMap::default();
     let mut wildcard = Vec::with_capacity(entries.len());
     let mut branch_cids = Vec::with_capacity(entries.len());
-    let fact_bit = split_proven_fact_bit(kind);
     for &entry in entries {
-        if let TextSet::Set(words) = extract_split_set(kind, entry.shape) {
-            branch_cids.push(entry.cid.0);
-            let mut proven_facts = entry.proven_facts;
-            let mut proven_edges = entry.proven_edges;
-            let mut active_field = entry.active_field;
-            let node_only_root =
-                trie_select::is_node_only_target(entry.root, ctx.node_kinds) == Flag::Raised;
-            if ctx.depth.0 == 0 && node_only_root {
-                proven_facts.0 |= fact_bit.0;
-            } else if ctx.depth.0 == 1
-                && node_only_root
-                && let ActiveFieldEdge::Pending { edge_idx, split } = entry.active_field
-                && split_matches_pending(kind, split) == Flag::Raised
-            {
-                proven_edges.0 |= 1_u64 << edge_idx.0;
-                active_field = ActiveFieldEdge::None;
-            } else {
-                // Nested splits beyond depth 1, mixed-domain roots, or non-matching pending splits leave provenance intact.
+        match extract_entry_exact_set(kind, &entry) {
+            ExactTextPick::Atom { bit, words } => {
+                branch_cids.push(entry.cid.0);
+                let mut next = consume_atom(entry, bit);
+                next.text_or_op = Flag::Raised;
+                for word in words.0 {
+                    by_key.entry(word.as_ref()).or_default().push(next);
+                }
             }
-            let path_head = state.push_path(DagPathNode {
-                parent: entry.path_head,
-                trail_idx: entry.cur_trail_idx,
-                src_trail_idx: entry.cur_trail_idx,
-                kind: DagStepKind::LocalSplit {
-                    shape_edge_id: entry.cur_edge_id,
-                    split: split_kind_to_pending(kind),
-                },
-            });
-            let next = Entry {
-                text_or_op: Flag::Raised,
-                proven_facts,
-                proven_edges,
-                active_field,
-                path_head,
-                ..entry
-            };
-            words
-                .0
-                .iter()
-                .for_each(|word| by_key.entry(word.as_ref()).or_default().push(next));
-        } else {
-            wildcard.push(entry);
+            ExactTextPick::Raw(words) => {
+                branch_cids.push(entry.cid.0);
+                let next = Entry {
+                    text_or_op: Flag::Raised,
+                    ..entry
+                };
+                for word in words.0 {
+                    by_key.entry(word.as_ref()).or_default().push(next);
+                }
+            }
+            ExactTextPick::Absent => wildcard.push(entry),
         }
     }
     let next_mask = TrieMask(ctx.used_mask.0 | used_bit.0);
@@ -350,6 +349,41 @@ fn build_text_split_key(
     }
 }
 
+/// Outcome of checking whether `entry` carries a `FactZero(property)` test.
+enum FactZeroPick {
+    /// Entry has no zero-check on this property.
+    Absent,
+    /// Entry carries `DagAtom::FactZero(property)` at `bit`.
+    Atom(usize),
+    /// Passthrough / ascended-parent filter match.
+    Raw,
+}
+
+/// Inspect `entry` for a `FactZero(property)` constraint.
+fn extract_entry_fact_zero(entry: &Entry<'_>, property: SyntaxProperty) -> FactZeroPick {
+    match active_shape_ir(entry) {
+        ActiveShapeIr::Ir(shape_ir) => {
+            match find_atom_bit(shape_ir, entry.atoms_rem, |atom| {
+                if matches!(atom, DagAtom::FactZero(prop) if *prop == property) {
+                    Flag::Raised
+                } else {
+                    Flag::Lowered
+                }
+            }) {
+                AtomBitLookup::Bit(bit) => FactZeroPick::Atom(bit),
+                AtomBitLookup::Absent => FactZeroPick::Absent,
+            }
+        }
+        ActiveShapeIr::Raw(shape) => {
+            if trie_select::has_fact_zero(shape, property) == Flag::Raised {
+                FactZeroPick::Raw
+            } else {
+                FactZeroPick::Absent
+            }
+        }
+    }
+}
+
 /// Attempts to build a binary `FactZero` split for `spec`.
 pub(super) fn build_fact_zero_split(
     state: &mut TrieBuildState,
@@ -358,54 +392,22 @@ pub(super) fn build_fact_zero_split(
     spec: FactZeroSpec,
 ) -> TrieChoice {
     if (ctx.used_mask.0 & spec.used_bit.0) != 0
-        || !entries
-            .iter()
-            .any(|entry| trie_select::has_fact_zero(entry.shape, spec.property) == Flag::Raised)
+        || !entries.iter().any(|entry| {
+            !matches!(
+                extract_entry_fact_zero(entry, spec.property),
+                FactZeroPick::Absent
+            )
+        })
     {
         return TrieChoice::Unbuilt;
     }
     let mut matched = Vec::with_capacity(entries.len());
     let mut wildcard = Vec::with_capacity(entries.len());
     for &entry in entries {
-        if trie_select::has_fact_zero(entry.shape, spec.property) == Flag::Raised {
-            let mut proven_facts = entry.proven_facts;
-            let mut proven_edges = entry.proven_edges;
-            let mut active_field = entry.active_field;
-            let node_only_root =
-                trie_select::is_node_only_target(entry.root, ctx.node_kinds) == Flag::Raised;
-            if ctx.depth.0 == 0 && node_only_root {
-                proven_facts.0 |= spec.proven_bit.0;
-            } else if ctx.depth.0 == 1
-                && node_only_root
-                && let ActiveFieldEdge::Pending {
-                    edge_idx,
-                    split: pend,
-                } = entry.active_field
-                && pend == spec.pending
-            {
-                proven_edges.0 |= 1_u64 << edge_idx.0;
-                active_field = ActiveFieldEdge::None;
-            } else {
-                // Depth > 1, mixed-domain roots, or non-matching pending split does not discharge provenance.
-            }
-            let path_head = state.push_path(DagPathNode {
-                parent: entry.path_head,
-                trail_idx: entry.cur_trail_idx,
-                src_trail_idx: entry.cur_trail_idx,
-                kind: DagStepKind::LocalSplit {
-                    shape_edge_id: entry.cur_edge_id,
-                    split: spec.pending,
-                },
-            });
-            matched.push(Entry {
-                proven_facts,
-                proven_edges,
-                active_field,
-                path_head,
-                ..entry
-            });
-        } else {
-            wildcard.push(entry);
+        match extract_entry_fact_zero(&entry, spec.property) {
+            FactZeroPick::Atom(bit) => matched.push(consume_atom(entry, bit)),
+            FactZeroPick::Raw => matched.push(entry),
+            FactZeroPick::Absent => wildcard.push(entry),
         }
     }
     let next_mask = TrieMask(ctx.used_mask.0 | spec.used_bit.0);
@@ -432,6 +434,19 @@ pub(super) fn build_fact_zero_split(
     ))
 }
 
+/// Test whether `entry` requires a positive `SemanticEdge::Shadowed`.
+fn entry_has_semantic_edge(entry: &Entry<'_>, edge: SemanticEdge) -> Flag {
+    match active_shape_ir(entry) {
+        ActiveShapeIr::Ir(shape_ir) if edge == SemanticEdge::Shadowed => {
+            shape_ir.hints.has_shadowed
+        }
+        ActiveShapeIr::Ir(shape_ir) => {
+            trie_select::has_positive_semantic_edge(&shape_ir.vm_shape, edge)
+        }
+        ActiveShapeIr::Raw(shape) => trie_select::has_positive_semantic_edge(shape, edge),
+    }
+}
+
 /// Attempts to build a binary `HasSemanticEdge` split for `edge`.
 pub(super) fn build_has_semantic_edge_split(
     state: &mut TrieBuildState,
@@ -443,14 +458,14 @@ pub(super) fn build_has_semantic_edge_split(
     if (ctx.used_mask.0 & used_bit.0) != 0
         || !entries
             .iter()
-            .any(|entry| trie_select::has_positive_semantic_edge(entry.shape, edge) == Flag::Raised)
+            .any(|entry| entry_has_semantic_edge(entry, edge) == Flag::Raised)
     {
         return TrieChoice::Unbuilt;
     }
     let mut matched = Vec::with_capacity(entries.len());
     let mut wildcard = Vec::with_capacity(entries.len());
     for &entry in entries {
-        if trie_select::has_positive_semantic_edge(entry.shape, edge) == Flag::Raised {
+        if entry_has_semantic_edge(&entry, edge) == Flag::Raised {
             matched.push(entry);
         } else {
             wildcard.push(entry);
@@ -539,8 +554,8 @@ pub(super) enum NotInSplitKind {
     StringDecoded,
 }
 
-/// Extract the union of all excluded byte words for `prop` (`not in` / `!=`) on `shape`.
-fn extract_not_in_fact(shape: &CompiledShape, prop: SyntaxProperty) -> Vec<&[u8]> {
+/// Extract the union of all excluded byte words for `prop` (`not in` / `!=`) on a raw shape.
+fn extract_not_in_fact_raw(shape: &CompiledShape, prop: SyntaxProperty) -> Vec<&[u8]> {
     let mut words: Vec<&[u8]> = Vec::new();
     for test in &shape.fact_tests {
         if test.property != prop {
@@ -561,19 +576,87 @@ fn extract_not_in_fact(shape: &CompiledShape, prop: SyntaxProperty) -> Vec<&[u8]
     words
 }
 
-/// Extract a canonical sorted excluded byte-word slice for source `Text` (`not in` / `!=`).
-fn extract_not_in_text(shape: &CompiledShape) -> Vec<&[u8]> {
-    if shape.exclude_source_one_of.is_empty() {
-        return Vec::new();
+/// Extract canonical excluded byte words + optional `DagAtom` bit from `entry`.
+enum NotInPick<'a> {
+    /// Entry has no `NotIn` constraint for `kind`.
+    Absent,
+    /// Entry matched `DagAtom` at `bit`.
+    Atom {
+        /// Atom bit ordinal.
+        bit: usize,
+        /// Sorted excluded byte slices.
+        words: Vec<&'a [u8]>,
+    },
+    /// Passthrough / ascended-parent filter match.
+    Raw(Vec<&'a [u8]>),
+}
+
+/// Extract `NotInPick` for `kind` from `entry`.
+fn extract_entry_not_in<'a>(entry: &Entry<'a>, kind: NotInSplitKind) -> NotInPick<'a> {
+    match active_shape_ir(entry) {
+        ActiveShapeIr::Ir(shape_ir) => {
+            let pred = |atom: &DagAtom| -> Flag {
+                let hit = match kind {
+                    NotInSplitKind::Text => matches!(atom, DagAtom::SourceNotIn(_)),
+                    NotInSplitKind::StaticName => matches!(
+                        atom,
+                        DagAtom::FactNotIn {
+                            property: SyntaxProperty::StaticName,
+                            ..
+                        }
+                    ),
+                    NotInSplitKind::StringDecoded => matches!(
+                        atom,
+                        DagAtom::FactNotIn {
+                            property: SyntaxProperty::StringDecoded,
+                            ..
+                        }
+                    ),
+                };
+                if hit { Flag::Raised } else { Flag::Lowered }
+            };
+            let AtomBitLookup::Bit(bit) = find_atom_bit(shape_ir, entry.atoms_rem, pred) else {
+                return NotInPick::Absent;
+            };
+            match shape_ir.atoms.get(bit) {
+                Some(
+                    DagAtom::SourceNotIn(words)
+                    | DagAtom::FactNotIn {
+                        excluded: words, ..
+                    },
+                ) => NotInPick::Atom {
+                    bit,
+                    words: words.iter().map(Box::as_ref).collect(),
+                },
+                _ => NotInPick::Absent,
+            }
+        }
+        ActiveShapeIr::Raw(shape) => {
+            let words = match kind {
+                NotInSplitKind::Text => {
+                    let mut out: Vec<&[u8]> = shape
+                        .exclude_source_one_of
+                        .iter()
+                        .map(Box::as_ref)
+                        .collect();
+                    out.sort_unstable();
+                    out.dedup();
+                    out
+                }
+                NotInSplitKind::StaticName => {
+                    extract_not_in_fact_raw(shape, SyntaxProperty::StaticName)
+                }
+                NotInSplitKind::StringDecoded => {
+                    extract_not_in_fact_raw(shape, SyntaxProperty::StringDecoded)
+                }
+            };
+            if words.is_empty() {
+                NotInPick::Absent
+            } else {
+                NotInPick::Raw(words)
+            }
+        }
     }
-    let mut words: Vec<&[u8]> = shape
-        .exclude_source_one_of
-        .iter()
-        .map(Box::as_ref)
-        .collect();
-    words.sort_unstable();
-    words.dedup();
-    words
 }
 
 /// Build a `TextTrie` used solely for set-membership exclusion checks (values are dummy `TrieId(0)`).
@@ -585,15 +668,6 @@ fn build_excluded_text_trie(words: &[&[u8]]) -> TextTrie {
     TextTrie::from_entries(entries, ClauseSet::empty())
 }
 
-/// Dispatch helper extracting canonical excluded byte slices for `kind`.
-fn extract_not_in_words(shape: &CompiledShape, kind: NotInSplitKind) -> Vec<&[u8]> {
-    match kind {
-        NotInSplitKind::Text => extract_not_in_text(shape),
-        NotInSplitKind::StaticName => extract_not_in_fact(shape, SyntaxProperty::StaticName),
-        NotInSplitKind::StringDecoded => extract_not_in_fact(shape, SyntaxProperty::StringDecoded),
-    }
-}
-
 /// Attempts to build a binary `NotInText`, `NotInStaticName`, or `NotInStringDecoded` split.
 pub(super) fn build_not_in_split(
     state: &mut TrieBuildState,
@@ -601,22 +675,21 @@ pub(super) fn build_not_in_split(
     ctx: BuildCtx<'_>,
     kind: NotInSplitKind,
 ) -> TrieChoice {
-    let (used_bit, pending_split) = match kind {
-        NotInSplitKind::Text => (USED_NOT_IN_TEXT, PendingChildSplit::NotInText),
-        NotInSplitKind::StaticName => (USED_NOT_IN_STATIC_NAME, PendingChildSplit::NotInStaticName),
-        NotInSplitKind::StringDecoded => (
-            USED_NOT_IN_STRING_DECODED,
-            PendingChildSplit::NotInStringDecoded,
-        ),
+    let used_bit = match kind {
+        NotInSplitKind::Text => USED_NOT_IN_TEXT,
+        NotInSplitKind::StaticName => USED_NOT_IN_STATIC_NAME,
+        NotInSplitKind::StringDecoded => USED_NOT_IN_STRING_DECODED,
     };
     if (ctx.used_mask.0 & used_bit) != 0 {
         return TrieChoice::Unbuilt;
     }
     let mut counts: FxHashMap<Vec<&[u8]>, usize> = FxHashMap::default();
     for entry in entries {
-        let words = extract_not_in_words(entry.shape, kind);
-        if !words.is_empty() {
-            *counts.entry(words).or_insert(0) += 1;
+        match extract_entry_not_in(entry, kind) {
+            NotInPick::Atom { words, .. } | NotInPick::Raw(words) => {
+                *counts.entry(words).or_insert(0) += 1;
+            }
+            NotInPick::Absent => {}
         }
     }
     let Some((best_words, _)) =
@@ -631,19 +704,12 @@ pub(super) fn build_not_in_split(
     let mut matched = Vec::with_capacity(entries.len());
     let mut wildcard = Vec::with_capacity(entries.len());
     for &entry in entries {
-        if extract_not_in_words(entry.shape, kind) == best_words {
-            let path_head = state.push_path(DagPathNode {
-                parent: entry.path_head,
-                trail_idx: entry.cur_trail_idx,
-                src_trail_idx: entry.cur_trail_idx,
-                kind: DagStepKind::LocalSplit {
-                    shape_edge_id: entry.cur_edge_id,
-                    split: pending_split,
-                },
-            });
-            matched.push(Entry { path_head, ..entry });
-        } else {
-            wildcard.push(entry);
+        match extract_entry_not_in(&entry, kind) {
+            NotInPick::Atom { bit, words } if words == best_words => {
+                matched.push(consume_atom(entry, bit));
+            }
+            NotInPick::Raw(words) if words == best_words => matched.push(entry),
+            NotInPick::Atom { .. } | NotInPick::Raw(_) | NotInPick::Absent => wildcard.push(entry),
         }
     }
     let next_mask = TrieMask(ctx.used_mask.0 | used_bit);

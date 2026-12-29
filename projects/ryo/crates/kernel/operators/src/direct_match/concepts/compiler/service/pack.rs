@@ -2,17 +2,17 @@
 
 mod finalize;
 mod helpers;
-mod slots;
+pub(super) mod slots;
 
 use super::super::types::local::{PruneOutcome, PruneStats};
 use super::super::types::{
-    BuiltTries, ByteBox, CommentSpec, DraftClause, NeedleInterner, PackState, ProvenEdges,
-    ProvenFacts, VmOpMap,
+    BuiltTries, ByteBox, CommentSpec, DraftClause, NeedleInterner, PackState,
 };
 use super::clause::semantic::{BindingRootMatch, classify_binding_root};
+use super::dag_ir::ClauseIr;
 use super::{
-    clause, dag_patch, fused_dispatch, gates, gates_fast_gate, profile, regex_opt, screening,
-    screening_policy, trie, vm,
+    clause, dag_emit_vm, dag_ir, fused_dispatch, gates, gates_fast_gate, profile, regex_opt,
+    screening, screening_policy, trie,
 };
 use crate::direct_match::concepts::vm_ir::schema::{ClauseFastGate, EdgeId};
 use crate::direct_match::concepts::vm_ir::trie::{ClauseSet, FusedBucket, TrieNode};
@@ -179,63 +179,20 @@ impl KindBuckets {
     }
 }
 
-/// Lowers every draft clause's root shape into a bytecode `VmProgram` and compile-time `VmOpMap`.
-fn lower_clauses_to_vm(
-    drafts: Vec<DraftClause>,
-    built: &BuiltTries,
-    node_kind_mask: KindMask,
-    extra_exported: &[Box<[Count]>],
-) -> Result<(Vec<CompiledClause>, Vec<VmOpMap>), DirectCompileError> {
-    let mut clauses = Vec::with_capacity(drafts.len());
-    let mut op_maps = Vec::with_capacity(drafts.len());
-    for (idx, mut draft) in drafts.into_iter().enumerate() {
-        let node_only_entry = matches!(draft.clause.token_root, TokenRootPresence::NodeOnly);
-        let facts = if node_only_entry {
-            match built.proven_facts.get(idx) {
-                Some(&proven) => proven,
-                None => ProvenFacts(0),
-            }
-        } else {
-            ProvenFacts(0)
-        };
-        let edges = if node_only_entry {
-            match built.proven_edges.get(idx) {
-                Some(&proven) => proven,
-                None => ProvenEdges(0),
-            }
-        } else {
-            ProvenEdges(0)
-        };
-        let track_anc_all = if draft.clause.anc_count_queries.is_empty() {
-            Flag::Lowered
-        } else {
-            Flag::Raised
-        };
-        let owner_dep_slots =
-            slots::compute_owner_dep_slots(&draft.clause.conditions, &draft.clause.or_groups);
-        let extra = extra_exported
-            .get(draft.clause.rule.0)
-            .map_or(&[][..], Box::as_ref);
-        let live_slots = slots::compute_live_export_slots(&draft.clause, &draft.root, extra);
-        let tuple_checks = slots::extract_vm_tuple_checks(&mut draft.clause);
-        let (vm_prog, op_map) = vm::compile_vm(
-            &mut draft.root,
-            vm::VmCompileConfig {
-                proven: vm::EmitProven { facts, edges },
-                track_anc_all,
-                owner_dep_slots,
-                node_kinds: node_kind_mask,
-                live_slots,
-            },
-            tuple_checks,
-        )?;
-        draft.clause.vm = vm_prog;
-        draft.clause.root_needles =
-            std::mem::replace(&mut draft.root.required_needles, Box::new([]));
-        clauses.push(draft.clause);
-        op_maps.push(op_map);
+/// Computes per-clause flags raised for clauses routed through `emit_by_kind` or `exclude_by_kind`.
+fn compute_in_dag_flags(clause_count: usize, buckets: &KindBuckets) -> Vec<Flag> {
+    let mut flags = vec![Flag::Lowered; clause_count];
+    for id in buckets
+        .emit_by_kind
+        .iter()
+        .chain(buckets.exclude_by_kind.iter())
+        .flat_map(|bucket| bucket.iter())
+    {
+        if let Some(flag) = flags.get_mut(id.0) {
+            *flag = Flag::Raised;
+        }
     }
-    Ok((clauses, op_maps))
+    flags
 }
 
 /// Flat token-root bucket partitioner indexed by syntax kind.
@@ -474,6 +431,7 @@ impl PackCompiler {
     fn prepare_regex_and_prune(
         &self,
         drafts: &mut [DraftClause],
+        clause_irs: &[ClauseIr],
         buckets: &KindBuckets,
         built: &BuiltTries,
     ) -> Result<RegexPrep, DirectCompileError> {
@@ -498,6 +456,7 @@ impl PackCompiler {
         let outcome = match pack_screening {
             PackScreening::HasUnscreened => helpers::prune_screens_for_unscreened_pack(
                 drafts,
+                clause_irs,
                 &buckets.by_kind,
                 built,
                 &self.st.needles.items,
@@ -565,32 +524,30 @@ impl PackCompiler {
     }
 }
 
-/// Stateful patcher computing per-clause fast gates and updating `SingleLeaf` trie nodes.
-struct FastGatePatcher<'a> {
-    /// Compiled tries whose `SingleLeaf` nodes are patched with fast gates.
-    built: &'a mut BuiltTries,
-}
-
-impl FastGatePatcher<'_> {
-    /// Computes per-clause fast gates and patches every `SingleLeaf` node in the trie arena.
-    fn build_and_patch(&mut self, drafts: &[DraftClause]) -> Box<[ClauseFastGate]> {
-        let fast_gates = drafts
-            .iter()
-            .zip(&self.built.fully_text_indexed)
-            .map(|(draft, &text_idx)| match text_idx {
-                Flag::Raised => gates_fast_gate::compute_fast_gate_indexed(draft),
-                Flag::Lowered => gates_fast_gate::compute_fast_gate_unindexed(draft),
-            })
-            .collect::<Vec<_>>()
-            .into_boxed_slice();
-        for node in &mut self.built.arena {
-            if let TrieNode::SingleLeaf { cid, gate, .. } = node
-                && let Some(&fast_gate) = fast_gates.get(usize::from(*cid))
-            {
-                *gate = fast_gate;
-            }
+/// Finalizes text-indexed `fast_gates` and patches every `SingleLeaf` node in `built.arena`.
+fn finalize_and_patch_fast_gates(
+    fast_gates: &mut [ClauseFastGate],
+    clause_irs: &[ClauseIr],
+    built: &mut BuiltTries,
+) {
+    for ((gate, ir), &text_idx) in fast_gates
+        .iter_mut()
+        .zip(clause_irs.iter())
+        .zip(&built.fully_text_indexed)
+    {
+        if text_idx == Flag::Raised {
+            gates_fast_gate::strip_text_indexed_fields(gate);
         }
-        fast_gates
+        if matches!(ir, ClauseIr::Node(_)) {
+            gates_fast_gate::strip_dag_proven_scoped_guards(gate);
+        }
+    }
+    for node in &mut built.arena {
+        if let TrieNode::SingleLeaf { cid, gate, .. } = node
+            && let Some(&fast_gate) = fast_gates.get(usize::from(*cid))
+        {
+            *gate = fast_gate;
+        }
     }
 }
 
@@ -657,15 +614,6 @@ pub(crate) fn compile_pack_with_exports(
         capabilities.binding_root_axis,
     )?;
     gates::build_descent(grammar, max_kind, &buckets.binding_root_flags, &mut drafts);
-    let mut built = trie::build_all_tries(
-        &drafts,
-        &buckets.emit_by_kind,
-        &buckets.exclude_by_kind,
-        max_kind,
-        node_kind_mask,
-        compiler.st.capabilities.multi_valued_fields,
-        compiler.st.capabilities.binding_target_source,
-    )?;
     let mut prog_profile = profile::build_profile(
         plans,
         &drafts,
@@ -673,11 +621,47 @@ pub(crate) fn compile_pack_with_exports(
         &buckets.tok_by_kind,
         &buckets.any_tok,
     );
-    let fast_gates = FastGatePatcher { built: &mut built }.build_and_patch(&drafts);
-    let prep = compiler.prepare_regex_and_prune(&mut drafts, &buckets, &built)?;
-    let (mut clauses, op_maps) =
-        lower_clauses_to_vm(drafts, &built, node_kind_mask, extra_exported)?;
-    let dag_tables = dag_patch::patch_dag_leaves(&mut built, &clauses, &fast_gates, &op_maps);
+    let mut fast_gates: Box<[ClauseFastGate]> = drafts
+        .iter()
+        .map(gates_fast_gate::compute_fast_gate_unindexed)
+        .collect::<Vec<_>>()
+        .into_boxed_slice();
+    let in_dag_flags = compute_in_dag_flags(drafts.len(), &buckets);
+    let clause_irs = dag_ir::lower_drafts_to_ir(
+        &mut drafts,
+        &in_dag_flags,
+        node_kind_mask,
+        max_kind,
+        &compiler.st.capabilities.multi_valued_fields,
+        extra_exported,
+    )?;
+    let mut built = trie::build_all_tries(&trie::TrieBuildInputs {
+        drafts: &drafts,
+        clause_irs: &clause_irs,
+        emit_by_kind: &buckets.emit_by_kind,
+        exclude_by_kind: &buckets.exclude_by_kind,
+        max_kind,
+        node_kinds: node_kind_mask,
+        multi_valued_fields: compiler.st.capabilities.multi_valued_fields,
+        binding_target_source: compiler.st.capabilities.binding_target_source,
+    })?;
+    finalize_and_patch_fast_gates(&mut fast_gates, &clause_irs, &mut built);
+    let prep = compiler.prepare_regex_and_prune(&mut drafts, &clause_irs, &buckets, &built)?;
+    let dag_emit_vm::EmittedPackIr {
+        mut clauses,
+        direct_plans,
+        resume_specs,
+        leaf_overrides,
+        slot0_only_on_root,
+        coverage,
+    } = dag_emit_vm::emit_vm_tails_and_patch_leaves(
+        drafts,
+        clause_irs,
+        &mut built,
+        &fast_gates,
+        node_kind_mask,
+    )?;
+    prog_profile.dag_coverage = coverage;
     let scoped_guards = std::mem::replace(
         &mut compiler.st.scoped_guards,
         super::scoped_guards::ScopedGuardTable::new(),
@@ -691,7 +675,10 @@ pub(crate) fn compile_pack_with_exports(
         fast_gates,
         buckets,
         built,
-        dag_tables,
+        direct_plans,
+        resume_specs,
+        leaf_overrides,
+        slot0_only_on_root,
         screens,
         scoped_guards,
     })?;
