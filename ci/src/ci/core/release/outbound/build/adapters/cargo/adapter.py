@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ci.core.release.domain.publish.types import SHARED, Artifact, Product
 from ci.core.release.outbound.build.interface import BuildOutboundPort as Build
+from ci.kernel.products.domain.types import manifest_directory
 
 
 class CargoAdapter(Build):
@@ -18,5 +19,5 @@ class CargoAdapter(Build):
     def build(self, product: Product, scope: str, into: Path) -> list[Artifact]:
         if scope != SHARED:
             return []
-        workspace = self.root / "projects" / product.name
+        workspace = self.root / manifest_directory(product.name)
         return [Artifact("cargo", workspace if product.command is None else workspace / "cli", SHARED)]

@@ -700,6 +700,7 @@ WRAPPERS = {
     "test-bdd": {"cargo"},
     "test-benches": {"cargo"},
     "test-operators-doc": {"cargo"},
+    "check-instrumentation": {"cargo"},
     "cargo-dylint": {"cargo", "jq", "cargo-dylint", "dylint-link"},
     "smoke": {"cargo", "uv"},
     "fresh-resolution": {"cargo", "jq"},

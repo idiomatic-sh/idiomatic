@@ -14,6 +14,7 @@ if typing.TYPE_CHECKING:
 from ci.core.release.domain.tag.errors import Refused
 from ci.core.release.domain.tag.service import propose, validate
 from ci.core.release.domain.tag.types import Request
+from ci.kernel.products.domain.types import required_verified_products
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,7 +37,7 @@ class Service:
                 verified = self.verification.products(request.revision, require_tip=True)
             except ValueError as error:
                 raise Refused(f"invalid verification evidence: {error}") from error
-            if product not in verified:
+            if not (required_verified_products(product) <= verified):
                 raise Refused(f"no successful verification gate verified {product} at the main tip")
             self.tags.create(name, request.revision)
         return name

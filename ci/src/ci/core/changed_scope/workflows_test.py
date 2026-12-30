@@ -1336,7 +1336,7 @@ def test_manual_release_tags_verified_main_and_publishes_only_from_tags() -> Non
     inputs = workflow.get("on", workflow.get(True))["workflow_dispatch"]["inputs"]
     assert set(inputs) == {"product"}
     assert inputs["product"]["type"] == "choice" and inputs["product"]["required"] is True
-    assert inputs["product"]["options"] == ["ryo", "tastemaker", "asymptote"]
+    assert inputs["product"]["options"] == ["instrumentation", "ryo", "tastemaker", "asymptote"]
     assert workflow["permissions"] == {"contents": "read"}
     jobs = workflow["jobs"]
     assert set(jobs) == {"tag", "dispatch", "build", "publish"}
@@ -1356,12 +1356,12 @@ def test_manual_release_tags_verified_main_and_publishes_only_from_tags() -> Non
         checkout = job["steps"][0]["with"]
         assert checkout == {"ref": "${{ github.sha }}", "persist-credentials": False}
     tagged = "github.ref_type == 'tag' && startsWith(github.ref_name, format('idiomatic-sh-{0}-v', inputs.product))"
-    assert jobs["build"]["if"] == tagged + " && inputs.product != 'ryo'"
+    assert jobs["build"]["if"] == tagged + " && inputs.product != 'ryo' && inputs.product != 'instrumentation'"
     assert not needs(jobs["build"]) and not any("run" in step for step in jobs["build"]["steps"])
     publish = jobs["publish"]
     assert needs(publish) == ["build"]
     actor = "((" + maintainer + ") || (github.actor_id == '41898282' && github.triggering_actor == github.actor))"
-    built = "!cancelled() && ((inputs.product == 'ryo' && needs.build.result == 'skipped') || (inputs.product != 'ryo' && needs.build.result == 'success'))"
+    built = "!cancelled() && (((inputs.product == 'ryo' || inputs.product == 'instrumentation') && needs.build.result == 'skipped') || (inputs.product != 'ryo' && inputs.product != 'instrumentation' && needs.build.result == 'success'))"
     assert publish["if"] == f"{tagged} && {actor} && {built}"
     assert publish["environment"] == "release"
     assert publish["steps"][-1]["env"]["GH_TOKEN"] == "${{ github.token }}"
@@ -1525,7 +1525,7 @@ def test_the_release_builds_every_target_in_one_matrix_whose_rows_run_the_same_s
             for step in workflow["jobs"]["publish"]["steps"]
             if step.get("uses", "").startswith(f"actions/{action}@")
         ]
-        assert step["if"] == "inputs.product != 'ryo'"
+        assert step["if"] == "inputs.product != 'ryo' && inputs.product != 'instrumentation'"
     assert {product: sorted(names) for product, names in packaged.items()} == {
         product: sorted(targets) for product in packaged
     }
@@ -1977,7 +1977,10 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
     assert by_id["test-doc"]["run"] == ["cargo", "test", "--workspace", "--locked", "--all-features", "--doc"]
     if product == "ryo":
         assert by_id["test-doc"]["groups"] == ["test-doc"]  # PRs run each <crate>/doc on its shard.
-    assert members("linux-check") == {"cargo-doc", "test-operators-doc" if product == "ryo" else "test-doc"}
+    expected_linux = (
+        {"cargo-doc", "test-operators-doc", "check-instrumentation"} if product == "ryo" else {"cargo-doc", "test-doc"}
+    )
+    assert members("linux-check") == expected_linux
     for tool, command in [("coverage", "coverage"), ("cargo-hack", "hack")]:
         assert by_id[tool]["run"] == [
             "uv",
@@ -2019,7 +2022,7 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
             seen |= bucket
         expected = members("lint", "check", "clippy", "memory", "python-release")
         expected |= members("dylint", "coverage", "msrv", "clippy-all", "hack", "resolution", "workspace-tests")
-        assert len(expected) == (100 if product == "ryo" else 21)
+        assert len(expected) == (101 if product == "ryo" else 21)
         assert seen & members("cross-os") == {"test-bdd"}
         # Default-feature Nextest compiles all targets on each platform in one pass.
         assert seen | members("cross-os") == (expected - {"check-all-targets"}) | members(perf, "crate-clippy"), product

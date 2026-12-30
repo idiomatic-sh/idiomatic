@@ -1208,7 +1208,7 @@ checksum = "913a7d294ad056474749152107309fdee3ec17d2482d1ab70fdc61a81c64b9a3"
 
 [[package]]
 name = "idiomatic-instrumentation"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "idiomatic-instrumentation-exclusive"

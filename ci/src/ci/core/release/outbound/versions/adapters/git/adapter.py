@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import subprocess
+import tomllib
 from pathlib import Path
 
-import tomllib
 from ci.core.release.outbound.versions.interface import VersionsOutboundPort as Manifest
+from ci.kernel.products.domain.types import STANDALONE_CRATES, manifest_directory
 
 
 class GitAdapter(Manifest):
@@ -17,7 +18,7 @@ class GitAdapter(Manifest):
 
     def version(self, product: str, revision: str) -> str | None:
         shown = subprocess.run(
-            ["git", "show", f"{revision}:projects/{product}/Cargo.toml"],
+            ["git", "show", f"{revision}:{manifest_directory(product)}/Cargo.toml"],
             cwd=self.root,
             check=False,
             capture_output=True,
@@ -26,4 +27,7 @@ class GitAdapter(Manifest):
         )
         if shown.returncode != 0:
             return None
-        return tomllib.loads(shown.stdout).get("workspace", {}).get("package", {}).get("version")
+        parsed = tomllib.loads(shown.stdout)
+        if product in STANDALONE_CRATES:
+            return parsed.get("package", {}).get("version")
+        return parsed.get("workspace", {}).get("package", {}).get("version")

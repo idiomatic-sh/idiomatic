@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ci.core.release.domain.publish.types import Product
 from ci.core.release.outbound.manifest.interface import ManifestOutboundPort as Manifest
+from ci.kernel.products.domain.types import STANDALONE_CRATES, manifest_directory
 
 # A command line ships its tested binary. An SDK ships its workspace libraries.
 SHIPPED = "cli/tests/smoke.rs"
@@ -42,18 +43,16 @@ class CargoAdapter(Manifest):
 
     def shipped(self) -> tuple[str, ...]:
         products = self.root / "projects"
-        return tuple(
-            sorted(
-                {
-                    path.relative_to(products).parts[0]
-                    for pattern in SHIPPED_PATHS
-                    for path in products.glob(f"*/{pattern}")
-                }
-            )
+        found = {
+            path.relative_to(products).parts[0] for pattern in SHIPPED_PATHS for path in products.glob(f"*/{pattern}")
+        }
+        found.update(
+            name for name, crate in STANDALONE_CRATES.items() if (self.root / crate.directory / "Cargo.toml").is_file()
         )
+        return tuple(sorted(found))
 
     def read(self, product: str) -> Product:
-        directory = self.root / "projects" / product
+        directory = self.root / manifest_directory(product)
         metadata = json.loads(
             subprocess.run(
                 ["cargo", "metadata", "--format-version", "1", "--no-deps", "--locked"],
@@ -64,18 +63,24 @@ class CargoAdapter(Manifest):
                 encoding="utf-8",
             ).stdout
         )
-        sdk = directory / SDK
-        if sdk.is_file() and not (directory / SHIPPED).is_file():
-            (package,) = [entry for entry in metadata["packages"] if Path(entry["manifest_path"]) == sdk.resolve()]
+        if product in STANDALONE_CRATES:
+            manifest = (directory / "Cargo.toml").resolve()
+            (package,) = [entry for entry in metadata["packages"] if Path(entry["manifest_path"]) == manifest]
             command = None
             targets = []
         else:
-            package = cli_package(metadata)
-            (command,) = [target["name"] for target in package["targets"] if "bin" in target["kind"]]
-            platforms = directory / PLATFORMS
-            targets = platform_names(platforms) if platforms.is_dir() else []
-            if not targets:
-                raise ValueError(f"{product}: no distribution targets")
+            sdk = directory / SDK
+            if sdk.is_file() and not (directory / SHIPPED).is_file():
+                (package,) = [entry for entry in metadata["packages"] if Path(entry["manifest_path"]) == sdk.resolve()]
+                command = None
+                targets = []
+            else:
+                package = cli_package(metadata)
+                (command,) = [target["name"] for target in package["targets"] if "bin" in target["kind"]]
+                platforms = directory / PLATFORMS
+                targets = platform_names(platforms) if platforms.is_dir() else []
+                if not targets:
+                    raise ValueError(f"{product}: no distribution targets")
         return Product(
             name=product,
             package=package["name"],

@@ -33,3 +33,17 @@ def test_a_commit_without_the_manifest_or_its_version_has_none(monkeypatch) -> N
         subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0, '[workspace]\nmembers = ["cli"]\n')
     )
     assert versions_factory.new(Path("/repo")).version("ryo", "HEAD") is None
+
+
+def test_standalone_crate_reads_package_version_from_its_directory(monkeypatch) -> None:
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append((argv, kwargs["cwd"]))
+        return subprocess.CompletedProcess(
+            argv, 0, '[package]\nname = "idiomatic-instrumentation"\nversion = "0.1.1"\n'
+        )
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert versions_factory.new(Path("/repo")).version("instrumentation", "HEAD") == "0.1.1"
+    assert calls == [(["git", "show", "HEAD:tools/perf/instrumentation/interface/Cargo.toml"], Path("/repo"))]

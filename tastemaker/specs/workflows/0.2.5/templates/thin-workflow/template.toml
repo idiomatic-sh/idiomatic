@@ -7,10 +7,10 @@ on:
   workflow_dispatch:
 {% if workflow == "release" %}    inputs:
       product:
-        description: The one product this run releases (publish ryo before tastemaker, which depends on its crates)
+        description: The one product this run releases (publish instrumentation before ryo, and ryo before tastemaker)
         type: choice
         required: true
-        options: [ryo, tastemaker, asymptote]
+        options: [instrumentation, ryo, tastemaker, asymptote]
 {% endif %}
 '''
 

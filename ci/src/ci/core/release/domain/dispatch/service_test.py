@@ -17,3 +17,4 @@ def test_check_product_after_revision():
 
 def test_known_product_with_revision_is_valid():
     assert service.validate(Request("ryo", "abc123")) is None
+    assert service.validate(Request("instrumentation", "abc123")) is None

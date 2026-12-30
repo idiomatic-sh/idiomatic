@@ -21,3 +21,11 @@ def test_the_sdk_ships_from_the_workspace_manifest_without_a_target_build(tmp_pa
     build = build_factory.new(tmp_path)
     assert build.build(product, SHARED, tmp_path / "out") == [Artifact("cargo", tmp_path / "projects/demo", SHARED)]
     assert build.build(product, "x86_64-unknown-linux-gnu", tmp_path / "out") == []
+
+
+def test_standalone_instrumentation_crate_ships_from_its_directory(tmp_path) -> None:
+    product = Product("instrumentation", "idiomatic-instrumentation", "0.1.1", "MIT", "", True, None, ())
+    build = build_factory.new(tmp_path)
+    assert build.build(product, SHARED, tmp_path / "out") == [
+        Artifact("cargo", tmp_path / "tools/perf/instrumentation/interface", SHARED)
+    ]

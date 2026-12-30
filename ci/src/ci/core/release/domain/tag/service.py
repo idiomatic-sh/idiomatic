@@ -1,10 +1,10 @@
 from ci.core.release.domain.tag.errors import Refused
 from ci.core.release.domain.tag.types import Request
-from ci.kernel.products.domain.types import PRODUCTS, tag
+from ci.kernel.products.domain.types import RELEASE_PRODUCTS, tag
 
 
 def validate(product: str) -> None:
-    if product not in PRODUCTS:
+    if product not in RELEASE_PRODUCTS:
         raise Refused(f"unknown product {product!r}")
 
 
