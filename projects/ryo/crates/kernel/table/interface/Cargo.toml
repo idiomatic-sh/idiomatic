@@ -15,11 +15,11 @@ autotests = false
 name = "ryo_table"
 
 [dependencies]
-instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../../tools/perf/instrumentation/interface", version = "0.2.0" }
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../../tools/perf/instrumentation/interface", version = "0.1.1" }
 
 [dev-dependencies]
 dhat.workspace = true
-instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../../tools/perf/instrumentation/interface", version = "0.2.0", features = ["recording"] }
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../../tools/perf/instrumentation/interface", version = "0.1.1", features = ["recording"] }
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
 
 [[bench]]

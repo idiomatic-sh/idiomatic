@@ -15,7 +15,7 @@ autobenches = false
 name = "ryo"
 
 [dependencies]
-instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.2.0" }
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.1" }
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../languages/providers/interface", version = "0.5.0" }
 ryo_operators = { package = "idiomatic-sh-ryo-operators", path = "../../kernel/operators", version = "0.5.0" }
 ryo_plan = { package = "idiomatic-sh-ryo-plan", path = "../../kernel/plan", version = "0.5.0" }
@@ -27,7 +27,7 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.2.0", features = ["recording"] }
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.1", features = ["recording"] }
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../tools/perf/runners/replay" }
 tempfile.workspace = true
 tracing-subscriber.workspace = true

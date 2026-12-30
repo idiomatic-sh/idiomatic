@@ -57,7 +57,7 @@ module-simplicity = "0.1.0"
 profiler-tool = "0.1.0"
 replay-runner = "0.2.6"
 rust-perf = "0.1.0"
-workflows = "0.2.4"
+workflows = "0.2.5"
 
 [packages."idiomatic.arch".templates]
 agent-instructions = "0.1.0"

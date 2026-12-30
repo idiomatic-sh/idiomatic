@@ -16,6 +16,14 @@ def test_command_package_is_not_a_library():
         service.verified_product([cmd], "refs/tags/idiomatic-sh-demo-v1.0.0")
 
 
+def test_standalone_instrumentation_crate_requires_its_own_package_name():
+    crate = Product("instrumentation", "idiomatic-instrumentation", "0.1.1", "MIT", "", True, None, ())
+    assert service.verified_product([crate], "refs/tags/idiomatic-sh-instrumentation-v0.1.1") == crate
+    wrong = Product("instrumentation", "idiomatic-sh-instrumentation-sdk", "0.1.1", "MIT", "", True, None, ())
+    with pytest.raises(Refused, match="requires the manifest tag"):
+        service.verified_product([wrong], "refs/tags/idiomatic-sh-instrumentation-v0.1.1")
+
+
 @pytest.mark.parametrize(
     ("printed", "matches"),
     [

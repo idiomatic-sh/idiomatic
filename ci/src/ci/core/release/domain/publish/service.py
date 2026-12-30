@@ -1,6 +1,6 @@
 from ci.core.release.domain.publish.errors import Refused
 from ci.core.release.domain.publish.types import Product
-from ci.kernel.products.domain.types import tag
+from ci.kernel.products.domain.types import expected_package, tag
 
 
 def verified_product(products: list[Product], ref: str) -> Product:
@@ -8,8 +8,7 @@ def verified_product(products: list[Product], ref: str) -> Product:
         raise Refused("publish one verified product per tag")
     product = products[0]
     expected = tag(product.name, product.version)
-    suffix = "-sdk" if product.command is None else ""
-    if ref != f"refs/tags/{expected}" or product.package != f"idiomatic-sh-{product.name}{suffix}":
+    if ref != f"refs/tags/{expected}" or product.package != expected_package(product.name, product.command):
         raise Refused(f"publishing requires the manifest tag {expected}")
     return product
 

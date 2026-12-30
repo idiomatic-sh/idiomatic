@@ -78,6 +78,7 @@ pub fn instrumentation::recording::Recorder::measure_leaf_with_counts<T>(&self, 
 pub fn instrumentation::recording::Recorder::measure_pulls<S>(&self, instrumentation::PointName, S) -> impl core::iter::traits::marker::FusedIterator<Item = <S as core::iter::traits::iterator::Iterator>::Item> where S: core::iter::traits::iterator::Iterator
 pub fn instrumentation::recording::Recorder::measure_result<T, E>(&self, instrumentation::PointName, impl core::ops::function::FnOnce() -> core::result::Result<T, E>) -> core::result::Result<T, E>
 pub fn instrumentation::recording::Recorder::measure_with_counts<T>(&self, instrumentation::PointName, &[instrumentation::MeasurementCount], impl core::ops::function::FnOnce() -> T) -> T
+pub fn instrumentation::recording::Recorder::now_ns(&self) -> u64
 pub fn instrumentation::recording::Recorder::outcome(&self, instrumentation::PointName, instrumentation::OutcomeName)
 pub fn instrumentation::recording::Recorder::span(&self, instrumentation::PointName) -> impl core::ops::drop::Drop + '_
 impl core::marker::Freeze for instrumentation::recording::Recorder
@@ -217,6 +218,7 @@ pub fn instrumentation::Off::measure_leaf_with_counts<T>(&self, instrumentation:
 pub fn instrumentation::Off::measure_pulls<S>(&self, instrumentation::PointName, S) -> impl core::iter::traits::marker::FusedIterator<Item = <S as core::iter::traits::iterator::Iterator>::Item> where S: core::iter::traits::iterator::Iterator
 pub fn instrumentation::Off::measure_result<T, E>(&self, instrumentation::PointName, impl core::ops::function::FnOnce() -> core::result::Result<T, E>) -> core::result::Result<T, E>
 pub fn instrumentation::Off::measure_with_counts<T>(&self, instrumentation::PointName, &[instrumentation::MeasurementCount], impl core::ops::function::FnOnce() -> T) -> T
+pub fn instrumentation::Off::now_ns(&self) -> u64
 pub fn instrumentation::Off::outcome(&self, instrumentation::PointName, instrumentation::OutcomeName)
 pub fn instrumentation::Off::span(&self, instrumentation::PointName) -> impl core::ops::drop::Drop + '_
 impl core::marker::Freeze for instrumentation::Off
@@ -316,6 +318,7 @@ pub fn instrumentation::Instruments::measure_leaf_with_counts<T>(&self, instrume
 pub fn instrumentation::Instruments::measure_pulls<S>(&self, instrumentation::PointName, S) -> impl core::iter::traits::marker::FusedIterator<Item = <S as core::iter::traits::iterator::Iterator>::Item> where S: core::iter::traits::iterator::Iterator
 pub fn instrumentation::Instruments::measure_result<T, E>(&self, instrumentation::PointName, impl core::ops::function::FnOnce() -> core::result::Result<T, E>) -> core::result::Result<T, E>
 pub fn instrumentation::Instruments::measure_with_counts<T>(&self, instrumentation::PointName, &[instrumentation::MeasurementCount], impl core::ops::function::FnOnce() -> T) -> T
+pub fn instrumentation::Instruments::now_ns(&self) -> u64
 pub fn instrumentation::Instruments::outcome(&self, instrumentation::PointName, instrumentation::OutcomeName)
 pub fn instrumentation::Instruments::span(&self, instrumentation::PointName) -> impl core::ops::drop::Drop + '_
 impl instrumentation::Instruments for instrumentation::Off
@@ -331,6 +334,7 @@ pub fn instrumentation::Off::measure_leaf_with_counts<T>(&self, instrumentation:
 pub fn instrumentation::Off::measure_pulls<S>(&self, instrumentation::PointName, S) -> impl core::iter::traits::marker::FusedIterator<Item = <S as core::iter::traits::iterator::Iterator>::Item> where S: core::iter::traits::iterator::Iterator
 pub fn instrumentation::Off::measure_result<T, E>(&self, instrumentation::PointName, impl core::ops::function::FnOnce() -> core::result::Result<T, E>) -> core::result::Result<T, E>
 pub fn instrumentation::Off::measure_with_counts<T>(&self, instrumentation::PointName, &[instrumentation::MeasurementCount], impl core::ops::function::FnOnce() -> T) -> T
+pub fn instrumentation::Off::now_ns(&self) -> u64
 pub fn instrumentation::Off::outcome(&self, instrumentation::PointName, instrumentation::OutcomeName)
 pub fn instrumentation::Off::span(&self, instrumentation::PointName) -> impl core::ops::drop::Drop + '_
 impl instrumentation::Instruments for instrumentation::recording::Recorder
@@ -346,6 +350,7 @@ pub fn instrumentation::recording::Recorder::measure_leaf_with_counts<T>(&self, 
 pub fn instrumentation::recording::Recorder::measure_pulls<S>(&self, instrumentation::PointName, S) -> impl core::iter::traits::marker::FusedIterator<Item = <S as core::iter::traits::iterator::Iterator>::Item> where S: core::iter::traits::iterator::Iterator
 pub fn instrumentation::recording::Recorder::measure_result<T, E>(&self, instrumentation::PointName, impl core::ops::function::FnOnce() -> core::result::Result<T, E>) -> core::result::Result<T, E>
 pub fn instrumentation::recording::Recorder::measure_with_counts<T>(&self, instrumentation::PointName, &[instrumentation::MeasurementCount], impl core::ops::function::FnOnce() -> T) -> T
+pub fn instrumentation::recording::Recorder::now_ns(&self) -> u64
 pub fn instrumentation::recording::Recorder::outcome(&self, instrumentation::PointName, instrumentation::OutcomeName)
 pub fn instrumentation::recording::Recorder::span(&self, instrumentation::PointName) -> impl core::ops::drop::Drop + '_
 pub const fn instrumentation::count_literal(&'static [u8]) -> instrumentation::CountName

@@ -560,12 +560,12 @@ timeout-seconds = 1800
 [[tools]]
 id = "torture-and-edge-gate"
 groups = ["pr", "pr-perf", "pr-perf-main", "benchmarks"]
-run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; target_dir=\"${CARGO_TARGET_DIR:-../../target}\"; cargo build --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir \"$target_dir\"; \"$target_dir/release/e2e-shootout\" torture --skip-real --with-edge-gate --enforce && \"$target_dir/release/e2e-shootout\" pack-hygiene --ratchet"]
+run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; target_dir=\"${CARGO_TARGET_DIR:-../../target}\"; cargo build --profile dev-release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir \"$target_dir\"; \"$target_dir/dev-release/e2e-shootout\" torture --skip-real --with-edge-gate --enforce && \"$target_dir/dev-release/e2e-shootout\" pack-hygiene --ratchet"]
 timeout-seconds = 1800
 [[tools]]
 id = "e2e-bmf-ratchet"
 groups = ["pr", "pr-perf", "pr-perf-main", "benchmarks"]
-run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; target_dir=\"${CARGO_TARGET_DIR:-../../target}\"; cargo build --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir \"$target_dir\" >&2; \"$target_dir/release/e2e-shootout\" bmf-ratchet"]
+run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; target_dir=\"${CARGO_TARGET_DIR:-../../target}\"; cargo build --profile dev-release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir \"$target_dir\" >&2; \"$target_dir/dev-release/e2e-shootout\" bmf-ratchet"]
 output = "bmf"
 tolerance-percent = { anchor_dispatches = 2, dispatches_per_1k_nodes = 2, alloc_count = 3, alloc_bytes = 3, alloc_bytes_per_source_byte = 3, allocs_per_kb = 3 }
 timeout-seconds = 1800
@@ -604,6 +604,12 @@ id = "cargo-doc"
 groups = ["check", "linux-check"]
 run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
 timeout-seconds = 3600
+[[tools]]
+id = "check-instrumentation"
+groups = ["check", "linux-check"]
+# Standalone `idiomatic-instrumentation` interface crate: verify clippy, tests, doctests, and rustdoc under both feature modes.
+run = ["bash", "-c", "set -euo pipefail; manifest=../../tools/perf/instrumentation/interface/Cargo.toml; target_dir=\"${CARGO_TARGET_DIR:-../../target}\"; cargo clippy --locked --all-targets --manifest-path \"$manifest\" --target-dir \"$target_dir\"; cargo clippy --locked --all-targets --all-features --manifest-path \"$manifest\" --target-dir \"$target_dir\"; cargo test --locked --all-targets --manifest-path \"$manifest\" --target-dir \"$target_dir\"; cargo test --locked --all-targets --all-features --manifest-path \"$manifest\" --target-dir \"$target_dir\"; cargo test --locked --doc --all-features --manifest-path \"$manifest\" --target-dir \"$target_dir\"; cargo doc --no-deps --all-features --locked --manifest-path \"$manifest\" --target-dir \"$target_dir\""]
+timeout-seconds = 1800
 [[tools]]
 id = "cargo-clippy-default"
 groups = ["clippy-all"]
