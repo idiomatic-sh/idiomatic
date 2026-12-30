@@ -2,6 +2,7 @@
 
 use super::super::types::{PackState, ShapeCtx};
 use super::regex_opt;
+use super::search_build;
 use crate::direct_match::concepts::compiler_screening::schema::{
     ByteVecBuf, CompiledPosRegex, CompiledPosRegexHir, DirPrefix, DirPrefixKey, DirSlice,
     LiteralScreenBuf, ParsedHir, ShapeScreenBuf, StripTask,
@@ -14,7 +15,7 @@ use crate::direct_match::concepts::compiler_shape::types::{
 };
 use crate::direct_match::concepts::program_ir::schema::{CompiledPolicy, DirectoryGate};
 use crate::direct_match::concepts::screen_ir::schema::ScreenId;
-use crate::direct_match::concepts::vm_search::schema::{CompiledByteRegex, RegexPattern};
+use crate::direct_match::concepts::vm_search::schema::RegexPattern;
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::CompiledClause;
 use regex_syntax::Parser as HirParser;
@@ -213,7 +214,7 @@ pub(super) fn screen_pos_regex_with_ci(pat: CompilerStr<'_>, buf: &mut ShapeScre
 fn compile_and_extract_needles(
     pat: CompilerStr<'_>,
 ) -> Result<CompiledPosRegexHir, DirectCompileError> {
-    let regex = match CompiledByteRegex::try_from(RegexPattern(pat.0)) {
+    let regex = match search_build::build_byte_regex(RegexPattern(pat.0)) {
         Ok(regex) => regex,
         Err(..) => return Err(DirectCompileError::InvalidRegex),
     };

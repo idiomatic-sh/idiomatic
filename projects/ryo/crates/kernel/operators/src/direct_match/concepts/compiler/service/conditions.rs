@@ -1,5 +1,6 @@
 //! Condition, disjunctive `or` group, and regex-target compilation.
 
+use super::search_build;
 use super::{classify, regex_opt};
 use crate::direct_match::concepts::compiler_shape::constants::{
     GLOB_ALT_CLOSE, GLOB_ALT_SEP, GLOB_GROUP_OPEN, GLOB_QMARK, GLOB_STAR, GLOB_STAR_STAR,
@@ -16,7 +17,7 @@ use crate::direct_match::concepts::program_ir::schema::{
     CompiledTupleSet, ConditionMeta, ConditionRegex, FactRead,
 };
 use crate::direct_match::concepts::vm_ir::schema::{CompiledRegex, FullRegexData};
-use crate::direct_match::concepts::vm_search::schema::{CompiledByteRegex, RegexPattern};
+use crate::direct_match::concepts::vm_search::schema::RegexPattern;
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::{CompiledCondition, CompiledOrGroup};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -430,7 +431,7 @@ pub(super) fn compile_cond(cond: &MatchCondition) -> Result<CompiledCondition, D
         .expr_patterns
         .iter()
         .map(
-            |pat| match CompiledByteRegex::try_from(RegexPattern(pat.0)) {
+            |pat| match search_build::build_byte_regex(RegexPattern(pat.0)) {
                 Ok(compiled) => Ok(CompiledRegex::Full(Box::new(FullRegexData {
                     regex: compiled,
                     min_len: 0,

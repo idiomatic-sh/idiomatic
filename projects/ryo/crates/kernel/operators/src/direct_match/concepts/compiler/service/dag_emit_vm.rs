@@ -38,7 +38,7 @@ use std::mem;
 use std::sync::Arc;
 
 /// Construct an empty [`LeafPatchAcc`] with initialized deduplicating tables and scratch buffers.
-fn new_leaf_patch_acc() -> LeafPatchAcc {
+pub(super) fn new_leaf_patch_acc() -> LeafPatchAcc {
     LeafPatchAcc {
         catalog: DagTableCatalog {
             direct_plans: Vec::new(),
@@ -149,26 +149,36 @@ pub(super) fn collect_leaf_stream_field_tries(
     mut head: FieldBindIdx,
     mask: FieldNodeMask,
     acc: &mut LeafPatchAcc,
-) {
+) -> Result<(), DirectCompileError> {
     if mask.0 == 0 {
-        return;
+        return Ok(());
     }
+    let mut remaining = mask.0;
     let mut guard = 0_usize;
-    while head != NO_FIELD_BIND && guard < MAX_TRAIL_HOPS {
+    while head != NO_FIELD_BIND {
+        if guard >= MAX_TRAIL_HOPS {
+            return Err(DirectCompileError::InvalidCapture);
+        }
         guard += 1;
         let Ok(idx) = usize::try_from(head.0) else {
-            break;
+            return Err(DirectCompileError::InvalidCapture);
         };
         let Some(&node) = bindings.get(idx) else {
-            break;
+            return Err(DirectCompileError::InvalidCapture);
         };
-        if usize::from(node.field_node_idx.0) < MAX_IR_NODES
-            && (mask.0 & (1_u64 << node.field_node_idx.0)) != 0
-        {
-            acc.stream_field_nodes.push(node.trie_node_idx);
+        if usize::from(node.field_node_idx.0) < MAX_IR_NODES {
+            let bit = 1_u64 << node.field_node_idx.0;
+            if (mask.0 & bit) != 0 {
+                acc.stream_field_nodes.push(node.trie_node_idx);
+                remaining &= !bit;
+            }
         }
         head = node.parent;
     }
+    if remaining != 0 {
+        return Err(DirectCompileError::InvalidCapture);
+    }
+    Ok(())
 }
 
 /// Assign or look up a dense local node ordinal (`0..MAX_DAG_RESUME_NODES`) for `trail_idx` in O(1).
@@ -228,7 +238,7 @@ pub(super) fn patch_direct_entry(
     let InternedId::Id(plan_id) = intern_direct_plan(&mut acc.catalog, direct_plan) else {
         return Err(DirectCompileError::VmCapacityExceeded);
     };
-    collect_leaf_stream_field_tries(field_bindings, entry.field_bind_head, stream_fields, acc);
+    collect_leaf_stream_field_tries(field_bindings, entry.field_bind_head, stream_fields, acc)?;
     Ok(LeafOverride::Direct(plan_id.0))
 }
 
@@ -312,7 +322,7 @@ pub(super) fn patch_resume_entry(
         entry.field_bind_head,
         plan.stream_fields,
         acc,
-    );
+    )?;
     Ok(LeafOverride::Resume(spec_id.0))
 }
 
@@ -369,20 +379,19 @@ pub(super) fn patch_trie_leaf_node(
     match (node, patch) {
         (
             node @ TrieNode::SingleLeaf { .. },
-            PreparedLeafPatch::Single(LeafOverride::Direct(plan_id)),
+            PreparedLeafPatch::Single(LeafOverrideEntry {
+                cid: override_cid,
+                leaf_override: LeafOverride::Direct(plan_id),
+            }),
         ) => {
-            let TrieNode::SingleLeaf {
-                cid,
-                word,
-                bit,
-                gate,
-            } = *node
-            else {
+            let TrieNode::SingleLeaf { cid, word, bit, .. } = *node else {
                 return Err(DirectCompileError::InvalidCapture);
             };
-            let fg = match fast_gates.get(usize::from(cid)) {
-                Some(&found) => found,
-                None => gate,
+            if override_cid.0 != cid {
+                return Err(DirectCompileError::InvalidCapture);
+            }
+            let Some(&fg) = fast_gates.get(usize::from(cid)) else {
+                return Err(DirectCompileError::InvalidCapture);
             };
             *node = TrieNode::DirectLeaf(DirectLeafData {
                 cid,
@@ -395,20 +404,19 @@ pub(super) fn patch_trie_leaf_node(
         }
         (
             node @ TrieNode::SingleLeaf { .. },
-            PreparedLeafPatch::Single(LeafOverride::Resume(spec_id)),
+            PreparedLeafPatch::Single(LeafOverrideEntry {
+                cid: override_cid,
+                leaf_override: LeafOverride::Resume(spec_id),
+            }),
         ) => {
-            let TrieNode::SingleLeaf {
-                cid,
-                word,
-                bit,
-                gate,
-            } = *node
-            else {
+            let TrieNode::SingleLeaf { cid, word, bit, .. } = *node else {
                 return Err(DirectCompileError::InvalidCapture);
             };
-            let fg = match fast_gates.get(usize::from(cid)) {
-                Some(&found) => found,
-                None => gate,
+            if override_cid.0 != cid {
+                return Err(DirectCompileError::InvalidCapture);
+            }
+            let Some(&fg) = fast_gates.get(usize::from(cid)) else {
+                return Err(DirectCompileError::InvalidCapture);
             };
             *node = TrieNode::ResumeLeaf(ResumeLeafData {
                 cid,
@@ -541,7 +549,7 @@ pub(super) fn patch_built_trie_leaves(
         let patch = match built.arena.get(arena_idx) {
             Some(TrieNode::Leaf(_)) => dag_emit_vm_tables::commit_multi_leaf_overrides(&mut acc)?,
             Some(TrieNode::SingleLeaf { .. }) => match acc.current_overrides.as_slice() {
-                [only] => PreparedLeafPatch::Single(only.leaf_override),
+                [only] => PreparedLeafPatch::Single(*only),
                 _ => return Err(DirectCompileError::InvalidCapture),
             },
             _ => return Err(DirectCompileError::InvalidCapture),

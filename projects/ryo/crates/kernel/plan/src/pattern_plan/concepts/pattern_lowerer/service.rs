@@ -4,6 +4,10 @@ use super::interface::PatternLowererServicePort;
 use crate::pattern_lower::types::{BoundClause, ConditionEnv, LoweredScalar, RuleDefs};
 use crate::pattern_plan::types::{MatchPlan, PatternFault, PlanProfile, StructuralMatch};
 use instrumentation::{Instruments, PointName};
+#[cfg(test)]
+use rustc_hash::FxHashSet;
+#[cfg(test)]
+use ryo_relations::description::types::KindBits;
 use ryo_relations::description::types::{KindVocabulary, MultiValuedFields, ProviderCapabilities};
 use ryo_ryoql::pattern::types::{MatchRule, WrittenClause, WrittenValue};
 use ryo_ryoql::query_tokens::types::WordText;
@@ -127,4 +131,12 @@ impl<I: Instruments> PatternLowererServicePort for PatternLowererService<I> {
                 Ok(conditions_leaf::assign_slot(env.names, env.aliases, name))
             })
     }
+}
+
+#[cfg(test)]
+pub(super) fn invert_facts_root_kinds_for_test(
+    vocabulary: &KindVocabulary,
+    node_count: Count,
+) -> FxHashSet<KindBits> {
+    invert_facts::build_vocab_index(vocabulary, node_count).root_kinds
 }

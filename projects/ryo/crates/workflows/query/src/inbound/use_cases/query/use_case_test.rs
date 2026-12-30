@@ -4,13 +4,14 @@ use super::errors::QueryError;
 use super::fixtures::contract::{self, CASES};
 use super::interface::{FileLoaderServicePort, QuerySinkServicePort, QueryUseCase as _};
 use super::types::{
-    AdapterIdentifier, BatchBytes, BatchCache, BatchPath, ByteLength, CacheLoadOutcome,
-    ColumnNullability, CompileMultiRequest, CompilePackRequest, CompiledMultiPack, CompiledPack,
-    ExecutionWorkers, ExpectedHostedColumn, ExpectedHostedSchema, FileContextMeta, FileCount,
-    FileDelivery, FileHitChunk, FileIndex, FileModulePath, HostedColumnName, HostedRelationName,
-    LoadedSourceFile, MultiFileRequest, MultiRuleSourceEntry, ProfileRecording, QueryReport,
-    QueryRequest, QuerySettings, RejectedFilePolicy, RuleName, RuleSourceEntry, RuleSourceText,
-    ScreeningPolicy, SourceFile, StreamFileEntry, StreamQueryRequest,
+    AdapterIdentifier, BatchBytes, BatchCache, BatchPath, ByteLength, CacheDisposition,
+    CacheLoadOutcome, ColumnNullability, CompileMultiRequest, CompilePackRequest,
+    CompiledMultiPack, CompiledPack, ExecutionWorkers, ExpectedHostedColumn, ExpectedHostedSchema,
+    FileContextMeta, FileCount, FileDelivery, FileHitChunk, FileIndex, FileModulePath,
+    HostedColumnName, HostedRelationName, LoadedSourceFile, MultiFileRequest, MultiRuleSourceEntry,
+    ProfileRecording, QueryReport, QueryRequest, QuerySettings, RejectedFilePolicy, RuleName,
+    RuleSourceEntry, RuleSourceText, ScreeningPolicy, SourceFile, StreamFileEntry,
+    StreamQueryRequest,
 };
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use instrumentation::Off;
@@ -19,6 +20,7 @@ use ryo_language::connection::concepts::vocabulary::types::{
     FieldNames, WalkKinds, WalkVocabulary,
 };
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
@@ -50,6 +52,7 @@ use ryo_plan::compare_plan::types::{
     CompareCellType, ComparePlan, ExtractPlan, ParameterBindings, QueryPlan, StageOneMatch,
 };
 use std::fs;
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 struct UnitTree {
@@ -288,6 +291,7 @@ enum UseCaseScenario {
     InMemoryAndContract,
     StreamAndMulti,
     StreamingMidFileChunksAndWarmReplay,
+    AcceptanceRejectionMatrix,
     EmptyFilesRefusal,
     CrossProviderMismatch,
     HostedGhostSpanPath,
@@ -318,6 +322,14 @@ const SCENARIO_CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || UseCaseScenario::StreamingMidFileChunksAndWarmReplay,
         expect: Expect::Value(|| 20_000_usize),
+    },
+    Case {
+        name: CaseName(
+            "accepted, lexical-only rejected, late-rejected, and sink-rejected matrix passes",
+        ),
+        word: Word::Succeeds,
+        input: || UseCaseScenario::AcceptanceRejectionMatrix,
+        expect: Expect::Value(|| 4_usize),
     },
     Case {
         name: CaseName("empty batch is refused"),
@@ -393,6 +405,9 @@ fn scenario_subject(case: Input) -> Result<Value, Failure> {
         UseCaseScenario::StreamingMidFileChunksAndWarmReplay => {
             return run_streaming_chunks_and_replay_check();
         }
+        UseCaseScenario::AcceptanceRejectionMatrix => {
+            return run_acceptance_rejection_matrix();
+        }
         UseCaseScenario::StreamingMidChunkSinkAbort => {
             return run_streaming_mid_chunk_abort_check();
         }
@@ -413,6 +428,7 @@ fn scenario_subject(case: Input) -> Result<Value, Failure> {
         | UseCaseScenario::CrossProviderMismatch
         | UseCaseScenario::HostedGhostSpanPath
         | UseCaseScenario::StreamingMidFileChunksAndWarmReplay
+        | UseCaseScenario::AcceptanceRejectionMatrix
         | UseCaseScenario::StreamingMidChunkSinkAbort => (Flag::Lowered, Flag::Lowered),
     };
     let workflow = crate::factory::new(
@@ -452,6 +468,10 @@ fn scenario_subject(case: Input) -> Result<Value, Failure> {
         }
         UseCaseScenario::StreamAndMulti => {
             let pack = workflow.compile(single_rule())?;
+            assert_eq!(pack.program().profile.rules.0, 1_usize);
+            assert_eq!(pack.domain().rule_count.0, 1_usize);
+            assert_eq!(pack.kind_names().len(), 1_usize);
+            assert_ne!(pack.fingerprint().0, [0_u8; 32]);
             let stream_report = workflow.query_stream(StreamQueryRequest {
                 stream_program: pack,
                 entries: vec![StreamFileEntry {
@@ -470,6 +490,16 @@ fn scenario_subject(case: Input) -> Result<Value, Failure> {
                 },
                 expected_hosted_schemas: Vec::new(),
             })?;
+            assert_eq!(multi_pack.has_match_program(), Flag::Lowered);
+            assert_eq!(multi_pack.match_program().profile.rules.0, 0_usize);
+            assert!(multi_pack.match_rule_ordinals().is_empty());
+            assert!(!format!("{:?}", multi_pack.extract()).is_empty());
+            assert!(!format!("{:?}", multi_pack.compare()).is_empty());
+            assert!(multi_pack.compare_rule_ordinals().is_empty());
+            assert!(multi_pack.expected_hosted_schemas().is_empty());
+            assert_ne!(multi_pack.fingerprint().0, [0_u8; 32]);
+            assert_eq!(multi_pack.extract_clauses().0, 0_usize);
+            assert_eq!(multi_pack.compare_clauses().0, 0_usize);
             let multi_report = workflow.query_multi(MultiFileRequest {
                 program: multi_pack,
                 files: vec![SourceFile {
@@ -498,6 +528,7 @@ fn scenario_subject(case: Input) -> Result<Value, Failure> {
         | UseCaseScenario::CrossProviderMismatch
         | UseCaseScenario::HostedGhostSpanPath
         | UseCaseScenario::StreamingMidFileChunksAndWarmReplay
+        | UseCaseScenario::AcceptanceRejectionMatrix
         | UseCaseScenario::StreamingMidChunkSinkAbort => {
             let pack = workflow.compile(empty_plans())?;
             let report = workflow.query_stream(StreamQueryRequest {
@@ -558,6 +589,7 @@ fn fails() {
         QueryError::IncompleteStageOne,
         QueryError::DuplicateFilePath,
         QueryError::ProviderContractMismatch,
+        QueryError::RuleOrdinalMismatch,
     ];
     for err in reached {
         match err {
@@ -589,7 +621,8 @@ fn fails() {
             | QueryError::HostedSchemaMismatch
             | QueryError::IncompleteStageOne
             | QueryError::DuplicateFilePath
-            | QueryError::ProviderContractMismatch => {}
+            | QueryError::ProviderContractMismatch
+            | QueryError::RuleOrdinalMismatch => {}
         }
     }
 }
@@ -1105,6 +1138,7 @@ impl FileLoaderServicePort for LargeBodyLoader {
 struct StreamChunkState {
     chunk_calls: usize,
     chunk_hits: usize,
+    max_chunk_len: usize,
     file_hits: usize,
     chunks_seen_before_file: usize,
 }
@@ -1122,6 +1156,7 @@ impl QuerySinkServicePort for StreamObserverSink {
         let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         guard.chunk_calls = guard.chunk_calls.saturating_add(1_usize);
         guard.chunk_hits = guard.chunk_hits.saturating_add(hits.0.len());
+        guard.max_chunk_len = guard.max_chunk_len.max(hits.0.len());
         Ok(())
     }
 
@@ -1144,6 +1179,7 @@ fn run_streaming_mid_chunk_abort_check() -> Result<usize, QueryError> {
     let abort_state = Arc::new(Mutex::new(StreamChunkState {
         chunk_calls: 0_usize,
         chunk_hits: 0_usize,
+        max_chunk_len: 0_usize,
         file_hits: 0_usize,
         chunks_seen_before_file: 0_usize,
     }));
@@ -1199,6 +1235,7 @@ fn run_streaming_chunks_and_replay_check() -> Result<usize, QueryError> {
     let cold_state = Arc::new(Mutex::new(StreamChunkState {
         chunk_calls: 0_usize,
         chunk_hits: 0_usize,
+        max_chunk_len: 0_usize,
         file_hits: 0_usize,
         chunks_seen_before_file: 0_usize,
     }));
@@ -1232,8 +1269,18 @@ fn run_streaming_chunks_and_replay_check() -> Result<usize, QueryError> {
     {
         let guard = cold_state.lock().unwrap_or_else(PoisonError::into_inner);
         assert!(
-            guard.chunks_seen_before_file >= 1_usize,
-            "streaming must emit mid-file chunks before on_file"
+            guard.chunks_seen_before_file >= 2_usize,
+            "cold streaming must slice >8192 hits into multiple <=8192-hit callbacks"
+        );
+        assert!(
+            guard.max_chunk_len <= super::constants::STREAM_CHUNK_HITS,
+            "cold streaming chunk exceeded MAX_STREAM_CHUNK_HITS: {}",
+            guard.max_chunk_len
+        );
+        assert!(
+            guard.file_hits <= super::constants::STREAM_CHUNK_HITS,
+            "cold streaming tail exceeded MAX_STREAM_CHUNK_HITS: {}",
+            guard.file_hits
         );
         assert_eq!(
             guard.chunk_hits.saturating_add(guard.file_hits),
@@ -1245,6 +1292,7 @@ fn run_streaming_chunks_and_replay_check() -> Result<usize, QueryError> {
     let warm_state = Arc::new(Mutex::new(StreamChunkState {
         chunk_calls: 0_usize,
         chunk_hits: 0_usize,
+        max_chunk_len: 0_usize,
         file_hits: 0_usize,
         chunks_seen_before_file: 0_usize,
     }));
@@ -1271,10 +1319,532 @@ fn run_streaming_chunks_and_replay_check() -> Result<usize, QueryError> {
     let replayed_total = {
         let guard = warm_state.lock().unwrap_or_else(PoisonError::into_inner);
         assert!(
-            guard.chunks_seen_before_file >= 1_usize,
-            "warm replay must stream chunks before on_file"
+            guard.chunks_seen_before_file >= 2_usize,
+            "warm replay must slice >8192 hits into multiple <=8192-hit callbacks"
+        );
+        assert!(
+            guard.max_chunk_len <= super::constants::STREAM_CHUNK_HITS,
+            "warm replay chunk exceeded MAX_STREAM_CHUNK_HITS: {}",
+            guard.max_chunk_len
+        );
+        assert!(
+            guard.file_hits <= super::constants::STREAM_CHUNK_HITS,
+            "warm replay tail exceeded MAX_STREAM_CHUNK_HITS: {}",
+            guard.file_hits
         );
         guard.chunk_hits.saturating_add(guard.file_hits)
     };
     Ok(replayed_total)
+}
+
+struct MatrixLexicalView;
+
+impl LexicalFileServicePort for MatrixLexicalView {
+    fn file_tokens(&self, _: TokenSelection, _: &mut Vec<SyntaxToken>) {}
+    fn token_fact(&self, _: SyntaxToken, _: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
+        Err(WalkError::Unsupported)
+    }
+    fn token_kind_masks(&self) -> TokenKindMasks {
+        TokenKindMasks::UNSUPPORTED
+    }
+    fn has_token_kind(&self, _: KindBits) -> Flag {
+        Flag::Lowered
+    }
+    fn comments(&self) -> &[RawComment] {
+        &[]
+    }
+    fn logical_line_end(&self, offset: Offset) -> Offset {
+        offset
+    }
+}
+
+struct MatrixProvider;
+struct MatrixSession<'a, C>(&'a mut C);
+
+impl<'a, C> From<(&'a MatrixProvider, TreeSessionContext<'a, C, ()>)> for MatrixSession<'a, C> {
+    fn from((_, ctx): (&'a MatrixProvider, TreeSessionContext<'a, C, ()>)) -> Self {
+        Self(ctx.consumer)
+    }
+}
+
+impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for MatrixSession<'_, C> {
+    fn open_tree(
+        &mut self,
+        file: NameText<'_>,
+        source: ByteSlice<'_>,
+    ) -> Result<SyntaxAcceptance, WalkError> {
+        let raw: &[u8] = source.into();
+        let len = u32::try_from(raw.len()).unwrap_or(u32::MAX);
+        if file.0 == "rejected.demo" {
+            self.0.syntax_diagnostic(ByteSpan {
+                start: Offset::from(0_u32),
+                end: Offset::from(len.min(3_u32)),
+            });
+            let view = MatrixLexicalView;
+            C::LexicalWalk::from((&mut *self.0, &view)).run()?;
+            return Ok(SyntaxAcceptance::Rejected);
+        }
+        if file.0 == "late_rejected.demo" {
+            // Contract violation: invokes AST walk (`C::Walk`), then claims Rejected.
+            let tree = UnitTree { len };
+            C::Walk::from((&mut *self.0, &tree)).run()?;
+            return Ok(SyntaxAcceptance::Rejected);
+        }
+        let tree = UnitTree { len };
+        C::Walk::from((&mut *self.0, &tree)).run()?;
+        Ok(SyntaxAcceptance::Accepted)
+    }
+}
+
+impl SyntaxTreeProviderServicePort for MatrixProvider {
+    type Storage = ();
+    type Session<'a, C: TreeConsumerServicePort + 'a>
+        = MatrixSession<'a, C>
+    where
+        Self: 'a;
+
+    fn storage(&self) -> Self::Storage {}
+    fn grammar(&self) -> WalkVocabulary {
+        WalkVocabulary {
+            grammar: Vec::new(),
+            roots: vec![NameText("item")],
+            node_kinds: Count(1_usize),
+            kinds: WalkKinds(vec![NameText("item")]),
+            fields: FieldNames(vec![NameText("")]),
+            fixed: FixedNames(Vec::new()),
+        }
+    }
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities {
+            supported_properties: SyntaxPropertyMask::EMPTY,
+            token_properties: SyntaxPropertyMask::EMPTY,
+            static_name_raw_bytes: RawNameNormalization::Normalized,
+            string_decoded_source: StringDecodedSource::LocalSpan,
+            escape_introducers: EscapeIntroducers::Backslash,
+            binding_target_source: BindingTargetSource::Verbatim,
+            scoped_directives: DirectiveSupport::Unsupported,
+            binding_root_axis: BindingRootSupport::Unsupported,
+            multi_valued_fields: MultiValuedFields::EMPTY,
+        }
+    }
+    fn provider_identity(&self) -> ProviderIdentity {
+        ProviderIdentity(Box::from("matrix-provider:v1"))
+    }
+}
+
+struct MatrixLoader {
+    files: Vec<(String, Vec<u8>)>,
+}
+
+impl FileLoaderServicePort for MatrixLoader {
+    fn load_file(&self, index: FileIndex, _: &BatchPath) -> Result<LoadedSourceFile, QueryError> {
+        let Some((_, bytes)) = self.files.get(index.0) else {
+            return Err(QueryError::LoaderFailed);
+        };
+        Ok(LoadedSourceFile {
+            source: BatchBytes(bytes.clone()),
+            meta: FileContextMeta {
+                executable: Flag::Lowered,
+                readable: Flag::Raised,
+                module: FileModulePath(Box::from("")),
+            },
+        })
+    }
+}
+
+struct MatrixSink {
+    deliveries: Arc<Mutex<Vec<FileDelivery>>>,
+    reject_on_file: Flag,
+}
+
+impl QuerySinkServicePort for MatrixSink {
+    fn on_file_chunk(&self, _: FileIndex, _: FileHitChunk<'_>) -> Result<(), QueryError> {
+        Ok(())
+    }
+    fn on_file(&self, delivery: FileDelivery) -> Result<(), QueryError> {
+        if self.reject_on_file == Flag::Raised {
+            return Err(QueryError::SinkFailed);
+        }
+        let mut guard = self
+            .deliveries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        guard.push(delivery);
+        Ok(())
+    }
+}
+
+fn cache_file_count(dir: &Path) -> usize {
+    match fs::read_dir(dir) {
+        Ok(iter) => iter.count(),
+        Err(err) => panic!("read_dir failed: {err}"),
+    }
+}
+
+fn run_acceptance_rejection_matrix() -> Result<usize, QueryError> {
+    let provider = MatrixProvider;
+    let rules = || CompilePackRequest::FromSources {
+        rules: vec![
+            RuleSourceEntry {
+                name: RuleName(Box::from("ast_item")),
+                source: RuleSourceText(Box::from("match x: item; emit x;")),
+            },
+            RuleSourceEntry {
+                name: RuleName(Box::from("lex_line")),
+                source: RuleSourceText(Box::from(
+                    r#"match l: line where l.text matches "BAD"; emit l;"#,
+                )),
+            },
+        ],
+        settings: Vec::new(),
+    };
+
+    // 1. Ordinary (in-memory) cold + warm cache with accepted + lexical-only rejected files.
+    let ord_dir = match tempfile::tempdir() {
+        Ok(d) => d,
+        Err(err) => panic!("tempdir failed: {err}"),
+    };
+    let make_ord_wf = || {
+        crate::factory::new(
+            QuerySettings {
+                adapter_id: AdapterIdentifier(String::from("matrix")),
+                workers: ExecutionWorkers::Single,
+                cache: BatchCache::Directory(ord_dir.path().to_path_buf()),
+                screening: ScreeningPolicy::Screened,
+                modules: Vec::new(),
+            },
+            &provider,
+            MatrixLoader { files: Vec::new() },
+            MatrixSink {
+                deliveries: Arc::new(Mutex::new(Vec::new())),
+                reject_on_file: Flag::Lowered,
+            },
+            Off,
+        )
+    };
+    let ord_files = || {
+        vec![
+            SourceFile {
+                path: BatchPath(String::from("accepted.demo")),
+                source: BatchBytes(b"BAD\n".to_vec()),
+            },
+            SourceFile {
+                path: BatchPath(String::from("rejected.demo")),
+                source: BatchBytes(b"BAD\n".to_vec()),
+            },
+        ]
+    };
+    let ord_cold_wf = make_ord_wf();
+    let pack = match ord_cold_wf.compile(rules()) {
+        Ok(p) => p,
+        Err(err) => panic!("compile failed: {err}"),
+    };
+    let ord_cold = match ord_cold_wf.query(QueryRequest {
+        program: pack.clone(),
+        files: ord_files(),
+        recording: ProfileRecording::Off,
+    }) {
+        Ok(r) => r,
+        Err(err) => panic!("ordinary cold query failed: {err}"),
+    };
+    assert_eq!(ord_cold.cache_load, CacheLoadOutcome::Created);
+    assert_eq!(ord_cold.stats.files_executed, FileCount(2_usize));
+    assert_eq!(ord_cold.stats.files_from_cache, FileCount(0_usize));
+    assert_eq!(ord_cold.stats.files_rejected, FileCount(1_usize));
+    assert_eq!(ord_cold.stats.files_rejected_live, FileCount(1_usize));
+    assert_eq!(ord_cold.files[0].hits.len(), 2_usize);
+    assert_eq!(ord_cold.files[1].hits.len(), 1_usize);
+    assert_eq!(ord_cold.files[1].hits[0].rule.0, 1_usize);
+    assert_eq!(ord_cold.rejected_files.len(), 1_usize);
+    assert_eq!(ord_cold.rejected_files[0].path.0, "rejected.demo");
+    assert_eq!(ord_cold.rejected_files[0].diagnostics.len(), 1_usize);
+
+    let ord_warm = match make_ord_wf().query(QueryRequest {
+        program: pack.clone(),
+        files: ord_files(),
+        recording: ProfileRecording::Off,
+    }) {
+        Ok(r) => r,
+        Err(err) => panic!("ordinary warm query failed: {err}"),
+    };
+    assert_eq!(ord_warm.cache_load, CacheLoadOutcome::Loaded);
+    assert_eq!(ord_warm.stats.files_executed, FileCount(0_usize));
+    assert_eq!(ord_warm.stats.files_from_cache, FileCount(2_usize));
+    assert_eq!(ord_warm.stats.files_rejected, FileCount(1_usize));
+    assert_eq!(ord_warm.stats.files_rejected_live, FileCount(0_usize));
+    assert_eq!(ord_warm.files, ord_cold.files);
+    assert_eq!(ord_warm.rejected_files, ord_cold.rejected_files);
+
+    // 2. Streaming cold + warm cache with accepted + lexical-only rejected files.
+    let stream_dir = match tempfile::tempdir() {
+        Ok(d) => d,
+        Err(err) => panic!("tempdir failed: {err}"),
+    };
+    let stream_inputs = vec![
+        (String::from("accepted.demo"), b"BAD\n".to_vec()),
+        (String::from("rejected.demo"), b"BAD\n".to_vec()),
+    ];
+    let stream_entries = || {
+        vec![
+            StreamFileEntry {
+                path: BatchPath(String::from("accepted.demo")),
+                estimated_bytes: ByteLength(4_u64),
+            },
+            StreamFileEntry {
+                path: BatchPath(String::from("rejected.demo")),
+                estimated_bytes: ByteLength(4_u64),
+            },
+        ]
+    };
+    let cold_deliveries = Arc::new(Mutex::new(Vec::new()));
+    let stream_cold_wf = crate::factory::new(
+        QuerySettings {
+            adapter_id: AdapterIdentifier(String::from("matrix")),
+            workers: ExecutionWorkers::Single,
+            cache: BatchCache::Directory(stream_dir.path().to_path_buf()),
+            screening: ScreeningPolicy::Screened,
+            modules: Vec::new(),
+        },
+        &provider,
+        MatrixLoader {
+            files: stream_inputs.clone(),
+        },
+        MatrixSink {
+            deliveries: Arc::clone(&cold_deliveries),
+            reject_on_file: Flag::Lowered,
+        },
+        Off,
+    );
+    let stream_cold = match stream_cold_wf.query_stream(StreamQueryRequest {
+        stream_program: pack.clone(),
+        entries: stream_entries(),
+        stream_recording: ProfileRecording::Off,
+    }) {
+        Ok(r) => r,
+        Err(err) => panic!("streaming cold query failed: {err}"),
+    };
+    assert_eq!(stream_cold.cache_load, CacheLoadOutcome::Created);
+    assert_eq!(stream_cold.stats.files_executed, FileCount(2_usize));
+    assert_eq!(stream_cold.stats.files_rejected, FileCount(1_usize));
+    {
+        let mut got = cold_deliveries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        got.sort_by_key(|d| d.file_index);
+        assert_eq!(got.len(), 2_usize);
+        assert_eq!(got[0].acceptance, SyntaxAcceptance::Accepted);
+        assert_eq!(got[0].hits.len(), 2_usize);
+        assert_eq!(got[0].cache_disposition, CacheDisposition::Live);
+        assert_eq!(got[1].acceptance, SyntaxAcceptance::Rejected);
+        assert_eq!(got[1].hits.len(), 1_usize);
+        assert_eq!(got[1].hits[0].rule.0, 1_usize);
+        assert_eq!(got[1].diagnostics.len(), 1_usize);
+        assert_eq!(got[1].cache_disposition, CacheDisposition::Live);
+    }
+
+    let warm_deliveries = Arc::new(Mutex::new(Vec::new()));
+    let stream_warm_wf = crate::factory::new(
+        QuerySettings {
+            adapter_id: AdapterIdentifier(String::from("matrix")),
+            workers: ExecutionWorkers::Single,
+            cache: BatchCache::Directory(stream_dir.path().to_path_buf()),
+            screening: ScreeningPolicy::Screened,
+            modules: Vec::new(),
+        },
+        &provider,
+        MatrixLoader {
+            files: stream_inputs.clone(),
+        },
+        MatrixSink {
+            deliveries: Arc::clone(&warm_deliveries),
+            reject_on_file: Flag::Lowered,
+        },
+        Off,
+    );
+    let stream_warm = match stream_warm_wf.query_stream(StreamQueryRequest {
+        stream_program: pack.clone(),
+        entries: stream_entries(),
+        stream_recording: ProfileRecording::Off,
+    }) {
+        Ok(r) => r,
+        Err(err) => panic!("streaming warm query failed: {err}"),
+    };
+    assert_eq!(stream_warm.cache_load, CacheLoadOutcome::Loaded);
+    assert_eq!(stream_warm.stats.files_from_cache, FileCount(2_usize));
+    assert_eq!(stream_warm.stats.files_rejected, FileCount(1_usize));
+    assert_eq!(stream_warm.stats.files_rejected_live, FileCount(0_usize));
+    {
+        let mut got = warm_deliveries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        got.sort_by_key(|d| d.file_index);
+        assert_eq!(got.len(), 2_usize);
+        assert_eq!(got[0].acceptance, SyntaxAcceptance::Accepted);
+        assert_eq!(got[0].hits.len(), 2_usize);
+        assert_eq!(got[0].cache_disposition, CacheDisposition::Replayed);
+        assert_eq!(got[1].acceptance, SyntaxAcceptance::Rejected);
+        assert_eq!(got[1].hits.len(), 1_usize);
+        assert_eq!(got[1].hits[0].rule.0, 1_usize);
+        assert_eq!(got[1].diagnostics.len(), 1_usize);
+        assert_eq!(got[1].cache_disposition, CacheDisposition::Replayed);
+    }
+
+    // 3. Late-rejected file (contract violation: C::Walk then Rejected) -> Err + 0 cache files.
+    let late_ord_dir = match tempfile::tempdir() {
+        Ok(d) => d,
+        Err(err) => panic!("tempdir failed: {err}"),
+    };
+    let late_ord_wf = crate::factory::new(
+        QuerySettings {
+            adapter_id: AdapterIdentifier(String::from("matrix")),
+            workers: ExecutionWorkers::Single,
+            cache: BatchCache::Directory(late_ord_dir.path().to_path_buf()),
+            screening: ScreeningPolicy::Screened,
+            modules: Vec::new(),
+        },
+        &provider,
+        MatrixLoader { files: Vec::new() },
+        MatrixSink {
+            deliveries: Arc::new(Mutex::new(Vec::new())),
+            reject_on_file: Flag::Lowered,
+        },
+        Off,
+    );
+    assert_eq!(
+        late_ord_wf.query(QueryRequest {
+            program: pack.clone(),
+            files: vec![
+                SourceFile {
+                    path: BatchPath(String::from("accepted.demo")),
+                    source: BatchBytes(b"BAD\n".to_vec()),
+                },
+                SourceFile {
+                    path: BatchPath(String::from("late_rejected.demo")),
+                    source: BatchBytes(b"BAD\n".to_vec()),
+                },
+            ],
+            recording: ProfileRecording::Off,
+        }),
+        Err(QueryError::Walk(WalkError::Library))
+    );
+    assert_eq!(
+        cache_file_count(late_ord_dir.path()),
+        0_usize,
+        "late-rejected ordinary batch must persist 0 cache entries"
+    );
+
+    let late_stream_dir = match tempfile::tempdir() {
+        Ok(d) => d,
+        Err(err) => panic!("tempdir failed: {err}"),
+    };
+    let late_stream_wf = crate::factory::new(
+        QuerySettings {
+            adapter_id: AdapterIdentifier(String::from("matrix")),
+            workers: ExecutionWorkers::Single,
+            cache: BatchCache::Directory(late_stream_dir.path().to_path_buf()),
+            screening: ScreeningPolicy::Screened,
+            modules: Vec::new(),
+        },
+        &provider,
+        MatrixLoader {
+            files: vec![
+                (String::from("accepted.demo"), b"BAD\n".to_vec()),
+                (String::from("late_rejected.demo"), b"BAD\n".to_vec()),
+            ],
+        },
+        MatrixSink {
+            deliveries: Arc::new(Mutex::new(Vec::new())),
+            reject_on_file: Flag::Lowered,
+        },
+        Off,
+    );
+    assert_eq!(
+        late_stream_wf.query_stream(StreamQueryRequest {
+            stream_program: pack.clone(),
+            entries: vec![
+                StreamFileEntry {
+                    path: BatchPath(String::from("accepted.demo")),
+                    estimated_bytes: ByteLength(4_u64),
+                },
+                StreamFileEntry {
+                    path: BatchPath(String::from("late_rejected.demo")),
+                    estimated_bytes: ByteLength(4_u64),
+                },
+            ],
+            stream_recording: ProfileRecording::Off,
+        }),
+        Err(QueryError::Walk(WalkError::Library))
+    );
+    assert_eq!(
+        cache_file_count(late_stream_dir.path()),
+        0_usize,
+        "late-rejected streaming batch must persist 0 cache entries"
+    );
+
+    // 4. Sink-rejected streaming on cold cache (0 cache files persisted) and warm cache.
+    let sink_cold_dir = match tempfile::tempdir() {
+        Ok(d) => d,
+        Err(err) => panic!("tempdir failed: {err}"),
+    };
+    let sink_cold_wf = crate::factory::new(
+        QuerySettings {
+            adapter_id: AdapterIdentifier(String::from("matrix")),
+            workers: ExecutionWorkers::Single,
+            cache: BatchCache::Directory(sink_cold_dir.path().to_path_buf()),
+            screening: ScreeningPolicy::Screened,
+            modules: Vec::new(),
+        },
+        &provider,
+        MatrixLoader {
+            files: stream_inputs.clone(),
+        },
+        MatrixSink {
+            deliveries: Arc::new(Mutex::new(Vec::new())),
+            reject_on_file: Flag::Raised,
+        },
+        Off,
+    );
+    assert_eq!(
+        sink_cold_wf.query_stream(StreamQueryRequest {
+            stream_program: pack.clone(),
+            entries: stream_entries(),
+            stream_recording: ProfileRecording::Off,
+        }),
+        Err(QueryError::SinkFailed)
+    );
+    assert_eq!(
+        cache_file_count(sink_cold_dir.path()),
+        0_usize,
+        "sink-rejected cold streaming batch must persist 0 cache entries"
+    );
+
+    let sink_warm_wf = crate::factory::new(
+        QuerySettings {
+            adapter_id: AdapterIdentifier(String::from("matrix")),
+            workers: ExecutionWorkers::Single,
+            cache: BatchCache::Directory(stream_dir.path().to_path_buf()),
+            screening: ScreeningPolicy::Screened,
+            modules: Vec::new(),
+        },
+        &provider,
+        MatrixLoader {
+            files: stream_inputs,
+        },
+        MatrixSink {
+            deliveries: Arc::new(Mutex::new(Vec::new())),
+            reject_on_file: Flag::Raised,
+        },
+        Off,
+    );
+    assert_eq!(
+        sink_warm_wf.query_stream(StreamQueryRequest {
+            stream_program: pack,
+            entries: stream_entries(),
+            stream_recording: ProfileRecording::Off,
+        }),
+        Err(QueryError::SinkFailed)
+    );
+    Ok(4_usize)
 }

@@ -42,4 +42,7 @@ pub(crate) enum CompileError {
     /// A hosted relation declared a blank or duplicate column name.
     #[error("hosted relation schema is invalid")]
     InvalidHostedRelation,
+    /// Rule ordinal map length disagreed with compiled Stage-1 or Stage-2 plan count.
+    #[error("rule ordinal map length does not match compiled plan count")]
+    RuleOrdinalMismatch,
 }

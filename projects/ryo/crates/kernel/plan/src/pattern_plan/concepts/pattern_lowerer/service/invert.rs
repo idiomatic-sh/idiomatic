@@ -138,7 +138,7 @@ pub(super) fn invert_root(
     if invert_facts::check_pure_node(root, node_count) != InvertNodeShape::PureNode {
         return;
     }
-    let vocab = invert_facts::build_vocab_index(vocabulary);
+    let vocab = invert_facts::build_vocab_index(vocabulary, node_count);
     if invert_facts::check_grammar_root(root.kinds.as_slice(), &vocab)
         == InvertRootStatus::GrammarRoot
     {

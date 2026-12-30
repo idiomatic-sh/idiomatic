@@ -328,7 +328,7 @@ impl FileLoaderServicePort for ReplayLoader {
             return Err(RunError::LoaderFailed);
         }
         Ok(LoadedSourceFile {
-            loaded_source: BatchBytes(Vec::new()),
+            loaded_source: BatchBytes(b"body".to_vec()),
             loaded_meta: FileContextMeta {
                 executable: Flag::Lowered,
                 readable: Flag::Raised,
@@ -409,8 +409,12 @@ impl<I: Instruments, E: RunEntryServicePort + 'static> ReplayCase<I, E> for RunE
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         match state.entry.run(state.request.clone()) {
-            Ok(report) => report.files.iter().map(|file| file.hits.len()).sum(),
-            Err(_) => 0_usize,
+            Ok(report)
+                if report.stats.files_executed.0 == 1_usize && report.rejected_files.is_empty() =>
+            {
+                report.files.iter().map(|file| file.hits.len()).sum()
+            }
+            Ok(_) | Err(_) => 0_usize,
         }
     }
 

@@ -316,14 +316,14 @@ fn replay_cached_entry<C: CacheOutboundPort, S: QuerySinkServicePort>(
     let replay = cache.open_replay(token, cache_key)?;
     let is_stream = matches!(batch.source, SingleWorkSource::Stream(_));
     let mut collected_hits = Vec::new();
-    let (acceptance, tail_hits, diagnostics) = loop {
+    let (acceptance, mut tail_hits, diagnostics) = loop {
         match cache.next_replay_step(token, replay)? {
             CacheReplayStep::Chunk(chunk) => {
                 if is_stream {
-                    if !chunk.is_empty() {
-                        sink.on_file_chunk(FileIndex(file_index.0), FileHitChunk(&chunk))
-                            .map_err(|_| BatchError::SinkFailed)?;
-                    }
+                    chunk.chunks(STREAM_CHUNK_HITS).try_for_each(|slice| {
+                        sink.on_file_chunk(FileIndex(file_index.0), FileHitChunk(slice))
+                            .map_err(|_| BatchError::SinkFailed)
+                    })?;
                 } else {
                     collected_hits.extend(chunk);
                 }
@@ -336,6 +336,13 @@ fn replay_cached_entry<C: CacheOutboundPort, S: QuerySinkServicePort>(
         }
     };
     let payload = if is_stream {
+        if tail_hits.len() > STREAM_CHUNK_HITS {
+            tail_hits.chunks(STREAM_CHUNK_HITS).try_for_each(|slice| {
+                sink.on_file_chunk(FileIndex(file_index.0), FileHitChunk(slice))
+                    .map_err(|_| BatchError::SinkFailed)
+            })?;
+            tail_hits.clear();
+        }
         sink.on_file(FileDelivery {
             file_index: FileIndex(file_index.0),
             path: BatchPath(prepared.path.0.clone()),
@@ -432,34 +439,20 @@ where
                             match &mut local.profile {
                                 WorkerProfileState::Quiet => {
                                     let req = StreamExecutionRequest {
-                                        program: &b.program,
-                                        extract,
-                                        file: ctx,
-                                        source: raw,
+                                        program: &b.program, extract, file: ctx, source: raw,
                                     };
                                     match b.screening {
-                                        ScreeningStrategy::Screened => {
-                                            session.execute_and_extract_streaming(req)
-                                        }
-                                        ScreeningStrategy::Diagnosed => {
-                                            session.execute_and_extract_diagnosed_streaming(req)
-                                        }
+                                        ScreeningStrategy::Screened => session.execute_and_extract_streaming(req),
+                                        ScreeningStrategy::Diagnosed => session.execute_and_extract_diagnosed_streaming(req),
                                     }
                                 }
                                 WorkerProfileState::Detailed(p) => {
                                     let req = ProfiledStreamExecutionRequest {
-                                        program: &b.program,
-                                        extract,
-                                        file: ctx,
-                                        source: raw,
-                                        profile: p.as_mut(),
+                                        program: &b.program, extract, file: ctx, source: raw, profile: p.as_mut(),
                                     };
                                     match b.screening {
-                                        ScreeningStrategy::Screened => {
-                                            session.execute_and_extract_profiled_streaming(req)
-                                        }
-                                        ScreeningStrategy::Diagnosed => session
-                                            .execute_and_extract_diagnosed_profiled_streaming(req),
+                                        ScreeningStrategy::Screened => session.execute_and_extract_profiled_streaming(req),
+                                        ScreeningStrategy::Diagnosed => session.execute_and_extract_diagnosed_profiled_streaming(req),
                                     }
                                 }
                             }
@@ -520,35 +513,18 @@ where
                         })
                     } else {
                         let out = match (b.screening, &mut local.profile) {
-                            (ScreeningStrategy::Screened, WorkerProfileState::Quiet) => {
-                                local.matcher.execute_and_extract(&b.program, extract, ctx, raw)
-                            }
-                            (ScreeningStrategy::Diagnosed, WorkerProfileState::Quiet) => local
-                                .matcher
-                                .execute_and_extract_diagnosed(&b.program, extract, ctx, raw),
-                            (ScreeningStrategy::Screened, WorkerProfileState::Detailed(p)) => local
-                                .matcher
-                                .execute_and_extract_profiled(&b.program, extract, ctx, raw, p),
-                            (ScreeningStrategy::Diagnosed, WorkerProfileState::Detailed(p)) => local
-                                .matcher
-                                .execute_and_extract_diagnosed_profiled(
-                                    &b.program, extract, ctx, raw, p,
-                                ),
+                            (ScreeningStrategy::Screened, WorkerProfileState::Quiet) => local.matcher.execute_and_extract(&b.program, extract, ctx, raw),
+                            (ScreeningStrategy::Diagnosed, WorkerProfileState::Quiet) => local.matcher.execute_and_extract_diagnosed(&b.program, extract, ctx, raw),
+                            (ScreeningStrategy::Screened, WorkerProfileState::Detailed(p)) => local.matcher.execute_and_extract_profiled(&b.program, extract, ctx, raw, p),
+                            (ScreeningStrategy::Diagnosed, WorkerProfileState::Detailed(p)) => local.matcher.execute_and_extract_diagnosed_profiled(&b.program, extract, ctx, raw, p),
                         }?;
                         if let (CacheSessionHandle::Active(token), StreamCommitKey::Enabled(key)) =
                             (b.cache_session, prep.cache_key)
                         {
-                            let (hits, diagnostics) = (
-                                Arc::from(out.hits.as_slice()),
-                                Arc::from(out.diagnostics.as_slice()),
-                            );
+                            let (hits, diagnostics) = (Arc::from(out.hits.as_slice()), Arc::from(out.diagnostics.as_slice()));
                             let cached = match out.acceptance {
-                                SyntaxAcceptance::Accepted => {
-                                    CachedOutcome::Accepted { hits, diagnostics }
-                                }
-                                SyntaxAcceptance::Rejected | SyntaxAcceptance::Undetermined => {
-                                    CachedOutcome::Rejected { hits, diagnostics }
-                                }
+                                SyntaxAcceptance::Accepted => CachedOutcome::Accepted { hits, diagnostics },
+                                SyntaxAcceptance::Rejected | SyntaxAcceptance::Undetermined => CachedOutcome::Rejected { hits, diagnostics },
                             };
                             cache.record_outcome(token, key, &cached)?;
                         }
@@ -742,9 +718,12 @@ where
                 hit_sink: crate::application::stream_sink::factory::new(
                     worker_cache.clone(),
                     move |file_index: StreamFileIndex, chunk: &[DirectHit]| {
-                        chunk_sink
-                            .on_file_chunk(FileIndex(file_index.0), FileHitChunk(chunk))
-                            .map_err(|_| StreamSinkError::SinkFailed)
+                        for sub_chunk in chunk.chunks(STREAM_CHUNK_HITS) {
+                            chunk_sink
+                                .on_file_chunk(FileIndex(file_index.0), FileHitChunk(sub_chunk))
+                                .map_err(|_| StreamSinkError::SinkFailed)?;
+                        }
+                        Ok(())
                     },
                     i_sink.clone(),
                 ),

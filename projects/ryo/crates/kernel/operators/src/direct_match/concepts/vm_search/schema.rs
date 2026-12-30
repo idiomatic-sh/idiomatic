@@ -1,12 +1,10 @@
 //! Zero-cost `#[repr(transparent)]` kernel wrappers encapsulating third-party search engines.
 
+use aho_corasick::AhoCorasick;
 use aho_corasick::packed::Searcher as PackedSearcher;
-use aho_corasick::{AhoCorasick, MatchKind};
 use memchr::memmem::Finder;
 use regex::Regex as TextRegex;
-use regex::bytes::{
-    Captures, Regex as BytesRegex, RegexBuilder as BytesRegexBuilder, RegexSet, RegexSetBuilder,
-};
+use regex::bytes::{Captures, Regex as BytesRegex, RegexSet};
 
 /// Sub-chunk width for 2-level zero-collision Slim Teddy screening (8 SIMD buckets = 1 needle/bucket).
 pub(crate) const MULTI_NEEDLE_SUB_WIDTH: usize = 8;
@@ -76,49 +74,10 @@ pub(crate) struct SingleNeedleBytes<'a>(pub(crate) &'a [u8]);
 #[derive(Clone, Debug)]
 pub(crate) struct CompiledByteRegex(pub(crate) BytesRegex);
 
-impl TryFrom<RegexPattern<'_>> for CompiledByteRegex {
-    type Error = SearchBuildError;
-
-    fn try_from(input: RegexPattern<'_>) -> Result<Self, Self::Error> {
-        match BytesRegex::new(input.0) {
-            Ok(compiled) => Ok(Self(compiled)),
-            Err(_) => Err(SearchBuildError::Regex),
-        }
-    }
-}
-
-impl TryFrom<BoundedRegexPattern<'_>> for CompiledByteRegex {
-    type Error = SearchBuildError;
-
-    fn try_from(input: BoundedRegexPattern<'_>) -> Result<Self, Self::Error> {
-        match BytesRegexBuilder::new(input.pattern)
-            .size_limit(input.size_limit)
-            .build()
-        {
-            Ok(compiled) => Ok(Self(compiled)),
-            Err(_) => Err(SearchBuildError::Regex),
-        }
-    }
-}
-
 /// Zero-cost wrapper around a fused multi-pattern byte `RegexSet`.
 #[repr(transparent)]
 #[derive(Clone, Debug)]
 pub(crate) struct CompiledByteRegexSet(pub(crate) RegexSet);
-
-impl TryFrom<BoundedRegexPatterns<'_>> for CompiledByteRegexSet {
-    type Error = SearchBuildError;
-
-    fn try_from(input: BoundedRegexPatterns<'_>) -> Result<Self, Self::Error> {
-        match RegexSetBuilder::new(input.patterns)
-            .size_limit(input.size_limit)
-            .build()
-        {
-            Ok(compiled) => Ok(Self(compiled)),
-            Err(_) => Err(SearchBuildError::Regex),
-        }
-    }
-}
 
 /// Match location returned by a single-step multi-needle search.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,32 +111,10 @@ pub(crate) struct CompiledMultiNeedle {
 #[derive(Clone, Debug)]
 pub(crate) struct CompiledAsciiCiMultiNeedle(pub(crate) AhoCorasick);
 
-impl TryFrom<ByteNeedles<'_>> for CompiledAsciiCiMultiNeedle {
-    type Error = SearchBuildError;
-
-    fn try_from(input: ByteNeedles<'_>) -> Result<Self, Self::Error> {
-        match AhoCorasick::builder()
-            .ascii_case_insensitive(true)
-            .match_kind(MatchKind::Standard)
-            .build(input.0)
-        {
-            Ok(ac) => Ok(Self(ac)),
-            Err(_) => Err(SearchBuildError::MultiNeedle),
-        }
-    }
-}
-
 /// Zero-cost wrapper around an owned SIMD single-needle substring finder.
 #[repr(transparent)]
 #[derive(Clone, Debug)]
 pub(crate) struct CompiledByteFinder(pub(crate) Finder<'static>);
-
-impl From<SingleNeedleBytes<'_>> for CompiledByteFinder {
-    #[inline]
-    fn from(needle: SingleNeedleBytes<'_>) -> Self {
-        Self(Finder::new(needle.0).into_owned())
-    }
-}
 
 /// Result of capturing group 1 (or group 0 fallback) from a UTF-8 text regex.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -192,14 +129,3 @@ pub(crate) enum MatchedTextGroup<'a> {
 #[repr(transparent)]
 #[derive(Clone, Debug)]
 pub(crate) struct CompiledTextRegex(pub(crate) TextRegex);
-
-impl TryFrom<RegexPattern<'_>> for CompiledTextRegex {
-    type Error = SearchBuildError;
-
-    fn try_from(input: RegexPattern<'_>) -> Result<Self, Self::Error> {
-        match TextRegex::new(input.0) {
-            Ok(compiled) => Ok(Self(compiled)),
-            Err(_) => Err(SearchBuildError::Regex),
-        }
-    }
-}

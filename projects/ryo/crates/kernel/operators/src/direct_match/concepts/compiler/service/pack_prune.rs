@@ -4,7 +4,7 @@ use super::super::schema::{ActionCont, ActionWork, KindScreenCoverage, TextIndex
 use super::super::types::{
     CiWordCompactor, DraftClause, UnscreenedPackNeeds, UnscreenedPackPruner,
 };
-use super::{profile, screening, screening_compact};
+use super::{profile, screening, screening_compact, search_build};
 use crate::direct_match::concepts::compiler_dag_ir::schema::{ClauseIr, ScreenPruneHints};
 use crate::direct_match::concepts::compiler_screening::constants::BACKSLASH_BYTES;
 use crate::direct_match::concepts::compiler_screening::schema::CiChunks;
@@ -478,11 +478,11 @@ pub(super) fn compile_comment_grammar(
             if hir_always_captures_action(&hir) == Flag::Lowered {
                 return Err(DirectCompileError::InvalidRegex);
             }
-            let directive = match CompiledByteRegex::try_from(RegexPattern(&dir_text.0)) {
+            let directive = match search_build::build_byte_regex(RegexPattern(&dir_text.0)) {
                 Ok(re) => re,
                 Err(..) => return Err(DirectCompileError::InvalidRegex),
             };
-            let entry = match CompiledByteRegex::try_from(RegexPattern(&entry_text.0)) {
+            let entry = match search_build::build_byte_regex(RegexPattern(&entry_text.0)) {
                 Ok(re) => re,
                 Err(..) => return Err(DirectCompileError::InvalidRegex),
             };

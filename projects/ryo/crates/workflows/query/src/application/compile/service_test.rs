@@ -22,9 +22,14 @@ use ryo_language::{
 };
 use ryo_operators::compare::errors::CompareCompileError;
 use ryo_operators::direct_match::errors::DirectCompileError;
-use ryo_plan::compare_plan::types::{CompareCellType, ExtractPlan, ParameterBindings};
+use ryo_plan::compare_plan::types::{CompareCellType, ComparePlan, ExtractPlan, ParameterBindings};
+use ryo_plan::pattern_plan::interface::PatternPlanServicePort as _;
+use ryo_plan::pattern_plan::types::MatchPlan;
+use ryo_relations::description::types::{GrammarClosure, KindVocabulary, KindWord, LanguageName};
 use ryo_ryoql::pattern::types::PatternLibrary;
 use ryo_table::table::types::Count;
+use sha2::{Digest as _, Sha256};
+use std::fmt::Write as _;
 
 fn sample_meta(identity: &str, node_kinds: usize) -> ProviderCompileMeta {
     ProviderCompileMeta {
@@ -252,12 +257,74 @@ fn compile_service_satisfies_contract_and_covers_error_variants() {
     let compare_err = CompileError::from(CompareCompileError::EmptyBindings);
     assert!(matches!(compare_err, CompileError::Compare(_)));
 
-    // P1-02: multi-file fingerprints must incorporate both match_rule_ordinals and compare_rule_ordinals.
+    // P1-02 / R8-P1-6: mismatched ordinal map lengths must fail closed at compile time.
+    let one_match_plan = sample_match_plan();
+    let one_compare_plan = ComparePlan {
+        clauses: Vec::new(),
+    };
+    assert_eq!(
+        valid
+            .compile_multi_plans(CompileMultiPlansInput {
+                match_plans: Vec::new(),
+                match_rule_ordinals: vec![CompileRuleOrdinal(0_usize)],
+                extract_plan: ExtractPlan::empty(),
+                compare_plans: Vec::new(),
+                compare_rule_ordinals: Vec::new(),
+                expected_hosted: Vec::new(),
+            })
+            .err(),
+        Some(CompileError::RuleOrdinalMismatch),
+        "excess match_rule_ordinals must be rejected at compile time"
+    );
+    assert_eq!(
+        valid
+            .compile_multi_plans(CompileMultiPlansInput {
+                match_plans: vec![one_match_plan.clone()],
+                match_rule_ordinals: Vec::new(),
+                extract_plan: ExtractPlan::empty(),
+                compare_plans: Vec::new(),
+                compare_rule_ordinals: Vec::new(),
+                expected_hosted: Vec::new(),
+            })
+            .err(),
+        Some(CompileError::RuleOrdinalMismatch),
+        "missing match_rule_ordinals must be rejected at compile time"
+    );
+    assert_eq!(
+        valid
+            .compile_multi_plans(CompileMultiPlansInput {
+                match_plans: Vec::new(),
+                match_rule_ordinals: Vec::new(),
+                extract_plan: ExtractPlan::empty(),
+                compare_plans: Vec::new(),
+                compare_rule_ordinals: vec![CompileRuleOrdinal(1_usize)],
+                expected_hosted: Vec::new(),
+            })
+            .err(),
+        Some(CompileError::RuleOrdinalMismatch),
+        "excess compare_rule_ordinals must be rejected at compile time"
+    );
+    assert_eq!(
+        valid
+            .compile_multi_plans(CompileMultiPlansInput {
+                match_plans: Vec::new(),
+                match_rule_ordinals: Vec::new(),
+                extract_plan: ExtractPlan::empty(),
+                compare_plans: vec![one_compare_plan.clone()],
+                compare_rule_ordinals: Vec::new(),
+                expected_hosted: Vec::new(),
+            })
+            .err(),
+        Some(CompileError::RuleOrdinalMismatch),
+        "missing compare_rule_ordinals must be rejected at compile time"
+    );
+
+    // Multi-file fingerprints must incorporate both match_rule_ordinals and compare_rule_ordinals.
     let fp_base = match valid.compile_multi_plans(CompileMultiPlansInput {
-        match_plans: Vec::new(),
+        match_plans: vec![one_match_plan.clone()],
         match_rule_ordinals: vec![CompileRuleOrdinal(0_usize)],
         extract_plan: ExtractPlan::empty(),
-        compare_plans: Vec::new(),
+        compare_plans: vec![one_compare_plan.clone()],
         compare_rule_ordinals: vec![CompileRuleOrdinal(1_usize)],
         expected_hosted: Vec::new(),
     }) {
@@ -265,10 +332,10 @@ fn compile_service_satisfies_contract_and_covers_error_variants() {
         Err(err) => panic!("fp_base compile failed: {err}"),
     };
     let fp_match_ord = match valid.compile_multi_plans(CompileMultiPlansInput {
-        match_plans: Vec::new(),
+        match_plans: vec![one_match_plan.clone()],
         match_rule_ordinals: vec![CompileRuleOrdinal(7_usize)],
         extract_plan: ExtractPlan::empty(),
-        compare_plans: Vec::new(),
+        compare_plans: vec![one_compare_plan.clone()],
         compare_rule_ordinals: vec![CompileRuleOrdinal(1_usize)],
         expected_hosted: Vec::new(),
     }) {
@@ -276,10 +343,10 @@ fn compile_service_satisfies_contract_and_covers_error_variants() {
         Err(err) => panic!("fp_match_ord compile failed: {err}"),
     };
     let fp_compare_ord = match valid.compile_multi_plans(CompileMultiPlansInput {
-        match_plans: Vec::new(),
+        match_plans: vec![one_match_plan],
         match_rule_ordinals: vec![CompileRuleOrdinal(0_usize)],
         extract_plan: ExtractPlan::empty(),
-        compare_plans: Vec::new(),
+        compare_plans: vec![one_compare_plan],
         compare_rule_ordinals: vec![CompileRuleOrdinal(9_usize)],
         expected_hosted: Vec::new(),
     }) {
@@ -298,5 +365,163 @@ fn compile_service_satisfies_contract_and_covers_error_variants() {
         valid.provider_contract(),
         build_service("sample-v2", 1_usize).provider_contract(),
         "provider_contract must differ when provider_identity changes"
+    );
+}
+
+fn sample_match_plan() -> MatchPlan {
+    let tokens = ryo_ryoql::query_tokens::factory::new(Off);
+    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
+    let pat_inner = ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off);
+    let pat_lower = ryo_plan::pattern_lower::factory::new(pat_inner, Off);
+    let planner = ryo_plan::factory::new(parser, pat_lower, Off);
+    let vocab = KindVocabulary {
+        grammar: Vec::new(),
+        roots: Vec::new(),
+        language: LanguageName::from(String::from("sample")),
+        kinds: vec![KindWord::from(String::from("item"))],
+        fields: Vec::new(),
+        fixed: Vec::new(),
+    };
+    match planner.lower_with_capabilities(
+        "match x: item; emit x;".into(),
+        &vocab,
+        Count(1_usize),
+        sample_meta("sample-v1", 1_usize).capabilities,
+    ) {
+        Ok(plan) => plan,
+        Err(err) => panic!("sample_match_plan lowering failed: {err:?}"),
+    }
+}
+
+fn hex_digest(bytes: [u8; 32]) -> String {
+    let mut out = String::with_capacity(64_usize);
+    for b in bytes {
+        assert_eq!(write!(&mut out, "{b:02x}"), Ok(()));
+    }
+    out
+}
+
+fn expected_golden_contract_digest() -> [u8; 32] {
+    let mut h = Sha256::new();
+    let push_bytes = |h: &mut Sha256, bytes: &[u8]| {
+        h.update(u64::try_from(bytes.len()).unwrap_or(u64::MAX).to_le_bytes());
+        h.update(bytes);
+    };
+    let push_u64 = |h: &mut Sha256, val: u64| {
+        h.update(val.to_le_bytes());
+    };
+    push_bytes(&mut h, b"ryo.provider.contract.v1");
+    push_bytes(&mut h, b"sample");
+    push_bytes(&mut h, b"golden-provider:v1");
+    push_u64(&mut h, 1_u64); // node_kinds
+    push_u64(&mut h, 0_u64); // roots.len
+    push_u64(&mut h, 1_u64); // kinds.len
+    push_bytes(&mut h, b"item");
+    push_u64(&mut h, 0_u64); // fields.len
+    push_u64(&mut h, 0_u64); // fixed.len
+    push_u64(&mut h, 1_u64); // grammar.len
+    h.update(0x0102_u16.to_le_bytes()); // root
+    push_u64(&mut h, 2_u64); // children.len
+    h.update(0x0304_u16.to_le_bytes());
+    h.update(0x0506_u16.to_le_bytes());
+    push_u64(&mut h, 3_u64); // descendants.len
+    h.update(0x0708_u16.to_le_bytes());
+    h.update(0x090A_u16.to_le_bytes());
+    h.update(0x0B0C_u16.to_le_bytes());
+    // ProviderCapabilities in explicit canonical little-endian order:
+    push_u64(&mut h, 0_u64); // supported_properties
+    push_u64(&mut h, 0_u64); // token_properties
+    h.update([0_u8]); // static_name_raw_bytes = Normalized
+    h.update([0_u8]); // string_decoded_source = LocalSpan
+    push_u64(&mut h, 8_u64); // multi_valued_fields.words length prefix ([FieldMaskWord; 8])
+    for _ in 0_usize..8_usize {
+        push_u64(&mut h, 0_u64); // multi_valued_fields.words[0..8]
+    }
+    h.update([3_u8]); // escape_introducers = Backslash
+    h.update([0_u8]); // binding_target_source = Verbatim
+    h.update([0_u8]); // scoped_directives = Unsupported
+    h.update([0_u8]); // binding_root_axis = Unsupported
+    h.finalize().into()
+}
+
+#[test]
+fn golden_canonical_little_endian_digests_pin_framing_and_grammar_closures() {
+    let mut meta = sample_meta("golden-provider:v1", 1_usize);
+    meta.vocab.grammar = vec![GrammarClosure {
+        root: 0x0102_u16,
+        children: vec![0x0304_u16, 0x0506_u16],
+        descendants: vec![0x0708_u16, 0x090A_u16, 0x0B0C_u16],
+    }];
+    let tokens_a = ryo_ryoql::query_tokens::factory::new(Off);
+    let parser_a = ryo_ryoql::factory::new(tokens_a, PatternLibrary::empty(), Off);
+    let pat_inner = ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off);
+    let pat_lower = ryo_plan::pattern_lower::factory::new(pat_inner, Off);
+    let pattern_plan = ryo_plan::factory::new(parser_a, pat_lower, Off);
+
+    let tokens_b = ryo_ryoql::query_tokens::factory::new(Off);
+    let parser_b = ryo_ryoql::factory::new(tokens_b, PatternLibrary::empty(), Off);
+    let cmp_pat_inner = ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off);
+    let cmp_pat_lower = ryo_plan::pattern_lower::factory::new(cmp_pat_inner, Off);
+    let cmp_lower =
+        ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(cmp_pat_lower, Off);
+    let compare_plan = ryo_plan::compare_plan::factory::new(parser_b, cmp_lower, Off);
+
+    let compiler = ryo_operators::direct_match::concepts::compiler::factory::new(Off);
+    let cmp_op_compiler = ryo_operators::direct_match::concepts::compiler::factory::new(Off);
+    let cmp_op_pat_inner = ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off);
+    let cmp_op_pat_lower = ryo_plan::pattern_lower::factory::new(cmp_op_pat_inner, Off);
+    let cmp_op_lower =
+        ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(cmp_op_pat_lower, Off);
+    let compare_compiler =
+        ryo_operators::compare::concepts::compare_compiler::factory::new(cmp_op_lower, Off);
+    let compare_executor = ryo_operators::compare::concepts::compare_executor::factory::new(Off);
+    let compare = ryo_operators::compare::factory::new(
+        cmp_op_compiler,
+        compare_compiler,
+        compare_executor,
+        Off,
+    );
+    let service = factory::new(meta, pattern_plan, compare_plan, compiler, compare, Off);
+
+    let contract_hex = hex_digest(service.provider_contract().0);
+    let expected_contract_hex = hex_digest(expected_golden_contract_digest());
+    assert_eq!(
+        contract_hex, expected_contract_hex,
+        "provider_contract must match independent canonical little-endian SHA-256 framing"
+    );
+    let stage1 = match service.compile_stage_one(CompileStageOneInput {
+        rules: vec![StageOneRuleSource {
+            rule_name: CompileRuleName(Box::from("r0")),
+            rule_source: CompileRuleSource(Box::from("match x: item; emit x;")),
+        }],
+        settings: Vec::new(),
+    }) {
+        Ok(data) => hex_digest(data.fingerprint.0),
+        Err(err) => panic!("golden stage1 compile failed: {err}"),
+    };
+    let multi = match service.compile_multi_plans(CompileMultiPlansInput {
+        match_plans: vec![sample_match_plan()],
+        match_rule_ordinals: vec![CompileRuleOrdinal(0_usize)],
+        extract_plan: ExtractPlan::empty(),
+        compare_plans: vec![ComparePlan {
+            clauses: Vec::new(),
+        }],
+        compare_rule_ordinals: vec![CompileRuleOrdinal(1_usize)],
+        expected_hosted: Vec::new(),
+    }) {
+        Ok(data) => hex_digest(data.fingerprint.0),
+        Err(err) => panic!("golden multi compile failed: {err}"),
+    };
+    assert_eq!(
+        contract_hex, "647eac0bc11687dc8f9bc8d61ec2a9475e363a24c343e3fdd716d113bec0f525",
+        "golden provider_contract SHA-256 hex digest drifted"
+    );
+    assert_eq!(
+        stage1, "ae074fe5f757183f0af0c9f910651a673e6d9eb5e79a0dbc48aa87c2b04ce54a",
+        "golden Stage-1 pack SHA-256 hex digest drifted"
+    );
+    assert_eq!(
+        multi, "9c29f62635180468b83b458e56f6aaef754482733101374a44cdef46b4b69883",
+        "golden 2-stage multi-file pack SHA-256 hex digest drifted"
     );
 }

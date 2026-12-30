@@ -309,3 +309,36 @@ fn inverts_self_acyclic_ancestor_and_blocks_unsafe_ancestors_and_joins() {
     );
     assert_eq!(single_plan.first.root.kinds, [KindBits::from(2_u16)]);
 }
+
+#[test]
+fn build_vocab_index_preserves_duplicate_node_root_spellings_and_excludes_tokens() {
+    let mut vocabulary = KindVocabulary {
+        grammar: Vec::new(),
+        roots: vec![KindWord::from(String::from("doc"))],
+        language: LanguageName::from(String::from("unit")),
+        kinds: ["doc", "container", "entry", "doc", "doc"]
+            .map(|word| KindWord::from(word.to_owned()))
+            .to_vec(),
+        fields: vec![FieldWord::from(String::new())],
+        fixed: Vec::new(),
+    };
+    let node_count = Count(4);
+    let idx =
+        crate::pattern_plan::concepts::pattern_lowerer::service::invert_facts_root_kinds_for_test(
+            &vocabulary,
+            node_count,
+        );
+    assert!(idx.contains(&KindBits::from(0_u16)));
+    assert!(idx.contains(&KindBits::from(3_u16)));
+    assert!(
+        !idx.contains(&KindBits::from(4_u16)),
+        "token kind at index >= node_count must not be treated as a grammar root"
+    );
+    vocabulary.roots.clear();
+    let empty =
+        crate::pattern_plan::concepts::pattern_lowerer::service::invert_facts_root_kinds_for_test(
+            &vocabulary,
+            node_count,
+        );
+    assert!(empty.is_empty());
+}

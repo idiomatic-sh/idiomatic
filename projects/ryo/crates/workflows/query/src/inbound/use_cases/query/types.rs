@@ -410,37 +410,42 @@ pub enum CompilePackRequest {
 
 /// Pure passive compiled Stage-1 executable returned by `QueryUseCase::compile`.
 ///
-/// The internal provider contract seal prevents external callers from forging or cross-binding
-/// a compiled executable to a different provider:
-///
+/// Every execution-authoritative field is sealed `pub(crate)` so external callers cannot forge
+/// or mutate a legitimate pack's program, fingerprint, domain, or kind table:
 /// ```compile_fail
-/// use ryo_query::inbound::use_cases::query::types::{
-///     CacheIdentityDomain, CompiledPack, KindCount, PackRuleCount, ProgramFingerprint,
-/// };
+/// use ryo_query::inbound::use_cases::query::types::{CacheIdentityDomain, CompiledPack, KindCount, PackRuleCount, ProgramFingerprint};
 /// fn forge(program: ryo_operators::direct_match::schema::DirectProgram) -> CompiledPack {
-///     CompiledPack {
-///         program,
-///         fingerprint: ProgramFingerprint([0_u8; 32]),
-///         domain: CacheIdentityDomain {
-///             rule_count: PackRuleCount(0_usize),
-///             kind_count: KindCount(0_usize),
-///         },
-///         kind_names: Box::new([]),
-///     }
+///     CompiledPack { program, fingerprint: ProgramFingerprint([0_u8; 32]), domain: CacheIdentityDomain { rule_count: PackRuleCount(0_usize), kind_count: KindCount(0_usize) }, kind_names: Box::new([]) }
 /// }
+/// ```
+/// ```compile_fail
+/// use ryo_query::inbound::use_cases::query::types::CompiledPack;
+/// fn swap(mut a: CompiledPack, b: &CompiledPack) { a.program = b.program().clone(); }
+/// ```
+/// ```compile_fail
+/// use ryo_query::inbound::use_cases::query::types::CompiledPack;
+/// fn swap(mut a: CompiledPack, b: &CompiledPack) { a.fingerprint = b.fingerprint(); }
+/// ```
+/// ```compile_fail
+/// use ryo_query::inbound::use_cases::query::types::CompiledPack;
+/// fn swap(mut a: CompiledPack, b: &CompiledPack) { a.domain = b.domain(); }
+/// ```
+/// ```compile_fail
+/// use ryo_query::inbound::use_cases::query::types::CompiledPack;
+/// fn swap(mut a: CompiledPack, b: &CompiledPack) { a.kind_names = b.kind_names().into(); }
 /// ```
 #[derive(Clone, Debug)]
 pub struct CompiledPack {
     /// Physically compiled Stage-1 direct-match program.
-    pub program: DirectProgram,
+    pub(crate) program: DirectProgram,
     /// Internally derived content-addressed fingerprint.
-    pub fingerprint: ProgramFingerprint,
+    pub(crate) fingerprint: ProgramFingerprint,
     /// Sealed provider contract digest verified before execution or warm-cache access.
     pub(crate) provider_contract: ProviderContractDigest,
     /// Validated hit-identity domain enforced on warm-cache decode and insertion.
-    pub domain: CacheIdentityDomain,
+    pub(crate) domain: CacheIdentityDomain,
     /// Ordered vocabulary syntax kind names indexed by `KindBits`.
-    pub kind_names: Box<[SyntaxKindName]>,
+    pub(crate) kind_names: Box<[SyntaxKindName]>,
 }
 
 /// Batch evaluation request supplied to `QueryUseCase::query`.
@@ -577,59 +582,57 @@ pub enum CompileMultiRequest {
 
 /// Pure passive compiled 2-stage multi-file executable returned by `QueryUseCase::compile_multi`.
 ///
-/// The internal provider contract seal prevents external callers from forging or cross-binding
-/// a compiled 2-stage executable to a different provider:
-///
+/// Every execution-authoritative field is sealed `pub(crate)` so external callers cannot forge
+/// or mutate a legitimate compiled 2-stage executable:
 /// ```compile_fail
 /// use ryo_language::Flag;
 /// use ryo_operators::compare::schema::{CompareProgram, ExtractProgram};
 /// use ryo_operators::direct_match::schema::DirectProgram;
-/// use ryo_query::inbound::use_cases::query::types::{
-///     ClauseCount, CompiledMultiPack, ProgramFingerprint,
-/// };
-/// fn forge(
-///     match_program: DirectProgram,
-///     extract: ExtractProgram,
-///     compare: CompareProgram,
-/// ) -> CompiledMultiPack {
-///     CompiledMultiPack {
-///         has_match_program: Flag::Lowered,
-///         match_program,
-///         match_rule_ordinals: Box::new([]),
-///         extract,
-///         compare,
-///         compare_rule_ordinals: Box::new([]),
-///         expected_hosted_schemas: Vec::new(),
-///         fingerprint: ProgramFingerprint([0_u8; 32]),
-///         extract_clauses: ClauseCount(0_usize),
-///         compare_clauses: ClauseCount(0_usize),
-///     }
+/// use ryo_query::inbound::use_cases::query::types::{ClauseCount, CompiledMultiPack, ProgramFingerprint};
+/// fn forge(match_program: DirectProgram, extract: ExtractProgram, compare: CompareProgram) -> CompiledMultiPack {
+///     CompiledMultiPack { has_match_program: Flag::Lowered, match_program, match_rule_ordinals: Box::new([]), extract, compare, compare_rule_ordinals: Box::new([]), expected_hosted_schemas: Vec::new(), fingerprint: ProgramFingerprint([0_u8; 32]), extract_clauses: ClauseCount(0_usize), compare_clauses: ClauseCount(0_usize) }
 /// }
+/// ```
+/// ```compile_fail
+/// use ryo_query::inbound::use_cases::query::types::CompiledMultiPack;
+/// fn swap(mut a: CompiledMultiPack, b: &CompiledMultiPack) { a.match_program = b.match_program().clone(); }
+/// ```
+/// ```compile_fail
+/// use ryo_query::inbound::use_cases::query::types::CompiledMultiPack;
+/// fn swap(mut a: CompiledMultiPack, b: &CompiledMultiPack) { a.match_rule_ordinals = b.match_rule_ordinals().into(); }
+/// ```
+/// ```compile_fail
+/// use ryo_query::inbound::use_cases::query::types::CompiledMultiPack;
+/// fn swap(mut a: CompiledMultiPack, b: &CompiledMultiPack) { a.compare_rule_ordinals = b.compare_rule_ordinals().into(); }
+/// ```
+/// ```compile_fail
+/// use ryo_query::inbound::use_cases::query::types::CompiledMultiPack;
+/// fn swap(mut a: CompiledMultiPack, b: &CompiledMultiPack) { a.expected_hosted_schemas = b.expected_hosted_schemas().to_vec(); }
 /// ```
 #[derive(Clone, Debug)]
 pub struct CompiledMultiPack {
     /// Whether an ordinary Stage-1 match program is present.
-    pub has_match_program: Flag,
+    pub(crate) has_match_program: Flag,
     /// Active Stage-1 match program (`empty_program` when extract-only or compare-only).
-    pub match_program: DirectProgram,
+    pub(crate) match_program: DirectProgram,
     /// Mapping from compiled Stage-1 match rule ordinal to caller pack rule ordinal.
-    pub match_rule_ordinals: Box<[PackRuleOrdinal]>,
+    pub(crate) match_rule_ordinals: Box<[PackRuleOrdinal]>,
     /// Compiled Stage-1 summary extraction program.
-    pub extract: ExtractProgram,
+    pub(crate) extract: ExtractProgram,
     /// Compiled Stage-2 hash-indexed comparison program.
-    pub compare: CompareProgram,
+    pub(crate) compare: CompareProgram,
     /// Mapping from compiled Stage-2 compare rule ordinal to caller pack rule ordinal.
-    pub compare_rule_ordinals: Box<[PackRuleOrdinal]>,
+    pub(crate) compare_rule_ordinals: Box<[PackRuleOrdinal]>,
     /// Expected caller-hosted relation schemas validated before Stage-2 execution.
-    pub expected_hosted_schemas: Vec<ExpectedHostedSchema>,
+    pub(crate) expected_hosted_schemas: Vec<ExpectedHostedSchema>,
     /// Internally derived SHA-256 fingerprint covering all stages and schemas.
-    pub fingerprint: ProgramFingerprint,
+    pub(crate) fingerprint: ProgramFingerprint,
     /// Sealed provider contract digest verified before Stage-1 or Stage-2 execution.
     pub(crate) provider_contract: ProviderContractDigest,
     /// Number of Stage-1 extraction clauses compiled.
-    pub extract_clauses: ClauseCount,
+    pub(crate) extract_clauses: ClauseCount,
     /// Number of Stage-2 comparison clauses compiled.
-    pub compare_clauses: ClauseCount,
+    pub(crate) compare_clauses: ClauseCount,
 }
 
 /// Explicit Stage-2 comparison policy when one or more Stage-1 files were syntax-rejected.

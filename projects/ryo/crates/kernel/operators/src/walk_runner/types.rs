@@ -7,8 +7,8 @@ use crate::direct_match::concepts::matched_hits::schema::HitHeader;
 use crate::direct_match::concepts::matcher::types::MatcherScratch;
 use crate::direct_match::concepts::program_ir::schema::SlotAncCount;
 use crate::direct_match::schema::{DirectHit, DirectProgram, FileContext, WalkObserver};
-use ryo_language::ByteSpan;
 use ryo_language::author::types::ByteSlice;
+use ryo_language::{ByteSpan, Flag};
 
 /// Reusable per-worker scratch buffers owned outside stateless [`super::interface::WalkRunnerServicePort`].
 #[derive(Debug)]
@@ -70,6 +70,8 @@ pub struct WalkRunInput<'a, 'p, F> {
     pub on_hits: &'a mut F,
     /// Parser and semantic diagnostic collector (always preserved, never discarded).
     pub diagnostics: &'a mut Vec<ByteSpan>,
+    /// Raised immediately when an AST `TreeConsumerServicePort::Walk` executes on this session.
+    pub ast_walk_ran: &'a mut Flag,
 }
 
 /// Which clause families should run on an active visited node.

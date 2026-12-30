@@ -36,16 +36,18 @@ use ryo_query::inbound::use_cases::query::interface::{
     FileLoaderServicePort, QuerySinkServicePort, QueryUseCase,
 };
 use ryo_query::inbound::use_cases::query::types::{
-    AdapterIdentifier, AnchorDispatchCount, BatchBytes, BatchCache, BatchPath, ByteLength,
-    CacheDisposition, CompileMultiRequest, CompilePackRequest, CompiledPack, DurationNanos,
-    ExecutionWorkers, FileContextMeta, FileDelivery, FileHitChunk, FileIndex, FileModulePath,
-    LoadedSourceFile, MultiFileRequest, ProfileRecording, QueryRequest, QuerySettings,
+    AdapterIdentifier, BatchBytes, BatchCache, BatchPath, ByteLength, CompileMultiRequest,
+    CompilePackRequest, CompiledMultiPack, CompiledPack, ExecutionWorkers, FileContextMeta,
+    FileDelivery, FileHitChunk, FileIndex, FileModulePath, LoadedSourceFile, MultiFileReport,
+    MultiFileRequest, ProfileRecording, QueryReport, QueryRequest, QuerySettings,
     RejectedFilePolicy, RuleName, RuleSourceEntry, RuleSourceText, ScreeningPolicy, SourceFile,
-    StreamFileEntry, StreamQueryRequest, StructuralHitCount, VisitedNodeCount,
+    StreamFileEntry, StreamQueryReport, StreamQueryRequest,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::path::PathBuf;
 use std::str;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Minimal single-node tree used by query replay workloads.
 struct ReplayTree {
@@ -262,23 +264,79 @@ impl FileLoaderServicePort for ReplayLoader {
     }
 }
 
-/// Replay streaming sink double.
-pub(crate) struct ReplaySink;
+/// Replay streaming sink counting every delivered chunk and tail finding.
+pub(crate) struct ReplaySink {
+    /// Total findings observed across `on_file_chunk` and `on_file`.
+    delivered_hits: Arc<AtomicUsize>,
+}
 
 impl QuerySinkServicePort for ReplaySink {
-    fn on_file_chunk(&self, _: FileIndex, _: FileHitChunk<'_>) -> Result<(), QueryError> {
+    fn on_file_chunk(&self, _: FileIndex, hits: FileHitChunk<'_>) -> Result<(), QueryError> {
+        drop(
+            self.delivered_hits
+                .fetch_add(hits.0.len(), Ordering::Relaxed),
+        );
         Ok(())
     }
 
-    fn on_file(&self, _: FileDelivery) -> Result<(), QueryError> {
+    fn on_file(&self, delivery: FileDelivery) -> Result<(), QueryError> {
+        drop(
+            self.delivered_hits
+                .fetch_add(delivery.hits.len(), Ordering::Relaxed),
+        );
         Ok(())
+    }
+}
+
+/// Replay workflow wrapper exposing the wired streaming sink's delivered finding count.
+pub(crate) struct ObservedWorkflow<W> {
+    /// Underlying canonical `QueryUseCase` workflow.
+    workflow: W,
+    /// Shared counter incremented by the wired [`ReplaySink`].
+    delivered_hits: Arc<AtomicUsize>,
+}
+
+impl<W> ObservedWorkflow<W> {
+    /// Reset the wired streaming sink's delivered finding counter before a run.
+    pub(crate) fn reset_delivered(&self) {
+        self.delivered_hits.store(0_usize, Ordering::Relaxed);
+    }
+
+    /// Read the count of findings delivered to the wired streaming sink.
+    pub(crate) fn delivered_hits(&self) -> usize {
+        self.delivered_hits.load(Ordering::Relaxed)
+    }
+}
+
+impl<W: QueryUseCase> QueryUseCase for ObservedWorkflow<W> {
+    type Loader = W::Loader;
+    type Sink = W::Sink;
+
+    fn compile(&self, request: CompilePackRequest) -> Result<CompiledPack, QueryError> {
+        self.workflow.compile(request)
+    }
+
+    fn compile_multi(&self, request: CompileMultiRequest) -> Result<CompiledMultiPack, QueryError> {
+        self.workflow.compile_multi(request)
+    }
+
+    fn query(&self, request: QueryRequest) -> Result<QueryReport, QueryError> {
+        self.workflow.query(request)
+    }
+
+    fn query_stream(&self, request: StreamQueryRequest) -> Result<StreamQueryReport, QueryError> {
+        self.workflow.query_stream(request)
+    }
+
+    fn query_multi(&self, request: MultiFileRequest) -> Result<MultiFileReport, QueryError> {
+        self.workflow.query_multi(request)
     }
 }
 
 /// Build the replay `QueryUseCase` instance bound to `kit` with warm caching disabled.
 pub(crate) fn replay_workflow<I>(
     kit: I,
-) -> impl QueryUseCase<Loader = ReplayLoader, Sink = ReplaySink>
+) -> ObservedWorkflow<impl QueryUseCase<Loader = ReplayLoader, Sink = ReplaySink>>
 where
     I: Instruments + Send + Sync + 'static,
 {
@@ -289,14 +347,22 @@ where
         screening: ScreeningPolicy::Screened,
         modules: Vec::new(),
     };
-    ryo_query::factory::new(settings, &REPLAY_PROVIDER, ReplayLoader, ReplaySink, kit)
+    let delivered_hits = Arc::new(AtomicUsize::new(0_usize));
+    let sink = ReplaySink {
+        delivered_hits: Arc::clone(&delivered_hits),
+    };
+    let workflow = ryo_query::factory::new(settings, &REPLAY_PROVIDER, ReplayLoader, sink, kit);
+    ObservedWorkflow {
+        workflow,
+        delivered_hits,
+    }
 }
 
 /// Build the replay `QueryUseCase` instance bound to `kit` and a warm-cache directory.
 pub(crate) fn replay_workflow_cached<I>(
     cache_dir: PathBuf,
     kit: I,
-) -> impl QueryUseCase<Loader = ReplayLoader, Sink = ReplaySink>
+) -> ObservedWorkflow<impl QueryUseCase<Loader = ReplayLoader, Sink = ReplaySink>>
 where
     I: Instruments + Send + Sync + 'static,
 {
@@ -307,7 +373,15 @@ where
         screening: ScreeningPolicy::Screened,
         modules: Vec::new(),
     };
-    ryo_query::factory::new(settings, &REPLAY_PROVIDER, ReplayLoader, ReplaySink, kit)
+    let delivered_hits = Arc::new(AtomicUsize::new(0_usize));
+    let sink = ReplaySink {
+        delivered_hits: Arc::clone(&delivered_hits),
+    };
+    let workflow = ryo_query::factory::new(settings, &REPLAY_PROVIDER, ReplayLoader, sink, kit);
+    ObservedWorkflow {
+        workflow,
+        delivered_hits,
+    }
 }
 
 /// Replay case exercising every public method of `QueryUseCase` and its handles.
@@ -323,15 +397,15 @@ pub(crate) struct PreparedQuery<W> {
     pub(crate) input_bytes: Vec<u8>,
 }
 
-impl<I: Instruments, W: QueryUseCase + 'static> ReplayCase<I, W> for QueryReplay {
+impl<I: Instruments, W: QueryUseCase + 'static> ReplayCase<I, ObservedWorkflow<W>> for QueryReplay {
     const OPERATION: OperationId = OperationId::new("query");
-    type Prepared = PreparedQuery<W>;
+    type Prepared = PreparedQuery<ObservedWorkflow<W>>;
     type Expected = usize;
     type Output<'a> = usize;
 
     fn prepare(
         capture: &Capture,
-        kit: W,
+        kit: ObservedWorkflow<W>,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let input_bytes = capture.file("sample.txt")?.to_vec();
         let expected_bytes = capture.file("answer.txt")?;
@@ -362,35 +436,7 @@ impl<I: Instruments, W: QueryUseCase + 'static> ReplayCase<I, W> for QueryReplay
                 expected_hosted_schemas: Vec::new(),
             })
             .map_err(|err| ReplayError::new(format!("replay compile_multi failed: {err}")))?;
-        let loader = ReplayLoader;
-        let sink = ReplaySink;
-        if let Ok(loaded) =
-            loader.load_file(FileIndex(0_usize), &BatchPath(String::from("sample.txt")))
-        {
-            if sink
-                .on_file_chunk(FileIndex(0_usize), FileHitChunk(&[]))
-                .is_ok()
-                && sink
-                    .on_file(FileDelivery {
-                        file_index: FileIndex(0_usize),
-                        path: BatchPath(String::from("sample.txt")),
-                        acceptance: SyntaxAcceptance::Accepted,
-                        hits: Vec::new(),
-                        diagnostics: Vec::new(),
-                        cache_disposition: CacheDisposition::Live,
-                        source_bytes: ByteLength(
-                            u64::try_from(loaded.source.0.len()).unwrap_or(0_u64),
-                        ),
-                        wall_ns: DurationNanos(0_u64),
-                        nodes_visited: VisitedNodeCount(0_usize),
-                        anchor_dispatches: AnchorDispatchCount(0_usize),
-                        structural_hits: StructuralHitCount(0_usize),
-                    })
-                    .is_err()
-            {
-                return Err(ReplayError::new("replay sink failed"));
-            }
-        }
+        kit.reset_delivered();
         if kit
             .query_stream(StreamQueryRequest {
                 stream_program: pack.clone(),
@@ -404,9 +450,14 @@ impl<I: Instruments, W: QueryUseCase + 'static> ReplayCase<I, W> for QueryReplay
         {
             return Err(ReplayError::new("replay query_stream failed"));
         }
+        if kit.delivered_hits() == 0_usize {
+            return Err(ReplayError::new(
+                "replay streaming sink observed zero delivered findings",
+            ));
+        }
         if kit
             .query_multi(MultiFileRequest {
-                program: multi_pack.clone(),
+                program: multi_pack,
                 files: vec![SourceFile {
                     path: BatchPath(String::from("sample.txt")),
                     source: BatchBytes(input_bytes.clone()),

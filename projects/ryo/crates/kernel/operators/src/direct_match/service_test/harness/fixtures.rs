@@ -16,6 +16,7 @@ use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
@@ -454,6 +455,54 @@ where
     }
 }
 
+pub(in super::super) struct FixtureLexical<'a>(pub(in super::super) &'a FixtureProvider);
+
+impl LexicalFileServicePort for FixtureLexical<'_> {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+        for &(_, tok) in &self.0.tokens {
+            let keep = match selection {
+                TokenSelection::All => true,
+                TokenSelection::SignificantOnly => {
+                    tok.significance == TokenSignificance::Significant
+                }
+                TokenSelection::Only(mask) => mask[tok.kind] == Flag::Raised,
+            };
+            if keep {
+                out.push(tok);
+            }
+        }
+    }
+
+    fn token_fact(
+        &self,
+        _token: SyntaxToken,
+        _property: SyntaxProperty,
+    ) -> Result<SyntaxValue, WalkError> {
+        Err(WalkError::Unsupported)
+    }
+
+    fn token_kind_masks(&self) -> TokenKindMasks {
+        TokenKindMasks::UNSUPPORTED
+    }
+
+    fn has_token_kind(&self, kind: KindBits) -> Flag {
+        if self.0.tokens.iter().any(|&(_, tok)| tok.kind == kind) {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+
+    fn comments(&self) -> &[RawComment] {
+        self.0.comment_calls.set(self.0.comment_calls.get() + 1);
+        &self.0.comments
+    }
+
+    fn logical_line_end(&self, offset: Offset) -> Offset {
+        offset
+    }
+}
+
 pub(in super::super) struct FixtureSession<'a, C>(&'a FixtureProvider, &'a mut C);
 
 impl<'a, C> From<(&'a FixtureProvider, TreeSessionContext<'a, C, ()>)> for FixtureSession<'a, C> {
@@ -477,8 +526,13 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for FixtureSession
         _source: ByteSlice<'_>,
     ) -> Result<SyntaxAcceptance, WalkError> {
         self.0.parses.set(self.0.parses.get() + 1);
-        let tree = FixtureTree(self.0);
-        C::Walk::from((&mut *self.1, &tree)).run()?;
+        if self.0.acceptance == SyntaxAcceptance::Rejected {
+            let lexical = FixtureLexical(self.0);
+            C::LexicalWalk::from((&mut *self.1, &lexical)).run()?;
+        } else {
+            let tree = FixtureTree(self.0);
+            C::Walk::from((&mut *self.1, &tree)).run()?;
+        }
         Ok(self.0.acceptance)
     }
 }

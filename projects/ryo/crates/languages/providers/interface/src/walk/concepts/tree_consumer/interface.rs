@@ -13,7 +13,10 @@ pub trait TreeConsumerServicePort: Sized {
     /// Receive a syntax error span reported by the parser before rejecting a file.
     fn syntax_diagnostic(&mut self, span: ByteSpan);
 
-    /// Single-file walk session bound to this consumer and one live native tree view.
+    /// Single-file walk session bound to this consumer and one live accepted native tree view.
+    ///
+    /// Invoking `Walk` irrevocably establishes `SyntaxAcceptance::Accepted` for the file;
+    /// rejected files must use `LexicalWalk` (or no walk) instead.
     type Walk<'a, T: SyntaxTreeServicePort + 'a>: TreeWalkServicePort + From<(&'a mut Self, &'a T)>
     where
         Self: 'a;

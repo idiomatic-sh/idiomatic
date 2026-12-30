@@ -591,8 +591,8 @@ type Failure = RunError;
 /// Build an empty compiled Stage-1 handle.
 fn empty_compiled() -> CompiledQuery {
     let pack = compile_empty_pack();
-    let compiled_fingerprint = ProgramFingerprintDigest(pack.fingerprint.0);
-    let compiled_profile = pack.program.profile.clone();
+    let compiled_fingerprint = ProgramFingerprintDigest(pack.fingerprint().0);
+    let compiled_profile = pack.program().profile.clone();
     CompiledQuery {
         compiled_pack: pack,
         compiled_fingerprint,
@@ -605,7 +605,7 @@ fn empty_compiled() -> CompiledQuery {
 /// Build an empty compiled 2-stage handle.
 fn empty_multi_compiled() -> CompiledMultiFileQuery {
     let multi_pack = compile_empty_multi_pack(Vec::new());
-    let multi_fingerprint = ProgramFingerprintDigest(multi_pack.fingerprint.0);
+    let multi_fingerprint = ProgramFingerprintDigest(multi_pack.fingerprint().0);
     CompiledMultiFileQuery {
         multi_pack,
         multi_fingerprint,

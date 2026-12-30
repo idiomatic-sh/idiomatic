@@ -34,13 +34,24 @@ use crate::walk_runner::concepts::walk_pass::interface::{
 use crate::walk_runner::concepts::walk_pass::types::{WalkPassInput, WalkPassSessionBind};
 use crate::walk_runner::types::WalkPhase;
 use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
 };
-use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort as _;
-use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, SyntaxAcceptance};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::types::{
+    ProviderIdentity, TreeSessionContext,
+};
+use ryo_language::walk::concepts::tree_consumer::interface::{
+    TreeConsumerServicePort, TreeWalkServicePort as _,
+};
+use ryo_language::{
+    ByteSpan, FieldCode, Flag, KindBits, NameText, ProviderCapabilities, SyntaxAcceptance,
+};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EmissionPolicy, LineSpatialFilter, MatchClause, MatchCondition,
     MatchElement, MatchExtent, MatchPlan, MatchProperty, MatchValue, StructuralMatch,
@@ -852,4 +863,111 @@ fn streaming_direct_hit_sink_delivers_mid_file_chunks_and_aborts_immediately_on_
         assert!(qlen > 0 && qlen <= 32_768);
     }
     Ok(())
+}
+
+/// Protocol-violating provider that runs an AST `C::Walk` on 50k nodes and then returns `Rejected`.
+struct LateRejectProvider(FixtureProvider);
+
+struct LateRejectSession<'a, C>(&'a LateRejectProvider, &'a mut C);
+
+impl<'a, C> From<(&'a LateRejectProvider, TreeSessionContext<'a, C, ()>)>
+    for LateRejectSession<'a, C>
+{
+    fn from(
+        (
+            provider,
+            TreeSessionContext {
+                consumer,
+                storage: _,
+            },
+        ): (&'a LateRejectProvider, TreeSessionContext<'a, C, ()>),
+    ) -> Self {
+        Self(provider, consumer)
+    }
+}
+
+impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for LateRejectSession<'_, C> {
+    fn open_tree(
+        &mut self,
+        _file: NameText<'_>,
+        _source: ByteSlice<'_>,
+    ) -> Result<SyntaxAcceptance, WalkError> {
+        let tree = FixtureTree(&self.0.0);
+        C::Walk::from((&mut *self.1, &tree)).run()?;
+        Ok(SyntaxAcceptance::Rejected)
+    }
+}
+
+impl SyntaxTreeProviderServicePort for LateRejectProvider {
+    type Storage = ();
+    type Session<'a, C: TreeConsumerServicePort + 'a>
+        = LateRejectSession<'a, C>
+    where
+        Self: 'a;
+
+    fn storage(&self) -> Self::Storage {}
+
+    fn provider_identity(&self) -> ProviderIdentity {
+        ProviderIdentity::from(String::from("late-reject-protocol-violation-provider"))
+    }
+
+    fn grammar(&self) -> WalkVocabulary {
+        WalkVocabulary::empty()
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        self.0.capabilities()
+    }
+}
+
+#[test]
+fn late_reject_after_ast_walk_fails_closed_with_library_error() -> Result<(), DirectTestError> {
+    const TOTAL_ITEMS: usize = 50_000;
+    let (source, inner, _) = build_50k_ast_fixture(TOTAL_ITEMS);
+    let provider = LateRejectProvider(inner);
+    let plans = build_50k_ast_plans();
+    let program = compiler::factory::new(QuietKit).compile_with_capabilities(
+        &[],
+        provider.capabilities(),
+        &plans,
+    )?;
+    let mut exec = harness::make_exec(&provider);
+
+    // 1. Ordinary execution must fail closed with `WalkError::Library`.
+    let ordinary = exec.execute(
+        &program,
+        FileContext::from("late_reject.rs"),
+        ByteSlice::from(source.as_slice()),
+    );
+    assert_eq!(ordinary.err(), Some(WalkError::Library));
+
+    // 2. Streaming execution must also fail closed with `WalkError::Library`.
+    let mut sink = ChunkRecordingSink {
+        chunks_seen: 0,
+        max_chunk_len: 0,
+        hits: Vec::new(),
+    };
+    let streamed = {
+        let mut stream = make_stream_session(&mut exec, &mut sink);
+        stream.execute_and_extract_streaming(StreamExecutionRequest {
+            program: &program,
+            extract: DirectExtractPlan::None,
+            file: FileContext::from("late_reject.rs"),
+            source: ByteSlice::from(source.as_slice()),
+        })
+    };
+    assert_eq!(streamed.err(), Some(WalkError::Library));
+    assert!(
+        sink.chunks_seen >= 3,
+        "streaming sink saw mid-walk chunks before protocol violation, got {}",
+        sink.chunks_seen
+    );
+    Ok(())
+}
+
+fn make_stream_session<'a, E: DirectMatchServicePort, H: DirectHitSinkServicePort>(
+    service: &'a mut E,
+    sink: &'a mut H,
+) -> E::StreamSession<'a, H> {
+    E::StreamSession::from(DirectMatchStreamBind { service, sink })
 }

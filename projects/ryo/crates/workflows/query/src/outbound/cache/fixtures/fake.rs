@@ -265,6 +265,13 @@ impl CacheOutboundPort for CacheFake {
         Ok(())
     }
 
+    fn discard_hit_spill(&self, batch: BatchToken, spill: SpillToken) {
+        let mut guard = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(state) = guard.get_mut(&batch) {
+            drop(state.spills.remove(&spill));
+        }
+    }
+
     fn record_outcome(
         &self,
         batch: BatchToken,

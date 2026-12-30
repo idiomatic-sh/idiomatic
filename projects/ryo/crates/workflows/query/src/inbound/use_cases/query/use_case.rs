@@ -143,6 +143,7 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
             CompileError::ReservedRelationName => QueryError::ReservedRelationName,
             CompileError::DuplicateRelationName => QueryError::DuplicateRelationName,
             CompileError::InvalidHostedRelation => QueryError::InvalidHostedRelation,
+            CompileError::RuleOrdinalMismatch => QueryError::RuleOrdinalMismatch,
         }
     }
 

@@ -323,6 +323,7 @@ fn verify_consumer_surface<R: WalkRunnerServicePort>(
     let mut observer = WalkObserver::Quiet;
     let mut on_hits = |_: &[DirectHit]| Ok(());
     let mut diagnostics = Vec::new();
+    let mut ast_walk_ran = Flag::Lowered;
     let mut consumer = R::Consumer::from((
         runner,
         scratch,
@@ -334,6 +335,7 @@ fn verify_consumer_surface<R: WalkRunnerServicePort>(
             observer: &mut observer,
             on_hits: &mut on_hits,
             diagnostics: &mut diagnostics,
+            ast_walk_ran: &mut ast_walk_ran,
         },
     ));
     TreeConsumerServicePort::syntax_diagnostic(

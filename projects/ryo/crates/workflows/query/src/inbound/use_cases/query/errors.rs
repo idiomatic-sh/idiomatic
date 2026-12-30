@@ -96,4 +96,7 @@ pub enum QueryError {
     /// A compiled pack was executed against a workflow bound to a different provider contract.
     #[error("compiled pack provider contract does not match executing workflow")]
     ProviderContractMismatch,
+    /// Multi-file rule ordinal map length did not match compiled Stage-1 or Stage-2 plan count.
+    #[error("rule ordinal map length does not match compiled plan count")]
+    RuleOrdinalMismatch,
 }

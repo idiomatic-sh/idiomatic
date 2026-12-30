@@ -1,6 +1,8 @@
 //! Canonical fused multi-clause `RegexSet` + O(1) exact-map + SIMD `AhoCorasick` pre-dispatch builder.
 
-use super::{fused_dispatch_hir, fused_dispatch_literals, fused_dispatch_patterns, ir_builders};
+use super::{
+    fused_dispatch_hir, fused_dispatch_literals, fused_dispatch_patterns, ir_builders, search_build,
+};
 use crate::direct_match::concepts::compiler_screening::types::{
     AnalyzedPattern, BucketScope, BucketWork, ByteSliceScratch, ChunkMeta, ChunkTier,
     ClauseDiscriminator, ExactClauseEntries, ExactLineEntries, ExcludePrefixEntries, FusedWordBuf,
@@ -15,8 +17,7 @@ use crate::direct_match::concepts::vm_ir::schema::{
     CLAUSE_FAST_GATE_EMPTY, ClauseFastGate, ClauseId,
 };
 use crate::direct_match::concepts::vm_search::schema::{
-    BoundedRegexPattern, BoundedRegexPatterns, ByteNeedles, CompiledAsciiCiMultiNeedle,
-    CompiledByteRegex, CompiledByteRegexSet,
+    BoundedRegexPattern, BoundedRegexPatterns, ByteNeedles,
 };
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::CompiledClause;
@@ -75,7 +76,7 @@ fn finalize_chunk(
     meta: ChunkMeta,
     lits: &ByteSliceScratch<'_>,
 ) -> Result<FusedRegexChunk, DirectCompileError> {
-    let Ok(set) = CompiledByteRegexSet::try_from(BoundedRegexPatterns {
+    let Ok(set) = search_build::build_byte_regex_set(BoundedRegexPatterns {
         patterns: pats.0,
         size_limit: REGEX_SIZE_LIMIT,
     }) else {
@@ -86,7 +87,7 @@ fn finalize_chunk(
             .0
             .iter()
             .map(|pat| {
-                CompiledByteRegex::try_from(BoundedRegexPattern {
+                search_build::build_bounded_byte_regex(BoundedRegexPattern {
                     pattern: pat,
                     size_limit: REGEX_SIZE_LIMIT,
                 })
@@ -104,7 +105,7 @@ fn finalize_chunk(
         ChunkTier::AsciiLitLong | ChunkTier::AsciiLitShort
     ) && !lits.0.is_empty()
     {
-        let Ok(ac) = CompiledAsciiCiMultiNeedle::try_from(ByteNeedles(&lits.0)) else {
+        let Ok(ac) = search_build::build_ascii_ci_multi_needle(ByteNeedles(&lits.0)) else {
             return Err(DirectCompileError::LiteralAutomaton);
         };
         ChunkPrefilter::AsciiCaseInsensitive(Box::new(ac))

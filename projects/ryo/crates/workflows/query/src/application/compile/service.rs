@@ -21,7 +21,9 @@ use ryo_plan::compare_plan::types::{
 use ryo_plan::pattern_plan::interface::PatternPlanServicePort;
 use ryo_plan::pattern_plan::types::MatchPlan;
 use ryo_relations::description::types::{
-    FieldWord, FixedName, KindVocabulary, KindWord, LanguageName,
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers, FieldWord,
+    FixedName, GrammarClosure, KindVocabulary, KindWord, LanguageName, ProviderCapabilities,
+    RawNameNormalization, StringDecodedSource,
 };
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
@@ -81,35 +83,97 @@ impl FingerprintHasher {
     /// Start a new digest tagged with `domain`.
     fn start(domain: DigestDomain) -> Self {
         let mut hasher = Sha256::new();
-        let mut len_bytes = [0_u8; 8];
-        let native = domain.0.len().to_le_bytes();
-        len_bytes[..native.len()].copy_from_slice(&native);
-        hasher.update(len_bytes);
+        let len = match u64::try_from(domain.0.len()) {
+            Ok(wide) => wide,
+            Err(_) => u64::MAX,
+        };
+        hasher.update(len.to_le_bytes());
         hasher.update(domain.0);
         Self { hasher }
     }
 
     /// Append one count as deterministic little-endian 8-byte frame.
     fn push_count(&mut self, count: DigestCount) {
-        let mut len_bytes = [0_u8; 8];
-        let native = count.0.to_le_bytes();
-        len_bytes[..native.len()].copy_from_slice(&native);
-        self.hasher.update(len_bytes);
+        let wide = match u64::try_from(count.0) {
+            Ok(converted) => converted,
+            Err(_) => u64::MAX,
+        };
+        self.hasher.update(wide.to_le_bytes());
     }
 
     /// Append one length-prefixed UTF-8 string.
     fn push_text(&mut self, text: DigestText<'_>) {
         let bytes = text.0.as_bytes();
-        let mut len_bytes = [0_u8; 8];
-        let native = bytes.len().to_le_bytes();
-        len_bytes[..native.len()].copy_from_slice(&native);
-        self.hasher.update(len_bytes);
+        let len = match u64::try_from(bytes.len()) {
+            Ok(wide) => wide,
+            Err(_) => u64::MAX,
+        };
+        self.hasher.update(len.to_le_bytes());
         self.hasher.update(bytes);
+    }
+
+    /// Append one [`GrammarClosure`] with explicit little-endian `u16` framing.
+    fn push_grammar_rule(&mut self, rule: &GrammarClosure) {
+        self.write_u16(rule.root);
+        self.push_count(DigestCount(rule.children.len()));
+        for &child in &rule.children {
+            self.write_u16(child);
+        }
+        self.push_count(DigestCount(rule.descendants.len()));
+        for &desc in &rule.descendants {
+            self.write_u16(desc);
+        }
+    }
+
+    /// Append one expected hosted relation schema with explicit column framing.
+    fn push_hosted_spec(&mut self, spec: &ExpectedHostedSpec) {
+        self.push_text(DigestText(spec.relation_name.0.as_ref()));
+        self.push_count(DigestCount(spec.columns.len()));
+        for col in &spec.columns {
+            self.push_text(DigestText(col.column_name.0.as_ref()));
+            self.push_hash(&col.cell_type);
+            self.push_hash(&col.nullability);
+        }
     }
 
     /// Feed any `Hash` IR value directly into the SHA-256 stream without heap formatting.
     fn push_hash<T: Hash + ?Sized>(&mut self, value: &T) {
         value.hash(self);
+    }
+
+    /// Append one [`ProviderCapabilities`] using explicit canonical little-endian framing.
+    fn push_capabilities(&mut self, caps: &ProviderCapabilities) {
+        self.push_hash(&caps.supported_properties);
+        self.push_hash(&caps.token_properties);
+        self.write_u8(match caps.static_name_raw_bytes {
+            RawNameNormalization::Normalized => 0_u8,
+            RawNameNormalization::VerbatimOrBackslashEscaped => 1_u8,
+        });
+        self.write_u8(match caps.string_decoded_source {
+            StringDecodedSource::LocalSpan => 0_u8,
+            StringDecodedSource::AliasResolved => 1_u8,
+        });
+        self.push_hash(&caps.multi_valued_fields);
+        self.write_u8(match caps.escape_introducers {
+            EscapeIntroducers::None => 0_u8,
+            EscapeIntroducers::UnicodeEscapeOnly => 1_u8,
+            EscapeIntroducers::HexUnicodeOrLineJoin => 2_u8,
+            EscapeIntroducers::Backslash => 3_u8,
+            EscapeIntroducers::BackslashAndAmpersand => 4_u8,
+            EscapeIntroducers::DoubledQuote => 5_u8,
+        });
+        self.write_u8(match caps.binding_target_source {
+            BindingTargetSource::Verbatim => 0_u8,
+            BindingTargetSource::MayBeSynthetic => 1_u8,
+        });
+        self.write_u8(match caps.scoped_directives {
+            DirectiveSupport::Unsupported => 0_u8,
+            DirectiveSupport::ScopedAttributes => 1_u8,
+        });
+        self.write_u8(match caps.binding_root_axis {
+            BindingRootSupport::Unsupported => 0_u8,
+            BindingRootSupport::Supported => 1_u8,
+        });
     }
 
     /// Append provider identity, vocabulary, and capability bitset into the digest.
@@ -135,11 +199,9 @@ impl FingerprintHasher {
         }
         self.push_count(DigestCount(meta.vocab.grammar.len()));
         for rule in &meta.vocab.grammar {
-            rule.root.hash(self);
-            rule.children.hash(self);
-            rule.descendants.hash(self);
+            self.push_grammar_rule(rule);
         }
-        self.push_hash(&meta.capabilities);
+        self.push_capabilities(&meta.capabilities);
     }
 
     /// Finalize into a 32-byte [`DigestBytes`].
@@ -152,62 +214,53 @@ impl Hasher for FingerprintHasher {
     fn finish(&self) -> u64 {
         0_u64
     }
-
     fn write(&mut self, bytes: &[u8]) {
         self.push_count(DigestCount(bytes.len()));
         self.hasher.update(bytes);
     }
-
     fn write_u8(&mut self, value: u8) {
         self.hasher.update([value]);
     }
-
     fn write_u16(&mut self, value: u16) {
         self.hasher.update(value.to_le_bytes());
     }
-
     fn write_u32(&mut self, value: u32) {
         self.hasher.update(value.to_le_bytes());
     }
-
     fn write_u64(&mut self, value: u64) {
         self.hasher.update(value.to_le_bytes());
     }
-
     fn write_u128(&mut self, value: u128) {
         self.hasher.update(value.to_le_bytes());
     }
-
     fn write_usize(&mut self, value: usize) {
-        self.push_count(DigestCount(value));
+        let wide = match u64::try_from(value) {
+            Ok(converted) => converted,
+            Err(_) => u64::MAX,
+        };
+        self.hasher.update(wide.to_le_bytes());
     }
-
     fn write_i8(&mut self, value: i8) {
         self.hasher.update(value.to_le_bytes());
     }
-
     fn write_i16(&mut self, value: i16) {
         self.hasher.update(value.to_le_bytes());
     }
-
     fn write_i32(&mut self, value: i32) {
         self.hasher.update(value.to_le_bytes());
     }
-
     fn write_i64(&mut self, value: i64) {
         self.hasher.update(value.to_le_bytes());
     }
-
     fn write_i128(&mut self, value: i128) {
         self.hasher.update(value.to_le_bytes());
     }
-
     fn write_isize(&mut self, value: isize) {
-        let fill = if value < 0_isize { 0xFF_u8 } else { 0_u8 };
-        let mut out = [fill; 8];
-        let native = value.to_le_bytes();
-        out[..native.len()].copy_from_slice(&native);
-        self.hasher.update(out);
+        let wide = match i64::try_from(value) {
+            Ok(converted) => converted,
+            Err(_) => i64::MAX,
+        };
+        self.hasher.update(wide.to_le_bytes());
     }
 }
 
@@ -500,6 +553,11 @@ impl<E: CompileEnv> CompileService<E> {
         input: CompileMultiPlansInput,
     ) -> Result<CompiledMultiFileData, CompileError> {
         self.require_provider_identity()?;
+        if input.match_rule_ordinals.len() != input.match_plans.len()
+            || input.compare_rule_ordinals.len() != input.compare_plans.len()
+        {
+            return Err(CompileError::RuleOrdinalMismatch);
+        }
         let empty_program = self.compiler.compile_with_capabilities(
             &self.meta.vocab.grammar,
             self.meta.capabilities,
@@ -535,6 +593,9 @@ impl<E: CompileEnv> CompileService<E> {
                 CompiledClauseCount(prog.profile.clauses.0),
             ),
         };
+        if rule_count.0 != input.match_rule_ordinals.len() {
+            return Err(CompileError::RuleOrdinalMismatch);
+        }
         let mut hasher = FingerprintHasher::start(DigestDomain(MULTI_FILE_DOMAIN));
         hasher.push_provider_meta(&self.meta);
         hasher.push_count(DigestCount(rule_count.0));
@@ -558,9 +619,7 @@ impl<E: CompileEnv> CompileService<E> {
         }
         hasher.push_count(DigestCount(input.expected_hosted.len()));
         for spec in &input.expected_hosted {
-            hasher.push_text(DigestText(spec.relation_name.0.as_ref()));
-            hasher.push_count(DigestCount(spec.columns.len()));
-            hasher.push_hash(&spec.columns);
+            hasher.push_hosted_spec(spec);
         }
         let fingerprint = hasher.finish();
         Ok(CompiledMultiFileData {

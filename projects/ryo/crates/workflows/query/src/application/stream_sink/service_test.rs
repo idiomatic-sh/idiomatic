@@ -16,8 +16,8 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::{Flag, KindBits, Offset, SyntaxAcceptance};
 use ryo_operators::direct_match::interface::DirectHitSinkServicePort as _;
 use ryo_operators::direct_match::schema::{DirectHit, NodeIdentity, RuleOrdinal};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 fn sample_hit() -> DirectHit {
     DirectHit {
@@ -146,4 +146,102 @@ fn stream_sink_service_satisfies_contract_and_covers_error_variants() {
     );
     assert_eq!(failing_sink.on_hits(&[hit]), Err(WalkError::Library));
     assert_eq!(failing_sink.abort_file(), Err(StreamSinkError::SinkFailed));
+}
+
+#[test]
+fn stream_sink_slices_oversized_chunks_and_refuses_mismatched_commit_keys() {
+    let chunk_sizes = Arc::new(Mutex::new(Vec::new()));
+    let chunk_sizes_ref = Arc::clone(&chunk_sizes);
+    let cache = CacheFake::enabled();
+    let opened = match cache.open_batch(CacheOpenRequest {
+        fingerprint: CacheProgramDigest([4_u8; 32]),
+        domain: CacheDomainBounds {
+            rule_count: CacheRuleLimit(2_usize),
+            kind_count: CacheKindLimit(2_usize),
+        },
+    }) {
+        Ok(opened) => opened,
+        Err(err) => panic!("open_batch failed: {err}"),
+    };
+    let mut service = factory::new(
+        cache,
+        move |_, chunk| {
+            let mut guard = chunk_sizes_ref
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            guard.push(chunk.len());
+            Ok(())
+        },
+        Off,
+    );
+    let oversized = vec![sample_hit(); 16_385_usize];
+    service.begin_file(
+        StreamFileIndex(0_usize),
+        CacheByteCount(16_u64),
+        StreamCacheSession::Disabled,
+    );
+    assert_eq!(service.on_hits(&oversized), Ok(()));
+    assert_eq!(
+        service.finish_file(StreamCommitInput {
+            key: StreamCommitKey::Disabled,
+            acceptance: SyntaxAcceptance::Accepted,
+            tail_hits: &[],
+            diagnostics: &[],
+        }),
+        Ok(())
+    );
+    let observed = chunk_sizes
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    assert_eq!(observed, vec![8_192_usize, 8_192_usize, 1_usize]);
+
+    // (Open, Disabled) must fail closed with WriteIo and discard the open spill.
+    service.begin_file(
+        StreamFileIndex(1_usize),
+        CacheByteCount(16_u64),
+        StreamCacheSession::Active(opened.token),
+    );
+    assert_eq!(service.on_hits(&[sample_hit()]), Ok(()));
+    assert_eq!(
+        service.finish_file(StreamCommitInput {
+            key: StreamCommitKey::Disabled,
+            acceptance: SyntaxAcceptance::Accepted,
+            tail_hits: &[],
+            diagnostics: &[],
+        }),
+        Err(StreamSinkError::Cache(CacheError::WriteIo))
+    );
+
+    // (Idle, Disabled) must fail closed with WriteIo.
+    service.begin_file(
+        StreamFileIndex(2_usize),
+        CacheByteCount(16_u64),
+        StreamCacheSession::Active(opened.token),
+    );
+    assert_eq!(
+        service.finish_file(StreamCommitInput {
+            key: StreamCommitKey::Disabled,
+            acceptance: SyntaxAcceptance::Accepted,
+            tail_hits: &[],
+            diagnostics: &[],
+        }),
+        Err(StreamSinkError::Cache(CacheError::WriteIo))
+    );
+
+    // (Disabled, Enabled) must fail closed with WriteIo.
+    service.begin_file(
+        StreamFileIndex(3_usize),
+        CacheByteCount(16_u64),
+        StreamCacheSession::Disabled,
+    );
+    assert_eq!(
+        service.finish_file(StreamCommitInput {
+            key: StreamCommitKey::Enabled(sample_key("mismatch.txt")),
+            acceptance: SyntaxAcceptance::Accepted,
+            tail_hits: &[],
+            diagnostics: &[],
+        }),
+        Err(StreamSinkError::Cache(CacheError::WriteIo))
+    );
 }

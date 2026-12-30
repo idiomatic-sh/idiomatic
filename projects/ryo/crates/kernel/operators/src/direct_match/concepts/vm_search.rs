@@ -1,5 +1,3 @@
-//! Kernel-owned `#[repr(transparent)]` search engine wrappers and validated `TryFrom` constructors.
+//! Kernel-owned `#[repr(transparent)]` search engine data wrappers.
 
 pub(crate) mod schema;
-#[cfg(test)]
-mod schema_test;

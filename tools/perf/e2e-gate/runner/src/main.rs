@@ -6788,7 +6788,7 @@ pub(crate) mod structural {
                         .join("; ")
                 );
             }
-            // `I001` (isort, 213 cases) is explicitly marked `Status: incomplete / Public I001 remains FAIL`
+            // `I001` (isort, 181 live cases in `cases.toml`) is explicitly marked `Status: incomplete / Public I001 remains FAIL`
             // in `rules/I001/README.md` (deferred past 0.5.0). Every other Ruff rule (417/418) must pass 100%.
             const KNOWN_INCOMPLETE_RUFF_RULES: &[&str] = &["I001"];
             let unexpected_fails: Vec<_> = rule_fails

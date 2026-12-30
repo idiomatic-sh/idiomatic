@@ -8,5 +8,5 @@ pub(crate) const DEFAULT_MAX_ENTRIES: usize = 262_144;
 pub(crate) const DEFAULT_MAX_HITS_PER_FILE: usize = 4_194_304;
 /// Default maximum UTF-8 path or module length in bytes.
 pub(crate) const DEFAULT_MAX_PATH_BYTES: usize = 65_536;
-/// Maximum `DirectHit` count decoded per chunk during warm-cache replay (`<= 512 KiB` RAM).
-pub(crate) const REPLAY_STREAM_CHUNK_HITS: usize = 16_384;
+/// Maximum `DirectHit` count decoded per chunk during warm-cache replay (`<= 256 KiB` RAM).
+pub(crate) const REPLAY_STREAM_CHUNK_HITS: usize = 8_192;

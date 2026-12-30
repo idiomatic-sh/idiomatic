@@ -8,6 +8,7 @@ use super::super::super::harness::fixtures::{
 use super::super::fixtures;
 use crate::direct_match::concepts::compiler::factory as compiler_factory;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
+use crate::direct_match::schema::DirectHit;
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, OperatorTag};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort as _;
 use ryo_language::{FieldCode, GrammarClosure, KindBits, SyntaxAcceptance, SyntaxProperty};
@@ -274,5 +275,116 @@ fn mixed_node_and_token_root_does_not_strip_node_only_field_proof_from_token_pat
         .map(|hit| (hit.start.0, hit.end.0))
         .collect();
     assert_eq!(rule0_spans, vec![(0, 10)]);
+    Ok(())
+}
+
+fn anc_not_starts_plan(element: MatchElement, kinds: Vec<KindBits>, prefix: &str) -> MatchPlan {
+    MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                line_spatial: LineSpatialFilter::Any,
+                element,
+                kinds,
+                tests: Vec::new(),
+                edges: vec![StructuralEdge {
+                    navigation: Navigation::Ancestor,
+                    through: EdgePath::Direct,
+                    seal: Seal::Exists,
+                    key: EdgeKey::Unkeyed,
+                    target: StructuralMatch {
+                        line_spatial: LineSpatialFilter::Any,
+                        element: MatchElement::Node,
+                        kinds: vec![KindBits(1)],
+                        tests: vec![StructuralTest::NotStartsWith(WordText::from(
+                            prefix.to_owned(),
+                        ))],
+                        edges: Vec::new(),
+                        capture: CaptureMode::Local,
+                    },
+                }],
+                capture: CaptureMode::Project,
+            },
+            conditions: Vec::new(),
+            or_groups: Vec::new(),
+            extent: MatchExtent::Single,
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: Vec::new(),
+    }
+}
+
+#[test]
+fn mixed_token_vm_does_not_collide_ancestor_memo_edge_ids_in_either_rule_order()
+-> Result<(), DirectTestError> {
+    // R8-P0-2 counterexample:
+    // Rule 0: pure token root kind 50 with ancestor kind 1 not starting with "z" -> matches `+` (4, 5).
+    // Rule 1: mixed element root kinds [2, 50] with ancestor kind 1 not starting with "lhs" -> matches nothing.
+    // Both must match independent execution regardless of rule order ([Rule 0, Rule 1] and [Rule 1, Rule 0]).
+    let src = b"lhs + rhs;";
+    let provider = fixtures::mixed_token_node_provider();
+    let grammar = vec![
+        GrammarClosure {
+            root: 1,
+            children: vec![2, 3],
+            descendants: vec![2, 3],
+        },
+        GrammarClosure {
+            root: 2,
+            children: Vec::new(),
+            descendants: Vec::new(),
+        },
+        GrammarClosure {
+            root: 3,
+            children: Vec::new(),
+            descendants: Vec::new(),
+        },
+    ];
+    let rule0 = anc_not_starts_plan(MatchElement::Token, vec![KindBits(50)], "z");
+    let rule1 = anc_not_starts_plan(
+        MatchElement::Element,
+        vec![KindBits(2), KindBits(50)],
+        "lhs",
+    );
+    let spans_for = |hits: &[DirectHit], rule: usize| {
+        let mut out: Vec<(u32, u32)> = hits
+            .iter()
+            .filter(|hit| hit.rule.0 == rule)
+            .map(|hit| (hit.start.0, hit.end.0))
+            .collect();
+        out.sort_unstable();
+        out
+    };
+
+    let indep0 = harness::run_fixture_plans(
+        &provider,
+        &grammar,
+        std::slice::from_ref(&rule0),
+        "edge_memo_0.rs",
+        src,
+    )?;
+    let indep1 = harness::run_fixture_plans(
+        &provider,
+        &grammar,
+        std::slice::from_ref(&rule1),
+        "edge_memo_1.rs",
+        src,
+    )?;
+    assert_eq!(spans_for(&indep0, 0), vec![(4, 5)]);
+    assert_eq!(spans_for(&indep1, 0), Vec::new());
+
+    let packed_01 = harness::run_fixture_plans(
+        &provider,
+        &grammar,
+        &[rule0.clone(), rule1.clone()],
+        "edge_memo_01.rs",
+        src,
+    )?;
+    assert_eq!(spans_for(&packed_01, 0), spans_for(&indep0, 0));
+    assert_eq!(spans_for(&packed_01, 1), spans_for(&indep1, 0));
+
+    let packed_10 =
+        harness::run_fixture_plans(&provider, &grammar, &[rule1, rule0], "edge_memo_10.rs", src)?;
+    assert_eq!(spans_for(&packed_10, 0), spans_for(&indep1, 0));
+    assert_eq!(spans_for(&packed_10, 1), spans_for(&indep0, 0));
     Ok(())
 }

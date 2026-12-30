@@ -1,23 +1,24 @@
 //! Replay workload exercising `StreamSinkService` through the workflow composition root.
 
-use crate::inbound::use_cases::query::{PreparedQuery, QueryReplay};
+use crate::inbound::use_cases::query::{ObservedWorkflow, PreparedQuery, QueryReplay};
 use instrumentation::Instruments;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::{KindBits, Offset};
 use ryo_operators::direct_match::interface::DirectHitSinkServicePort;
-use ryo_operators::direct_match::schema::DirectHit;
+use ryo_operators::direct_match::schema::{DirectHit, NodeIdentity, RuleOrdinal};
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
     BatchPath, ByteLength, ProfileRecording, RecordedProfile, StreamFileEntry, StreamQueryRequest,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 
-/// Minimal hit-sink writer witnessing `DirectHitSinkServicePort::on_hits` in replay preparation.
-struct ReplayHitSinkWriter {
-    /// Count of hits observed.
+/// Counting hit-sink witness covering `DirectHitSinkServicePort::on_hits` in replay preparation.
+struct ReplayHitSinkWitness {
+    /// Total hits observed across `on_hits` calls.
     seen: usize,
 }
 
-impl DirectHitSinkServicePort for ReplayHitSinkWriter {
+impl DirectHitSinkServicePort for ReplayHitSinkWitness {
     fn on_hits(&mut self, hits: &[DirectHit]) -> Result<(), WalkError> {
         self.seen = self.seen.saturating_add(hits.len());
         Ok(())
@@ -27,23 +28,39 @@ impl DirectHitSinkServicePort for ReplayHitSinkWriter {
 /// Replay case exercising mid-file streaming hit-sink lifecycle via `QueryUseCase::query_stream`.
 pub(crate) struct StreamSinkReplay;
 
-impl<I: Instruments, W: QueryUseCase + 'static> ReplayCase<I, W> for StreamSinkReplay {
+impl<I: Instruments, W: QueryUseCase + 'static> ReplayCase<I, ObservedWorkflow<W>>
+    for StreamSinkReplay
+{
     const OPERATION: OperationId = OperationId::new("query.stream_sink");
-    type Prepared = PreparedQuery<W>;
+    type Prepared = PreparedQuery<ObservedWorkflow<W>>;
     type Expected = usize;
     type Output<'a> = usize;
 
     fn prepare(
         capture: &Capture,
-        kit: W,
+        kit: ObservedWorkflow<W>,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let mut sink = ReplayHitSinkWriter { seen: 0_usize };
-        DirectHitSinkServicePort::on_hits(&mut sink, &[])
+        let mut witness = ReplayHitSinkWitness { seen: 0_usize };
+        let sample = DirectHit {
+            rule: RuleOrdinal(0_usize),
+            id: NodeIdentity {
+                start: Offset::from(0_u32),
+                end: Offset::from(1_u32),
+                kind: KindBits::from(0_u16),
+            },
+            start: Offset::from(0_u32),
+            end: Offset::from(1_u32),
+        };
+        DirectHitSinkServicePort::on_hits(&mut witness, &[sample])
             .map_err(|err| ReplayError::new(err.to_string()))?;
-        <QueryReplay as ReplayCase<I, W>>::prepare(capture, kit)
+        if witness.seen != 1_usize {
+            return Err(ReplayError::new("hit sink witness failed to count hit"));
+        }
+        <QueryReplay as ReplayCase<I, ObservedWorkflow<W>>>::prepare(capture, kit)
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state.worker.reset_delivered();
         match state.worker.query_stream(StreamQueryRequest {
             stream_program: state.pack.clone(),
             entries: vec![StreamFileEntry {
@@ -54,10 +71,18 @@ impl<I: Instruments, W: QueryUseCase + 'static> ReplayCase<I, W> for StreamSinkR
             }],
             stream_recording: ProfileRecording::On,
         }) {
-            Ok(report) => match report.profile {
-                RecordedProfile::Recorded(prof) => prof.emitted_hits.0,
-                RecordedProfile::Off => 0_usize,
-            },
+            Ok(report) => {
+                let delivered = state.worker.delivered_hits();
+                match report.profile {
+                    RecordedProfile::Recorded(prof)
+                        if report.stats.files_executed.0 == 1_usize
+                            && delivered == prof.emitted_hits.0 =>
+                    {
+                        delivered
+                    }
+                    RecordedProfile::Recorded(_) | RecordedProfile::Off => 0_usize,
+                }
+            }
             Err(_) => 0_usize,
         }
     }

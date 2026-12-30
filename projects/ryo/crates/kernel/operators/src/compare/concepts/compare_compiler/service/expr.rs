@@ -11,8 +11,9 @@ use super::super::types::{
     TupleEncodeBuf,
 };
 use super::{CompareCompilerService, tuple_key};
-use crate::direct_match::concepts::vm_search::schema::{CompiledTextRegex, RegexPattern};
+use crate::direct_match::concepts::vm_search::schema::CompiledTextRegex;
 use instrumentation::Instruments;
+use regex::Regex as TextRegex;
 use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_plan::compare_plan::concepts::compare_lowerer::interface::CompareLowererServicePort;
 use ryo_plan::compare_plan::types::{CompareComparison, CompareExpr};
@@ -65,14 +66,21 @@ pub(super) fn register_cycle(
     Ok(id)
 }
 
+/// Compile one UTF-8 text regex pattern string into a `CompiledTextRegex`.
+fn compile_text_regex(
+    pattern: CompareTextSlice<'_>,
+) -> Result<CompiledTextRegex, CompareCompileError> {
+    match TextRegex::new(pattern.0) {
+        Ok(compiled) => Ok(CompiledTextRegex(compiled)),
+        Err(_) => Err(CompareCompileError::InvalidRegex),
+    }
+}
+
 /// Compile one capture regex pattern string into a shared `CompiledTextRegex`.
 fn compile_capture_regex(
     pattern: CompareTextSlice<'_>,
 ) -> Result<Arc<CompiledTextRegex>, CompareCompileError> {
-    match CompiledTextRegex::try_from(RegexPattern(pattern.0)) {
-        Ok(compiled) => Ok(Arc::new(compiled)),
-        Err(_) => Err(CompareCompileError::InvalidRegex),
-    }
+    Ok(Arc::new(compile_text_regex(pattern)?))
 }
 
 impl ExprBuildStack {
@@ -289,10 +297,7 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
             pattern_src.push_str(part.as_ref());
         }
         pattern_src.push(')');
-        let regex = match CompiledTextRegex::try_from(RegexPattern(pattern_src.as_str())) {
-            Ok(compiled) => compiled,
-            Err(_) => return Err(CompareCompileError::InvalidRegex),
-        };
+        let regex = compile_text_regex(CompareTextSlice(pattern_src.as_str()))?;
         Ok(CompiledCompareMatcher::Regex(Box::new(regex)))
     }
 
@@ -307,20 +312,13 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
                 let CompareExpr::Text(pattern) = &comp.right_expr else {
                     return Err(CompareCompileError::InvalidRegex);
                 };
-                let regex = match CompiledTextRegex::try_from(RegexPattern(pattern.as_ref())) {
-                    Ok(compiled) => compiled,
-                    Err(_) => return Err(CompareCompileError::InvalidRegex),
-                };
+                let regex = compile_text_regex(CompareTextSlice(pattern.as_ref()))?;
                 CompiledCompareMatcher::Regex(Box::new(regex))
             }
             Comparison::Glob | Comparison::NotGlob => match &comp.right_expr {
                 CompareExpr::Text(glob) => {
                     let pattern_src = self.compare_lower.glob_to_regex_source(glob);
-                    let regex =
-                        match CompiledTextRegex::try_from(RegexPattern(pattern_src.as_ref())) {
-                            Ok(compiled) => compiled,
-                            Err(_) => return Err(CompareCompileError::InvalidRegex),
-                        };
+                    let regex = compile_text_regex(CompareTextSlice(pattern_src.as_ref()))?;
                     CompiledCompareMatcher::Regex(Box::new(regex))
                 }
                 CompareExpr::TextSet(globs) if globs.is_empty() => {

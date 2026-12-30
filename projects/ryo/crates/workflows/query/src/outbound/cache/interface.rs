@@ -69,6 +69,9 @@ pub(crate) trait CacheOutboundPort: Send + Sync {
         commit: StreamSpillCommit,
     ) -> Result<(), CacheError>;
 
+    /// Discard an uncommitted per-file hit-spill stream and release its backing descriptor.
+    fn discard_hit_spill(&self, batch: BatchToken, spill: SpillToken);
+
     /// Stage one live-evaluated file outcome for atomic merge publication on flush.
     ///
     /// # Errors

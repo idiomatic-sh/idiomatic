@@ -445,8 +445,8 @@ pub(crate) struct NodeAtomRestoreBuf {
 /// Prepared leaf-override patch ready to apply onto a single arena `TrieNode`.
 #[derive(Clone, Copy)]
 pub(crate) enum PreparedLeafPatch {
-    /// Single-clause leaf upgraded to `DirectLeaf` or `ResumeLeaf`.
-    Single(LeafOverride),
+    /// Single-clause leaf upgraded to `DirectLeaf` or `ResumeLeaf` with its owning clause ID.
+    Single(LeafOverrideEntry),
     /// Multi-clause leaf slice range inside `LeafPatchAcc::leaf_overrides`.
     Multi {
         /// Starting offset inside `LeafPatchAcc::leaf_overrides`.

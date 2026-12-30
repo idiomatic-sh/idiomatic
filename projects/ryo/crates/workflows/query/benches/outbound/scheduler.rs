@@ -1,6 +1,6 @@
 //! Replay workload exercising `SchedulerScopedThreadsAdapter` through the workflow composition root.
 
-use crate::inbound::use_cases::query::{PreparedQuery, QueryReplay};
+use crate::inbound::use_cases::query::{ObservedWorkflow, PreparedQuery, QueryReplay};
 use instrumentation::Instruments;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
@@ -11,17 +11,19 @@ use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, Re
 /// Replay case exercising LPT scoped-thread batch scheduling.
 pub(crate) struct SchedulerReplay;
 
-impl<I: Instruments, W: QueryUseCase + 'static> ReplayCase<I, W> for SchedulerReplay {
+impl<I: Instruments, W: QueryUseCase + 'static> ReplayCase<I, ObservedWorkflow<W>>
+    for SchedulerReplay
+{
     const OPERATION: OperationId = OperationId::new("query.scheduler");
-    type Prepared = PreparedQuery<W>;
+    type Prepared = PreparedQuery<ObservedWorkflow<W>>;
     type Expected = usize;
     type Output<'a> = usize;
 
     fn prepare(
         capture: &Capture,
-        kit: W,
+        kit: ObservedWorkflow<W>,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        <QueryReplay as ReplayCase<I, W>>::prepare(capture, kit)
+        <QueryReplay as ReplayCase<I, ObservedWorkflow<W>>>::prepare(capture, kit)
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {

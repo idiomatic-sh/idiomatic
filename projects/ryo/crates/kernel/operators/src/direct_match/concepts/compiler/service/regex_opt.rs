@@ -1,5 +1,6 @@
 //! HIR-based regex lowering into fast prefix/suffix/class matchers and screen entries.
 
+use super::search_build;
 use super::{regex_opt_ci_words, regex_opt_first_bytes, regex_opt_screen};
 use crate::direct_match::concepts::compiler_screening::types::{
     AsciiClassMask, CiAsciiWords, ExactRegexPick, LitAltSlices, RegexScreenSpec,
@@ -16,7 +17,7 @@ use crate::direct_match::concepts::vm_ir::schema::{
     AnyAsciiOrWordsData, CompiledRegex, FullRegexData, PrefixAsciiClassData, RequiredNeedle,
     StartsWithOneOfData,
 };
-use crate::direct_match::concepts::vm_search::schema::{CompiledByteRegex, RegexPattern};
+use crate::direct_match::concepts::vm_search::schema::RegexPattern;
 use crate::direct_match::errors::DirectCompileError;
 use regex_syntax::hir::{Class, Hir, HirKind, Look};
 use ryo_language::{Count, Flag};
@@ -374,7 +375,7 @@ pub(super) fn compile_compiled_regex(
         } else {
             Flag::Raised
         };
-        let Ok(regex) = CompiledByteRegex::try_from(RegexPattern(pat.0)) else {
+        let Ok(regex) = search_build::build_byte_regex(RegexPattern(pat.0)) else {
             return Err(DirectCompileError::InvalidRegex);
         };
         return Ok(CompiledRegex::Full(Box::new(FullRegexData {
@@ -384,7 +385,7 @@ pub(super) fn compile_compiled_regex(
             has_first_byte,
         })));
     }
-    let Ok(regex) = CompiledByteRegex::try_from(RegexPattern(pat.0)) else {
+    let Ok(regex) = search_build::build_byte_regex(RegexPattern(pat.0)) else {
         return Err(DirectCompileError::InvalidRegex);
     };
     Ok(CompiledRegex::Full(Box::new(FullRegexData {

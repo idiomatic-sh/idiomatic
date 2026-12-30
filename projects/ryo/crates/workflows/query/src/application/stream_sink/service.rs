@@ -1,10 +1,12 @@
 //! Application service forwarding mid-file hit chunks to cache spills and caller sink callbacks.
 
+use super::constants::MAX_STREAM_CHUNK_HITS;
 use super::errors::StreamSinkError;
 use super::interface::StreamSinkServicePort;
 use super::types::{
     StreamCacheSession, StreamCommitInput, StreamCommitKey, StreamFileIndex, StreamSinkPoint,
 };
+use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::interface::CacheOutboundPort;
 use crate::outbound::cache::types::{
     BatchToken, CacheByteCount, CachedOutcome, SpillToken, StreamSpillCommit,
@@ -102,11 +104,16 @@ where
         let verdict = if let Err(err) = spill_res {
             self.failure = StreamSinkFailure::Failed(StreamSinkError::Cache(err));
             Err(WalkError::Library)
-        } else if let Err(err) = (self.on_chunk)(self.file_index, hits) {
-            self.failure = StreamSinkFailure::Failed(err);
-            Err(WalkError::Library)
         } else {
-            Ok(())
+            let mut chunk_verdict = Ok(());
+            for chunk in hits.chunks(MAX_STREAM_CHUNK_HITS) {
+                if let Err(err) = (self.on_chunk)(self.file_index, chunk) {
+                    self.failure = StreamSinkFailure::Failed(err);
+                    chunk_verdict = Err(WalkError::Library);
+                    break;
+                }
+            }
+            chunk_verdict
         };
         self.instruments.leave(start, &[]);
         verdict
@@ -140,7 +147,16 @@ where
             .enter(PointName::from(StreamSinkPoint::FinishFile));
         let spill = mem::replace(&mut self.spill, ActiveSpillState::Disabled);
         let verdict = match mem::replace(&mut self.failure, StreamSinkFailure::Clear) {
-            StreamSinkFailure::Failed(err) => Err(err),
+            StreamSinkFailure::Failed(err) => {
+                if let ActiveSpillState::Open {
+                    token,
+                    spill: handle,
+                } = spill
+                {
+                    self.cache.discard_hit_spill(token, handle);
+                }
+                Err(err)
+            }
             StreamSinkFailure::Clear => match (spill, commit.key) {
                 (
                     ActiveSpillState::Open {
@@ -149,14 +165,14 @@ where
                     },
                     StreamCommitKey::Enabled(cache_key),
                 ) => {
-                    let res = if commit.tail_hits.is_empty() {
+                    let append_res = if commit.tail_hits.is_empty() {
                         Ok(())
                     } else {
                         self.cache
                             .append_spill_hits(token, handle, commit.tail_hits)
-                    }
-                    .and_then(|()| {
-                        self.cache.commit_hit_spill(
+                    };
+                    let res = match append_res {
+                        Ok(()) => self.cache.commit_hit_spill(
                             token,
                             handle,
                             StreamSpillCommit {
@@ -164,8 +180,12 @@ where
                                 acceptance: commit.acceptance,
                                 diagnostics: commit.diagnostics.to_vec(),
                             },
-                        )
-                    });
+                        ),
+                        Err(err) => {
+                            self.cache.discard_hit_spill(token, handle);
+                            Err(err)
+                        }
+                    };
                     res.map_err(StreamSinkError::Cache)
                 }
                 (ActiveSpillState::Idle(token), StreamCommitKey::Enabled(cache_key)) => {
@@ -187,12 +207,21 @@ where
                         .record_outcome(token, cache_key, &cached)
                         .map_err(StreamSinkError::Cache)
                 }
+                (ActiveSpillState::Disabled, StreamCommitKey::Disabled) => Ok(()),
                 (
-                    ActiveSpillState::Disabled
-                    | ActiveSpillState::Idle(_)
-                    | ActiveSpillState::Open { .. },
-                    StreamCommitKey::Disabled | StreamCommitKey::Enabled(_),
-                ) => Ok(()),
+                    ActiveSpillState::Open {
+                        token,
+                        spill: handle,
+                    },
+                    StreamCommitKey::Disabled,
+                ) => {
+                    self.cache.discard_hit_spill(token, handle);
+                    Err(StreamSinkError::Cache(CacheError::WriteIo))
+                }
+                (ActiveSpillState::Idle(_), StreamCommitKey::Disabled)
+                | (ActiveSpillState::Disabled, StreamCommitKey::Enabled(_)) => {
+                    Err(StreamSinkError::Cache(CacheError::WriteIo))
+                }
             },
         };
         self.instruments.leave(start, &[]);
@@ -200,7 +229,13 @@ where
     }
 
     fn abort_file(&mut self) -> Result<(), StreamSinkError> {
-        self.spill = ActiveSpillState::Disabled;
+        if let ActiveSpillState::Open {
+            token,
+            spill: handle,
+        } = mem::replace(&mut self.spill, ActiveSpillState::Disabled)
+        {
+            self.cache.discard_hit_spill(token, handle);
+        }
         match mem::replace(&mut self.failure, StreamSinkFailure::Clear) {
             StreamSinkFailure::Clear => Ok(()),
             StreamSinkFailure::Failed(err) => Err(err),

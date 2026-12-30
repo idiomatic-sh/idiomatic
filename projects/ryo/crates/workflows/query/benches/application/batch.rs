@@ -1,6 +1,6 @@
 //! Replay workload exercising `BatchService` through the workflow composition root.
 
-use crate::inbound::use_cases::query::{PreparedQuery, QueryReplay};
+use crate::inbound::use_cases::query::{ObservedWorkflow, PreparedQuery, QueryReplay};
 use instrumentation::Instruments;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
@@ -11,17 +11,17 @@ use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, Re
 /// Replay case exercising `BatchService` in-memory execution.
 pub(crate) struct BatchReplay;
 
-impl<I: Instruments, W: QueryUseCase + 'static> ReplayCase<I, W> for BatchReplay {
+impl<I: Instruments, W: QueryUseCase + 'static> ReplayCase<I, ObservedWorkflow<W>> for BatchReplay {
     const OPERATION: OperationId = OperationId::new("query.batch");
-    type Prepared = PreparedQuery<W>;
+    type Prepared = PreparedQuery<ObservedWorkflow<W>>;
     type Expected = usize;
     type Output<'a> = usize;
 
     fn prepare(
         capture: &Capture,
-        kit: W,
+        kit: ObservedWorkflow<W>,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        <QueryReplay as ReplayCase<I, W>>::prepare(capture, kit)
+        <QueryReplay as ReplayCase<I, ObservedWorkflow<W>>>::prepare(capture, kit)
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {

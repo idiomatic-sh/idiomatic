@@ -1,8 +1,7 @@
 //! Leaf compiled kind filter, needle/regex, join, and axis-mode IR contracts for `vm_ir`.
 
-use crate::direct_match::concepts::vm_search::schema::{
-    CompiledByteFinder, CompiledByteRegex, SingleNeedleBytes,
-};
+use crate::direct_match::concepts::vm_search::schema::{CompiledByteFinder, CompiledByteRegex};
+use memchr::memmem::Finder;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSelection};
 use ryo_language::{FieldCode, Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{Comparison, MatchProperty};
@@ -177,7 +176,7 @@ impl From<Box<[u8]>> for CompiledNeedle {
             [] => Self::Empty,
             [single] => Self::Byte(*single),
             slice => {
-                let finder = CompiledByteFinder::from(SingleNeedleBytes(slice));
+                let finder = CompiledByteFinder(Finder::new(slice).into_owned());
                 Self::Finder(bytes, finder)
             }
         }

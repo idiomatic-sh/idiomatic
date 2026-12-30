@@ -164,34 +164,31 @@ const CANONICAL_PACKS: [CanonicalPack; 18] = [
     },
 ];
 
-/// Pinned per-pack hygiene ratchet ceilings `(pack_id, max_up_then_fanout, max_unkeyed_sib)`.
+/// Pinned per-pack hygiene ratchet ceilings
+/// `(pack_id, max_up_then_fanout, max_static_unkeyed_sib, max_compiled_unkeyed_sib)`.
 ///
-/// Every canonical pack is pinned at its achieved zero-regression watermark so no future rule
-/// can accidentally introduce `Up-Then-Fan-Out` or `Unkeyed-Sib` regressions.
-/// Pinned per-pack hygiene ratchet ceilings `(pack_id, max_up_then_fanout, max_unkeyed_sib)`.
-///
-/// Each canonical pack is pinned to its real audited baseline (static & compiled) so no new
-/// `Up-Then-Fan-Out` or `Unkeyed-Sib` rule can slip in while legacy `.ryoql` packs await the
-/// post-0.5.0 query-builder migration.
-const PACK_HYGIENE_CEILINGS: [(&str, usize, usize); 18] = [
-    ("bash/shellcheck", 0, 19),
-    ("css/stylelint", 5, 10),
-    ("elixir/credo", 0, 15),
-    ("go/revive", 0, 6),
-    ("haskell/hlint", 0, 1),
-    ("html/html-validate", 0, 2),
-    ("json/eslint-json", 0, 1),
-    ("json/vacuum", 9, 1),
-    ("markdown/markdownlint", 2, 5),
-    ("markdown/vale", 0, 2),
-    ("python/ruff", 33, 147),
-    ("rust/clippy", 1, 9),
-    ("rust/tastemaker", 2, 2),
-    ("sql/sqlfluff", 0, 4),
-    ("toml/taplo", 0, 0),
-    ("typescript/oxlint", 2, 22),
-    ("yaml/vacuum", 26, 0),
-    ("yaml/yamllint", 0, 1),
+/// Each canonical pack is independently pinned to its exact audited static and compiled baselines
+/// so zero new `Up-Then-Fan-Out` or `Unkeyed-Sib` rules can slip in while legacy `.ryoql` packs
+/// await the post-0.5.0 query-builder migration.
+const PACK_HYGIENE_CEILINGS: [(&str, usize, usize, usize); 18] = [
+    ("bash/shellcheck", 0, 16, 19),
+    ("css/stylelint", 5, 9, 10),
+    ("elixir/credo", 0, 3, 15),
+    ("go/revive", 0, 4, 6),
+    ("haskell/hlint", 0, 1, 1),
+    ("html/html-validate", 0, 2, 2),
+    ("json/eslint-json", 0, 0, 1),
+    ("json/vacuum", 9, 1, 1),
+    ("markdown/markdownlint", 2, 1, 5),
+    ("markdown/vale", 0, 1, 2),
+    ("python/ruff", 33, 112, 147),
+    ("rust/clippy", 1, 6, 9),
+    ("rust/tastemaker", 2, 0, 2),
+    ("sql/sqlfluff", 0, 1, 4),
+    ("toml/taplo", 0, 0, 0),
+    ("typescript/oxlint", 2, 11, 22),
+    ("yaml/vacuum", 26, 0, 0),
+    ("yaml/yamllint", 0, 1, 1),
 ];
 
 fn is_leaf_anchor(kind: &str) -> bool {
@@ -2209,14 +2206,18 @@ fn print_details(reports: &[PackReport], verbose: bool) {
 }
 
 fn check_ratchet_ceilings(reports: &[PackReport]) -> Vec<String> {
-    let ceilings: BTreeMap<&str, (usize, usize)> = PACK_HYGIENE_CEILINGS
+    let ceilings: BTreeMap<&str, (usize, usize, usize)> = PACK_HYGIENE_CEILINGS
         .iter()
-        .map(|&(id, max_utf, max_unkeyed)| (id, (max_utf, max_unkeyed)))
+        .map(|&(id, max_utf, max_static_unkeyed, max_compiled_unkeyed)| {
+            (id, (max_utf, max_static_unkeyed, max_compiled_unkeyed))
+        })
         .collect();
     let mut violations = Vec::with_capacity(reports.len());
     let mut msg = String::with_capacity(128);
     for rep in reports {
-        let Some(&(max_utf, max_unkeyed)) = ceilings.get(rep.pack_id.as_str()) else {
+        let Some(&(max_utf, max_static_unkeyed, max_compiled_unkeyed)) =
+            ceilings.get(rep.pack_id.as_str())
+        else {
             msg.clear();
             write_into(
                 &mut msg,
@@ -2240,27 +2241,40 @@ fn check_ratchet_ceilings(reports: &[PackReport]) -> Vec<String> {
             );
             violations.push(std::mem::take(&mut msg));
         }
-        let unkeyed = rep.unkeyed_sib_rules().len();
-        if unkeyed > max_unkeyed {
+        let static_unkeyed = rep.static_unkeyed_sib_rules.len();
+        if static_unkeyed > max_static_unkeyed {
             msg.clear();
             write_into(
                 &mut msg,
                 format_args!(
-                    "{}: Unkeyed-Sib count {unkeyed} exceeded pinned ceiling {max_unkeyed}",
+                    "{}: static Unkeyed-Sib count {static_unkeyed} exceeded pinned ceiling {max_static_unkeyed}",
                     rep.pack_id
                 ),
             );
             violations.push(std::mem::take(&mut msg));
         }
-        if let Some(ex) = &rep.explain
-            && let Some(err) = &ex.error
-        {
-            msg.clear();
-            write_into(
-                &mut msg,
-                format_args!("{}: EXPLAIN error ({err})", rep.pack_id),
-            );
-            violations.push(std::mem::take(&mut msg));
+        if let Some(ex) = &rep.explain {
+            if let Some(err) = &ex.error {
+                msg.clear();
+                write_into(
+                    &mut msg,
+                    format_args!("{}: EXPLAIN error ({err})", rep.pack_id),
+                );
+                violations.push(std::mem::take(&mut msg));
+            } else {
+                let compiled_unkeyed = ex.unkeyed_sib_rules.len();
+                if compiled_unkeyed > max_compiled_unkeyed {
+                    msg.clear();
+                    write_into(
+                        &mut msg,
+                        format_args!(
+                            "{}: compiled Unkeyed-Sib count {compiled_unkeyed} exceeded pinned ceiling {max_compiled_unkeyed}",
+                            rep.pack_id
+                        ),
+                    );
+                    violations.push(std::mem::take(&mut msg));
+                }
+            }
         }
     }
     violations
@@ -2839,6 +2853,11 @@ mod tests {
                 .expect("static pack audit");
             reports.push(rep);
         }
+        assert_eq!(
+            PACK_HYGIENE_CEILINGS.len(),
+            CANONICAL_PACKS.len(),
+            "PACK_HYGIENE_CEILINGS must cover every canonical pack 1:1"
+        );
         let violations = check_ratchet_ceilings(&reports);
         assert!(
             violations.is_empty(),
@@ -2846,17 +2865,26 @@ mod tests {
             violations.join("\n")
         );
 
-        // Verify ratchet catches a regression if a pack exceeds its pinned ceiling.
+        // Verify ratchet catches both Up-Then-Fan-Out and static Unkeyed-Sib regressions (+1).
         let mut regressed = reports.into_iter().next().expect("at least one pack");
         regressed
             .up_then_fanout
             .record_raw("FAKE001", "leaf(name) -> parent");
+        regressed
+            .static_unkeyed_sib_rules
+            .push("FAKE002".to_owned());
         let reg_violations = check_ratchet_ceilings(&[regressed]);
         assert!(
             reg_violations
                 .iter()
                 .any(|v| v.contains("Up-Then-Fan-Out") && v.contains("exceeded pinned ceiling")),
-            "expected ratchet violation, got {reg_violations:?}"
+            "expected Up-Then-Fan-Out ratchet violation, got {reg_violations:?}"
+        );
+        assert!(
+            reg_violations
+                .iter()
+                .any(|v| v.contains("static Unkeyed-Sib") && v.contains("exceeded pinned ceiling")),
+            "expected static Unkeyed-Sib ratchet violation, got {reg_violations:?}"
         );
     }
 }

@@ -2,12 +2,19 @@
 
 use super::factory;
 use super::interface::CompilerServicePort;
-use crate::direct_match::concepts::vm_ir::schema::EdgeId;
+use crate::direct_match::concepts::compiler_dag_ir::types::{FieldNodeMask, IrNodeIdx};
+use crate::direct_match::concepts::compiler_shape::types::ClauseU16;
+use crate::direct_match::concepts::compiler_trie::constants::NO_FIELD_BIND;
+use crate::direct_match::concepts::compiler_trie::schema::FieldBindNode;
+use crate::direct_match::concepts::compiler_trie::types::{FieldBindIdx, TrailSlot, TrieArenaIdx};
+use crate::direct_match::concepts::compiler_vm::schema::{LeafOverrideEntry, PreparedLeafPatch};
+use crate::direct_match::concepts::vm_ir::schema::{CLAUSE_FAST_GATE_EMPTY, EdgeId};
 use crate::direct_match::concepts::vm_ops::schema::VmOp;
 use crate::direct_match::concepts::vm_search::schema::{
-    ByteNeedles, CompiledAsciiCiMultiNeedle, SearchBuildError,
+    BoundedRegexPattern, BoundedRegexPatterns, ByteNeedles, RegexPattern, SearchBuildError,
+    SingleNeedleBytes,
 };
-use crate::direct_match::concepts::vm_trie::schema::{SplitKey, TrieNode};
+use crate::direct_match::concepts::vm_trie::schema::{LeafOverride, SplitKey, TrieNode};
 use crate::direct_match::errors::DirectCompileError;
 use instrumentation::Off;
 use ryo_language::{FieldCode, KindBits, SyntaxProperty};
@@ -465,8 +472,131 @@ fn r2_23_compiled_multi_needle_requires_teddy_and_refuses_without_fallback() {
         Some(SearchBuildError::MultiNeedle)
     );
 
-    // ASCII case-insensitive matcher is its own concrete type with zero fallback enum.
-    let ci = CompiledAsciiCiMultiNeedle::try_from(ByteNeedles(&[b"AbCdEf"]))
+    // ASCII case-insensitive matcher and bounded regex builders live in compiler screening service.
+    let ci = super::service::build_ascii_ci_multi_needle_for_test(ByteNeedles(&[b"AbCdEf"]))
         .expect("CI automaton builds");
     assert!(ci.0.is_match(b"xx abcdef yy"));
+
+    let byte_re = super::service::build_byte_regex_for_test(RegexPattern("^foo_[0-9]+$"))
+        .expect("valid byte regex");
+    assert!(byte_re.0.is_match(b"foo_42"));
+    assert_eq!(
+        super::service::build_byte_regex_for_test(RegexPattern("[unclosed")).unwrap_err(),
+        SearchBuildError::Regex
+    );
+
+    let bounded = super::service::build_bounded_byte_regex_for_test(BoundedRegexPattern {
+        pattern: "abc",
+        size_limit: 1024 * 1024,
+    })
+    .expect("valid bounded byte regex");
+    assert!(bounded.0.is_match(b"xxabcyy"));
+    assert_eq!(
+        super::service::build_bounded_byte_regex_for_test(BoundedRegexPattern {
+            pattern: "[bad",
+            size_limit: 1024,
+        })
+        .unwrap_err(),
+        SearchBuildError::Regex
+    );
+
+    let set = super::service::build_byte_regex_set_for_test(BoundedRegexPatterns {
+        patterns: &["alpha", "beta"],
+        size_limit: 1024 * 1024,
+    })
+    .expect("valid regex set");
+    assert!(set.0.is_match(b"beta"));
+    assert_eq!(
+        super::service::build_byte_regex_set_for_test(BoundedRegexPatterns {
+            patterns: &["("],
+            size_limit: 1024,
+        })
+        .unwrap_err(),
+        SearchBuildError::Regex
+    );
+
+    let finder = super::service::build_byte_finder_for_test(SingleNeedleBytes(b"needle"));
+    assert!(finder.0.find(b"find needle here").is_some());
+}
+
+#[test]
+fn r8_p0_5_leaf_patch_invariants_fail_closed_with_invalid_capture() {
+    let make_single_leaf = |cid: u16| TrieNode::SingleLeaf {
+        cid,
+        word: 0,
+        bit: 1,
+        gate: CLAUSE_FAST_GATE_EMPTY,
+    };
+
+    // 1. Missing fast_gates entry fails closed for both Direct and Resume single leaves.
+    let mut direct_missing = make_single_leaf(2);
+    assert_eq!(
+        super::service::patch_trie_leaf_node_for_test(
+            &mut direct_missing,
+            &[CLAUSE_FAST_GATE_EMPTY],
+            PreparedLeafPatch::Single(LeafOverrideEntry {
+                cid: ClauseU16(2),
+                leaf_override: LeafOverride::Direct(0),
+            }),
+        ),
+        Err(DirectCompileError::InvalidCapture)
+    );
+    let mut resume_missing = make_single_leaf(2);
+    assert_eq!(
+        super::service::patch_trie_leaf_node_for_test(
+            &mut resume_missing,
+            &[CLAUSE_FAST_GATE_EMPTY],
+            PreparedLeafPatch::Single(LeafOverrideEntry {
+                cid: ClauseU16(2),
+                leaf_override: LeafOverride::Resume(0),
+            }),
+        ),
+        Err(DirectCompileError::InvalidCapture)
+    );
+
+    // 2. Mismatched override clause ID vs destination SingleLeaf fails closed.
+    let mut mismatched = make_single_leaf(0);
+    assert_eq!(
+        super::service::patch_trie_leaf_node_for_test(
+            &mut mismatched,
+            &[CLAUSE_FAST_GATE_EMPTY, CLAUSE_FAST_GATE_EMPTY],
+            PreparedLeafPatch::Single(LeafOverrideEntry {
+                cid: ClauseU16(1),
+                leaf_override: LeafOverride::Direct(0),
+            }),
+        ),
+        Err(DirectCompileError::InvalidCapture)
+    );
+
+    // 3. Missing/dangling binding record or unsatisfied stream_fields bit fails closed.
+    let valid_bind = FieldBindNode {
+        parent: NO_FIELD_BIND,
+        field_node_idx: IrNodeIdx(1),
+        trail_idx: TrailSlot(1),
+        trie_node_idx: TrieArenaIdx(7),
+    };
+    assert_eq!(
+        super::service::collect_leaf_stream_field_tries_for_test(
+            &[valid_bind],
+            FieldBindIdx(0),
+            FieldNodeMask(1_u64 << 1),
+        ),
+        Ok(vec![TrieArenaIdx(7)])
+    );
+    assert_eq!(
+        super::service::collect_leaf_stream_field_tries_for_test(
+            &[valid_bind],
+            FieldBindIdx(99),
+            FieldNodeMask(1_u64 << 1),
+        ),
+        Err(DirectCompileError::InvalidCapture)
+    );
+    assert_eq!(
+        super::service::collect_leaf_stream_field_tries_for_test(
+            &[valid_bind],
+            FieldBindIdx(0),
+            FieldNodeMask((1_u64 << 1) | (1_u64 << 2)),
+        ),
+        Err(DirectCompileError::InvalidCapture)
+    );
 }

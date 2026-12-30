@@ -173,15 +173,6 @@ macro_rules! run_canonical_file {
         if let WalkObserver::Profiled(profile) = observer {
             profile.files_seen.0 += 1;
         }
-        let mut match_admitted = Flag::Lowered;
-        if let MatchProgramSlot::Active(program) = match_prog {
-            match_admitted = svc
-                .instruments
-                .measure(PointName::from(module_path!()), || {
-                    svc.runner
-                        .screen_file(&mut svc.scratch.runner, program, file, source)
-                });
-        }
         let mut extract_admitted = Flag::Lowered;
         if let DirectExtractPlan::Extract { program: ext, .. } = &extract
             && !ext.specs.is_empty()
@@ -193,15 +184,31 @@ macro_rules! run_canonical_file {
                         .screen_file(&mut svc.scratch.runner, &ext.direct, file, source)
                 });
         }
+        let mut match_admitted = Flag::Lowered;
+        if let MatchProgramSlot::Active(program) = match_prog {
+            match_admitted = svc
+                .instruments
+                .measure(PointName::from(module_path!()), || {
+                    svc.runner
+                        .screen_file(&mut svc.scratch.runner, program, file, source)
+                });
+        }
+        if match_admitted == Flag::Lowered
+            && extract_admitted == Flag::Raised
+            && let DirectExtractPlan::Extract { program: ext, .. } = &extract
+        {
+            extract_admitted = svc
+                .instruments
+                .measure(PointName::from(module_path!()), || {
+                    svc.runner
+                        .screen_file(&mut svc.scratch.runner, &ext.direct, file, source)
+                });
+        }
         let extract_active = match &extract {
-            DirectExtractPlan::None => Flag::Lowered,
-            DirectExtractPlan::Extract { program: ext, .. } => {
-                if !ext.specs.is_empty() {
-                    Flag::Raised
-                } else {
-                    Flag::Lowered
-                }
+            DirectExtractPlan::Extract { program: ext, .. } if !ext.specs.is_empty() => {
+                Flag::Raised
             }
+            DirectExtractPlan::None | DirectExtractPlan::Extract { .. } => Flag::Lowered,
         };
         if $screen_skip
             && match_admitted == Flag::Lowered
@@ -224,16 +231,32 @@ macro_rules! run_canonical_file {
                 DirectExtractPlan::None => 0,
                 DirectExtractPlan::Extract { rows, .. } => rows.len(),
             };
-            let mut hits = Vec::new();
-            let mut diagnostics = Vec::new();
-            let mut sink_failed = Flag::Lowered;
+            let (mut hits, mut diagnostics) = (Vec::new(), Vec::new());
+            let (mut sink_failed, mut ast_walk_ran, mut emitted_syntax_dependent) =
+                (Flag::Lowered, Flag::Lowered, Flag::Lowered);
             let open_result = {
                 let on_hits_mut = &mut on_hits;
-                let mut checked_on_hits = |chunk: &[DirectHit]| match (on_hits_mut)(chunk) {
-                    Ok(()) => Ok(()),
-                    Err(err) => {
-                        sink_failed = Flag::Raised;
-                        Err(err)
+                let mut checked_on_hits = |chunk: &[DirectHit]| {
+                    let has_syn_dep = match match_prog {
+                        MatchProgramSlot::Active(program) => chunk.iter().any(|hit| {
+                            program
+                                .body
+                                .syntax_independent_rules
+                                .get(hit.rule.0)
+                                .copied()
+                                != Some(Flag::Raised)
+                        }),
+                        MatchProgramSlot::None => !chunk.is_empty(),
+                    };
+                    if has_syn_dep {
+                        emitted_syntax_dependent = Flag::Raised;
+                    }
+                    match (on_hits_mut)(chunk) {
+                        Ok(()) => Ok(()),
+                        Err(err) => {
+                            sink_failed = Flag::Raised;
+                            Err(err)
+                        }
                     }
                 };
                 let match_target = match (match_prog, match_admitted) {
@@ -260,6 +283,7 @@ macro_rules! run_canonical_file {
                         observer: &mut *observer,
                         on_hits: &mut checked_on_hits,
                         diagnostics: &mut diagnostics,
+                        ast_walk_ran: &mut ast_walk_ran,
                     },
                 ));
                 P::Session::from((
@@ -274,6 +298,11 @@ macro_rules! run_canonical_file {
             match open_result {
                 Ok(SyntaxAcceptance::Undetermined) => Err(WalkError::Library),
                 Err(err) if sink_failed == Flag::Raised || err != WalkError::Rejected => Err(err),
+                Ok(SyntaxAcceptance::Rejected) | Err(WalkError::Rejected)
+                    if ast_walk_ran == Flag::Raised || emitted_syntax_dependent == Flag::Raised =>
+                {
+                    Err(WalkError::Library)
+                }
                 other => {
                     let acceptance = match other {
                         Ok(acc) => acc,
@@ -316,6 +345,28 @@ macro_rules! run_canonical_file {
                 }
             }
         }
+    }};
+}
+
+/// Run `run_canonical_file!` collecting streamed chunks into a local buffer and merging them.
+macro_rules! run_buffered_file {
+    ($svc:expr, $program:expr, $extract:expr, $file:expr, $source:expr, $observer:expr, $skip:expr) => {{
+        let mut streamed_hits = Vec::new();
+        let match_prog = MatchProgramSlot::Active($program);
+        run_canonical_file!(
+            svc: $svc,
+            match_prog: match_prog,
+            extract: $extract,
+            file: $file,
+            source: $source,
+            observer: $observer,
+            on_hits: |chunk: &[DirectHit]| {
+                streamed_hits.extend_from_slice(chunk);
+                Ok(())
+            },
+            screen_skip: $skip,
+        )
+        .map(|out| merge_streamed_hits(match_prog, streamed_hits, out))
     }};
 }
 
@@ -506,22 +557,15 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
     ) -> Result<FileExecutionOutcome, WalkError> {
         let start = self.instruments.enter(PointName::from(module_path!()));
         let mut observer = WalkObserver::Quiet;
-        let mut streamed_hits = Vec::new();
-        let match_prog = MatchProgramSlot::Active(program);
-        let outcome = run_canonical_file!(
-            svc: self,
-            match_prog: match_prog,
-            extract: DirectExtractPlan::None,
-            file: file,
-            source: source,
-            observer: &mut observer,
-            on_hits: |chunk: &[DirectHit]| {
-                streamed_hits.extend_from_slice(chunk);
-                Ok(())
-            },
-            screen_skip: true,
-        )
-        .map(|out| merge_streamed_hits(match_prog, streamed_hits, out));
+        let outcome = run_buffered_file!(
+            self,
+            program,
+            DirectExtractPlan::None,
+            file,
+            source,
+            &mut observer,
+            true
+        );
         self.instruments.leave(start, &[]);
         outcome
     }
@@ -534,22 +578,15 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
     ) -> Result<FileExecutionOutcome, WalkError> {
         let start = self.instruments.enter(PointName::from(module_path!()));
         let mut observer = WalkObserver::Quiet;
-        let mut streamed_hits = Vec::new();
-        let match_prog = MatchProgramSlot::Active(program);
-        let outcome = run_canonical_file!(
-            svc: self,
-            match_prog: match_prog,
-            extract: DirectExtractPlan::None,
-            file: file,
-            source: source,
-            observer: &mut observer,
-            on_hits: |chunk: &[DirectHit]| {
-                streamed_hits.extend_from_slice(chunk);
-                Ok(())
-            },
-            screen_skip: false,
-        )
-        .map(|out| merge_streamed_hits(match_prog, streamed_hits, out));
+        let outcome = run_buffered_file!(
+            self,
+            program,
+            DirectExtractPlan::None,
+            file,
+            source,
+            &mut observer,
+            false
+        );
         self.instruments.leave(start, &[]);
         outcome
     }
@@ -562,22 +599,15 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
         profile: &mut ExecutionProfile,
     ) -> Result<FileExecutionOutcome, WalkError> {
         let mut observer = WalkObserver::Profiled(profile);
-        let mut streamed_hits = Vec::new();
-        let match_prog = MatchProgramSlot::Active(program);
-        let outcome = run_canonical_file!(
-            svc: self,
-            match_prog: match_prog,
-            extract: DirectExtractPlan::None,
-            file: file,
-            source: source,
-            observer: &mut observer,
-            on_hits: |chunk: &[DirectHit]| {
-                streamed_hits.extend_from_slice(chunk);
-                Ok(())
-            },
-            screen_skip: true,
-        )?;
-        Ok(merge_streamed_hits(match_prog, streamed_hits, outcome))
+        run_buffered_file!(
+            self,
+            program,
+            DirectExtractPlan::None,
+            file,
+            source,
+            &mut observer,
+            true
+        )
     }
 
     fn extract_rows(
@@ -616,22 +646,7 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
         source: ByteSlice<'_>,
     ) -> Result<FileExecutionOutcome, WalkError> {
         let mut observer = WalkObserver::Quiet;
-        let mut streamed_hits = Vec::new();
-        let match_prog = MatchProgramSlot::Active(program);
-        let outcome = run_canonical_file!(
-            svc: self,
-            match_prog: match_prog,
-            extract: extract,
-            file: file,
-            source: source,
-            observer: &mut observer,
-            on_hits: |chunk: &[DirectHit]| {
-                streamed_hits.extend_from_slice(chunk);
-                Ok(())
-            },
-            screen_skip: true,
-        )?;
-        Ok(merge_streamed_hits(match_prog, streamed_hits, outcome))
+        run_buffered_file!(self, program, extract, file, source, &mut observer, true)
     }
 
     fn execute_and_extract_diagnosed(
@@ -642,22 +657,7 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
         source: ByteSlice<'_>,
     ) -> Result<FileExecutionOutcome, WalkError> {
         let mut observer = WalkObserver::Quiet;
-        let mut streamed_hits = Vec::new();
-        let match_prog = MatchProgramSlot::Active(program);
-        let outcome = run_canonical_file!(
-            svc: self,
-            match_prog: match_prog,
-            extract: extract,
-            file: file,
-            source: source,
-            observer: &mut observer,
-            on_hits: |chunk: &[DirectHit]| {
-                streamed_hits.extend_from_slice(chunk);
-                Ok(())
-            },
-            screen_skip: false,
-        )?;
-        Ok(merge_streamed_hits(match_prog, streamed_hits, outcome))
+        run_buffered_file!(self, program, extract, file, source, &mut observer, false)
     }
 
     fn execute_and_extract_profiled(
@@ -669,22 +669,7 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
         profile: &mut ExecutionProfile,
     ) -> Result<FileExecutionOutcome, WalkError> {
         let mut observer = WalkObserver::Profiled(profile);
-        let mut streamed_hits = Vec::new();
-        let match_prog = MatchProgramSlot::Active(program);
-        let outcome = run_canonical_file!(
-            svc: self,
-            match_prog: match_prog,
-            extract: extract,
-            file: file,
-            source: source,
-            observer: &mut observer,
-            on_hits: |chunk: &[DirectHit]| {
-                streamed_hits.extend_from_slice(chunk);
-                Ok(())
-            },
-            screen_skip: true,
-        )?;
-        Ok(merge_streamed_hits(match_prog, streamed_hits, outcome))
+        run_buffered_file!(self, program, extract, file, source, &mut observer, true)
     }
 
     fn execute_and_extract_diagnosed_profiled(
@@ -696,22 +681,7 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
         profile: &mut ExecutionProfile,
     ) -> Result<FileExecutionOutcome, WalkError> {
         let mut observer = WalkObserver::Profiled(profile);
-        let mut streamed_hits = Vec::new();
-        let match_prog = MatchProgramSlot::Active(program);
-        let outcome = run_canonical_file!(
-            svc: self,
-            match_prog: match_prog,
-            extract: extract,
-            file: file,
-            source: source,
-            observer: &mut observer,
-            on_hits: |chunk: &[DirectHit]| {
-                streamed_hits.extend_from_slice(chunk);
-                Ok(())
-            },
-            screen_skip: false,
-        )?;
-        Ok(merge_streamed_hits(match_prog, streamed_hits, outcome))
+        run_buffered_file!(self, program, extract, file, source, &mut observer, false)
     }
 }
 

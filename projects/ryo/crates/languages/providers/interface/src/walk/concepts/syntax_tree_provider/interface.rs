@@ -37,6 +37,11 @@ pub trait SyntaxTreeSessionServicePort {
     /// Parse `source` once and lend the native tree to the bound consumer before
     /// releasing temporary parse state.
     ///
+    /// Irrevocable acceptance boundary: invoking `C::Walk` commits the file to
+    /// `SyntaxAcceptance::Accepted`. A provider returning `SyntaxAcceptance::Rejected`
+    /// must never invoke `C::Walk` (it may only invoke `C::LexicalWalk` for syntax-independent
+    /// lexical rules, or skip walking entirely).
+    ///
     /// All secondary indices (lexical tokens, comments, semantic/binding/flow tables)
     /// must remain strictly pull-based and lazy on demand.
     ///

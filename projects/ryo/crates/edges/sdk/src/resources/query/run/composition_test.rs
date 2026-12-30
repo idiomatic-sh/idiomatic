@@ -256,8 +256,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(input: Input) -> Result<Value, Failure> {
     let entry = super::composition::build(input.operation, input.instruments);
     let pack = super::entry_test::compile_empty_pack();
-    let compiled_fingerprint = ProgramFingerprintDigest(pack.fingerprint.0);
-    let compiled_profile = pack.program.profile.clone();
+    let compiled_fingerprint = ProgramFingerprintDigest(pack.fingerprint().0);
+    let compiled_profile = pack.program().profile.clone();
     let program = CompiledQuery {
         compiled_pack: pack,
         compiled_fingerprint,

@@ -26,13 +26,21 @@ const BLANK_EDGE_FACTS: InvertEdgeFacts = InvertEdgeFacts {
 };
 
 /// Build pre-indexed vocabulary lookup tables once per candidate clause.
-pub(super) fn build_vocab_index(vocabulary: &KindVocabulary) -> InvertVocabIndex {
+pub(super) fn build_vocab_index(
+    vocabulary: &KindVocabulary,
+    node_count: Count,
+) -> InvertVocabIndex {
     let mut root_names: FxHashSet<WordKey<'_>> =
         FxHashSet::with_capacity_and_hasher(vocabulary.roots.len(), FxBuildHasher);
     root_names.extend(vocabulary.roots.iter().map(|word| WordKey(word.as_ref())));
     let mut root_kinds = FxHashSet::with_capacity_and_hasher(vocabulary.roots.len(), FxBuildHasher);
     if !root_names.is_empty() {
-        for (idx, word) in vocabulary.kinds.iter().enumerate() {
+        for (idx, word) in vocabulary
+            .kinds
+            .iter()
+            .take(usize::from(node_count))
+            .enumerate()
+        {
             if root_names.contains(&WordKey(word.as_ref()))
                 && let Ok(code) = u16::try_from(idx)
             {

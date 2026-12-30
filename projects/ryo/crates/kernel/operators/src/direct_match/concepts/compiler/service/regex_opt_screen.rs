@@ -1,5 +1,6 @@
 //! HIR-based pre-parse needle extraction, first-byte screening, and screen-entry lowering.
 
+use super::search_build;
 use super::{classify, regex_opt_ci_words};
 use crate::direct_match::concepts::compiler_screening::types::{
     AsciiClassMask, ByteMask256, CharClassScreen, CiInternResult, ControlMask, FirstBytesCont,
@@ -13,7 +14,7 @@ use crate::direct_match::concepts::compiler_shape::types::{
 };
 use crate::direct_match::concepts::screen_ir::schema::{RegexScreenEntry, ScreenId};
 use crate::direct_match::concepts::vm_ir::schema::{CompiledNeedle, RequiredNeedle};
-use crate::direct_match::concepts::vm_search::schema::{CompiledByteRegex, RegexPattern};
+use crate::direct_match::concepts::vm_search::schema::RegexPattern;
 use crate::direct_match::errors::DirectCompileError;
 use regex_syntax::hir::literal::{Extractor, Literal, Seq};
 use regex_syntax::hir::{Class, ClassBytes, ClassUnicode, Hir, HirKind};
@@ -595,7 +596,7 @@ pub(super) fn compile_regex_screen_entry(
         }
         RegexScreenSpec::Pattern(pat_text) => pat_text.0.as_ref(),
     };
-    let Ok(regex) = CompiledByteRegex::try_from(RegexPattern(pat)) else {
+    let Ok(regex) = search_build::build_byte_regex(RegexPattern(pat)) else {
         return Err(DirectCompileError::InvalidRegex);
     };
     let Ok(hir) = regex_syntax::parse(pat) else {

@@ -116,6 +116,19 @@ pub(crate) fn check(adapter: &impl CacheOutboundPort) {
         ),
         Ok(())
     );
+    let aborted_spill = match adapter.begin_hit_spill(cold.token, key_b.source_len) {
+        Ok(token) => token,
+        Err(err) => panic!("begin_hit_spill for abort check must succeed: {err}"),
+    };
+    assert_eq!(
+        adapter.append_spill_hits(cold.token, aborted_spill, &[hit]),
+        Ok(())
+    );
+    adapter.discard_hit_spill(cold.token, aborted_spill);
+    assert_eq!(
+        adapter.append_spill_hits(cold.token, aborted_spill, &[hit]),
+        Err(CacheError::WriteIo)
+    );
     assert_eq!(adapter.flush_batch(cold.token), Ok(()));
 
     let warm = match adapter.open_batch(request) {

@@ -10,15 +10,14 @@
 
 use super::super::super::concepts::compiler;
 use super::super::super::concepts::compiler::interface::CompilerServicePort as _;
-use super::super::super::concepts::vm_search::schema::{
-    CompiledTextRegex, MatchedTextGroup, RegexPattern,
-};
+use super::super::super::concepts::vm_search::schema::{CompiledTextRegex, MatchedTextGroup};
 use super::super::super::errors::DirectCompileError;
 use super::super::super::interface::DirectMatchServicePort as _;
 use super::super::super::schema::FileContext;
 use super::super::harness::fixtures::{
     self as harness, DirectTestError, FixtureProvider, QuietKit,
 };
+use regex::Regex as TextRegex;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_tree::schema::{SyntaxToken, TokenSignificance};
 use ryo_language::{FieldCode, KindBits, SyntaxAcceptance, SyntaxProperty};
@@ -401,8 +400,7 @@ fn capture_group_or_whole<'a>(regex: &CompiledTextRegex, text: &'a str) -> Match
 
 #[test]
 fn compiled_text_regex_optional_capture_group_returns_absent_without_group0_fallback() {
-    let optional =
-        CompiledTextRegex::try_from(RegexPattern("(a)?b")).expect("compile optional group");
+    let optional = CompiledTextRegex(TextRegex::new("(a)?b").expect("compile optional group"));
     assert_eq!(
         capture_group_or_whole(&optional, "b"),
         MatchedTextGroup::Absent,
@@ -412,7 +410,7 @@ fn compiled_text_regex_optional_capture_group_returns_absent_without_group0_fall
         capture_group_or_whole(&optional, "ab"),
         MatchedTextGroup::Text("a")
     );
-    let ungrouped = CompiledTextRegex::try_from(RegexPattern("ab")).expect("compile ungrouped");
+    let ungrouped = CompiledTextRegex(TextRegex::new("ab").expect("compile ungrouped"));
     assert_eq!(
         capture_group_or_whole(&ungrouped, "xxab"),
         MatchedTextGroup::Text("ab")

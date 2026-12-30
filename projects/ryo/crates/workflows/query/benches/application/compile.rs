@@ -1,39 +1,55 @@
 //! Replay workload exercising `CompileService` through the workflow composition root.
 
-use crate::inbound::use_cases::query::{PreparedQuery, QueryReplay};
+use crate::inbound::use_cases::query::{ObservedWorkflow, PreparedQuery, QueryReplay};
 use instrumentation::Instruments;
+use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
-    CompilePackRequest, RuleName, RuleSourceEntry, RuleSourceText,
+    BatchBytes, BatchPath, CompilePackRequest, CompiledPack, ProfileRecording, QueryRequest,
+    RuleName, RuleSourceEntry, RuleSourceText, SourceFile,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+
+/// Compiled pack paired with borrowed replay context verified outside timed `run`.
+pub(crate) struct CompileReplayOutput<'a, W> {
+    /// Compiled pack returned by `CompileService`.
+    pack: Result<CompiledPack, QueryError>,
+    /// Workflow used during verification to prove the compiled pack executes accurately.
+    worker: &'a W,
+    /// Capture source bytes evaluated against the freshly compiled pack in `verify`.
+    input_bytes: &'a [u8],
+}
 
 /// Replay case exercising `CompileService` pack compilation.
 pub(crate) struct CompileReplay;
 
-impl<I: Instruments, W: QueryUseCase + 'static> ReplayCase<I, W> for CompileReplay {
+impl<I: Instruments, W: QueryUseCase + 'static> ReplayCase<I, ObservedWorkflow<W>>
+    for CompileReplay
+{
     const OPERATION: OperationId = OperationId::new("query.compile");
-    type Prepared = PreparedQuery<W>;
+    type Prepared = PreparedQuery<ObservedWorkflow<W>>;
     type Expected = usize;
-    type Output<'a> = usize;
+    type Output<'a> = CompileReplayOutput<'a, ObservedWorkflow<W>>;
 
     fn prepare(
         capture: &Capture,
-        kit: W,
+        kit: ObservedWorkflow<W>,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        <QueryReplay as ReplayCase<I, W>>::prepare(capture, kit)
+        <QueryReplay as ReplayCase<I, ObservedWorkflow<W>>>::prepare(capture, kit)
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        match state.worker.compile(CompilePackRequest::FromSources {
+        let pack = state.worker.compile(CompilePackRequest::FromSources {
             rules: vec![RuleSourceEntry {
                 name: RuleName(Box::from("r0")),
                 source: RuleSourceText(Box::from("match x: item; emit x;")),
             }],
             settings: Vec::new(),
-        }) {
-            Ok(pack) => pack.domain.rule_count.0,
-            Err(_) => 0_usize,
+        });
+        CompileReplayOutput {
+            pack,
+            worker: &state.worker,
+            input_bytes: &state.input_bytes,
         }
     }
 
@@ -41,15 +57,42 @@ impl<I: Instruments, W: QueryUseCase + 'static> ReplayCase<I, W> for CompileRepl
     where
         Self::Prepared: 'a,
     {
-        checks.check(
-            "findings",
-            if actual == *expected {
-                Ok(())
-            } else {
-                Err(ReplayError::new(format!(
-                    "expected {expected}, got {actual}"
-                )))
-            },
-        );
+        let verdict = match actual.pack {
+            Ok(pack) => {
+                let rules = pack.domain().rule_count.0;
+                let clauses = pack.program().profile.clauses.0;
+                if rules != 1_usize || clauses != 1_usize {
+                    Err(ReplayError::new(format!(
+                        "expected 1 compiled rule and 1 clause, got rules={rules} clauses={clauses}"
+                    )))
+                } else {
+                    match actual.worker.query(QueryRequest {
+                        program: pack,
+                        files: vec![SourceFile {
+                            path: BatchPath(String::from("sample.txt")),
+                            source: BatchBytes(actual.input_bytes.to_vec()),
+                        }],
+                        recording: ProfileRecording::Off,
+                    }) {
+                        Ok(report) => {
+                            let findings: usize =
+                                report.files.iter().map(|file| file.hits.len()).sum();
+                            if findings == *expected {
+                                Ok(())
+                            } else {
+                                Err(ReplayError::new(format!(
+                                    "expected {expected} findings from compiled pack, got {findings}"
+                                )))
+                            }
+                        }
+                        Err(err) => Err(ReplayError::new(format!(
+                            "executing compiled pack failed: {err}"
+                        ))),
+                    }
+                }
+            }
+            Err(err) => Err(ReplayError::new(format!("compile failed: {err}"))),
+        };
+        checks.check("findings", verdict);
     }
 }

@@ -40,8 +40,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Build an empty compiled Stage-1 query fixture.
 fn empty_compiled_query() -> CompiledQuery {
     let pack = super::super::entry_test::compile_empty_pack();
-    let compiled_fingerprint = ProgramFingerprintDigest(pack.fingerprint.0);
-    let compiled_profile = pack.program.profile.clone();
+    let compiled_fingerprint = ProgramFingerprintDigest(pack.fingerprint().0);
+    let compiled_profile = pack.program().profile.clone();
     CompiledQuery {
         compiled_pack: pack,
         compiled_fingerprint,

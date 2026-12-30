@@ -253,14 +253,14 @@ pub(super) fn read_compile_multi(spec: MultiFilePackSpec) -> Result<CompileMulti
 
 /// Convert a core `CompiledPack` into an SDK-owned `CompiledQuery`.
 pub(super) fn write_compiled_query(pack: CompiledPack) -> CompiledQuery {
-    let compiled_fingerprint = ProgramFingerprintDigest(pack.fingerprint.0);
-    let compiled_rule_count = SdkRuleCount(pack.domain.rule_count.0);
+    let compiled_fingerprint = ProgramFingerprintDigest(pack.fingerprint().0);
+    let compiled_rule_count = SdkRuleCount(pack.domain().rule_count.0);
     let compiled_kind_names = pack
-        .kind_names
+        .kind_names()
         .iter()
         .map(|k| SdkSyntaxKindName(k.0.clone()))
         .collect();
-    let compiled_profile = pack.program.profile.clone();
+    let compiled_profile = pack.program().profile.clone();
     CompiledQuery {
         compiled_pack: pack,
         compiled_fingerprint,
@@ -272,8 +272,8 @@ pub(super) fn write_compiled_query(pack: CompiledPack) -> CompiledQuery {
 
 /// Convert a core `CompiledMultiPack` into an SDK-owned `CompiledMultiFileQuery`.
 pub(super) const fn write_compiled_multi(pack: CompiledMultiPack) -> CompiledMultiFileQuery {
-    let multi_fingerprint = ProgramFingerprintDigest(pack.fingerprint.0);
-    let extract_clauses = SdkClauseCount(pack.extract_clauses.0);
+    let multi_fingerprint = ProgramFingerprintDigest(pack.fingerprint().0);
+    let extract_clauses = SdkClauseCount(pack.extract_clauses().0);
     CompiledMultiFileQuery {
         multi_pack: pack,
         multi_fingerprint,
@@ -677,7 +677,8 @@ pub(super) const fn map_query_error(err: QueryError) -> RunError {
         QueryError::EmptyProviderIdentity
         | QueryError::EmptyRulePack
         | QueryError::BlankRule
-        | QueryError::InvalidVocabulary => RunError::InvalidSpec,
+        | QueryError::InvalidVocabulary
+        | QueryError::RuleOrdinalMismatch => RunError::InvalidSpec,
         QueryError::PatternPlanFailed
         | QueryError::ComparePlanFailed
         | QueryError::ConflictingExtractSchema

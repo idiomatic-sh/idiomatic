@@ -1,6 +1,6 @@
 //! Pre-parse literal screening over pushed shapes and Aho-Corasick / SIMD Teddy chunk building.
 
-use super::{classify, screening_facts, screening_policy};
+use super::{classify, screening_facts, screening_policy, search_build};
 use crate::direct_match::concepts::compiler_screening::constants::CHUNK_SIZE;
 use crate::direct_match::concepts::compiler_screening::schema::{
     CiChunks, LiteralScreenBuf, PreparedChunk, ShapeScreenBuf, SubStateBase,
@@ -14,14 +14,8 @@ use crate::direct_match::concepts::screen_ir::schema::{
     ChunkSlot, CiLiteralChunk, LiteralChunk, ScreenId,
 };
 use crate::direct_match::concepts::vm_ir::schema::OpSpellingFilter;
-use crate::direct_match::concepts::vm_search::schema::{
-    ByteNeedles, CompiledAsciiCiMultiNeedle, CompiledByteFinder, CompiledMultiNeedle,
-    MULTI_NEEDLE_SUB_WIDTH, SearchBuildError, SingleNeedleBytes,
-};
+use crate::direct_match::concepts::vm_search::schema::ByteNeedles;
 use crate::direct_match::errors::DirectCompileError;
-use aho_corasick::packed::{
-    Config as PackedConfig, MatchKind as PackedMatchKind, Searcher as PackedSearcher,
-};
 use ryo_language::{Count, Flag, SyntaxProperty};
 use ryo_relations::description::types::{
     BindingTargetSource, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
@@ -140,47 +134,6 @@ fn prepare_chunk<'a>(items: &[ChunkItem<'a>]) -> PreparedChunk<'a> {
     }
 }
 
-/// Compile a 2-level SIMD Teddy multi-needle index with per-needle `memmem` finders.
-pub(super) fn build_multi_needle(
-    input: ByteNeedles<'_>,
-) -> Result<CompiledMultiNeedle, SearchBuildError> {
-    let patterns = input.0;
-    let Some(teddy) = PackedConfig::new()
-        .match_kind(PackedMatchKind::LeftmostFirst)
-        .builder()
-        .extend(patterns)
-        .build()
-    else {
-        return Err(SearchBuildError::MultiNeedle);
-    };
-    let sub_teddies: Box<[PackedSearcher]> = if patterns.len() > MULTI_NEEDLE_SUB_WIDTH {
-        let mut built = Vec::with_capacity(patterns.len().div_ceil(MULTI_NEEDLE_SUB_WIDTH));
-        for group in patterns.chunks(MULTI_NEEDLE_SUB_WIDTH) {
-            let Some(sub) = PackedConfig::new()
-                .match_kind(PackedMatchKind::LeftmostFirst)
-                .builder()
-                .extend(group)
-                .build()
-            else {
-                return Err(SearchBuildError::MultiNeedle);
-            };
-            built.push(sub);
-        }
-        built.into_boxed_slice()
-    } else {
-        Box::new([])
-    };
-    let finders: Box<[CompiledByteFinder]> = patterns
-        .iter()
-        .map(|pat| CompiledByteFinder::from(SingleNeedleBytes(pat)))
-        .collect();
-    Ok(CompiledMultiNeedle {
-        teddy,
-        sub_teddies,
-        finders,
-    })
-}
-
 /// Builds a case-sensitive 2-level SIMD Teddy + per-needle `Finder` multi-needle chunk.
 pub(super) fn build_chunk_exact(
     items: &[ChunkItem<'_>],
@@ -188,7 +141,7 @@ pub(super) fn build_chunk_exact(
 ) -> Result<LiteralChunk, DirectCompileError> {
     let prep = prepare_chunk(items);
     let raw_pats: Vec<&[u8]> = prep.pats.iter().map(|pat| pat.0).collect();
-    let ac = match build_multi_needle(ByteNeedles(&raw_pats)) {
+    let ac = match search_build::build_multi_needle(ByteNeedles(&raw_pats)) {
         Ok(ac) => ac,
         Err(..) => return Err(DirectCompileError::LiteralAutomaton),
     };
@@ -203,7 +156,7 @@ pub(super) fn build_chunk_exact(
 fn build_chunk_ci(items: &[ChunkItem<'_>]) -> Result<CiLiteralChunk, DirectCompileError> {
     let prep = prepare_chunk(items);
     let raw_pats: Vec<&[u8]> = prep.pats.iter().map(|pat| pat.0).collect();
-    let ac = match CompiledAsciiCiMultiNeedle::try_from(ByteNeedles(&raw_pats)) {
+    let ac = match search_build::build_ascii_ci_multi_needle(ByteNeedles(&raw_pats)) {
         Ok(ac) => ac,
         Err(..) => return Err(DirectCompileError::LiteralAutomaton),
     };

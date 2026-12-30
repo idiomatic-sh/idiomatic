@@ -162,6 +162,7 @@ impl<'p, F> WalkRunInput<'_, 'p, F> {
             observer: &mut *self.observer,
             on_hits: &mut *self.on_hits,
             diagnostics: self.diagnostics,
+            ast_walk_ran: &mut *self.ast_walk_ran,
         }
     }
 }
@@ -379,6 +380,7 @@ where
     T: SyntaxTreeServicePort,
 {
     fn run(&mut self) -> Result<(), WalkError> {
+        *self.consumer.input.ast_walk_ran = Flag::Raised;
         let instruments = self.consumer.instruments;
         let start = instruments.enter(WalkRunnerPoint::WalkReader.into());
         let input = self.consumer.input.reborrow();
@@ -502,10 +504,21 @@ where
         let inst = &self.owner.instruments;
         let start = inst.enter(WalkRunnerPoint::LexicalReader.into());
         let outcome = (|| -> Result<(), WalkError> {
+            let has_extract = matches!(self.input.extract, ExtractTarget::Collect { .. });
             let WalkMatchTarget::Collect { program, results } = &mut self.input.match_target else {
                 return Ok(());
             };
             let (prog, source) = (*program, SourceBytes(self.input.source.into()));
+            if has_extract
+                && self.owner.pass.screen_file(
+                    &mut self.scratch.pass,
+                    prog,
+                    self.input.file,
+                    source,
+                ) == Flag::Lowered
+            {
+                return Ok(());
+            }
             let eval_input = EvalStreamInput {
                 program: prog,
                 file: self.input.file,

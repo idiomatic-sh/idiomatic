@@ -242,17 +242,20 @@ impl PackCompiler {
             if draft.root.element == MatchElement::Element
                 && let TokenRootPresence::Token(meta) = &mut draft.clause.token_root
             {
-                let CompiledDraftOut {
-                    draft: mut tok_draft,
-                    ..
-                } = clause::compile_clause(
+                tok_state.next_edge = self.st.next_edge;
+                let tok_compiled = clause::compile_clause(
                     RuleOrdinal(rule),
                     Count(local_idx),
                     raw,
                     &mut tok_state,
                     node_kind_mask,
                     max_kind,
-                )?;
+                );
+                self.st.next_edge = tok_state.next_edge;
+                let CompiledDraftOut {
+                    draft: mut tok_draft,
+                    ..
+                } = tok_compiled?;
                 let extra = match extra_exported.get(rule) {
                     Some(slice) => slice.as_ref(),
                     None => &[],
