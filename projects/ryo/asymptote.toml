@@ -258,6 +258,21 @@ groups = ["crate/bindings", "crate-doc", "check", "pr", "pr-test"]
 target = "crates/bindings/interface/**"
 run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-bindings"]
 [[tools]]
+id = "starlark/clippy"
+groups = ["crate/starlark", "crate-clippy", "pr", "pr-clippy"]
+target = "crates/bindings/adapters/starlark/**"
+run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-ryo-starlark"]
+[[tools]]
+id = "starlark/test"
+groups = ["crate/starlark", "crate-test", "check", "pr", "pr-test"]
+target = "crates/bindings/adapters/starlark/**"
+run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-starlark"]
+[[tools]]
+id = "starlark/doc"
+groups = ["crate/starlark", "crate-doc", "check", "pr", "pr-test"]
+target = "crates/bindings/adapters/starlark/**"
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-starlark"]
+[[tools]]
 id = "bash/clippy"
 groups = ["crate/bash", "crate-clippy", "pr", "pr-clippy"]
 target = "crates/languages/providers/adapters/bash/**"

@@ -1,6 +1,7 @@
 [workspace]
 members = [
   "crates/bindings/interface",
+  "crates/bindings/adapters/starlark",
   "crates/sdk",
   "crates/engine",
   "crates/kernel/operators",
@@ -62,6 +63,7 @@ strum = { version = "=0.27.2", features = ["derive"] }
 thiserror = "=2.0.20"
 cpu-time = "=1.0.0"
 serde = { version = "=1.0.230", features = ["derive"] }
+starlark = "=0.14.3"
 tempfile = "=3.27.0"
 toml = "=1.1.4"
 tracing = "=0.1.44"

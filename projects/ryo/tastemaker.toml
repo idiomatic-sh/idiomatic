@@ -12,6 +12,7 @@ rules = [
 name = "ryo"
 members = [
   "crates/bindings/interface",
+  "crates/bindings/adapters/starlark",
   "crates/kernel/*",
   "crates/engine",
   "crates/sdk",

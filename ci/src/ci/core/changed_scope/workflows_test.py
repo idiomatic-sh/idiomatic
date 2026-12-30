@@ -1019,31 +1019,38 @@ def test_product_scoped_pr_selection() -> None:
     all_ryo = tuple(ChangesCrateTarget("ryo", short) for short, _ in manifest.crates("ryo"))
     all_tm = tuple(ChangesCrateTarget("tastemaker", short) for short, _ in manifest.crates("tastemaker"))
     all_asy = tuple(ChangesCrateTarget("asymptote", short) for short, _ in manifest.crates("asymptote"))
-    assert len(all_ryo) == 30
+    assert len(all_ryo) == 31
     assert [c.crate for c in all_tm] == ["values", "core", "cli"]
     assert [c.crate for c in all_asy] == ["values", "core", "cli"]
-    # Only the SDK changes (bindings depends on sdk). CHANGELOG.md is documentation.
+    # Only the SDK changes (bindings and starlark depend on sdk). CHANGELOG.md is documentation.
     ryo_sdk = changed("projects/ryo/crates/sdk/src/lib.rs", "projects/ryo/CHANGELOG.md")
     assert ryo_sdk == ChangesPlan(
         products=("ryo",),
-        affected_crates=(ChangesCrateTarget("ryo", "sdk"), ChangesCrateTarget("ryo", "bindings")),
+        affected_crates=(
+            ChangesCrateTarget("ryo", "sdk"),
+            ChangesCrateTarget("ryo", "bindings"),
+            ChangesCrateTarget("ryo", "starlark"),
+        ),
         perf_products=("ryo",),
         skips=(),
     )
     # Product README edits fail closed so executable README tests (`tests/readme.rs`, `schemas_test.rs`) always run.
     assert changed("projects/ryo/README.md").crates == all_ryo
     assert changed("projects/asymptote/README.md").crates == all_asy
-    # Ryo operators PR closes over operators -> engine -> sdk -> bindings.
+    # Ryo operators PR closes over operators -> engine -> sdk -> bindings -> starlark.
     ryo_operators = changed("projects/ryo/crates/kernel/operators/src/lib.rs")
-    assert [c.crate for c in ryo_operators.crates] == ["operators", "engine", "sdk", "bindings"]
+    assert [c.crate for c in ryo_operators.crates] == ["operators", "engine", "sdk", "bindings", "starlark"]
     ryo_engine = changed("projects/ryo/crates/engine/src/lib.rs")
-    assert [c.crate for c in ryo_engine.crates] == ["engine", "sdk", "bindings"]
+    assert [c.crate for c in ryo_engine.crates] == ["engine", "sdk", "bindings", "starlark"]
     # SDK callers choose their providers.
     ryo_css = changed("projects/ryo/crates/languages/providers/adapters/css/src/lib.rs")
     assert [c.crate for c in ryo_css.crates] == ["css"]
     gate = changes_composition.build_changes()
     assert gate.workspace_rows(ryo_css)[0]["packages"] == "idiomatic-sh-ryo-css"
-    assert gate.workspace_rows(ryo_sdk)[0]["packages"] == "idiomatic-sh-ryo-sdk,idiomatic-sh-ryo-bindings"
+    assert (
+        gate.workspace_rows(ryo_sdk)[0]["packages"]
+        == "idiomatic-sh-ryo-sdk,idiomatic-sh-ryo-bindings,idiomatic-sh-ryo-starlark"
+    )
     assert gate.workspace_rows(changed("projects/ryo/Cargo.lock"))[0]["packages"] == ""
     # E2E-gate-only PR runs Ryo workspace checks without crate shards.
     assert changed("tools/perf/e2e-gate/runner/src/gate.rs") == ChangesPlan(
@@ -1641,12 +1648,13 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         ws_members[pkg_name] = (rel, member_dir.is_relative_to((ryo_root / "crates").resolve()))
 
     declared_ryo_crates = manifest_factory.new(ROOT).crates("ryo")
-    assert len(declared_ryo_crates) == len(ws_members) == 30
+    assert len(declared_ryo_crates) == len(ws_members) == 31
     assert {pkg for _, pkg in declared_ryo_crates} == set(ws_members)
     # Direct-tree language provider adapters are verified by per-crate unit/doc tests plus e2e-gate/torture/bmf-ratchet
     # rather than standalone `benches/performance.rs` replay targets; core kernel/engine/sdk crates keep `<crate>/replay`.
     no_replay_product_crates = {
         "idiomatic-sh-ryo-bindings",
+        "idiomatic-sh-ryo-starlark",
         "idiomatic-sh-ryo-relations",
         "idiomatic-sh-ryo-parser",
         "idiomatic-sh-ryo-parser-elixir",
@@ -2078,7 +2086,7 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
             seen |= bucket
         expected = members("lint", "check", "clippy", "memory", "python-release")
         expected |= members("dylint", "coverage", "msrv", "clippy-all", "hack", "resolution", "workspace-tests")
-        assert len(expected) == (86 if product == "ryo" else 21)
+        assert len(expected) == (88 if product == "ryo" else 21)
         assert seen & members("cross-os") == {"test-bdd"}
         # Default-feature Nextest compiles all targets on each platform in one pass.
         assert seen | members("cross-os") == (expected - {"check-all-targets"}) | members(perf, "crate-clippy"), product
