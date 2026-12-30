@@ -181,10 +181,23 @@ def test_the_readers_are_closed_over_local_builds_and_manifest_targets() -> None
 @pytest.mark.parametrize(
     "path",
     [
-        "tools/install.py",
-        "tools/lints/src/lib.rs",
         "tools/perf/instrumentation/interface/src/lib.rs",
         "tools/perf/runners/replay/src/lib.rs",
+    ],
+)
+def test_ryo_perf_tooling_runs_only_ryo_and_closes_over_readers(path: str) -> None:
+    plan = pull_request(path)
+    assert plan.products == ("ryo",)
+    assert plan.perf_products == ("ryo",)
+    closed = pull_request(path, built={"tastemaker": {"ryo"}})
+    assert closed.products == ("ryo", "tastemaker")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "tools/install.py",
+        "tools/lints/src/lib.rs",
         "rust-toolchain.toml",
         ".cargo/config.toml",
         "clippy.toml",
@@ -432,9 +445,13 @@ def test_workspace_and_crate_rows_follow_the_reverse_dependency_closure():
     selection = job("projects/ryo/crates/engine/src/lib.rs")
     (row,) = selection.workspace_rows(selection.execute(Request("pull_request", "")))
     assert row["packages"] == "idiomatic-sh-ryo-engine,idiomatic-sh-ryo-sdk"
-    rows = selection.crate_rows(selection.execute(Request("pull_request", "")).crates)
-    assert [item["package"] for item in rows] == row["packages"].split(",")
-    assert [item["first"] for item in rows] == [True, False]
+    (crate_row,) = selection.crate_rows(selection.execute(Request("pull_request", "")).crates)
+    assert crate_row == {
+        "product": "ryo",
+        "groups": "crate/engine,crate/sdk",
+        "package": row["packages"],
+        "first": True,
+    }
 
 
 @pytest.mark.parametrize(

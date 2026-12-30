@@ -3,9 +3,7 @@
 name: check
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited, ready_for_review]
-  push:
-    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 permissions:
   contents: read
@@ -237,7 +235,7 @@ jobs:
           PRODUCT: ${{ matrix.product }}
         run: uv run --project ci --locked ci lint_architecture suite --hosted --timings --root "projects/$PRODUCT" --groups architecture-rules
   check-cross-os:
-    name: check-cross-os (${{ matrix.crate.package }}, ${{ matrix.runner }})
+    name: check-cross-os (${{ matrix.crate.product }}, ${{ matrix.runner }})
     needs: changes
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'check-cross-os')
     strategy:
@@ -257,11 +255,11 @@ jobs:
       - uses: rui314/setup-mold@10ca16bf91dc22e05ebdc935cad9c75ea248f621 # v1
         if: runner.os == 'Linux'
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        if: matrix.crate.product == 'tastemaker' && matrix.crate.groups == 'crate/cli'
+        if: matrix.crate.product == 'tastemaker' && contains(format(',{0},', matrix.crate.groups), ',crate/cli,')
         with:
           node-version: "24.22.2"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        if: matrix.crate.product == 'tastemaker' && matrix.crate.groups == 'crate/cli'
+        if: matrix.crate.product == 'tastemaker' && contains(format(',{0},', matrix.crate.groups), ',crate/cli,')
         with:
           go-version: "1.26.5"
           cache: false
@@ -311,7 +309,7 @@ jobs:
           CHECK_GROUPS: cross-os
         run: uv run --project ci --locked ci acceptance_test suite --hosted --timings --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
   check-coverage:
-    name: check-coverage (${{ matrix.package }})
+    name: check-coverage (${{ matrix.product }})
     needs: changes
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'check-coverage')
     strategy:
@@ -326,11 +324,11 @@ jobs:
           persist-credentials: false
       - uses: rui314/setup-mold@10ca16bf91dc22e05ebdc935cad9c75ea248f621 # v1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        if: matrix.product == 'tastemaker' && matrix.groups == 'crate/cli'
+        if: matrix.product == 'tastemaker' && contains(format(',{0},', matrix.groups), ',crate/cli,')
         with:
           node-version: "24.22.2"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        if: matrix.product == 'tastemaker' && matrix.groups == 'crate/cli'
+        if: matrix.product == 'tastemaker' && contains(format(',{0},', matrix.groups), ',crate/cli,')
         with:
           go-version: "1.26.5"
           cache: false
@@ -564,7 +562,7 @@ jobs:
           PRODUCT: ${{ matrix.product }}
         run: uv run --project ci --locked ci lint_code suite --hosted --timings --root "projects/$PRODUCT" --groups msrv
   crate:
-    name: crate (${{ matrix.product }}, ${{ matrix.groups }})
+    name: crate (${{ matrix.product }})
     needs: changes
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'crate')
     strategy:
@@ -579,11 +577,11 @@ jobs:
           persist-credentials: false
       - uses: rui314/setup-mold@10ca16bf91dc22e05ebdc935cad9c75ea248f621 # v1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        if: matrix.product == 'tastemaker' && matrix.groups == 'crate/cli'
+        if: matrix.product == 'tastemaker' && contains(format(',{0},', matrix.groups), ',crate/cli,')
         with:
           node-version: "24.22.2"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        if: matrix.product == 'tastemaker' && matrix.groups == 'crate/cli'
+        if: matrix.product == 'tastemaker' && contains(format(',{0},', matrix.groups), ',crate/cli,')
         with:
           go-version: "1.26.5"
           cache: false

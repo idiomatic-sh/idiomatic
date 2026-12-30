@@ -1,3 +1,7 @@
+## 0.3.13
+
+Batch affected crates into one check job per product and platform and remove push/edited check triggers.
+
 ## 0.3.12
 
 Require workflow tests to prove shared Tastemaker changes select lint and architecture across all products and run the core and CLI scaffold tests on Linux.

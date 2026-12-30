@@ -68,10 +68,7 @@ def test_a_ryo_only_pull_request_selects_only_affected_ryo_crates(capsys, monkey
     assert run(["--event=pull_request", "--product="], job("projects/ryo/crates/engine/src/lib.rs")) == 0
     printed, said = capsys.readouterr()
     assert said == ""
-    rows = (
-        '[{"product":"ryo","groups":"crate/engine","package":"idiomatic-sh-ryo-engine","first":true},'
-        '{"product":"ryo","groups":"crate/sdk","package":"idiomatic-sh-ryo-sdk","first":false}]'
-    )
+    rows = '[{"product":"ryo","groups":"crate/engine,crate/sdk","package":"idiomatic-sh-ryo-engine,idiomatic-sh-ryo-sdk","first":true}]'
     assert printed.splitlines() == [
         'products=["ryo"]',
         'lint_products=["ryo"]',
@@ -92,10 +89,7 @@ def test_on_github_actions_they_are_the_step_s_outputs(tmp_path, monkeypatch) ->
     output.write_text("before=1\n")
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     assert run(["--event=workflow_dispatch", "--product=tastemaker"], job()) == 0
-    rows = (
-        '[{"product":"tastemaker","groups":"crate/core","package":"idiomatic-sh-tastemaker-core","first":true},'
-        '{"product":"tastemaker","groups":"crate/cli","package":"idiomatic-sh-tastemaker","first":false}]'
-    )
+    rows = '[{"product":"tastemaker","groups":"crate/core,crate/cli","package":"idiomatic-sh-tastemaker-core,idiomatic-sh-tastemaker","first":true}]'
     assert output.read_text().splitlines() == [
         "before=1",
         'products=["tastemaker"]',
@@ -181,6 +175,12 @@ def test_shared_replays_stay_on_linux_when_capabilities_also_change(capsys, monk
     assert outputs["products"] == outputs["workspaces"] == outputs["release_tests"] == []
     assert [row["product"] for row in outputs["msrv"]] == ["ryo", "tastemaker", "asymptote"]
     assert outputs["perf_products"] == ["ryo"]
-    assert outputs["coverage"] == outputs["cross_os"] == outputs["crates"][:3]
-    assert [row["package"] for row in outputs["crates"][3:]] == ["idiomatic-sh-tastemaker"]
+    assert outputs["coverage"] == outputs["cross_os"]
+    assert [row["groups"] for row in outputs["cross_os"]] == ["crate/table", "crate/core", "crate/core"]
+    assert [row["groups"] for row in outputs["crates"]] == ["crate/table", "crate/core,crate/cli", "crate/core"]
+    assert [row["package"] for row in outputs["crates"]] == [
+        "idiomatic-sh-ryo-table",
+        "idiomatic-sh-tastemaker-core,idiomatic-sh-tastemaker",
+        "idiomatic-sh-asymptote-core",
+    ]
     assert outputs["skips"] == ["check-gates", "check-tests"]

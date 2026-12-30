@@ -30,26 +30,48 @@ const FEATURES: &[&str] = &[
     "typescript",
 ];
 
-/// Installs the command line crate under `root` as a user does, in the release profile with its
-/// default features and no others, and returns the installed command: a default the manifest
-/// loses is a language this install no longer links, which `links_its_languages` holds the
-/// installed command to.
-fn install(root: &Path) -> PathBuf {
+/// Installs the command line crate once per test process as a user does, in the release profile
+/// with its default features and no others, sharing the workspace target directory, and returns
+/// the installed command.
+fn install() -> std::io::Result<PathBuf> {
+    static INSTALLED: std::sync::OnceLock<(tempfile::TempDir, PathBuf)> =
+        std::sync::OnceLock::new();
+    if let Some((_, binary)) = INSTALLED.get() {
+        return Ok(binary.clone());
+    }
+    let lock =
+        std::fs::File::create(Path::new(env!("CARGO_TARGET_TMPDIR")).join("smoke-install.lock"))?;
+    lock.lock()?;
+    if let Some((_, binary)) = INSTALLED.get() {
+        return Ok(binary.clone());
+    }
+    let root = tempfile::tempdir()?;
+    let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target");
     run(Command::new("cargo")
-        .args(["install", "--locked", "--profile", "release", "--path"])
+        .args([
+            "install",
+            "--locked",
+            "--profile",
+            "release",
+            "--target-dir",
+        ])
+        .arg(&target)
+        .arg("--path")
         .arg(env!("CARGO_MANIFEST_DIR"))
         .arg("--root")
-        .arg(root));
-    root.join("bin")
-        .join(format!("tm{}", std::env::consts::EXE_SUFFIX))
+        .arg(root.path()));
+    let binary = root
+        .path()
+        .join("bin")
+        .join(format!("tm{}", std::env::consts::EXE_SUFFIX));
+    Ok(INSTALLED.get_or_init(|| (root, binary)).1.clone())
 }
 
 /// The crate installs from source, the command reports the crate's version, and one real command
 /// succeeds in a scratch repository: `init` writes a workspace, and `check` finds nothing in it.
 #[test]
 fn installs_and_runs() {
-    let directory = tempfile::tempdir().unwrap();
-    let installed = install(directory.path());
+    let installed = install().unwrap();
     prints(
         Command::new(&installed).arg("--version"),
         format!("tm {} ([..])\n", env!("CARGO_PKG_VERSION")),
@@ -146,8 +168,7 @@ fn publishes_dry_run() {
 /// `--version` lists each, with its version, in parentheses.
 #[test]
 fn links_its_languages() {
-    let directory = tempfile::tempdir().unwrap();
-    let installed = install(directory.path());
+    let installed = install().unwrap();
     let languages = FEATURES
         .iter()
         .map(|language| format!("{language} [..]"))

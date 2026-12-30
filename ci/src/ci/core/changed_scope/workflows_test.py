@@ -82,7 +82,7 @@ HANDED = {"PYTHONPATH", "BASE_REF", "CARGO_REGISTRY_TOKEN", "COMMIT", "GH_TOKEN"
 # Allowed triggers per workflow.
 ALLOWED = {"workflow_dispatch", "pull_request"}
 REQUESTED = {"check.yml"}
-PULL_REQUEST = {"types": ["opened", "synchronize", "reopened", "edited", "ready_for_review"]}
+PULL_REQUEST = {"types": ["opened", "synchronize", "reopened", "ready_for_review"]}
 READY = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
 SCHEDULED = {"nightly.yml"}
 UPLOAD = "actions/upload-artifact@"
@@ -145,16 +145,8 @@ def trigger_problems(name: str, workflow: dict) -> list[str]:
     """What starts the workflow that may not."""
     started = triggers(workflow)
     allowed = ALLOWED | ({"schedule"} if name in SCHEDULED else set())
-    if name == "check.yml":
-        allowed.add("push")
     found = [f"{name} starts on {each}" for each in sorted(started - allowed)]
     on = workflow["on" if "on" in workflow else True]
-    if (
-        name == "check.yml"
-        and "push" in started
-        and (not isinstance(on, dict) or on.get("push") != {"branches": ["main"]})
-    ):
-        found.append("check.yml must restrict pushes to main")
     if "pull_request" in started and name not in REQUESTED:
         found.append(f"{name} starts on pull_request")
     elif "pull_request" in started:
@@ -163,7 +155,7 @@ def trigger_problems(name: str, workflow: dict) -> list[str]:
             found.append(f"{name} filters pull requests by branch, which skips stacked pull requests")
         elif given != PULL_REQUEST:
             found.append(
-                f"{name} must start on {PULL_REQUEST['types']} of a pull request, an edited title and a draft turning ready among them"
+                f"{name} must start on {PULL_REQUEST['types']} of a pull request, a draft turning ready among them"
             )
     jobs = workflow["jobs"]
     if ("publish" in jobs or any(environment(job) == "release" for job in jobs.values())) and started - {
@@ -595,12 +587,9 @@ def test_a_pull_request_trigger_allows_stacked_prs_and_refuses_branch_filters() 
     ]
 
 
-def test_only_main_pushes_start_checks_and_never_releases() -> None:
+def test_push_never_starts_checks_or_releases() -> None:
     main = yaml.safe_load("on:\n  push:\n    branches: [main]\njobs: {}\n")
-    assert trigger_problems("check.yml", main) == []
-    assert trigger_problems("check.yml", {"on": {"push": None}, "jobs": {}}) == [
-        "check.yml must restrict pushes to main"
-    ]
+    assert trigger_problems("check.yml", main) == ["check.yml starts on push"]
     assert trigger_problems("release.yml", main) == ["release.yml starts on push"]
 
 
@@ -794,13 +783,9 @@ def test_check_yml_is_a_parallel_product_scoped_gate() -> None:
     crate_steps = jobs["crate"]["steps"]
     node_steps = [step for step in crate_steps if step.get("uses", "").startswith("actions/setup-node@")]
     go_steps = [step for step in crate_steps if step.get("uses", "").startswith("actions/setup-go@")]
-    assert (
-        len(node_steps) == 1
-        and node_steps[0].get("if") == "matrix.product == 'tastemaker' && matrix.groups == 'crate/cli'"
-    )
-    assert (
-        len(go_steps) == 1 and go_steps[0].get("if") == "matrix.product == 'tastemaker' && matrix.groups == 'crate/cli'"
-    )
+    expected_cli_condition = "matrix.product == 'tastemaker' && contains(format(',{0},', matrix.groups), ',crate/cli,')"
+    assert len(node_steps) == 1 and node_steps[0].get("if") == expected_cli_condition
+    assert len(go_steps) == 1 and go_steps[0].get("if") == expected_cli_condition
     crate_install = next(
         step
         for step in crate_steps
@@ -1119,12 +1104,19 @@ def test_product_scoped_pr_selection() -> None:
     assert mixed.crates == (*ryo_operators.crates, all_ryo[0], all_tm[0], all_asy[0])
     for event in ("push", "workflow_dispatch"):
         assert changed(event=event) == ChangesPlan(PRODUCTS, all_crates, PERF_PRODUCTS, ())
+    for ryo_tooling_path in (
+        "tools/perf/instrumentation/interface/src/lib.rs",
+        "tools/perf/runners/replay/src/lib.rs",
+    ):
+        plan = changed(ryo_tooling_path)
+        assert plan.products == ("ryo",)
+        assert plan.perf_products == ("ryo",)
+        assert plan.crates and all(item.product == "ryo" for item in plan.crates)
+        assert plan.skips == ()
     for shared_path in (
         "rust-toolchain.toml",
         "tools/install.py",
         "tools/lints/src/lib.rs",
-        "tools/perf/instrumentation/interface/src/lib.rs",
-        "tools/perf/runners/replay/src/lib.rs",
     ):
         assert changed(shared_path) == ChangesPlan(
             products=PRODUCTS,
@@ -1242,7 +1234,7 @@ def test_shared_tastemaker_definitions_lint_and_check_architecture_across_produc
     plan = changed("tastemaker/specs/ci/0.3.12/spec.toml")
     assert plan.lint_products == plan.architecture_products == PRODUCTS
     assert plan.products == plan.cross_os_crates == plan.coverage_crates == ()
-    assert [row["groups"] for row in selection.crate_rows(plan.crates)] == ["crate/core", "crate/cli"]
+    assert [row["groups"] for row in selection.crate_rows(plan.crates)] == ["crate/core,crate/cli"]
     assert all(item.product == "tastemaker" for item in plan.crates)
     assert selection.release_test_rows(plan) == selection.workspace_rows(plan) == []
     assert changes_composition.matrix().jobs(plan.skips) == (
@@ -1278,11 +1270,11 @@ def test_release_tests_run_independent_suites() -> None:
     ]
 
 
-def test_check_runs_one_job_per_crate_on_every_runner() -> None:
+def test_check_batches_affected_crates_into_one_job_per_product_on_every_runner() -> None:
     check = yaml.safe_load(read(DIRECTORY / "check.yml"))
-    assert triggers(check) == {"pull_request", "workflow_dispatch", "push"}
+    assert triggers(check) == {"pull_request", "workflow_dispatch"}
     on = check.get("on", check.get(True))
-    assert on["push"] == {"branches": ["main"]}
+    assert "push" not in on
     assert on["workflow_dispatch"] is None
     assert check["concurrency"] == {
         "group": "check-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}",
@@ -1291,6 +1283,9 @@ def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     jobs = check["jobs"]
     crates = "${{ fromJSON(needs.changes.outputs.crates) }}"
     cross_os = "${{ fromJSON(needs.changes.outputs.cross_os) }}"
+    assert jobs["crate"]["name"] == "crate (${{ matrix.product }})"
+    assert jobs["check-coverage"]["name"] == "check-coverage (${{ matrix.product }})"
+    assert jobs["check-cross-os"]["name"] == "check-cross-os (${{ matrix.crate.product }}, ${{ matrix.runner }})"
     assert jobs["crate"]["strategy"] == {"fail-fast": False, "matrix": {"include": crates}}
     assert jobs["check-coverage"]["strategy"] == {
         "fail-fast": False,
@@ -1320,11 +1315,41 @@ def test_check_runs_one_job_per_crate_on_every_runner() -> None:
     selection = changes_composition.build_changes()
     for product in ("ryo", "tastemaker", "asymptote"):
         plan = selection.run(ChangesRequest("workflow_dispatch", product))
-        rows = selection.crate_rows(plan.crates)
-        assert [(row["groups"], row["package"]) for row in rows] == [
-            (f"crate/{short}", package) for short, package in manifest_factory.new(ROOT).crates(product)
-        ]
-        assert all(set(row) == {"product", "groups", "package", "first"} for row in rows)
+        (row,) = selection.crate_rows(plan.crates)
+        declared = manifest_factory.new(ROOT).crates(product)
+        assert row == {
+            "product": product,
+            "groups": ",".join(f"crate/{short}" for short, _ in declared),
+            "package": ",".join(package for _, package in declared),
+            "first": True,
+        }
+
+
+def test_every_publishable_cargo_manifest_satisfies_crates_io_metadata_limits() -> None:
+    """Catch crates.io 400 Bad Request metadata violations before tagging a release."""
+    keyword_pattern = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
+    manifests = [
+        *sorted((ROOT / "projects").rglob("Cargo.toml")),
+        ROOT / "tools/perf/instrumentation/interface/Cargo.toml",
+    ]
+    checked = 0
+    for manifest in manifests:
+        package = tomllib.loads(read(manifest)).get("package")
+        if not package or package.get("publish") is False:
+            continue
+        checked += 1
+        name = package["name"]
+        keywords = package.get("keywords", [])
+        categories = package.get("categories", [])
+        description = package.get("description", "")
+        assert len(keywords) <= 5, f"{name} ({manifest}) has {len(keywords)} keywords (crates.io max 5): {keywords}"
+        for keyword in keywords:
+            assert len(keyword) <= 20 and keyword_pattern.match(keyword), (
+                f"{name} ({manifest}) has invalid crates.io keyword {keyword!r}"
+            )
+        assert len(categories) <= 5, f"{name} ({manifest}) has {len(categories)} categories (crates.io max 5)"
+        assert description and len(description) <= 1000, f"{name} ({manifest}) has invalid crates.io description"
+    assert checked >= 30
 
 
 def test_manual_release_tags_verified_main_and_publishes_only_from_tags() -> None:

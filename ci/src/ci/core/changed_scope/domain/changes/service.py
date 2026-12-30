@@ -56,6 +56,8 @@ ROOT_ONLY_CI_FILES = frozenset({"ci/tastemaker.toml", "ci/tastemaker.lock"})
 
 PRODUCT_SCOPED_PREFIXES = (
     ("tools/perf/e2e-gate/", "ryo"),
+    ("tools/perf/instrumentation/", "ryo"),
+    ("tools/perf/runners/", "ryo"),
     (f"{ARCHITECTURE_PRODUCT}/benchmarks/", ARCHITECTURE_PRODUCT),
 )
 
