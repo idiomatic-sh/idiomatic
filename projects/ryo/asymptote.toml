@@ -657,6 +657,12 @@ groups = ["check", "linux-check"]
 run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
 timeout-seconds = 3600
 [[tools]]
+id = "check-instrumentation"
+groups = ["check", "linux-check"]
+# Standalone `idiomatic-instrumentation` interface crate: verify clippy, tests, doctests, and rustdoc under both feature modes.
+run = ["bash", "-c", "set -euo pipefail; manifest=../../tools/perf/instrumentation/interface/Cargo.toml; target_dir=\"${CARGO_TARGET_DIR:-../../target}\"; cargo clippy --locked --all-targets --manifest-path \"$manifest\" --target-dir \"$target_dir\"; cargo clippy --locked --all-targets --all-features --manifest-path \"$manifest\" --target-dir \"$target_dir\"; cargo test --locked --all-targets --manifest-path \"$manifest\" --target-dir \"$target_dir\"; cargo test --locked --all-targets --all-features --manifest-path \"$manifest\" --target-dir \"$target_dir\"; cargo test --locked --doc --all-features --manifest-path \"$manifest\" --target-dir \"$target_dir\"; cargo doc --no-deps --all-features --locked --manifest-path \"$manifest\" --target-dir \"$target_dir\""]
+timeout-seconds = 1800
+[[tools]]
 id = "cargo-clippy-default"
 groups = ["clippy-all"]
 # The same, with the default features: code a feature turns off is compiled and linted as a user builds it.

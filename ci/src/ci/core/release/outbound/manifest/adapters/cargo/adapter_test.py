@@ -103,3 +103,19 @@ def test_the_host_is_rustc_s(monkeypatch, tmp_path) -> None:
     said = "rustc 1.97.1\nbinary: rustc\nhost: aarch64-unknown-linux-gnu\nrelease: 1.97.1\n"
     monkeypatch.setattr(subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0, said, ""))
     assert manifest_factory.new(tmp_path).host() == "aarch64-unknown-linux-gnu"
+
+
+def test_standalone_instrumentation_crate_ships_from_its_own_manifest(tmp_path, monkeypatch) -> None:
+    manifest_file = tmp_path / "tools/perf/instrumentation/interface/Cargo.toml"
+    manifest_file.parent.mkdir(parents=True)
+    manifest_file.touch()
+    crate = package("idiomatic-instrumentation", [("instrumentation", "lib")], None)
+    metadata = {"packages": [dict(crate, version="0.1.1", manifest_path=str(manifest_file.resolve()))]}
+    monkeypatch.setattr(
+        subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0, json.dumps(metadata), "")
+    )
+    manifest = manifest_factory.new(tmp_path)
+    assert manifest.shipped() == ("instrumentation",)
+    product = manifest.read("instrumentation")
+    assert product.package == "idiomatic-instrumentation" and product.version == "0.1.1"
+    assert product.publishable and product.command is None and product.targets == ()

@@ -6,6 +6,7 @@ pub struct Off;
 
 impl Instruments for Off {
     type Start = Unmeasured;
+    const COUNTS: bool = false;
 
     #[inline]
     fn enter(&self, _: PointName) -> Self::Start {

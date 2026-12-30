@@ -1,3 +1,7 @@
+## 0.2.5
+
+Offer `instrumentation` alongside `ryo`, `tastemaker` and `asymptote` in manual release dispatches.
+
 ## 0.2.4
 
 Delegate workflow commands to portable features.

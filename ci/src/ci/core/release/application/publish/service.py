@@ -17,6 +17,7 @@ if typing.TYPE_CHECKING:
 from ci.core.release.application.publish.types import Registry
 from ci.core.release.domain.publish.errors import Refused
 from ci.core.release.domain.publish.types import SHARED, Artifact, Product, Request
+from ci.kernel.products.domain.types import required_verified_products
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,7 +40,7 @@ class Service:
                 verified = self.verification.products("HEAD")
             except ValueError as error:
                 raise Refused(f"invalid verification evidence: {error}") from error
-            if product.name not in verified:
+            if not (required_verified_products(product.name) <= verified):
                 raise Refused(
                     f"no successful verification gate on main or its merged PR verified {product.name} at HEAD"
                 )
