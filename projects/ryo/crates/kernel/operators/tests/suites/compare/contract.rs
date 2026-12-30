@@ -65,7 +65,7 @@ fn compare_compiles_and_executes_single_relation_clause() {
     let hits = svc
         .execute(&program, &[relation])
         .expect("compare executes");
-    assert_eq!(hits.len(), expected);
+    assert_eq!(hits.0.len(), expected);
 
     let empty_extract = svc
         .compile_extract_with_capabilities(
@@ -80,8 +80,8 @@ fn compare_compiles_and_executes_single_relation_clause() {
     assert_eq!(svc.extract_is_empty(&empty_extract), Flag::Raised);
     assert!(svc.extract_relations(&empty_extract).is_empty());
     let empty_rows: &[ExtractedRow] = &[];
-    let built: Vec<RelationSet> = svc
+    let built = svc
         .build_relation_sets(&empty_extract, empty_rows)
         .expect("empty extract builds");
-    assert!(built.is_empty());
+    assert!(built.0.is_empty());
 }

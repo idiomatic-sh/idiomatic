@@ -8,9 +8,9 @@ use super::types::{
     SchedulerPoint, WaiterCount,
 };
 use crate::outbound::scheduler::constants::WORKER_STACK_BYTES;
-use crate::outbound::scheduler::interface::SchedulerOutboundPort;
+use crate::outbound::scheduler::interface::{SchedulerOutboundPort, WorkerOutput};
 use crate::outbound::scheduler::types::{
-    ItemIndex, OpenWorkerState, SchedulePlan, StepVerdict, WorkerPolicy,
+    ItemIndex, OpenWorkerState, SchedulePlan, StepVerdict, WorkerOutputs, WorkerPolicy,
 };
 use instrumentation::{Instruments, PointName};
 use std::marker::PhantomData;
@@ -85,7 +85,7 @@ impl<I, S, O, Open, Step, Finish, Panicked, K> SchedulerOutboundPort<I>
     for SchedulerScopedThreadsAdapter<I, S, O, Open, Step, Finish, Panicked, K>
 where
     I: Sync,
-    O: Send,
+    O: WorkerOutput,
     Open: Fn(&I) -> OpenWorkerState<S> + Send + Sync,
     Step: Fn(&I, &mut S, ItemIndex) -> StepVerdict + Send + Sync,
     Finish: Fn(S) -> O + Send + Sync,
@@ -94,7 +94,7 @@ where
 {
     type Output = O;
 
-    fn run_batch(&self, plan: SchedulePlan, input: &I) -> Vec<Self::Output> {
+    fn run_batch(&self, plan: SchedulePlan, input: &I) -> WorkerOutputs<Self::Output> {
         let start = self
             .instruments
             .enter(PointName::from(SchedulerPoint::RunBatch));
@@ -136,6 +136,6 @@ where
             })
         };
         self.instruments.leave(start, &[]);
-        outputs
+        WorkerOutputs(outputs)
     }
 }

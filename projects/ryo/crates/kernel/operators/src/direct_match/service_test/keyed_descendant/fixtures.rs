@@ -20,9 +20,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeLookup,
-    NodeOperator, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken,
-    TokenKindMasks, TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeList, NodeLookup, NodeOperator, ScopedDirectiveList, SemanticEdge, SiblingEdges,
+    SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -58,58 +58,70 @@ pub(super) struct DescTestProvider {
     pub(super) static_names: Vec<Option<&'static str>>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct DescNodeId(usize);
+
+#[derive(Default)]
+pub(super) struct DescTestStorage;
+
 struct DescTestTree<'a>(&'a DescTestProvider);
 
 impl SyntaxTreeServicePort for DescTestTree<'_> {
-    type Node = usize;
+    type Node = DescNodeId;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = TestPreorderWalk<'a, Self, V>
     where
         Self: 'a;
 
-    fn root(&self) -> usize {
-        0
+    fn root(&self) -> Self::Node {
+        DescNodeId(0)
     }
-    fn is_leaf(&self, node: usize) -> Flag {
-        if self.0.nodes[node].children.is_empty() {
+    fn is_leaf(&self, node: Self::Node) -> Flag {
+        if self.0.nodes[node.0].children.is_empty() {
             Flag::Raised
         } else {
             Flag::Lowered
         }
     }
-    fn sibling_edges(&self, _node: usize) -> SiblingEdges {
+    fn sibling_edges(&self, _node: Self::Node) -> SiblingEdges {
         SiblingEdges::Both
     }
-    fn field_child(&self, _node: usize, _field: FieldCode) -> FieldChild<usize> {
+    fn field_child(&self, _node: Self::Node, _field: FieldCode) -> FieldChild<Self::Node> {
         FieldChild::Multiple
     }
-    fn node(&self, node: usize) -> NodeFacts {
-        self.0.nodes[node].facts
+    fn node(&self, node: Self::Node) -> NodeFacts {
+        self.0.nodes[node.0].facts
     }
-    fn node_kind(&self, node: usize) -> KindBits {
-        self.0.nodes[node].facts.kind
+    fn node_kind(&self, node: Self::Node) -> KindBits {
+        self.0.nodes[node.0].facts.kind
     }
-    fn operator(&self, _node: usize) -> NodeOperator {
+    fn operator(&self, _node: Self::Node) -> NodeOperator {
         NodeOperator::Absent
     }
-    fn children(&self, node: usize, out: &mut Vec<usize>) {
-        out.extend_from_slice(&self.0.nodes[node].children);
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
+        out.0.extend(
+            self.0.nodes[node.0]
+                .children
+                .iter()
+                .copied()
+                .map(DescNodeId),
+        );
     }
-    fn field_children(&self, node: usize, field: FieldCode, out: &mut Vec<usize>) {
-        for &child in &self.0.nodes[node].children {
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut NodeList<Self::Node>) {
+        for &child in &self.0.nodes[node.0].children {
             if self.0.nodes[child].facts.field == field {
-                out.push(child);
+                out.0.push(DescNodeId(child));
             }
         }
     }
-    fn tokens(&self, _node: usize, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
-    fn file_tokens(&self, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
+    fn tokens(&self, _node: Self::Node, _selection: TokenSelection, _out: &mut SyntaxTokenList) {}
+    fn file_tokens(&self, _selection: TokenSelection, _out: &mut SyntaxTokenList) {}
     fn has_token_kind(&self, _kind: KindBits) -> Flag {
         Flag::Lowered
     }
-    fn fact(&self, node: usize, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
+    fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         if property == SyntaxProperty::StaticName
-            && let Some(Some(name)) = self.0.static_names.get(node)
+            && let Some(Some(name)) = self.0.static_names.get(node.0)
         {
             return Ok(SyntaxValue::Text(CompactString::from(*name)));
         }
@@ -117,7 +129,7 @@ impl SyntaxTreeServicePort for DescTestTree<'_> {
     }
     fn token_fact(
         &self,
-        _owner: usize,
+        _owner: Self::Node,
         _token: SyntaxToken,
         _property: SyntaxProperty,
     ) -> Result<SyntaxValue, WalkError> {
@@ -134,7 +146,7 @@ impl SyntaxTreeServicePort for DescTestTree<'_> {
         node: Self::Node,
         _span: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         TokenCollectorServicePort::collect_span_tokens(
             &token_collector_factory::new(Off, self),
@@ -156,25 +168,25 @@ impl SyntaxTreeServicePort for DescTestTree<'_> {
         &self,
         _node: Self::Node,
         _edge: SemanticEdge,
-        _ancestors: &mut Vec<Self::Node>,
+        _ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
     fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag {
         Flag::Lowered
     }
-    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn scoped_directives(&self, _out: &mut ScopedDirectiveList) {}
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
-    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<usize>) {}
-    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
-    fn flow_region(&self, _entry: usize) -> Result<FlowRegion, WalkError> {
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut NodeList<Self::Node>) {}
+    fn semantic_diagnostics(&self, _out: &mut DiagnosticSpanList) {}
+    fn flow_region(&self, _entry: Self::Node) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Unsupported)
     }
     fn fact_bytes(
         &self,
-        node: usize,
+        node: Self::Node,
         property: SyntaxProperty,
     ) -> Result<SyntaxFactBytes<'_>, WalkError> {
         harness::test_fact_bytes(self, node, property)
@@ -183,7 +195,12 @@ impl SyntaxTreeServicePort for DescTestTree<'_> {
 
 pub(super) struct DescTestSession<'a, C>(&'a DescTestProvider, &'a mut C);
 
-impl<'a, C> From<(&'a DescTestProvider, TreeSessionContext<'a, C, ()>)> for DescTestSession<'a, C> {
+impl<'a, C>
+    From<(
+        &'a DescTestProvider,
+        TreeSessionContext<'a, C, DescTestStorage>,
+    )> for DescTestSession<'a, C>
+{
     fn from(
         (
             provider,
@@ -191,7 +208,10 @@ impl<'a, C> From<(&'a DescTestProvider, TreeSessionContext<'a, C, ()>)> for Desc
                 consumer,
                 storage: _,
             },
-        ): (&'a DescTestProvider, TreeSessionContext<'a, C, ()>),
+        ): (
+            &'a DescTestProvider,
+            TreeSessionContext<'a, C, DescTestStorage>,
+        ),
     ) -> Self {
         Self(provider, consumer)
     }
@@ -210,13 +230,15 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for DescTestSessio
 }
 
 impl SyntaxTreeProviderServicePort for DescTestProvider {
-    type Storage = ();
+    type Storage = DescTestStorage;
     type Session<'a, C: TreeConsumerServicePort + 'a>
         = DescTestSession<'a, C>
     where
         Self: 'a;
 
-    fn storage(&self) -> Self::Storage {}
+    fn storage(&self) -> Self::Storage {
+        DescTestStorage
+    }
     fn provider_identity(&self) -> ProviderIdentity {
         ProviderIdentity::from(String::from("direct-match-keyed-descendant-provider"))
     }

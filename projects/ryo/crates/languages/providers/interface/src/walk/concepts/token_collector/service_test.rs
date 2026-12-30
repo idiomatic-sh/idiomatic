@@ -8,12 +8,16 @@ use crate::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use crate::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, KindMask, NodeFacts,
-    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenProbe, TokenSelection, TokenSignificance,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    KindMask, NodeFacts, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
+    SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
+    TokenProbe, TokenSelection, TokenSignificance,
 };
 use crate::{ByteSpan, FieldCode, Flag, KindBits, Offset, SyntaxProperty};
 use instrumentation::Off;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct TestNode(usize);
 
 struct TinyTree {
     tokens: [SyntaxToken; 2],
@@ -34,27 +38,27 @@ impl PreorderWalkServicePort for NoopPreorder {
 }
 
 impl SyntaxTreeServicePort for TinyTree {
-    type Node = usize;
+    type Node = TestNode;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = NoopPreorder
     where
         Self: 'a;
 
     fn root(&self) -> Self::Node {
-        0_usize
+        TestNode(0_usize)
     }
 
     fn node(&self, node: Self::Node) -> NodeFacts {
         NodeFacts {
-            kind: KindBits(if node == 0_usize { 1_u16 } else { 2_u16 }),
+            kind: KindBits(if node.0 == 0_usize { 1_u16 } else { 2_u16 }),
             field: FieldCode::NO_FIELD,
             tag: OperatorTag::Absent,
-            span: self.tokens[node].span,
+            span: self.tokens[node.0].span,
         }
     }
 
     fn is_leaf(&self, node: Self::Node) -> Flag {
-        if node == 0_usize {
+        if node.0 == 0_usize {
             Flag::Lowered
         } else {
             Flag::Raised
@@ -69,26 +73,32 @@ impl SyntaxTreeServicePort for TinyTree {
         NodeOperator::Absent
     }
 
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        if node == 0_usize {
-            out.push(1_usize);
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
+        if node.0 == 0_usize {
+            out.0.push(TestNode(1_usize));
         }
     }
 
-    fn field_children(&self, _node: Self::Node, _field: FieldCode, _out: &mut Vec<Self::Node>) {}
+    fn field_children(
+        &self,
+        _node: Self::Node,
+        _field: FieldCode,
+        _out: &mut NodeList<Self::Node>,
+    ) {
+    }
 
     fn field_child(&self, _node: Self::Node, _field: FieldCode) -> FieldChild<Self::Node> {
         FieldChild::Absent
     }
 
-    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        let token = self.tokens[node];
+    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut SyntaxTokenList) {
+        let token = self.tokens[node.0];
         if selection[TokenProbe {
             kind: token.kind,
             significance: token.significance,
         }] == Flag::Raised
         {
-            out.push(token);
+            out.0.push(token);
         }
     }
 
@@ -112,13 +122,13 @@ impl SyntaxTreeServicePort for TinyTree {
         offset
     }
 
-    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn scoped_directives(&self, _out: &mut ScopedDirectiveList) {}
 
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
 
-    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut NodeList<Self::Node>) {}
 
     fn token_fact(
         &self,
@@ -129,7 +139,7 @@ impl SyntaxTreeServicePort for TinyTree {
         Err(WalkError::Unsupported)
     }
 
-    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
+    fn semantic_diagnostics(&self, _out: &mut DiagnosticSpanList) {}
 
     fn has_token_kind(&self, _kind: KindBits) -> Flag {
         Flag::Raised
@@ -148,12 +158,12 @@ impl SyntaxTreeServicePort for TinyTree {
         node: Self::Node,
         _span: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         factory::new(Off, self).collect_span_tokens(node, selection, out);
     }
 
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         factory::new(Off, self).collect_file_tokens(selection, out);
     }
 
@@ -173,7 +183,7 @@ impl SyntaxTreeServicePort for TinyTree {
         &self,
         _node: Self::Node,
         _edge: SemanticEdge,
-        _ancestors: &mut Vec<Self::Node>,
+        _ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
@@ -209,18 +219,18 @@ fn collect_span_and_file_tokens_respect_selection() {
     check(&subject, &tree.tokens);
 }
 
-fn check(subject: &impl TokenCollectorServicePort<Node = usize>, expected: &[SyntaxToken; 2]) {
-    let mut all = Vec::new();
+fn check(subject: &impl TokenCollectorServicePort<Node = TestNode>, expected: &[SyntaxToken; 2]) {
+    let mut all = SyntaxTokenList(Vec::new());
     subject.collect_file_tokens(TokenSelection::All, &mut all);
-    assert_eq!(all, expected);
+    assert_eq!(all.0, expected);
 
-    let mut sig = Vec::new();
-    subject.collect_span_tokens(0_usize, TokenSelection::SignificantOnly, &mut sig);
-    assert_eq!(sig, vec![expected[1]]);
+    let mut sig = SyntaxTokenList(Vec::new());
+    subject.collect_span_tokens(TestNode(0_usize), TokenSelection::SignificantOnly, &mut sig);
+    assert_eq!(sig.0, vec![expected[1]]);
 
     let mut mask = KindMask::EMPTY;
     mask.extend([KindBits(10)]);
-    let mut masked = Vec::new();
+    let mut masked = SyntaxTokenList(Vec::new());
     subject.collect_file_tokens(TokenSelection::Only(mask), &mut masked);
-    assert_eq!(masked, vec![expected[0]]);
+    assert_eq!(masked.0, vec![expected[0]]);
 }

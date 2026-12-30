@@ -25,9 +25,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeLookup,
-    NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxFactBytes,
-    SyntaxToken, TokenKindMasks, TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList, SemanticEdge,
+    SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::token_collector::factory as token_collector_factory;
 use ryo_language::walk::concepts::token_collector::interface::TokenCollectorServicePort;
@@ -43,9 +43,14 @@ mod bounded_fanout;
 mod dead_branch_pruning;
 mod multi_branch;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct TinyNode(usize);
+
 struct TinyWalk;
 
-impl<'a, V: PreorderVisitorServicePort<usize> + 'a> From<(&'a TinyTree, &'a mut V)> for TinyWalk {
+impl<'a, V: PreorderVisitorServicePort<TinyNode> + 'a> From<(&'a TinyTree, &'a mut V)>
+    for TinyWalk
+{
     fn from((_tree, _visitor): (&'a TinyTree, &'a mut V)) -> Self {
         Self
     }
@@ -59,23 +64,23 @@ impl PreorderWalkServicePort for TinyWalk {
 
 struct TinyTree {
     nodes: Vec<NodeFacts>,
-    field_child: FieldChild<usize>,
+    field_child: FieldChild<TinyNode>,
     edges: SiblingEdges,
 }
 
 impl SyntaxTreeServicePort for TinyTree {
-    type Node = usize;
+    type Node = TinyNode;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = TinyWalk
     where
         Self: 'a;
 
     fn root(&self) -> Self::Node {
-        0
+        TinyNode(0)
     }
 
     fn node(&self, node: Self::Node) -> NodeFacts {
-        self.nodes.get(node).copied().unwrap_or(NodeFacts {
+        self.nodes.get(node.0).copied().unwrap_or(NodeFacts {
             kind: KindBits(0),
             field: FieldCode(0),
             span: ByteSpan {
@@ -94,13 +99,19 @@ impl SyntaxTreeServicePort for TinyTree {
         Flag::Raised
     }
 
-    fn children(&self, _node: Self::Node, _out: &mut Vec<Self::Node>) {}
+    fn children(&self, _node: Self::Node, _out: &mut NodeList<Self::Node>) {}
 
     fn field_child(&self, _node: Self::Node, _field: FieldCode) -> FieldChild<Self::Node> {
         self.field_child
     }
 
-    fn field_children(&self, _node: Self::Node, _field: FieldCode, _out: &mut Vec<Self::Node>) {}
+    fn field_children(
+        &self,
+        _node: Self::Node,
+        _field: FieldCode,
+        _out: &mut NodeList<Self::Node>,
+    ) {
+    }
 
     fn sibling_edges(&self, _node: Self::Node) -> SiblingEdges {
         self.edges
@@ -110,7 +121,7 @@ impl SyntaxTreeServicePort for TinyTree {
         NodeOperator::Absent
     }
 
-    fn tokens(&self, _node: Self::Node, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
+    fn tokens(&self, _node: Self::Node, _selection: TokenSelection, _out: &mut SyntaxTokenList) {}
 
     fn fact(&self, _node: Self::Node, _property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         Ok(SyntaxValue::Absent)
@@ -133,7 +144,7 @@ impl SyntaxTreeServicePort for TinyTree {
         Ok(SyntaxFactBytes::Absent)
     }
 
-    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
+    fn semantic_diagnostics(&self, _out: &mut DiagnosticSpanList) {}
 
     fn has_token_kind(&self, _kind: KindBits) -> Flag {
         Flag::Lowered
@@ -147,13 +158,13 @@ impl SyntaxTreeServicePort for TinyTree {
         offset
     }
 
-    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn scoped_directives(&self, _out: &mut ScopedDirectiveList) {}
 
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
 
-    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut NodeList<Self::Node>) {}
 
     fn flow_region(&self, _node: Self::Node) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Library)
@@ -164,7 +175,7 @@ impl SyntaxTreeServicePort for TinyTree {
         node: Self::Node,
         _span: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         TokenCollectorServicePort::collect_span_tokens(
             &token_collector_factory::new(Off, self),
@@ -174,7 +185,7 @@ impl SyntaxTreeServicePort for TinyTree {
         );
     }
 
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         TokenCollectorServicePort::collect_file_tokens(
             &token_collector_factory::new(Off, self),
             selection,
@@ -198,7 +209,7 @@ impl SyntaxTreeServicePort for TinyTree {
         &self,
         _node: Self::Node,
         _edge: SemanticEdge,
-        _ancestors: &mut Vec<Self::Node>,
+        _ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
@@ -333,7 +344,7 @@ struct DispatchFixture<'a> {
     program: &'a DirectProgram,
     tree: &'a TinyTree,
     active: ActiveScreenView<'a>,
-    ancestors: &'a [AncestorFrame<usize>],
+    ancestors: &'a [AncestorFrame<TinyNode>],
     source: &'a [u8],
 }
 
@@ -353,8 +364,8 @@ where
                 program: fixture.program,
                 source: SourceBytes(fixture.source),
                 ancestors: fixture.ancestors,
-                root: 0,
-                root_facts: fixture.tree.node(0),
+                root: TinyNode(0),
+                root_facts: fixture.tree.node(TinyNode(0)),
                 nbytes: SourceBytes(fixture.source),
                 trie_id,
                 active_guards: ScopedGuardMask(0),
@@ -492,7 +503,7 @@ fn root_fast_path_handles_single_leaf_leaf_split_parent_and_dead_root() {
         "root Parent miss runs wildcard"
     );
     let ancestors = [AncestorFrame {
-        node: 1,
+        node: TinyNode(1),
         kind: KindBits(9),
     }];
     let with_parent = DispatchFixture {
@@ -530,8 +541,8 @@ where
             program: fixture.program,
             source: SourceBytes(fixture.source),
             ancestors: fixture.ancestors,
-            root: 0,
-            root_facts: fixture.tree.node(0),
+            root: TinyNode(0),
+            root_facts: fixture.tree.node(TinyNode(0)),
             nbytes: SourceBytes(fixture.source),
             trie_id,
             active_guards: ScopedGuardMask(0),
@@ -574,7 +585,7 @@ fn reset_to_root_keeps_the_deferred_child_and_restores_the_outer_wildcard() {
     tree.nodes[0].span.end = Offset::from(8_u32);
     tree.nodes[1].span.start = Offset::from(4_u32);
     tree.nodes[1].span.end = Offset::from(8_u32);
-    tree.field_child = FieldChild::Single(1);
+    tree.field_child = FieldChild::Single(TinyNode(1));
     let split = |word: &[u8], next| TrieNode::Split {
         key: SplitKey::Text(test_text_trie_one(word, next)),
         wildcard: TRIE_EMPTY,
@@ -625,4 +636,69 @@ fn reset_to_root_keeps_the_deferred_child_and_restores_the_outer_wildcard() {
     let mut hits = Vec::new();
     run_with(&factory::new(Off), &req, TrieId(7), &mut hits);
     assert_eq!(hits, vec![ClauseId(0), ClauseId(1), ClauseId(2)]);
+}
+
+#[test]
+fn r9_p0_4_multi_leaf_runtime_override_and_gate_fail_closed() {
+    let (tree, _) = fast_path_test_program();
+    let gate = CLAUSE_FAST_GATE_EMPTY;
+    let svc = factory::new(Off);
+    let admitted = [BitWord(0b111_u64)];
+    let live = [BitWord(u64::MAX)];
+    let view = active_view(&admitted, &live);
+
+    // 1. Out-of-bounds override range on multi-leaf fails closed with WalkError::Library.
+    let bad_override_leaf = TrieNode::Leaf(MultiLeafData {
+        clauses: test_clause_set(&[0_u16, 1_u16]),
+        overrides_start: 4,
+        overrides_len: 1,
+    });
+    let prog_bad_range = empty_program_with_arena(vec![bad_override_leaf], vec![gate; 2]);
+    let fix_bad_range = DispatchFixture {
+        program: &prog_bad_range,
+        tree: &tree,
+        active: view,
+        ancestors: &[],
+        source: b"ping",
+    };
+    let mut out = Vec::new();
+    assert_eq!(
+        dispatch_err(&svc, &fix_bad_range, TrieId(0), &mut out),
+        Err(WalkError::Library)
+    );
+
+    // 2. Missing fast_gates entry on multi-leaf with overrides fails closed with WalkError::Library.
+    let missing_gate_override_leaf = TrieNode::Leaf(MultiLeafData {
+        clauses: test_clause_set(&[0_u16, 1_u16]),
+        overrides_start: 0,
+        overrides_len: 1,
+    });
+    let prog_missing_gate_ov =
+        empty_program_with_arena(vec![missing_gate_override_leaf], vec![gate]);
+    let fix_missing_ov = DispatchFixture {
+        program: &prog_missing_gate_ov,
+        tree: &tree,
+        active: view,
+        ancestors: &[],
+        source: b"ping",
+    };
+    assert_eq!(
+        dispatch_err(&svc, &fix_missing_ov, TrieId(0), &mut out),
+        Err(WalkError::Library)
+    );
+
+    // 3. Missing fast_gates entry on plain multi-leaf also fails closed with WalkError::Library.
+    let plain_missing_gate_leaf = TrieNode::Leaf(test_plain_leaf(&[0_u16, 1_u16]));
+    let prog_missing_plain = empty_program_with_arena(vec![plain_missing_gate_leaf], vec![gate]);
+    let fix_missing_plain = DispatchFixture {
+        program: &prog_missing_plain,
+        tree: &tree,
+        active: view,
+        ancestors: &[],
+        source: b"ping",
+    };
+    assert_eq!(
+        dispatch_err(&svc, &fix_missing_plain, TrieId(0), &mut out),
+        Err(WalkError::Library)
+    );
 }

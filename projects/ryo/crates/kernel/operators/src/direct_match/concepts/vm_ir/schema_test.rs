@@ -14,16 +14,14 @@ fn vm_ir_schema_conversions_preserve_variants_and_defaults() {
     assert_eq!(CLAUSE_FAST_GATE_EMPTY.flags, 0);
     assert_eq!(DESCEND_BITS_EMPTY.0, [0_u64; 16]);
 
-    let needle = CompiledNeedle::from(Box::<[u8]>::from(*b"abc"));
-    assert!(matches!(needle, CompiledNeedle::Finder(_, _)));
-    assert!(matches!(
-        CompiledNeedle::from(Box::<[u8]>::from(*b"x")),
-        CompiledNeedle::Byte(b'x')
-    ));
-    assert!(matches!(
-        CompiledNeedle::from(Box::<[u8]>::from([])),
-        CompiledNeedle::Empty
-    ));
+    assert_eq!(CompiledNeedle::Empty.as_ref(), b"");
+    assert_eq!(CompiledNeedle::NonAscii.as_ref(), b"");
+    assert_eq!(CompiledNeedle::Byte(b'x').as_ref(), b"x");
+    assert!(
+        size_of::<CompiledNeedle>() <= 32,
+        "CompiledNeedle grew to {} bytes",
+        size_of::<CompiledNeedle>()
+    );
 
     assert!(
         size_of::<TrieNode>() <= 48,
@@ -36,6 +34,5 @@ fn vm_ir_schema_conversions_preserve_variants_and_defaults() {
         InlineKindsMatch::from(&filter),
         InlineKindsMatch::Inline(_)
     ));
-    assert_eq!(needle.as_ref(), b"abc");
     assert_eq!(TokenSelection::from(&TokScope::All), TokenSelection::All);
 }

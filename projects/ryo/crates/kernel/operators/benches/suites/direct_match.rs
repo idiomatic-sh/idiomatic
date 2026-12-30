@@ -6,7 +6,7 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort as _;
 use ryo_language::{ByteSpan, Count, Flag, NameText, Offset};
-use ryo_operators::compare::schema::{ExtractProgram, ExtractedRow};
+use ryo_operators::compare::schema::{ExtractProgram, ExtractedRowList};
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort;
 use ryo_operators::direct_match::concepts::evaluator::interface::EvaluatorServicePort;
 use ryo_operators::direct_match::concepts::flow_reachability::interface::FlowReachabilityServicePort;
@@ -253,7 +253,7 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
         ByteSlice::from(source.as_bytes()),
     )
     .map_err(|error| ReplayError::new(error.to_string()))?;
-    let mut rows: Vec<ExtractedRow> = Vec::new();
+    let mut rows = ExtractedRowList(Vec::new());
     DirectMatchServicePort::extract_rows(
         &mut exec,
         &empty_extract,
@@ -671,7 +671,7 @@ impl ReplayCase<RecordingKit> for FlowReachabilityReplay {
         );
         let spans = FlowReachabilityServicePort::paths(&reach, &flow, Count(0), &query, owner)
             .map_err(|error| ReplayError::new(error.to_string()))?;
-        Ok(spans.len())
+        Ok(spans.0.len())
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

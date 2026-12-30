@@ -30,7 +30,7 @@ where
         node: T::Node,
         selection: TokenSelection,
     ) -> Count {
-        let base = self.state.toks_buf.len();
+        let base = self.state.toks_buf.0.len();
         if self.state.cache_root_tokens == RootTokenCache::Cache
             && step.extra_ancestors.is_empty()
             && self.state.root_node == RootNode::Bound(node)
@@ -43,17 +43,19 @@ where
                     self.state.root_tokens_state = RootTokenState::Cached(selection);
                     self.state
                         .toks_buf
-                        .extend_from_slice(&self.state.root_tokens);
+                        .0
+                        .extend_from_slice(&self.state.root_tokens.0);
                     return Count(base);
                 }
                 RootTokenState::Cached(cached) if cached == selection => {
                     self.state
                         .toks_buf
-                        .extend_from_slice(&self.state.root_tokens);
+                        .0
+                        .extend_from_slice(&self.state.root_tokens.0);
                     return Count(base);
                 }
                 RootTokenState::Cached(TokenSelection::All) => {
-                    for &tok in &self.state.root_tokens {
+                    for &tok in &self.state.root_tokens.0 {
                         let keep = match selection {
                             TokenSelection::All => true,
                             TokenSelection::SignificantOnly => {
@@ -62,7 +64,7 @@ where
                             TokenSelection::Only(mask) => mask[tok.kind] == Flag::Raised,
                         };
                         if keep {
-                            self.state.toks_buf.push(tok);
+                            self.state.toks_buf.0.push(tok);
                         }
                     }
                     return Count(base);
@@ -83,7 +85,7 @@ where
         owner: T::Node,
         evict: Count,
     ) {
-        let node_base = Count(self.state.nodes_buf.len());
+        let node_base = Count(self.state.nodes_buf.0.len());
         self.tree.children(owner, &mut self.state.nodes_buf);
         let view = self
             .state
@@ -98,12 +100,12 @@ where
             Some(DirectItemsGranularity::SignificantTokens) => {
                 self.load_toks(step, owner, TokenSelection::SignificantOnly)
             }
-            Some(DirectItemsGranularity::NodesOnly) | None => Count(self.state.toks_buf.len()),
+            Some(DirectItemsGranularity::NodesOnly) | None => Count(self.state.toks_buf.0.len()),
         };
         self.state.clear_field_counts();
         if let Some(slot) = self.state.direct_items.slots.get_mut(evict.0)
-            && let Some(nodes) = self.state.nodes_buf.get(node_base.0..)
-            && let Some(tokens) = self.state.toks_buf.get(tok_base.0..)
+            && let Some(nodes) = self.state.nodes_buf.0.get(node_base.0..)
+            && let Some(tokens) = self.state.toks_buf.0.get(tok_base.0..)
         {
             let items = &mut slot.active.items;
             items.reserve(nodes.len() + tokens.len());
@@ -150,10 +152,10 @@ where
         axis: &mut AxisEval<'_, '_, '_, T::Node>,
         req: FieldNodeResolved<'_, T::Node>,
     ) -> Result<AxisStep, WalkError> {
-        let node_base = Count(self.state.nodes_buf.len());
+        let node_base = Count(self.state.nodes_buf.0.len());
         self.tree
             .field_children(req.owner_node, req.field, &mut self.state.nodes_buf);
-        let node_end = self.state.nodes_buf.len();
+        let node_end = self.state.nodes_buf.0.len();
         if node_base.0 == node_end {
             return Ok(AxisStep::More);
         }
@@ -173,7 +175,7 @@ where
         }
         let mut res = Ok(AxisStep::More);
         for idx in node_base.0..node_end {
-            let Some(&child) = self.state.nodes_buf.get(idx) else {
+            let Some(&child) = self.state.nodes_buf.0.get(idx) else {
                 break;
             };
             let child_kind = self.tree.node_kind(child);
@@ -323,9 +325,9 @@ where
                 .extend_from_slice(axis.run.step.extra_ancestors);
             axis.run.step.extra_ancestors.clear();
         }
-        let buf_len = self.state.nodes_buf.len();
+        let buf_len = self.state.nodes_buf.0.len();
         for idx in node_base.0..buf_len {
-            let Some(&anc_node) = self.state.nodes_buf.get(idx) else {
+            let Some(&anc_node) = self.state.nodes_buf.0.get(idx) else {
                 break;
             };
             axis.run.step.extra_ancestors.push(AncestorFrame {
@@ -396,7 +398,7 @@ where
         } else {
             Flag::Lowered
         };
-        let node_base = Count(self.state.nodes_buf.len());
+        let node_base = Count(self.state.nodes_buf.0.len());
         let probe_first = use_memo && track == Flag::Raised && !self.state.sem_neg_memo.is_empty();
         let lookup = if probe_first || track == Flag::Lowered {
             self.tree.semantic_edge(owner_node, data.edge)

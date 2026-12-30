@@ -1,9 +1,10 @@
 //! Pure read-only language facts for one parsed file.
 
 use super::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
-    NodeLookup, NodeOperator, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxFactBytes,
-    SyntaxToken, TokenKindMasks, TokenSelection, WalkDecision,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, ScopedDirectiveList, SemanticEdge,
+    SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks, TokenSelection,
+    WalkDecision,
 };
 use crate::connection::errors::WalkError;
 use crate::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
@@ -114,10 +115,10 @@ pub trait SyntaxTreeServicePort {
     fn operator(&self, node: Self::Node) -> NodeOperator;
 
     /// Append direct child productions of `node` in grammar order into `out`.
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>);
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>);
 
     /// Append direct child productions of `node` occupying `field` in grammar order into `out`.
-    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>);
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut NodeList<Self::Node>);
 
     /// Resolve a singleton direct child production occupying `field` without allocating a buffer.
     ///
@@ -127,7 +128,7 @@ pub trait SyntaxTreeServicePort {
 
     /// Append direct lexical tokens and trivia owned by `node` (excluding tokens inside
     /// direct child productions) matching `selection` in byte order into `out`.
-    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>);
+    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut SyntaxTokenList);
 
     /// Append all lexical tokens and trivia owned by `node` or any of its descendants
     /// matching `selection` into `out`.
@@ -140,14 +141,14 @@ pub trait SyntaxTreeServicePort {
         node: Self::Node,
         span: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     );
 
     /// Append all lexical tokens and trivia in the file matching `selection` into `out`.
     ///
     /// Adapters with a flat token buffer implement this in O(T) without walking the AST;
     /// other adapters delegate to `walk::concepts::token_collector`.
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>);
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList);
 
     /// Resolve a language fact for `node` lazily on demand.
     ///
@@ -167,7 +168,7 @@ pub trait SyntaxTreeServicePort {
     ) -> Result<SyntaxValue, WalkError>;
 
     /// Collect semantic syntax-error spans when diagnostic verification is explicitly requested.
-    fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>);
+    fn semantic_diagnostics(&self, out: &mut DiagnosticSpanList);
 
     /// Guaranteed-absent AST kind bitset for this file when supported by this adapter.
     fn absent_node_mask(&self) -> AbsentNodeMask;
@@ -188,13 +189,13 @@ pub trait SyntaxTreeServicePort {
     fn logical_line_end(&self, offset: Offset) -> Offset;
 
     /// Append scoped syntax attribute directives declared in this file into `out`.
-    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>);
+    fn scoped_directives(&self, out: &mut ScopedDirectiveList);
 
     /// File-level semantic summary bitmask when supported by this adapter.
     fn semantic_summary(&self) -> FileSemanticSummary;
 
     /// Append indexed semantic binding nodes matching `filter` into `out` in `O(matching_bindings)` time.
-    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<Self::Node>);
+    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut NodeList<Self::Node>);
 
     /// Control-flow region reachable from `entry`, materialized lazily per region.
     ///
@@ -213,7 +214,7 @@ pub trait SyntaxTreeServicePort {
         &self,
         node: Self::Node,
         edge: SemanticEdge,
-        ancestors: &mut Vec<Self::Node>,
+        ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node>;
 
     /// Fast O(1) presence test for a semantic link (`Declaration` or `Shadowed`) without

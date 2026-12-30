@@ -25,9 +25,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, KindMask, NodeFacts,
-    NodeInterest, NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge,
-    SiblingEdges, SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    KindMask, NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag,
+    ScopedDirectiveList, SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList,
+    TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -493,19 +494,19 @@ where
         }
     }
 
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        tree::children(self.nodes, node, out);
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
+        tree::children(self.nodes, node, &mut out.0);
     }
 
-    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
-        tree::field_children(self.nodes, node, field, out);
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut NodeList<Self::Node>) {
+        tree::field_children(self.nodes, node, field, &mut out.0);
     }
 
     fn field_child(&self, node: Self::Node, field: FieldCode) -> FieldChild<Self::Node> {
         tree::field_child(self.nodes, node, field)
     }
 
-    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut SyntaxTokenList) {
         let bucketed = self
             .direct_tokens
             .get_or_init(|| tokens::bucket_direct_tokens(self.nodes, self.lexemes));
@@ -517,7 +518,7 @@ where
         let Some(slice) = bucketed.tokens.get(start..end) else {
             return;
         };
-        tokens::filter_slice(slice, selection, out);
+        tokens::filter_slice(slice, selection, &mut out.0);
     }
 
     fn span_tokens(
@@ -525,7 +526,7 @@ where
         node: Self::Node,
         span: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         if let RecordLookup::Found(rec) = tree::record(self.nodes, node) {
             let effective = if span.end > span.start {
@@ -536,12 +537,12 @@ where
             } else {
                 rec.span
             };
-            tokens::push_span_lexemes(self.lexemes, effective, selection, out);
+            tokens::push_span_lexemes(self.lexemes, effective, selection, &mut out.0);
         }
     }
 
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        tokens::push_lexemes(self.lexemes, selection, out);
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
+        tokens::push_lexemes(self.lexemes, selection, &mut out.0);
     }
 
     #[inline]
@@ -678,9 +679,9 @@ where
         )
     }
 
-    fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>) {
-        out.clear();
-        out.extend_from_slice(self.diagnostics);
+    fn semantic_diagnostics(&self, out: &mut DiagnosticSpanList) {
+        out.0.clear();
+        out.0.extend_from_slice(self.diagnostics);
     }
 
     #[inline]
@@ -712,8 +713,8 @@ where
     }
 
     #[inline]
-    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
-        out.clear();
+    fn scoped_directives(&self, out: &mut ScopedDirectiveList) {
+        out.0.clear();
     }
 
     #[inline]
@@ -722,7 +723,7 @@ where
     }
 
     #[inline]
-    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut NodeList<Self::Node>) {
         match filter {
             BindingNodeFilter::ZeroRead
             | BindingNodeFilter::ZeroValueRead
@@ -731,7 +732,7 @@ where
             | BindingNodeFilter::AlternativeDeclarations
             | BindingNodeFilter::Shadowed
             | BindingNodeFilter::WriteWithoutRead
-            | BindingNodeFilter::AllBindings => out.clear(),
+            | BindingNodeFilter::AllBindings => out.0.clear(),
         }
     }
 
@@ -751,12 +752,12 @@ where
         &self,
         node: Self::Node,
         edge: SemanticEdge,
-        ancestors: &mut Vec<Self::Node>,
+        ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         let NodeLookup::Found(target) = self.semantic_edge(node, edge) else {
             return NodeLookup::Absent;
         };
-        scope::push_ancestors(target, self.nodes, ancestors);
+        scope::push_ancestors(target, self.nodes, &mut ancestors.0);
         NodeLookup::Found(target)
     }
 

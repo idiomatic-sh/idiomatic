@@ -23,7 +23,7 @@ use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factor
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingAccess, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    NodeLookup, SemanticEdge, SiblingEdges, TokenSelection,
+    NodeList, NodeLookup, SemanticEdge, SiblingEdges, SyntaxTokenList, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort as _, SyntaxTreeSessionServicePort as _,
@@ -86,7 +86,7 @@ where
         let assign_kind = syntax_types::kind_bits(Kind::Node(Node::VariableAssignment));
         let fn_kind = syntax_types::kind_bits(Kind::Node(Node::FunctionDefinition));
         let mut stack = vec![self.1.root()];
-        let mut children = Vec::new();
+        let mut children = NodeList(Vec::new());
 
         while let Some(node) = stack.pop() {
             let node_facts = self.1.node(node);
@@ -96,27 +96,27 @@ where
                 if name == SyntaxValue::Text("x".into())
                     && access == SyntaxValue::BindingAccess(BindingAccess::Read)
                 {
-                    let mut ancs = Vec::new();
+                    let mut ancs = NodeList(Vec::new());
                     if let NodeLookup::Found(decl) = self.1.semantic_edge_with_ancestors(
                         node,
                         SemanticEdge::Declaration,
                         &mut ancs,
                     ) {
                         assert_eq!(self.1.node(decl).kind, assign_kind);
-                        assert!(ancs.first().copied() == Some(self.1.root()));
+                        assert!(ancs.0.first().copied() == Some(self.1.root()));
                         self.0.var_decls += 1;
                     }
                 }
                 if name == SyntaxValue::Text("x".into())
                     && access == SyntaxValue::BindingAccess(BindingAccess::Declaration)
                 {
-                    let mut ancs = Vec::new();
+                    let mut ancs = NodeList(Vec::new());
                     if let NodeLookup::Found(outer) =
                         self.1
                             .semantic_edge_with_ancestors(node, SemanticEdge::Shadowed, &mut ancs)
                     {
                         assert_eq!(self.1.node(outer).kind, assign_kind);
-                        assert!(ancs.first().copied() == Some(self.1.root()));
+                        assert!(ancs.0.first().copied() == Some(self.1.root()));
                         self.0.shadows += 1;
                     }
                 }
@@ -134,9 +134,9 @@ where
             } else {
                 // Other AST kinds.
             }
-            children.clear();
+            children.0.clear();
             self.1.children(node, &mut children);
-            for child in children.iter().rev().copied() {
+            for child in children.0.iter().rev().copied() {
                 stack.push(child);
             }
         }
@@ -342,32 +342,32 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for HeredocInspectWalk<'_, T>
         let ws_tok = syntax_types::kind_bits(Kind::Extra(Extra::Whitespace));
 
         let mut stack = vec![self.1.root()];
-        let mut children = Vec::new();
-        let mut toks = Vec::new();
+        let mut children = NodeList(Vec::new());
+        let mut toks = SyntaxTokenList(Vec::new());
         while let Some(node) = stack.pop() {
             let kind = self.1.node(node).kind;
-            toks.clear();
+            toks.0.clear();
             self.1.tokens(node, TokenSelection::All, &mut toks);
             if kind == pipe_node {
-                for tok in &toks {
+                for tok in &toks.0 {
                     if tok.kind == pipe_tok {
                         self.0.pipeline_pipes = self.0.pipeline_pipes.saturating_add(1_usize);
                     }
                 }
             } else if kind == list_node {
-                for tok in &toks {
+                for tok in &toks.0 {
                     if tok.kind == or_tok {
                         self.0.list_or_ors = self.0.list_or_ors.saturating_add(1_usize);
                     }
                 }
             } else if kind == if_node {
-                for tok in &toks {
+                for tok in &toks.0 {
                     if tok.kind == fi_tok {
                         self.0.if_fis = self.0.if_fis.saturating_add(1_usize);
                     }
                 }
             } else if kind == heredoc_node {
-                for tok in &toks {
+                for tok in &toks.0 {
                     if tok.kind != shl_tok && tok.kind != strip_tok && tok.kind != ws_tok {
                         self.0.heredoc_leaked_tokens =
                             self.0.heredoc_leaked_tokens.saturating_add(1_usize);
@@ -376,9 +376,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for HeredocInspectWalk<'_, T>
             } else {
                 // Other AST kinds.
             }
-            children.clear();
+            children.0.clear();
             self.1.children(node, &mut children);
-            for &child in children.iter().rev() {
+            for &child in children.0.iter().rev() {
                 stack.push(child);
             }
         }
@@ -592,21 +592,21 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for CapabilityAuditWalk<'_, T
         let root = self.1.root();
         let mut leaf_pair = None;
         let mut stack = vec![root];
-        let mut children = Vec::new();
-        let mut toks = Vec::new();
+        let mut children = NodeList(Vec::new());
+        let mut toks = SyntaxTokenList(Vec::new());
         while let Some(node) = stack.pop() {
-            toks.clear();
+            toks.0.clear();
             self.1
                 .tokens(node, TokenSelection::SignificantOnly, &mut toks);
-            if let Some(&tok) = toks.first()
+            if let Some(&tok) = toks.0.first()
                 && self.1.node(node).span == tok.span
             {
                 leaf_pair = Some((node, tok));
                 break;
             }
-            children.clear();
+            children.0.clear();
             self.1.children(node, &mut children);
-            for &child in children.iter().rev() {
+            for &child in children.0.iter().rev() {
                 stack.push(child);
             }
         }

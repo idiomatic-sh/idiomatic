@@ -290,9 +290,9 @@ impl TokenPlanBuilder<'_> {
     fn stream_all_with_adj(&mut self, source: SourceBytes<'_>) {
         let mut prev_any = PrevTokenKind::None;
         let mut prev_sig = PrevTokenKind::None;
-        let prechecked = self.scratch.tok_precheck.len();
+        let prechecked = self.scratch.tok_precheck.0.len();
         for idx in 0..prechecked {
-            let Some(&tok) = self.scratch.tok_precheck.get(idx) else {
+            let Some(&tok) = self.scratch.tok_precheck.0.get(idx) else {
                 continue;
             };
             let adj = prev_any == PrevTokenKind::Kind(tok.kind)
@@ -323,9 +323,9 @@ impl TokenPlanBuilder<'_> {
     /// Stream buffered significant tokens, dispatching only consecutive same-kind `prior` pairs.
     fn stream_prior_adj_only(&mut self, source: SourceBytes<'_>) {
         let mut prev_sig = PrevTokenKind::None;
-        let prechecked = self.scratch.tok_precheck.len();
+        let prechecked = self.scratch.tok_precheck.0.len();
         for idx in 0..prechecked {
-            let Some(&tok) = self.scratch.tok_precheck.get(idx) else {
+            let Some(&tok) = self.scratch.tok_precheck.0.get(idx) else {
                 continue;
             };
             let adj = prev_sig == PrevTokenKind::Kind(tok.kind);
@@ -345,9 +345,9 @@ impl TokenPlanBuilder<'_> {
 
     /// Stream pre-filtered non-adjacent tokens without adjacency tracking.
     fn stream_non_adj_only(&mut self, source: SourceBytes<'_>) {
-        let prechecked = self.scratch.tok_precheck.len();
+        let prechecked = self.scratch.tok_precheck.0.len();
         for idx in 0..prechecked {
-            let Some(&tok) = self.scratch.tok_precheck.get(idx) else {
+            let Some(&tok) = self.scratch.tok_precheck.0.get(idx) else {
                 continue;
             };
             let observed = ObservedToken {
@@ -548,9 +548,9 @@ impl<T: SyntaxTreeServicePort> TablePrepareCtx<'_, T> {
             if scratch.active_tok_spans.capacity() > TOK_PRECHECK_RETAIN_CAP {
                 scratch.active_tok_spans.shrink_to(TOK_PRECHECK_RETAIN_CAP);
             }
-            scratch.tok_precheck.clear();
-            if scratch.tok_precheck.capacity() > TOK_PRECHECK_RETAIN_CAP {
-                scratch.tok_precheck.shrink_to(TOK_PRECHECK_RETAIN_CAP);
+            scratch.tok_precheck.0.clear();
+            if scratch.tok_precheck.0.capacity() > TOK_PRECHECK_RETAIN_CAP {
+                scratch.tok_precheck.0.shrink_to(TOK_PRECHECK_RETAIN_CAP);
             }
         }
         let mut state = empty_plan_state();
@@ -580,18 +580,18 @@ impl<T: SyntaxTreeServicePort> TablePrepareCtx<'_, T> {
             if builder.state.any_wildcard_precheck == Flag::Raised
                 || builder.state.any_prev_adj == Flag::Raised
             {
-                builder.scratch.tok_precheck.clear();
+                builder.scratch.tok_precheck.0.clear();
                 tree.file_tokens(TokenSelection::All, &mut builder.scratch.tok_precheck);
                 builder.stream_all_with_adj(source);
             } else if builder.state.any_prior_adj == Flag::Raised {
-                builder.scratch.tok_precheck.clear();
+                builder.scratch.tok_precheck.0.clear();
                 tree.file_tokens(
                     TokenSelection::SignificantOnly,
                     &mut builder.scratch.tok_precheck,
                 );
                 builder.stream_prior_adj_only(source);
                 if builder.state.any_non_adj == Flag::Raised {
-                    builder.scratch.tok_precheck.clear();
+                    builder.scratch.tok_precheck.0.clear();
                     tree.file_tokens(
                         TokenSelection::Only(builder.state.non_adj_precheck_mask),
                         &mut builder.scratch.tok_precheck,
@@ -599,7 +599,7 @@ impl<T: SyntaxTreeServicePort> TablePrepareCtx<'_, T> {
                     builder.stream_non_adj_only(source);
                 }
             } else {
-                builder.scratch.tok_precheck.clear();
+                builder.scratch.tok_precheck.0.clear();
                 tree.file_tokens(
                     TokenSelection::Only(builder.state.non_adj_precheck_mask),
                     &mut builder.scratch.tok_precheck,

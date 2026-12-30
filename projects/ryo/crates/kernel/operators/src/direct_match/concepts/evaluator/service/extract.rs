@@ -230,7 +230,7 @@ where
                 .scoped_directives(&mut self.extract.out.scoped_directives);
             self.extract.out.scoped_directives_loaded = Flag::Raised;
         }
-        &self.extract.out.scoped_directives
+        &self.extract.out.scoped_directives.0
     }
 
     /// Record one surviving extraction row with canonical attribute, exclusion, and directive tracking.

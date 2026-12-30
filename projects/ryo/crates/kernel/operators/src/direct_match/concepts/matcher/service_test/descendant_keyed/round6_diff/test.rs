@@ -9,7 +9,7 @@ use super::super::super::super::interface::{
 };
 use super::super::super::super::service::{MatcherService, MatcherSessionService};
 use super::super::super::super::types::{NodeStep, RootTokenCache, VmMatchTarget};
-use super::super::fixtures::{self, ChainNode, ChainTree};
+use super::super::fixtures::{self, ChainNode, ChainNodeId, ChainTree};
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use crate::direct_match::concepts::evaluator;
@@ -51,7 +51,7 @@ impl Lcg {
     }
 }
 
-type RootAncEntry = (usize, Vec<AncestorFrame<usize>>);
+type RootAncEntry = (ChainNodeId, Vec<AncestorFrame<ChainNodeId>>);
 
 fn generate_adversarial_tree(seed: u64) -> (ChainTree, Vec<RootAncEntry>) {
     let mut rng = Lcg(seed);
@@ -61,7 +61,7 @@ fn generate_adversarial_tree(seed: u64) -> (ChainTree, Vec<RootAncEntry>) {
         name: None,
     }];
     let mut block_roots = Vec::new();
-    let mut work: Vec<(usize, usize, Vec<AncestorFrame<usize>>)> = vec![(0, 0, Vec::new())];
+    let mut work: Vec<(usize, usize, Vec<AncestorFrame<ChainNodeId>>)> = vec![(0, 0, Vec::new())];
     while let Some((parent_id, depth, anc)) = work.pop() {
         if nodes.len() > 48 || depth >= 5 {
             continue;
@@ -69,7 +69,7 @@ fn generate_adversarial_tree(seed: u64) -> (ChainTree, Vec<RootAncEntry>) {
         let child_count = 1 + rng.next_usize(3);
         let mut child_anc = anc;
         child_anc.push(AncestorFrame {
-            node: parent_id,
+            node: ChainNodeId(parent_id),
             kind: nodes[parent_id].facts.kind,
         });
         for _ in 0..child_count {
@@ -96,7 +96,7 @@ fn generate_adversarial_tree(seed: u64) -> (ChainTree, Vec<RootAncEntry>) {
                     children: Vec::new(),
                     name: None,
                 });
-                block_roots.push((id, child_anc.clone()));
+                block_roots.push((ChainNodeId(id), child_anc.clone()));
                 work.push((id, depth + 1, child_anc.clone()));
             } else if roll == 3 {
                 nodes[parent_id].children.push(id);
@@ -146,7 +146,7 @@ fn generate_adversarial_tree(seed: u64) -> (ChainTree, Vec<RootAncEntry>) {
 fn eval_exact_hits(
     plan: MatchPlan,
     tree: &ChainTree,
-    roots: &[(usize, Vec<AncestorFrame<usize>>)],
+    roots: &[(ChainNodeId, Vec<AncestorFrame<ChainNodeId>>)],
 ) -> Vec<(u32, u32, u16)> {
     let prog = compiler::factory::new(Off)
         .compile_with_capabilities(&[], fixtures::default_test_caps(), &[plan])

@@ -374,6 +374,7 @@ pub(super) fn build_and_prepare_leaf_overrides(
 pub(super) fn patch_trie_leaf_node(
     node: &mut TrieNode,
     fast_gates: &[ClauseFastGate],
+    leaf_overrides: &[LeafOverrideEntry],
     patch: PreparedLeafPatch,
 ) -> Result<(), DirectCompileError> {
     match (node, patch) {
@@ -428,6 +429,16 @@ pub(super) fn patch_trie_leaf_node(
             Ok(())
         }
         (TrieNode::Leaf(multi), PreparedLeafPatch::Multi { start, len }) => {
+            let Ok(lo) = usize::try_from(start) else {
+                return Err(DirectCompileError::InvalidCapture);
+            };
+            let Some(hi) = lo.checked_add(usize::from(len)) else {
+                return Err(DirectCompileError::InvalidCapture);
+            };
+            let Some(entries) = leaf_overrides.get(lo..hi) else {
+                return Err(DirectCompileError::InvalidCapture);
+            };
+            dag_emit_vm_tables::validate_multi_leaf_overrides(&multi.clauses, fast_gates, entries)?;
             multi.overrides_start = start;
             multi.overrides_len = len;
             Ok(())
@@ -544,10 +555,29 @@ pub(super) fn patch_built_trie_leaves(
             &mut acc,
         )?;
         if acc.current_overrides.is_empty() {
+            match built.arena.get(arena_idx) {
+                Some(TrieNode::Leaf(multi)) => {
+                    dag_emit_vm_tables::validate_multi_leaf_overrides(
+                        &multi.clauses,
+                        fast_gates,
+                        &[],
+                    )?;
+                }
+                Some(TrieNode::SingleLeaf { cid, .. }) => {
+                    if fast_gates.get(usize::from(*cid)).is_none() {
+                        return Err(DirectCompileError::InvalidCapture);
+                    }
+                }
+                _ => return Err(DirectCompileError::InvalidCapture),
+            }
             continue;
         }
         let patch = match built.arena.get(arena_idx) {
-            Some(TrieNode::Leaf(_)) => dag_emit_vm_tables::commit_multi_leaf_overrides(&mut acc)?,
+            Some(TrieNode::Leaf(multi)) => dag_emit_vm_tables::commit_multi_leaf_overrides(
+                &multi.clauses,
+                fast_gates,
+                &mut acc,
+            )?,
             Some(TrieNode::SingleLeaf { .. }) => match acc.current_overrides.as_slice() {
                 [only] => PreparedLeafPatch::Single(*only),
                 _ => return Err(DirectCompileError::InvalidCapture),
@@ -557,7 +587,7 @@ pub(super) fn patch_built_trie_leaves(
         let Some(node) = built.arena.get_mut(arena_idx) else {
             return Err(DirectCompileError::InvalidCapture);
         };
-        patch_trie_leaf_node(node, fast_gates, patch)?;
+        patch_trie_leaf_node(node, fast_gates, &acc.leaf_overrides, patch)?;
     }
     for field_idx in mem::take(&mut acc.stream_field_nodes) {
         let Ok(idx) = usize::try_from(field_idx.0) else {

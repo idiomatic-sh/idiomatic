@@ -1,7 +1,7 @@
 //! Internal executor contract running a compiled `CompareProgram` over `RelationSet`s.
 
 use super::super::super::errors::CompareExecError;
-use super::super::super::schema::{CompareHit, CompareProgram, RelationSet};
+use super::super::super::schema::{CompareHitList, CompareProgram, RelationSet};
 #[cfg(test)]
 use super::types::ExecutedProgramWithStats;
 
@@ -16,7 +16,7 @@ pub trait CompareExecutorServicePort: Send + Sync {
         &self,
         program: &CompareProgram,
         tables: &[RelationSet],
-    ) -> Result<Vec<CompareHit>, CompareExecError>;
+    ) -> Result<CompareHitList, CompareExecError>;
 
     /// Test-only execution returning hits alongside complexity counters.
     ///

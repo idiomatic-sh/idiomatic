@@ -4,6 +4,7 @@
 mod application;
 #[cfg(test)]
 pub(crate) mod cases;
+mod domain;
 /// Construct the query workflow with caller-selected ports.
 pub mod factory;
 /// Inbound query execution use cases.

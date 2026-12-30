@@ -24,9 +24,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
 use ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask;
 use ryo_language::walk::concepts::syntax_tree::schema::TokenKindMasks;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest, NodeLookup,
-    NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxFactBytes,
-    SyntaxToken, TokenSelection, TokenSignificance, WalkDecision,
+    BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary, NodeFacts,
+    NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirective,
+    ScopedDirectiveList, SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList,
+    TokenSelection, TokenSignificance, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -175,6 +176,12 @@ pub(in super::super) struct FixtureProvider {
     pub(in super::super) directive_calls: Cell<usize>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(in super::super) struct FixtureNodeId(pub(in super::super) usize);
+
+#[derive(Default)]
+pub(in super::super) struct FixtureStorage;
+
 pub(in super::super) struct TestPreorderWalk<'a, T, V>(&'a T, &'a mut V);
 
 impl<'a, T, V> From<(&'a T, &'a mut V)> for TestPreorderWalk<'a, T, V> {
@@ -188,7 +195,7 @@ impl<T: SyntaxTreeServicePort, V: PreorderVisitorServicePort<T::Node>> PreorderW
 {
     fn run(self) -> Result<(), WalkError> {
         let mut stack = vec![(self.0.root(), false)];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         while let Some((node, leaving)) = stack.pop() {
             if leaving {
                 self.1.leave(node);
@@ -213,9 +220,9 @@ impl<T: SyntaxTreeServicePort, V: PreorderVisitorServicePort<T::Node>> PreorderW
                 }
             };
             if descend {
-                kids.clear();
+                kids.0.clear();
                 self.0.children(node, &mut kids);
-                for &child in kids.iter().rev() {
+                for &child in kids.0.iter().rev() {
                     stack.push((child, false));
                 }
             }
@@ -227,18 +234,18 @@ impl<T: SyntaxTreeServicePort, V: PreorderVisitorServicePort<T::Node>> PreorderW
 pub(in super::super) struct FixtureTree<'a>(pub(in super::super) &'a FixtureProvider);
 
 impl SyntaxTreeServicePort for FixtureTree<'_> {
-    type Node = usize;
+    type Node = FixtureNodeId;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = TestPreorderWalk<'a, Self, V>
     where
         Self: 'a;
 
     fn root(&self) -> Self::Node {
-        0
+        FixtureNodeId(0)
     }
 
     fn is_leaf(&self, node: Self::Node) -> Flag {
-        if self.0.nodes[node].children.is_empty() {
+        if self.0.nodes[node.0].children.is_empty() {
             Flag::Raised
         } else {
             Flag::Lowered
@@ -254,28 +261,34 @@ impl SyntaxTreeServicePort for FixtureTree<'_> {
     }
 
     fn node(&self, node: Self::Node) -> NodeFacts {
-        self.0.nodes[node].facts
+        self.0.nodes[node.0].facts
     }
 
     fn operator(&self, _node: Self::Node) -> NodeOperator {
         NodeOperator::Absent
     }
 
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        out.extend_from_slice(&self.0.nodes[node].children);
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
+        out.0.extend(
+            self.0.nodes[node.0]
+                .children
+                .iter()
+                .copied()
+                .map(FixtureNodeId),
+        );
     }
 
-    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
-        for &child in &self.0.nodes[node].children {
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut NodeList<Self::Node>) {
+        for &child in &self.0.nodes[node.0].children {
             if self.0.nodes[child].facts.field == field {
-                out.push(child);
+                out.0.push(FixtureNodeId(child));
             }
         }
     }
 
-    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut SyntaxTokenList) {
         for &(owner, tok) in &self.0.tokens {
-            if owner == node {
+            if owner == node.0 {
                 let keep = match selection {
                     TokenSelection::All => true,
                     TokenSelection::SignificantOnly => {
@@ -284,7 +297,7 @@ impl SyntaxTreeServicePort for FixtureTree<'_> {
                     TokenSelection::Only(mask) => mask[tok.kind] == Flag::Raised,
                 };
                 if keep {
-                    out.push(tok);
+                    out.0.push(tok);
                 }
             }
         }
@@ -298,7 +311,7 @@ impl SyntaxTreeServicePort for FixtureTree<'_> {
                 | SyntaxProperty::QualifiedName
                 | SyntaxProperty::StringDecoded
         ) {
-            return Ok(self.0.nodes[node]
+            return Ok(self.0.nodes[node.0]
                 .fact_name
                 .as_ref()
                 .map_or(SyntaxValue::Absent, |name| {
@@ -309,7 +322,7 @@ impl SyntaxTreeServicePort for FixtureTree<'_> {
             property,
             SyntaxProperty::NumericValue | SyntaxProperty::StringRaw
         ) {
-            return Ok(self.0.nodes[node]
+            return Ok(self.0.nodes[node.0]
                 .fact_number
                 .map_or(SyntaxValue::Absent, |val| SyntaxValue::Number(val.into())));
         }
@@ -334,7 +347,7 @@ impl SyntaxTreeServicePort for FixtureTree<'_> {
         node: Self::Node,
         _span: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         TokenCollectorServicePort::collect_span_tokens(
             &token_collector_factory::new(Off, self),
@@ -344,7 +357,7 @@ impl SyntaxTreeServicePort for FixtureTree<'_> {
         );
     }
 
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         TokenCollectorServicePort::collect_file_tokens(
             &token_collector_factory::new(Off, self),
             selection,
@@ -368,7 +381,7 @@ impl SyntaxTreeServicePort for FixtureTree<'_> {
         &self,
         _node: Self::Node,
         _edge: SemanticEdge,
-        _ancestors: &mut Vec<Self::Node>,
+        _ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
@@ -377,16 +390,16 @@ impl SyntaxTreeServicePort for FixtureTree<'_> {
         Flag::Lowered
     }
 
-    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
+    fn scoped_directives(&self, out: &mut ScopedDirectiveList) {
         self.0.directive_calls.set(self.0.directive_calls.get() + 1);
-        out.extend(self.0.scoped_directives.iter().cloned());
+        out.0.extend(self.0.scoped_directives.iter().cloned());
     }
 
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
 
-    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut NodeList<Self::Node>) {}
 
     fn token_fact(
         &self,
@@ -397,7 +410,7 @@ impl SyntaxTreeServicePort for FixtureTree<'_> {
         Err(WalkError::Unsupported)
     }
 
-    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
+    fn semantic_diagnostics(&self, _out: &mut DiagnosticSpanList) {}
 
     fn has_token_kind(&self, kind: KindBits) -> Flag {
         if self.0.tokens.iter().any(|&(_, tok)| tok.kind == kind) {
@@ -458,7 +471,7 @@ where
 pub(in super::super) struct FixtureLexical<'a>(pub(in super::super) &'a FixtureProvider);
 
 impl LexicalFileServicePort for FixtureLexical<'_> {
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         for &(_, tok) in &self.0.tokens {
             let keep = match selection {
                 TokenSelection::All => true,
@@ -468,7 +481,7 @@ impl LexicalFileServicePort for FixtureLexical<'_> {
                 TokenSelection::Only(mask) => mask[tok.kind] == Flag::Raised,
             };
             if keep {
-                out.push(tok);
+                out.0.push(tok);
             }
         }
     }
@@ -505,7 +518,12 @@ impl LexicalFileServicePort for FixtureLexical<'_> {
 
 pub(in super::super) struct FixtureSession<'a, C>(&'a FixtureProvider, &'a mut C);
 
-impl<'a, C> From<(&'a FixtureProvider, TreeSessionContext<'a, C, ()>)> for FixtureSession<'a, C> {
+impl<'a, C>
+    From<(
+        &'a FixtureProvider,
+        TreeSessionContext<'a, C, FixtureStorage>,
+    )> for FixtureSession<'a, C>
+{
     fn from(
         (
             provider,
@@ -513,7 +531,10 @@ impl<'a, C> From<(&'a FixtureProvider, TreeSessionContext<'a, C, ()>)> for Fixtu
                 consumer,
                 storage: _,
             },
-        ): (&'a FixtureProvider, TreeSessionContext<'a, C, ()>),
+        ): (
+            &'a FixtureProvider,
+            TreeSessionContext<'a, C, FixtureStorage>,
+        ),
     ) -> Self {
         Self(provider, consumer)
     }
@@ -538,13 +559,15 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for FixtureSession
 }
 
 impl SyntaxTreeProviderServicePort for FixtureProvider {
-    type Storage = ();
+    type Storage = FixtureStorage;
     type Session<'a, C: TreeConsumerServicePort + 'a>
         = FixtureSession<'a, C>
     where
         Self: 'a;
 
-    fn storage(&self) -> Self::Storage {}
+    fn storage(&self) -> Self::Storage {
+        FixtureStorage
+    }
     fn provider_identity(&self) -> ProviderIdentity {
         ProviderIdentity::from(String::from("direct-match-fixture-provider"))
     }

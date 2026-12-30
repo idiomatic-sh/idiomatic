@@ -1,7 +1,7 @@
 //! Profiled `PatternLowerServicePort` delegating to the internal `PatternLowererServicePort`.
 
 use super::interface::PatternLowerServicePort;
-use super::types::{BoundClause, ConditionEnv, LoweredScalar, RuleDefs};
+use super::types::{BoundClauses, ConditionEnv, LoweredScalar, RuleDefs};
 use crate::pattern_plan::concepts::pattern_lowerer::interface::PatternLowererServicePort;
 use crate::pattern_plan::types::{MatchPlan, PatternFault, PlanProfile, StructuralMatch};
 use instrumentation::{Instruments, PointName};
@@ -66,7 +66,7 @@ where
         vocabulary: &KindVocabulary,
         node_count: Count,
         multi_valued_fields: MultiValuedFields,
-    ) -> Result<Vec<BoundClause>, PatternFault> {
+    ) -> Result<BoundClauses, PatternFault> {
         self.instruments
             .measure(PointName::from(module_path!()), || {
                 self.lowerer.bind_clause_set(

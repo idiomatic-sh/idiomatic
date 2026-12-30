@@ -21,10 +21,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, KindMask, NodeFacts,
-    NodeInterest, NodeLookup, NodeOperator, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxFactBytes, SyntaxFactOwnedBytes, SyntaxToken, TokenKindMasks, TokenSelection,
-    WalkDecision,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    KindMask, NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, ScopedDirectiveList,
+    SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxFactOwnedBytes, SyntaxToken,
+    SyntaxTokenList, TokenKindMasks, TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -481,13 +481,13 @@ impl<I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'_, I> {
         NodeOperator::Absent
     }
 
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        facts::push_children(self.nodes, node, out);
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
+        facts::push_children(self.nodes, node, &mut out.0);
     }
 
-    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut NodeList<Self::Node>) {
         if let FieldChild::Single(child) = self.field_child(node, field) {
-            out.push(child);
+            out.0.push(child);
         }
     }
 
@@ -503,8 +503,8 @@ impl<I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'_, I> {
         schemas::pair_field_child(self.nodes, node, target)
     }
 
-    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        tokens::direct_tokens(self.token_view(), node, selection, out);
+    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut SyntaxTokenList) {
+        tokens::direct_tokens(self.token_view(), node, selection, &mut out.0);
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -669,8 +669,8 @@ impl<I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'_, I> {
         }
     }
 
-    fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>) {
-        out.clear();
+    fn semantic_diagnostics(&self, out: &mut DiagnosticSpanList) {
+        out.0.clear();
     }
 
     #[inline]
@@ -683,18 +683,18 @@ impl<I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'_, I> {
         node: Self::Node,
         span: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         let target = if span.start < span.end {
             span
         } else {
             schemas::node_span(self.nodes, node)
         };
-        tokens::span_tokens(self.token_view(), node, target, selection, out);
+        tokens::span_tokens(self.token_view(), node, target, selection, &mut out.0);
     }
 
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        tokens::file_tokens(self.token_view(), selection, out);
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
+        tokens::file_tokens(self.token_view(), selection, &mut out.0);
     }
 
     fn absent_node_mask(&self) -> AbsentNodeMask {
@@ -726,8 +726,8 @@ impl<I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'_, I> {
     }
 
     #[inline]
-    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
-        out.clear();
+    fn scoped_directives(&self, out: &mut ScopedDirectiveList) {
+        out.0.clear();
     }
 
     #[inline]
@@ -736,7 +736,7 @@ impl<I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'_, I> {
     }
 
     #[inline]
-    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut NodeList<Self::Node>) {
         match filter {
             BindingNodeFilter::ZeroRead
             | BindingNodeFilter::ZeroValueRead
@@ -745,7 +745,7 @@ impl<I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'_, I> {
             | BindingNodeFilter::AlternativeDeclarations
             | BindingNodeFilter::Shadowed
             | BindingNodeFilter::WriteWithoutRead
-            | BindingNodeFilter::AllBindings => out.clear(),
+            | BindingNodeFilter::AllBindings => out.0.clear(),
         }
     }
 
@@ -765,9 +765,9 @@ impl<I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'_, I> {
         &self,
         node: Self::Node,
         edge: SemanticEdge,
-        ancestors: &mut Vec<Self::Node>,
+        ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
-        ancestors.clear();
+        ancestors.0.clear();
         self.semantic_edge(node, edge)
     }
 

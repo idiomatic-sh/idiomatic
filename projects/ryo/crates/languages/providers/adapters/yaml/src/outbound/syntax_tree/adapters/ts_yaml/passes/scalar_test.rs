@@ -15,7 +15,7 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::SyntaxFactBytesView;
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeList, SyntaxFactBytesView};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
@@ -121,12 +121,12 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for PlainWalk<'_, T> {
         let pair_kind = syntax_types::kind_bits(Kind::Node(Node::BlockMappingPair));
         let val_field = FieldCode::from(Field::Value);
         let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             if self.1.node_kind(node) == pair_kind {
-                let mut vals = Vec::new();
+                let mut vals = NodeList(Vec::new());
                 self.1.field_children(node, val_field, &mut vals);
-                let val = vals[0];
+                let val = vals.0[0];
                 let SyntaxValue::Text(fact_text) =
                     self.1.fact(val, SyntaxProperty::StringDecoded)?
                 else {
@@ -154,9 +154,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for PlainWalk<'_, T> {
                 assert_eq!(fact_text.as_str(), static_text.as_str());
                 self.0.decoded.push(bytes_text);
             }
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            stack.extend(kids.iter().rev().copied());
+            stack.extend(kids.0.iter().rev().copied());
         }
         Ok(())
     }
@@ -238,21 +238,21 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ReentrantWalk<'_, T> {
         let val_field = FieldCode::from(Field::Value);
         let mut pairs = Vec::new();
         let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             if self.1.node_kind(node) == pair_kind {
                 pairs.push(node);
             }
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            stack.extend(kids.iter().rev().copied());
+            stack.extend(kids.0.iter().rev().copied());
         }
         assert_eq!(pairs.len(), 4_usize);
         let mut vals = Vec::new();
         for &pair in &pairs {
-            let mut field_vals = Vec::new();
+            let mut field_vals = NodeList(Vec::new());
             self.1.field_children(pair, val_field, &mut field_vals);
-            vals.push(field_vals[0]);
+            vals.push(field_vals.0[0]);
         }
 
         let mut results = Vec::new();

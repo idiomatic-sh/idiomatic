@@ -34,6 +34,9 @@ enum Event {
     Leave(u32),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AbortCode(u32);
+
 struct RecordingVisitor {
     events: Vec<Event>,
     abort_on: Option<u32>,
@@ -42,7 +45,7 @@ struct RecordingVisitor {
 }
 
 impl FlatVisitorServicePort<Kind, Field> for RecordingVisitor {
-    type Error = u32;
+    type Error = AbortCode;
 
     fn interest(&self, kind: Kind) -> WalkInterest {
         match kind {
@@ -60,7 +63,7 @@ impl FlatVisitorServicePort<Kind, Field> for RecordingVisitor {
     ) -> Result<WalkControl, Self::Error> {
         let raw = u32::from(index);
         if self.abort_on == Some(raw) {
-            return Err(raw);
+            return Err(AbortCode(raw));
         }
         self.events.push(Event::Enter(raw));
         if self.skip_on_enter == Some(raw) {
@@ -77,7 +80,7 @@ impl FlatVisitorServicePort<Kind, Field> for RecordingVisitor {
     ) -> Result<WalkControl, Self::Error> {
         let raw = u32::from(index);
         if self.abort_on == Some(raw) {
-            return Err(raw);
+            return Err(AbortCode(raw));
         }
         self.events.push(Event::EnterAncestor(raw));
         if self.skip_on_ancestor == Some(raw) {
@@ -94,7 +97,7 @@ impl FlatVisitorServicePort<Kind, Field> for RecordingVisitor {
     ) -> Result<(), Self::Error> {
         let raw = u32::from(index);
         if self.abort_on == Some(raw) {
-            return Err(raw);
+            return Err(AbortCode(raw));
         }
         self.events.push(Event::VisitLeaf(raw));
         Ok(())
@@ -218,7 +221,7 @@ fn preorder_walk_fails_when_visitor_fails() {
     };
     assert_eq!(
         FlatPreorderWalk::new(tree, &mut visitor).run(),
-        Err(FlatWalkError::Visitor(1_u32)),
+        Err(FlatWalkError::Visitor(AbortCode(1_u32))),
         "visitor error aborts walk immediately"
     );
     assert_eq!(

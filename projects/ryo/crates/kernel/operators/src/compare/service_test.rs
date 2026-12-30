@@ -27,9 +27,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
-    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection, WalkDecision,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirective,
+    ScopedDirectiveList, SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList,
+    TokenKindMasks, TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -43,11 +44,9 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
 use ryo_language::{
-    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
-    ProviderCapabilities, RawNameNormalization, StringDecodedSource,
-};
-use ryo_language::{
-    ByteSpan, Count, FieldCode, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty,
+    BindingRootSupport, BindingTargetSource, ByteSpan, Count, DirectiveSupport, EscapeIntroducers,
+    FieldCode, Flag, KindBits, NameText, Offset, ProviderCapabilities, RawNameNormalization,
+    StringDecodedSource, SyntaxAcceptance, SyntaxProperty,
 };
 use ryo_plan::compare_plan::factory as plan_factory;
 use ryo_plan::compare_plan::interface::ComparePlanServicePort as _;
@@ -68,7 +67,7 @@ mod regressions_round3;
 fn check(service: &impl CompareServicePort) {
     let prog = service.compile(&[]).expect("empty plan compiles");
     let hits = service.execute(&prog, &[]).expect("empty program executes");
-    assert!(hits.is_empty());
+    assert!(hits.0.is_empty());
 }
 
 pub(self) fn make_compare_service() -> impl CompareServicePort {
@@ -175,7 +174,7 @@ where
         }),
         &mut on_hits,
     ));
-    stream.finish_extract(hits)
+    stream.finish_extract(hits).map(|rows| rows.0)
 }
 
 fn sample_vocab() -> KindVocabulary {
@@ -341,7 +340,8 @@ fn cross_file_duplicate_body_equi_join_and_determinism() {
                 base_rows.clone(),
             )],
         )
-        .expect("execute baseline");
+        .expect("execute baseline")
+        .0;
     assert_eq!(
         baseline.len(),
         3_usize,
@@ -370,7 +370,8 @@ fn cross_file_duplicate_body_equi_join_and_determinism() {
             &prog,
             &[table("funcs", &["file", "name", "body", "loc"], rev_rows)],
         )
-        .expect("execute reversed");
+        .expect("execute reversed")
+        .0;
     assert_eq!(
         rev_hits, baseline,
         "reversed input produces identical sorted output"
@@ -383,7 +384,8 @@ fn cross_file_duplicate_body_equi_join_and_determinism() {
             &prog,
             &[table("funcs", &["file", "name", "body", "loc"], rot_rows)],
         )
-        .expect("execute rotated");
+        .expect("execute rotated")
+        .0;
     assert_eq!(
         rot_hits, baseline,
         "rotated input produces identical sorted output"
@@ -433,7 +435,7 @@ fn cross_file_not_exists_antijoin_and_exists_semijoin() {
             vec![row(vec![file_cell("app.ts"), text("used_fn")])],
         ),
     ];
-    let hits = svc.execute(&prog, &tables).expect("execute antijoin");
+    let hits = svc.execute(&prog, &tables).expect("execute antijoin").0;
     assert_eq!(hits.len(), 2_usize, "two unused exports");
     assert_eq!(hits[0].file.as_ref(), "b.ts", "first orphan");
     assert_eq!(hits[0].span, HitSpan::FileOnly, "file-only span");
@@ -496,7 +498,7 @@ fn cross_file_group_count_exact_zero_greater_and_distinct() {
             ],
         ),
     ];
-    let hits = svc.execute(&prog, &tables).expect("execute group-counts");
+    let hits = svc.execute(&prog, &tables).expect("execute group-counts").0;
     assert_eq!(hits.len(), 4_usize, "one hit per count rule");
     assert_eq!(
         (hits[0].rule, hits[0].file.as_ref()),
@@ -526,6 +528,12 @@ struct MiniProvider {
     directives: Vec<ScopedDirective>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(self) struct MiniNodeId(pub(self) usize);
+
+#[derive(Default)]
+struct MiniStorage;
+
 struct MiniWalk<'a, T, V>(&'a T, &'a mut V);
 
 impl<'a, T, V> From<(&'a T, &'a mut V)> for MiniWalk<'a, T, V> {
@@ -534,17 +542,17 @@ impl<'a, T, V> From<(&'a T, &'a mut V)> for MiniWalk<'a, T, V> {
     }
 }
 
-impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort
+impl<V: PreorderVisitorServicePort<MiniNodeId>> PreorderWalkServicePort
     for MiniWalk<'_, MiniTree<'_>, V>
 {
     fn run(self) -> Result<(), WalkError> {
-        let mut stack = vec![(0_usize, false)];
+        let mut stack = vec![(MiniNodeId(0_usize), false)];
         while let Some((node, leaving)) = stack.pop() {
             if leaving {
                 self.1.leave(node);
                 continue;
             }
-            let Some((facts, children)) = self.0.0.nodes.get(node) else {
+            let Some((facts, children)) = self.0.0.nodes.get(node.0) else {
                 continue;
             };
             let is_leaf = children.is_empty();
@@ -552,7 +560,7 @@ impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort
                 NodeInterest::SkipSubtree => {}
                 NodeInterest::DescendOnly => {
                     for &child in children.iter().rev() {
-                        stack.push((child, false));
+                        stack.push((MiniNodeId(child), false));
                     }
                 }
                 NodeInterest::Visit if is_leaf => {
@@ -563,7 +571,7 @@ impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort
                     if self.1.enter(node, *facts)? != WalkDecision::SkipSubtree && !is_leaf {
                         stack.push((node, true));
                         for &child in children.iter().rev() {
-                            stack.push((child, false));
+                            stack.push((MiniNodeId(child), false));
                         }
                     }
                 }
@@ -576,17 +584,17 @@ impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort
 struct MiniTree<'a>(&'a MiniProvider);
 
 impl SyntaxTreeServicePort for MiniTree<'_> {
-    type Node = usize;
+    type Node = MiniNodeId;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = MiniWalk<'a, Self, V>
     where
         Self: 'a;
 
     fn root(&self) -> Self::Node {
-        0_usize
+        MiniNodeId(0_usize)
     }
     fn node(&self, node: Self::Node) -> NodeFacts {
-        self.0.nodes.get(node).map_or(
+        self.0.nodes.get(node.0).map_or(
             NodeFacts {
                 kind: KindBits(0_u16),
                 field: FieldCode(0_u16),
@@ -600,16 +608,12 @@ impl SyntaxTreeServicePort for MiniTree<'_> {
         )
     }
     fn is_leaf(&self, node: Self::Node) -> Flag {
-        if self
+        let leaf = self
             .0
             .nodes
-            .get(node)
-            .is_some_and(|(_, kids)| kids.is_empty())
-        {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        }
+            .get(node.0)
+            .is_some_and(|(_, kids)| kids.is_empty());
+        if leaf { Flag::Raised } else { Flag::Lowered }
     }
     fn sibling_edges(&self, _node: Self::Node) -> SiblingEdges {
         SiblingEdges::Neither
@@ -617,13 +621,13 @@ impl SyntaxTreeServicePort for MiniTree<'_> {
     fn operator(&self, _node: Self::Node) -> NodeOperator {
         NodeOperator::Absent
     }
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        if let Some((_, kids)) = self.0.nodes.get(node) {
-            out.extend_from_slice(kids);
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
+        if let Some((_, kids)) = self.0.nodes.get(node.0) {
+            out.0.extend(kids.iter().copied().map(MiniNodeId));
         }
     }
-    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
-        if let Some((_, kids)) = self.0.nodes.get(node) {
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut NodeList<Self::Node>) {
+        if let Some((_, kids)) = self.0.nodes.get(node.0) {
             for &child in kids {
                 if self
                     .0
@@ -631,7 +635,7 @@ impl SyntaxTreeServicePort for MiniTree<'_> {
                     .get(child)
                     .is_some_and(|(facts, _)| facts.field == field)
                 {
-                    out.push(child);
+                    out.0.push(MiniNodeId(child));
                 }
             }
         }
@@ -639,7 +643,7 @@ impl SyntaxTreeServicePort for MiniTree<'_> {
     fn field_child(&self, _node: Self::Node, _field: FieldCode) -> FieldChild<Self::Node> {
         FieldChild::Multiple
     }
-    fn tokens(&self, _node: Self::Node, _sel: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
+    fn tokens(&self, _node: Self::Node, _sel: TokenSelection, _out: &mut SyntaxTokenList) {}
     fn fact(&self, _node: Self::Node, _prop: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         Err(WalkError::Unsupported)
     }
@@ -658,7 +662,7 @@ impl SyntaxTreeServicePort for MiniTree<'_> {
     ) -> Result<SyntaxValue, WalkError> {
         Err(WalkError::Unsupported)
     }
-    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
+    fn semantic_diagnostics(&self, _out: &mut DiagnosticSpanList) {}
     fn has_token_kind(&self, _kind: KindBits) -> Flag {
         Flag::Lowered
     }
@@ -668,13 +672,13 @@ impl SyntaxTreeServicePort for MiniTree<'_> {
     fn logical_line_end(&self, offset: Offset) -> Offset {
         offset
     }
-    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
-        out.extend(self.0.directives.iter().cloned());
+    fn scoped_directives(&self, out: &mut ScopedDirectiveList) {
+        out.0.extend(self.0.directives.iter().cloned());
     }
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
-    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut NodeList<Self::Node>) {}
     fn flow_region(&self, _node: Self::Node) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Unsupported)
     }
@@ -687,7 +691,7 @@ impl SyntaxTreeServicePort for MiniTree<'_> {
         node: Self::Node,
         _span: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         TokenCollectorServicePort::collect_span_tokens(
             &token_collector_factory::new(Off, self),
@@ -697,7 +701,7 @@ impl SyntaxTreeServicePort for MiniTree<'_> {
         );
     }
 
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         TokenCollectorServicePort::collect_file_tokens(
             &token_collector_factory::new(Off, self),
             selection,
@@ -721,7 +725,7 @@ impl SyntaxTreeServicePort for MiniTree<'_> {
         &self,
         _node: Self::Node,
         _edge: SemanticEdge,
-        _ancestors: &mut Vec<Self::Node>,
+        _ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
@@ -733,17 +737,11 @@ impl SyntaxTreeServicePort for MiniTree<'_> {
 
 struct MiniSession<'a, C>(&'a MiniProvider, &'a mut C);
 
-impl<'a, C> From<(&'a MiniProvider, TreeSessionContext<'a, C, ()>)> for MiniSession<'a, C> {
-    fn from(
-        (
-            provider,
-            TreeSessionContext {
-                consumer,
-                storage: _,
-            },
-        ): (&'a MiniProvider, TreeSessionContext<'a, C, ()>),
-    ) -> Self {
-        Self(provider, consumer)
+impl<'a, C> From<(&'a MiniProvider, TreeSessionContext<'a, C, MiniStorage>)>
+    for MiniSession<'a, C>
+{
+    fn from((provider, ctx): (&'a MiniProvider, TreeSessionContext<'a, C, MiniStorage>)) -> Self {
+        Self(provider, ctx.consumer)
     }
 }
 
@@ -760,13 +758,15 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for MiniSession<'_
 }
 
 impl SyntaxTreeProviderServicePort for MiniProvider {
-    type Storage = ();
+    type Storage = MiniStorage;
     type Session<'a, C: TreeConsumerServicePort + 'a>
         = MiniSession<'a, C>
     where
         Self: 'a;
 
-    fn storage(&self) -> Self::Storage {}
+    fn storage(&self) -> Self::Storage {
+        MiniStorage
+    }
     fn provider_identity(&self) -> ProviderIdentity {
         ProviderIdentity::from("compare-mini-test-provider")
     }

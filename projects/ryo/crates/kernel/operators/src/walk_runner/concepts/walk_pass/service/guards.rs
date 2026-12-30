@@ -19,7 +19,7 @@ use crate::direct_match::concepts::matched_hits::schema::{
 #[cfg(test)]
 use crate::direct_match::concepts::program_ir::schema::SpatialSetId;
 use crate::direct_match::concepts::screener::types::{ScreenerScratch, TokenRootPlan};
-use crate::direct_match::concepts::token_roots::interface::TokenRootsScratch;
+use crate::direct_match::concepts::token_roots::interface::{TokenRootHitList, TokenRootsScratch};
 use crate::direct_match::concepts::vm_ir::schema::{
     BitWord, ClauseId, LexicalNoNode, Nanos, SourceBytes,
 };
@@ -30,7 +30,9 @@ use crate::direct_walk::schema::AncestorFrame;
 #[cfg(test)]
 use ryo_language::Offset;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSelection};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    KindMask, NodeList, SyntaxTokenList, TokenSelection,
+};
 use ryo_language::{ByteSpan, Count, Flag, KindBits};
 use std::collections::BTreeMap;
 use std::mem;
@@ -317,7 +319,7 @@ pub(super) const fn empty_lex_vm() -> LexVmScratch {
         sub_hit_bindings: Vec::new(),
         slot_pos: Vec::new(),
         direct_entries: Vec::new(),
-        direct_toks: Vec::new(),
+        direct_toks: SyntaxTokenList(Vec::new()),
         pending: Vec::new(),
         pending_cursor: LexStackMark(0),
         stage: LexStage::FlatTokens,
@@ -349,9 +351,9 @@ pub(super) fn new_walk_pass_scratch(
             prev: Vec::new(),
             next: Vec::new(),
         },
-        token_hits: Vec::new(),
+        token_hits: TokenRootHitList(Vec::new()),
         spatial_cache: empty_spatial_cache(),
-        lexical_tokens: Vec::new(),
+        lexical_tokens: SyntaxTokenList(Vec::new()),
         lex_vm: empty_lex_vm(),
         lexical_headers: Vec::new(),
         lexical_bindings: Vec::new(),
@@ -376,7 +378,7 @@ pub(super) const fn empty_walk_pass_state<Node>() -> WalkPassState<Node> {
         track_anc_counts: Flag::Lowered,
         extra_anc: Vec::new(),
         dag_resumes: Vec::new(),
-        binding_nodes: Vec::new(),
+        binding_nodes: NodeList(Vec::new()),
         binding_groups: Vec::new(),
         walk_depth: Count(0),
         token_pruned_depth: Count(0),
@@ -594,9 +596,9 @@ impl<Node: Copy + Eq> WalkPassState<Node> {
         }
         self.clear_extra_anc();
         self.clear_dag_resumes();
-        self.binding_nodes.clear();
-        if self.binding_nodes.capacity() > BINDING_NODES_RETAIN_CAP {
-            self.binding_nodes.shrink_to(BINDING_NODES_RETAIN_CAP);
+        self.binding_nodes.0.clear();
+        if self.binding_nodes.0.capacity() > BINDING_NODES_RETAIN_CAP {
+            self.binding_nodes.0.shrink_to(BINDING_NODES_RETAIN_CAP);
         }
         self.binding_groups.clear();
         if self.binding_groups.capacity() > BINDING_GROUPS_RETAIN_CAP {
@@ -625,7 +627,7 @@ impl<Node: Copy + Eq> WalkPassState<Node> {
         clause_end: LexStackMark,
         node_start: LexStackMark,
     ) {
-        let node_end = LexStackMark(self.binding_nodes.len());
+        let node_end = LexStackMark(self.binding_nodes.0.len());
         if node_end.0 > node_start.0 {
             self.binding_groups.push(BindingGroupSpan {
                 clause_start,

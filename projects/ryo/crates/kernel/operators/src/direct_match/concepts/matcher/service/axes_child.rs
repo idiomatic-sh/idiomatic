@@ -161,13 +161,13 @@ where
         owner_node: T::Node,
         spec: &ChildAxisData,
     ) -> Result<AxisStep, WalkError> {
-        let node_base = Count(self.state.nodes_buf.len());
+        let node_base = Count(self.state.nodes_buf.0.len());
         if spec.pos_filter == SibPosFilter::Any
             && let FieldScope::Field(field) = spec.field
         {
             match self.tree.field_child(owner_node, field) {
                 FieldChild::Absent => return Ok(AxisStep::More),
-                FieldChild::Single(child) => self.state.nodes_buf.push(child),
+                FieldChild::Single(child) => self.state.nodes_buf.0.push(child),
                 FieldChild::Multiple => {
                     self.tree
                         .field_children(owner_node, field, &mut self.state.nodes_buf);
@@ -185,11 +185,11 @@ where
             .get(axis.sess.sub_pc.0..axis.sess.cont_pc.0)
             .ok_or(WalkError::Library)?;
         let operation = child_match(spec, body);
-        let len = self.state.nodes_buf.len() - node_base.0;
+        let len = self.state.nodes_buf.0.len() - node_base.0;
         let mut field_pos = 0_usize;
         let mut res = AxisStep::More;
         for offset in 0..len {
-            let Some(&child) = self.state.nodes_buf.get(node_base.0 + offset) else {
+            let Some(&child) = self.state.nodes_buf.0.get(node_base.0 + offset) else {
                 break;
             };
             let known = needs_field.then(|| self.tree.node(child));
@@ -262,11 +262,11 @@ where
     ) -> Result<AxisStep, WalkError> {
         let selection = TokenSelection::from(&spec.tok_scope);
         let tok_base = self.load_toks(axis.run.step, owner_frame.node, selection);
-        let tok_end = self.state.toks_buf.len();
+        let tok_end = self.state.toks_buf.0.len();
         let mut field_pos = 0_usize;
         let mut res = AxisStep::More;
         for idx in tok_base.0..tok_end {
-            let Some(&tok) = self.state.toks_buf.get(idx) else {
+            let Some(&tok) = self.state.toks_buf.0.get(idx) else {
                 break;
             };
             if field_allows(spec.field, tok.field) == Flag::Lowered {

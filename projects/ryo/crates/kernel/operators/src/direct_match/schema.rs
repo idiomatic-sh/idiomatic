@@ -108,6 +108,10 @@ pub struct DirectHit {
     pub end: Offset,
 }
 
+/// Ordered list of deduplicated findings emitted by `DirectMatchServicePort`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirectHitList(pub Vec<DirectHit>);
+
 /// Immutable per-file demand flags computed during pre-parse screening.
 #[derive(Clone, Copy, Debug)]
 pub struct FileScreenFlags {

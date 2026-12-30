@@ -23,8 +23,8 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    FieldChild, NodeFacts, NodeInterest, SyntaxFactBytesView, SyntaxToken, TokenSelection,
-    WalkDecision,
+    FieldChild, NodeFacts, NodeInterest, NodeList, SyntaxFactBytesView, SyntaxTokenList,
+    TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -193,12 +193,12 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ProbeWalk<'_, T> {
         let unsupported_state =
             (SyntaxPropertyMask::ALL - SyntaxProperty::StaticName)[SyntaxProperty::StaticName];
         let mut stack = vec![self.1.root()];
-        let mut children = Vec::new();
-        let mut toks: Vec<SyntaxToken> = Vec::new();
+        let mut children = NodeList(Vec::new());
+        let mut toks = SyntaxTokenList(Vec::new());
         while let Some(node) = stack.pop() {
-            toks.clear();
+            toks.0.clear();
             self.1.tokens(node, TokenSelection::All, &mut toks);
-            for &tok in &toks {
+            for &tok in &toks.0 {
                 self.0.checked_tokens += 1_usize;
                 for prop in SyntaxProperty::ALL {
                     let advertised = self.0.caps.token_properties[prop];
@@ -212,9 +212,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ProbeWalk<'_, T> {
                     }
                 }
             }
-            children.clear();
+            children.0.clear();
             self.1.children(node, &mut children);
-            stack.extend(children.iter().copied());
+            stack.extend(children.0.iter().copied());
         }
         Ok(())
     }
@@ -264,7 +264,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for QNameVerifyWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let int_kind = syntax_types::kind_bits(Kind::Node(Node::Integer));
         let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             if self.1.node_kind(node) == int_kind {
                 let SyntaxValue::Number(num) = self.1.fact(node, SyntaxProperty::NumericValue)?
@@ -287,9 +287,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for QNameVerifyWalk<'_, T> {
                 assert_eq!(fact_path.as_str(), bytes_path.as_str());
                 self.0.int_paths.push((i64::from(num), bytes_path));
             }
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            stack.extend(kids.iter().rev().copied());
+            stack.extend(kids.0.iter().rev().copied());
         }
         Ok(())
     }

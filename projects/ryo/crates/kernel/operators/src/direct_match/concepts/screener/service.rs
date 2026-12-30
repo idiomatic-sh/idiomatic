@@ -22,7 +22,7 @@ use instrumentation::{Instruments, PointName};
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    FileSemanticSummary, KindMask, MaskAvailability, TokenKindMasks,
+    FileSemanticSummary, KindMask, MaskAvailability, SyntaxTokenList, TokenKindMasks,
 };
 use ryo_language::{ByteSpan, Flag, KindBits};
 
@@ -121,7 +121,7 @@ impl ScreenWorkerScratch {
             exclude_spans_exact: Flag::Lowered,
             has_exclude_hit_spans: Flag::Lowered,
             has_exclude_rule_hits: Flag::Lowered,
-            tok_precheck: Vec::new(),
+            tok_precheck: SyntaxTokenList(Vec::new()),
             tok_clause_survived: Vec::new(),
             tok_clause_precheck: Vec::new(),
             precheck_live_chunks: Vec::new(),

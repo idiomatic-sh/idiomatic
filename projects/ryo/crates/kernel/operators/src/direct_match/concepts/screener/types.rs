@@ -9,7 +9,7 @@ use crate::direct_match::concepts::vm_ir::schema::{
 };
 use crate::direct_match::schema::{DirectProgram, RuleOrdinal};
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    FileSemanticSummary, KindMask, SyntaxToken, TokenSelection,
+    FileSemanticSummary, KindMask, SyntaxToken, SyntaxTokenList, TokenSelection,
 };
 use ryo_language::{ByteSpan, Count, Flag, KindBits};
 
@@ -683,7 +683,7 @@ pub(super) struct ScreenWorkerScratch {
     /// Raised when `exclude_rule_hits` may be used for per-clause exclude pruning.
     pub(super) has_exclude_rule_hits: Flag,
     /// Reusable token buffer for AST-owned token-root prechecking.
-    pub(super) tok_precheck: Vec<SyntaxToken>,
+    pub(super) tok_precheck: SyntaxTokenList,
     /// Per-clause survival flags during indexed AST-owned token prechecking.
     pub(super) tok_clause_survived: Vec<Flag>,
     /// Per-clause eligibility state for prechecked AST-owned token roots.
@@ -728,6 +728,6 @@ pub(super) struct ScreenWorkerScratch {
     pub(super) has_any_active_clauses: Flag,
 }
 
-/// Reusable per-worker screening scratch owned outside stateless [`ScreenerServicePort`].
+/// Reusable per-worker screening scratch owned outside stateless `ScreenerServicePort`.
 #[derive(Debug)]
 pub struct ScreenerScratch(pub(super) ScreenWorkerScratch);

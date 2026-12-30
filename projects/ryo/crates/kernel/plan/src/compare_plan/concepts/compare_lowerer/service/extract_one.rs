@@ -77,7 +77,7 @@ where
             ctx.node_count,
             ctx.capabilities.multi_valued_fields,
         )?;
-        for bound in bound_list {
+        for bound in bound_list.0 {
             self.lower_bound_extract(ctx, written, bound, acc)?;
         }
         Ok(())

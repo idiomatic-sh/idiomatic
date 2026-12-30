@@ -1,6 +1,6 @@
 //! Structural pattern lowering, expansion, key inference, and static profiling contract.
 
-use crate::pattern_lower::types::{BoundClause, ConditionEnv, LoweredScalar, RuleDefs};
+use crate::pattern_lower::types::{BoundClauses, ConditionEnv, LoweredScalar, RuleDefs};
 use crate::pattern_plan::types::{MatchPlan, PatternFault, PlanProfile, StructuralMatch};
 use ryo_relations::description::types::{KindVocabulary, MultiValuedFields, ProviderCapabilities};
 use ryo_ryoql::pattern::types::{MatchRule, WrittenClause, WrittenValue};
@@ -38,7 +38,7 @@ pub trait PatternLowererServicePort: Send + Sync {
         vocabulary: &KindVocabulary,
         node_count: Count,
         multi_valued_fields: MultiValuedFields,
-    ) -> Result<Vec<BoundClause>, PatternFault>;
+    ) -> Result<BoundClauses, PatternFault>;
 
     /// Validate descendant and sibling scan bounds over a lowered `StructuralMatch`.
     ///

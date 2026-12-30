@@ -13,9 +13,7 @@ use crate::direct_match::concepts::compiler_shape::types::{CompilerBytes, Compil
 use crate::direct_match::concepts::vm_fused::schema::{
     ChunkPrefilter, FusedBucket, FusedRegexChunk,
 };
-use crate::direct_match::concepts::vm_ir::schema::{
-    CLAUSE_FAST_GATE_EMPTY, ClauseFastGate, ClauseId,
-};
+use crate::direct_match::concepts::vm_ir::schema::{ClauseFastGate, ClauseId};
 use crate::direct_match::concepts::vm_search::schema::{
     BoundedRegexPattern, BoundedRegexPatterns, ByteNeedles,
 };
@@ -358,11 +356,10 @@ pub(super) fn build_fused_bucket(
     let mut work = empty_bucket_work();
     for &cid in cids {
         let Some(clause) = clauses.get(cid.0) else {
-            continue;
+            return Err(DirectCompileError::InvalidCapture);
         };
-        let gate = match fast_gates.get(cid.0) {
-            Some(&gate) => gate,
-            None => CLAUSE_FAST_GATE_EMPTY,
+        let Some(&gate) = fast_gates.get(cid.0) else {
+            return Err(DirectCompileError::InvalidCapture);
         };
         let disc = fused_dispatch_patterns::extract_clause_discriminator(clause, gate);
         work = push_discriminator(work, cid, disc);
@@ -394,11 +391,10 @@ pub(super) fn build_line_dispatch(
     let mut next = empty_bucket_work();
     for &cid in cids {
         let Some(clause) = clauses.get(cid.0) else {
-            continue;
+            return Err(DirectCompileError::InvalidCapture);
         };
-        let gate = match fast_gates.get(cid.0) {
-            Some(&gate) => gate,
-            None => CLAUSE_FAST_GATE_EMPTY,
+        let Some(&gate) = fast_gates.get(cid.0) else {
+            return Err(DirectCompileError::InvalidCapture);
         };
         let disc = fused_dispatch_patterns::extract_clause_discriminator(clause, gate);
         current = push_discriminator(current, cid, disc);

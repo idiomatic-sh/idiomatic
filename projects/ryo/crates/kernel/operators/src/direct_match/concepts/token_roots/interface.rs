@@ -7,7 +7,9 @@ use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, SyntaxToken, TokenSelection};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    NodeFacts, SyntaxToken, SyntaxTokenList, TokenSelection,
+};
 use ryo_language::{Count, Flag};
 
 /// Private element alias matching `LiveChunkList::Precomputed(&[usize])`.
@@ -43,7 +45,7 @@ pub(super) struct FlatChunkRange {
 #[derive(Debug)]
 pub struct TokenRootsScratch {
     /// Reusable buffer for per-node or per-file syntax tokens.
-    pub(super) scratch_tokens: Vec<SyntaxToken>,
+    pub(super) scratch_tokens: SyntaxTokenList,
     /// Reusable flat pool of live regex chunk indices for `eval_flat`.
     pub(super) live_chunks: Vec<LiveChunkSlot>,
     /// Reusable per-token-kind lazy range table into `live_chunks`.
@@ -86,6 +88,10 @@ pub struct TokenRootHit {
     pub field_index: Count,
 }
 
+/// Ordered list of admitted token-root candidates populated by `TokenRootsSessionServicePort`.
+#[derive(Clone, Debug)]
+pub struct TokenRootHitList(pub Vec<TokenRootHit>);
+
 /// Borrowed inputs for evaluating context-free flat token-root clauses across a file.
 #[derive(Debug)]
 pub struct FlatTokenInput<'a> {
@@ -109,7 +115,7 @@ pub trait TokenRootsSessionServicePort<Node> {
         &mut self,
         active: ActiveScreenView<'_>,
         input: TokenRootInput<'_, Node>,
-        out: &mut Vec<TokenRootHit>,
+        out: &mut TokenRootHitList,
     ) -> Result<(), WalkError>;
 
     /// Scan all file-wide lexical tokens for context-free flat token-root clauses in one flat pass.
@@ -120,7 +126,7 @@ pub trait TokenRootsSessionServicePort<Node> {
         &mut self,
         active: ActiveScreenView<'_>,
         input: FlatTokenInput<'_>,
-        out: &mut Vec<TokenRootHit>,
+        out: &mut TokenRootHitList,
     ) -> Result<(), WalkError>;
 }
 
@@ -134,7 +140,7 @@ pub trait TokenRootsLexicalSessionServicePort {
         &mut self,
         active: ActiveScreenView<'_>,
         input: FlatTokenInput<'_>,
-        out: &mut Vec<TokenRootHit>,
+        out: &mut TokenRootHitList,
     ) -> Result<(), WalkError>;
 }
 

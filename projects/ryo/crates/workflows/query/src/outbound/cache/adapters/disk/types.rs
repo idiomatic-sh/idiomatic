@@ -5,8 +5,7 @@ use crate::outbound::cache::types::{BatchToken, CacheKey, CachedOutcome, ReplayT
 use instrumentation::PointName;
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::sync::atomic::AtomicU64;
-use std::sync::{Mutex, RwLock};
+use std::sync::Mutex;
 
 /// Optional active spill file reference without using bare `Option`.
 #[derive(Clone, Copy)]
@@ -102,19 +101,26 @@ pub(super) struct OutcomeCounts {
     pub(super) diags: SpilledRecordCount,
 }
 
-/// Bounded concurrent session registry retaining open batches, pending updates, replays, and spills.
+/// Single-lock registry state holding all open batches, staged updates, replay cursors, and spills.
+#[derive(Debug)]
+pub(super) struct SessionRegistry<B, P, R, S> {
+    /// Active open batch metadata keyed by [`BatchToken`], bounded by `ACTIVE_CACHE_SESSIONS`.
+    pub(super) batches: BTreeMap<BatchToken, B>,
+    /// Synchronized staged live updates keyed by [`BatchToken`].
+    pub(super) pending: BTreeMap<BatchToken, P>,
+    /// Active pull-based replay cursors keyed by [`ReplayToken`], bounded by `ACTIVE_CACHE_SESSIONS`.
+    pub(super) replays: BTreeMap<ReplayToken, R>,
+    /// Active per-file streaming hit-spill writers keyed by [`SpillToken`], bounded by `ACTIVE_CACHE_SESSIONS`.
+    pub(super) spills: BTreeMap<SpillToken, S>,
+    /// Instance-scoped monotonic sequence counter for tokens and temporary files.
+    pub(super) next_seq: TempFileSeq,
+}
+
+/// Bounded concurrent session registry guarded by a single mutex (`ACTIVE_CACHE_SESSIONS`).
 #[derive(Debug)]
 pub(super) struct ActiveCacheSessions<B, P, R, S> {
-    /// Active open batch metadata keyed by [`BatchToken`], bounded by `ACTIVE_CACHE_SESSIONS`.
-    pub(super) batches: RwLock<BTreeMap<BatchToken, B>>,
-    /// Synchronized staged live updates keyed by [`BatchToken`].
-    pub(super) pending: Mutex<BTreeMap<BatchToken, P>>,
-    /// Active pull-based replay cursors keyed by [`ReplayToken`], bounded by `ACTIVE_CACHE_SESSIONS`.
-    pub(super) replays: Mutex<BTreeMap<ReplayToken, R>>,
-    /// Active per-file streaming hit-spill writers keyed by [`SpillToken`], bounded by `ACTIVE_CACHE_SESSIONS`.
-    pub(super) spills: Mutex<BTreeMap<SpillToken, S>>,
-    /// Instance-scoped monotonic sequence counter for tokens and temporary files.
-    pub(super) next_seq: AtomicU64,
+    /// Single mutex guarding all four session maps and the monotonic sequence counter.
+    pub(super) registry: Mutex<SessionRegistry<B, P, R, S>>,
 }
 
 /// Closed instrumentation point vocabulary for the packed disk warm-cache adapter.

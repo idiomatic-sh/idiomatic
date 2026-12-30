@@ -2,7 +2,7 @@
 
 use super::constants::EMPTY_SOURCE;
 use super::passes::dismantle::GuardedParsedMod;
-use super::passes::reader_dispatch::{self, DirectLocalFactBytes};
+use super::passes::reader_dispatch::{self, DirectLocalFactBytes, FactBytesRoute};
 use super::passes::semantic_types::SemanticAnchor;
 use super::passes::storage::{
     RuffFileContext, RuffLexicalInput, RuffLexicalSpec, RuffReaderScratch, RuffTreeInput,
@@ -32,9 +32,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeLookup,
-    NodeOperator, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken,
-    TokenKindMasks, TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeList, NodeLookup, NodeOperator, ScopedDirectiveList, SemanticEdge, SiblingEdges,
+    SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::types::ProviderIdentity;
@@ -302,9 +302,9 @@ impl<'ast, I> From<RuffLexicalInput<'ast, I>> for RuffLexicalReader<'ast, I> {
 }
 
 impl<I: Instruments> LexicalFileServicePort for RuffLexicalReader<'_, I> {
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         let empty = annotations::empty();
-        tokens::push_file_tokens(self.tokens, self.source_len, &empty, selection, out);
+        tokens::push_file_tokens(self.tokens, self.source_len, &empty, selection, &mut out.0);
     }
     fn token_fact(
         &self,
@@ -455,8 +455,8 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for RuffTreeReader<'ast, I> {
         node: Self::Node,
         property: SyntaxProperty,
     ) -> Result<SyntaxFactBytes<'_>, WalkError> {
-        match property {
-            SyntaxProperty::QualifiedName => {
+        match reader_dispatch::fact_bytes_route(property) {
+            FactBytesRoute::QualifiedName => {
                 if self.may_have_qualified_name(node) == Flag::Lowered {
                     return Ok(SyntaxFactBytes::Absent);
                 }
@@ -467,12 +467,7 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for RuffTreeReader<'ast, I> {
                     .semantic
                     .qualified_name_fact_bytes(node.ast, node.origin))
             }
-            SyntaxProperty::StaticName
-            | SyntaxProperty::StringDecoded
-            | SyntaxProperty::NumericDigits
-            | SyntaxProperty::ExpressionKey
-            | SyntaxProperty::ConstantKey
-            | SyntaxProperty::NumericOrder => {
+            FactBytesRoute::Local => {
                 match reader_dispatch::direct_local_fact_bytes(&self.file, node, property) {
                     DirectLocalFactBytes::Resolved(bytes) => Ok(bytes),
                     DirectLocalFactBytes::NeedsScratch => {
@@ -485,7 +480,7 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for RuffTreeReader<'ast, I> {
                     }
                 }
             }
-            SyntaxProperty::BindingKind => {
+            FactBytesRoute::BindingKind => {
                 self.ensure_semantic()?;
                 let target = reader_facts::node_target(node, self.file.source_len);
                 let occ = self.scratch.borrow_mut().lookup_occ(target);
@@ -494,45 +489,15 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for RuffTreeReader<'ast, I> {
                     &self.scratch.borrow(),
                 ))
             }
-            SyntaxProperty::BindingTarget => {
+            FactBytesRoute::BindingTarget => {
                 self.ensure_semantic()?;
                 self.ensure_binding_targets();
                 let target = reader_facts::node_target(node, self.file.source_len);
                 let occ = self.scratch.borrow_mut().lookup_occ(target);
                 reader_dispatch::resolve_binding_target_fact_bytes(occ, &self.scratch.borrow())
             }
-            SyntaxProperty::StringRaw
-            | SyntaxProperty::StringEscaped
-            | SyntaxProperty::NumericValue
-            | SyntaxProperty::NumericFloat
-            | SyntaxProperty::NumericRadix
-            | SyntaxProperty::ExpressionPure
-            | SyntaxProperty::BindingId
-            | SyntaxProperty::BindingState
-            | SyntaxProperty::BindingAccess
-            | SyntaxProperty::BindingReads
-            | SyntaxProperty::BindingValueReads
-            | SyntaxProperty::BindingDepth
-            | SyntaxProperty::BindingWrites
-            | SyntaxProperty::BindingDeclaration
-            | SyntaxProperty::ScopeId => Ok(SyntaxFactBytes::Absent),
-            SyntaxProperty::NumericSuffix
-            | SyntaxProperty::NumericExact
-            | SyntaxProperty::RangeStart
-            | SyntaxProperty::RangeEnd
-            | SyntaxProperty::DecorationTarget
-            | SyntaxProperty::DecorationArguments
-            | SyntaxProperty::DecorationItem
-            | SyntaxProperty::FlowReachable
-            | SyntaxProperty::FlowImplicitReturn
-            | SyntaxProperty::FlowPath
-            | SyntaxProperty::PatternStatus
-            | SyntaxProperty::PatternFlags
-            | SyntaxProperty::PatternCharacter
-            | SyntaxProperty::PatternClass
-            | SyntaxProperty::PatternReference
-            | SyntaxProperty::PatternSequence
-            | SyntaxProperty::PatternIssue => Err(WalkError::Unsupported),
+            FactBytesRoute::NonTextual => Ok(SyntaxFactBytes::Absent),
+            FactBytesRoute::Unsupported => Err(WalkError::Unsupported),
         }
     }
 
@@ -553,15 +518,15 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for RuffTreeReader<'ast, I> {
         )
     }
     #[inline]
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        children::push_children(node, out);
-        reader_facts::push_annotation_child(node, self.file.annotations, out);
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
+        children::push_children(node, &mut out.0);
+        reader_facts::push_annotation_child(node, self.file.annotations, &mut out.0);
     }
     #[inline]
-    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
-        children::push_field_children(node, field, out);
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut NodeList<Self::Node>) {
+        children::push_field_children(node, field, &mut out.0);
         if field == FieldCode::from(Field::Value) {
-            reader_facts::push_annotation_child(node, self.file.annotations, out);
+            reader_facts::push_annotation_child(node, self.file.annotations, &mut out.0);
         }
     }
     #[inline]
@@ -569,14 +534,14 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for RuffTreeReader<'ast, I> {
         reader_facts::resolve_field_child(self.file.annotations, node, field)
     }
 
-    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut SyntaxTokenList) {
         self.scratch
             .borrow_mut()
-            .emit_node_tokens(&self.file, node, selection, out);
+            .emit_node_tokens(&self.file, node, selection, &mut out.0);
     }
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         if let ManifestDiagnostic::Invalid(span) = self.file.manifest_error {
-            tokens::push_manifest_error_token(span, selection, out);
+            tokens::push_manifest_error_token(span, selection, &mut out.0);
             return;
         }
         tokens::push_file_tokens(
@@ -584,7 +549,7 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for RuffTreeReader<'ast, I> {
             self.file.source_len,
             self.file.annotations,
             selection,
-            out,
+            &mut out.0,
         );
     }
     fn span_tokens(
@@ -592,12 +557,12 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for RuffTreeReader<'ast, I> {
         node: Self::Node,
         span: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         let ByteSpan { .. } = span;
         self.scratch
             .borrow_mut()
-            .emit_span_tokens(&self.file, node, selection, out);
+            .emit_span_tokens(&self.file, node, selection, &mut out.0);
     }
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         if property == SyntaxProperty::QualifiedName {
@@ -646,9 +611,9 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for RuffTreeReader<'ast, I> {
         }
         Ok(SyntaxValue::Absent)
     }
-    fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>) {
+    fn semantic_diagnostics(&self, out: &mut DiagnosticSpanList) {
         if self.file.parsed.errors().is_empty() {
-            symtable_check::collect(self.file.parsed.syntax(), out);
+            symtable_check::collect(self.file.parsed.syntax(), &mut out.0);
         }
     }
     #[inline]
@@ -673,8 +638,8 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for RuffTreeReader<'ast, I> {
     fn logical_line_end(&self, offset: Offset) -> Offset {
         tokens::logical_line_end(self.file.parsed.tokens(), self.file.source, offset)
     }
-    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
-        out.clear();
+    fn scoped_directives(&self, out: &mut ScopedDirectiveList) {
+        out.0.clear();
     }
     fn semantic_summary(&self) -> FileSemanticSummary {
         assert!(
@@ -683,7 +648,7 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for RuffTreeReader<'ast, I> {
         );
         FileSemanticSummary::Supported(self.scratch.borrow().semantic.summary)
     }
-    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut NodeList<Self::Node>) {
         assert!(
             self.ensure_semantic().is_ok(),
             "semantic arena invariant violated"
@@ -693,7 +658,7 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for RuffTreeReader<'ast, I> {
             &self.file,
             &self.scratch.borrow(),
             filter,
-            out,
+            &mut out.0,
         );
     }
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {
@@ -716,7 +681,7 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for RuffTreeReader<'ast, I> {
         &self,
         node: Self::Node,
         edge: SemanticEdge,
-        ancestors: &mut Vec<Self::Node>,
+        ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         let SemanticAnchor::Found(target) = self.resolve_anchor(node, edge) else {
             return NodeLookup::Absent;
@@ -725,7 +690,7 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for RuffTreeReader<'ast, I> {
             self.root(),
             &self.file,
             target,
-            ancestors,
+            &mut ancestors.0,
         )
     }
     #[inline]

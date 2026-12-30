@@ -565,9 +565,9 @@ impl WalkPassScratch {
     /// Clear and capacity-cap `lexical_tokens` before querying file tokens.
     #[inline]
     pub(super) fn clear_lexical_tokens(&mut self) {
-        self.lexical_tokens.clear();
-        if self.lexical_tokens.capacity() > LEXICAL_TOKENS_RETAIN_CAP {
-            self.lexical_tokens.shrink_to(LEXICAL_TOKENS_RETAIN_CAP);
+        self.lexical_tokens.0.clear();
+        if self.lexical_tokens.0.capacity() > LEXICAL_TOKENS_RETAIN_CAP {
+            self.lexical_tokens.0.shrink_to(LEXICAL_TOKENS_RETAIN_CAP);
         }
     }
 
@@ -601,9 +601,9 @@ impl WalkPassScratch {
         if self.line_live.next.capacity() > LINE_LIVE_CHUNKS_RETAIN_CAP {
             self.line_live.next.shrink_to(LINE_LIVE_CHUNKS_RETAIN_CAP);
         }
-        self.token_hits.clear();
-        if self.token_hits.capacity() > TOKEN_HITS_RETAIN_CAP {
-            self.token_hits.shrink_to(TOKEN_HITS_RETAIN_CAP);
+        self.token_hits.0.clear();
+        if self.token_hits.0.capacity() > TOKEN_HITS_RETAIN_CAP {
+            self.token_hits.0.shrink_to(TOKEN_HITS_RETAIN_CAP);
         }
         self.clear_lexical_tokens();
         self.clear_candidates();
@@ -659,10 +659,11 @@ impl WalkPassScratch {
                 .direct_entries
                 .shrink_to(LEX_DIRECT_ENTRIES_RETAIN_CAP);
         }
-        self.lex_vm.direct_toks.clear();
-        if self.lex_vm.direct_toks.capacity() > LEX_DIRECT_TOKS_RETAIN_CAP {
+        self.lex_vm.direct_toks.0.clear();
+        if self.lex_vm.direct_toks.0.capacity() > LEX_DIRECT_TOKS_RETAIN_CAP {
             self.lex_vm
                 .direct_toks
+                .0
                 .shrink_to(LEX_DIRECT_TOKS_RETAIN_CAP);
         }
         self.lex_vm.pending.clear();

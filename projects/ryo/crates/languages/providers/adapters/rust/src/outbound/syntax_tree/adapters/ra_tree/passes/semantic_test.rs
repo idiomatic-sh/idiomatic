@@ -20,7 +20,7 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    NodeFacts, NodeInterest, NodeLookup, SemanticEdge, SyntaxFactBytesView, WalkDecision,
+    NodeFacts, NodeInterest, NodeList, NodeLookup, SemanticEdge, SyntaxFactBytesView, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -135,15 +135,15 @@ impl TreeConsumerServicePort for FactCollector {
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for FactWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let mut stack = vec![self.1.root()];
-        let mut children = Vec::new();
+        let mut children = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             let info = self.1.node(node);
             if info.kind.0 == self.0.target_kind {
                 self.0.values.push(self.1.fact(node, self.0.property));
             }
-            children.clear();
+            children.0.clear();
             self.1.children(node, &mut children);
-            for child in children.iter().rev().copied() {
+            for child in children.0.iter().rev().copied() {
                 stack.push(child);
             }
         }
@@ -190,19 +190,20 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for BindingProbeWalk<'_, T> {
         let ident_pat_kind = syntax_types::kind_bits(Kind::Node(Node::IdentPat)).0;
         let root = self.1.root();
         let mut stack = vec![root];
-        let mut children = Vec::new();
+        let mut children = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             let info = self.1.node(node);
             if info.kind.0 == path_expr_kind {
-                let mut ancestors = vec![root];
+                let mut ancestors = NodeList(vec![root]);
                 if let NodeLookup::Found(target) = self.1.semantic_edge_with_ancestors(
                     node,
                     SemanticEdge::Declaration,
                     &mut ancestors,
                 ) {
-                    assert!(ancestors.first().copied() == Some(root));
-                    assert!(ancestors.get(1).copied() == Some(root));
+                    assert!(ancestors.0.first().copied() == Some(root));
+                    assert!(ancestors.0.get(1).copied() == Some(root));
                     let kinds = ancestors
+                        .0
                         .iter()
                         .skip(1)
                         .map(|&anc| self.1.node(anc).kind.0)
@@ -219,13 +220,14 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for BindingProbeWalk<'_, T> {
                     self.1.fact(node, SyntaxProperty::BindingState)?,
                 ));
             } else if info.kind.0 == ident_pat_kind {
-                let mut ancestors = Vec::new();
+                let mut ancestors = NodeList(Vec::new());
                 if let NodeLookup::Found(target) = self.1.semantic_edge_with_ancestors(
                     node,
                     SemanticEdge::Shadowed,
                     &mut ancestors,
                 ) {
                     let kinds = ancestors
+                        .0
                         .iter()
                         .map(|&anc| self.1.node(anc).kind.0)
                         .collect();
@@ -249,9 +251,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for BindingProbeWalk<'_, T> {
             } else {
                 // Other node kinds are traversed for descendants.
             }
-            children.clear();
+            children.0.clear();
             self.1.children(node, &mut children);
-            for &child in children.iter().rev() {
+            for &child in children.0.iter().rev() {
                 stack.push(child);
             }
         }
@@ -301,7 +303,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DiffFactsWalk<'_, T> {
             SyntaxProperty::DecorationArguments,
         ];
         let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             for prop in PROPS {
                 let owned = self.1.fact(node, prop)?;
@@ -325,9 +327,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DiffFactsWalk<'_, T> {
                 }
                 self.0.checked += 1;
             }
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            for &child in kids.iter().rev() {
+            for &child in kids.0.iter().rev() {
                 stack.push(child);
             }
         }

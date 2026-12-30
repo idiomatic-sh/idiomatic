@@ -6,7 +6,7 @@ use super::super::super::super::interface::{
 };
 use super::super::super::super::service::{MatcherService, MatcherSessionService};
 use super::super::super::super::types::{NodeStep, RootTokenCache, VmMatchTarget};
-use super::super::fixtures::{self, ChainNode, ChainTree};
+use super::super::fixtures::{self, ChainNode, ChainNodeId, ChainTree};
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use crate::direct_match::concepts::evaluator;
@@ -190,7 +190,7 @@ fn r4_08_n_by_n_failing_combinations_keep_anc_pool_o_1_bounded() {
         extra_ancestors: &mut extra_ancestors,
         line_tokens: &[],
     };
-    session.begin_node(0, RootTokenCache::Direct);
+    session.begin_node(ChainNodeId(0), RootTokenCache::Direct);
     let mut target = VmMatchTarget {
         step: &mut step,
         hits: &mut hits,
@@ -199,8 +199,8 @@ fn r4_08_n_by_n_failing_combinations_keep_anc_pool_o_1_bounded() {
         .match_root(
             &mut target,
             ClauseId(0),
-            0,
-            tree.node(0),
+            ChainNodeId(0),
+            tree.node(ChainNodeId(0)),
             &prog.body.clauses[0],
         )
         .expect("match_root succeeds");
@@ -252,7 +252,7 @@ fn r4_08_depth_2000_ancestor_work_is_linear_and_missing_evidence_fails_loudly() 
         extra_ancestors: &mut extra_ancestors,
         line_tokens: &[],
     };
-    session.begin_node(0, RootTokenCache::Direct);
+    session.begin_node(ChainNodeId(0), RootTokenCache::Direct);
     let mut target = VmMatchTarget {
         step: &mut step,
         hits: &mut hits,
@@ -261,8 +261,8 @@ fn r4_08_depth_2000_ancestor_work_is_linear_and_missing_evidence_fails_loudly() 
         .match_root(
             &mut target,
             ClauseId(0),
-            0,
-            tree.node(0),
+            ChainNodeId(0),
+            tree.node(ChainNodeId(0)),
             &prog.body.clauses[0],
         )
         .expect("match_root succeeds");

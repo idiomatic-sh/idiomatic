@@ -13,7 +13,9 @@ use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePor
 use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::TokenSelection;
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    NodeList, SyntaxTokenList, TokenSelection,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
@@ -68,20 +70,20 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for FactAuditWalk<'_, T> {
         self.0.const_key_err = self.1.fact(root, SyntaxProperty::ConstantKey).err();
         let mut first_leaf_tok = None;
         let mut stack = vec![root];
-        let mut children = Vec::new();
+        let mut children = NodeList(Vec::new());
         while let Some(cur) = stack.pop() {
-            let mut toks = Vec::new();
+            let mut toks = SyntaxTokenList(Vec::new());
             self.1
                 .tokens(cur, TokenSelection::SignificantOnly, &mut toks);
-            if let Some(&tok) = toks.first()
+            if let Some(&tok) = toks.0.first()
                 && self.1.node(cur).span == tok.span
             {
                 first_leaf_tok = Some((cur, tok));
                 break;
             }
-            children.clear();
+            children.0.clear();
             self.1.children(cur, &mut children);
-            for &child in children.iter().rev() {
+            for &child in children.0.iter().rev() {
                 stack.push(child);
             }
         }

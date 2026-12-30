@@ -12,9 +12,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
-    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection, TokenSignificance, WalkDecision,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
+    SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
+    TokenSelection, TokenSignificance, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -111,6 +112,10 @@ impl FixtureProvider {
     }
 }
 
+/// Opaque node handle for `FixtureTree`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct FixtureNodeId(pub(crate) usize);
+
 /// Borrowed read-only syntax tree over `FixtureProvider`.
 pub(crate) struct FixtureTree<'a>(&'a FixtureProvider);
 
@@ -123,12 +128,12 @@ impl<'a, 't, V> From<(&'a FixtureTree<'t>, &'a mut V)> for FixturePreorderWalk<'
     }
 }
 
-impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort
+impl<V: PreorderVisitorServicePort<FixtureNodeId>> PreorderWalkServicePort
     for FixturePreorderWalk<'_, '_, V>
 {
     fn run(self) -> Result<(), WalkError> {
         let mut stack = vec![(self.0.root(), false)];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         while let Some((node, leaving)) = stack.pop() {
             if leaving {
                 self.1.leave(node);
@@ -153,9 +158,9 @@ impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort
                 }
             };
             if descend {
-                kids.clear();
+                kids.0.clear();
                 self.0.children(node, &mut kids);
-                for &child in kids.iter().rev() {
+                for &child in kids.0.iter().rev() {
                     stack.push((child, false));
                 }
             }
@@ -165,21 +170,21 @@ impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort
 }
 
 impl<'t> SyntaxTreeServicePort for FixtureTree<'t> {
-    type Node = usize;
+    type Node = FixtureNodeId;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = FixturePreorderWalk<'a, 't, V>
     where
         Self: 'a;
 
     fn root(&self) -> Self::Node {
-        0
+        FixtureNodeId(0)
     }
 
     fn is_leaf(&self, node: Self::Node) -> Flag {
         if self
             .0
             .nodes
-            .get(node)
+            .get(node.0)
             .is_none_or(|entry| entry.children.is_empty())
         {
             Flag::Raised
@@ -197,7 +202,7 @@ impl<'t> SyntaxTreeServicePort for FixtureTree<'t> {
     }
 
     fn node(&self, node: Self::Node) -> NodeFacts {
-        self.0.nodes.get(node).map_or(
+        self.0.nodes.get(node.0).map_or(
             NodeFacts {
                 kind: KIND_ROOT,
                 field: FieldCode::NO_FIELD,
@@ -215,14 +220,15 @@ impl<'t> SyntaxTreeServicePort for FixtureTree<'t> {
         NodeOperator::Absent
     }
 
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        if let Some(entry) = self.0.nodes.get(node) {
-            out.extend_from_slice(&entry.children);
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
+        if let Some(entry) = self.0.nodes.get(node.0) {
+            out.0
+                .extend(entry.children.iter().copied().map(FixtureNodeId));
         }
     }
 
-    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
-        if let Some(entry) = self.0.nodes.get(node) {
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut NodeList<Self::Node>) {
+        if let Some(entry) = self.0.nodes.get(node.0) {
             for &child in &entry.children {
                 if self
                     .0
@@ -230,15 +236,15 @@ impl<'t> SyntaxTreeServicePort for FixtureTree<'t> {
                     .get(child)
                     .is_some_and(|child_entry| child_entry.facts.field == field)
                 {
-                    out.push(child);
+                    out.0.push(FixtureNodeId(child));
                 }
             }
         }
     }
 
-    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut SyntaxTokenList) {
         for &(owner, tok) in &self.0.tokens {
-            if owner == node {
+            if owner == node.0 {
                 let keep = match selection {
                     TokenSelection::All => true,
                     TokenSelection::SignificantOnly => {
@@ -247,7 +253,7 @@ impl<'t> SyntaxTreeServicePort for FixtureTree<'t> {
                     TokenSelection::Only(mask) => mask[tok.kind] == Flag::Raised,
                 };
                 if keep {
-                    out.push(tok);
+                    out.0.push(tok);
                 }
             }
         }
@@ -282,7 +288,7 @@ impl<'t> SyntaxTreeServicePort for FixtureTree<'t> {
         node: Self::Node,
         _span: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         TokenCollectorServicePort::collect_span_tokens(
             &token_collector_factory::new(Off, self),
@@ -292,7 +298,7 @@ impl<'t> SyntaxTreeServicePort for FixtureTree<'t> {
         );
     }
 
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         TokenCollectorServicePort::collect_file_tokens(
             &token_collector_factory::new(Off, self),
             selection,
@@ -316,7 +322,7 @@ impl<'t> SyntaxTreeServicePort for FixtureTree<'t> {
         &self,
         _node: Self::Node,
         _edge: SemanticEdge,
-        _ancestors: &mut Vec<Self::Node>,
+        _ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
@@ -325,13 +331,13 @@ impl<'t> SyntaxTreeServicePort for FixtureTree<'t> {
         Flag::Lowered
     }
 
-    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn scoped_directives(&self, _out: &mut ScopedDirectiveList) {}
 
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
 
-    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut NodeList<Self::Node>) {}
 
     fn token_fact(
         &self,
@@ -342,7 +348,7 @@ impl<'t> SyntaxTreeServicePort for FixtureTree<'t> {
         Ok(SyntaxValue::Absent)
     }
 
-    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
+    fn semantic_diagnostics(&self, _out: &mut DiagnosticSpanList) {}
 
     fn has_token_kind(&self, kind: KindBits) -> Flag {
         if self.0.tokens.iter().any(|&(_, tok)| tok.kind == kind) {

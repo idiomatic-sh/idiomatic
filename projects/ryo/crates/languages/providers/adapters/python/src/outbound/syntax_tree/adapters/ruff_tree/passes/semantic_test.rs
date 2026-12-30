@@ -17,6 +17,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingState, SyntaxItem, SyntaxItemKey, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::{DiagnosticSpanList, NodeList};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
@@ -58,15 +59,15 @@ impl TreeConsumerServicePort for SemanticFactCollector {
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for SemanticFactWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             let facts = self.1.node(node);
             if facts.kind.0 == self.0.target_kind {
                 self.0.values.push(self.1.fact(node, self.0.property));
             }
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            for &child in kids.iter().rev() {
+            for &child in kids.0.iter().rev() {
                 stack.push(child);
             }
         }
@@ -426,7 +427,9 @@ impl TreeConsumerServicePort for DiagCollector {
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DiagWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
-        self.1.semantic_diagnostics(&mut self.0.diags);
+        let mut diags = DiagnosticSpanList(Vec::new());
+        self.1.semantic_diagnostics(&mut diags);
+        self.0.diags.extend(diags.0);
         Ok(())
     }
 }

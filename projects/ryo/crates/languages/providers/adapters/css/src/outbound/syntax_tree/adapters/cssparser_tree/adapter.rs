@@ -27,9 +27,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
-    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection, WalkDecision,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
+    SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
+    TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -574,21 +575,21 @@ where
         }
     }
 
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        children::push_children(self.nodes, node, out);
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
+        children::push_children(self.nodes, node, &mut out.0);
     }
 
-    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
-        children::push_field_children(self.nodes, node, field, out);
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut NodeList<Self::Node>) {
+        children::push_field_children(self.nodes, node, field, &mut out.0);
     }
 
     fn field_child(&self, node: Self::Node, field: FieldCode) -> FieldChild<Self::Node> {
         children::find_field_child(self.nodes, node, field)
     }
 
-    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut SyntaxTokenList) {
         let lazy = self.lazy_tokens();
-        children::push_selected_tokens(&lazy.ranges, &lazy.tokens, node, selection, out);
+        children::push_selected_tokens(&lazy.ranges, &lazy.tokens, node, selection, &mut out.0);
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -664,9 +665,9 @@ where
         )
     }
 
-    fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>) {
-        out.clear();
-        out.extend_from_slice(self.diagnostics);
+    fn semantic_diagnostics(&self, out: &mut DiagnosticSpanList) {
+        out.0.clear();
+        out.0.extend_from_slice(self.diagnostics);
     }
 
     fn node_kind(&self, node: Self::Node) -> KindBits {
@@ -678,25 +679,25 @@ where
         node: Self::Node,
         span: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         if span.start > span.end {
-            out.clear();
+            out.0.clear();
             return;
         }
         let mut stack = vec![node];
-        let mut children = Vec::new();
+        let mut children = NodeList(Vec::new());
         while let Some(cur) = stack.pop() {
             self.tokens(cur, selection, out);
             if self.is_leaf(cur) == Flag::Lowered {
-                children.clear();
+                children.0.clear();
                 self.children(cur, &mut children);
-                stack.extend(children.iter().rev().copied());
+                stack.extend(children.0.iter().rev().copied());
             }
         }
     }
 
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         let z = Offset::from(0_u32);
         self.span_tokens(self.root(), ByteSpan { start: z, end: z }, selection, out);
     }
@@ -721,13 +722,13 @@ where
     fn logical_line_end(&self, offset: Offset) -> Offset {
         comments::logical_line_end(self.source, self.bom, offset)
     }
-    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
-        out.clear();
+    fn scoped_directives(&self, out: &mut ScopedDirectiveList) {
+        out.0.clear();
     }
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
-    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut NodeList<Self::Node>) {
         match filter {
             BindingNodeFilter::ZeroRead
             | BindingNodeFilter::ZeroValueRead
@@ -736,7 +737,7 @@ where
             | BindingNodeFilter::AlternativeDeclarations
             | BindingNodeFilter::Shadowed
             | BindingNodeFilter::WriteWithoutRead
-            | BindingNodeFilter::AllBindings => out.clear(),
+            | BindingNodeFilter::AllBindings => out.0.clear(),
         }
     }
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {
@@ -753,9 +754,9 @@ where
         &self,
         node: Self::Node,
         edge: SemanticEdge,
-        ancestors: &mut Vec<Self::Node>,
+        ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
-        ancestors.clear();
+        ancestors.0.clear();
         self.semantic_edge(node, edge)
     }
     fn has_semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> Flag {

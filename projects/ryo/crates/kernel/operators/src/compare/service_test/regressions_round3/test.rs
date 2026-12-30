@@ -125,7 +125,8 @@ fn round3_semi_join_dedup_and_group_count_multiplicity() {
                 ),
             ],
         )
-        .expect("execute filtered semi-join");
+        .expect("execute filtered semi-join")
+        .0;
     assert_eq!(
         semi_hits.len(),
         200_usize,
@@ -163,7 +164,8 @@ fn round3_semi_join_dedup_and_group_count_multiplicity() {
                 ),
             ],
         )
-        .expect("execute residual group-count");
+        .expect("execute residual group-count")
+        .0;
     assert_eq!(
         cnt_hits.len(),
         1_usize,
@@ -221,7 +223,8 @@ fn assert_round3_three_way_dedup_chain(svc: &impl CompareServicePort, empty: &Pa
                 ),
             ],
         )
-        .expect("deduplicated 3-way chain executes without explosion");
+        .expect("deduplicated 3-way chain executes without explosion")
+        .0;
     assert_eq!(
         chain_hits.len(),
         600_usize,
@@ -368,7 +371,8 @@ fn round3_build_tables_rejects_invalid_relation_index_and_width() {
     }];
     let tables = svc
         .build_relation_sets(&prog, &good)
-        .expect("valid rows build cleanly");
+        .expect("valid rows build cleanly")
+        .0;
     assert_eq!(tables.len(), 1_usize, "one relation table");
     assert_eq!(tables[0].rows.len(), 1_usize, "one valid row");
 }
@@ -570,7 +574,8 @@ fn round5_residual_subquery_buckets_enforce_per_key_fanout_budget() {
     ];
     let uniq_hits = svc
         .execute(&prog_count_distinct, &uniq_tables)
-        .expect("distinct-key residual count must succeed");
+        .expect("distinct-key residual count must succeed")
+        .0;
     assert_eq!(uniq_hits.len(), 0_usize);
 }
 

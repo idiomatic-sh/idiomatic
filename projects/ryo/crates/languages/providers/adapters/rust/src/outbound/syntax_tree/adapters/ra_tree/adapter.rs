@@ -33,9 +33,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, KindMask, NodeFacts,
-    NodeInterest, NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge,
-    SiblingEdges, SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection, TokenSignificance,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    KindMask, NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag,
+    ScopedDirectiveList, SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList,
+    TokenKindMasks, TokenSelection, TokenSignificance,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -404,8 +405,8 @@ where
                 }
                 let mut index = bindings::empty_index();
                 if !recorded_spans.is_empty() {
-                    let mut stack = vec![root];
-                    while let Some(node) = stack.pop() {
+                    let mut stack = NodeList(vec![root]);
+                    while let Some(node) = stack.0.pop() {
                         let span = traversal::node_span(node, self.bom);
                         if bindings::span_contains_recorded(&recorded_spans, span) == Flag::Lowered
                         {
@@ -433,9 +434,9 @@ where
                                 },
                             );
                         }
-                        let base = TrailBase(stack.len());
+                        let base = TrailBase(stack.0.len());
                         self.children(node, &mut stack);
-                        walk_open::reverse_tail(&mut stack, base);
+                        walk_open::reverse_tail(&mut stack.0, base);
                     }
                 }
                 RaBindings {
@@ -639,18 +640,18 @@ where
             schemas::kind_of(raw),
         )
     }
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        self.push_children_filtered(node, RaFieldFilter::All, out);
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
+        self.push_children_filtered(node, RaFieldFilter::All, &mut out.0);
     }
     fn field_child(&self, node: Self::Node, field: FieldCode) -> FieldChild<Self::Node> {
         let mut matched = Vec::new();
         self.push_children_filtered(node, RaFieldFilter::Only(field), &mut matched);
         walk_open::single_field_child(&matched)
     }
-    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
-        self.push_children_filtered(node, RaFieldFilter::Only(field), out);
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut NodeList<Self::Node>) {
+        self.push_children_filtered(node, RaFieldFilter::Only(field), &mut out.0);
     }
-    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut SyntaxTokenList) {
         let parent_kind = schemas::kind_of(schemas::raw_kind(node.green.0.kind().0));
         for tok in walk_helpers::direct_tokens(node.green, traversal::child_cursor(node, self.bom))
         {
@@ -661,7 +662,7 @@ where
                     self.fields
                         .field_bits(self.fields.token_role(parent_kind, tok.kind))
                 };
-                out.push(walk_open::build_syntax_token(&tok, field));
+                out.0.push(walk_open::build_syntax_token(&tok, field));
             }
         }
     }
@@ -682,8 +683,8 @@ where
     ) -> Result<SyntaxValue, WalkError> {
         walk_open::checked_token_fact(self.source, owner, self.bom, token, property)
     }
-    fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>) {
-        out.clear();
+    fn semantic_diagnostics(&self, out: &mut DiagnosticSpanList) {
+        out.0.clear();
     }
     fn node_kind(&self, node: Self::Node) -> KindBits {
         self.node(node).kind
@@ -693,23 +694,23 @@ where
         node: Self::Node,
         span: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         if span.start > span.end {
-            out.clear();
+            out.0.clear();
             return;
         }
-        let (mut stack, mut children) = (vec![node], Vec::new());
+        let (mut stack, mut children) = (vec![node], NodeList(Vec::new()));
         while let Some(cur) = stack.pop() {
             self.tokens(cur, selection, out);
             if self.is_leaf(cur) == Flag::Lowered {
-                children.clear();
+                children.0.clear();
                 self.children(cur, &mut children);
-                stack.extend(children.iter().rev().copied());
+                stack.extend(children.0.iter().rev().copied());
             }
         }
     }
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         let z = Offset::from(0_u32);
         self.span_tokens(self.root(), ByteSpan { start: z, end: z }, selection, out);
     }
@@ -742,9 +743,9 @@ where
         &self,
         node: Self::Node,
         edge: SemanticEdge,
-        ancestors: &mut Vec<Self::Node>,
+        ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
-        self.locate_semantic_edge(node, edge, AnchorTrail::Collect(ancestors))
+        self.locate_semantic_edge(node, edge, AnchorTrail::Collect(&mut ancestors.0))
     }
     fn has_semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> Flag {
         match self.locate_semantic_edge(node, edge, AnchorTrail::Ignore) {
@@ -752,17 +753,17 @@ where
             NodeLookup::Absent => Flag::Lowered,
         }
     }
-    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
+    fn scoped_directives(&self, out: &mut ScopedDirectiveList) {
         self.instruments
             .measure(RaTreePoint::Directives.into(), || {
-                directives::collect_scoped_directives(self.root, self.bom, out)
+                directives::collect_scoped_directives(self.root, self.bom, &mut out.0)
             });
     }
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Supported(self.ensure_bindings().index.summary)
     }
-    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
-        bindings::binding_nodes(&self.ensure_bindings().index, filter, out);
+    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut NodeList<Self::Node>) {
+        bindings::binding_nodes(&self.ensure_bindings().index, filter, &mut out.0);
     }
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {
         let (NodePosition::Root | NodePosition::Child) = entry.position;

@@ -1,6 +1,6 @@
 //! Structural shape lowering into `CompiledShape`.
 
-use super::super::types::ShapeCtx;
+use super::super::types::{PackIdAllocator, ShapeCtx};
 use super::{classify, regex_opt, screening_policy, shape_validate, shape_wrapper};
 use crate::direct_match::concepts::compiler_screening::schema::{
     CompiledPosRegex, LiteralScreenBuf,
@@ -543,6 +543,18 @@ pub(super) fn enter_shape<'s>(
     Ok(work)
 }
 
+impl PackIdAllocator {
+    /// Allocates the next strictly positive pack-wide [`EdgeId`], failing closed on overflow.
+    pub(super) fn alloc_edge_id(&mut self) -> Result<EdgeId, DirectCompileError> {
+        let id = self.next_edge;
+        let Some(next) = id.0.checked_add(1) else {
+            return Err(DirectCompileError::VmCapacityExceeded);
+        };
+        self.next_edge = EdgeId(next);
+        Ok(id)
+    }
+}
+
 /// Assembles one `CompiledShape` from `frame` and its compiled child shapes.
 pub(super) fn finish_shape<'s>(
     mut work: ShapeLowerWork<'s>,
@@ -563,8 +575,7 @@ pub(super) fn finish_shape<'s>(
         let mut drained = work.results.drain(start..);
         for edge in &shape.edges {
             let target = drained.next().ok_or(DirectCompileError::InvalidCapture)?;
-            let id = ctx.pack.next_edge;
-            ctx.pack.next_edge = EdgeId(id.0.wrapping_add(1).max(1));
+            let id = ctx.ids.alloc_edge_id()?;
             work.edges_scratch.push(CompiledEdge {
                 id,
                 navigation: edge.navigation,

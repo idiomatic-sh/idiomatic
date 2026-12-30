@@ -22,9 +22,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeLookup,
-    NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxFactBytes,
-    SyntaxToken, TokenKindMasks, TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList, SemanticEdge,
+    SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::token_collector::factory as token_collector_factory;
 use ryo_language::walk::concepts::token_collector::interface::TokenCollectorServicePort;
@@ -43,12 +43,18 @@ use ryo_ryoql::query_tokens::types::WordText;
 use std::cell::Cell;
 use std::sync::Arc;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct MultiNode(usize);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct TargetNode(usize);
+
 struct MultiDispatchReq<'a> {
     program: &'a DirectProgram,
     root_trie: TrieId,
     tree: &'a MultiTree,
     view: ActiveScreenView<'a>,
-    anc: &'a [AncestorFrame<usize>],
+    anc: &'a [AncestorFrame<MultiNode>],
     src: &'a [u8],
 }
 
@@ -68,8 +74,8 @@ where
                 program: req.program,
                 source: SourceBytes(req.src),
                 ancestors: req.anc,
-                root: 0,
-                root_facts: req.tree.node(0),
+                root: MultiNode(0),
+                root_facts: req.tree.node(MultiNode(0)),
                 nbytes: SourceBytes(req.src),
                 trie_id: req.root_trie,
                 active_guards: ScopedGuardMask(0),
@@ -205,7 +211,7 @@ fn unified_trie_loop_handles_compiled_multi_branch_shapes_and_repeated_reuse() {
         ],
     };
     let anc_10 = [AncestorFrame {
-        node: 99,
+        node: MultiNode(99),
         kind: KindBits(10),
     }];
     run_multi_dispatch(
@@ -263,7 +269,7 @@ fn unified_trie_loop_handles_compiled_multi_branch_shapes_and_repeated_reuse() {
         ],
     };
     let anc_11 = [AncestorFrame {
-        node: 99,
+        node: MultiNode(99),
         kind: KindBits(11),
     }];
     run_multi_dispatch(
@@ -283,7 +289,9 @@ fn unified_trie_loop_handles_compiled_multi_branch_shapes_and_repeated_reuse() {
 
 struct MultiWalk;
 
-impl<'a, V: PreorderVisitorServicePort<usize> + 'a> From<(&'a MultiTree, &'a mut V)> for MultiWalk {
+impl<'a, V: PreorderVisitorServicePort<MultiNode> + 'a> From<(&'a MultiTree, &'a mut V)>
+    for MultiWalk
+{
     fn from((_tree, _visitor): (&'a MultiTree, &'a mut V)) -> Self {
         Self
     }
@@ -300,52 +308,53 @@ struct MultiTree {
 }
 
 impl SyntaxTreeServicePort for MultiTree {
-    type Node = usize;
+    type Node = MultiNode;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = MultiWalk
     where
         Self: 'a;
 
     fn root(&self) -> Self::Node {
-        0
+        MultiNode(0)
     }
     fn node(&self, node: Self::Node) -> NodeFacts {
         NodeFacts {
-            kind: self.nodes[node].0,
-            field: self.nodes[node].1,
-            span: self.nodes[node].2,
+            kind: self.nodes[node.0].0,
+            field: self.nodes[node.0].1,
+            span: self.nodes[node.0].2,
             tag: OperatorTag::Absent,
         }
     }
     fn node_kind(&self, node: Self::Node) -> KindBits {
-        self.nodes[node].0
+        self.nodes[node.0].0
     }
     fn is_leaf(&self, node: Self::Node) -> Flag {
-        if self.nodes[node].4.is_empty() {
+        if self.nodes[node.0].4.is_empty() {
             Flag::Raised
         } else {
             Flag::Lowered
         }
     }
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        out.extend_from_slice(&self.nodes[node].4);
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
+        out.0
+            .extend(self.nodes[node.0].4.iter().copied().map(MultiNode));
     }
     fn field_child(&self, node: Self::Node, field: FieldCode) -> FieldChild<Self::Node> {
         let mut found = FieldChild::Absent;
-        for &child in &self.nodes[node].4 {
+        for &child in &self.nodes[node.0].4 {
             if self.nodes[child].1 == field {
                 found = match found {
-                    FieldChild::Absent => FieldChild::Single(child),
+                    FieldChild::Absent => FieldChild::Single(MultiNode(child)),
                     FieldChild::Single(_) | FieldChild::Multiple => return FieldChild::Multiple,
                 };
             }
         }
         found
     }
-    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
-        for &child in &self.nodes[node].4 {
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut NodeList<Self::Node>) {
+        for &child in &self.nodes[node.0].4 {
             if self.nodes[child].1 == field {
-                out.push(child);
+                out.0.push(MultiNode(child));
             }
         }
     }
@@ -355,10 +364,10 @@ impl SyntaxTreeServicePort for MultiTree {
     fn operator(&self, _: Self::Node) -> NodeOperator {
         NodeOperator::Absent
     }
-    fn tokens(&self, _: Self::Node, _: TokenSelection, _: &mut Vec<SyntaxToken>) {}
+    fn tokens(&self, _: Self::Node, _: TokenSelection, _: &mut SyntaxTokenList) {}
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
-        if property == SyntaxProperty::StaticName && !self.nodes[node].3.is_empty() {
-            Ok(SyntaxValue::Text(self.nodes[node].3.into()))
+        if property == SyntaxProperty::StaticName && !self.nodes[node.0].3.is_empty() {
+            Ok(SyntaxValue::Text(self.nodes[node.0].3.into()))
         } else {
             Ok(SyntaxValue::Absent)
         }
@@ -368,9 +377,9 @@ impl SyntaxTreeServicePort for MultiTree {
         node: Self::Node,
         property: SyntaxProperty,
     ) -> Result<SyntaxFactBytes<'_>, WalkError> {
-        if property == SyntaxProperty::StaticName && !self.nodes[node].3.is_empty() {
+        if property == SyntaxProperty::StaticName && !self.nodes[node.0].3.is_empty() {
             Ok(SyntaxFactBytes::Borrowed(ByteSlice::from(
-                self.nodes[node].3.as_bytes(),
+                self.nodes[node.0].3.as_bytes(),
             )))
         } else {
             Ok(SyntaxFactBytes::Absent)
@@ -384,7 +393,7 @@ impl SyntaxTreeServicePort for MultiTree {
     ) -> Result<SyntaxValue, WalkError> {
         Ok(SyntaxValue::Absent)
     }
-    fn semantic_diagnostics(&self, _: &mut Vec<ByteSpan>) {}
+    fn semantic_diagnostics(&self, _: &mut DiagnosticSpanList) {}
     fn has_token_kind(&self, _: KindBits) -> Flag {
         Flag::Lowered
     }
@@ -394,11 +403,11 @@ impl SyntaxTreeServicePort for MultiTree {
     fn logical_line_end(&self, offset: Offset) -> Offset {
         offset
     }
-    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn scoped_directives(&self, _out: &mut ScopedDirectiveList) {}
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
-    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut NodeList<Self::Node>) {}
     fn flow_region(&self, _: Self::Node) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Library)
     }
@@ -407,7 +416,7 @@ impl SyntaxTreeServicePort for MultiTree {
         node: Self::Node,
         _span: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         TokenCollectorServicePort::collect_span_tokens(
             &token_collector_factory::new(Off, self),
@@ -416,7 +425,7 @@ impl SyntaxTreeServicePort for MultiTree {
             out,
         );
     }
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         TokenCollectorServicePort::collect_file_tokens(
             &token_collector_factory::new(Off, self),
             selection,
@@ -436,7 +445,7 @@ impl SyntaxTreeServicePort for MultiTree {
         &self,
         _node: Self::Node,
         _edge: SemanticEdge,
-        _ancestors: &mut Vec<Self::Node>,
+        _ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
@@ -452,7 +461,7 @@ struct TargetTree {
 
 struct NoopTargetWalk;
 
-impl<'a, V: PreorderVisitorServicePort<usize>> From<(&'a TargetTree, &'a mut V)>
+impl<'a, V: PreorderVisitorServicePort<TargetNode>> From<(&'a TargetTree, &'a mut V)>
     for NoopTargetWalk
 {
     fn from(_: (&'a TargetTree, &'a mut V)) -> Self {
@@ -467,13 +476,13 @@ impl PreorderWalkServicePort for NoopTargetWalk {
 }
 
 impl SyntaxTreeServicePort for TargetTree {
-    type Node = usize;
+    type Node = TargetNode;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = NoopTargetWalk
     where
         Self: 'a;
     fn root(&self) -> Self::Node {
-        0
+        TargetNode(0)
     }
     fn node(&self, _: Self::Node) -> NodeFacts {
         NodeFacts {
@@ -498,12 +507,12 @@ impl SyntaxTreeServicePort for TargetTree {
     fn operator(&self, _: Self::Node) -> NodeOperator {
         NodeOperator::Absent
     }
-    fn children(&self, _: Self::Node, _: &mut Vec<Self::Node>) {}
-    fn field_children(&self, _: Self::Node, _: FieldCode, _: &mut Vec<Self::Node>) {}
+    fn children(&self, _: Self::Node, _: &mut NodeList<Self::Node>) {}
+    fn field_children(&self, _: Self::Node, _: FieldCode, _: &mut NodeList<Self::Node>) {}
     fn field_child(&self, _: Self::Node, _: FieldCode) -> FieldChild<Self::Node> {
         FieldChild::Absent
     }
-    fn tokens(&self, _: Self::Node, _: TokenSelection, _: &mut Vec<SyntaxToken>) {}
+    fn tokens(&self, _: Self::Node, _: TokenSelection, _: &mut SyntaxTokenList) {}
     fn fact(&self, _: Self::Node, _: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         self.fact_calls.set(self.fact_calls.get() + 1);
         Ok(SyntaxValue::Text("eval".into()))
@@ -529,7 +538,7 @@ impl SyntaxTreeServicePort for TargetTree {
     ) -> Result<SyntaxValue, WalkError> {
         Ok(SyntaxValue::Absent)
     }
-    fn semantic_diagnostics(&self, _: &mut Vec<ByteSpan>) {}
+    fn semantic_diagnostics(&self, _: &mut DiagnosticSpanList) {}
     fn has_token_kind(&self, _: KindBits) -> Flag {
         Flag::Lowered
     }
@@ -539,17 +548,16 @@ impl SyntaxTreeServicePort for TargetTree {
     fn logical_line_end(&self, offset: Offset) -> Offset {
         offset
     }
-    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn scoped_directives(&self, _out: &mut ScopedDirectiveList) {}
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
-    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut NodeList<Self::Node>) {}
     fn flow_region(&self, _: Self::Node) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Library)
     }
-    fn span_tokens(&self, _: Self::Node, _: ByteSpan, _: TokenSelection, _: &mut Vec<SyntaxToken>) {
-    }
-    fn file_tokens(&self, _: TokenSelection, _: &mut Vec<SyntaxToken>) {}
+    fn span_tokens(&self, _: Self::Node, _: ByteSpan, _: TokenSelection, _: &mut SyntaxTokenList) {}
+    fn file_tokens(&self, _: TokenSelection, _: &mut SyntaxTokenList) {}
     fn absent_node_mask(&self) -> AbsentNodeMask {
         AbsentNodeMask::Unsupported
     }
@@ -563,7 +571,7 @@ impl SyntaxTreeServicePort for TargetTree {
         &self,
         _: Self::Node,
         _: SemanticEdge,
-        _: &mut Vec<Self::Node>,
+        _: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
@@ -637,8 +645,8 @@ fn run_target_tree_dispatch<D: DecisionDagServicePort>(
                 program,
                 source: SourceBytes(b"eval"),
                 ancestors: &[],
-                root: 0,
-                root_facts: target_tree.node(0),
+                root: TargetNode(0),
+                root_facts: target_tree.node(TargetNode(0)),
                 nbytes: SourceBytes(b"eval"),
                 trie_id: TrieId(1),
                 active_guards: ScopedGuardMask(0),

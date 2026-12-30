@@ -5,6 +5,7 @@ use ryo_engine::execute::types::FileInput;
 use ryo_language::NameText;
 use ryo_language::author::types::ByteSlice;
 use std::hint;
+use std::io::{self, Write as _};
 
 /// Verify that `ExecuteService` adds zero heap allocations and retains zero bytes per file.
 fn measure_execute() {
@@ -23,8 +24,14 @@ fn measure_execute() {
     drop(result);
     let after = HeapStats::get();
     drop(profiler);
-    assert_eq!(live.total_blocks - before.total_blocks, 0);
+    let total_blocks = live.total_blocks.saturating_sub(before.total_blocks);
+    let max_bytes = live.max_bytes.saturating_sub(before.curr_bytes);
+    assert_eq!(total_blocks, 0);
     assert_eq!(after.curr_bytes, before.curr_bytes);
+    drop(writeln!(
+        io::stdout(),
+        "RYO_DHAT_BMF\texecute\tmax-bytes={max_bytes}\ttotal-blocks={total_blocks}"
+    ));
 }
 
 ryo_replay::allocation_cases! {

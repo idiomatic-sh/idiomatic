@@ -144,11 +144,11 @@ where
                     });
                 }
                 FieldChild::Multiple => {
-                    let node_base = Count(self.state.nodes_buf.len());
+                    let node_base = Count(self.state.nodes_buf.0.len());
                     self.tree
                         .field_children(item.node, field_code, &mut self.state.nodes_buf);
-                    for idx in (node_base.0..self.state.nodes_buf.len()).rev() {
-                        if let Some(&child) = self.state.nodes_buf.get(idx) {
+                    for idx in (node_base.0..self.state.nodes_buf.0.len()).rev() {
+                        if let Some(&child) = self.state.nodes_buf.0.get(idx) {
                             let child_facts = self.tree.node(child);
                             self.state.through_work.push(ThroughWorkItem::Visit {
                                 node: child,
@@ -163,10 +163,10 @@ where
                 }
             },
             WrapperField::Any => {
-                let node_base = Count(self.state.nodes_buf.len());
+                let node_base = Count(self.state.nodes_buf.0.len());
                 self.tree.children(item.node, &mut self.state.nodes_buf);
-                for idx in (node_base.0..self.state.nodes_buf.len()).rev() {
-                    if let Some(&child) = self.state.nodes_buf.get(idx) {
+                for idx in (node_base.0..self.state.nodes_buf.0.len()).rev() {
+                    if let Some(&child) = self.state.nodes_buf.0.get(idx) {
                         let child_facts = self.tree.node(child);
                         self.state.through_work.push(ThroughWorkItem::Visit {
                             node: child,

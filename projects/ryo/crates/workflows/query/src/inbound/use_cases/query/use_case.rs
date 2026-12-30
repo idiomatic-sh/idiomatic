@@ -46,41 +46,40 @@ use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, Poi
 use ryo_language::Flag;
 use std::marker::PhantomData;
 
-/// Collaborator environment required by [`QueryUseCaseImpl`].
-pub(super) trait QueryEnv: Send + Sync {
-    /// Application service compiling Stage-1 and 2-stage query packs.
-    type Compile: CompileServicePort + Send + Sync;
-    /// Application service executing single-file, streaming, and 2-stage multi-file batches.
-    type Batch: BatchServicePort + Send + Sync;
-    /// Streaming file loader handle contract.
-    type Loader: FileLoaderServicePort;
-    /// Streaming findings sink handle contract.
-    type Sink: QuerySinkServicePort;
-    /// Performance instrumentation recorder.
-    type Instruments: Instruments + Send + Sync;
-}
-
 /// Inbound use case orchestrating query compilation, single-file, streaming, and multi-file runs.
-pub(super) struct QueryUseCaseImpl<E: QueryEnv> {
+pub(super) struct QueryUseCaseImpl<
+    C: CompileServicePort + Send + Sync,
+    B: BatchServicePort + Send + Sync,
+    L: FileLoaderServicePort,
+    S: QuerySinkServicePort,
+    I: Instruments + Send + Sync,
+> {
     /// Injected compilation service.
-    compile: E::Compile,
+    compile: C,
     /// Injected batch execution service.
-    batch: E::Batch,
+    batch: B,
     /// Pre-parse screening policy bound at composition.
     screening: ScreeningPolicy,
     /// Performance instrumentation recorder bound at composition.
-    instruments: E::Instruments,
+    instruments: I,
     /// Marker anchoring `Loader` and `Sink` associated types.
-    handles: PhantomData<fn(E::Loader, E::Sink)>,
+    handles: PhantomData<fn(L, S)>,
 }
 
-impl<E: QueryEnv> QueryUseCaseImpl<E> {
+impl<C, B, L, S, I> QueryUseCaseImpl<C, B, L, S, I>
+where
+    C: CompileServicePort + Send + Sync,
+    B: BatchServicePort + Send + Sync,
+    L: FileLoaderServicePort,
+    S: QuerySinkServicePort,
+    I: Instruments + Send + Sync,
+{
     /// Construct [`QueryUseCaseImpl`] from injected application services and instrumentation.
     pub(super) const fn new(
-        compile: E::Compile,
-        batch: E::Batch,
+        compile: C,
+        batch: B,
         screening: ScreeningPolicy,
-        instruments: E::Instruments,
+        instruments: I,
     ) -> Self {
         Self {
             compile,
@@ -268,7 +267,7 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
     /// Record standard `query.run` instrumentation counts on completion.
     fn record_query_run(
         &self,
-        start: <E::Instruments as Instruments>::Start,
+        start: I::Start,
         rows_in: FileCount,
         rows_out: FileCount,
         stats: BatchExecutionStats,
@@ -367,9 +366,16 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
     }
 }
 
-impl<E: QueryEnv> QueryUseCase for QueryUseCaseImpl<E> {
-    type Loader = E::Loader;
-    type Sink = E::Sink;
+impl<C, B, L, S, I> QueryUseCase for QueryUseCaseImpl<C, B, L, S, I>
+where
+    C: CompileServicePort + Send + Sync,
+    B: BatchServicePort + Send + Sync,
+    L: FileLoaderServicePort,
+    S: QuerySinkServicePort,
+    I: Instruments + Send + Sync,
+{
+    type Loader = L;
+    type Sink = S;
 
     fn compile(&self, request: CompilePackRequest) -> Result<CompiledPack, QueryError> {
         let start = self.instruments.enter(PointName::from(QueryPoint::Compile));

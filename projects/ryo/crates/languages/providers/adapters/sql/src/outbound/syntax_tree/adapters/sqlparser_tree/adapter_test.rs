@@ -23,8 +23,8 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, FieldChild, NodeFacts, NodeInterest, NodeLookup, NodeOperator, SemanticEdge,
-    WalkDecision,
+    AbsentNodeMask, FieldChild, NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator,
+    SemanticEdge, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -137,27 +137,27 @@ impl<T: SyntaxTreeServicePort> RecordVisitor<'_, T> {
                 self.out.join_kinds.push(name.to_string());
             }
         } else if facts.kind == table_ref_bits {
-            let mut ancestors = vec![self.tree.root()];
+            let mut ancestors = NodeList(vec![self.tree.root()]);
             if let NodeLookup::Found(target) = self.tree.semantic_edge_with_ancestors(
                 node,
                 SemanticEdge::Declaration,
                 &mut ancestors,
             ) {
                 assert_eq!(self.tree.node(target).kind, cte_bits);
-                assert!(ancestors.first().copied() == Some(self.tree.root()));
-                assert!(ancestors.get(1).copied() == Some(self.tree.root()));
-                assert!(ancestors.len() > 2);
+                assert!(ancestors.0.first().copied() == Some(self.tree.root()));
+                assert!(ancestors.0.get(1).copied() == Some(self.tree.root()));
+                assert!(ancestors.0.len() > 2);
                 self.out.decl_edges += 1;
-                self.out.ancestor_depths.push(ancestors.len() - 1);
+                self.out.ancestor_depths.push(ancestors.0.len() - 1);
             }
         } else if facts.kind == alias_bits {
-            let mut ancestors = Vec::new();
+            let mut ancestors = NodeList(Vec::new());
             if let NodeLookup::Found(target) =
                 self.tree
                     .semantic_edge_with_ancestors(node, SemanticEdge::Shadowed, &mut ancestors)
             {
                 assert_eq!(self.tree.node(target).kind, alias_bits);
-                assert!(ancestors.first().copied() == Some(self.tree.root()));
+                assert!(ancestors.0.first().copied() == Some(self.tree.root()));
                 self.out.shadow_edges += 1;
             }
         } else if facts.kind == col_bits {
@@ -214,9 +214,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for InspectWalk<'_, T> {
         self.0.comment_count = self.1.comments().len();
         self.0.logical_end = u32::from(self.1.logical_line_end(Offset::from(0_u32)));
         let root = self.1.root();
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         self.1.children(root, &mut kids);
-        if let Some(&first_query) = kids.first() {
+        if let Some(&first_query) = kids.0.first() {
             assert!(matches!(
                 self.1.field_child(first_query, FieldCode::from(Role::With)),
                 FieldChild::Single(_)

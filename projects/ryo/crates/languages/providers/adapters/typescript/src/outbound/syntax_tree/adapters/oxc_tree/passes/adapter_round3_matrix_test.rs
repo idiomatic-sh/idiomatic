@@ -15,7 +15,7 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeLookup, SemanticEdge};
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeList, NodeLookup, SemanticEdge};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort as _, SyntaxTreeSessionServicePort as _,
 };
@@ -126,7 +126,7 @@ where
     ];
     let mut binding_facts = Vec::new();
     let mut edges = Vec::new();
-    let mut ancs = Vec::new();
+    let mut ancs = NodeList(Vec::new());
     for (node, facts) in adapter_probe_test::collect_nodes(tree) {
         for prop in PROPS {
             let val = tree.fact(node, prop)?;
@@ -135,11 +135,11 @@ where
             }
         }
         for edge in [SemanticEdge::Declaration, SemanticEdge::Shadowed] {
-            ancs.clear();
+            ancs.0.clear();
             let entry = match tree.semantic_edge_with_ancestors(node, edge, &mut ancs) {
                 NodeLookup::Found(target) => {
                     let tf = tree.node(target);
-                    let chain = ancs.iter().map(|&anc| tree.node(anc).kind).collect();
+                    let chain = ancs.0.iter().map(|&anc| tree.node(anc).kind).collect();
                     Some(EdgeTargetSnapshot {
                         kind: tf.kind,
                         span: tf.span,

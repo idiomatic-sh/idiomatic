@@ -60,3 +60,7 @@ pub(crate) enum OpenWorkerState<S> {
     /// Worker state initialization panicked or failed fatally.
     Panicked,
 }
+
+/// Ordered per-worker outputs returned by `SchedulerOutboundPort::run_batch`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct WorkerOutputs<O>(pub(crate) Vec<O>);

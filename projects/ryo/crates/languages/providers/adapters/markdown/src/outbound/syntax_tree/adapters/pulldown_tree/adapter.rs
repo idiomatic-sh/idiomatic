@@ -21,9 +21,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, KindMask, NodeFacts,
-    NodeInterest, NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge,
-    SiblingEdges, SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection, WalkDecision,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    KindMask, NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag,
+    ScopedDirectiveList, SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList,
+    TokenKindMasks, TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -499,13 +500,13 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
         }
     }
 
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
         let ArenaSlot::Found(rec) = self.record(node) else {
             return;
         };
         let mut cursor = rec.first_child;
         while let NodeLink::Node(child) = cursor {
-            out.push(child);
+            out.0.push(child);
             cursor = match self.record(child) {
                 ArenaSlot::Found(child_rec) => child_rec.next_sibling,
                 ArenaSlot::Missing => NodeLink::None,
@@ -513,7 +514,7 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
         }
     }
 
-    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut NodeList<Self::Node>) {
         let ArenaSlot::Found(rec) = self.record(node) else {
             return;
         };
@@ -521,7 +522,7 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
         while let NodeLink::Node(child) = cursor {
             if let ArenaSlot::Found(child_rec) = self.record(child) {
                 if child_rec.field == field {
-                    out.push(child);
+                    out.0.push(child);
                 }
                 cursor = child_rec.next_sibling;
             } else {
@@ -554,7 +555,7 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
         }
     }
 
-    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut SyntaxTokenList) {
         let lazy = self.lazy_tokens();
         let Some(range) = lazy.ranges.get(schemas::u32_to_usize(node.0)) else {
             return;
@@ -564,12 +565,12 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
         let Some(slice) = lazy.tokens.get(start..end) else {
             return;
         };
-        token_sink::push_selected_tokens(slice, selection, out);
+        token_sink::push_selected_tokens(slice, selection, &mut out.0);
     }
 
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         let lazy = self.lazy_tokens();
-        token_sink::push_selected_tokens(&lazy.tokens, selection, out);
+        token_sink::push_selected_tokens(&lazy.tokens, selection, &mut out.0);
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -622,8 +623,8 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
         )
     }
 
-    fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>) {
-        out.clear();
+    fn semantic_diagnostics(&self, out: &mut DiagnosticSpanList) {
+        out.0.clear();
     }
 
     fn span_tokens(
@@ -631,10 +632,10 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
         node: Self::Node,
         span: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         if span.start > span.end {
-            out.clear();
+            out.0.clear();
             return;
         }
         let mut stack = vec![node];
@@ -684,8 +685,8 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
     }
 
     #[inline]
-    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
-        out.clear();
+    fn scoped_directives(&self, out: &mut ScopedDirectiveList) {
+        out.0.clear();
     }
 
     #[inline]
@@ -694,7 +695,7 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
     }
 
     #[inline]
-    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut NodeList<Self::Node>) {
         match filter {
             BindingNodeFilter::ZeroRead
             | BindingNodeFilter::ZeroValueRead
@@ -703,7 +704,7 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
             | BindingNodeFilter::AlternativeDeclarations
             | BindingNodeFilter::Shadowed
             | BindingNodeFilter::WriteWithoutRead
-            | BindingNodeFilter::AllBindings => out.clear(),
+            | BindingNodeFilter::AllBindings => out.0.clear(),
         }
     }
 
@@ -723,9 +724,9 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
         &self,
         node: Self::Node,
         edge: SemanticEdge,
-        ancestors: &mut Vec<Self::Node>,
+        ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
-        ancestors.clear();
+        ancestors.0.clear();
         self.semantic_edge(node, edge)
     }
 

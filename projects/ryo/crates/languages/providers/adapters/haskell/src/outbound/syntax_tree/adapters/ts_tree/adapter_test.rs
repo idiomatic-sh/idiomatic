@@ -20,7 +20,7 @@ use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePor
 use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingAccess, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeLookup, SemanticEdge};
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeList, NodeLookup, SemanticEdge};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
@@ -92,7 +92,7 @@ where
         let bind_kind = syntax_types::kind_bits(Kind::Node(Node::Bind));
         let fn_kind = syntax_types::kind_bits(Kind::Node(Node::Function));
         let mut stack = vec![self.1.root()];
-        let mut children = Vec::new();
+        let mut children = NodeList(Vec::new());
 
         while let Some(node) = stack.pop() {
             let facts = self.1.node(node);
@@ -102,27 +102,27 @@ where
                 if name == SyntaxValue::Text("x".into())
                     && access == SyntaxValue::BindingAccess(BindingAccess::Read)
                 {
-                    let mut ancs = Vec::new();
+                    let mut ancs = NodeList(Vec::new());
                     if let NodeLookup::Found(decl) = self.1.semantic_edge_with_ancestors(
                         node,
                         SemanticEdge::Declaration,
                         &mut ancs,
                     ) {
                         assert_eq!(self.1.node(decl).kind, var_kind);
-                        assert!(ancs.first().copied() == Some(self.1.root()));
+                        assert!(ancs.0.first().copied() == Some(self.1.root()));
                         self.0.param_decls += 1;
                     }
                 }
                 if name == SyntaxValue::Text("x".into())
                     && access == SyntaxValue::BindingAccess(BindingAccess::Declaration)
                 {
-                    let mut ancs = Vec::new();
+                    let mut ancs = NodeList(Vec::new());
                     if let NodeLookup::Found(outer) =
                         self.1
                             .semantic_edge_with_ancestors(node, SemanticEdge::Shadowed, &mut ancs)
                     {
                         assert_eq!(self.1.node(outer).kind, bind_kind);
-                        assert!(ancs.first().copied() == Some(self.1.root()));
+                        assert!(ancs.0.first().copied() == Some(self.1.root()));
                         self.0.shadows += 1;
                     }
                 }
@@ -135,9 +135,9 @@ where
                     self.0.fn_decls += 1;
                 }
             }
-            children.clear();
+            children.0.clear();
             self.1.children(node, &mut children);
-            for child in children.iter().rev().copied() {
+            for child in children.0.iter().rev().copied() {
                 stack.push(child);
             }
         }

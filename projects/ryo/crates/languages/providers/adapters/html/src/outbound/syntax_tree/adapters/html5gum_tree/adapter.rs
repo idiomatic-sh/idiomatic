@@ -26,9 +26,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
-    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection, WalkDecision,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
+    SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
+    TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -370,7 +371,7 @@ where
 {
     fn run(self) -> Result<(), WalkError> {
         let mut stack = Vec::with_capacity(WALK_STACK_INIT_CAP);
-        let mut kids = Vec::with_capacity(CHILD_VEC_INIT_CAP);
+        let mut kids = NodeList(Vec::with_capacity(CHILD_VEC_INIT_CAP));
         let mut structural_only_depth = 0_usize;
         stack.push(HtmlWalkFrame::Enter(self.tree.root()));
         while let Some(frame) = stack.pop() {
@@ -423,9 +424,9 @@ where
                         }
                     };
                     if descend == Flag::Raised {
-                        kids.clear();
+                        kids.0.clear();
                         self.tree.children(node, &mut kids);
-                        stack.extend(kids.iter().rev().copied().map(HtmlWalkFrame::Enter));
+                        stack.extend(kids.0.iter().rev().copied().map(HtmlWalkFrame::Enter));
                     }
                 }
             }
@@ -564,20 +565,20 @@ impl<I: Instruments> SyntaxTreeServicePort for HtmlTreeService<'_, I> {
         let HtmlNode { .. } = node;
         NodeOperator::Absent
     }
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        tree::push_children(self.arena, node, out);
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
+        tree::push_children(self.arena, node, &mut out.0);
     }
-    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
-        tree::push_field_children(self.arena, node, field, out);
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut NodeList<Self::Node>) {
+        tree::push_field_children(self.arena, node, field, &mut out.0);
     }
     fn field_child(&self, node: Self::Node, field: FieldCode) -> FieldChild<Self::Node> {
         tree::find_field_child(self.arena, node, field)
     }
 
-    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut SyntaxTokenList) {
         let mut scratch = self.direct_tok_scratch.borrow_mut();
         let mut ctx = DirectTokenContext {
-            out,
+            out: &mut out.0,
             scratch: &mut scratch,
         };
         ctx.emit_direct_tokens(self.arena, node, self.source_len, selection);
@@ -666,9 +667,9 @@ impl<I: Instruments> SyntaxTreeServicePort for HtmlTreeService<'_, I> {
         }
     }
 
-    fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>) {
-        out.clear();
-        out.extend_from_slice(&self.arena.diagnostics);
+    fn semantic_diagnostics(&self, out: &mut DiagnosticSpanList) {
+        out.0.clear();
+        out.0.extend_from_slice(&self.arena.diagnostics);
     }
 
     #[inline]
@@ -685,7 +686,7 @@ impl<I: Instruments> SyntaxTreeServicePort for HtmlTreeService<'_, I> {
         node: Self::Node,
         span: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         let target = if span.start < span.end {
             span
@@ -694,11 +695,11 @@ impl<I: Instruments> SyntaxTreeServicePort for HtmlTreeService<'_, I> {
         } else {
             return;
         };
-        tokens::span_tokens(&self.arena.tokens, target, selection, out);
+        tokens::span_tokens(&self.arena.tokens, target, selection, &mut out.0);
     }
 
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        tokens::file_tokens(&self.arena.tokens, selection, out);
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
+        tokens::file_tokens(&self.arena.tokens, selection, &mut out.0);
     }
 
     fn absent_node_mask(&self) -> AbsentNodeMask {
@@ -722,15 +723,15 @@ impl<I: Instruments> SyntaxTreeServicePort for HtmlTreeService<'_, I> {
         offset
     }
     #[inline]
-    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
-        out.clear();
+    fn scoped_directives(&self, out: &mut ScopedDirectiveList) {
+        out.0.clear();
     }
     #[inline]
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
     #[inline]
-    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut NodeList<Self::Node>) {
         match filter {
             BindingNodeFilter::ZeroRead
             | BindingNodeFilter::ZeroValueRead
@@ -739,7 +740,7 @@ impl<I: Instruments> SyntaxTreeServicePort for HtmlTreeService<'_, I> {
             | BindingNodeFilter::AlternativeDeclarations
             | BindingNodeFilter::Shadowed
             | BindingNodeFilter::WriteWithoutRead
-            | BindingNodeFilter::AllBindings => out.clear(),
+            | BindingNodeFilter::AllBindings => out.0.clear(),
         }
     }
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {
@@ -758,12 +759,14 @@ impl<I: Instruments> SyntaxTreeServicePort for HtmlTreeService<'_, I> {
         &self,
         node: Self::Node,
         edge: SemanticEdge,
-        ancestors: &mut Vec<Self::Node>,
+        ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         match self.attr_decl_idx(node, edge) {
-            AttrDeclLookup::Found(idx) => {
-                bindings::resolve_decl_edge_with_ancestors(self.id_bindings(), idx, ancestors)
-            }
+            AttrDeclLookup::Found(idx) => bindings::resolve_decl_edge_with_ancestors(
+                self.id_bindings(),
+                idx,
+                &mut ancestors.0,
+            ),
             AttrDeclLookup::Absent => NodeLookup::Absent,
         }
     }

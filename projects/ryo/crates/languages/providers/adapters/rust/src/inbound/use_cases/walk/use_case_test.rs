@@ -10,7 +10,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
 };
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    DirectiveEffect, DirectiveTarget, ScopedDirective,
+    DirectiveEffect, DirectiveTarget, NodeList, ScopedDirective, ScopedDirectiveList,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
@@ -75,7 +75,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ExprWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let Self(probe, tree) = self;
         let mut stack = vec![tree.root()];
-        let mut children = Vec::new();
+        let mut children = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             let facts = tree.node(node);
             let start = u32::from(facts.span.start);
@@ -88,9 +88,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ExprWalk<'_, T> {
                 }
             }
             if start <= probe.target_start && probe.target_end <= end {
-                children.clear();
+                children.0.clear();
                 tree.children(node, &mut children);
-                for child in children.iter().rev().copied() {
+                for child in children.0.iter().rev().copied() {
                     stack.push(child);
                 }
             }
@@ -294,7 +294,7 @@ fn verify_expression_structure_and_effects() {
 }
 
 struct DirectiveProbe {
-    directives: Vec<ScopedDirective>,
+    directives: ScopedDirectiveList,
 }
 
 struct DirectiveWalk<'a, T>(&'a mut DirectiveProbe, &'a T);
@@ -329,12 +329,12 @@ fn collect_directives(source: &str) -> Vec<ScopedDirective> {
     let worker = crate::factory::new(QuietKit);
     let mut storage = worker.storage();
     let mut probe = DirectiveProbe {
-        directives: Vec::new(),
+        directives: ScopedDirectiveList(Vec::new()),
     };
     let status = open_tree_session(&worker, &mut probe, &mut storage)
         .open_tree("case.rs".into(), source.as_bytes().into());
     assert_eq!(status, Ok(SyntaxAcceptance::Accepted));
-    probe.directives
+    probe.directives.0
 }
 
 fn verify_warnings_policy() {

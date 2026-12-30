@@ -196,7 +196,7 @@ impl<
                     group,
                 ) == Flag::Raised
             {
-                let node_start = LexStackMark(self.state.binding_nodes.len());
+                let node_start = LexStackMark(self.state.binding_nodes.0.len());
                 self.tree
                     .binding_nodes(first_br.filter, &mut self.state.binding_nodes);
                 self.state.record_binding_group(
@@ -243,7 +243,7 @@ impl<
             }
             c_idx += 1;
             let (Some(&node), Some(br)) = (
-                self.state.binding_nodes.get(abs_n),
+                self.state.binding_nodes.0.get(abs_n),
                 program.body.binding_root_clauses.get(abs_c),
             ) else {
                 continue;
@@ -360,11 +360,12 @@ impl<
                 )?;
             }
             self.state.clear_extra_anc();
-            for idx in 0..self.scratch.token_hits.len() {
+            for idx in 0..self.scratch.token_hits.0.len() {
                 let (Some(&hit), Some(clause)) = (
-                    self.scratch.token_hits.get(idx),
+                    self.scratch.token_hits.0.get(idx),
                     self.scratch
                         .token_hits
+                        .0
                         .get(idx)
                         .and_then(|h| program.body.clauses.get(h.cid.0)),
                 ) else {
@@ -408,6 +409,7 @@ impl<
                 if !self
                     .scratch
                     .token_hits
+                    .0
                     .get(idx + 1)
                     .is_some_and(|n| n.token.span == hit.token.span)
                     && self.state.pass_headers.len() >= HIT_SLAB_FLUSH_THRESHOLD

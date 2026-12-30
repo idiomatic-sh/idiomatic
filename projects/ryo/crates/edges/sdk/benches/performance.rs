@@ -17,9 +17,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
-    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
+    SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
+    TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -41,6 +42,10 @@ use std::io;
 use std::path::Path;
 use std::str;
 
+/// Opaque node handle for [`ReplayTree`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct ReplayNode(usize);
+
 /// Minimal single-node tree used by SDK replay workloads.
 struct ReplayTree {
     /// Total source byte length.
@@ -56,11 +61,11 @@ impl<'a, V> From<(&'a ReplayTree, &'a mut V)> for ReplayWalk<'a, V> {
     }
 }
 
-impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort for ReplayWalk<'_, V> {
+impl<V: PreorderVisitorServicePort<ReplayNode>> PreorderWalkServicePort for ReplayWalk<'_, V> {
     fn run(self) -> Result<(), WalkError> {
-        let facts = self.0.node(0_usize);
+        let facts = self.0.node(ReplayNode(0_usize));
         match self.1.interest(facts.kind) {
-            NodeInterest::Visit => self.1.visit_leaf(0_usize, facts),
+            NodeInterest::Visit => self.1.visit_leaf(ReplayNode(0_usize), facts),
             NodeInterest::SkipSubtree | NodeInterest::DescendOnly | NodeInterest::AncestorsOnly => {
                 Ok(())
             }
@@ -69,18 +74,18 @@ impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort for ReplayWal
 }
 
 impl SyntaxTreeServicePort for ReplayTree {
-    type Node = usize;
+    type Node = ReplayNode;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = ReplayWalk<'a, V>
     where
         Self: 'a;
 
     fn root(&self) -> Self::Node {
-        0_usize
+        ReplayNode(0_usize)
     }
 
     fn is_leaf(&self, node: Self::Node) -> Flag {
-        if node == 0_usize {
+        if node.0 == 0_usize {
             Flag::Raised
         } else {
             Flag::Lowered
@@ -88,7 +93,7 @@ impl SyntaxTreeServicePort for ReplayTree {
     }
 
     fn sibling_edges(&self, node: Self::Node) -> SiblingEdges {
-        if node == 0_usize {
+        if node.0 == 0_usize {
             SiblingEdges::Both
         } else {
             SiblingEdges::Neither
@@ -96,15 +101,15 @@ impl SyntaxTreeServicePort for ReplayTree {
     }
 
     fn field_child(&self, node: Self::Node, field: FieldCode) -> FieldChild<Self::Node> {
-        if node == usize::MAX && u16::from(field) == u16::MAX {
-            FieldChild::Single(0_usize)
+        if node.0 == usize::MAX && u16::from(field) == u16::MAX {
+            FieldChild::Single(ReplayNode(0_usize))
         } else {
             FieldChild::Absent
         }
     }
 
     fn node(&self, node: Self::Node) -> NodeFacts {
-        let end = if node == 0_usize { self.len } else { 0_u32 };
+        let end = if node.0 == 0_usize { self.len } else { 0_u32 };
         NodeFacts {
             kind: KindBits::from(0_u16),
             field: FieldCode::from(0_u16),
@@ -117,28 +122,28 @@ impl SyntaxTreeServicePort for ReplayTree {
     }
 
     fn operator(&self, node: Self::Node) -> NodeOperator {
-        if node == usize::MAX {
+        if node.0 == usize::MAX {
             NodeOperator::Absent
         } else {
             NodeOperator::Absent
         }
     }
 
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        if node == usize::MAX {
-            out.clear();
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
+        if node.0 == usize::MAX {
+            out.0.clear();
         }
     }
 
-    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
-        if node == usize::MAX && u16::from(field) == u16::MAX {
-            out.clear();
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut NodeList<Self::Node>) {
+        if node.0 == usize::MAX && u16::from(field) == u16::MAX {
+            out.0.clear();
         }
     }
 
-    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        if node == usize::MAX && matches!(selection, TokenSelection::All) {
-            out.clear();
+    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut SyntaxTokenList) {
+        if node.0 == usize::MAX && matches!(selection, TokenSelection::All) {
+            out.0.clear();
         }
     }
 
@@ -163,11 +168,11 @@ impl SyntaxTreeServicePort for ReplayTree {
         _node: Self::Node,
         _span: ByteSpan,
         _selection: TokenSelection,
-        _out: &mut Vec<SyntaxToken>,
+        _out: &mut SyntaxTokenList,
     ) {
     }
 
-    fn file_tokens(&self, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
+    fn file_tokens(&self, _selection: TokenSelection, _out: &mut SyntaxTokenList) {}
 
     fn absent_node_mask(&self) -> AbsentNodeMask {
         AbsentNodeMask::Unsupported
@@ -185,7 +190,7 @@ impl SyntaxTreeServicePort for ReplayTree {
         &self,
         _node: Self::Node,
         _edge: SemanticEdge,
-        _ancestors: &mut Vec<Self::Node>,
+        _ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
@@ -194,16 +199,16 @@ impl SyntaxTreeServicePort for ReplayTree {
         Flag::Lowered
     }
 
-    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
-        out.clear();
+    fn scoped_directives(&self, out: &mut ScopedDirectiveList) {
+        out.0.clear();
     }
 
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
 
-    fn binding_nodes(&self, _filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
-        out.clear();
+    fn binding_nodes(&self, _filter: BindingNodeFilter, out: &mut NodeList<Self::Node>) {
+        out.0.clear();
     }
 
     fn token_fact(
@@ -215,8 +220,8 @@ impl SyntaxTreeServicePort for ReplayTree {
         Err(WalkError::Unsupported)
     }
 
-    fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>) {
-        out.clear();
+    fn semantic_diagnostics(&self, out: &mut DiagnosticSpanList) {
+        out.0.clear();
     }
 
     fn has_token_kind(&self, kind: KindBits) -> Flag {
@@ -228,7 +233,7 @@ impl SyntaxTreeServicePort for ReplayTree {
     }
 
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {
-        if entry == usize::MAX {
+        if entry.0 == usize::MAX {
             return Err(WalkError::Unsupported);
         }
         Err(WalkError::Unsupported)

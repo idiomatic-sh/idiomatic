@@ -5,14 +5,13 @@ use super::types::{
     CacheIdentityDomain, ClauseCount, CompiledMultiPack, CompiledPack, ExpectedHostedSchema,
     PackRuleOrdinal, ProgramFingerprint, ScreeningPolicy, SyntaxKindName,
 };
-use super::use_case::{QueryEnv, QueryUseCaseImpl};
+use super::use_case::QueryUseCaseImpl;
 use crate::application::batch::interface::BatchServicePort;
 use crate::application::compile::interface::CompileServicePort;
 use instrumentation::Instruments;
 use ryo_language::Flag;
 use ryo_operators::compare::schema::{CompareProgram, ExtractProgram};
 use ryo_operators::direct_match::schema::DirectProgram;
-use std::marker::PhantomData;
 
 impl CompiledPack {
     /// Borrow the physically compiled Stage-1 direct-match program.
@@ -102,24 +101,6 @@ impl CompiledMultiPack {
     }
 }
 
-/// Static environment binding the injected compile, batch, streaming handles, and instrumentation.
-struct WiredQueryEnv<C, B, L, K, I>(PhantomData<fn(C, B, L, K, I)>);
-
-impl<C, B, L, K, I> QueryEnv for WiredQueryEnv<C, B, L, K, I>
-where
-    C: CompileServicePort + Send + Sync,
-    B: BatchServicePort + Send + Sync,
-    L: FileLoaderServicePort,
-    K: QuerySinkServicePort,
-    I: Instruments + Send + Sync,
-{
-    type Compile = C;
-    type Batch = B;
-    type Loader = L;
-    type Sink = K;
-    type Instruments = I;
-}
-
 /// Construct a [`QueryUseCase`] from injected compile, batch, and instrumentation services.
 pub(crate) fn new<C, B, L, K, I>(
     compile: C,
@@ -134,5 +115,5 @@ where
     K: QuerySinkServicePort,
     I: Instruments + Send + Sync,
 {
-    QueryUseCaseImpl::<WiredQueryEnv<C, B, L, K, I>>::new(compile, batch, screening, instruments)
+    QueryUseCaseImpl::<C, B, L, K, I>::new(compile, batch, screening, instruments)
 }

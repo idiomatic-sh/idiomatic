@@ -13,9 +13,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
-    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection, TokenSignificance,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
+    SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
+    TokenSelection, TokenSignificance,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -38,6 +39,15 @@ struct FakeTree {
     comments: [RawComment; 1],
 }
 
+/// Synthetic node handle in `FakeTree`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum FakeNode {
+    /// Synthetic `Stream` root.
+    Stream,
+    /// Synthetic `Document` child.
+    Document,
+}
+
 /// Bound preorder traversal over `FakeTree`.
 struct FakePreorderWalk<'a, V>(&'a FakeTree, &'a mut V);
 
@@ -47,7 +57,7 @@ impl<'a, V> From<(&'a FakeTree, &'a mut V)> for FakePreorderWalk<'a, V> {
     }
 }
 
-impl<V: PreorderVisitorServicePort<u8>> PreorderWalkServicePort for FakePreorderWalk<'_, V> {
+impl<V: PreorderVisitorServicePort<FakeNode>> PreorderWalkServicePort for FakePreorderWalk<'_, V> {
     fn run(self) -> Result<(), WalkError> {
         let FakePreorderWalk(tree, visitor) = self;
         let root = tree.root();
@@ -62,20 +72,20 @@ impl<V: PreorderVisitorServicePort<u8>> PreorderWalkServicePort for FakePreorder
 }
 
 impl SyntaxTreeServicePort for FakeTree {
-    type Node = u8;
+    type Node = FakeNode;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = FakePreorderWalk<'a, V>
     where
         Self: 'a;
 
     fn root(&self) -> Self::Node {
-        0_u8
+        FakeNode::Stream
     }
 
     fn node(&self, node: Self::Node) -> NodeFacts {
         let (kind, field) = match node {
-            0_u8 => (Node::Stream, Field::None),
-            _ => (Node::Document, Field::None),
+            FakeNode::Stream => (Node::Stream, Field::None),
+            FakeNode::Document => (Node::Document, Field::None),
         };
         NodeFacts {
             kind: syntax_types::kind_bits(Kind::Node(kind)),
@@ -89,7 +99,7 @@ impl SyntaxTreeServicePort for FakeTree {
     }
 
     fn is_leaf(&self, node: Self::Node) -> Flag {
-        if node == 1_u8 {
+        if node == FakeNode::Document {
             Flag::Raised
         } else {
             Flag::Lowered
@@ -104,15 +114,15 @@ impl SyntaxTreeServicePort for FakeTree {
         NodeOperator::Absent
     }
 
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        if node == 0_u8 {
-            out.push(1_u8);
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
+        if node == FakeNode::Stream {
+            out.0.push(FakeNode::Document);
         }
     }
 
-    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
-        if node == 0_u8 && self.node(1_u8).field == field {
-            out.push(1_u8);
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut NodeList<Self::Node>) {
+        if node == FakeNode::Stream && self.node(FakeNode::Document).field == field {
+            out.0.push(FakeNode::Document);
         }
     }
 
@@ -120,8 +130,8 @@ impl SyntaxTreeServicePort for FakeTree {
         FieldChild::Multiple
     }
 
-    fn tokens(&self, _node: Self::Node, _selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        out.extend_from_slice(&self.tokens);
+    fn tokens(&self, _node: Self::Node, _selection: TokenSelection, out: &mut SyntaxTokenList) {
+        out.0.extend_from_slice(&self.tokens);
     }
 
     fn fact(&self, _node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -161,21 +171,21 @@ impl SyntaxTreeServicePort for FakeTree {
         node: Self::Node,
         _span: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         let mut stack = vec![node];
-        let mut children = Vec::new();
+        let mut children = NodeList(Vec::new());
         while let Some(cur) = stack.pop() {
             self.tokens(cur, selection, out);
             if self.is_leaf(cur) == Flag::Lowered {
-                children.clear();
+                children.0.clear();
                 self.children(cur, &mut children);
-                stack.extend(children.iter().rev().copied());
+                stack.extend(children.0.iter().rev().copied());
             }
         }
     }
 
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         self.span_tokens(
             self.root(),
             ByteSpan {
@@ -203,7 +213,7 @@ impl SyntaxTreeServicePort for FakeTree {
         &self,
         _node: Self::Node,
         _edge: SemanticEdge,
-        _ancestors: &mut Vec<Self::Node>,
+        _ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
@@ -212,16 +222,16 @@ impl SyntaxTreeServicePort for FakeTree {
         Flag::Lowered
     }
 
-    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
-        out.clear();
+    fn scoped_directives(&self, out: &mut ScopedDirectiveList) {
+        out.0.clear();
     }
 
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
 
-    fn binding_nodes(&self, _filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
-        out.clear();
+    fn binding_nodes(&self, _filter: BindingNodeFilter, out: &mut NodeList<Self::Node>) {
+        out.0.clear();
     }
 
     fn token_fact(
@@ -233,7 +243,7 @@ impl SyntaxTreeServicePort for FakeTree {
         Err(WalkError::Unsupported)
     }
 
-    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
+    fn semantic_diagnostics(&self, _out: &mut DiagnosticSpanList) {}
 
     fn has_token_kind(&self, _kind: KindBits) -> Flag {
         Flag::Raised

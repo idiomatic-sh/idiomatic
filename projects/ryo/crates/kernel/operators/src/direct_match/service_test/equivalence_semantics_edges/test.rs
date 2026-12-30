@@ -22,9 +22,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeLookup,
-    NodeOperator, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken,
-    TokenKindMasks, TokenSelection, TokenSignificance,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeList, NodeLookup, NodeOperator, ScopedDirectiveList, SemanticEdge, SiblingEdges,
+    SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks, TokenSelection,
+    TokenSignificance,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -54,50 +55,59 @@ struct SemanticEdgeCaseProvider {
     numeric_exact: Vec<Option<i64>>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct SemanticEdgeNodeId(usize);
+
 struct SemanticEdgeCaseTree<'a>(&'a SemanticEdgeCaseProvider);
 
 impl SyntaxTreeServicePort for SemanticEdgeCaseTree<'_> {
-    type Node = usize;
+    type Node = SemanticEdgeNodeId;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = TestPreorderWalk<'a, Self, V>
     where
         Self: 'a;
 
-    fn root(&self) -> usize {
-        0
+    fn root(&self) -> Self::Node {
+        SemanticEdgeNodeId(0)
     }
-    fn is_leaf(&self, node: usize) -> Flag {
-        if self.0.nodes[node].children.is_empty() {
+    fn is_leaf(&self, node: Self::Node) -> Flag {
+        if self.0.nodes[node.0].children.is_empty() {
             Flag::Raised
         } else {
             Flag::Lowered
         }
     }
-    fn sibling_edges(&self, _node: usize) -> SiblingEdges {
+    fn sibling_edges(&self, _node: Self::Node) -> SiblingEdges {
         SiblingEdges::Both
     }
-    fn field_child(&self, _node: usize, _field: FieldCode) -> FieldChild<usize> {
+    fn field_child(&self, _node: Self::Node, _field: FieldCode) -> FieldChild<Self::Node> {
         FieldChild::Multiple
     }
-    fn node(&self, node: usize) -> NodeFacts {
-        self.0.nodes[node].facts
+    fn node(&self, node: Self::Node) -> NodeFacts {
+        self.0.nodes[node.0].facts
     }
-    fn operator(&self, _node: usize) -> NodeOperator {
+    fn operator(&self, _node: Self::Node) -> NodeOperator {
         NodeOperator::Absent
     }
-    fn children(&self, node: usize, out: &mut Vec<usize>) {
-        out.extend_from_slice(&self.0.nodes[node].children);
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
+        out.0.extend(
+            self.0.nodes[node.0]
+                .children
+                .iter()
+                .copied()
+                .map(SemanticEdgeNodeId),
+        );
     }
-    fn field_children(&self, node: usize, field: FieldCode, out: &mut Vec<usize>) {
-        for &child in &self.0.nodes[node].children {
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut NodeList<Self::Node>) {
+        for &child in &self.0.nodes[node.0].children {
             if self.0.nodes[child].facts.field == field {
-                out.push(child);
+                out.0.push(SemanticEdgeNodeId(child));
             }
         }
     }
-    fn tokens(&self, node: usize, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut SyntaxTokenList) {
         for &(owner, tok) in &self.0.tokens {
-            if owner == node {
+            if owner == node.0 {
                 let keep = match selection {
                     TokenSelection::All => true,
                     TokenSelection::SignificantOnly => {
@@ -106,14 +116,14 @@ impl SyntaxTreeServicePort for SemanticEdgeCaseTree<'_> {
                     TokenSelection::Only(mask) => mask[tok.kind] == Flag::Raised,
                 };
                 if keep {
-                    out.push(tok);
+                    out.0.push(tok);
                 }
             }
         }
     }
-    fn fact(&self, node: usize, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
+    fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         if property == SyntaxProperty::BindingDeclaration {
-            Ok(self.0.decl_items[node].as_ref().map_or(
+            Ok(self.0.decl_items[node.0].as_ref().map_or(
                 SyntaxValue::Absent,
                 |(start, end, label)| {
                     SyntaxValue::Items(Box::new([SyntaxItem {
@@ -126,14 +136,14 @@ impl SyntaxTreeServicePort for SemanticEdgeCaseTree<'_> {
                 },
             ))
         } else if property == SyntaxProperty::StaticName {
-            Ok(self.0.nodes[node]
+            Ok(self.0.nodes[node.0]
                 .fact_name
                 .as_ref()
                 .map_or(SyntaxValue::Absent, |name| {
                     SyntaxValue::Text(name.as_str().into())
                 }))
         } else if property == SyntaxProperty::NumericExact {
-            Ok(self.0.numeric_exact[node]
+            Ok(self.0.numeric_exact[node.0]
                 .map_or(SyntaxValue::Absent, |val| SyntaxValue::Number(val.into())))
         } else {
             Ok(SyntaxValue::Absent)
@@ -141,13 +151,13 @@ impl SyntaxTreeServicePort for SemanticEdgeCaseTree<'_> {
     }
     fn token_fact(
         &self,
-        _owner: usize,
+        _owner: Self::Node,
         _tok: SyntaxToken,
         _prop: SyntaxProperty,
     ) -> Result<SyntaxValue, WalkError> {
         Ok(SyntaxValue::Absent)
     }
-    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
+    fn semantic_diagnostics(&self, _out: &mut DiagnosticSpanList) {}
     fn has_token_kind(&self, kind: KindBits) -> Flag {
         if self.0.tokens.iter().any(|&(_, tok)| tok.kind == kind) {
             Flag::Raised
@@ -169,7 +179,7 @@ impl SyntaxTreeServicePort for SemanticEdgeCaseTree<'_> {
         node: Self::Node,
         _span: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         TokenCollectorServicePort::collect_span_tokens(
             &token_collector_factory::new(Off, self),
@@ -178,7 +188,7 @@ impl SyntaxTreeServicePort for SemanticEdgeCaseTree<'_> {
             out,
         );
     }
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         TokenCollectorServicePort::collect_file_tokens(
             &token_collector_factory::new(Off, self),
             selection,
@@ -198,24 +208,24 @@ impl SyntaxTreeServicePort for SemanticEdgeCaseTree<'_> {
         &self,
         _node: Self::Node,
         _edge: SemanticEdge,
-        _ancestors: &mut Vec<Self::Node>,
+        _ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
     fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag {
         Flag::Lowered
     }
-    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn scoped_directives(&self, _out: &mut ScopedDirectiveList) {}
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
-    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<usize>) {}
-    fn flow_region(&self, _entry: usize) -> Result<FlowRegion, WalkError> {
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut NodeList<Self::Node>) {}
+    fn flow_region(&self, _entry: Self::Node) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Unsupported)
     }
     fn fact_bytes(
         &self,
-        node: usize,
+        node: Self::Node,
         property: SyntaxProperty,
     ) -> Result<SyntaxFactBytes<'_>, WalkError> {
         harness::test_fact_bytes(self, node, property)
@@ -258,7 +268,7 @@ impl SyntaxTreeProviderServicePort for SemanticEdgeCaseProvider {
         = SemanticEdgeCaseSession<'a, C>
     where
         Self: 'a;
-    fn storage(&self) {}
+    fn storage(&self) -> Self::Storage {}
     fn provider_identity(&self) -> ProviderIdentity {
         ProviderIdentity::from(String::from("direct-match-semantic-edge-provider"))
     }

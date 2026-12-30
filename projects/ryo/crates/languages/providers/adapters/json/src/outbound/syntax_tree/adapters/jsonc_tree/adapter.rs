@@ -21,9 +21,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
-    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection, WalkDecision,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
+    SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
+    TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -436,13 +437,13 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeService<'_, I> {
         NodeOperator::Absent
     }
 
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        facts::push_children(self.nodes, node, out);
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
+        facts::push_children(self.nodes, node, &mut out.0);
     }
 
-    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut NodeList<Self::Node>) {
         if let FieldChild::Single(child) = self.field_child(node, field) {
-            out.push(child);
+            out.0.push(child);
         }
     }
 
@@ -451,7 +452,7 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeService<'_, I> {
         facts::find_field_child(self.nodes, node, field)
     }
 
-    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut SyntaxTokenList) {
         let lazy = self.ensure_tokens();
         tokens::direct_tokens(
             self.nodes,
@@ -460,7 +461,7 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeService<'_, I> {
             self.bom,
             self.source_len,
             selection,
-            out,
+            &mut out.0,
         );
     }
 
@@ -594,8 +595,8 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeService<'_, I> {
         )
     }
 
-    fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>) {
-        out.clear();
+    fn semantic_diagnostics(&self, out: &mut DiagnosticSpanList) {
+        out.0.clear();
     }
 
     #[inline]
@@ -617,7 +618,7 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeService<'_, I> {
         node: Self::Node,
         span: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         let tokens = &self.ensure_tokens().tokens;
         tokens::push_span_tokens(
@@ -628,12 +629,12 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeService<'_, I> {
             self.bom,
             self.source_len,
             selection,
-            out,
+            &mut out.0,
         );
     }
 
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        tokens::push_file_tokens(&self.ensure_tokens().tokens, selection, out);
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
+        tokens::push_file_tokens(&self.ensure_tokens().tokens, selection, &mut out.0);
     }
 
     fn absent_node_mask(&self) -> AbsentNodeMask {
@@ -658,8 +659,8 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeService<'_, I> {
     }
 
     #[inline]
-    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
-        out.clear();
+    fn scoped_directives(&self, out: &mut ScopedDirectiveList) {
+        out.0.clear();
     }
 
     #[inline]
@@ -668,7 +669,7 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeService<'_, I> {
     }
 
     #[inline]
-    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut NodeList<Self::Node>) {
         match filter {
             BindingNodeFilter::ZeroRead
             | BindingNodeFilter::ZeroValueRead
@@ -677,7 +678,7 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeService<'_, I> {
             | BindingNodeFilter::AlternativeDeclarations
             | BindingNodeFilter::Shadowed
             | BindingNodeFilter::WriteWithoutRead
-            | BindingNodeFilter::AllBindings => out.clear(),
+            | BindingNodeFilter::AllBindings => out.0.clear(),
         }
     }
 
@@ -697,9 +698,9 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeService<'_, I> {
         &self,
         node: Self::Node,
         edge: SemanticEdge,
-        ancestors: &mut Vec<Self::Node>,
+        ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
-        ancestors.clear();
+        ancestors.0.clear();
         self.semantic_edge(node, edge)
     }
 

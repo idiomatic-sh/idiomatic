@@ -22,9 +22,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
-    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
+    SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
+    TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -42,24 +43,26 @@ use ryo_language::{
     SyntaxPropertyMask,
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct DemoNode(usize);
 struct DemoTree(u32);
 struct DemoWalk<'a, V>(&'a DemoTree, &'a mut V);
 impl<'a, V> From<(&'a DemoTree, &'a mut V)> for DemoWalk<'a, V> {
     fn from((tree, visitor): (&'a DemoTree, &'a mut V)) -> Self { Self(tree, visitor) }
 }
-impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort for DemoWalk<'_, V> {
+impl<V: PreorderVisitorServicePort<DemoNode>> PreorderWalkServicePort for DemoWalk<'_, V> {
     fn run(self) -> Result<(), WalkError> {
-        let facts = self.0.node(0);
+        let facts = self.0.node(DemoNode(0));
         if matches!(self.1.interest(facts.kind), NodeInterest::Visit) {
-            self.1.visit_leaf(0, facts)?;
+            self.1.visit_leaf(DemoNode(0), facts)?;
         }
         Ok(())
     }
 }
 impl SyntaxTreeServicePort for DemoTree {
-    type Node = usize;
+    type Node = DemoNode;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a> = DemoWalk<'a, V> where Self: 'a;
-    fn root(&self) -> Self::Node { 0 }
+    fn root(&self) -> Self::Node { DemoNode(0) }
     fn is_leaf(&self, _node: Self::Node) -> Flag { Flag::Raised }
     fn sibling_edges(&self, _node: Self::Node) -> SiblingEdges { SiblingEdges::Both }
     fn field_child(&self, _node: Self::Node, _field: FieldCode) -> FieldChild<Self::Node> { FieldChild::Absent }
@@ -67,26 +70,26 @@ impl SyntaxTreeServicePort for DemoTree {
         NodeFacts { kind: KindBits::from(0_u16), field: FieldCode::from(0_u16), tag: OperatorTag::Absent, span: ByteSpan { start: Offset::from(0_u32), end: Offset::from(self.0) } }
     }
     fn operator(&self, _node: Self::Node) -> NodeOperator { NodeOperator::Absent }
-    fn children(&self, _node: Self::Node, _out: &mut Vec<Self::Node>) {}
-    fn field_children(&self, _node: Self::Node, _field: FieldCode, _out: &mut Vec<Self::Node>) {}
-    fn tokens(&self, _node: Self::Node, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
+    fn children(&self, _node: Self::Node, _out: &mut NodeList<Self::Node>) {}
+    fn field_children(&self, _node: Self::Node, _field: FieldCode, _out: &mut NodeList<Self::Node>) {}
+    fn tokens(&self, _node: Self::Node, _selection: TokenSelection, _out: &mut SyntaxTokenList) {}
     fn fact(&self, _node: Self::Node, _property: SyntaxProperty) -> Result<SyntaxValue, WalkError> { Err(WalkError::Unsupported) }
     fn fact_bytes(&self, _node: Self::Node, _property: SyntaxProperty) -> Result<SyntaxFactBytes<'_>, WalkError> { Err(WalkError::Unsupported) }
     fn comments(&self) -> &[RawComment] { &[] }
     fn logical_line_end(&self, offset: Offset) -> Offset { offset }
     fn node_kind(&self, node: Self::Node) -> KindBits { self.node(node).kind }
-    fn span_tokens(&self, _node: Self::Node, _span: ByteSpan, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
-    fn file_tokens(&self, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
+    fn span_tokens(&self, _node: Self::Node, _span: ByteSpan, _selection: TokenSelection, _out: &mut SyntaxTokenList) {}
+    fn file_tokens(&self, _selection: TokenSelection, _out: &mut SyntaxTokenList) {}
     fn absent_node_mask(&self) -> AbsentNodeMask { AbsentNodeMask::Unsupported }
     fn token_kind_masks(&self) -> TokenKindMasks { TokenKindMasks::UNSUPPORTED }
     fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> { NodeLookup::Absent }
-    fn semantic_edge_with_ancestors(&self, _node: Self::Node, _edge: SemanticEdge, _anc: &mut Vec<Self::Node>) -> NodeLookup<Self::Node> { NodeLookup::Absent }
+    fn semantic_edge_with_ancestors(&self, _node: Self::Node, _edge: SemanticEdge, _anc: &mut NodeList<Self::Node>) -> NodeLookup<Self::Node> { NodeLookup::Absent }
     fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag { Flag::Lowered }
-    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn scoped_directives(&self, _out: &mut ScopedDirectiveList) {}
     fn semantic_summary(&self) -> FileSemanticSummary { FileSemanticSummary::Unsupported }
-    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut NodeList<Self::Node>) {}
     fn token_fact(&self, _owner: Self::Node, _token: SyntaxToken, _property: SyntaxProperty) -> Result<SyntaxValue, WalkError> { Err(WalkError::Unsupported) }
-    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
+    fn semantic_diagnostics(&self, _out: &mut DiagnosticSpanList) {}
     fn has_token_kind(&self, _kind: KindBits) -> Flag { Flag::Lowered }
     fn flow_region(&self, _entry: Self::Node) -> Result<FlowRegion, WalkError> { Err(WalkError::Unsupported) }
 }

@@ -11,10 +11,10 @@ use crate::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use crate::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, KindMask, NodeFacts,
-    NodeInterest, NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge,
-    SiblingEdges, SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection, TokenSignificance,
-    WalkDecision,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    KindMask, NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag,
+    ScopedDirectiveList, SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList,
+    TokenKindMasks, TokenSelection, TokenSignificance, WalkDecision,
 };
 use crate::walk::concepts::token_collector;
 use crate::walk::concepts::token_collector::interface::TokenCollectorServicePort as _;
@@ -30,6 +30,9 @@ use crate::{
 use instrumentation::Off;
 use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct TestNode(usize);
 
 struct SampleTree<'a> {
     nodes: [NodeFacts; 2],
@@ -52,12 +55,12 @@ impl<'a, 't, V> From<(&'a SampleTree<'t>, &'a mut V)> for SamplePreorderWalk<'a,
     }
 }
 
-impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort
+impl<V: PreorderVisitorServicePort<TestNode>> PreorderWalkServicePort
     for SamplePreorderWalk<'_, '_, V>
 {
     fn run(self) -> Result<(), WalkError> {
-        let mut stack = vec![(0_usize, false)];
-        let mut kids = Vec::new();
+        let mut stack = vec![(TestNode(0_usize), false)];
+        let mut kids = NodeList(Vec::new());
         while let Some((node, leaving)) = stack.pop() {
             if leaving {
                 self.1.leave(node);
@@ -77,9 +80,9 @@ impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort
                 }
             };
             if descend {
-                kids.clear();
+                kids.0.clear();
                 self.0.children(node, &mut kids);
-                for &child in kids.iter().rev() {
+                for &child in kids.0.iter().rev() {
                     stack.push((child, false));
                 }
             }
@@ -89,18 +92,18 @@ impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort
 }
 
 impl<'t> SyntaxTreeServicePort for SampleTree<'t> {
-    type Node = usize;
+    type Node = TestNode;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = SamplePreorderWalk<'a, 't, V>
     where
         Self: 'a;
 
     fn root(&self) -> Self::Node {
-        0
+        TestNode(0)
     }
 
     fn node(&self, node: Self::Node) -> NodeFacts {
-        self.nodes[node]
+        self.nodes[node.0]
     }
 
     fn is_leaf(&self, _node: Self::Node) -> Flag {
@@ -115,15 +118,15 @@ impl<'t> SyntaxTreeServicePort for SampleTree<'t> {
         NodeOperator::Absent
     }
 
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        if node == 0 {
-            out.push(1);
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
+        if node.0 == 0 {
+            out.0.push(TestNode(1));
         }
     }
 
-    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
-        if node == 0 && self.node(1).field == field {
-            out.push(1);
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut NodeList<Self::Node>) {
+        if node.0 == 0 && self.node(TestNode(1)).field == field {
+            out.0.push(TestNode(1));
         }
     }
 
@@ -131,7 +134,7 @@ impl<'t> SyntaxTreeServicePort for SampleTree<'t> {
         FieldChild::Multiple
     }
 
-    fn tokens(&self, _node: Self::Node, _selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn tokens(&self, _node: Self::Node, _selection: TokenSelection, out: &mut SyntaxTokenList) {
         let cached = self.tokens.get_or_init(|| {
             self.token_builds.set(self.token_builds.get() + 1);
             vec![SyntaxToken {
@@ -141,7 +144,7 @@ impl<'t> SyntaxTreeServicePort for SampleTree<'t> {
                 significance: TokenSignificance::Significant,
             }]
         });
-        out.extend_from_slice(cached);
+        out.0.extend_from_slice(cached);
     }
 
     fn fact_bytes(
@@ -179,13 +182,13 @@ impl<'t> SyntaxTreeServicePort for SampleTree<'t> {
         offset
     }
 
-    fn scoped_directives(&self, _: &mut Vec<ScopedDirective>) {}
+    fn scoped_directives(&self, _: &mut ScopedDirectiveList) {}
 
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
 
-    fn binding_nodes(&self, _: BindingNodeFilter, _: &mut Vec<Self::Node>) {}
+    fn binding_nodes(&self, _: BindingNodeFilter, _: &mut NodeList<Self::Node>) {}
 
     fn token_fact(
         &self,
@@ -196,7 +199,7 @@ impl<'t> SyntaxTreeServicePort for SampleTree<'t> {
         Err(WalkError::Unsupported)
     }
 
-    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
+    fn semantic_diagnostics(&self, _out: &mut DiagnosticSpanList) {}
 
     fn has_token_kind(&self, _kind: KindBits) -> Flag {
         Flag::Raised
@@ -227,12 +230,12 @@ impl<'t> SyntaxTreeServicePort for SampleTree<'t> {
         node: Self::Node,
         _span: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         token_collector::factory::new(Off, self).collect_span_tokens(node, selection, out);
     }
 
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         token_collector::factory::new(Off, self).collect_file_tokens(selection, out);
     }
 
@@ -252,7 +255,7 @@ impl<'t> SyntaxTreeServicePort for SampleTree<'t> {
         &self,
         _node: Self::Node,
         _edge: SemanticEdge,
-        _ancestors: &mut Vec<Self::Node>,
+        _ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
@@ -388,9 +391,9 @@ impl<'a, L> From<(&'a mut RecordingConsumer, &'a L)> for RecordingLexicalWalk<'a
 
 impl<L: LexicalFileServicePort> TreeWalkServicePort for RecordingLexicalWalk<'_, L> {
     fn run(&mut self) -> Result<(), WalkError> {
-        let mut tokens = Vec::new();
+        let mut tokens = SyntaxTokenList(Vec::new());
         self.1.file_tokens(TokenSelection::All, &mut tokens);
-        self.0.tokens += tokens.len();
+        self.0.tokens += tokens.0.len();
         self.0.comments += self.1.comments().len();
         Ok(())
     }
@@ -423,16 +426,16 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for RecordingWalk<'_, T> {
         self.0
             .visited
             .push((root_facts.kind, root_facts.field, root_facts.tag));
-        let mut children = Vec::new();
+        let mut children = NodeList(Vec::new());
         self.1.children(root, &mut children);
-        for child in children {
+        for child in children.0 {
             let facts = self.1.node(child);
             self.0.visited.push((facts.kind, facts.field, facts.tag));
         }
         if self.0.query_lazy {
-            let mut tokens = Vec::new();
+            let mut tokens = SyntaxTokenList(Vec::new());
             self.1.tokens(root, TokenSelection::All, &mut tokens);
-            self.0.tokens += tokens.len();
+            self.0.tokens += tokens.0.len();
             self.0.comments += self.1.comments().len();
             let _flow = self.1.flow_region(root)?;
             self.0.flows += 1;
@@ -559,7 +562,7 @@ struct PreorderRecorder {
     left: Vec<KindBits>,
 }
 
-impl PreorderVisitorServicePort<usize> for PreorderRecorder {
+impl PreorderVisitorServicePort<TestNode> for PreorderRecorder {
     fn interest(&self, kind: KindBits) -> NodeInterest {
         if kind == KindBits(1) {
             NodeInterest::Visit
@@ -572,20 +575,24 @@ impl PreorderVisitorServicePort<usize> for PreorderRecorder {
         self.interest(kind)
     }
 
-    fn enter(&mut self, _node: usize, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
+    fn enter(&mut self, _node: TestNode, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
         self.entered.push(facts.kind);
         Ok(WalkDecision::Descend)
     }
 
-    fn enter_ancestor(&mut self, _node: usize, _kind: KindBits) -> Result<WalkDecision, WalkError> {
+    fn enter_ancestor(
+        &mut self,
+        _node: TestNode,
+        _kind: KindBits,
+    ) -> Result<WalkDecision, WalkError> {
         Ok(WalkDecision::Descend)
     }
 
-    fn leave(&mut self, node: usize) {
-        self.left.push(KindBits(u16::try_from(node).unwrap_or(0)));
+    fn leave(&mut self, node: TestNode) {
+        self.left.push(KindBits(u16::try_from(node.0).unwrap_or(0)));
     }
 
-    fn visit_leaf(&mut self, node: usize, facts: NodeFacts) -> Result<(), WalkError> {
+    fn visit_leaf(&mut self, node: TestNode, facts: NodeFacts) -> Result<(), WalkError> {
         if self.enter(node, facts)? != WalkDecision::SkipSubtree {
             self.leave(node);
         }
@@ -630,8 +637,11 @@ fn build_sample_tree(counts: &[Cell<usize>; 4]) -> (SampleTree<'_>, ByteSpan) {
 fn preorder_visitor_walks_sample_tree_and_defaults() {
     let counts = [const { Cell::new(0) }; 4];
     let (tree, _span) = build_sample_tree(&counts);
-    assert_eq!(tree.sibling_edges(0), SiblingEdges::Both);
-    assert_eq!(tree.field_child(0, FieldCode(3)), FieldChild::Multiple);
+    assert_eq!(tree.sibling_edges(TestNode(0)), SiblingEdges::Both);
+    assert_eq!(
+        tree.field_child(TestNode(0), FieldCode(3)),
+        FieldChild::Multiple
+    );
     let mut visitor = PreorderRecorder {
         entered: Vec::new(),
         left: Vec::new(),
@@ -642,37 +652,43 @@ fn preorder_visitor_walks_sample_tree_and_defaults() {
     );
     assert_eq!(visitor.entered, vec![KindBits(1), KindBits(2)]);
     assert_eq!(visitor.left, vec![KindBits(1), KindBits(0)]);
-    assert_eq!(visitor.visit_leaf(1, tree.node(1)), Ok(()));
+    assert_eq!(
+        visitor.visit_leaf(TestNode(1), tree.node(TestNode(1))),
+        Ok(())
+    );
 }
 
 #[test]
 fn semantic_edge_and_node_lookup_contract() {
     let counts = [const { Cell::new(0) }; 4];
     let (tree, span) = build_sample_tree(&counts);
-    let mut ancestors = Vec::new();
-    assert_eq!(tree.node_kind(0), KindBits(1));
-    let mut span_toks = Vec::new();
-    tree.span_tokens(0, span, TokenSelection::All, &mut span_toks);
-    let mut file_toks = Vec::new();
+    let mut ancestors = NodeList(Vec::new());
+    assert_eq!(tree.node_kind(TestNode(0)), KindBits(1));
+    let mut span_toks = SyntaxTokenList(Vec::new());
+    tree.span_tokens(TestNode(0), span, TokenSelection::All, &mut span_toks);
+    let mut file_toks = SyntaxTokenList(Vec::new());
     tree.file_tokens(TokenSelection::All, &mut file_toks);
     assert_eq!(span_toks, file_toks);
     assert_eq!(tree.absent_node_mask(), AbsentNodeMask::Unsupported);
     assert_eq!(tree.token_kind_masks(), TokenKindMasks::UNSUPPORTED);
     assert_eq!(
-        tree.has_semantic_edge(1, SemanticEdge::Declaration),
+        tree.has_semantic_edge(TestNode(1), SemanticEdge::Declaration),
         Flag::Lowered
     );
     assert_eq!(
-        tree.semantic_edge_with_ancestors(1, SemanticEdge::Declaration, &mut ancestors),
+        tree.semantic_edge_with_ancestors(TestNode(1), SemanticEdge::Declaration, &mut ancestors),
         NodeLookup::Absent
     );
     assert_eq!(
-        tree.semantic_edge(1, SemanticEdge::Shadowed),
+        tree.semantic_edge(TestNode(1), SemanticEdge::Shadowed),
         NodeLookup::Absent
     );
     assert_ne!(SemanticEdge::Declaration, SemanticEdge::Shadowed);
-    assert_eq!(NodeLookup::Found(1_usize), NodeLookup::Found(1_usize));
-    assert_ne!(NodeLookup::Found(1_usize), NodeLookup::Absent);
+    assert_eq!(
+        NodeLookup::Found(TestNode(1_usize)),
+        NodeLookup::Found(TestNode(1_usize))
+    );
+    assert_ne!(NodeLookup::Found(TestNode(1_usize)), NodeLookup::Absent);
 }
 
 struct SampleLexicalFile {
@@ -681,8 +697,8 @@ struct SampleLexicalFile {
 }
 
 impl LexicalFileServicePort for SampleLexicalFile {
-    fn file_tokens(&self, _: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        out.push(self.token);
+    fn file_tokens(&self, _: TokenSelection, out: &mut SyntaxTokenList) {
+        out.0.push(self.token);
     }
 
     fn token_fact(

@@ -62,7 +62,7 @@ fn flow_reachability_projects_captured_witness_span() {
     let spans = reach
         .paths(&flow, Count(0), &query, owner)
         .expect("flow graph walks cleanly");
-    assert_eq!(spans.len(), 1);
+    assert_eq!(spans.0.len(), 1);
     let calls_provider = composition::build_calls_provider(owner, &[owner]);
     assert_eq!(calls_provider.parses.get(), 0);
     let tokens_provider = composition::build_ident_tokens_provider(owner, &[owner]);

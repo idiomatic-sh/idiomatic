@@ -16,7 +16,9 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, BindingState, FlowEdge, FlowEnd, PatternStatus, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, OperatorTag, TokenSelection};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    NodeFacts, NodeList, OperatorTag, SyntaxTokenList, TokenSelection,
+};
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
@@ -61,20 +63,20 @@ where
 {
     let tpl_kind = syntax_types::kind_bits(Kind::Node(Node::TemplateLiteral));
     let quasi_kind = syntax_types::kind_bits(Kind::Node(Node::TemplateElement));
-    let mut children = Vec::new();
+    let mut children = NodeList(Vec::new());
     let mut tpl_fields = Vec::new();
     for &(node, facts) in seen {
         if facts.kind == tpl_kind {
-            children.clear();
+            children.0.clear();
             tree.children(node, &mut children);
-            for &child in &children {
+            for &child in &children.0 {
                 tpl_fields.push(tree.node(child).field);
             }
         }
         if facts.kind == quasi_kind {
-            let mut toks = Vec::new();
+            let mut toks = SyntaxTokenList(Vec::new());
             tree.tokens(node, TokenSelection::All, &mut toks);
-            assert_ne!(toks.len(), 0);
+            assert_ne!(toks.0.len(), 0);
         }
     }
     assert_eq!(
@@ -224,7 +226,7 @@ where
     let prop_kind = syntax_types::kind_bits(Kind::Node(Node::Property));
     let assign_pat_kind = syntax_types::kind_bits(Kind::Node(Node::AssignmentPattern));
     let ident_kind = syntax_types::kind_bits(Kind::Node(Node::Identifier));
-    let mut children = Vec::new();
+    let mut children = NodeList(Vec::new());
     let mut checked_shorthand_regex = false;
     let mut checked_destr_plain = false;
     let mut checked_destr_default = false;
@@ -233,20 +235,21 @@ where
         if facts.kind != prop_kind {
             continue;
         }
-        children.clear();
+        children.0.clear();
         tree.children(node, &mut children);
-        if children.len() != 2 {
+        if children.0.len() != 2 {
             continue;
         }
-        let first = tree.node(children[0]);
-        let second = tree.node(children[1]);
+        let first = tree.node(children.0[0]);
+        let second = tree.node(children.0[1]);
         if first.field == FieldCode::from(Field::Key)
             && second.field == FieldCode::from(Field::Value)
             && first.span == second.span
-            && tree.fact(children[0], SyntaxProperty::StaticName)? == SyntaxValue::Text("r".into())
+            && tree.fact(children.0[0], SyntaxProperty::StaticName)?
+                == SyntaxValue::Text("r".into())
         {
-            let val_status = tree.fact(children[1], SyntaxProperty::PatternStatus)?;
-            let key_status = tree.fact(children[0], SyntaxProperty::PatternStatus)?;
+            let val_status = tree.fact(children.0[1], SyntaxProperty::PatternStatus)?;
+            let key_status = tree.fact(children.0[0], SyntaxProperty::PatternStatus)?;
             assert_eq!(val_status, SyntaxValue::PatternStatus(PatternStatus::Valid));
             assert_eq!(key_status, SyntaxValue::Absent);
             checked_shorthand_regex = true;
@@ -255,14 +258,15 @@ where
             && second.field == FieldCode::from(Field::Value)
             && first.kind == ident_kind
             && second.kind == ident_kind
-            && tree.fact(children[0], SyntaxProperty::StaticName)? == SyntaxValue::Text("x".into())
+            && tree.fact(children.0[0], SyntaxProperty::StaticName)?
+                == SyntaxValue::Text("x".into())
         {
             assert_eq!(
-                tree.fact(children[0], SyntaxProperty::BindingAccess)?,
+                tree.fact(children.0[0], SyntaxProperty::BindingAccess)?,
                 SyntaxValue::Absent
             );
             assert_eq!(
-                tree.fact(children[1], SyntaxProperty::BindingAccess)?,
+                tree.fact(children.0[1], SyntaxProperty::BindingAccess)?,
                 SyntaxValue::BindingAccess(BindingAccess::Write)
             );
             checked_destr_plain = true;
@@ -271,15 +275,15 @@ where
             && second.field == FieldCode::from(Field::Value)
             && second.kind == assign_pat_kind
         {
-            let mut pat_children = Vec::new();
-            tree.children(children[1], &mut pat_children);
-            assert_eq!(pat_children.len(), 2);
+            let mut pat_children = NodeList(Vec::new());
+            tree.children(children.0[1], &mut pat_children);
+            assert_eq!(pat_children.0.len(), 2);
             assert_eq!(
-                tree.node(pat_children[0]).field,
+                tree.node(pat_children.0[0]).field,
                 FieldCode::from(Field::Left)
             );
             assert_eq!(
-                tree.node(pat_children[1]).field,
+                tree.node(pat_children.0[1]).field,
                 FieldCode::from(Field::Right)
             );
             checked_destr_default = true;
@@ -298,33 +302,33 @@ where
 {
     let fn_kind = syntax_types::kind_bits(Kind::Node(Node::FunctionDeclaration));
     let mut fn_node = tree.root();
-    let mut all_tokens = Vec::new();
+    let mut all_tokens = SyntaxTokenList(Vec::new());
     let mut stack = vec![tree.root()];
-    let mut children = Vec::new();
+    let mut children = NodeList(Vec::new());
     while let Some(node) = stack.pop() {
         if tree.node(node).kind == fn_kind {
             fn_node = node;
         }
         tree.tokens(node, TokenSelection::All, &mut all_tokens);
-        children.clear();
+        children.0.clear();
         tree.children(node, &mut children);
-        for child in children.iter().rev().copied() {
+        for child in children.0.iter().rev().copied() {
             stack.push(child);
         }
     }
     let jsx_ident = syntax_types::kind_bits(Kind::Token(Token::JsxIdentifier));
     let jsx_text = syntax_types::kind_bits(Kind::Token(Token::JsxText));
     let ident_tok = syntax_types::kind_bits(Kind::Token(Token::Identifier));
-    assert!(all_tokens.iter().any(|tok| tok.kind == jsx_ident));
-    assert!(all_tokens.iter().any(|tok| tok.kind == jsx_text));
-    let default_tok = all_tokens.iter().find(|tok| {
+    assert!(all_tokens.0.iter().any(|tok| tok.kind == jsx_ident));
+    assert!(all_tokens.0.iter().any(|tok| tok.kind == jsx_text));
+    let default_tok = all_tokens.0.iter().find(|tok| {
         u32::from(tok.span.end) - u32::from(tok.span.start) == 7 && tok.kind == ident_tok
     });
     assert!(default_tok.is_some());
-    let mut root_tokens = Vec::new();
+    let mut root_tokens = SyntaxTokenList(Vec::new());
     tree.tokens(tree.root(), TokenSelection::All, &mut root_tokens);
-    assert!(!root_tokens.iter().any(|tok| tok.kind == jsx_ident));
-    assert!(!root_tokens.iter().any(|tok| tok.kind == jsx_text));
+    assert!(!root_tokens.0.iter().any(|tok| tok.kind == jsx_ident));
+    assert!(!root_tokens.0.iter().any(|tok| tok.kind == jsx_text));
 
     let region = tree.flow_region(fn_node)?;
     let flow = &region.graph;
@@ -379,14 +383,14 @@ impl TreeConsumerServicePort for DormancyConsumer {
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DormancyWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let mut stack = vec![self.1.root()];
-        let mut buf = Vec::new();
+        let mut buf = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             let facts = self.1.node(node);
             assert!(facts.span.start <= facts.span.end);
             self.0.0 += 1;
-            buf.clear();
+            buf.0.clear();
             self.1.children(node, &mut buf);
-            for &child in buf.iter().rev() {
+            for &child in buf.0.iter().rev() {
                 stack.push(child);
             }
         }

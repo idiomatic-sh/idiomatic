@@ -8,6 +8,7 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::NodeList;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
@@ -67,9 +68,9 @@ impl TreeConsumerServicePort for CountConsumer {
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for CountWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         self.1.children(self.1.root(), &mut kids);
-        self.0.children = kids.len();
+        self.0.children = kids.0.len();
         Ok(())
     }
 }

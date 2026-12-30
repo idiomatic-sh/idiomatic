@@ -12,7 +12,9 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::TokenSelection;
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    NodeList, SyntaxTokenList, TokenSelection,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
@@ -90,31 +92,31 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for TreeInspectWalk<'_, T> {
         let comma_t = syntax_types::kind_bits(Kind::Token(Token::Comma));
 
         let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
-        let mut toks = Vec::new();
+        let mut kids = NodeList(Vec::new());
+        let mut toks = SyntaxTokenList(Vec::new());
         while let Some(node) = stack.pop() {
             let facts = self.1.node(node);
             if facts.kind == doc_k {
                 self.0
                     .doc_spans
                     .push((u32::from(facts.span.start), u32::from(facts.span.end)));
-                toks.clear();
+                toks.0.clear();
                 self.1.tokens(node, TokenSelection::All, &mut toks);
                 self.0
                     .doc_has_start
-                    .push(toks.iter().any(|tok| tok.kind == doc_start_t));
+                    .push(toks.0.iter().any(|tok| tok.kind == doc_start_t));
                 self.0
                     .doc_has_end
-                    .push(toks.iter().any(|tok| tok.kind == doc_end_t));
+                    .push(toks.0.iter().any(|tok| tok.kind == doc_end_t));
                 if let SyntaxValue::Expression(expr) =
                     self.1.fact(node, SyntaxProperty::ExpressionKey)?
                 {
                     self.0.expr_keys.push(expr.shape.to_string());
                 }
             } else if facts.kind == flow_map_k {
-                kids.clear();
+                kids.0.clear();
                 self.1.children(node, &mut kids);
-                for &child in &kids {
+                for &child in &kids.0 {
                     if self.1.node_kind(child) == flow_val_k {
                         self.0.flow_map_bare_nodes += 1_usize;
                     }
@@ -137,9 +139,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for TreeInspectWalk<'_, T> {
                 // Other AST nodes do not record extra summary metadata.
             }
 
-            toks.clear();
+            toks.0.clear();
             self.1.tokens(node, TokenSelection::All, &mut toks);
-            for tok in &toks {
+            for tok in &toks.0 {
                 let pair = (u32::from(tok.span.start), u32::from(tok.span.end));
                 if tok.kind == colon_t {
                     self.0.colon_spans.push(pair);
@@ -154,9 +156,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for TreeInspectWalk<'_, T> {
                 }
             }
 
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            stack.extend(kids.iter().rev().copied());
+            stack.extend(kids.0.iter().rev().copied());
         }
         Ok(())
     }

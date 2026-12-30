@@ -11,7 +11,7 @@ use super::super::super::super::service::{MatcherService, MatcherSessionService}
 use super::super::super::super::types::{
     BuildScratchMarks, MatcherState, NodeStep, RootTokenCache, VmMatchTarget,
 };
-use super::super::fixtures::{self, ChainNode, ChainTree};
+use super::super::fixtures::{self, ChainNode, ChainNodeId, ChainTree};
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use crate::direct_match::concepts::vm_ir::schema::{ClauseId, EdgeId, SourceBytes};
@@ -261,11 +261,11 @@ fn r6_11_distinct_same_span_stops_produce_distinct_scopes() {
     let mut inner_hits = fixtures::empty_hits();
     let inner_anc = [
         AncestorFrame {
-            node: 0,
+            node: ChainNodeId(0),
             kind: KindBits(K_STOP),
         },
         AncestorFrame {
-            node: 1,
+            node: ChainNodeId(1),
             kind: KindBits(K_STOP),
         },
     ];
@@ -277,7 +277,7 @@ fn r6_11_distinct_same_span_stops_produce_distinct_scopes() {
         extra_ancestors: &mut extra_ancestors,
         line_tokens: &[],
     };
-    session.begin_node(2, RootTokenCache::Direct);
+    session.begin_node(ChainNodeId(2), RootTokenCache::Direct);
     let mut inner_target = VmMatchTarget {
         step: &mut inner_step,
         hits: &mut inner_hits,
@@ -286,14 +286,14 @@ fn r6_11_distinct_same_span_stops_produce_distinct_scopes() {
         .match_root(
             &mut inner_target,
             ClauseId(0),
-            2,
-            same_span_stops.node(2),
+            ChainNodeId(2),
+            same_span_stops.node(ChainNodeId(2)),
             &prog.body.clauses[0],
         )
         .expect("inner match_root succeeds");
     let mut outer_hits = fixtures::empty_hits();
     let outer_anc = [AncestorFrame {
-        node: 0,
+        node: ChainNodeId(0),
         kind: KindBits(K_STOP),
     }];
     let mut outer_step = NodeStep {
@@ -304,7 +304,7 @@ fn r6_11_distinct_same_span_stops_produce_distinct_scopes() {
         extra_ancestors: &mut extra_ancestors,
         line_tokens: &[],
     };
-    session.begin_node(5, RootTokenCache::Direct);
+    session.begin_node(ChainNodeId(5), RootTokenCache::Direct);
     let mut outer_target = VmMatchTarget {
         step: &mut outer_step,
         hits: &mut outer_hits,
@@ -313,8 +313,8 @@ fn r6_11_distinct_same_span_stops_produce_distinct_scopes() {
         .match_root(
             &mut outer_target,
             ClauseId(0),
-            5,
-            same_span_stops.node(5),
+            ChainNodeId(5),
+            same_span_stops.node(ChainNodeId(5)),
             &prog.body.clauses[0],
         )
         .expect("outer match_root succeeds");

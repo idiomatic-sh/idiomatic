@@ -25,7 +25,8 @@ use super::super::super::types::{
     StreamExecutionRequest,
 };
 use super::super::harness::fixtures::{
-    self as harness, DirectTestError, FixtureNode, FixtureProvider, FixtureTree, QuietKit,
+    self as harness, DirectTestError, FixtureNode, FixtureNodeId, FixtureProvider, FixtureTree,
+    QuietKit,
 };
 use crate::walk_runner::concepts::walk_pass;
 use crate::walk_runner::concepts::walk_pass::interface::{
@@ -127,7 +128,7 @@ where
                 source: SourceBytes(source),
                 observer: &mut observer,
             },
-            on_chunk: |chunk: &mut MatchedHits<usize>| {
+            on_chunk: |chunk: &mut MatchedHits<FixtureNodeId>| {
                 chunks_flushed += 1;
                 total_flushed_hits += chunk.headers.len();
                 peak_headers_cap = peak_headers_cap.max(chunk.headers.capacity());

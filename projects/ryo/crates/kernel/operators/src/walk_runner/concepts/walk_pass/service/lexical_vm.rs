@@ -97,8 +97,8 @@ impl WalkPassScratch {
             return Err(WalkError::Library);
         };
         let toks_start = LexStackMark(self.lex_vm.frame_toks.len());
-        self.lex_vm.frame_toks.reserve(self.lexical_tokens.len());
-        for &tok in &self.lexical_tokens {
+        self.lex_vm.frame_toks.reserve(self.lexical_tokens.0.len());
+        for &tok in &self.lexical_tokens.0 {
             if tok.span.start >= parent_span.start
                 && tok.span.end <= parent_span.end
                 && local_helpers::kind_filter_matches(&desc.kinds, tok.kind) == Flag::Raised
@@ -735,7 +735,7 @@ impl WalkPassScratch {
         let entries_len = self.lex_vm.direct_entries.len();
         let cur_tok_i = self.lex_vm.tok_idx.0;
         if entries_len > 0
-            && let Some(&tok) = self.lex_vm.direct_toks.get(cur_tok_i)
+            && let Some(&tok) = self.lex_vm.direct_toks.0.get(cur_tok_i)
         {
             let cur_ent_i = self.lex_vm.ent_idx.0;
             if let Some(&ent) = self.lex_vm.direct_entries.get(cur_ent_i) {

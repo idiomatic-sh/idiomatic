@@ -15,7 +15,7 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, SyntaxToken, TokenKindMasks, TokenSelection, TokenSignificance,
+    KindMask, SyntaxToken, SyntaxTokenList, TokenKindMasks, TokenSelection, TokenSignificance,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -48,20 +48,20 @@ struct RejectedLexicalView<'a> {
 }
 
 impl LexicalFileServicePort for RejectedLexicalView<'_> {
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         match selection {
-            TokenSelection::All => out.extend_from_slice(self.tokens),
+            TokenSelection::All => out.0.extend_from_slice(self.tokens),
             TokenSelection::SignificantOnly => {
                 for &tok in self.tokens {
                     if tok.significance == TokenSignificance::Significant {
-                        out.push(tok);
+                        out.0.push(tok);
                     }
                 }
             }
             TokenSelection::Only(mask) => {
                 for &tok in self.tokens {
                     if mask[tok.kind] == Flag::Raised {
-                        out.push(tok);
+                        out.0.push(tok);
                     }
                 }
             }

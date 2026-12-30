@@ -277,7 +277,7 @@ fn unreferenced_right_binding_executes_as_deduplicated_semi_join() {
         support::table("left_rows", &["file", "key"], left_data),
         support::table("right_rows", &["key"], right_data),
     ];
-    let hits = svc.execute(&prog, &tables).expect("execute semi-join");
+    let hits = svc.execute(&prog, &tables).expect("execute semi-join").0;
     assert_eq!(
         hits.len(),
         n,
@@ -356,7 +356,8 @@ fn nested_cyclic_in_subqueries_is_independent_of_clause_order() {
         .expect("compile exists-cyclic alone");
     let hits_first = svc
         .execute(&prog_first, &tables)
-        .expect("execute exists-cyclic alone");
+        .expect("execute exists-cyclic alone")
+        .0;
     let files_first: Vec<&str> = hits_first.iter().map(|hit| hit.file.as_ref()).collect();
     assert_eq!(
         files_first,
@@ -373,7 +374,8 @@ fn nested_cyclic_in_subqueries_is_independent_of_clause_order() {
         .expect("compile direct + exists-cyclic");
     let hits_second = svc
         .execute(&prog_second, &tables)
-        .expect("execute direct + exists-cyclic");
+        .expect("execute direct + exists-cyclic")
+        .0;
     let files_second: Vec<&str> = hits_second
         .iter()
         .filter(|hit| hit.rule.0 == 1_usize)
@@ -390,7 +392,8 @@ fn nested_cyclic_in_subqueries_is_independent_of_clause_order() {
         .expect("compile not-exists-cyclic");
     let hits_ne = svc
         .execute(&prog_ne, &tables)
-        .expect("execute not-exists-cyclic");
+        .expect("execute not-exists-cyclic")
+        .0;
     let files_ne: Vec<&str> = hits_ne.iter().map(|hit| hit.file.as_ref()).collect();
     assert_eq!(
         files_ne,
@@ -404,7 +407,8 @@ fn nested_cyclic_in_subqueries_is_independent_of_clause_order() {
         .expect("compile count-cyclic");
     let hits_cnt = svc
         .execute(&prog_cnt, &tables)
-        .expect("execute count-cyclic");
+        .expect("execute count-cyclic")
+        .0;
     let files_cnt: Vec<&str> = hits_cnt.iter().map(|hit| hit.file.as_ref()).collect();
     assert_eq!(
         files_cnt,
@@ -642,7 +646,8 @@ fn tuple_ordering_empty_glob_list_and_absent_values_match_semantics() {
     let tbl = tuple_ordering_table();
     let hits = svc
         .execute(&prog_tup, &tbl)
-        .expect("execute tuple comparisons");
+        .expect("execute tuple comparisons")
+        .0;
     let by_rule = |ord: usize| -> Vec<&str> {
         hits.iter()
             .filter(|hit| hit.rule.0 == ord)
@@ -687,7 +692,8 @@ fn tuple_ordering_empty_glob_list_and_absent_values_match_semantics() {
         .expect("compile empty glob list");
     let glob_hits = svc
         .execute(&prog_glob, &tbl)
-        .expect("execute empty glob list");
+        .expect("execute empty glob list")
+        .0;
     assert_eq!(
         glob_hits.iter().filter(|hit| hit.rule.0 == 0).count(),
         0_usize,
@@ -709,7 +715,8 @@ fn tuple_ordering_empty_glob_list_and_absent_values_match_semantics() {
         .expect("compile absent emit");
     let absent_hits = svc
         .execute(&prog_absent, &tbl)
-        .expect("execute absent emit");
+        .expect("execute absent emit")
+        .0;
     assert_eq!(absent_hits.len(), 1_usize, "one matching row");
     assert_eq!(
         absent_hits[0].cells.as_ref(),

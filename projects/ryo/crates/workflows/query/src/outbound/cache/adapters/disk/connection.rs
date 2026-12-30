@@ -1,18 +1,19 @@
 //! External OS file handles, exclusive lockfile guard, session state, and temporary spill files.
 
 use super::constants::{
-    DIAG_BYTES, FALLBACK_FILE_STEM, HIDDEN_FILE_PREFIX, HIT_BYTES, LOCK_FILE_SUFFIX,
-    RAW_COPY_CHUNK_BYTES, TAG_ACCEPTED, TAG_REJECTED,
+    DIAG_BYTES, DIAG_CHUNK_COUNT, FALLBACK_FILE_STEM, HIDDEN_FILE_PREFIX, HIT_BYTES,
+    HIT_CHUNK_COUNT, LOCK_FILE_SUFFIX, RAW_COPY_CHUNK_BYTES, TAG_ACCEPTED, TAG_REJECTED,
 };
 use super::schemas;
 use super::types::{
     DiskByteLen, DiskEntryRef, DiskOffset, OutcomeTag, RecordCount, SpilledOutcomeRef,
     SpilledRecordCount, StagedEntry, TempFileSeq,
 };
+use crate::outbound::cache::constants::REPLAY_STREAM_CHUNK_HITS;
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::types::{
     BatchToken, CacheByteCount, CacheDomainBounds, CacheKey, CacheLimits, CacheProgramDigest,
-    CachedOutcome,
+    CacheReplayStep, CachedOutcome,
 };
 use ryo_language::{ByteSpan, SyntaxAcceptance};
 use ryo_operators::direct_match::schema::DirectHit;
@@ -163,6 +164,128 @@ pub(super) enum ReplayReaderState {
     },
 }
 
+/// Outcome of advancing one pull-based replay cursor step.
+pub(super) enum ReplayAdvance {
+    /// Emitted one bounded chunk and retained the cursor for subsequent steps.
+    More {
+        /// Emitted chunk step.
+        step: CacheReplayStep,
+        /// Remaining cursor state.
+        next: ReplayReaderState,
+    },
+    /// Emitted final completion step; cursor is exhausted.
+    Done(CacheReplayStep),
+}
+
+impl ReplayReaderState {
+    /// Decode all diagnostic spans for a streaming entry.
+    fn read_all_diags(
+        file: &File,
+        diags_offset: DiskOffset,
+        diag_count: RecordCount,
+        source_len: CacheByteCount,
+    ) -> Result<Vec<ByteSpan>, CacheError> {
+        let Ok(total) = usize::try_from(diag_count.0) else {
+            return Err(CacheError::LimitExceeded);
+        };
+        let mut diagnostics = Vec::with_capacity(total);
+        let mut diag_buf = [0_u8; DIAG_BYTES * DIAG_CHUNK_COUNT];
+        let mut remaining = total;
+        let mut offset = diags_offset.0;
+        while remaining > 0_usize {
+            let batch = remaining.min(DIAG_CHUNK_COUNT);
+            let byte_len = batch
+                .checked_mul(DIAG_BYTES)
+                .ok_or(CacheError::EncodingOverflow)?;
+            let slice = diag_buf.get_mut(..byte_len).ok_or(CacheError::Corrupt)?;
+            schemas::read_exact_at_file(file, DiskOffset(offset), slice)?;
+            schemas::decode_diags_into(slice, source_len, &mut diagnostics)?;
+            let Ok(added) = u64::try_from(byte_len) else {
+                return Err(CacheError::EncodingOverflow);
+            };
+            offset = offset
+                .checked_add(added)
+                .ok_or(CacheError::EncodingOverflow)?;
+            remaining = remaining.saturating_sub(batch);
+        }
+        Ok(diagnostics)
+    }
+
+    /// Advance this replay cursor by at most `REPLAY_STREAM_CHUNK_HITS`.
+    pub(super) fn advance(self) -> Result<ReplayAdvance, CacheError> {
+        match self {
+            Self::Ready {
+                acceptance,
+                hits,
+                diagnostics,
+            } => Ok(ReplayAdvance::Done(CacheReplayStep::Complete {
+                acceptance,
+                tail_hits: hits,
+                diagnostics,
+            })),
+            Self::Streaming {
+                file,
+                source_len,
+                domain,
+                acceptance,
+                hit_offset,
+                remaining_hits,
+                diags_offset,
+                diag_count,
+            } => {
+                let Ok(mut remaining) = usize::try_from(remaining_hits.0) else {
+                    return Err(CacheError::LimitExceeded);
+                };
+                let mut cur_offset = hit_offset.0;
+                let mut chunk_hits = Vec::with_capacity(remaining.min(REPLAY_STREAM_CHUNK_HITS));
+                let mut hit_buf = [0_u8; HIT_BYTES * HIT_CHUNK_COUNT];
+                while remaining > 0_usize && chunk_hits.len() < REPLAY_STREAM_CHUNK_HITS {
+                    let room = REPLAY_STREAM_CHUNK_HITS.saturating_sub(chunk_hits.len());
+                    let batch = remaining.min(HIT_CHUNK_COUNT).min(room);
+                    let byte_len = batch
+                        .checked_mul(HIT_BYTES)
+                        .ok_or(CacheError::EncodingOverflow)?;
+                    let slice = hit_buf.get_mut(..byte_len).ok_or(CacheError::Corrupt)?;
+                    schemas::read_exact_at_file(&file, DiskOffset(cur_offset), slice)?;
+                    schemas::decode_hits_into(slice, domain, source_len, &mut chunk_hits)?;
+                    let Ok(added) = u64::try_from(byte_len) else {
+                        return Err(CacheError::EncodingOverflow);
+                    };
+                    cur_offset = cur_offset
+                        .checked_add(added)
+                        .ok_or(CacheError::EncodingOverflow)?;
+                    remaining = remaining.saturating_sub(batch);
+                }
+                if remaining > 0_usize {
+                    let Ok(rem_u32) = u32::try_from(remaining) else {
+                        return Err(CacheError::LimitExceeded);
+                    };
+                    return Ok(ReplayAdvance::More {
+                        step: CacheReplayStep::Chunk(chunk_hits),
+                        next: Self::Streaming {
+                            file,
+                            source_len,
+                            domain,
+                            acceptance,
+                            hit_offset: DiskOffset(cur_offset),
+                            remaining_hits: RecordCount(rem_u32),
+                            diags_offset,
+                            diag_count,
+                        },
+                    });
+                }
+                let diagnostics =
+                    Self::read_all_diags(&file, diags_offset, diag_count, source_len)?;
+                Ok(ReplayAdvance::Done(CacheReplayStep::Complete {
+                    acceptance,
+                    tail_hits: chunk_hits,
+                    diagnostics,
+                }))
+            }
+        }
+    }
+}
+
 /// Active replay cursor tagged with its owning [`BatchToken`] for batch-scoped cleanup.
 #[derive(Debug)]
 pub(super) struct OwnedReplaySession {
@@ -172,6 +295,28 @@ pub(super) struct OwnedReplaySession {
     pub(super) state: ReplayReaderState,
 }
 
+/// Capacity-preserving slot state for an open replay cursor in `SessionRegistry::replays`.
+#[derive(Debug)]
+pub(super) enum ReplaySlot {
+    /// Idle cursor ready for the next `next_replay_step` call.
+    Active(OwnedReplaySession),
+    /// Cursor currently performing unlocked disk I/O; capacity slot remains reserved.
+    InFlight {
+        /// Batch session that owns this in-flight replay cursor.
+        owner: BatchToken,
+    },
+}
+
+impl ReplaySlot {
+    /// Owning batch session token for batch-scoped cleanup and ownership checks.
+    pub(super) const fn owner(&self) -> BatchToken {
+        match self {
+            Self::Active(session) => session.owner,
+            Self::InFlight { owner } => *owner,
+        }
+    }
+}
+
 /// Active hit-spill writer tagged with its owning [`BatchToken`] for batch-scoped cleanup.
 #[derive(Debug)]
 pub(super) struct OwnedSpillSession {
@@ -179,6 +324,28 @@ pub(super) struct OwnedSpillSession {
     pub(super) owner: BatchToken,
     /// Temporary hit-spill file collecting streamed `DirectHit` records.
     pub(super) spill: StreamedHitsSpill,
+}
+
+/// Capacity-preserving slot state for an open hit-spill writer in `SessionRegistry::spills`.
+#[derive(Debug)]
+pub(super) enum SpillSessionSlot {
+    /// Idle hit-spill writer ready for `append_spill_hits` or `commit_hit_spill`.
+    Active(OwnedSpillSession),
+    /// Hit-spill writer currently performing unlocked disk I/O; capacity slot remains reserved.
+    InFlight {
+        /// Batch session that owns this in-flight hit-spill writer.
+        owner: BatchToken,
+    },
+}
+
+impl SpillSessionSlot {
+    /// Owning batch session token for batch-scoped cleanup and ownership checks.
+    pub(super) const fn owner(&self) -> BatchToken {
+        match self {
+            Self::Active(session) => session.owner,
+            Self::InFlight { owner } => *owner,
+        }
+    }
 }
 
 /// Passive immutable metadata for one open disk warm-cache batch.

@@ -2,7 +2,7 @@
 
 use super::super as support;
 use super::super::super::interface::CompareServicePort as _;
-use super::super::super::schema::{CompareCell, CompareRow, RelationSet};
+use super::super::super::schema::{CompareCell, CompareRow, ExtractedRowList, RelationSet};
 use super::super::MiniProvider;
 use crate::direct_match::concepts::{
     decision_dag, evaluator, flow_reachability, matcher, screener, token_roots,
@@ -123,7 +123,7 @@ fn hosted_relation_multi_branch_bounds_and_text_transforms() {
     );
 
     let tables = hosted_items_and_limits_tables();
-    let hits = svc.execute(&prog, &tables).expect("execute hosted rule");
+    let hits = svc.execute(&prog, &tables).expect("execute hosted rule").0;
     assert_eq!(
         hits.len(),
         1_usize,
@@ -260,13 +260,15 @@ fn end_to_end_stage_one_extract_rows_feeds_stage_two_compare() {
             Off,
         );
         let mut dm = direct_factory::new(&provider, runner, Off);
+        let mut extracted_batch = ExtractedRowList(Vec::new());
         dm.extract_rows(
             &extract_prog,
             FileContext::from(path),
             ByteSlice::from(src.as_bytes()),
-            &mut extracted,
+            &mut extracted_batch,
         )
         .expect("extract rows");
+        extracted.extend(extracted_batch.0);
     }
 
     assert_eq!(
@@ -277,10 +279,12 @@ fn end_to_end_stage_one_extract_rows_feeds_stage_two_compare() {
     assert_eq!(extracted.len(), 2_usize, "two extracted function rows");
     let tables = cmp_svc
         .build_relation_sets(&extract_prog, &extracted)
-        .expect("build extracted tables");
+        .expect("build extracted tables")
+        .0;
     let hits = cmp_svc
         .execute(&compare_prog, &tables)
-        .expect("execute compare");
+        .expect("execute compare")
+        .0;
     assert_eq!(hits.len(), 1_usize, "one cross-file duplicate body finding");
     assert_eq!(hits[0].file.as_ref(), "src/a", "emitted on earlier file");
     assert_eq!(
@@ -358,7 +362,10 @@ fn directed_cycles_handle_small_cycles_dags_and_thousand_node_chains() {
             ]),
         ],
     );
-    let hits = svc.execute(&prog, &[mixed]).expect("execute mixed cycles");
+    let hits = svc
+        .execute(&prog, &[mixed])
+        .expect("execute mixed cycles")
+        .0;
     let files: Vec<&str> = hits.iter().map(|hit| hit.file.as_ref()).collect();
     assert_eq!(
         files,
@@ -386,7 +393,8 @@ fn directed_cycles_handle_small_cycles_dags_and_thousand_node_chains() {
                 chain_rows.clone(),
             )],
         )
-        .expect("execute 1000-node chain");
+        .expect("execute 1000-node chain")
+        .0;
     assert!(chain_hits.is_empty());
 
     let mut ring_rows = chain_rows;
@@ -400,6 +408,7 @@ fn directed_cycles_handle_small_cycles_dags_and_thousand_node_chains() {
             &prog,
             &[support::table("edges", &["file", "src", "dst"], ring_rows)],
         )
-        .expect("execute 1001-node ring");
+        .expect("execute 1001-node ring")
+        .0;
     assert_eq!(ring_hits.len(), 1001_usize);
 }

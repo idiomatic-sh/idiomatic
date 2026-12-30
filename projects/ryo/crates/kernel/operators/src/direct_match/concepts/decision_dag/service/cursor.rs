@@ -111,7 +111,7 @@ where
             let cid_usize = (usize::from(word_idx.0) << 6_u32) | bit;
             let clause_id = ClauseId(cid_usize);
             let Some(&gate) = input.program.body.fast_gates.get(cid_usize) else {
-                continue;
+                return Err(WalkError::Library);
             };
             if self.dedup_gen.0 == 0 && trie_eval::gate_is_trivial(gate) == Flag::Raised {
                 out.candidates.push(clause_id);
@@ -325,17 +325,17 @@ where
             self.cur_id = trie_eval::live_or_empty(trie_live, wildcard);
             return Ok(());
         }
-        let base = self.field_buf.len();
+        let base = self.field_buf.0.len();
         let owner = self.trail.node_at(self.register)?;
         self.tree.children(owner, &mut self.field_buf);
-        let end = self.field_buf.len();
+        let end = self.field_buf.0.len();
         let mut pushed_any = Flag::Lowered;
         if base < end {
             let mut cur_gen = self.dedup_gen;
             let mut cur_non_cap_gen = self.non_cap_dedup_gen;
             let mut seen_kinds = KindMask::EMPTY;
             for idx in (base..end).rev() {
-                let Some(&child) = self.field_buf.get(idx) else {
+                let Some(&child) = self.field_buf.0.get(idx) else {
                     continue;
                 };
                 let child_kind = self.tree.node_kind(child);
@@ -364,7 +364,7 @@ where
                 }
             }
         }
-        self.field_buf.truncate(base);
+        self.field_buf.0.truncate(base);
         self.cur_id = if pushed_any == Flag::Lowered {
             trie_eval::live_or_empty(trie_live, wildcard)
         } else {
@@ -385,13 +385,13 @@ where
             self.cur_id = trie_eval::live_or_empty(trie_live, scan.wildcard);
             return Ok(());
         }
-        let base = self.field_buf.len();
+        let base = self.field_buf.0.len();
         let owner = self.trail.node_at(self.register)?;
         self.tree.children(owner, &mut self.field_buf);
-        let end = self.field_buf.len();
+        let end = self.field_buf.0.len();
         let mut found = Flag::Lowered;
         for idx in base..end {
-            let Some(&child) = self.field_buf.get(idx) else {
+            let Some(&child) = self.field_buf.0.get(idx) else {
                 break;
             };
             let child_kind = self.tree.node_kind(child);
@@ -415,7 +415,7 @@ where
                 break;
             }
         }
-        self.field_buf.truncate(base);
+        self.field_buf.0.truncate(base);
         if found == scan.expect_exists {
             self.push_if_live(trie_live, scan.wildcard);
             self.cur_id = scan.next;

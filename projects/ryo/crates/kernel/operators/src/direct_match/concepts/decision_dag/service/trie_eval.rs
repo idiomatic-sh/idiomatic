@@ -10,6 +10,7 @@ use crate::direct_match::concepts::vm_trie::schema::{
     TrieNode,
 };
 use memchr::memmem;
+use ryo_language::connection::errors::WalkError;
 use ryo_language::{Flag, KindBits};
 use ryo_plan::pattern_plan::types::Comparison;
 use std::cmp::Ordering;
@@ -329,26 +330,26 @@ pub(super) fn lookup_leaf_override(
     leaf: &MultiLeafData,
     table: LeafOverrideTable<'_>,
     cid: LeafClauseOrdinal,
-) -> LeafOverrideLookup {
+) -> Result<LeafOverrideLookup, WalkError> {
     if leaf.overrides_len == 0 {
-        return LeafOverrideLookup::Matcher;
+        return Ok(LeafOverrideLookup::Matcher);
     }
     let Ok(lo) = usize::try_from(leaf.overrides_start) else {
-        return LeafOverrideLookup::Matcher;
+        return Err(WalkError::Library);
     };
     let Some(hi) = lo.checked_add(usize::from(leaf.overrides_len)) else {
-        return LeafOverrideLookup::Matcher;
+        return Err(WalkError::Library);
     };
     let Some(slice) = table.0.get(lo..hi) else {
-        return LeafOverrideLookup::Matcher;
+        return Err(WalkError::Library);
     };
     match slice.binary_search_by_key(&cid.0, |&(id, _)| id) {
         Ok(idx) => match slice.get(idx) {
-            Some(&(_, LeafOverride::Direct(plan_id))) => LeafOverrideLookup::Direct(plan_id),
-            Some(&(_, LeafOverride::Resume(spec_id))) => LeafOverrideLookup::Resume(spec_id),
-            None => LeafOverrideLookup::Matcher,
+            Some(&(_, LeafOverride::Direct(plan_id))) => Ok(LeafOverrideLookup::Direct(plan_id)),
+            Some(&(_, LeafOverride::Resume(spec_id))) => Ok(LeafOverrideLookup::Resume(spec_id)),
+            None => Err(WalkError::Library),
         },
-        Err(_) => LeafOverrideLookup::Matcher,
+        Err(_) => Ok(LeafOverrideLookup::Matcher),
     }
 }
 

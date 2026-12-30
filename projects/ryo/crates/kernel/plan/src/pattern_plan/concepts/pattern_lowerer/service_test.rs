@@ -74,10 +74,10 @@ fn check(lowerer: &impl PatternLowererServicePort) {
             caps.multi_valued_fields,
         )
         .expect("bind clause set");
-    assert_eq!(bound.len(), 1);
+    assert_eq!(bound.0.len(), 1);
     lowerer
         .check_descendant_scans(
-            &bound[0].matcher.root,
+            &bound.0[0].matcher.root,
             &vocabulary,
             caps.multi_valued_fields,
         )

@@ -23,6 +23,7 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::{DiagnosticSpanList, NodeList};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
@@ -61,19 +62,19 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DictKeyPropWalk<'_, T> {
         let dict_kind = syntax_types::kind_bits(Kind::Node(Node::Dict));
         let keys_field = FieldCode::from(Field::Keys);
         let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             if self.1.node(node).kind == dict_kind {
-                kids.clear();
+                kids.0.clear();
                 self.1.field_children(node, keys_field, &mut kids);
-                for &key in &kids {
+                for &key in &kids.0 {
                     self.0.keys.push(self.1.fact(key, self.0.property)?);
                 }
                 break;
             }
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            for &ch in kids.iter().rev() {
+            for &ch in kids.0.iter().rev() {
                 stack.push(ch);
             }
         }
@@ -360,20 +361,20 @@ impl TreeConsumerServicePort for FullLifecycleConsumer {
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for FullLifecycleWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let root = self.1.root();
-        let mut diags = Vec::new();
+        let mut diags = DiagnosticSpanList(Vec::new());
         self.1.semantic_diagnostics(&mut diags);
-        assert_eq!(diags, Vec::<ByteSpan>::new());
+        assert_eq!(diags.0, Vec::<ByteSpan>::new());
 
         let mut stack = vec![root];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         let assign_kind = syntax_types::kind_bits(Kind::Node(Node::Assign));
         let val_field = FieldCode::from(Field::Value);
         while let Some(node) = stack.pop() {
             self.0.node_count += 1_usize;
             if self.1.node(node).kind == assign_kind {
-                let mut rhs = Vec::new();
+                let mut rhs = NodeList(Vec::new());
                 self.1.field_children(node, val_field, &mut rhs);
-                if let Some(&expr) = rhs.first()
+                if let Some(&expr) = rhs.0.first()
                     && matches!(
                         self.1.fact(expr, SyntaxProperty::ConstantKey)?,
                         SyntaxValue::Text(_)
@@ -390,9 +391,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for FullLifecycleWalk<'_, T> 
             {
                 self.0.sem_hits += 1_usize;
             }
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            for &ch in kids.iter().rev() {
+            for &ch in kids.0.iter().rev() {
                 stack.push(ch);
             }
         }

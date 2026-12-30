@@ -36,9 +36,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeLookup,
-    NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxFactBytes,
-    SyntaxToken, TokenKindMasks, TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList, SemanticEdge,
+    SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks, TokenSelection,
 };
 use ryo_language::{ByteSpan, Count, FieldCode, Flag, KindBits, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
@@ -64,9 +64,14 @@ pub(super) struct ChainTree {
     pub(super) nodes: Vec<ChainNode>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct ChainNodeId(pub(super) usize);
+
 pub(super) struct NoWalk;
 
-impl<'a, V: PreorderVisitorServicePort<usize> + 'a> From<(&'a ChainTree, &'a mut V)> for NoWalk {
+impl<'a, V: PreorderVisitorServicePort<ChainNodeId> + 'a> From<(&'a ChainTree, &'a mut V)>
+    for NoWalk
+{
     fn from((_t, _v): (&'a ChainTree, &'a mut V)) -> Self {
         Self
     }
@@ -79,55 +84,56 @@ impl PreorderWalkServicePort for NoWalk {
 }
 
 impl SyntaxTreeServicePort for ChainTree {
-    type Node = usize;
+    type Node = ChainNodeId;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = NoWalk
     where
         Self: 'a;
 
-    fn root(&self) -> usize {
-        0
+    fn root(&self) -> Self::Node {
+        ChainNodeId(0)
     }
-    fn is_leaf(&self, node: usize) -> Flag {
-        if self.nodes[node].children.is_empty() {
+    fn is_leaf(&self, node: Self::Node) -> Flag {
+        if self.nodes[node.0].children.is_empty() {
             Flag::Raised
         } else {
             Flag::Lowered
         }
     }
-    fn sibling_edges(&self, _node: usize) -> SiblingEdges {
+    fn sibling_edges(&self, _node: Self::Node) -> SiblingEdges {
         SiblingEdges::Both
     }
-    fn field_child(&self, _node: usize, _field: FieldCode) -> FieldChild<usize> {
+    fn field_child(&self, _node: Self::Node, _field: FieldCode) -> FieldChild<Self::Node> {
         FieldChild::Multiple
     }
-    fn node(&self, node: usize) -> NodeFacts {
-        self.nodes[node].facts
+    fn node(&self, node: Self::Node) -> NodeFacts {
+        self.nodes[node.0].facts
     }
-    fn node_kind(&self, node: usize) -> KindBits {
-        self.nodes[node].facts.kind
+    fn node_kind(&self, node: Self::Node) -> KindBits {
+        self.nodes[node.0].facts.kind
     }
-    fn operator(&self, _node: usize) -> NodeOperator {
+    fn operator(&self, _node: Self::Node) -> NodeOperator {
         NodeOperator::Absent
     }
-    fn children(&self, node: usize, out: &mut Vec<usize>) {
-        out.extend_from_slice(&self.nodes[node].children);
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
+        out.0
+            .extend(self.nodes[node.0].children.iter().copied().map(ChainNodeId));
     }
-    fn field_children(&self, node: usize, field: FieldCode, out: &mut Vec<usize>) {
-        for &child in &self.nodes[node].children {
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut NodeList<Self::Node>) {
+        for &child in &self.nodes[node.0].children {
             if self.nodes[child].facts.field == field {
-                out.push(child);
+                out.0.push(ChainNodeId(child));
             }
         }
     }
-    fn tokens(&self, _node: usize, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
-    fn file_tokens(&self, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
+    fn tokens(&self, _node: Self::Node, _selection: TokenSelection, _out: &mut SyntaxTokenList) {}
+    fn file_tokens(&self, _selection: TokenSelection, _out: &mut SyntaxTokenList) {}
     fn has_token_kind(&self, _kind: KindBits) -> Flag {
         Flag::Lowered
     }
-    fn fact(&self, node: usize, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
+    fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         if property == SyntaxProperty::StaticName
-            && let Some(name) = self.nodes[node].name
+            && let Some(name) = self.nodes[node.0].name
         {
             return Ok(SyntaxValue::Text(CompactString::from(name)));
         }
@@ -135,7 +141,7 @@ impl SyntaxTreeServicePort for ChainTree {
     }
     fn token_fact(
         &self,
-        _owner: usize,
+        _owner: Self::Node,
         _token: SyntaxToken,
         _property: SyntaxProperty,
     ) -> Result<SyntaxValue, WalkError> {
@@ -149,10 +155,10 @@ impl SyntaxTreeServicePort for ChainTree {
     }
     fn span_tokens(
         &self,
-        _node: usize,
+        _node: Self::Node,
         _span: ByteSpan,
         _selection: TokenSelection,
-        _out: &mut Vec<SyntaxToken>,
+        _out: &mut SyntaxTokenList,
     ) {
     }
     fn absent_node_mask(&self) -> AbsentNodeMask {
@@ -161,36 +167,36 @@ impl SyntaxTreeServicePort for ChainTree {
     fn token_kind_masks(&self) -> TokenKindMasks {
         TokenKindMasks::UNSUPPORTED
     }
-    fn semantic_edge(&self, _node: usize, _edge: SemanticEdge) -> NodeLookup<usize> {
+    fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
     fn semantic_edge_with_ancestors(
         &self,
-        _node: usize,
+        _node: Self::Node,
         _edge: SemanticEdge,
-        _ancestors: &mut Vec<usize>,
-    ) -> NodeLookup<usize> {
+        _ancestors: &mut NodeList<Self::Node>,
+    ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
-    fn has_semantic_edge(&self, _node: usize, _edge: SemanticEdge) -> Flag {
+    fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag {
         Flag::Lowered
     }
-    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn scoped_directives(&self, _out: &mut ScopedDirectiveList) {}
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
-    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<usize>) {}
-    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
-    fn flow_region(&self, _entry: usize) -> Result<FlowRegion, WalkError> {
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut NodeList<Self::Node>) {}
+    fn semantic_diagnostics(&self, _out: &mut DiagnosticSpanList) {}
+    fn flow_region(&self, _entry: Self::Node) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Unsupported)
     }
     fn fact_bytes(
         &self,
-        node: usize,
+        node: Self::Node,
         property: SyntaxProperty,
     ) -> Result<SyntaxFactBytes<'_>, WalkError> {
         if property == SyntaxProperty::StaticName
-            && let Some(name) = self.nodes[node].name
+            && let Some(name) = self.nodes[node.0].name
         {
             return Ok(SyntaxFactBytes::Borrowed(ByteSlice::from(name.as_bytes())));
         }
@@ -440,7 +446,7 @@ pub(super) fn eval_single_root_starts(
         extra_ancestors: &mut extra_ancestors,
         line_tokens: &[],
     };
-    session.begin_node(0, RootTokenCache::Direct);
+    session.begin_node(ChainNodeId(0), RootTokenCache::Direct);
     let mut target = VmMatchTarget {
         step: &mut step,
         hits: &mut hits,
@@ -449,8 +455,8 @@ pub(super) fn eval_single_root_starts(
         .match_root(
             &mut target,
             ClauseId(0),
-            0,
-            tree.node(0),
+            ChainNodeId(0),
+            tree.node(ChainNodeId(0)),
             &prog.body.clauses[0],
         )
         .expect("match_root succeeds");
@@ -511,11 +517,11 @@ fn dispatch_one_root<D>(
     dag_session: &mut D,
     matcher_session: &mut MatcherSessionService<'_, MatcherService<Off>, ChainTree>,
     ctx: &RootDispatchCtx<'_>,
-    root_id: usize,
-    base_anc: &[AncestorFrame<usize>],
-    hits: &mut MatchedHits<usize>,
+    root_id: ChainNodeId,
+    base_anc: &[AncestorFrame<ChainNodeId>],
+    hits: &mut MatchedHits<ChainNodeId>,
 ) where
-    D: DecisionDagSessionServicePort<usize>,
+    D: DecisionDagSessionServicePort<ChainNodeId>,
 {
     let mut base_counts = vec![AncKindCount(0); 32];
     for frame in base_anc {
@@ -633,12 +639,19 @@ pub(super) fn eval_roots_with_ancestors(
         src: &src,
     };
     for (root_id, base_anc) in roots_and_ancs {
+        let mapped_anc: Vec<AncestorFrame<ChainNodeId>> = base_anc
+            .iter()
+            .map(|frame| AncestorFrame {
+                node: ChainNodeId(frame.node),
+                kind: frame.kind,
+            })
+            .collect();
         dispatch_one_root(
             &mut dag_session,
             &mut session,
             &ctx,
-            *root_id,
-            base_anc,
+            ChainNodeId(*root_id),
+            &mapped_anc,
             &mut hits,
         );
     }

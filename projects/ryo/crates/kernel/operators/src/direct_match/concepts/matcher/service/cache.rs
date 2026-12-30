@@ -22,6 +22,7 @@ use crate::direct_match::concepts::vm_ops::schema::DirectItemsGranularity;
 use crate::direct_walk::schema::AncestorFrame;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeList, SyntaxTokenList};
 use ryo_language::{ByteSpan, Count, Flag, Offset};
 use ryo_plan::pattern_plan::types::MatchElement;
 use std::array;
@@ -74,7 +75,7 @@ where
     MatcherState {
         prefixes: sib_cache::new_prefix_stack(),
         root_node: RootNode::Unset,
-        root_tokens: mem::take(&mut scratch.root_tokens),
+        root_tokens: SyntaxTokenList(mem::take(&mut scratch.root_tokens.0)),
         root_tokens_state: RootTokenState::Empty,
         cache_root_tokens: RootTokenCache::Direct,
         sibling_index: SiblingKeyCache {
@@ -85,8 +86,8 @@ where
             next_gen: BuildGen(0),
         },
         desc_index,
-        nodes_buf: Vec::new(),
-        toks_buf: mem::take(&mut scratch.toks_buf),
+        nodes_buf: NodeList(Vec::new()),
+        toks_buf: SyntaxTokenList(mem::take(&mut scratch.toks_buf.0)),
         sib_scratch: Vec::new(),
         field_counts,
         direct_items: DirectItemsCache {
@@ -237,13 +238,13 @@ where
     /// Truncate `nodes_buf` back to `len`.
     #[inline]
     pub(super) fn truncate_nodes_buf(&mut self, len: Count) {
-        self.nodes_buf.truncate(len.0);
+        self.nodes_buf.0.truncate(len.0);
     }
 
     /// Truncate `toks_buf` back to `len`.
     #[inline]
     pub(super) fn truncate_toks_buf(&mut self, len: Count) {
-        self.toks_buf.truncate(len.0);
+        self.toks_buf.0.truncate(len.0);
     }
 
     /// Truncate `sib_scratch` back to `len`.
@@ -373,9 +374,9 @@ where
     /// Clear `root_tokens` with a bounded capacity cap.
     #[inline]
     pub(super) fn clear_root_tokens(&mut self) {
-        self.root_tokens.clear();
-        if self.root_tokens.capacity() > SCRATCH_RETAIN_CAP {
-            self.root_tokens.shrink_to(SCRATCH_RETAIN_CAP);
+        self.root_tokens.0.clear();
+        if self.root_tokens.0.capacity() > SCRATCH_RETAIN_CAP {
+            self.root_tokens.0.shrink_to(SCRATCH_RETAIN_CAP);
         }
     }
 

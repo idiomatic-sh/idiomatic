@@ -66,8 +66,24 @@ let loop-nodes = select id from tree-nodes where glob_any(kind, "{for-expr,while
 let conv-loop-desc = axis(from=conv-impl-roots, relation="syntax-child", direction=descendant, domain=loop-nodes);
 let conv-loop-raw = select l."file" as "file", l."span" as "span" from conversion-impls as l join conv-loop-desc as r on l."impl_id" = r."id";
 let conv-loop = extend(from=conv-loop-raw, values={"problem": "smuggles imperative loop logic inside a `From`/`TryFrom` conversion"});
+let method-calls = select id, text from tree-tokens where kind = "ident" and glob_any(text, "{any,find,filter,fold,try_fold,build}");
+let name-refs = select id from tree-nodes where kind = "name-ref";
+let name-ref-edges = select l."parent" as "nref", r."id" as "tok" from "syntax-child" as l join method-calls as r on l."child" = r."id";
+let smuggled-name-refs = select l."id" as "id" from name-refs as l join name-ref-edges as r on l."id" = r."nref";
+let method-call-nodes = select id from tree-nodes where kind = "method-call-expr";
+let method-call-edges = select l."parent" as "call", r."id" as "nref" from "syntax-child" as l join smuggled-name-refs as r on l."child" = r."id";
+let smuggled-method-calls = select l."id" as "id" from method-call-nodes as l join method-call-edges as r on l."id" = r."call";
+let conv-method-desc = axis(from=conv-impl-roots, relation="syntax-child", direction=descendant, domain=smuggled-method-calls);
+let conv-method-raw = select l."file" as "file", l."span" as "span" from conversion-impls as l join conv-method-desc as r on l."impl_id" = r."id";
+let conv-method = extend(from=conv-method-raw, values={"problem": "smuggles iterator search/fold or builder `.build()` logic inside a `From`/`TryFrom` conversion"});
+let builder-idents = select id from tree-tokens where kind = "ident" and glob_any(text, "{Finder,RegexBuilder,RegexSetBuilder,AhoCorasickBuilder}");
+let conv-builder-desc = axis(from=conv-impl-roots, relation="syntax-child", direction=descendant, domain=builder-idents);
+let conv-builder-raw = select l."file" as "file", l."span" as "span" from conversion-impls as l join conv-builder-desc as r on l."impl_id" = r."id";
+let conv-builder = extend(from=conv-builder-raw, values={"problem": "smuggles search-engine construction inside a `From`/`TryFrom` conversion"});
 let smuggled-a = union(left=conv-tuple, right=conv-mut);
-let smuggled-conv = union(left=smuggled-a, right=conv-loop);
+let smuggled-b = union(left=smuggled-a, right=conv-loop);
+let smuggled-c = union(left=smuggled-b, right=conv-method);
+let smuggled-conv = union(left=smuggled-c, right=conv-builder);
 let all-fns = select * from tree-nodes where kind = "fn" and glob_any(file, "{**/schema.rs,schema.rs}");
 let assoc-lists = select * from tree-nodes where kind = "assoc-item-list";
 let impl-child-edges = select l."id" as "impl_id", r."child" as "child" from schema-impls as l join "syntax-child" as r on l."id" = r."parent";
@@ -288,4 +304,29 @@ then.findings = [
   { path = 'src/exec/schema.rs', line = 11 },
   { path = 'src/exec/schema.rs', line = 17 },
   { path = 'src/exec/schema.rs', line = 25 },
+]
+
+[[scenarios]]
+id = 'smuggled-iterator-or-builder-in-from-fails'
+scenario = 'Expression-oriented iterator search/fold and external builder construction inside From/TryFrom in schema.rs are rejected.'
+given.files.'src/search/schema.rs' = '''
+pub struct Pattern(pub Vec<u8>);
+pub struct Compiled(pub bool);
+
+impl From<Pattern> for Compiled {
+    fn from(pat: Pattern) -> Self {
+        Self(pat.0.iter().any(|b| *b == 0))
+    }
+}
+
+pub struct Built(pub crate::ext::Finder);
+impl From<Pattern> for Built {
+    fn from(pat: Pattern) -> Self {
+        Self(crate::ext::Finder::new(&pat.0))
+    }
+}
+'''
+then.findings = [
+  { path = 'src/search/schema.rs', line = 4 },
+  { path = 'src/search/schema.rs', line = 11 },
 ]

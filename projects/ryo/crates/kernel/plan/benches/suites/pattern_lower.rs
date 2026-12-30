@@ -100,7 +100,7 @@ impl ReplayCase<RecordingKit> for PatternLowerReplay {
             Count(1),
             MultiValuedFields::EMPTY,
         )?;
-        if let Some(first_bound) = bound.first() {
+        if let Some(first_bound) = bound.0.first() {
             PatternLowerServicePort::check_descendant_scans(
                 &svc,
                 &first_bound.matcher.root,

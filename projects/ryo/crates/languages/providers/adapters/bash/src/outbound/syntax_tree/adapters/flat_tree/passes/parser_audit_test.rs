@@ -25,7 +25,7 @@ use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factor
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingAccess, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, SiblingEdges, SyntaxToken, TokenSelection,
+    KindMask, NodeList, SiblingEdges, SyntaxToken, SyntaxTokenList, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -92,13 +92,13 @@ where
     T: SyntaxTreeServicePort,
 {
     let facts = tree.node(node);
-    let mut raw_children = Vec::new();
+    let mut raw_children = NodeList(Vec::new());
     tree.children(node, &mut raw_children);
-    let mut children = Vec::with_capacity(raw_children.len());
-    for child in raw_children {
+    let mut children = Vec::with_capacity(raw_children.0.len());
+    for child in raw_children.0 {
         children.push(build_snap(tree, child)?);
     }
-    let mut tokens = Vec::new();
+    let mut tokens = SyntaxTokenList(Vec::new());
     tree.tokens(node, TokenSelection::All, &mut tokens);
     let static_name = tree.fact(node, SyntaxProperty::StaticName)?;
     let string_decoded = tree.fact(node, SyntaxProperty::StringDecoded)?;
@@ -108,7 +108,7 @@ where
         field: facts.field,
         span: facts.span,
         children,
-        tokens,
+        tokens: tokens.0,
         static_name,
         string_decoded,
         binding_access,

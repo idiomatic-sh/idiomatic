@@ -38,7 +38,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, BindingState, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::SyntaxFactBytesView;
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeList, SyntaxFactBytesView};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
@@ -77,14 +77,14 @@ impl TreeConsumerServicePort for NodePropCollector {
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for NodePropWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             if u16::from(self.1.node(node).kind) == self.0.target_kind {
                 self.0.values.push(self.1.fact(node, self.0.property)?);
             }
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            for &ch in kids.iter().rev() {
+            for &ch in kids.0.iter().rev() {
                 stack.push(ch);
             }
         }
@@ -124,7 +124,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for NamePropWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let name_kind = syntax_types::kind_bits(Kind::Node(Node::Name));
         let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             if self.1.node(node).kind == name_kind
                 && self.1.fact(node, SyntaxProperty::StaticName)?
@@ -145,9 +145,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for NamePropWalk<'_, T> {
                 };
                 self.0.borrowed.push(borrowed);
             }
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            for &ch in kids.iter().rev() {
+            for &ch in kids.0.iter().rev() {
                 stack.push(ch);
             }
         }
@@ -244,12 +244,12 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ListOrderWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let list_kind = syntax_types::kind_bits(Kind::Node(Node::List));
         let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             if self.1.node(node).kind == list_kind {
-                kids.clear();
+                kids.0.clear();
                 self.1.children(node, &mut kids);
-                for &elt in &kids {
+                for &elt in &kids.0 {
                     let SyntaxValue::Text(text) = self.1.fact(elt, SyntaxProperty::NumericOrder)?
                     else {
                         panic!("expected NumericOrder Text");
@@ -258,9 +258,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ListOrderWalk<'_, T> {
                 }
                 break;
             }
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            for &ch in kids.iter().rev() {
+            for &ch in kids.0.iter().rev() {
                 stack.push(ch);
             }
         }

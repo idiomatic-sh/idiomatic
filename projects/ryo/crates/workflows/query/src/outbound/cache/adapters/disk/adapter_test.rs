@@ -1,10 +1,14 @@
 //! Behavioral contract and disk-adapter proofs for `CacheDiskAdapter`.
 
+use super::adapter::CacheDiskAdapter;
+use super::connection::ReplaySlot;
 use super::constants::ACTIVE_CACHE_SESSIONS;
 use super::factory;
-use super::types::ActiveCacheSessions;
+use super::settings::CacheDiskSettings;
+use super::types::{ActiveCacheSessions, SessionRegistry, TempFileSeq};
 use crate::outbound::cache::constants::{
     DEFAULT_MAX_ENTRIES, DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_HITS_PER_FILE, DEFAULT_MAX_PATH_BYTES,
+    REPLAY_STREAM_CHUNK_HITS,
 };
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::interface::CacheOutboundPort as _;
@@ -12,15 +16,16 @@ use crate::outbound::cache::types::{
     BatchToken, CacheByteCount, CacheDomainBounds, CacheEntryCap, CacheEntryPath, CacheFileByteCap,
     CacheFileHitCap, CacheKey, CacheKindLimit, CacheLimits, CacheModuleId, CacheOpenRequest,
     CacheOpenStatus, CachePathByteCap, CacheProbe, CacheProgramDigest, CacheReplayStep,
-    CacheRuleLimit, CacheStorage, CachedOutcome, SourceSha256,
+    CacheRuleLimit, CacheStorage, CachedOutcome, ReplayToken, SourceSha256,
 };
 use instrumentation::Off;
 use ryo_language::{Flag, KindBits, Offset, SyntaxAcceptance};
 use ryo_operators::direct_match::schema::{DirectHit, NodeIdentity, RuleOrdinal};
 use std::collections::BTreeMap;
 use std::fs;
-use std::sync::atomic::AtomicU64;
-use std::sync::{Arc, Mutex, RwLock};
+use std::mem;
+use std::sync::{Arc, Barrier, Mutex, PoisonError};
+use std::thread;
 
 fn default_limits() -> CacheLimits {
     CacheLimits {
@@ -34,18 +39,23 @@ fn default_limits() -> CacheLimits {
 #[test]
 fn enforces_active_cache_sessions_bound() {
     let sessions: ActiveCacheSessions<(), (), (), ()> = ActiveCacheSessions {
-        batches: RwLock::new(BTreeMap::new()),
-        pending: Mutex::new(BTreeMap::new()),
-        replays: Mutex::new(BTreeMap::new()),
-        spills: Mutex::new(BTreeMap::new()),
-        next_seq: AtomicU64::new(1_u64),
+        registry: Mutex::new(SessionRegistry {
+            batches: BTreeMap::new(),
+            pending: BTreeMap::new(),
+            replays: BTreeMap::new(),
+            spills: BTreeMap::new(),
+            next_seq: TempFileSeq(1_u64),
+        }),
     };
     assert!(ACTIVE_CACHE_SESSIONS > 0_usize);
-    let count = match sessions.batches.read() {
-        Ok(guard) => guard.len(),
-        Err(err) => panic!("batches lock poisoned: {err}"),
+    let guard = match sessions.registry.lock() {
+        Ok(guard) => guard,
+        Err(err) => panic!("session registry lock poisoned: {err}"),
     };
-    assert_eq!(count, 0_usize);
+    assert_eq!(guard.batches.len(), 0_usize);
+    assert_eq!(guard.pending.len(), 0_usize);
+    assert_eq!(guard.replays.len(), 0_usize);
+    assert_eq!(guard.spills.len(), 0_usize);
 }
 
 #[test]
@@ -398,4 +408,243 @@ fn discard_batch_releases_active_replays_and_spills_and_refuses_invalid_probe() 
         Ok(CacheReplayStep::Complete { .. })
     ));
     adapter.discard_batch(survivor.token);
+}
+
+fn seed_multi_chunk_entry(adapter: &CacheDiskAdapter<Off>, request: CacheOpenRequest) -> CacheKey {
+    let total_hits = REPLAY_STREAM_CHUNK_HITS.saturating_add(1_usize);
+    let source_bytes = u64::try_from(total_hits.saturating_mul(2_usize)).unwrap_or(u64::MAX);
+    let key = sample_key(
+        CacheEntryPath(Arc::from("multi_chunk.txt")),
+        CacheByteCount(source_bytes),
+        SourceSha256([31_u8; 32]),
+    );
+    let mut hits = Vec::with_capacity(total_hits);
+    for idx in 0_usize..total_hits {
+        let start = u32::try_from(idx.saturating_mul(2_usize)).unwrap_or(0_u32);
+        let end = start.saturating_add(1_u32);
+        hits.push(DirectHit {
+            rule: RuleOrdinal(0_usize),
+            id: NodeIdentity {
+                start: Offset::from(start),
+                end: Offset::from(end),
+                kind: KindBits::from(0_u16),
+            },
+            start: Offset::from(start),
+            end: Offset::from(end),
+        });
+    }
+    let seed = match adapter.open_batch(request) {
+        Ok(opened) => opened,
+        Err(err) => panic!("seed open failed: {err}"),
+    };
+    let outcome = CachedOutcome::Accepted {
+        hits: Arc::from(hits),
+        diagnostics: Arc::from([]),
+    };
+    assert_eq!(
+        adapter.record_outcome(seed.token, key.clone(), &outcome),
+        Ok(())
+    );
+    assert_eq!(adapter.flush_batch(seed.token), Ok(()));
+    key
+}
+
+fn open_full_replay_table(
+    adapter: &CacheDiskAdapter<Off>,
+    batch: BatchToken,
+    key: &CacheKey,
+) -> Vec<ReplayToken> {
+    let mut tokens = Vec::with_capacity(ACTIVE_CACHE_SESSIONS);
+    for _ in 0_usize..ACTIVE_CACHE_SESSIONS {
+        match adapter.open_replay(batch, key) {
+            Ok(token) => tokens.push(token),
+            Err(err) => panic!("open_replay failed before cap: {err}"),
+        }
+    }
+    assert_eq!(
+        adapter.open_replay(batch, key),
+        Err(CacheError::LimitExceeded)
+    );
+    tokens
+}
+
+#[test]
+fn replay_slot_reserves_capacity_while_in_flight_and_sweeps_on_discard() {
+    let dir = match tempfile::tempdir() {
+        Ok(dir) => dir,
+        Err(err) => panic!("tempdir failed: {err}"),
+    };
+    let adapter = CacheDiskAdapter::new(
+        CacheDiskSettings {
+            storage: CacheStorage::Directory(dir.path().to_path_buf()),
+            limits: default_limits(),
+        },
+        Off,
+    );
+    let request = CacheOpenRequest {
+        fingerprint: CacheProgramDigest([17_u8; 32]),
+        domain: CacheDomainBounds {
+            rule_count: CacheRuleLimit(1_usize),
+            kind_count: CacheKindLimit(1_usize),
+        },
+    };
+    let key = seed_multi_chunk_entry(&adapter, request);
+    let opened = match adapter.open_batch(request) {
+        Ok(opened) => opened,
+        Err(err) => panic!("warm open failed: {err}"),
+    };
+    let tokens = open_full_replay_table(&adapter, opened.token, &key);
+    let first = tokens[0];
+    let saved_slot = {
+        let mut guard = adapter
+            .sessions
+            .registry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(guard.replays.len(), ACTIVE_CACHE_SESSIONS);
+        let Some(slot) = guard.replays.get_mut(&first) else {
+            panic!("missing first replay slot");
+        };
+        mem::replace(
+            slot,
+            ReplaySlot::InFlight {
+                owner: opened.token,
+            },
+        )
+    };
+    assert_eq!(
+        adapter.open_replay(opened.token, &key),
+        Err(CacheError::LimitExceeded)
+    );
+    assert_eq!(
+        adapter.next_replay_step(opened.token, first),
+        Err(CacheError::ReadIo)
+    );
+    {
+        let mut guard = adapter
+            .sessions
+            .registry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(guard.replays.len(), ACTIVE_CACHE_SESSIONS);
+        let Some(slot) = guard.replays.get_mut(&first) else {
+            panic!("in-flight slot disappeared");
+        };
+        *slot = saved_slot;
+    }
+    assert!(matches!(
+        adapter.next_replay_step(opened.token, first),
+        Ok(CacheReplayStep::Chunk(chunk)) if chunk.len() == REPLAY_STREAM_CHUNK_HITS
+    ));
+    assert!(matches!(
+        adapter.next_replay_step(opened.token, first),
+        Ok(CacheReplayStep::Complete {
+            acceptance: SyntaxAcceptance::Accepted,
+            tail_hits,
+            diagnostics,
+        }) if tail_hits.len() == 1_usize && diagnostics.is_empty()
+    ));
+    let replacement = match adapter.open_replay(opened.token, &key) {
+        Ok(token) => token,
+        Err(err) => panic!("open_replay after completion failed: {err}"),
+    };
+    {
+        let mut guard = adapter
+            .sessions
+            .registry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(guard.replays.len(), ACTIVE_CACHE_SESSIONS);
+        let Some(slot) = guard.replays.get_mut(&replacement) else {
+            panic!("missing replacement replay slot");
+        };
+        *slot = ReplaySlot::InFlight {
+            owner: opened.token,
+        };
+    }
+    adapter.discard_batch(opened.token);
+    let remaining = adapter
+        .sessions
+        .registry
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .replays
+        .len();
+    assert_eq!(remaining, 0_usize);
+}
+
+#[test]
+fn concurrent_open_replay_never_exceeds_session_cap_during_next_replay_step() {
+    let dir = match tempfile::tempdir() {
+        Ok(dir) => dir,
+        Err(err) => panic!("tempdir failed: {err}"),
+    };
+    let adapter = CacheDiskAdapter::new(
+        CacheDiskSettings {
+            storage: CacheStorage::Directory(dir.path().to_path_buf()),
+            limits: default_limits(),
+        },
+        Off,
+    );
+    let request = CacheOpenRequest {
+        fingerprint: CacheProgramDigest([18_u8; 32]),
+        domain: CacheDomainBounds {
+            rule_count: CacheRuleLimit(1_usize),
+            kind_count: CacheKindLimit(1_usize),
+        },
+    };
+    let key = seed_multi_chunk_entry(&adapter, request);
+    let opened = match adapter.open_batch(request) {
+        Ok(opened) => opened,
+        Err(err) => panic!("warm open failed: {err}"),
+    };
+    let tokens = open_full_replay_table(&adapter, opened.token, &key);
+    let barrier = Arc::new(Barrier::new(2_usize));
+    let worker_adapter = adapter.clone();
+    let worker_key = key.clone();
+    let worker_barrier = Arc::clone(&barrier);
+    let worker_batch = opened.token;
+    let contender = thread::spawn(move || {
+        let leader = worker_barrier.wait().is_leader();
+        for _ in 0_usize..256_usize {
+            assert_eq!(
+                worker_adapter.open_replay(worker_batch, &worker_key),
+                Err(CacheError::LimitExceeded)
+            );
+            let len = worker_adapter
+                .sessions
+                .registry
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .replays
+                .len();
+            assert!(len <= ACTIVE_CACHE_SESSIONS);
+        }
+        leader
+    });
+    let main_leader = barrier.wait().is_leader();
+    for &token in tokens.iter().take(16_usize) {
+        let step = match adapter.next_replay_step(opened.token, token) {
+            Ok(step) => step,
+            Err(err) => panic!("chunk step failed: {err}"),
+        };
+        match step {
+            CacheReplayStep::Chunk(chunk) => assert_eq!(chunk.len(), REPLAY_STREAM_CHUNK_HITS),
+            CacheReplayStep::Complete { .. } => panic!("expected intermediate chunk step"),
+        }
+        let len = adapter
+            .sessions
+            .registry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replays
+            .len();
+        assert_eq!(len, ACTIVE_CACHE_SESSIONS);
+    }
+    let worker_leader = match contender.join() {
+        Ok(leader) => leader,
+        Err(payload) => panic!("contender thread panicked: {payload:?}"),
+    };
+    assert_ne!(main_leader, worker_leader);
+    adapter.discard_batch(opened.token);
 }

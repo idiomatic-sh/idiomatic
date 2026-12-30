@@ -538,7 +538,7 @@ where
                     let spans =
                         self.eval_reachability()
                             .paths(&region.graph, region.entry, query, span)?;
-                    row.push_path_rows(slot, property, &val, spans, &mut self.bufs.next);
+                    row.push_path_rows(slot, property, &val, spans.0, &mut self.bufs.next);
                 }
             }
         }

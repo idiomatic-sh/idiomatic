@@ -19,7 +19,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, BindingState, SyntaxItem, SyntaxItemKey, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeLookup, SemanticEdge};
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeList, NodeLookup, SemanticEdge};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
@@ -167,7 +167,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ScopeAuditWalk<'_, T> {
         let qual_type_kind = syntax_types::kind_bits(Kind::Node(Node::QualifiedType));
 
         let mut stack = vec![self.1.root()];
-        let mut children = Vec::new();
+        let mut children = NodeList(Vec::new());
         let mut ancestors = Vec::new();
         while let Some(node) = stack.pop() {
             let facts = self.1.node(node);
@@ -185,9 +185,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ScopeAuditWalk<'_, T> {
                     &mut ancestors,
                 )?);
             }
-            children.clear();
+            children.0.clear();
             self.1.children(node, &mut children);
-            for child in children.iter().rev().copied() {
+            for child in children.0.iter().rev().copied() {
                 stack.push(child);
             }
         }
@@ -607,7 +607,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ReuseWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let ident_kind = syntax_types::kind_bits(Kind::Node(Node::Identifier));
         let mut stack = vec![self.1.root()];
-        let mut children = Vec::new();
+        let mut children = NodeList(Vec::new());
         let mut saw_init_alt = false;
         let mut saw_builtin = false;
         let mut saw_unbound = false;
@@ -667,9 +667,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ReuseWalk<'_, T> {
                     saw_shadow = true;
                 }
             }
-            children.clear();
+            children.0.clear();
             self.1.children(node, &mut children);
-            for child in children.iter().rev().copied() {
+            for child in children.0.iter().rev().copied() {
                 stack.push(child);
             }
         }

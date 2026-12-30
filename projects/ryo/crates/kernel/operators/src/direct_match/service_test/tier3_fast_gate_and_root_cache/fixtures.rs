@@ -23,9 +23,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeLookup,
-    NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxFactBytes,
-    SyntaxToken, TokenKindMasks, TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList, SemanticEdge,
+    SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -88,39 +88,45 @@ impl CountingProvider {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct CountingNodeId(pub(super) usize);
+
+#[derive(Default)]
+pub(super) struct CountingStorage;
+
 pub(super) struct CountingTree<'a>(pub(super) &'a CountingProvider);
 
 impl SyntaxTreeServicePort for CountingTree<'_> {
-    type Node = usize;
+    type Node = CountingNodeId;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = TestPreorderWalk<'a, Self, V>
     where
         Self: 'a;
 
     fn root(&self) -> Self::Node {
-        0
+        CountingNodeId(0)
     }
     fn is_leaf(&self, node: Self::Node) -> Flag {
-        if self.0.nodes[node].children.is_empty() {
+        if self.0.nodes[node.0].children.is_empty() {
             Flag::Raised
         } else {
             Flag::Lowered
         }
     }
     fn node(&self, node: Self::Node) -> NodeFacts {
-        let entry = &self.0.nodes[node];
+        let entry = &self.0.nodes[node.0];
         entry.materialized.set(entry.materialized.get() + 1);
         entry.facts
     }
     fn node_kind(&self, node: Self::Node) -> KindBits {
-        self.0.nodes[node].facts.kind
+        self.0.nodes[node.0].facts.kind
     }
     fn field_child(&self, node: Self::Node, field: FieldCode) -> FieldChild<Self::Node> {
         self.0
             .field_child_calls
             .set(self.0.field_child_calls.get() + 1);
         let mut found: Option<usize> = None;
-        for &child in &self.0.nodes[node].children {
+        for &child in &self.0.nodes[node.0].children {
             if self.0.nodes[child].facts.field == field {
                 if found.is_some() {
                     return FieldChild::Multiple;
@@ -129,23 +135,29 @@ impl SyntaxTreeServicePort for CountingTree<'_> {
             }
         }
         match found {
-            Some(child) => FieldChild::Single(child),
+            Some(child) => FieldChild::Single(CountingNodeId(child)),
             None => FieldChild::Absent,
         }
     }
-    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut NodeList<Self::Node>) {
         self.0
             .field_children_calls
             .set(self.0.field_children_calls.get() + 1);
-        for &child in &self.0.nodes[node].children {
+        for &child in &self.0.nodes[node.0].children {
             if self.0.nodes[child].facts.field == field {
-                out.push(child);
+                out.0.push(CountingNodeId(child));
             }
         }
     }
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
         self.0.children_calls.set(self.0.children_calls.get() + 1);
-        out.extend_from_slice(&self.0.nodes[node].children);
+        out.0.extend(
+            self.0.nodes[node.0]
+                .children
+                .iter()
+                .copied()
+                .map(CountingNodeId),
+        );
     }
     fn sibling_edges(&self, _node: Self::Node) -> SiblingEdges {
         SiblingEdges::Neither
@@ -153,8 +165,8 @@ impl SyntaxTreeServicePort for CountingTree<'_> {
     fn operator(&self, _node: Self::Node) -> NodeOperator {
         NodeOperator::Absent
     }
-    fn tokens(&self, _node: Self::Node, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
-    fn file_tokens(&self, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
+    fn tokens(&self, _node: Self::Node, _selection: TokenSelection, _out: &mut SyntaxTokenList) {}
+    fn file_tokens(&self, _selection: TokenSelection, _out: &mut SyntaxTokenList) {}
     fn has_token_kind(&self, _kind: KindBits) -> Flag {
         Flag::Lowered
     }
@@ -166,7 +178,7 @@ impl SyntaxTreeServicePort for CountingTree<'_> {
     }
     fn fact(&self, node: Self::Node, _property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         self.0.fact_calls.set(self.0.fact_calls.get() + 1);
-        Ok(match self.0.nodes[node].fact_number {
+        Ok(match self.0.nodes[node.0].fact_number {
             Some(num) => SyntaxValue::Number(num.into()),
             None => SyntaxValue::Absent,
         })
@@ -176,7 +188,7 @@ impl SyntaxTreeServicePort for CountingTree<'_> {
         node: Self::Node,
         property: SyntaxProperty,
     ) -> Result<SyntaxFactBytes<'_>, WalkError> {
-        let entry = &self.0.nodes[node];
+        let entry = &self.0.nodes[node.0];
         if property == SyntaxProperty::StaticName {
             entry.reads.set(entry.reads.get() + 1);
             if entry.fail_read.get() == Flag::Raised {
@@ -207,11 +219,11 @@ impl SyntaxTreeServicePort for CountingTree<'_> {
         _node: Self::Node,
         _span: ByteSpan,
         _selection: TokenSelection,
-        _out: &mut Vec<SyntaxToken>,
+        _out: &mut SyntaxTokenList,
     ) {
     }
     fn semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> NodeLookup<Self::Node> {
-        if edge == SemanticEdge::Shadowed && self.0.nodes[node].has_shadowed == Flag::Raised {
+        if edge == SemanticEdge::Shadowed && self.0.nodes[node.0].has_shadowed == Flag::Raised {
             NodeLookup::Found(node)
         } else {
             NodeLookup::Absent
@@ -221,32 +233,37 @@ impl SyntaxTreeServicePort for CountingTree<'_> {
         &self,
         node: Self::Node,
         edge: SemanticEdge,
-        _ancestors: &mut Vec<Self::Node>,
+        _ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         self.semantic_edge(node, edge)
     }
     fn has_semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> Flag {
         self.0.sem_edge_calls.set(self.0.sem_edge_calls.get() + 1);
         if edge == SemanticEdge::Shadowed {
-            self.0.nodes[node].has_shadowed
+            self.0.nodes[node.0].has_shadowed
         } else {
             Flag::Lowered
         }
     }
-    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn scoped_directives(&self, _out: &mut ScopedDirectiveList) {}
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
-    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut NodeList<Self::Node>) {}
     fn flow_region(&self, _node: Self::Node) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Unsupported)
     }
-    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
+    fn semantic_diagnostics(&self, _out: &mut DiagnosticSpanList) {}
 }
 
 pub(super) struct CountingSession<'a, C>(&'a CountingProvider, &'a mut C);
 
-impl<'a, C> From<(&'a CountingProvider, TreeSessionContext<'a, C, ()>)> for CountingSession<'a, C> {
+impl<'a, C>
+    From<(
+        &'a CountingProvider,
+        TreeSessionContext<'a, C, CountingStorage>,
+    )> for CountingSession<'a, C>
+{
     fn from(
         (
             provider,
@@ -254,7 +271,10 @@ impl<'a, C> From<(&'a CountingProvider, TreeSessionContext<'a, C, ()>)> for Coun
                 consumer,
                 storage: _,
             },
-        ): (&'a CountingProvider, TreeSessionContext<'a, C, ()>),
+        ): (
+            &'a CountingProvider,
+            TreeSessionContext<'a, C, CountingStorage>,
+        ),
     ) -> Self {
         Self(provider, consumer)
     }
@@ -273,13 +293,15 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for CountingSessio
 }
 
 impl SyntaxTreeProviderServicePort for CountingProvider {
-    type Storage = ();
+    type Storage = CountingStorage;
     type Session<'a, C: TreeConsumerServicePort + 'a>
         = CountingSession<'a, C>
     where
         Self: 'a;
 
-    fn storage(&self) -> Self::Storage {}
+    fn storage(&self) -> Self::Storage {
+        CountingStorage
+    }
     fn provider_identity(&self) -> ProviderIdentity {
         ProviderIdentity::from(String::from("dag-counting-provider"))
     }
@@ -385,7 +407,8 @@ where
     D: DecisionDagServicePort,
 {
     let view = sc.active_view(sc_scratch);
-    let root_facts = tree.node(root_idx);
+    let root_node = CountingNodeId(root_idx);
+    let root_facts = tree.node(root_node);
     let kidx = usize::from(u16::from(root_facts.kind));
     let trie_id = view
         .effective_kind_trie
@@ -411,7 +434,7 @@ where
                 program,
                 source: SourceBytes(src),
                 ancestors: &[],
-                root: root_idx,
+                root: root_node,
                 root_facts,
                 nbytes: SourceBytes(&src[lo..hi]),
                 trie_id,

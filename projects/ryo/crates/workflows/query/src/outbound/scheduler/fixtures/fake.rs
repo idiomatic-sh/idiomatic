@@ -1,12 +1,18 @@
 //! Synchronous in-memory fake implementing `SchedulerOutboundPort` for application unit tests.
 
-use super::super::interface::SchedulerOutboundPort;
-use super::super::types::{ItemIndex, OpenWorkerState, SchedulePlan, StepVerdict};
+use super::super::interface::{SchedulerOutboundPort, WorkerOutput};
+use super::super::types::{ItemIndex, OpenWorkerState, SchedulePlan, StepVerdict, WorkerOutputs};
 use std::marker::PhantomData;
 
 #[cfg(test)]
 #[path = "fake_test.rs"]
 mod tests;
+
+/// Domain wrapper for contract test batch inputs and outputs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ContractItems(pub(crate) Vec<usize>);
+
+impl WorkerOutput for ContractItems {}
 
 /// Deterministic single-threaded fake implementing `SchedulerOutboundPort`.
 pub(crate) struct SchedulerFake<I, S, O, Open, Step, Finish, Panicked> {
@@ -38,6 +44,7 @@ impl<I, S, O, Open, Step, Finish, Panicked> SchedulerFake<I, S, O, Open, Step, F
 impl<I, S, O, Open, Step, Finish, Panicked> SchedulerOutboundPort<I>
     for SchedulerFake<I, S, O, Open, Step, Finish, Panicked>
 where
+    O: WorkerOutput,
     Open: Fn(&I) -> OpenWorkerState<S> + Send + Sync,
     Step: Fn(&I, &mut S, ItemIndex) -> StepVerdict + Send + Sync,
     Finish: Fn(S) -> O + Send + Sync,
@@ -45,16 +52,16 @@ where
 {
     type Output = O;
 
-    fn run_batch(&self, plan: SchedulePlan, input: &I) -> Vec<Self::Output> {
+    fn run_batch(&self, plan: SchedulePlan, input: &I) -> WorkerOutputs<Self::Output> {
         let mut state = match (self.open)(input) {
             OpenWorkerState::Ready(state) => state,
-            OpenWorkerState::Panicked => return vec![(self.panicked)()],
+            OpenWorkerState::Panicked => return WorkerOutputs(vec![(self.panicked)()]),
         };
         for entry in plan.entries {
             if (self.step)(input, &mut state, entry.index) == StepVerdict::Failed {
                 break;
             }
         }
-        vec![(self.finish)(state)]
+        WorkerOutputs(vec![(self.finish)(state)])
     }
 }

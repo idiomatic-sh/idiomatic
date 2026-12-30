@@ -3,7 +3,7 @@
 use super::super::super as support;
 use super::super::super::super::interface::CompareServicePort as _;
 use super::super::super::super::schema::{CompareCell, ExtractProgram};
-use super::super::super::{MiniProvider, MiniTree, MiniWalk};
+use super::super::super::{MiniNodeId, MiniProvider, MiniTree, MiniWalk};
 use crate::direct_match::concepts::matched_hits::schema::{
     HitHeader, MatchedHits, SlabLen, SlabStart,
 };
@@ -18,9 +18,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeLookup,
-    NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxFactBytes,
-    SyntaxToken, TokenKindMasks, TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList, SemanticEdge,
+    SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks, TokenSelection,
 };
 use ryo_language::{ByteSpan, Count, FieldCode, Flag, KindBits, Offset, SyntaxProperty};
 use ryo_plan::compare_plan::types::{
@@ -40,7 +40,7 @@ struct CommentedTree<'a> {
 }
 
 impl SyntaxTreeServicePort for CommentedTree<'_> {
-    type Node = usize;
+    type Node = MiniNodeId;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = MiniWalk<'a, Self, V>
     where
@@ -61,16 +61,16 @@ impl SyntaxTreeServicePort for CommentedTree<'_> {
     fn operator(&self, node: Self::Node) -> NodeOperator {
         self.inner.operator(node)
     }
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
         self.inner.children(node, out);
     }
-    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut NodeList<Self::Node>) {
         self.inner.field_children(node, field, out);
     }
     fn field_child(&self, node: Self::Node, field: FieldCode) -> FieldChild<Self::Node> {
         self.inner.field_child(node, field)
     }
-    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut SyntaxTokenList) {
         self.inner.tokens(node, selection, out);
     }
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -91,7 +91,7 @@ impl SyntaxTreeServicePort for CommentedTree<'_> {
     ) -> Result<SyntaxValue, WalkError> {
         self.inner.token_fact(owner, token, property)
     }
-    fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>) {
+    fn semantic_diagnostics(&self, out: &mut DiagnosticSpanList) {
         self.inner.semantic_diagnostics(out);
     }
     fn has_token_kind(&self, kind: KindBits) -> Flag {
@@ -103,13 +103,13 @@ impl SyntaxTreeServicePort for CommentedTree<'_> {
     fn logical_line_end(&self, offset: Offset) -> Offset {
         self.inner.logical_line_end(offset)
     }
-    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
+    fn scoped_directives(&self, out: &mut ScopedDirectiveList) {
         self.inner.scoped_directives(out);
     }
     fn semantic_summary(&self) -> FileSemanticSummary {
         self.inner.semantic_summary()
     }
-    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut NodeList<Self::Node>) {
         self.inner.binding_nodes(filter, out);
     }
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {
@@ -123,11 +123,11 @@ impl SyntaxTreeServicePort for CommentedTree<'_> {
         node: Self::Node,
         span: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         self.inner.span_tokens(node, span, selection, out);
     }
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         self.inner.file_tokens(selection, out);
     }
     fn absent_node_mask(&self) -> AbsentNodeMask {
@@ -143,7 +143,7 @@ impl SyntaxTreeServicePort for CommentedTree<'_> {
         &self,
         node: Self::Node,
         edge: SemanticEdge,
-        ancestors: &mut Vec<Self::Node>,
+        ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         self.inner
             .semantic_edge_with_ancestors(node, edge, ancestors)
@@ -153,7 +153,7 @@ impl SyntaxTreeServicePort for CommentedTree<'_> {
     }
 }
 
-impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort
+impl<V: PreorderVisitorServicePort<MiniNodeId>> PreorderWalkServicePort
     for MiniWalk<'_, CommentedTree<'_>, V>
 {
     fn run(self) -> Result<(), WalkError> {
@@ -252,7 +252,7 @@ fn build_audit_comments_fixture(
     &'static str,
     [RawComment; 4],
     MiniProvider,
-    MatchedHits<usize>,
+    MatchedHits<MiniNodeId>,
 ) {
     // 4 comments:
     // L0: used directive suppressing fn1 on L1

@@ -1,6 +1,6 @@
 //! Fact-based required substring needle extraction (`StaticName` and `StringDecoded`).
 
-use super::{classify, regex_opt_screen};
+use super::{classify, regex_opt_screen, search_build};
 use crate::direct_match::concepts::compiler_screening::constants::{
     BACKSLASH_BYTES, ESCAPE_CR, ESCAPE_LOWER_U, ESCAPE_LOWER_X, ESCAPE_NEWLINE, ESCAPE_UPPER_U,
 };
@@ -14,6 +14,7 @@ use crate::direct_match::concepts::compiler_shape::types::{
 use crate::direct_match::concepts::vm_ir::schema::{
     CompiledFactConst, CompiledFactTest, CompiledNeedle, CompiledRegex, RequiredNeedle,
 };
+use crate::direct_match::concepts::vm_search::schema::SingleNeedleBytes;
 use ryo_language::{Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::Comparison;
 use ryo_relations::description::types::{
@@ -96,14 +97,26 @@ fn push_typed_multi_sentinels(
 ) -> Vec<CompiledNeedle> {
     match introducers {
         EscapeIntroducers::UnicodeEscapeOnly => {
-            out.push(CompiledNeedle::from(Box::<[u8]>::from(ESCAPE_LOWER_U)));
+            out.push(search_build::build_compiled_needle(SingleNeedleBytes(
+                &ESCAPE_LOWER_U,
+            )));
         }
         EscapeIntroducers::HexUnicodeOrLineJoin => {
-            out.push(CompiledNeedle::from(Box::<[u8]>::from(ESCAPE_LOWER_X)));
-            out.push(CompiledNeedle::from(Box::<[u8]>::from(ESCAPE_LOWER_U)));
-            out.push(CompiledNeedle::from(Box::<[u8]>::from(ESCAPE_UPPER_U)));
-            out.push(CompiledNeedle::from(Box::<[u8]>::from(ESCAPE_NEWLINE)));
-            out.push(CompiledNeedle::from(Box::<[u8]>::from(ESCAPE_CR)));
+            out.push(search_build::build_compiled_needle(SingleNeedleBytes(
+                &ESCAPE_LOWER_X,
+            )));
+            out.push(search_build::build_compiled_needle(SingleNeedleBytes(
+                &ESCAPE_LOWER_U,
+            )));
+            out.push(search_build::build_compiled_needle(SingleNeedleBytes(
+                &ESCAPE_UPPER_U,
+            )));
+            out.push(search_build::build_compiled_needle(SingleNeedleBytes(
+                &ESCAPE_NEWLINE,
+            )));
+            out.push(search_build::build_compiled_needle(SingleNeedleBytes(
+                &ESCAPE_CR,
+            )));
         }
         EscapeIntroducers::None
         | EscapeIntroducers::Backslash
@@ -121,12 +134,20 @@ fn push_escape_sentinels(
     match introducers {
         EscapeIntroducers::None => {}
         EscapeIntroducers::UnicodeEscapeOnly => {
-            out.push(CompiledNeedle::from(Box::<[u8]>::from(ESCAPE_LOWER_U)));
+            out.push(search_build::build_compiled_needle(SingleNeedleBytes(
+                &ESCAPE_LOWER_U,
+            )));
         }
         EscapeIntroducers::HexUnicodeOrLineJoin => {
-            out.push(CompiledNeedle::from(Box::<[u8]>::from(ESCAPE_LOWER_X)));
-            out.push(CompiledNeedle::from(Box::<[u8]>::from(ESCAPE_LOWER_U)));
-            out.push(CompiledNeedle::from(Box::<[u8]>::from(ESCAPE_UPPER_U)));
+            out.push(search_build::build_compiled_needle(SingleNeedleBytes(
+                &ESCAPE_LOWER_X,
+            )));
+            out.push(search_build::build_compiled_needle(SingleNeedleBytes(
+                &ESCAPE_LOWER_U,
+            )));
+            out.push(search_build::build_compiled_needle(SingleNeedleBytes(
+                &ESCAPE_UPPER_U,
+            )));
         }
         EscapeIntroducers::Backslash | EscapeIntroducers::DoubledQuote => {
             out.push(CompiledNeedle::Byte(b'\\'));
@@ -277,7 +298,9 @@ fn collect_decoded_regex_hir(mut lifter: NeedleLifter, pat_str: CompilerStr<'_>)
                 if let CompiledNeedle::Finder(bytes, _) = alt {
                     lifter
                         .fact_alts
-                        .push(CompiledNeedle::from(Box::<[u8]>::from(bytes.as_ref())));
+                        .push(search_build::build_compiled_needle(SingleNeedleBytes(
+                            bytes.as_ref(),
+                        )));
                 }
                 alt_idx += 1;
             } else {
@@ -350,8 +373,8 @@ fn collect_static_name(mut lifter: NeedleLifter, ft: &CompiledFactTest) -> Needl
             if is_case_invariant_static(CompilerBytes(bytes)) == Flag::Raised =>
         {
             let alts = [
-                CompiledNeedle::from(Box::<[u8]>::from(bytes.as_ref())),
-                CompiledNeedle::from(Box::<[u8]>::from(BACKSLASH_BYTES)),
+                search_build::build_compiled_needle(SingleNeedleBytes(bytes.as_ref())),
+                search_build::build_compiled_needle(SingleNeedleBytes(BACKSLASH_BYTES)),
                 CompiledNeedle::NonAscii,
             ];
             classify::add_needle(&mut lifter.active_local, RequiredNeedle::AnyOf(alts.into()));
@@ -367,11 +390,15 @@ fn collect_static_name(mut lifter: NeedleLifter, ft: &CompiledFactTest) -> Needl
                 }
                 lifter
                     .fact_alts
-                    .push(CompiledNeedle::from(Box::<[u8]>::from(bytes.as_ref())));
+                    .push(search_build::build_compiled_needle(SingleNeedleBytes(
+                        bytes.as_ref(),
+                    )));
             }
             lifter
                 .fact_alts
-                .push(CompiledNeedle::from(Box::<[u8]>::from(BACKSLASH_BYTES)));
+                .push(search_build::build_compiled_needle(SingleNeedleBytes(
+                    BACKSLASH_BYTES,
+                )));
             lifter.fact_alts.push(CompiledNeedle::NonAscii);
             let boxed: Box<[CompiledNeedle]> = lifter.fact_alts.drain(..).collect();
             classify::add_needle(&mut lifter.active_local, RequiredNeedle::AnyOf(boxed));
@@ -381,8 +408,8 @@ fn collect_static_name(mut lifter: NeedleLifter, ft: &CompiledFactTest) -> Needl
                 && is_case_invariant_affix(CompilerBytes(affix)) == Flag::Raised
             {
                 let alts = [
-                    CompiledNeedle::from(Box::<[u8]>::from(affix.as_ref())),
-                    CompiledNeedle::from(Box::<[u8]>::from(BACKSLASH_BYTES)),
+                    search_build::build_compiled_needle(SingleNeedleBytes(affix.as_ref())),
+                    search_build::build_compiled_needle(SingleNeedleBytes(BACKSLASH_BYTES)),
                     CompiledNeedle::NonAscii,
                 ];
                 classify::add_needle(&mut lifter.active_local, RequiredNeedle::AnyOf(alts.into()));

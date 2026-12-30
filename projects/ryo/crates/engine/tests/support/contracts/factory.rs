@@ -10,7 +10,7 @@ use ryo_language::{
     MultiValuedFields, NameText, Offset, ProviderCapabilities, RawNameNormalization,
     StringDecodedSource, SyntaxAcceptance, SyntaxPropertyMask,
 };
-use ryo_operators::compare::schema::{ExtractProgram, ExtractedRow};
+use ryo_operators::compare::schema::{ExtractProgram, ExtractedRowList};
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use ryo_operators::direct_match::errors::DirectCompileError;
 use ryo_operators::direct_match::interface::{
@@ -150,7 +150,7 @@ impl DirectMatchServicePort for SampleMatcher {
         _program: &ExtractProgram,
         _file: FileContext<'_>,
         _source: ByteSlice<'_>,
-        _out: &mut Vec<ExtractedRow>,
+        _out: &mut ExtractedRowList,
     ) -> Result<(), WalkError> {
         Ok(())
     }

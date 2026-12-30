@@ -20,7 +20,9 @@ use crate::direct_match::concepts::vm_ops::schema::{DirectItemsGranularity, VmPr
 use crate::direct_match::schema::BoundSlot;
 use crate::direct_walk::schema::AncestorFrame;
 use rustc_hash::FxHashMap;
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, SyntaxToken};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    NodeFacts, NodeList, SyntaxToken, SyntaxTokenList,
+};
 use ryo_language::{Count, FieldCode, Flag, KindBits, Offset};
 use ryo_plan::pattern_plan::types::MatchProperty;
 use std::collections::BTreeMap;
@@ -45,7 +47,7 @@ pub struct TokenRootAnchor<Node> {
     pub field_index: Count,
 }
 
-/// Reusable lifetime-free per-worker matcher scratch owned outside stateless [`MatcherServicePort`].
+/// Reusable lifetime-free per-worker matcher scratch owned outside stateless `MatcherServicePort`.
 #[derive(Debug)]
 pub struct MatcherScratch(pub(super) MatcherWorkerScratch);
 
@@ -85,11 +87,8 @@ pub struct VmMatchTarget<'a, 's, Node> {
 pub(super) enum Cand<Node> {
     /// AST node candidate with cached facts and optional field index.
     Node {
-        /// AST node handle.
         node: Node,
-        /// Cached node facts (kind, field, span, operator tag).
         facts: NodeFacts,
-        /// Zero-based field ordinal or `UNRESOLVED_FI`.
         fi: Count,
     },
     /// Direct lexical token or source line candidate.
@@ -387,9 +386,9 @@ pub(super) struct DescKeyCache<Node> {
 #[derive(Debug)]
 pub(super) struct MatcherWorkerScratch {
     /// Cached direct tokens of `root_node`.
-    pub(super) root_tokens: Vec<SyntaxToken>,
+    pub(super) root_tokens: SyntaxTokenList,
     /// Reusable scratch buffer for lexical token lists.
-    pub(super) toks_buf: Vec<SyntaxToken>,
+    pub(super) toks_buf: SyntaxTokenList,
     /// Reusable per-field child ordinal counter used while populating direct-items slots.
     pub(super) field_counts: FxHashMap<FieldCode, Count>,
     /// End indices into `snap_slots` and pinned `anc_pool` watermarks delimiting captured snapshots.
@@ -449,7 +448,7 @@ pub(super) struct MatcherState<Node> {
     /// Currently visited root AST node for root-token caching.
     pub(super) root_node: RootNode<Node>,
     /// Cached direct tokens of `root_node`.
-    pub(super) root_tokens: Vec<SyntaxToken>,
+    pub(super) root_tokens: SyntaxTokenList,
     /// Selection granularity currently cached in `root_tokens`.
     pub(super) root_tokens_state: RootTokenState,
     /// Whether root-token caching is enabled for the current node.
@@ -459,9 +458,9 @@ pub(super) struct MatcherState<Node> {
     /// Bounded cache of keyed descendant hash indices.
     pub(super) desc_index: DescKeyCache<Node>,
     /// Reusable scratch buffer for child/field AST node lists.
-    pub(super) nodes_buf: Vec<Node>,
+    pub(super) nodes_buf: NodeList<Node>,
     /// Reusable scratch buffer for lexical token lists.
-    pub(super) toks_buf: Vec<SyntaxToken>,
+    pub(super) toks_buf: SyntaxTokenList,
     /// Reusable scratch buffer for sibling direct-item slices.
     pub(super) sib_scratch: Vec<CachedDirectItem<Node>>,
     /// Reusable per-field child ordinal counter used while populating direct-items slots.

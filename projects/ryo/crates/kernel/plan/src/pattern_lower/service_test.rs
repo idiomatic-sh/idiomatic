@@ -62,10 +62,10 @@ fn check(svc: impl PatternLowerServicePort) {
             MultiValuedFields::EMPTY,
         )
         .expect("bind_clause_set");
-    assert_eq!(bound.len(), 1);
+    assert_eq!(bound.0.len(), 1);
     assert_eq!(
         svc.check_descendant_scans(
-            &bound[0].matcher.root,
+            &bound.0[0].matcher.root,
             &vocabulary,
             MultiValuedFields::EMPTY,
         ),

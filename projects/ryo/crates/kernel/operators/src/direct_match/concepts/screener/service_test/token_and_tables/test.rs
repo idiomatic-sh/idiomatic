@@ -18,9 +18,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, KindMask, NodeFacts,
-    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection, TokenSignificance,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    KindMask, NodeFacts, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
+    SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
+    TokenSelection, TokenSignificance,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, GrammarClosure, KindBits, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
@@ -32,6 +33,9 @@ use ryo_relations::description::types::BindingRootSupport;
 use ryo_ryoql::query_tokens::types::WordText;
 use std::cell::Cell;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct TokenStreamNode(u32);
+
 struct StubPreorder<'a, V>(&'a TokenStreamTree, &'a mut V);
 
 impl<'a, V> From<(&'a TokenStreamTree, &'a mut V)> for StubPreorder<'a, V> {
@@ -42,7 +46,7 @@ impl<'a, V> From<(&'a TokenStreamTree, &'a mut V)> for StubPreorder<'a, V> {
 
 impl<V> PreorderWalkServicePort for StubPreorder<'_, V>
 where
-    V: PreorderVisitorServicePort<u32>,
+    V: PreorderVisitorServicePort<TokenStreamNode>,
 {
     fn run(self) -> Result<(), WalkError> {
         let StubPreorder(_tree, _visitor) = self;
@@ -96,14 +100,14 @@ impl TokenStreamTree {
 }
 
 impl SyntaxTreeServicePort for TokenStreamTree {
-    type Node = u32;
+    type Node = TokenStreamNode;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = StubPreorder<'a, V>
     where
         Self: 'a;
 
     fn root(&self) -> Self::Node {
-        0
+        TokenStreamNode(0)
     }
 
     fn is_leaf(&self, _node: Self::Node) -> Flag {
@@ -126,9 +130,15 @@ impl SyntaxTreeServicePort for TokenStreamTree {
         FieldChild::Absent
     }
 
-    fn field_children(&self, _node: Self::Node, _field: FieldCode, _out: &mut Vec<Self::Node>) {}
+    fn field_children(
+        &self,
+        _node: Self::Node,
+        _field: FieldCode,
+        _out: &mut NodeList<Self::Node>,
+    ) {
+    }
 
-    fn children(&self, _node: Self::Node, _out: &mut Vec<Self::Node>) {}
+    fn children(&self, _node: Self::Node, _out: &mut NodeList<Self::Node>) {}
 
     fn sibling_edges(&self, _node: Self::Node) -> SiblingEdges {
         SiblingEdges::Neither
@@ -138,7 +148,7 @@ impl SyntaxTreeServicePort for TokenStreamTree {
         NodeOperator::Absent
     }
 
-    fn tokens(&self, _node: Self::Node, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
+    fn tokens(&self, _node: Self::Node, _selection: TokenSelection, _out: &mut SyntaxTokenList) {}
 
     fn has_token_kind(&self, kind: KindBits) -> Flag {
         self.masks.present[kind]
@@ -190,19 +200,19 @@ impl SyntaxTreeServicePort for TokenStreamTree {
         _node: Self::Node,
         _span: ByteSpan,
         _selection: TokenSelection,
-        _out: &mut Vec<SyntaxToken>,
+        _out: &mut SyntaxTokenList,
     ) {
     }
 
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         match selection {
             TokenSelection::All | TokenSelection::SignificantOnly => {
-                out.extend_from_slice(&self.tokens);
+                out.0.extend_from_slice(&self.tokens);
             }
             TokenSelection::Only(mask) => {
                 for &tok in &self.tokens {
                     if mask[tok.kind] == Flag::Raised {
-                        out.push(tok);
+                        out.0.push(tok);
                     }
                 }
             }
@@ -217,7 +227,7 @@ impl SyntaxTreeServicePort for TokenStreamTree {
         &self,
         _node: Self::Node,
         _edge: SemanticEdge,
-        _ancestors: &mut Vec<Self::Node>,
+        _ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
@@ -226,7 +236,7 @@ impl SyntaxTreeServicePort for TokenStreamTree {
         Flag::Lowered
     }
 
-    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn scoped_directives(&self, _out: &mut ScopedDirectiveList) {}
 
     fn semantic_summary(&self) -> FileSemanticSummary {
         self.semantic_summary_calls
@@ -234,13 +244,13 @@ impl SyntaxTreeServicePort for TokenStreamTree {
         FileSemanticSummary::Unsupported
     }
 
-    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut NodeList<Self::Node>) {}
 
     fn flow_region(&self, _node: Self::Node) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Library)
     }
 
-    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
+    fn semantic_diagnostics(&self, _out: &mut DiagnosticSpanList) {}
 }
 
 fn prepare_for_tree<S>(

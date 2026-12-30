@@ -15,7 +15,8 @@ use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePor
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, NodeLookup, SemanticEdge, SyntaxFactBytesView, TokenSelection,
+    KindMask, NodeList, NodeLookup, SemanticEdge, SyntaxFactBytesView, SyntaxTokenList,
+    TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -91,7 +92,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DiffFactsWalk<'_, T> {
         ];
         let name_kind = syntax_types::kind_bits(Kind::Node(Node::Name));
         let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             for prop in PROPS {
                 let owned = self.1.fact(node, prop)?;
@@ -129,9 +130,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DiffFactsWalk<'_, T> {
                 let qname = self.1.fact(node, SyntaxProperty::QualifiedName)?;
                 self.0.qnames.push((sname, qname));
             }
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            for &ch in kids.iter().rev() {
+            for &ch in kids.0.iter().rev() {
                 stack.push(ch);
             }
         }
@@ -271,13 +272,13 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for LocateAndTokensWalk<'_, '
         let name_kind = syntax_types::kind_bits(Kind::Node(Node::Name));
         let str_kind = syntax_types::kind_bits(Kind::Node(Node::Constant));
         let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             let info = self.1.node(node);
             if info.kind == name_kind {
                 let sname = self.1.fact(node, SyntaxProperty::StaticName)?;
                 if sname == SyntaxValue::Text("f".into()) {
-                    let mut ancs = Vec::new();
+                    let mut ancs = NodeList(Vec::new());
                     let NodeLookup::Found(decl) = self.1.semantic_edge_with_ancestors(
                         node,
                         SemanticEdge::Declaration,
@@ -286,12 +287,12 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for LocateAndTokensWalk<'_, '
                         panic!("expected FunctionDef declaration for recursive f()");
                     };
                     assert_eq!(self.1.node(decl).kind, fn_kind);
-                    assert_eq!(ancs.len(), 1);
-                    assert_eq!(self.1.node(ancs[0]).kind, mod_kind);
+                    assert_eq!(ancs.0.len(), 1);
+                    assert_eq!(self.1.node(ancs.0[0]).kind, mod_kind);
                     self.0.equal_span_ok = true;
                 }
                 if sname == SyntaxValue::Text("a".into()) {
-                    let mut ancs = Vec::new();
+                    let mut ancs = NodeList(Vec::new());
                     let NodeLookup::Found(decl) = self.1.semantic_edge_with_ancestors(
                         node,
                         SemanticEdge::Declaration,
@@ -303,29 +304,29 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for LocateAndTokensWalk<'_, '
                     };
                     assert_eq!(self.1.node(decl).kind, name_kind);
                     assert!(
-                        ancs.iter().any(|&anc| self.1.node(anc).kind == str_kind),
+                        ancs.0.iter().any(|&anc| self.1.node(anc).kind == str_kind),
                         "annotation target ancestor chain must include enclosing string literal"
                     );
                     self.0.ann_target_ok = true;
                 }
             }
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            for &ch in kids.iter().rev() {
+            for &ch in kids.0.iter().rev() {
                 stack.push(ch);
             }
         }
         let name_tok = syntax_types::kind_bits(Kind::Token(Token::Name));
         let mut mask = KindMask::EMPTY;
         mask.extend([name_tok]);
-        let mut span_toks = Vec::new();
+        let mut span_toks = SyntaxTokenList(Vec::new());
         self.1.span_tokens(
             self.1.root(),
             self.1.node(self.1.root()).span,
             TokenSelection::Only(mask),
             &mut span_toks,
         );
-        let mut file_toks = Vec::new();
+        let mut file_toks = SyntaxTokenList(Vec::new());
         self.1
             .file_tokens(TokenSelection::Only(mask), &mut file_toks);
         assert_eq!(
@@ -337,8 +338,8 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for LocateAndTokensWalk<'_, '
         let str_tok = syntax_types::kind_bits(Kind::Token(Token::String));
         let mut multi_mask = KindMask::EMPTY;
         multi_mask.extend([name_tok, num_tok, str_tok]);
-        let mut multi_a = Vec::new();
-        let mut multi_b = Vec::new();
+        let mut multi_a = SyntaxTokenList(Vec::new());
+        let mut multi_b = SyntaxTokenList(Vec::new());
         self.1.span_tokens(
             self.1.root(),
             self.1.node(self.1.root()).span,
@@ -352,6 +353,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for LocateAndTokensWalk<'_, '
             "multi-kind CSR span_tokens must match file_tokens"
         );
         self.0.ordered_names = span_toks
+            .0
             .iter()
             .map(|tok| {
                 let lo = usize::try_from(u32::from(tok.span.start)).unwrap_or(0);

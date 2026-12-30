@@ -1,11 +1,11 @@
 //! Contract for evaluating post-structural conditions, extents, and policies on surviving hits.
 
-use crate::compare::schema::{CompiledExtractSpec, ExtractedRow};
+use crate::compare::schema::{CompiledExtractSpec, ExtractedRowList};
 use crate::direct_match::concepts::flow_reachability::interface::FlowReachabilityServicePort;
 use crate::direct_match::concepts::matched_hits::schema::MatchedHits;
 use crate::direct_match::concepts::vm_ir::schema::{LexicalNoNode, SourceBytes};
 use crate::direct_match::schema::{
-    CompiledCondition, CompiledOrGroup, DirectHit, DirectProgram, FileContext,
+    CompiledCondition, CompiledOrGroup, DirectHit, DirectHitList, DirectProgram, FileContext,
 };
 use instrumentation::Instruments;
 use ryo_language::Flag;
@@ -71,7 +71,7 @@ pub trait EvaluatorStreamServicePort<Node> {
     fn has_audit_hits(&self, final_hits: &MatchedHits<Node>) -> Flag;
 
     /// Build deduplicated per-rule probe hits for Phase-2 exclusion screening when audit clauses matched.
-    fn audit_probe_rules(&self) -> Vec<DirectHit>;
+    fn audit_probe_rules(&self) -> DirectHitList;
 
     /// Evaluate one bounded chunk of Phase-2 exclusion hits into this stream's exclusion table.
     ///
@@ -99,7 +99,7 @@ pub trait EvaluatorStreamServicePort<Node> {
     fn finish_exclude(
         self,
         final_hits: &MatchedHits<Node>,
-        published: &mut Vec<DirectHit>,
+        published: &mut DirectHitList,
     ) -> Result<(), WalkError>;
 
     /// Evaluate one bounded chunk of Stage-1 extraction hits before the caller clears `hits`.
@@ -118,7 +118,7 @@ pub trait EvaluatorStreamServicePort<Node> {
     fn finish_extract(
         self,
         final_hits: &mut MatchedHits<Node>,
-    ) -> Result<Vec<ExtractedRow>, WalkError>;
+    ) -> Result<ExtractedRowList, WalkError>;
 }
 
 /// Incremental per-file streaming evaluator for lexical-only rejected-file hits (`LexicalNoNode`).

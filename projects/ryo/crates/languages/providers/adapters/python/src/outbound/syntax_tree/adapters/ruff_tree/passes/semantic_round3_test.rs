@@ -19,7 +19,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
 };
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, NodeLookup, SemanticEdge, TokenSelection,
+    KindMask, NodeList, NodeLookup, SemanticEdge, SyntaxTokenList, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -91,7 +91,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for NameFactWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let name_kind = syntax_types::kind_bits(Kind::Node(Node::Name));
         let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             if self.1.node(node).kind == name_kind {
                 let matches = match self.0.filter {
@@ -105,9 +105,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for NameFactWalk<'_, T> {
                     self.0.values.push(self.1.fact(node, self.0.property)?);
                 }
             }
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            for &ch in kids.iter().rev() {
+            for &ch in kids.0.iter().rev() {
                 stack.push(ch);
             }
         }
@@ -148,7 +148,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for EqualSpanWalk<'_, T> {
         let name_kind = syntax_types::kind_bits(Kind::Node(Node::Name));
         assert_eq!(self.1.node(root).kind, mod_kind);
 
-        let mut ancs = Vec::new();
+        let mut ancs = NodeList(Vec::new());
         assert_eq!(
             self.1.has_semantic_edge(root, SemanticEdge::Declaration),
             Flag::Lowered,
@@ -177,7 +177,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for EqualSpanWalk<'_, T> {
         );
 
         let mut stack = vec![root];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             let kind = self.1.node(node).kind;
             if kind == fn_kind {
@@ -192,7 +192,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for EqualSpanWalk<'_, T> {
                 );
                 self.0.checked_fn = true;
             } else if kind == name_kind {
-                ancs.clear();
+                ancs.0.clear();
                 let NodeLookup::Found(decl) =
                     self.1
                         .semantic_edge_with_ancestors(node, SemanticEdge::Declaration, &mut ancs)
@@ -200,15 +200,15 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for EqualSpanWalk<'_, T> {
                     panic!("expected recursive call f() to resolve to StmtFunctionDef");
                 };
                 assert_eq!(self.1.node(decl).kind, fn_kind);
-                assert_eq!(ancs.len(), 1);
-                assert_eq!(self.1.node(ancs[0]).kind, mod_kind);
+                assert_eq!(ancs.0.len(), 1);
+                assert_eq!(self.1.node(ancs.0[0]).kind, mod_kind);
                 self.0.checked_call = true;
             } else {
                 // Other AST nodes do not carry declaration assertions here.
             }
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            for &ch in kids.iter().rev() {
+            for &ch in kids.0.iter().rev() {
                 stack.push(ch);
             }
         }
@@ -247,17 +247,17 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for BareExprWalk<'_, T> {
             self.1.fact(root, SyntaxProperty::BindingAccess)?,
             SyntaxValue::Absent
         );
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         self.1.children(root, &mut kids);
-        let stmt = kids[0];
+        let stmt = kids.0[0];
         assert_eq!(self.1.node(stmt).kind, expr_kind);
         assert_eq!(
             self.1.fact(stmt, SyntaxProperty::BindingAccess)?,
             SyntaxValue::Absent
         );
-        kids.clear();
+        kids.0.clear();
         self.1.children(stmt, &mut kids);
-        let name = kids[0];
+        let name = kids.0[0];
         assert_eq!(self.1.node(name).kind, name_kind);
         assert_eq!(
             self.1.fact(name, SyntaxProperty::BindingAccess)?,
@@ -295,11 +295,11 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for WideLocateWalk<'_, T> {
         let name_kind = syntax_types::kind_bits(Kind::Node(Node::Name));
         let fn_kind = syntax_types::kind_bits(Kind::Node(Node::FunctionDef));
         let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
-        let mut ancs = Vec::new();
+        let mut kids = NodeList(Vec::new());
+        let mut ancs = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             if self.1.node(node).kind == name_kind {
-                ancs.clear();
+                ancs.0.clear();
                 let NodeLookup::Found(decl) =
                     self.1
                         .semantic_edge_with_ancestors(node, SemanticEdge::Declaration, &mut ancs)
@@ -307,12 +307,12 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for WideLocateWalk<'_, T> {
                     panic!("missing declaration in wide module");
                 };
                 assert_eq!(self.1.node(decl).kind, fn_kind);
-                assert_eq!(ancs.len(), 1);
+                assert_eq!(ancs.0.len(), 1);
                 self.0.0 += 1;
             }
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            for &ch in kids.iter().rev() {
+            for &ch in kids.0.iter().rev() {
                 stack.push(ch);
             }
         }
@@ -347,10 +347,10 @@ impl TreeConsumerServicePort for MaskConsumer {
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for MaskWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
-        let mut file_toks = Vec::new();
+        let mut file_toks = SyntaxTokenList(Vec::new());
         self.1.file_tokens(TokenSelection::All, &mut file_toks);
         let mut actual = KindMask::EMPTY;
-        for tok in &file_toks {
+        for tok in &file_toks.0 {
             actual.extend([tok.kind]);
         }
         let masks = self.1.token_kind_masks();
@@ -640,10 +640,10 @@ impl<L: LexicalFileServicePort> TreeWalkServicePort for RejectProbeLexWalk<'_, L
         let comment_bits = syntax_types::kind_bits(Kind::Token(Token::Comment));
         let mut comment_mask = KindMask::EMPTY;
         comment_mask.extend([comment_bits]);
-        let mut toks = Vec::new();
+        let mut toks = SyntaxTokenList(Vec::new());
         self.1
             .file_tokens(TokenSelection::Only(comment_mask), &mut toks);
-        self.0.comment_token_count = toks.len();
+        self.0.comment_token_count = toks.0.len();
         self.0.lexical_walk_calls += 1_usize;
         Ok(())
     }

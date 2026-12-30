@@ -6,14 +6,15 @@ use super::super::constants::{
 use super::super::schema::{BuildDepth, BuildGen, TupleKeyBuf, WorkSteps};
 use super::super::types::{DescKeyCache, MatcherWorkerScratch};
 use rustc_hash::{FxBuildHasher, FxHashMap};
+use ryo_language::walk::concepts::syntax_tree::schema::SyntaxTokenList;
 use std::array;
 use std::mem;
 
 /// Construct an empty `MatcherWorkerScratch` with zero eager heap allocations.
 pub(super) fn new_worker_scratch() -> MatcherWorkerScratch {
     MatcherWorkerScratch {
-        root_tokens: Vec::new(),
-        toks_buf: Vec::new(),
+        root_tokens: SyntaxTokenList(Vec::new()),
+        toks_buf: SyntaxTokenList(Vec::new()),
         field_counts: FxHashMap::with_hasher(FxBuildHasher),
         snap_ends: Vec::new(),
         key_stack: Vec::new(),
@@ -45,13 +46,13 @@ pub(super) fn new_worker_scratch() -> MatcherWorkerScratch {
 impl MatcherWorkerScratch {
     /// Clear and capacity-cap all reusable scratch vectors retained across files.
     pub(super) fn clear_and_cap_vectors(&mut self) {
-        self.root_tokens.clear();
-        if self.root_tokens.capacity() > SCRATCH_RETAIN_CAP {
-            self.root_tokens.shrink_to(SCRATCH_RETAIN_CAP);
+        self.root_tokens.0.clear();
+        if self.root_tokens.0.capacity() > SCRATCH_RETAIN_CAP {
+            self.root_tokens.0.shrink_to(SCRATCH_RETAIN_CAP);
         }
-        self.toks_buf.clear();
-        if self.toks_buf.capacity() > SCRATCH_RETAIN_CAP {
-            self.toks_buf.shrink_to(SCRATCH_RETAIN_CAP);
+        self.toks_buf.0.clear();
+        if self.toks_buf.0.capacity() > SCRATCH_RETAIN_CAP {
+            self.toks_buf.0.shrink_to(SCRATCH_RETAIN_CAP);
         }
         self.snap_ends.clear();
         if self.snap_ends.capacity() > SCRATCH_RETAIN_CAP {

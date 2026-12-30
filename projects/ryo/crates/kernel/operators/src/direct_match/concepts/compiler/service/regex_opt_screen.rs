@@ -14,7 +14,7 @@ use crate::direct_match::concepts::compiler_shape::types::{
 };
 use crate::direct_match::concepts::screen_ir::schema::{RegexScreenEntry, ScreenId};
 use crate::direct_match::concepts::vm_ir::schema::{CompiledNeedle, RequiredNeedle};
-use crate::direct_match::concepts::vm_search::schema::RegexPattern;
+use crate::direct_match::concepts::vm_search::schema::{RegexPattern, SingleNeedleBytes};
 use crate::direct_match::errors::DirectCompileError;
 use regex_syntax::hir::literal::{Extractor, Literal, Seq};
 use regex_syntax::hir::{Class, ClassBytes, ClassUnicode, Hir, HirKind};
@@ -56,7 +56,7 @@ pub(super) fn extract_hir_needles(hir: &Hir, out: &mut Vec<RequiredNeedle>) {
                 if raw.is_empty() {
                     active_seq = None;
                 } else {
-                    scratch.push(CompiledNeedle::from(Box::<[u8]>::from(raw)));
+                    scratch.push(search_build::build_compiled_needle(SingleNeedleBytes(raw)));
                     lit_idx += 1;
                 }
             } else {
@@ -75,12 +75,16 @@ pub(super) fn extract_hir_needles(hir: &Hir, out: &mut Vec<RequiredNeedle>) {
         if let Some(prefix) = seq.longest_common_prefix().filter(|pref| !pref.is_empty()) {
             classify::add_needle(
                 out,
-                RequiredNeedle::AnyOf(Box::new([CompiledNeedle::from(Box::<[u8]>::from(prefix))])),
+                RequiredNeedle::AnyOf(Box::new([search_build::build_compiled_needle(
+                    SingleNeedleBytes(prefix),
+                )])),
             );
         } else if let Some(suffix) = seq.longest_common_suffix().filter(|suf| !suf.is_empty()) {
             classify::add_needle(
                 out,
-                RequiredNeedle::AnyOf(Box::new([CompiledNeedle::from(Box::<[u8]>::from(suffix))])),
+                RequiredNeedle::AnyOf(Box::new([search_build::build_compiled_needle(
+                    SingleNeedleBytes(suffix),
+                )])),
             );
         } else if !lits.is_empty() && lits.len() <= 6 {
             scratch.clear();

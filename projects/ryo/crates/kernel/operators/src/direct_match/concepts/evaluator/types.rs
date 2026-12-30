@@ -20,7 +20,7 @@ use crate::direct_match::schema::{BoundSlot, CompiledCondition, DirectHit, FileC
 use compact_str::CompactString;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::syntax_stream::schema::{RawComment, SyntaxValue};
-use ryo_language::walk::concepts::syntax_tree::schema::ScopedDirective;
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeList, ScopedDirectiveList};
 use ryo_language::{ByteSpan, Flag, KindBits, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{BoundPathQuery, MatchValue, PolicyScope};
 use ryo_table::table::types::Count;
@@ -50,7 +50,7 @@ pub(super) struct OutState<N> {
     /// Earliest observed span per `HitKey` for `MatchExtent::First`.
     pub(super) earliest: FxHashMap<HitKey, EvalSpanKey>,
     /// Lazily populated per-file scoped attribute directives.
-    pub(super) scoped_directives: Vec<ScopedDirective>,
+    pub(super) scoped_directives: ScopedDirectiveList,
     /// Raised once `scoped_directives` has been loaded from `tree.scoped_directives`.
     pub(super) scoped_directives_loaded: Flag,
 }
@@ -405,7 +405,7 @@ pub(super) struct ExtractOutState<N> {
     /// Earliest observed span per `HitKey` for `MatchExtent::First`.
     pub(super) earliest: FxHashMap<HitKey, EvalSpanKey>,
     /// Lazily populated per-file scoped attribute directives.
-    pub(super) scoped_directives: Vec<ScopedDirective>,
+    pub(super) scoped_directives: ScopedDirectiveList,
     /// Raised once `scoped_directives` has been loaded from `tree.scoped_directives`.
     pub(super) scoped_directives_loaded: Flag,
 }
@@ -558,7 +558,7 @@ pub(super) struct StreamEvalScratch<'a, N> {
     /// Precomputed `ChildCount` values in expression traversal order.
     pub(super) child_counts: Vec<EvalInt>,
     /// Reusable AST child list buffer for `tree.children(...)`.
-    pub(super) children: Vec<N>,
+    pub(super) children: NodeList<N>,
     /// Reusable AST worklist stack for iterative `ChildCount` collection.
     pub(super) expr_stack: Vec<&'a MatchValue>,
     /// Reusable kind filter set for O(1) `ChildCount` matching.

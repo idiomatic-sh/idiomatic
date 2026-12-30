@@ -11,13 +11,13 @@ use super::types::{
     ExtractStreamState, FactView, LazyDirectiveFilter, LazyDirectiveState, OutState, RowWorkBufs,
     StreamEvalScratch,
 };
-use crate::compare::schema::ExtractedRow;
+use crate::compare::schema::ExtractedRowList;
 use crate::direct_match::concepts::flow_reachability::interface::FlowReachabilityServicePort;
 use crate::direct_match::concepts::matched_hits::schema::MatchedHits;
 use crate::direct_match::concepts::program_ir::schema::CompiledPolicy;
 use crate::direct_match::concepts::vm_ir::schema::{LexicalNoNode, SourceBytes};
 use crate::direct_match::schema::{
-    CompiledCondition, CompiledOrGroup, DirectHit, DirectProgram, FileContext,
+    CompiledCondition, CompiledOrGroup, DirectHit, DirectHitList, DirectProgram, FileContext,
 };
 use instrumentation::{Instruments, PointName};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -25,6 +25,7 @@ use ryo_language::Flag;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeList, ScopedDirectiveList};
 use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -84,7 +85,7 @@ impl<N> OutState<N> {
             audits: Vec::new(),
             excluded: FxHashSet::default(),
             earliest: FxHashMap::default(),
-            scoped_directives: Vec::new(),
+            scoped_directives: ScopedDirectiveList(Vec::new()),
             scoped_directives_loaded: Flag::Lowered,
         }
     }
@@ -108,7 +109,7 @@ impl<N> StreamEvalScratch<'_, N> {
             ops: Vec::new(),
             op_slots: Vec::new(),
             child_counts: Vec::new(),
-            children: Vec::new(),
+            children: NodeList(Vec::new()),
             expr_stack: Vec::new(),
             kind_set: FxHashSet::default(),
             distinct_keys: FxHashSet::default(),
@@ -156,7 +157,7 @@ impl<N> ExtractOutState<N> {
             audits: Vec::new(),
             excluded: FxHashSet::default(),
             earliest: FxHashMap::default(),
-            scoped_directives: Vec::new(),
+            scoped_directives: ScopedDirectiveList(Vec::new()),
             scoped_directives_loaded: Flag::Lowered,
         }
     }
@@ -445,8 +446,8 @@ where
         self.check_has_audit_hits(final_hits)
     }
 
-    fn audit_probe_rules(&self) -> Vec<DirectHit> {
-        self.collect_audit_probe_rules()
+    fn audit_probe_rules(&self) -> DirectHitList {
+        DirectHitList(self.collect_audit_probe_rules())
     }
 
     fn push_exclude_chunk(&mut self, hits: &MatchedHits<T::Node>) -> Result<(), WalkError> {
@@ -489,11 +490,11 @@ where
     fn finish_exclude(
         self,
         final_hits: &MatchedHits<T::Node>,
-        published: &mut Vec<DirectHit>,
+        published: &mut DirectHitList,
     ) -> Result<(), WalkError> {
         self.instruments
             .measure(EvaluatorPoint::EvaluateExclusions.into(), || {
-                self.finish_exclude_stream(final_hits, published)
+                self.finish_exclude_stream(final_hits, &mut published.0)
             })
     }
 
@@ -520,10 +521,10 @@ where
     fn finish_extract(
         self,
         final_hits: &mut MatchedHits<T::Node>,
-    ) -> Result<Vec<ExtractedRow>, WalkError> {
+    ) -> Result<ExtractedRowList, WalkError> {
         self.instruments
             .measure(EvaluatorPoint::Evaluate.into(), || {
-                self.finish_extract_stream(final_hits)
+                self.finish_extract_stream(final_hits).map(ExtractedRowList)
             })
     }
 }

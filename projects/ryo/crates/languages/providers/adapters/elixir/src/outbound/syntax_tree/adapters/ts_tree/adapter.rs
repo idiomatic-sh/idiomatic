@@ -27,9 +27,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, KindMask, NodeFacts,
-    NodeInterest, NodeLookup, NodeOperator, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection, WalkDecision,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    KindMask, NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, ScopedDirectiveList,
+    SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
+    TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -440,13 +441,13 @@ where
     }
 
     #[inline]
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        schemas::push_children(self.nodes, node, out);
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
+        schemas::push_children(self.nodes, node, &mut out.0);
     }
 
     #[inline]
-    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
-        schemas::push_field_children(self.nodes, node, field, out);
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut NodeList<Self::Node>) {
+        schemas::push_field_children(self.nodes, node, field, &mut out.0);
     }
 
     #[inline]
@@ -455,7 +456,7 @@ where
     }
 
     #[inline]
-    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut SyntaxTokenList) {
         tokens::direct_tokens(
             DirectTokensQuery {
                 nodes: self.nodes,
@@ -467,7 +468,7 @@ where
                 bom_len: self.bom_len,
                 selection,
             },
-            out,
+            &mut out.0,
         );
     }
 
@@ -576,8 +577,8 @@ where
         Ok(SyntaxValue::Absent)
     }
 
-    fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>) {
-        out.clear();
+    fn semantic_diagnostics(&self, out: &mut DiagnosticSpanList) {
+        out.0.clear();
     }
 
     fn span_tokens(
@@ -585,25 +586,25 @@ where
         node: Self::Node,
         span: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         if span.start > span.end {
-            out.clear();
+            out.0.clear();
             return;
         }
         let mut stack = vec![node];
-        let mut children = Vec::new();
+        let mut children = NodeList(Vec::new());
         while let Some(cur) = stack.pop() {
             self.tokens(cur, selection, out);
             if self.is_leaf(cur) == Flag::Lowered {
-                children.clear();
+                children.0.clear();
                 self.children(cur, &mut children);
-                stack.extend(children.iter().rev().copied());
+                stack.extend(children.0.iter().rev().copied());
             }
         }
     }
 
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         let z = Offset::from(0_u32);
         self.span_tokens(self.root(), ByteSpan { start: z, end: z }, selection, out);
     }
@@ -636,13 +637,13 @@ where
             }
         })
     }
-    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
-        out.clear();
+    fn scoped_directives(&self, out: &mut ScopedDirectiveList) {
+        out.0.clear();
     }
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
-    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut NodeList<Self::Node>) {
         match filter {
             BindingNodeFilter::ZeroRead
             | BindingNodeFilter::ZeroValueRead
@@ -651,7 +652,7 @@ where
             | BindingNodeFilter::AlternativeDeclarations
             | BindingNodeFilter::Shadowed
             | BindingNodeFilter::WriteWithoutRead
-            | BindingNodeFilter::AllBindings => out.clear(),
+            | BindingNodeFilter::AllBindings => out.0.clear(),
         }
     }
     #[inline]
@@ -675,12 +676,12 @@ where
         &self,
         node: Self::Node,
         edge: SemanticEdge,
-        ancestors: &mut Vec<Self::Node>,
+        ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         let NodeLookup::Found(target) = self.semantic_edge(node, edge) else {
             return NodeLookup::Absent;
         };
-        bindings::push_ancestors(self.nodes, target, ancestors);
+        bindings::push_ancestors(self.nodes, target, &mut ancestors.0);
         NodeLookup::Found(target)
     }
     fn has_semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> Flag {

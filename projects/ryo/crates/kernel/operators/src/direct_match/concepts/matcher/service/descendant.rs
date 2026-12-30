@@ -142,10 +142,10 @@ where
     /// Push direct children of `node` onto `desc_stack` in reverse order for exact preorder traversal.
     #[inline]
     pub(super) fn push_children_reversed(&mut self, node: T::Node) {
-        let node_base = Count(self.state.nodes_buf.len());
+        let node_base = Count(self.state.nodes_buf.0.len());
         self.tree.children(node, &mut self.state.nodes_buf);
-        let node_end = self.state.nodes_buf.len();
-        if let Some(children) = self.state.nodes_buf.get(node_base.0..node_end) {
+        let node_end = self.state.nodes_buf.0.len();
+        if let Some(children) = self.state.nodes_buf.0.get(node_base.0..node_end) {
             self.state
                 .desc_stack
                 .extend(children.iter().rev().copied().map(DescWorkItem::Visit));
@@ -161,10 +161,10 @@ where
         dctx: &DescCtx<'_>,
     ) -> Result<AxisStep, WalkError> {
         let tok_base = self.load_toks(axis.run.step, owner_frame.node, dctx.selection);
-        let tok_end = self.state.toks_buf.len();
+        let tok_end = self.state.toks_buf.0.len();
         let mut step_out = AxisStep::More;
         for idx in tok_base.0..tok_end {
-            let Some(&tok) = self.state.toks_buf.get(idx) else {
+            let Some(&tok) = self.state.toks_buf.0.get(idx) else {
                 break;
             };
             if tok.span.end < dctx.min_end_req || tok.span.start > dctx.max_start_allowed {
@@ -301,10 +301,10 @@ where
         )?;
         self.state.desc_stack.push(DescWorkItem::Leave);
         let tok_base = self.load_toks(axis.run.step, owner_frame.node, dctx.selection);
-        let tok_end = self.state.toks_buf.len();
+        let tok_end = self.state.toks_buf.0.len();
         let mut tok_step = AxisStep::More;
         for idx in tok_base.0..tok_end {
-            let Some(&tok) = self.state.toks_buf.get(idx) else {
+            let Some(&tok) = self.state.toks_buf.0.get(idx) else {
                 break;
             };
             if tok.span.end < dctx.min_end_req || tok.span.start > dctx.max_start_allowed {
@@ -414,17 +414,17 @@ where
         spec: &DescAxisData,
         dctx: &DescCtx<'_>,
     ) -> Result<AxisStep, WalkError> {
-        let tok_base = Count(self.state.toks_buf.len());
+        let tok_base = Count(self.state.toks_buf.0.len());
         self.tree
             .span_tokens(node, facts.span, dctx.selection, &mut self.state.toks_buf);
-        let tok_end = self.state.toks_buf.len();
+        let tok_end = self.state.toks_buf.0.len();
         let owner_frame = AncestorFrame {
             node,
             kind: facts.kind,
         };
         let mut step_out = AxisStep::More;
         for idx in tok_base.0..tok_end {
-            let Some(&tok) = self.state.toks_buf.get(idx) else {
+            let Some(&tok) = self.state.toks_buf.0.get(idx) else {
                 break;
             };
             if tok.span.end < dctx.min_end_req || tok.span.start > dctx.max_start_allowed {

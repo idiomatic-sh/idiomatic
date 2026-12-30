@@ -17,7 +17,8 @@ use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePor
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, SyntaxFactBytesView, SyntaxToken, TokenSelection, TokenSignificance,
+    KindMask, NodeList, SyntaxFactBytesView, SyntaxToken, SyntaxTokenList, TokenSelection,
+    TokenSignificance,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -143,7 +144,7 @@ impl_tree_consumer!(InspectConsumer, InspectWalk);
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for InspectWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             let decoded_fact = self.1.fact_bytes(node, SyntaxProperty::StringDecoded)?;
             if let SyntaxFactBytesView::Bytes(bytes) = SyntaxFactBytesView::from(&decoded_fact) {
@@ -161,9 +162,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for InspectWalk<'_, T> {
                 }
                 self.0.pointers.push(ptr);
             }
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            stack.extend(kids.iter().rev().copied());
+            stack.extend(kids.0.iter().rev().copied());
         }
         Ok(())
     }
@@ -336,26 +337,28 @@ impl_tree_consumer!(DeepTokenConsumer, DeepTokenWalk);
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DeepTokenWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
-        self.1
-            .file_tokens(TokenSelection::All, &mut self.0.file_tokens);
-        let mut kids = Vec::new();
+        let mut file_tokens = SyntaxTokenList(core::mem::take(&mut self.0.file_tokens));
+        self.1.file_tokens(TokenSelection::All, &mut file_tokens);
+        self.0.file_tokens = file_tokens.0;
+        let mut kids = NodeList(Vec::new());
         self.1.children(self.1.root(), &mut kids);
-        let root_array = kids[0];
-        self.1.tokens(
-            root_array,
-            TokenSelection::All,
-            &mut self.0.root_array_direct,
-        );
-        kids.clear();
+        let root_array = kids.0[0];
+        let mut root_array_direct = SyntaxTokenList(core::mem::take(&mut self.0.root_array_direct));
+        self.1
+            .tokens(root_array, TokenSelection::All, &mut root_array_direct);
+        self.0.root_array_direct = root_array_direct.0;
+        kids.0.clear();
         self.1.children(root_array, &mut kids);
-        let inner_array = kids[0];
+        let inner_array = kids.0[0];
         let inner_span = self.1.node(inner_array).span;
+        let mut inner_span_tokens = SyntaxTokenList(core::mem::take(&mut self.0.inner_span_tokens));
         self.1.span_tokens(
             inner_array,
             inner_span,
             TokenSelection::All,
-            &mut self.0.inner_span_tokens,
+            &mut inner_span_tokens,
         );
+        self.0.inner_span_tokens = inner_span_tokens.0;
         Ok(())
     }
 }
@@ -409,16 +412,16 @@ impl_tree_consumer!(ReentrantConsumer, ReentrantWalk);
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ReentrantWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         self.1.children(self.1.root(), &mut kids);
-        let obj = kids[0];
-        kids.clear();
+        let obj = kids.0[0];
+        kids.0.clear();
         self.1.children(obj, &mut kids);
-        let (m0, m1) = (kids[0], kids[1]);
-        let (mut m0_kids, mut m1_kids) = (Vec::new(), Vec::new());
+        let (m0, m1) = (kids.0[0], kids.0[1]);
+        let (mut m0_kids, mut m1_kids) = (NodeList(Vec::new()), NodeList(Vec::new()));
         self.1.children(m0, &mut m0_kids);
         self.1.children(m1, &mut m1_kids);
-        let (s0, s1) = (m0_kids[1], m1_kids[1]);
+        let (s0, s1) = (m0_kids.0[1], m1_kids.0[1]);
         let outer_str = fact_utf8(self.1, s0, SyntaxProperty::StringDecoded)?;
         let inner_str = fact_utf8(self.1, s1, SyntaxProperty::StringDecoded)?;
         let p0_str = fact_utf8(self.1, m0, SyntaxProperty::QualifiedName)?;
@@ -472,18 +475,26 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for WsEnumWalk<'_, T> {
         ws_mask.extend([ws_kind]);
         let ws_only = TokenSelection::Only(ws_mask);
         self.0.has_ws = Some(self.1.has_token_kind(ws_kind));
-        self.1.file_tokens(ws_only, &mut self.0.file_ws);
+        let mut file_ws = SyntaxTokenList(core::mem::take(&mut self.0.file_ws));
+        let mut file_all = SyntaxTokenList(core::mem::take(&mut self.0.file_all));
+        let mut file_sig = SyntaxTokenList(core::mem::take(&mut self.0.file_sig));
+        let mut span_ws = SyntaxTokenList(core::mem::take(&mut self.0.span_ws));
+        let mut direct_ws = SyntaxTokenList(core::mem::take(&mut self.0.direct_ws));
+        self.1.file_tokens(ws_only, &mut file_ws);
+        self.1.file_tokens(TokenSelection::All, &mut file_all);
         self.1
-            .file_tokens(TokenSelection::All, &mut self.0.file_all);
-        self.1
-            .file_tokens(TokenSelection::SignificantOnly, &mut self.0.file_sig);
-        let mut kids = Vec::new();
+            .file_tokens(TokenSelection::SignificantOnly, &mut file_sig);
+        let mut kids = NodeList(Vec::new());
         self.1.children(self.1.root(), &mut kids);
-        let array = kids[0];
+        let array = kids.0[0];
         let array_span = self.1.node(array).span;
-        self.1
-            .span_tokens(array, array_span, ws_only, &mut self.0.span_ws);
-        self.1.tokens(array, ws_only, &mut self.0.direct_ws);
+        self.1.span_tokens(array, array_span, ws_only, &mut span_ws);
+        self.1.tokens(array, ws_only, &mut direct_ws);
+        self.0.file_ws = file_ws.0;
+        self.0.file_all = file_all.0;
+        self.0.file_sig = file_sig.0;
+        self.0.span_ws = span_ws.0;
+        self.0.direct_ws = direct_ws.0;
         Ok(())
     }
 }

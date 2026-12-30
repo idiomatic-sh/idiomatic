@@ -423,3 +423,19 @@ pub struct SyntaxToken {
     /// Whether this element is significant or trivia.
     pub significance: TokenSignificance,
 }
+
+/// Ordered list of syntax tree node handles populated by tree navigation methods.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NodeList<N>(pub Vec<N>);
+
+/// Ordered list of lexical syntax tokens populated by tree or lexical-file methods.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyntaxTokenList(pub Vec<SyntaxToken>);
+
+/// Ordered list of semantic diagnostic source spans populated by a syntax tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiagnosticSpanList(pub Vec<ByteSpan>);
+
+/// Ordered list of scoped syntax directives declared in a parsed file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScopedDirectiveList(pub Vec<ScopedDirective>);

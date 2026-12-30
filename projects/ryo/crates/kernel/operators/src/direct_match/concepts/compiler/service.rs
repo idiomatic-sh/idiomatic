@@ -4,13 +4,17 @@ use super::interface::CompilerServicePort;
 #[cfg(test)]
 use crate::direct_match::concepts::compiler_dag_ir::types::FieldNodeMask;
 #[cfg(test)]
+use crate::direct_match::concepts::compiler_screening::types::{BucketScope, LineDispatchBuckets};
+#[cfg(test)]
 use crate::direct_match::concepts::compiler_trie::schema::FieldBindNode;
 #[cfg(test)]
 use crate::direct_match::concepts::compiler_trie::types::{FieldBindIdx, TrieArenaIdx};
 #[cfg(test)]
-use crate::direct_match::concepts::compiler_vm::schema::PreparedLeafPatch;
+use crate::direct_match::concepts::compiler_vm::schema::{LeafOverrideEntry, PreparedLeafPatch};
 #[cfg(test)]
-use crate::direct_match::concepts::vm_ir::schema::ClauseFastGate;
+use crate::direct_match::concepts::vm_fused::schema::FusedBucket;
+#[cfg(test)]
+use crate::direct_match::concepts::vm_ir::schema::{ClauseFastGate, ClauseId, CompiledNeedle};
 #[cfg(test)]
 use crate::direct_match::concepts::vm_search::schema::{
     BoundedRegexPattern, BoundedRegexPatterns, ByteNeedles, CompiledAsciiCiMultiNeedle,
@@ -18,8 +22,10 @@ use crate::direct_match::concepts::vm_search::schema::{
     SearchBuildError, SingleNeedleBytes,
 };
 #[cfg(test)]
-use crate::direct_match::concepts::vm_trie::schema::TrieNode;
+use crate::direct_match::concepts::vm_trie::schema::{ClauseSet, TrieNode};
 use crate::direct_match::errors::DirectCompileError;
+#[cfg(test)]
+use crate::direct_match::schema::CompiledClause;
 use crate::direct_match::schema::DirectProgram;
 use instrumentation::{Instruments, PointName};
 use ryo_language::GrammarClosure;
@@ -82,6 +88,7 @@ mod trie_splits_field;
 mod trie_splits_regex_and_child;
 mod trie_splits_root;
 mod trie_splits_structural;
+mod verify;
 mod vm;
 mod vm_analysis;
 mod vm_edge;
@@ -160,6 +167,11 @@ pub(super) fn build_byte_finder_for_test(needle: SingleNeedleBytes<'_>) -> Compi
 }
 
 #[cfg(test)]
+pub(super) fn build_compiled_needle_for_test(needle: SingleNeedleBytes<'_>) -> CompiledNeedle {
+    search_build::build_compiled_needle(needle)
+}
+
+#[cfg(test)]
 pub(super) fn build_multi_needle_for_test(
     input: ByteNeedles<'_>,
 ) -> Result<CompiledMultiNeedle, SearchBuildError> {
@@ -167,12 +179,46 @@ pub(super) fn build_multi_needle_for_test(
 }
 
 #[cfg(test)]
+pub(super) fn commit_multi_leaf_overrides_for_test(
+    clauses: &ClauseSet,
+    fast_gates: &[ClauseFastGate],
+    entries: &[LeafOverrideEntry],
+    out_table: &mut Vec<LeafOverrideEntry>,
+) -> Result<PreparedLeafPatch, DirectCompileError> {
+    let mut acc = dag_emit_vm::new_leaf_patch_acc();
+    acc.current_overrides.extend_from_slice(entries);
+    let patch = dag_emit_vm_tables::commit_multi_leaf_overrides(clauses, fast_gates, &mut acc)?;
+    out_table.extend_from_slice(&acc.leaf_overrides);
+    Ok(patch)
+}
+
+#[cfg(test)]
 pub(super) fn patch_trie_leaf_node_for_test(
     node: &mut TrieNode,
     fast_gates: &[ClauseFastGate],
+    leaf_overrides: &[LeafOverrideEntry],
     patch: PreparedLeafPatch,
 ) -> Result<(), DirectCompileError> {
-    dag_emit_vm::patch_trie_leaf_node(node, fast_gates, patch)
+    dag_emit_vm::patch_trie_leaf_node(node, fast_gates, leaf_overrides, patch)
+}
+
+#[cfg(test)]
+pub(super) fn build_fused_bucket_for_test(
+    clauses: &[CompiledClause],
+    fast_gates: &[ClauseFastGate],
+    cids: &[ClauseId],
+    scope: BucketScope,
+) -> Result<FusedBucket, DirectCompileError> {
+    fused_dispatch::build_fused_bucket(clauses, fast_gates, cids, scope)
+}
+
+#[cfg(test)]
+pub(super) fn build_line_dispatch_for_test(
+    clauses: &[CompiledClause],
+    fast_gates: &[ClauseFastGate],
+    cids: &[ClauseId],
+) -> Result<LineDispatchBuckets, DirectCompileError> {
+    fused_dispatch::build_line_dispatch(clauses, fast_gates, cids)
 }
 
 #[cfg(test)]
@@ -184,4 +230,11 @@ pub(super) fn collect_leaf_stream_field_tries_for_test(
     let mut acc = dag_emit_vm::new_leaf_patch_acc();
     dag_emit_vm::collect_leaf_stream_field_tries(bindings, head, mask, &mut acc)?;
     Ok(acc.stream_field_nodes)
+}
+
+#[cfg(test)]
+pub(super) fn verify_direct_program_for_test(
+    program: &DirectProgram,
+) -> Result<(), DirectCompileError> {
+    verify::verify_direct_program(program)
 }

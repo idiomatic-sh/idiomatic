@@ -2,8 +2,8 @@
 
 use super::interface::{
     ChunkPoolLen, ChunkPoolStart, FlatChunkRange, FlatTokenInput, TokenKindSlot, TokenRootHit,
-    TokenRootInput, TokenRootsLexicalSessionServicePort, TokenRootsScratch, TokenRootsServicePort,
-    TokenRootsSessionServicePort,
+    TokenRootHitList, TokenRootInput, TokenRootsLexicalSessionServicePort, TokenRootsScratch,
+    TokenRootsServicePort, TokenRootsSessionServicePort,
 };
 use super::types::{
     AdmittedClauses, BucketEvalTarget, BucketQuery, FlatEvalCtx, FlatTokenRunner, NodeTokenEvalCtx,
@@ -17,7 +17,7 @@ use instrumentation::{Instruments, PointName};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SyntaxToken};
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SyntaxToken, SyntaxTokenList};
 use ryo_language::{ByteSpan, Count, Flag};
 use std::mem;
 
@@ -171,13 +171,13 @@ impl TokenRootsScratch {
         input: FlatTokenInput<'_>,
         out: &mut Vec<TokenRootHit>,
     ) -> Result<(), WalkError> {
-        if self.scratch_tokens.is_empty() {
+        if self.scratch_tokens.0.is_empty() {
             return Ok(());
         }
         let kind_count = Count(input.program.body.flat_token_dispatch.len());
         self.reset_flat_scratch(kind_count);
         self.populate_any_chunks(&input.program.body.flat_any_token_dispatch, active);
-        let tokens = mem::take(&mut self.scratch_tokens);
+        let tokens = mem::take(&mut self.scratch_tokens.0);
         let mut runner = FlatTokenRunner {
             active,
             program: input.program,
@@ -201,7 +201,7 @@ impl TokenRootsScratch {
                 }
             }
         }
-        self.scratch_tokens = tokens;
+        self.scratch_tokens.0 = tokens;
         res
     }
 }
@@ -232,7 +232,7 @@ impl<I: Instruments> TokenRootsServicePort for TokenRootsService<I> {
 
     fn new_scratch(&self) -> TokenRootsScratch {
         TokenRootsScratch {
-            scratch_tokens: Vec::new(),
+            scratch_tokens: SyntaxTokenList(Vec::new()),
             live_chunks: Vec::new(),
             kind_range: Vec::new(),
             touched_kinds: Vec::new(),
@@ -243,9 +243,12 @@ impl<I: Instruments> TokenRootsServicePort for TokenRootsService<I> {
     fn reset_file(&self, scratch: &mut TokenRootsScratch) {
         self.instruments
             .measure_leaf(PointName::from(module_path!()), || {
-                scratch.scratch_tokens.clear();
-                if scratch.scratch_tokens.capacity() > SCRATCH_TOKENS_RETAIN_CAP {
-                    scratch.scratch_tokens.shrink_to(SCRATCH_TOKENS_RETAIN_CAP);
+                scratch.scratch_tokens.0.clear();
+                if scratch.scratch_tokens.0.capacity() > SCRATCH_TOKENS_RETAIN_CAP {
+                    scratch
+                        .scratch_tokens
+                        .0
+                        .shrink_to(SCRATCH_TOKENS_RETAIN_CAP);
                 }
                 scratch.reset_flat_scratch(Count(0));
             });
@@ -325,21 +328,22 @@ impl<I: Instruments, L: LexicalFileServicePort> TokenRootsLexicalSessionServiceP
         &mut self,
         active: ActiveScreenView<'_>,
         input: FlatTokenInput<'_>,
-        out: &mut Vec<TokenRootHit>,
+        out: &mut TokenRootHitList,
     ) -> Result<(), WalkError> {
         self.owner
             .instruments
             .measure_leaf(PointName::from(module_path!()), || {
-                out.clear();
-                self.scratch.scratch_tokens.clear();
-                if self.scratch.scratch_tokens.capacity() > SCRATCH_TOKENS_RETAIN_CAP {
+                out.0.clear();
+                self.scratch.scratch_tokens.0.clear();
+                if self.scratch.scratch_tokens.0.capacity() > SCRATCH_TOKENS_RETAIN_CAP {
                     self.scratch
                         .scratch_tokens
+                        .0
                         .shrink_to(SCRATCH_TOKENS_RETAIN_CAP);
                 }
                 self.lexical
                     .file_tokens(input.selection, &mut self.scratch.scratch_tokens);
-                self.scratch.run_flat_tokens(active, input, out)
+                self.scratch.run_flat_tokens(active, input, &mut out.0)
             })
     }
 }
@@ -429,21 +433,22 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
         &mut self,
         active: ActiveScreenView<'_>,
         input: TokenRootInput<'_, T::Node>,
-        out: &mut Vec<TokenRootHit>,
+        out: &mut TokenRootHitList,
     ) -> Result<(), WalkError> {
         self.owner
             .instruments
             .measure_leaf(PointName::from(module_path!()), || {
-                out.clear();
+                out.0.clear();
                 if input.token_plan.all_owners_eligible == Flag::Lowered
                     && input.token_plan.owner_kind_mask[input.facts.kind] == Flag::Lowered
                 {
                     return Ok(());
                 }
-                self.scratch.scratch_tokens.clear();
-                if self.scratch.scratch_tokens.capacity() > SCRATCH_TOKENS_RETAIN_CAP {
+                self.scratch.scratch_tokens.0.clear();
+                if self.scratch.scratch_tokens.0.capacity() > SCRATCH_TOKENS_RETAIN_CAP {
                     self.scratch
                         .scratch_tokens
+                        .0
                         .shrink_to(SCRATCH_TOKENS_RETAIN_CAP);
                 }
                 self.tree.tokens(
@@ -451,7 +456,7 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
                     input.token_plan.selection,
                     &mut self.scratch.scratch_tokens,
                 );
-                if self.scratch.scratch_tokens.is_empty() {
+                if self.scratch.scratch_tokens.0.is_empty() {
                     return Ok(());
                 }
                 let owner_kind = input.facts.kind;
@@ -459,7 +464,7 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
                     input.ancestors.iter().map(|anc| anc.kind).collect();
                 let mut seen_kinds = KindMask::EMPTY;
                 let filter_exact_spans = active.has_exact_tok_spans == Flag::Raised;
-                for (ti, &tok) in self.scratch.scratch_tokens.iter().enumerate() {
+                for (ti, &tok) in self.scratch.scratch_tokens.0.iter().enumerate() {
                     let has_prior_same_kind = seen_kinds[tok.kind];
                     seen_kinds.extend([tok.kind]);
                     if filter_exact_spans
@@ -490,7 +495,7 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
                             tok.span.start,
                             input.line_starts,
                         );
-                        ctx.dispatch_bucket(bucket, line_num, out)?;
+                        ctx.dispatch_bucket(bucket, line_num, &mut out.0)?;
                     }
                     let any_bucket = &input.program.body.node_any_token_dispatch;
                     if fused::bucket_is_empty(any_bucket) == Flag::Lowered {
@@ -500,7 +505,7 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
                             tok.span.start,
                             input.line_starts,
                         );
-                        ctx.dispatch_bucket(any_bucket, line_num, out)?;
+                        ctx.dispatch_bucket(any_bucket, line_num, &mut out.0)?;
                     }
                 }
                 Ok(())
@@ -511,21 +516,22 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
         &mut self,
         active: ActiveScreenView<'_>,
         input: FlatTokenInput<'_>,
-        out: &mut Vec<TokenRootHit>,
+        out: &mut TokenRootHitList,
     ) -> Result<(), WalkError> {
         self.owner
             .instruments
             .measure_leaf(PointName::from(module_path!()), || {
-                out.clear();
-                self.scratch.scratch_tokens.clear();
-                if self.scratch.scratch_tokens.capacity() > SCRATCH_TOKENS_RETAIN_CAP {
+                out.0.clear();
+                self.scratch.scratch_tokens.0.clear();
+                if self.scratch.scratch_tokens.0.capacity() > SCRATCH_TOKENS_RETAIN_CAP {
                     self.scratch
                         .scratch_tokens
+                        .0
                         .shrink_to(SCRATCH_TOKENS_RETAIN_CAP);
                 }
                 self.tree
                     .file_tokens(input.selection, &mut self.scratch.scratch_tokens);
-                self.scratch.run_flat_tokens(active, input, out)
+                self.scratch.run_flat_tokens(active, input, &mut out.0)
             })
     }
 }

@@ -1,12 +1,13 @@
 //! Required substring needle extraction and upward lifting for `CompiledShape` gates.
 
-use super::{classify, gates_needles_facts};
+use super::{classify, gates_needles_facts, search_build};
 use crate::direct_match::concepts::compiler_screening::types::{ByteVec, LiftFrame, NeedleLifter};
 use crate::direct_match::concepts::compiler_shape::types::{FirstByteMask, WordSlice};
 use crate::direct_match::concepts::program_ir::schema::CompiledShape;
 use crate::direct_match::concepts::vm_ir::schema::{
     CompiledNeedle, CompiledRegex, OpSpellingFilter, RequiredNeedle,
 };
+use crate::direct_match::concepts::vm_search::schema::SingleNeedleBytes;
 use ryo_language::{Count, Flag};
 use ryo_plan::pattern_plan::types::Navigation;
 use ryo_relations::description::types::ProviderCapabilities;
@@ -30,11 +31,7 @@ fn add_byte_set(mut lifter: NeedleLifter, alts: WordSlice<'_>) -> NeedleLifter {
             lifter.last_added = Flag::Lowered;
             return lifter;
         }
-        let needle = match alt.as_ref() {
-            [] => CompiledNeedle::Empty,
-            [single] => CompiledNeedle::Byte(*single),
-            slice => CompiledNeedle::from(Box::<[u8]>::from(slice)),
-        };
+        let needle = search_build::build_compiled_needle(SingleNeedleBytes(alt.as_ref()));
         lifter.scratch.push(needle);
     }
     if !lifter.scratch.is_empty() {
@@ -86,11 +83,8 @@ fn collect_shape_local(
             CompiledRegex::StartsWith(prefix) | CompiledRegex::EndsWith(prefix)
                 if !prefix.is_empty() =>
             {
-                let needle = match prefix.as_ref() {
-                    [] => CompiledNeedle::Empty,
-                    [single] => CompiledNeedle::Byte(*single),
-                    slice => CompiledNeedle::from(Box::<[u8]>::from(slice)),
-                };
+                let needle =
+                    search_build::build_compiled_needle(SingleNeedleBytes(prefix.as_ref()));
                 classify::add_needle(
                     &mut lifter.active_local,
                     RequiredNeedle::AnyOf(Box::new([needle])),
@@ -104,11 +98,9 @@ fn collect_shape_local(
             }
             CompiledRegex::PrefixAsciiClass(data) => {
                 if !data.prefix.is_empty() {
-                    let needle = match data.prefix.as_ref() {
-                        [] => CompiledNeedle::Empty,
-                        [single] => CompiledNeedle::Byte(*single),
-                        slice => CompiledNeedle::from(Box::<[u8]>::from(slice)),
-                    };
+                    let needle = search_build::build_compiled_needle(SingleNeedleBytes(
+                        data.prefix.as_ref(),
+                    ));
                     classify::add_needle(
                         &mut lifter.active_local,
                         RequiredNeedle::AnyOf(Box::new([needle])),

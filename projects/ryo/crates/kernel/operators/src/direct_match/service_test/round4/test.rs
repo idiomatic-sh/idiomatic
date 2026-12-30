@@ -13,7 +13,7 @@ use super::super::harness::fixtures::{
 };
 use crate::compare::schema::{
     CompareCell, CompiledExtractColumn, CompiledExtractSpec, ExtractProgram, ExtractRelationHeader,
-    ExtractedRow,
+    ExtractedRow, ExtractedRowList,
 };
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
@@ -279,12 +279,13 @@ fn r4_p0_08_screened_invalid_file_during_extract_never_fabricates_accepted()
     assert_eq!(outcome.acceptance, SyntaxAcceptance::Rejected);
     assert_eq!(outcome.hits.len(), 0);
     assert_eq!(rows.len(), 0);
+    let mut err_rows = ExtractedRowList(Vec::new());
     assert_eq!(
         exec.extract_rows(
             &extract_prog,
             FileContext::from("invalid.py"),
             ByteSlice::from(&invalid_src[..]),
-            &mut rows,
+            &mut err_rows,
         ),
         Err(WalkError::Rejected)
     );
@@ -528,7 +529,7 @@ fn r2_p0_14_audit_comments_uses_shared_evaluator_between_execute_and_extract()
             ByteSlice::from(&src[..]),
         )?
         .hits;
-    let mut rows = Vec::new();
+    let mut rows = ExtractedRowList(Vec::new());
     exec.extract_rows(
         &extract_prog,
         FileContext::from("audit.py"),
@@ -537,7 +538,7 @@ fn r2_p0_14_audit_comments_uses_shared_evaluator_between_execute_and_extract()
     )?;
     assert_eq!(hits.len(), 1);
     assert_eq!((hits[0].start.0, hits[0].end.0), (3, 23));
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].row.cells.as_ref(), &[CompareCell::Number(3)]);
+    assert_eq!(rows.0.len(), 1);
+    assert_eq!(rows.0[0].row.cells.as_ref(), &[CompareCell::Number(3)]);
     Ok(())
 }

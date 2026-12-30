@@ -5,7 +5,8 @@ use super::concepts::compare_executor::interface::CompareExecutorServicePort;
 use super::errors::{CompareCompileError, CompareExecError};
 use super::interface::CompareServicePort;
 use super::schema::{
-    CompareHit, CompareProgram, ExtractProgram, ExtractRelationHeader, ExtractedRow, RelationSet,
+    CompareHitList, CompareProgram, ExtractProgram, ExtractRelationHeader, ExtractedRow,
+    RelationSet, RelationSetList,
 };
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort;
 use crate::direct_match::schema::DirectProgram;
@@ -105,7 +106,7 @@ where
         &self,
         program: &CompareProgram,
         tables: &[RelationSet],
-    ) -> Result<Vec<CompareHit>, CompareExecError> {
+    ) -> Result<CompareHitList, CompareExecError> {
         self.instruments
             .measure(PointName::from(module_path!()), || {
                 self.compare_executor.execute_program(program, tables)
@@ -128,7 +129,7 @@ where
         &self,
         program: &ExtractProgram,
         rows: &[ExtractedRow],
-    ) -> Result<Vec<RelationSet>, CompareExecError> {
+    ) -> Result<RelationSetList, CompareExecError> {
         self.instruments
             .measure(PointName::from(module_path!()), || {
                 let mut counts = vec![0_usize; program.relations.len()];
@@ -169,7 +170,7 @@ where
                         .rows
                         .extend_from_slice(std::slice::from_ref(&extracted.row));
                 }
-                Ok(tables)
+                Ok(RelationSetList(tables))
             })
     }
 

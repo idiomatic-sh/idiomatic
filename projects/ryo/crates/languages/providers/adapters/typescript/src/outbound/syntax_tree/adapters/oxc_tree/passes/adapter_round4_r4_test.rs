@@ -15,7 +15,8 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, KindMask, NodeFacts, NodeInterest, OperatorTag, TokenSelection, WalkDecision,
+    AbsentNodeMask, KindMask, NodeFacts, NodeInterest, OperatorTag, SyntaxTokenList,
+    TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
@@ -620,9 +621,9 @@ impl<T: SyntaxTreeServicePort> PreorderVisitorServicePort<T::Node> for DeferredA
             OperatorTag::Absent,
             "deferred binary operator tag must resolve"
         );
-        let mut toks = Vec::new();
+        let mut toks = SyntaxTokenList(Vec::new());
         self.tree.tokens(node, TokenSelection::All, &mut toks);
-        assert!(!toks.is_empty(), "deferred ancestor tokens must resolve");
+        assert!(!toks.0.is_empty(), "deferred ancestor tokens must resolve");
         self.out.verified_bin_ancestors += 1;
         Ok(WalkDecision::Descend)
     }

@@ -3,18 +3,23 @@
 use super::factory;
 use super::interface::CompilerServicePort;
 use crate::direct_match::concepts::compiler_dag_ir::types::{FieldNodeMask, IrNodeIdx};
+use crate::direct_match::concepts::compiler_screening::types::BucketScope;
 use crate::direct_match::concepts::compiler_shape::types::ClauseU16;
 use crate::direct_match::concepts::compiler_trie::constants::NO_FIELD_BIND;
 use crate::direct_match::concepts::compiler_trie::schema::FieldBindNode;
 use crate::direct_match::concepts::compiler_trie::types::{FieldBindIdx, TrailSlot, TrieArenaIdx};
 use crate::direct_match::concepts::compiler_vm::schema::{LeafOverrideEntry, PreparedLeafPatch};
-use crate::direct_match::concepts::vm_ir::schema::{CLAUSE_FAST_GATE_EMPTY, EdgeId};
+use crate::direct_match::concepts::vm_ir::schema::{
+    CLAUSE_FAST_GATE_EMPTY, ClauseId, CompiledNeedle, EdgeId,
+};
 use crate::direct_match::concepts::vm_ops::schema::VmOp;
 use crate::direct_match::concepts::vm_search::schema::{
     BoundedRegexPattern, BoundedRegexPatterns, ByteNeedles, RegexPattern, SearchBuildError,
     SingleNeedleBytes,
 };
-use crate::direct_match::concepts::vm_trie::schema::{LeafOverride, SplitKey, TrieNode};
+use crate::direct_match::concepts::vm_trie::schema::{
+    ClauseSet, LeafOverride, MultiLeafData, SplitKey, TrieNode,
+};
 use crate::direct_match::errors::DirectCompileError;
 use instrumentation::Off;
 use ryo_language::{FieldCode, KindBits, SyntaxProperty};
@@ -34,6 +39,7 @@ use ryo_table::table::types::Count;
 mod capabilities;
 mod exec_parity;
 mod trie_and_screening;
+mod verify;
 
 const fn normalized_caps() -> ProviderCapabilities {
     ProviderCapabilities {
@@ -534,6 +540,7 @@ fn r8_p0_5_leaf_patch_invariants_fail_closed_with_invalid_capture() {
         super::service::patch_trie_leaf_node_for_test(
             &mut direct_missing,
             &[CLAUSE_FAST_GATE_EMPTY],
+            &[],
             PreparedLeafPatch::Single(LeafOverrideEntry {
                 cid: ClauseU16(2),
                 leaf_override: LeafOverride::Direct(0),
@@ -546,6 +553,7 @@ fn r8_p0_5_leaf_patch_invariants_fail_closed_with_invalid_capture() {
         super::service::patch_trie_leaf_node_for_test(
             &mut resume_missing,
             &[CLAUSE_FAST_GATE_EMPTY],
+            &[],
             PreparedLeafPatch::Single(LeafOverrideEntry {
                 cid: ClauseU16(2),
                 leaf_override: LeafOverride::Resume(0),
@@ -560,6 +568,7 @@ fn r8_p0_5_leaf_patch_invariants_fail_closed_with_invalid_capture() {
         super::service::patch_trie_leaf_node_for_test(
             &mut mismatched,
             &[CLAUSE_FAST_GATE_EMPTY, CLAUSE_FAST_GATE_EMPTY],
+            &[],
             PreparedLeafPatch::Single(LeafOverrideEntry {
                 cid: ClauseU16(1),
                 leaf_override: LeafOverride::Direct(0),
@@ -599,4 +608,157 @@ fn r8_p0_5_leaf_patch_invariants_fail_closed_with_invalid_capture() {
         ),
         Err(DirectCompileError::InvalidCapture)
     );
+}
+
+#[test]
+fn r9_p1_7_compiled_needle_builds_via_search_build_and_boxes_finder() {
+    let multi = super::service::build_compiled_needle_for_test(SingleNeedleBytes(b"abc"));
+    assert!(matches!(multi, CompiledNeedle::Finder(_, _)));
+    assert_eq!(multi.as_ref(), b"abc");
+    assert!(matches!(
+        super::service::build_compiled_needle_for_test(SingleNeedleBytes(b"x")),
+        CompiledNeedle::Byte(b'x')
+    ));
+    assert!(matches!(
+        super::service::build_compiled_needle_for_test(SingleNeedleBytes(b"")),
+        CompiledNeedle::Empty
+    ));
+}
+
+#[test]
+fn r9_p0_4_multi_leaf_override_and_gate_invariants_fail_closed() -> Result<(), DirectCompileError> {
+    let clauses = ClauseSet {
+        word0: 0,
+        mask0: 0b11_u64,
+        extra: Box::new([]),
+    };
+    let make_multi = || {
+        TrieNode::Leaf(MultiLeafData {
+            clauses: clauses.clone(),
+            overrides_start: 0,
+            overrides_len: 0,
+        })
+    };
+    let three_gates = [CLAUSE_FAST_GATE_EMPTY; 3];
+    let ov = |cid: u16, leaf_override: LeafOverride| LeafOverrideEntry {
+        cid: ClauseU16(cid),
+        leaf_override,
+    };
+    let foreign = [ov(2, LeafOverride::Direct(0))];
+    let valid = [ov(0, LeafOverride::Direct(0))];
+    let dup = [
+        ov(0, LeafOverride::Direct(0)),
+        ov(0, LeafOverride::Resume(1)),
+    ];
+    let mut scratch = Vec::new();
+
+    // 1. Multi-leaf {0, 1} given override for valid clause ID 2 fails closed in commit and patch.
+    assert_eq!(
+        super::service::commit_multi_leaf_overrides_for_test(
+            &clauses,
+            &three_gates,
+            &foreign,
+            &mut scratch,
+        )
+        .err(),
+        Some(DirectCompileError::InvalidCapture)
+    );
+    assert_eq!(
+        super::service::patch_trie_leaf_node_for_test(
+            &mut make_multi(),
+            &three_gates,
+            &foreign,
+            PreparedLeafPatch::Multi { start: 0, len: 1 },
+        ),
+        Err(DirectCompileError::InvalidCapture)
+    );
+
+    // 2. Missing fast_gates entry, duplicate cid, and OOB override slice all fail closed.
+    assert_eq!(
+        super::service::commit_multi_leaf_overrides_for_test(
+            &clauses,
+            &[CLAUSE_FAST_GATE_EMPTY],
+            &valid,
+            &mut scratch,
+        )
+        .err(),
+        Some(DirectCompileError::InvalidCapture)
+    );
+    assert_eq!(
+        super::service::patch_trie_leaf_node_for_test(
+            &mut make_multi(),
+            &[CLAUSE_FAST_GATE_EMPTY],
+            &valid,
+            PreparedLeafPatch::Multi { start: 0, len: 1 },
+        ),
+        Err(DirectCompileError::InvalidCapture)
+    );
+    assert_eq!(
+        super::service::commit_multi_leaf_overrides_for_test(
+            &clauses,
+            &three_gates,
+            &dup,
+            &mut scratch,
+        )
+        .err(),
+        Some(DirectCompileError::InvalidCapture)
+    );
+    assert_eq!(
+        super::service::patch_trie_leaf_node_for_test(
+            &mut make_multi(),
+            &three_gates,
+            &valid,
+            PreparedLeafPatch::Multi { start: 0, len: 2 },
+        ),
+        Err(DirectCompileError::InvalidCapture)
+    );
+
+    // 3. Valid multi-leaf commit + patch succeeds.
+    let patch = super::service::commit_multi_leaf_overrides_for_test(
+        &clauses,
+        &[CLAUSE_FAST_GATE_EMPTY; 2],
+        &valid,
+        &mut scratch,
+    )?;
+    let mut leaf_ok = make_multi();
+    super::service::patch_trie_leaf_node_for_test(
+        &mut leaf_ok,
+        &[CLAUSE_FAST_GATE_EMPTY; 2],
+        &scratch,
+        patch,
+    )?;
+    assert!(matches!(
+        leaf_ok,
+        TrieNode::Leaf(MultiLeafData {
+            overrides_start: 0,
+            overrides_len: 1,
+            ..
+        })
+    ));
+    Ok(())
+}
+
+#[test]
+fn r9_p0_4_fused_dispatch_refuses_missing_gate() -> Result<(), DirectCompileError> {
+    let compiler = factory::new(Off);
+    let plan = single_clause_plan(
+        node_shape(1, Vec::new(), Vec::new(), CaptureMode::Project),
+        Vec::new(),
+    );
+    let prog = compiler.compile_with_capabilities(&[], normalized_caps(), &[plan])?;
+    assert_eq!(
+        super::service::build_fused_bucket_for_test(
+            &prog.body.clauses,
+            &[],
+            &[ClauseId(0)],
+            BucketScope::KindIndexed,
+        )
+        .err(),
+        Some(DirectCompileError::InvalidCapture)
+    );
+    assert_eq!(
+        super::service::build_line_dispatch_for_test(&prog.body.clauses, &[], &[ClauseId(0)]).err(),
+        Some(DirectCompileError::InvalidCapture)
+    );
+    Ok(())
 }

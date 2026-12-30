@@ -10,10 +10,11 @@ use crate::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use crate::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, DirectiveEffect, DirectiveTarget, FieldChild,
-    FileSemanticSummary, NodeFacts, NodeInterest, NodeLookup, NodeOperator, OperatorTag,
-    SEMANTIC_SUMMARY_EMPTY, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxFactBytes,
-    SyntaxToken, TokenKindMasks, TokenSelection, TokenSignificance, WalkDecision,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, DirectiveEffect, DirectiveTarget,
+    FieldChild, FileSemanticSummary, NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator,
+    OperatorTag, SEMANTIC_SUMMARY_EMPTY, ScopedDirective, ScopedDirectiveList, SemanticEdge,
+    SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks, TokenSelection,
+    TokenSignificance, WalkDecision,
 };
 use crate::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -45,6 +46,9 @@ enum CapFault {
     DirectiveSpanOutOfBounds,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct TestNode(usize);
+
 struct CapTree<'a> {
     lines: &'a [ByteSpan],
     source: &'a [u8],
@@ -59,34 +63,35 @@ impl<'a, 't, V> From<(&'a CapTree<'t>, &'a mut V)> for CapWalk<'a, 't, V> {
     }
 }
 
-impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort for CapWalk<'_, '_, V> {
+impl<V: PreorderVisitorServicePort<TestNode>> PreorderWalkServicePort for CapWalk<'_, '_, V> {
     fn run(self) -> Result<(), WalkError> {
-        let root_facts = self.0.node(0_usize);
+        let root_facts = self.0.node(TestNode(0_usize));
         if self.1.interest(root_facts.kind) == NodeInterest::Visit
-            && self.1.enter(0_usize, root_facts)? != WalkDecision::SkipSubtree
+            && self.1.enter(TestNode(0_usize), root_facts)? != WalkDecision::SkipSubtree
         {
             for idx in 1_usize..=self.0.lines.len() {
-                self.1.visit_leaf(idx, self.0.node(idx))?;
+                self.1
+                    .visit_leaf(TestNode(idx), self.0.node(TestNode(idx)))?;
             }
-            self.1.leave(0_usize);
+            self.1.leave(TestNode(0_usize));
         }
         Ok(())
     }
 }
 
 impl<'t> SyntaxTreeServicePort for CapTree<'t> {
-    type Node = usize;
+    type Node = TestNode;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = CapWalk<'a, 't, V>
     where
         Self: 'a;
 
     fn root(&self) -> Self::Node {
-        0_usize
+        TestNode(0_usize)
     }
 
     fn node(&self, node: Self::Node) -> NodeFacts {
-        if node == 0_usize {
+        if node.0 == 0_usize {
             let end = u32::try_from(self.source.len()).unwrap_or(u32::MAX);
             return NodeFacts {
                 kind: KindBits(1_u16),
@@ -102,7 +107,7 @@ impl<'t> SyntaxTreeServicePort for CapTree<'t> {
             kind: KindBits(2_u16),
             field: FieldCode::NO_FIELD,
             tag: OperatorTag::Absent,
-            span: self.lines[node - 1_usize],
+            span: self.lines[node.0 - 1_usize],
         }
     }
 
@@ -116,20 +121,20 @@ impl<'t> SyntaxTreeServicePort for CapTree<'t> {
         property: SyntaxProperty,
     ) -> Result<SyntaxFactBytes<'_>, WalkError> {
         if property == SyntaxProperty::StaticName {
-            if node == 0_usize {
+            if node.0 == 0_usize {
                 return Ok(SyntaxFactBytes::Absent);
             }
-            let span = self.lines[node - 1_usize];
+            let span = self.lines[node.0 - 1_usize];
             let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
             let end = usize::try_from(u32::from(span.end)).unwrap_or(0_usize);
             Ok(SyntaxFactBytes::Borrowed(ByteSlice::from(
                 &self.source[start..end],
             )))
         } else if property == SyntaxProperty::ExpressionKey {
-            if node == 0_usize || matches!(self.fault, CapFault::ExpressionKeyBytesMismatch) {
+            if node.0 == 0_usize || matches!(self.fault, CapFault::ExpressionKeyBytesMismatch) {
                 return Ok(SyntaxFactBytes::Absent);
             }
-            let span = self.lines[node - 1_usize];
+            let span = self.lines[node.0 - 1_usize];
             let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
             let end = usize::try_from(u32::from(span.end)).unwrap_or(0_usize);
             Ok(SyntaxFactBytes::Borrowed(ByteSlice::from(
@@ -141,7 +146,7 @@ impl<'t> SyntaxTreeServicePort for CapTree<'t> {
     }
 
     fn is_leaf(&self, node: Self::Node) -> Flag {
-        if node == 0_usize {
+        if node.0 == 0_usize {
             Flag::Lowered
         } else {
             Flag::Raised
@@ -156,24 +161,24 @@ impl<'t> SyntaxTreeServicePort for CapTree<'t> {
         NodeOperator::Absent
     }
 
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        if node == 0_usize {
-            out.extend(1_usize..=self.lines.len());
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
+        if node.0 == 0_usize {
+            out.0.extend((1_usize..=self.lines.len()).map(TestNode));
         }
     }
 
-    fn field_children(&self, _: Self::Node, _: FieldCode, _: &mut Vec<Self::Node>) {}
+    fn field_children(&self, _: Self::Node, _: FieldCode, _: &mut NodeList<Self::Node>) {}
 
     fn field_child(&self, _: Self::Node, _: FieldCode) -> FieldChild<Self::Node> {
         FieldChild::Absent
     }
 
-    fn tokens(&self, node: Self::Node, _: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        if node > 0_usize {
-            out.push(SyntaxToken {
+    fn tokens(&self, node: Self::Node, _: TokenSelection, out: &mut SyntaxTokenList) {
+        if node.0 > 0_usize {
+            out.0.push(SyntaxToken {
                 kind: KindBits(3_u16),
                 field: FieldCode::NO_FIELD,
-                span: self.lines[node - 1_usize],
+                span: self.lines[node.0 - 1_usize],
                 significance: TokenSignificance::Significant,
             });
         }
@@ -184,21 +189,21 @@ impl<'t> SyntaxTreeServicePort for CapTree<'t> {
         node: Self::Node,
         _: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         token_collector::factory::new(Off, self).collect_span_tokens(node, selection, out);
     }
 
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         token_collector::factory::new(Off, self).collect_file_tokens(selection, out);
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         if property == SyntaxProperty::StaticName {
-            if node == 0_usize {
+            if node.0 == 0_usize {
                 return Ok(SyntaxValue::Absent);
             }
-            let span = self.lines[node - 1_usize];
+            let span = self.lines[node.0 - 1_usize];
             let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
             let end = usize::try_from(u32::from(span.end)).unwrap_or(0_usize);
             Ok(SyntaxValue::Text(
@@ -210,10 +215,10 @@ impl<'t> SyntaxTreeServicePort for CapTree<'t> {
             if matches!(self.fault, CapFault::SupportedReturnsUnsupported) {
                 return Err(WalkError::Unsupported);
             }
-            if node == 0_usize {
+            if node.0 == 0_usize {
                 return Ok(SyntaxValue::Absent);
             }
-            let span = self.lines[node - 1_usize];
+            let span = self.lines[node.0 - 1_usize];
             let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
             let end = usize::try_from(u32::from(span.end)).unwrap_or(0_usize);
             Ok(SyntaxValue::Expression(ExpressionKey {
@@ -238,8 +243,8 @@ impl<'t> SyntaxTreeServicePort for CapTree<'t> {
         Err(WalkError::Unsupported)
     }
 
-    fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>) {
-        out.clear();
+    fn semantic_diagnostics(&self, out: &mut DiagnosticSpanList) {
+        out.0.clear();
     }
 
     fn absent_node_mask(&self) -> AbsentNodeMask {
@@ -262,14 +267,14 @@ impl<'t> SyntaxTreeServicePort for CapTree<'t> {
         offset
     }
 
-    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
+    fn scoped_directives(&self, out: &mut ScopedDirectiveList) {
         let len = u32::try_from(self.source.len()).unwrap_or(u32::MAX);
         let end = if matches!(self.fault, CapFault::DirectiveSpanOutOfBounds) {
             len.saturating_add(10_u32)
         } else {
             len
         };
-        out.push(ScopedDirective {
+        out.0.push(ScopedDirective {
             scope: ByteSpan {
                 start: 0_u32.into(),
                 end: end.into(),
@@ -287,9 +292,9 @@ impl<'t> SyntaxTreeServicePort for CapTree<'t> {
         }
     }
 
-    fn binding_nodes(&self, _: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+    fn binding_nodes(&self, _: BindingNodeFilter, out: &mut NodeList<Self::Node>) {
         if !self.lines.is_empty() {
-            out.push(1_usize);
+            out.0.push(TestNode(1_usize));
         }
     }
 
@@ -305,7 +310,7 @@ impl<'t> SyntaxTreeServicePort for CapTree<'t> {
         &self,
         _: Self::Node,
         _: SemanticEdge,
-        _: &mut Vec<Self::Node>,
+        _: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
@@ -315,24 +320,21 @@ impl<'t> SyntaxTreeServicePort for CapTree<'t> {
     }
 }
 
+struct CapStorage(Vec<ByteSpan>);
 struct CapProvider(CapFault);
-struct CapSession<'a, C>(CapFault, &'a mut C, &'a mut Vec<ByteSpan>);
+struct CapSession<'a, C>(CapFault, &'a mut C, &'a mut CapStorage);
 
-impl<'a, C> From<(&'a CapProvider, TreeSessionContext<'a, C, Vec<ByteSpan>>)>
-    for CapSession<'a, C>
-{
-    fn from(
-        (provider, context): (&'a CapProvider, TreeSessionContext<'a, C, Vec<ByteSpan>>),
-    ) -> Self {
+impl<'a, C> From<(&'a CapProvider, TreeSessionContext<'a, C, CapStorage>)> for CapSession<'a, C> {
+    fn from((provider, context): (&'a CapProvider, TreeSessionContext<'a, C, CapStorage>)) -> Self {
         Self(provider.0, context.consumer, context.storage)
     }
 }
 
 impl SyntaxTreeProviderServicePort for CapProvider {
-    type Storage = Vec<ByteSpan>;
+    type Storage = CapStorage;
 
     fn storage(&self) -> Self::Storage {
-        Vec::new()
+        CapStorage(Vec::new())
     }
 
     fn grammar(&self) -> WalkVocabulary {
@@ -374,12 +376,12 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for CapSession<'_,
         source: ByteSlice<'_>,
     ) -> Result<SyntaxAcceptance, WalkError> {
         let bytes: &[u8] = source.into();
-        self.2.clear();
-        self.2.shrink_to(256_usize);
+        self.2.0.clear();
+        self.2.0.shrink_to(256_usize);
         let mut start = 0_usize;
         for (idx, &byte) in bytes.iter().enumerate() {
             if byte == b'\n' {
-                self.2.push(ByteSpan {
+                self.2.0.push(ByteSpan {
                     start: u32::try_from(start).unwrap_or(u32::MAX).into(),
                     end: u32::try_from(idx).unwrap_or(u32::MAX).into(),
                 });
@@ -387,7 +389,7 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for CapSession<'_,
             }
         }
         let tree = CapTree {
-            lines: self.2,
+            lines: &self.2.0,
             source: bytes,
             fault: self.0,
         };

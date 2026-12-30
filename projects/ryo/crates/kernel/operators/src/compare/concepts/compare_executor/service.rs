@@ -1,7 +1,7 @@
 //! Profiled Stage-2 comparison executor service implementation.
 
 use super::super::super::errors::CompareExecError;
-use super::super::super::schema::{CompareHit, CompareProgram, RelationSet};
+use super::super::super::schema::{CompareHitList, CompareProgram, RelationSet};
 use super::interface::CompareExecutorServicePort;
 #[cfg(test)]
 use super::types::ExecutedProgramWithStats;
@@ -40,10 +40,10 @@ impl<I: Instruments> CompareExecutorServicePort for CompareExecutorService<I> {
         &self,
         program: &CompareProgram,
         tables: &[RelationSet],
-    ) -> Result<Vec<CompareHit>, CompareExecError> {
+    ) -> Result<CompareHitList, CompareExecError> {
         self.instruments
             .measure(PointName::from(module_path!()), || {
-                program::execute_program(program, tables)
+                program::execute_program(program, tables).map(CompareHitList)
             })
     }
 

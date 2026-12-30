@@ -21,7 +21,7 @@ use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePor
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    MaskAvailability, SyntaxToken, TokenSelection,
+    MaskAvailability, NodeList, SyntaxTokenList, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -60,21 +60,21 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DictConstantWalk<'_, T> {
         let dict_kind = syntax_types::kind_bits(Kind::Node(Node::Dict));
         let keys_field = FieldCode::from(Field::Keys);
         let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             if self.1.node(node).kind == dict_kind {
-                kids.clear();
+                kids.0.clear();
                 self.1.field_children(node, keys_field, &mut kids);
-                for &key in &kids {
+                for &key in &kids.0 {
                     self.0
                         .keys
                         .push(self.1.fact(key, SyntaxProperty::ConstantKey)?);
                 }
                 break;
             }
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            for &ch in kids.iter().rev() {
+            for &ch in kids.0.iter().rev() {
                 stack.push(ch);
             }
         }
@@ -282,7 +282,7 @@ struct RejectedLexicalAuditConsumer {
     diagnostics: Vec<ByteSpan>,
     ast_walks: usize,
     lexical_walks: usize,
-    tokens: Vec<SyntaxToken>,
+    tokens: SyntaxTokenList,
     comment_count: usize,
     has_comment_token: Flag,
     masks_supported: bool,
@@ -338,7 +338,7 @@ impl<L: LexicalFileServicePort> TreeWalkServicePort for RejectedLexWalk<'_, L> {
         let masks = self.1.token_kind_masks();
         self.0.masks_supported = masks.availability == MaskAvailability::Supported
             && masks.present[comment_kind] == Flag::Raised;
-        if let Some(&first_tok) = self.0.tokens.first() {
+        if let Some(&first_tok) = self.0.tokens.0.first() {
             self.0.unsupported_token_fact_refused =
                 self.1.token_fact(first_tok, SyntaxProperty::DecorationItem)
                     == Err(WalkError::Unsupported);
@@ -360,7 +360,7 @@ fn codex_round6_rejected_lexical_file_uses_lexical_walk_without_fake_ast() {
         diagnostics: Vec::new(),
         ast_walks: 0_usize,
         lexical_walks: 0_usize,
-        tokens: Vec::new(),
+        tokens: SyntaxTokenList(Vec::new()),
         comment_count: 0_usize,
         has_comment_token: Flag::Lowered,
         masks_supported: false,
@@ -376,7 +376,7 @@ fn codex_round6_rejected_lexical_file_uses_lexical_walk_without_fake_ast() {
     );
     assert_eq!(consumer.ast_walks, 0_usize);
     assert_eq!(consumer.lexical_walks, 1_usize);
-    assert!(!consumer.tokens.is_empty(), "real lexed tokens exposed");
+    assert!(!consumer.tokens.0.is_empty(), "real lexed tokens exposed");
     assert_eq!(consumer.comment_count, 1_usize, "real comments exposed");
     assert_eq!(consumer.has_comment_token, Flag::Raised);
     assert!(consumer.masks_supported);

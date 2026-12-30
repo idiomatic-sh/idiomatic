@@ -1,5 +1,6 @@
 //! Compile-time search automaton and SIMD finder constructors for `vm_search` wrappers.
 
+use crate::direct_match::concepts::vm_ir::schema::CompiledNeedle;
 use crate::direct_match::concepts::vm_search::schema::{
     BoundedRegexPattern, BoundedRegexPatterns, ByteNeedles, CompiledAsciiCiMultiNeedle,
     CompiledByteFinder, CompiledByteRegex, CompiledByteRegexSet, CompiledMultiNeedle,
@@ -66,6 +67,18 @@ pub(super) fn build_ascii_ci_multi_needle(
 #[inline]
 pub(super) fn build_byte_finder(needle: SingleNeedleBytes<'_>) -> CompiledByteFinder {
     CompiledByteFinder(Finder::new(needle.0).into_owned())
+}
+
+/// Compile a raw byte slice into a compact [`CompiledNeedle`] with a boxed SIMD finder for multi-byte needles.
+pub(super) fn build_compiled_needle(needle: SingleNeedleBytes<'_>) -> CompiledNeedle {
+    match needle.0 {
+        [] => CompiledNeedle::Empty,
+        [single] => CompiledNeedle::Byte(*single),
+        slice => {
+            let finder = build_byte_finder(needle);
+            CompiledNeedle::Finder(Box::<[u8]>::from(slice), Box::new(finder))
+        }
+    }
 }
 
 /// Compile a 2-level SIMD Teddy multi-needle index with per-needle `memmem` finders.

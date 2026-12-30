@@ -17,7 +17,8 @@ use super::super::super::concepts::vm_ir::schema::{ClauseId, SourceBytes};
 use super::super::super::concepts::{compiler, evaluator, flow_reachability};
 use super::super::super::schema::{BoundSlot, DirectHit, FileContext, NodeIdentity};
 use super::super::harness::fixtures::{
-    self as harness, DirectTestError, FixtureNode, FixtureProvider, FixtureTree, QuietKit,
+    self as harness, DirectTestError, FixtureNode, FixtureNodeId, FixtureProvider, FixtureTree,
+    QuietKit,
 };
 use crate::compare::schema::{CompareCell, CompiledExtractColumn, CompiledExtractSpec};
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, OperatorTag};
@@ -362,7 +363,7 @@ where
             reads: Box::new([]),
         }]),
     }];
-    let push_single_root = |slab: &mut MatchedHits<usize>, index: usize| {
+    let push_single_root = |slab: &mut MatchedHits<FixtureNodeId>, index: usize| {
         let facts = provider.nodes[index].facts;
         let start = SlabStart(u32::try_from(slab.bindings.len()).unwrap_or(0));
         slab.bindings.push(BoundSlot {
@@ -375,7 +376,7 @@ where
             start: facts.span.start,
             end: facts.span.end,
             field_index: Count(0),
-            node: DirectBoundNode::Node(index),
+            node: DirectBoundNode::Node(FixtureNodeId(index)),
             anc_ref: AncKindsRef::None,
         });
         slab.headers.push(HitHeader {
@@ -449,9 +450,12 @@ where
         bindings: Vec::new(),
         anc_counts: Vec::new(),
     })?;
-    assert_eq!(extracted.len(), 2);
-    assert_eq!(extracted[0].row.cells.as_ref(), &[CompareCell::Number(0)]);
-    assert_eq!(extracted[1].row.cells.as_ref(), &[CompareCell::Number(11)]);
+    assert_eq!(extracted.0.len(), 2);
+    assert_eq!(extracted.0[0].row.cells.as_ref(), &[CompareCell::Number(0)]);
+    assert_eq!(
+        extracted.0[1].row.cells.as_ref(),
+        &[CompareCell::Number(11)]
+    );
     Ok(())
 }
 

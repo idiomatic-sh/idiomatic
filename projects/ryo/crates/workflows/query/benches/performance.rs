@@ -28,7 +28,7 @@ fn main() -> Result<(), ReplayError> {
         query_replay::replay_workflow(kit.at_point("query.batch_single"))
     })?;
     suite.run_with::<StreamSinkReplay, _>(&manifest, |kit| {
-        query_replay::replay_workflow(kit.at_point("query.stream_sink"))
+        query_replay::replay_workflow_streaming(kit.at_point("query.stream_sink_chunk"))
     })?;
     let cache_dir = tempfile::tempdir()
         .map_err(|err| ReplayError::new(format!("cache replay tempdir failed: {err}")))?;

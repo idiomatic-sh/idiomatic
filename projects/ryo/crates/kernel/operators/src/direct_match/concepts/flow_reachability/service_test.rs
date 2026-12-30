@@ -1,5 +1,5 @@
 //! Boundaries of a region and repeated visits.
-use super::interface::FlowReachabilityServicePort;
+use super::interface::{FlowPathSpanList, FlowReachabilityServicePort};
 use instrumentation::Off;
 use ryo_language::FlowOperator;
 use ryo_language::connection::errors::WalkError;
@@ -66,7 +66,7 @@ fn check(evaluator: &impl FlowReachabilityServicePort) {
             &query(OccurrenceTest::Repeated),
             owner
         ),
-        Ok(vec![site(6, 1).span])
+        Ok(FlowPathSpanList(vec![site(6, 1).span]))
     );
     assert_eq!(
         evaluator.paths(
@@ -75,7 +75,7 @@ fn check(evaluator: &impl FlowReachabilityServicePort) {
             &query(OccurrenceTest::Missing),
             owner
         ),
-        Ok(vec![])
+        Ok(FlowPathSpanList(vec![]))
     );
     assert_eq!(
         evaluator.paths(&graph, 1_usize.into(), &BoundPathQuery::Void, owner),
@@ -104,7 +104,7 @@ fn ignores_independent_entries_and_terminates_on_cycles() {
     graph.blocks[0].edges = vec![(FlowEdge::Control, 0_usize.into())];
     assert_eq!(
         evaluator.paths(&graph, 0_usize.into(), &BoundPathQuery::Void, owner),
-        Ok(vec![])
+        Ok(FlowPathSpanList(vec![]))
     );
 }
 
@@ -158,6 +158,7 @@ fn count(graph: &FileFlow, mode: OccurrenceTest) -> Vec<ByteSpan> {
     super::factory::new(Off)
         .paths(graph, 0_usize.into(), &query, owner())
         .unwrap()
+        .0
 }
 
 fn region() -> ByteSpan {
@@ -264,6 +265,7 @@ fn before_stops_at_the_boundary_but_follows_the_uncompleted_exception_edge() {
         super::factory::new(Off)
             .paths(file, 0_usize.into(), &query, owner())
             .unwrap()
+            .0
     };
     assert_eq!(before(&graph), vec![]);
     graph.blocks[0]
@@ -317,12 +319,12 @@ fn before_includes_conditional_operands_but_excludes_deferred_bodies() {
     let evaluator = super::factory::new(Off);
     assert_eq!(
         evaluator.paths(&graph, 0_usize.into(), &query, owner()),
-        Ok(vec![region()])
+        Ok(FlowPathSpanList(vec![region()]))
     );
     let _deferred = graph.blocks[1].edges.remove(0);
     assert_eq!(
         evaluator.paths(&graph, 0_usize.into(), &query, owner()),
-        Ok(vec![])
+        Ok(FlowPathSpanList(vec![]))
     );
 }
 
@@ -353,7 +355,7 @@ fn one_instruction_projects_all_witnesses_once_in_completion_order() {
     let selected = BoundPathQuery::Count(OccurrenceTest::Present, vec![second.clone()]);
     assert_eq!(
         evaluator.paths(&graph, 0_usize.into(), &selected, owner()),
-        Ok(vec![graph.sites[3].span])
+        Ok(FlowPathSpanList(vec![graph.sites[3].span]))
     );
     let repeated = BoundPathQuery::Count(
         OccurrenceTest::Repeated,
@@ -361,7 +363,10 @@ fn one_instruction_projects_all_witnesses_once_in_completion_order() {
     );
     assert_eq!(
         evaluator.paths(&graph, 0_usize.into(), &repeated, owner()),
-        Ok(vec![graph.sites[3].span, graph.sites[5].span])
+        Ok(FlowPathSpanList(vec![
+            graph.sites[3].span,
+            graph.sites[5].span,
+        ]))
     );
 }
 
@@ -385,7 +390,7 @@ fn before_reaches_handlers_and_finalizers_with_explicit_errors() {
         let _read = occurrence(&mut graph, target, K_READ);
         assert_eq!(
             evaluator.paths(&graph, 0_usize.into(), &query, owner()),
-            Ok(vec![region()])
+            Ok(FlowPathSpanList(vec![region()]))
         );
     }
 }
@@ -404,16 +409,16 @@ fn before_follows_a_caught_throw_and_void_checks_the_handler_exit() {
     let evaluator = super::factory::new(Off);
     assert_eq!(
         evaluator.paths(&graph, 0_usize.into(), &query, owner()),
-        Ok(vec![region()])
+        Ok(FlowPathSpanList(vec![region()]))
     );
     graph.blocks[0].end = FlowEnd::Open;
     assert_eq!(
         evaluator.paths(&graph, 0_usize.into(), &BoundPathQuery::Void, owner()),
-        Ok(vec![])
+        Ok(FlowPathSpanList(vec![]))
     );
     graph.blocks[1].end = FlowEnd::Empty;
     assert_eq!(
         evaluator.paths(&graph, 0_usize.into(), &BoundPathQuery::Void, owner()),
-        Ok(vec![region()])
+        Ok(FlowPathSpanList(vec![region()]))
     );
 }

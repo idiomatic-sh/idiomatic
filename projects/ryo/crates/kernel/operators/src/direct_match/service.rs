@@ -13,13 +13,14 @@ use super::types::{
     DirectExtractPlan, DirectMatchScratch, DirectMatchStreamBind, ProfiledStreamExecutionRequest,
     StreamExecutionRequest,
 };
-use crate::compare::schema::{ExtractProgram, ExtractedRow};
+use crate::compare::schema::{ExtractProgram, ExtractedRowList};
 use crate::direct_walk::schema::WalkAction;
 use crate::walk_runner::interface::WalkRunnerServicePort;
 use crate::walk_runner::types::{ExtractTarget, WalkMatchTarget, WalkRunInput};
 use instrumentation::{Instruments, PointName};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_tree::schema::DiagnosticSpanList;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
@@ -231,7 +232,7 @@ macro_rules! run_canonical_file {
                 DirectExtractPlan::None => 0,
                 DirectExtractPlan::Extract { rows, .. } => rows.len(),
             };
-            let (mut hits, mut diagnostics) = (Vec::new(), Vec::new());
+            let (mut hits, mut diagnostics) = (Vec::new(), DiagnosticSpanList(Vec::new()));
             let (mut sink_failed, mut ast_walk_ran, mut emitted_syntax_dependent) =
                 (Flag::Lowered, Flag::Lowered, Flag::Lowered);
             let open_result = {
@@ -340,7 +341,7 @@ macro_rules! run_canonical_file {
                     Ok(FileExecutionOutcome {
                         acceptance,
                         hits,
-                        diagnostics,
+                        diagnostics: diagnostics.0,
                     })
                 }
             }
@@ -615,7 +616,7 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
         program: &ExtractProgram,
         file: FileContext<'_>,
         source: ByteSlice<'_>,
-        out: &mut Vec<ExtractedRow>,
+        out: &mut ExtractedRowList,
     ) -> Result<(), WalkError> {
         if program.specs.is_empty() {
             return Ok(());
@@ -624,7 +625,7 @@ impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
         let outcome = run_canonical_file!(
             svc: self,
             match_prog: MatchProgramSlot::None,
-            extract: DirectExtractPlan::Extract { program, rows: out },
+            extract: DirectExtractPlan::Extract { program, rows: &mut out.0 },
             file: file,
             source: source,
             observer: &mut observer,

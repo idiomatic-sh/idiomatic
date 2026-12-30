@@ -11,9 +11,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
-    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
+    SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
+    TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -49,13 +50,22 @@ use std::str;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Minimal single-node tree used by query replay workloads.
+/// Node count emitted by the multi-chunk streaming replay provider (`> 16_384` flush threshold).
+pub(crate) const STREAM_REPLAY_NODE_COUNT: usize = 17_000_usize;
+
+/// Opaque node handle for [`ReplayTree`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct ReplayNode(usize);
+
+/// Configurable AST tree emitting `count` `item` leaf nodes for replay workloads.
 struct ReplayTree {
+    /// Number of `item` leaf nodes emitted during preorder walk.
+    count: usize,
     /// Total source byte length.
     len: u32,
 }
 
-/// Preorder walker emitting one `item` leaf node.
+/// Preorder walker emitting `count` `item` leaf nodes.
 struct ReplayWalk<'a, V>(&'a ReplayTree, &'a mut V);
 
 impl<'a, V> From<(&'a ReplayTree, &'a mut V)> for ReplayWalk<'a, V> {
@@ -64,27 +74,31 @@ impl<'a, V> From<(&'a ReplayTree, &'a mut V)> for ReplayWalk<'a, V> {
     }
 }
 
-impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort for ReplayWalk<'_, V> {
+impl<V: PreorderVisitorServicePort<ReplayNode>> PreorderWalkServicePort for ReplayWalk<'_, V> {
     fn run(self) -> Result<(), WalkError> {
-        let facts = self.0.node(0_usize);
-        match self.1.interest(facts.kind) {
-            NodeInterest::Visit => self.1.visit_leaf(0_usize, facts),
-            NodeInterest::SkipSubtree | NodeInterest::DescendOnly | NodeInterest::AncestorsOnly => {
-                Ok(())
+        for idx in 0_usize..self.0.count {
+            let node = ReplayNode(idx);
+            let facts = self.0.node(node);
+            match self.1.interest(facts.kind) {
+                NodeInterest::Visit => self.1.visit_leaf(node, facts)?,
+                NodeInterest::SkipSubtree
+                | NodeInterest::DescendOnly
+                | NodeInterest::AncestorsOnly => {}
             }
         }
+        Ok(())
     }
 }
 
 impl SyntaxTreeServicePort for ReplayTree {
-    type Node = usize;
+    type Node = ReplayNode;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = ReplayWalk<'a, V>
     where
         Self: 'a;
 
     fn root(&self) -> Self::Node {
-        0_usize
+        ReplayNode(0_usize)
     }
     fn is_leaf(&self, _: Self::Node) -> Flag {
         Flag::Raised
@@ -95,23 +109,29 @@ impl SyntaxTreeServicePort for ReplayTree {
     fn field_child(&self, _: Self::Node, _: FieldCode) -> FieldChild<Self::Node> {
         FieldChild::Absent
     }
-    fn node(&self, _: Self::Node) -> NodeFacts {
+    fn node(&self, node: Self::Node) -> NodeFacts {
+        let (start, end) = if self.count == 1_usize {
+            (0_u32, self.len)
+        } else {
+            let start = u32::try_from(node.0.saturating_mul(2_usize)).unwrap_or(0_u32);
+            (start, start.saturating_add(1_u32))
+        };
         NodeFacts {
             kind: KindBits::from(0_u16),
             field: FieldCode::from(0_u16),
             tag: OperatorTag::Absent,
             span: ByteSpan {
-                start: Offset::from(0_u32),
-                end: Offset::from(self.len),
+                start: Offset::from(start),
+                end: Offset::from(end),
             },
         }
     }
     fn operator(&self, _: Self::Node) -> NodeOperator {
         NodeOperator::Absent
     }
-    fn children(&self, _: Self::Node, _: &mut Vec<Self::Node>) {}
-    fn field_children(&self, _: Self::Node, _: FieldCode, _: &mut Vec<Self::Node>) {}
-    fn tokens(&self, _: Self::Node, _: TokenSelection, _: &mut Vec<SyntaxToken>) {}
+    fn children(&self, _: Self::Node, _: &mut NodeList<Self::Node>) {}
+    fn field_children(&self, _: Self::Node, _: FieldCode, _: &mut NodeList<Self::Node>) {}
+    fn tokens(&self, _: Self::Node, _: TokenSelection, _: &mut SyntaxTokenList) {}
     fn fact(&self, _: Self::Node, _: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         Err(WalkError::Unsupported)
     }
@@ -131,9 +151,8 @@ impl SyntaxTreeServicePort for ReplayTree {
     fn node_kind(&self, node: Self::Node) -> KindBits {
         self.node(node).kind
     }
-    fn span_tokens(&self, _: Self::Node, _: ByteSpan, _: TokenSelection, _: &mut Vec<SyntaxToken>) {
-    }
-    fn file_tokens(&self, _: TokenSelection, _: &mut Vec<SyntaxToken>) {}
+    fn span_tokens(&self, _: Self::Node, _: ByteSpan, _: TokenSelection, _: &mut SyntaxTokenList) {}
+    fn file_tokens(&self, _: TokenSelection, _: &mut SyntaxTokenList) {}
     fn absent_node_mask(&self) -> AbsentNodeMask {
         AbsentNodeMask::Unsupported
     }
@@ -147,18 +166,18 @@ impl SyntaxTreeServicePort for ReplayTree {
         &self,
         _: Self::Node,
         _: SemanticEdge,
-        _: &mut Vec<Self::Node>,
+        _: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
     fn has_semantic_edge(&self, _: Self::Node, _: SemanticEdge) -> Flag {
         Flag::Lowered
     }
-    fn scoped_directives(&self, _: &mut Vec<ScopedDirective>) {}
+    fn scoped_directives(&self, _: &mut ScopedDirectiveList) {}
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
-    fn binding_nodes(&self, _: BindingNodeFilter, _: &mut Vec<Self::Node>) {}
+    fn binding_nodes(&self, _: BindingNodeFilter, _: &mut NodeList<Self::Node>) {}
     fn token_fact(
         &self,
         _: Self::Node,
@@ -167,7 +186,7 @@ impl SyntaxTreeServicePort for ReplayTree {
     ) -> Result<SyntaxValue, WalkError> {
         Err(WalkError::Unsupported)
     }
-    fn semantic_diagnostics(&self, _: &mut Vec<ByteSpan>) {}
+    fn semantic_diagnostics(&self, _: &mut DiagnosticSpanList) {}
     fn has_token_kind(&self, _: KindBits) -> Flag {
         Flag::Lowered
     }
@@ -202,10 +221,69 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for ReplaySession<
             return Ok(SyntaxAcceptance::Rejected);
         }
         let tree = ReplayTree {
+            count: 1_usize,
             len: u32::try_from(raw.len()).unwrap_or(u32::MAX),
         };
         C::Walk::from((&mut *self.0, &tree)).run()?;
         Ok(SyntaxAcceptance::Accepted)
+    }
+}
+
+/// Multi-chunk streaming provider emitting one `item` node per two input bytes.
+pub(crate) struct MultiChunkReplayProvider;
+
+/// Static multi-chunk provider lending `&'static MultiChunkReplayProvider` to stream-sink replays.
+static MULTI_CHUNK_REPLAY_PROVIDER: MultiChunkReplayProvider = MultiChunkReplayProvider;
+
+/// Session lending a multi-node [`ReplayTree`] derived from source byte length.
+pub(crate) struct MultiChunkReplaySession<'a, C>(&'a mut C);
+
+impl<'a, C> From<(&'a MultiChunkReplayProvider, TreeSessionContext<'a, C, ()>)>
+    for MultiChunkReplaySession<'a, C>
+{
+    fn from((_, ctx): (&'a MultiChunkReplayProvider, TreeSessionContext<'a, C, ()>)) -> Self {
+        Self(ctx.consumer)
+    }
+}
+
+impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for MultiChunkReplaySession<'_, C> {
+    fn open_tree(
+        &mut self,
+        _: NameText<'_>,
+        source: ByteSlice<'_>,
+    ) -> Result<SyntaxAcceptance, WalkError> {
+        let raw: &[u8] = source.into();
+        if raw.is_empty() {
+            return Ok(SyntaxAcceptance::Rejected);
+        }
+        let tree = ReplayTree {
+            count: raw.len() / 2_usize,
+            len: u32::try_from(raw.len()).unwrap_or(u32::MAX),
+        };
+        C::Walk::from((&mut *self.0, &tree)).run()?;
+        Ok(SyntaxAcceptance::Accepted)
+    }
+}
+
+impl SyntaxTreeProviderServicePort for MultiChunkReplayProvider {
+    type Storage = ();
+    type Session<'a, C: TreeConsumerServicePort + 'a>
+        = MultiChunkReplaySession<'a, C>
+    where
+        Self: 'a;
+
+    fn storage(&self) -> Self::Storage {}
+
+    fn grammar(&self) -> WalkVocabulary {
+        REPLAY_PROVIDER.grammar()
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        REPLAY_PROVIDER.capabilities()
+    }
+
+    fn provider_identity(&self) -> ProviderIdentity {
+        ProviderIdentity(Box::from("query-bench:replay-stream"))
     }
 }
 
@@ -264,47 +342,130 @@ impl FileLoaderServicePort for ReplayLoader {
     }
 }
 
-/// Replay streaming sink counting every delivered chunk and tail finding.
+/// Replay streaming loader double for multi-chunk streaming workloads.
+pub(crate) struct MultiChunkReplayLoader;
+
+impl FileLoaderServicePort for MultiChunkReplayLoader {
+    fn load_file(&self, _: FileIndex, _: &BatchPath) -> Result<LoadedSourceFile, QueryError> {
+        Ok(LoadedSourceFile {
+            source: BatchBytes(vec![b'a'; STREAM_REPLAY_NODE_COUNT.saturating_mul(2_usize)]),
+            meta: FileContextMeta {
+                executable: Flag::Lowered,
+                readable: Flag::Raised,
+                module: FileModulePath(Box::from("")),
+            },
+        })
+    }
+}
+
+/// Independent mid-file chunk and terminal delivery counters for [`ReplaySink`].
+pub(crate) struct ReplaySinkCounters {
+    /// Total findings delivered via mid-file `on_file_chunk` callbacks.
+    chunk_hits: AtomicUsize,
+    /// Total invocations of mid-file `on_file_chunk` callbacks.
+    chunk_calls: AtomicUsize,
+    /// Largest single chunk delivered to `on_file_chunk`.
+    max_chunk_len: AtomicUsize,
+    /// Total findings delivered via terminal `on_file` callbacks.
+    tail_hits: AtomicUsize,
+}
+
+impl ReplaySinkCounters {
+    /// Construct zero-initialized independent streaming sink counters.
+    fn new() -> Self {
+        Self {
+            chunk_hits: AtomicUsize::new(0_usize),
+            chunk_calls: AtomicUsize::new(0_usize),
+            max_chunk_len: AtomicUsize::new(0_usize),
+            tail_hits: AtomicUsize::new(0_usize),
+        }
+    }
+}
+
+/// Snapshot of independent mid-file chunk and terminal delivery counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ReplayDeliverySnapshot {
+    /// Total findings delivered via mid-file `on_file_chunk` callbacks.
+    pub(crate) chunk_hits: usize,
+    /// Total invocations of mid-file `on_file_chunk` callbacks.
+    pub(crate) chunk_calls: usize,
+    /// Largest single chunk delivered to `on_file_chunk`.
+    pub(crate) max_chunk_len: usize,
+    /// Total findings delivered via terminal `on_file` callbacks.
+    pub(crate) tail_hits: usize,
+}
+
+/// Replay streaming sink tracking mid-file chunk and terminal deliveries independently.
 pub(crate) struct ReplaySink {
-    /// Total findings observed across `on_file_chunk` and `on_file`.
-    delivered_hits: Arc<AtomicUsize>,
+    /// Shared independent counters updated by `on_file_chunk` and `on_file`.
+    counters: Arc<ReplaySinkCounters>,
 }
 
 impl QuerySinkServicePort for ReplaySink {
     fn on_file_chunk(&self, _: FileIndex, hits: FileHitChunk<'_>) -> Result<(), QueryError> {
-        drop(
-            self.delivered_hits
-                .fetch_add(hits.0.len(), Ordering::Relaxed),
-        );
+        let prev_calls = self
+            .counters
+            .chunk_calls
+            .fetch_add(1_usize, Ordering::Relaxed);
+        let prev_hits = self
+            .counters
+            .chunk_hits
+            .fetch_add(hits.0.len(), Ordering::Relaxed);
+        let prev_max = self
+            .counters
+            .max_chunk_len
+            .fetch_max(hits.0.len(), Ordering::Relaxed);
+        if prev_calls == usize::MAX || prev_hits == usize::MAX || prev_max == usize::MAX {
+            return Err(QueryError::SinkFailed);
+        }
         Ok(())
     }
 
     fn on_file(&self, delivery: FileDelivery) -> Result<(), QueryError> {
-        drop(
-            self.delivered_hits
-                .fetch_add(delivery.hits.len(), Ordering::Relaxed),
-        );
+        let prev_tail = self
+            .counters
+            .tail_hits
+            .fetch_add(delivery.hits.len(), Ordering::Relaxed);
+        if prev_tail == usize::MAX {
+            return Err(QueryError::SinkFailed);
+        }
         Ok(())
     }
 }
 
-/// Replay workflow wrapper exposing the wired streaming sink's delivered finding count.
+/// Replay workflow wrapper exposing independent streaming sink delivery observations.
 pub(crate) struct ObservedWorkflow<W> {
     /// Underlying canonical `QueryUseCase` workflow.
     workflow: W,
-    /// Shared counter incremented by the wired [`ReplaySink`].
-    delivered_hits: Arc<AtomicUsize>,
+    /// Shared independent counters incremented by the wired [`ReplaySink`].
+    counters: Arc<ReplaySinkCounters>,
 }
 
 impl<W> ObservedWorkflow<W> {
-    /// Reset the wired streaming sink's delivered finding counter before a run.
+    /// Reset all wired streaming sink delivery counters before a run.
     pub(crate) fn reset_delivered(&self) {
-        self.delivered_hits.store(0_usize, Ordering::Relaxed);
+        self.counters.chunk_hits.store(0_usize, Ordering::Relaxed);
+        self.counters.chunk_calls.store(0_usize, Ordering::Relaxed);
+        self.counters
+            .max_chunk_len
+            .store(0_usize, Ordering::Relaxed);
+        self.counters.tail_hits.store(0_usize, Ordering::Relaxed);
     }
 
-    /// Read the count of findings delivered to the wired streaming sink.
+    /// Read independent mid-file chunk and terminal delivery counts.
+    pub(crate) fn delivery_snapshot(&self) -> ReplayDeliverySnapshot {
+        ReplayDeliverySnapshot {
+            chunk_hits: self.counters.chunk_hits.load(Ordering::Relaxed),
+            chunk_calls: self.counters.chunk_calls.load(Ordering::Relaxed),
+            max_chunk_len: self.counters.max_chunk_len.load(Ordering::Relaxed),
+            tail_hits: self.counters.tail_hits.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Read the total count of findings delivered across chunk and terminal callbacks.
     pub(crate) fn delivered_hits(&self) -> usize {
-        self.delivered_hits.load(Ordering::Relaxed)
+        let snap = self.delivery_snapshot();
+        snap.chunk_hits.saturating_add(snap.tail_hits)
     }
 }
 
@@ -347,15 +508,40 @@ where
         screening: ScreeningPolicy::Screened,
         modules: Vec::new(),
     };
-    let delivered_hits = Arc::new(AtomicUsize::new(0_usize));
+    let counters = Arc::new(ReplaySinkCounters::new());
     let sink = ReplaySink {
-        delivered_hits: Arc::clone(&delivered_hits),
+        counters: Arc::clone(&counters),
     };
     let workflow = ryo_query::factory::new(settings, &REPLAY_PROVIDER, ReplayLoader, sink, kit);
-    ObservedWorkflow {
-        workflow,
-        delivered_hits,
-    }
+    ObservedWorkflow { workflow, counters }
+}
+
+/// Build the multi-chunk streaming replay `QueryUseCase` instance bound to `kit`.
+pub(crate) fn replay_workflow_streaming<I>(
+    kit: I,
+) -> ObservedWorkflow<impl QueryUseCase<Loader = MultiChunkReplayLoader, Sink = ReplaySink>>
+where
+    I: Instruments + Send + Sync + 'static,
+{
+    let settings = QuerySettings {
+        adapter_id: AdapterIdentifier(String::from("replay-stream")),
+        workers: ExecutionWorkers::Single,
+        cache: BatchCache::Off,
+        screening: ScreeningPolicy::Screened,
+        modules: Vec::new(),
+    };
+    let counters = Arc::new(ReplaySinkCounters::new());
+    let sink = ReplaySink {
+        counters: Arc::clone(&counters),
+    };
+    let workflow = ryo_query::factory::new(
+        settings,
+        &MULTI_CHUNK_REPLAY_PROVIDER,
+        MultiChunkReplayLoader,
+        sink,
+        kit,
+    );
+    ObservedWorkflow { workflow, counters }
 }
 
 /// Build the replay `QueryUseCase` instance bound to `kit` and a warm-cache directory.
@@ -373,15 +559,12 @@ where
         screening: ScreeningPolicy::Screened,
         modules: Vec::new(),
     };
-    let delivered_hits = Arc::new(AtomicUsize::new(0_usize));
+    let counters = Arc::new(ReplaySinkCounters::new());
     let sink = ReplaySink {
-        delivered_hits: Arc::clone(&delivered_hits),
+        counters: Arc::clone(&counters),
     };
     let workflow = ryo_query::factory::new(settings, &REPLAY_PROVIDER, ReplayLoader, sink, kit);
-    ObservedWorkflow {
-        workflow,
-        delivered_hits,
-    }
+    ObservedWorkflow { workflow, counters }
 }
 
 /// Replay case exercising every public method of `QueryUseCase` and its handles.

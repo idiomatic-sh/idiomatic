@@ -1,15 +1,16 @@
 //! Pure language-fact schema tests.
 
 use super::schema::{
-    AbsentNodeMask, BindingNodeFilter, DirectiveEffect, DirectiveTarget, FileSemanticSummary,
-    KindMask, MaskAvailability, NodeFacts, OperatorTag, SEMANTIC_SUMMARY_EMPTY,
-    SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING, SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN,
-    SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING, SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING,
-    SEMANTIC_SUMMARY_HAS_UNBOUND_NAME, SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW,
-    SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ, SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING,
-    SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING, ScopedDirective, SyntaxFactBytes,
-    SyntaxFactBytesView, SyntaxFactOwnedBytes, SyntaxToken, TokenKindMasks, TokenProbe,
-    TokenSelection, TokenSignificance,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, DirectiveEffect, DirectiveTarget,
+    FileSemanticSummary, KindMask, MaskAvailability, NodeFacts, NodeList, OperatorTag,
+    SEMANTIC_SUMMARY_EMPTY, SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING,
+    SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN, SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING,
+    SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING, SEMANTIC_SUMMARY_HAS_UNBOUND_NAME,
+    SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW, SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ,
+    SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING, SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING,
+    ScopedDirective, ScopedDirectiveList, SyntaxFactBytes, SyntaxFactBytesView,
+    SyntaxFactOwnedBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks, TokenProbe, TokenSelection,
+    TokenSignificance,
 };
 use crate::author::types::ByteSlice;
 use crate::{ByteSpan, FieldCode, Flag, KindBits};
@@ -213,4 +214,29 @@ fn owned_as_slice<'a>(value: &'a SyntaxFactBytes<'a>) -> &'a [u8] {
         SyntaxFactBytes::Owned(bytes) => bytes.as_ref(),
         SyntaxFactBytes::Borrowed(_) | SyntaxFactBytes::Text(_) | SyntaxFactBytes::Absent => b"",
     }
+}
+
+#[test]
+fn domain_list_newtypes_preserve_elements() {
+    let span = ByteSpan {
+        start: 1_u32.into(),
+        end: 4_u32.into(),
+    };
+    let nodes = NodeList(vec![KindBits(1_u16)]);
+    let tokens = SyntaxTokenList(vec![SyntaxToken {
+        kind: KindBits(2_u16),
+        field: FieldCode::NO_FIELD,
+        span,
+        significance: TokenSignificance::Significant,
+    }]);
+    let diagnostics = DiagnosticSpanList(vec![span]);
+    let directives = ScopedDirectiveList(vec![ScopedDirective {
+        scope: span,
+        target: DirectiveTarget::AllWarnings,
+        effect: DirectiveEffect::Suppress,
+    }]);
+    assert_eq!(nodes.0.len(), 1_usize);
+    assert_eq!(tokens.0.len(), 1_usize);
+    assert_eq!(diagnostics.0, vec![span]);
+    assert_eq!(directives.0.len(), 1_usize);
 }

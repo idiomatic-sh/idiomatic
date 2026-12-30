@@ -6,7 +6,7 @@ use super::super::super::super::interface::{
 };
 use super::super::super::super::service::{MatcherService, MatcherSessionService};
 use super::super::super::super::types::{NodeStep, RootTokenCache, VmMatchTarget};
-use super::super::fixtures::{self, ChainNode, ChainTree};
+use super::super::fixtures::{self, ChainNode, ChainNodeId, ChainTree};
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use crate::direct_match::concepts::vm_ir::schema::{ClauseId, SourceBytes};
@@ -287,7 +287,7 @@ fn r5_07_depth_2000_nested_owners_share_one_o_n_file_level_descendant_index() {
     let (mut line_starts, mut extra_ancestors, mut hits) =
         (Vec::new(), Vec::new(), fixtures::empty_hits());
     let src = vec![b'x'; 10_000];
-    let mut base_anc: Vec<AncestorFrame<usize>> = Vec::with_capacity(DEPTH);
+    let mut base_anc: Vec<AncestorFrame<ChainNodeId>> = Vec::with_capacity(DEPTH);
     for &block_id in &block_ids {
         let mut step = NodeStep {
             source: SourceBytes(&src),
@@ -297,7 +297,8 @@ fn r5_07_depth_2000_nested_owners_share_one_o_n_file_level_descendant_index() {
             extra_ancestors: &mut extra_ancestors,
             line_tokens: &[],
         };
-        session.begin_node(block_id, RootTokenCache::Direct);
+        let block_node = ChainNodeId(block_id);
+        session.begin_node(block_node, RootTokenCache::Direct);
         let mut target = VmMatchTarget {
             step: &mut step,
             hits: &mut hits,
@@ -306,13 +307,13 @@ fn r5_07_depth_2000_nested_owners_share_one_o_n_file_level_descendant_index() {
             .match_root(
                 &mut target,
                 ClauseId(0),
-                block_id,
-                tree.node(block_id),
+                block_node,
+                tree.node(block_node),
                 &prog.body.clauses[0],
             )
             .expect("match_root succeeds");
         base_anc.push(AncestorFrame {
-            node: block_id,
+            node: block_node,
             kind: KindBits(K_BLOCK),
         });
     }
@@ -462,7 +463,7 @@ fn r5_07_file_level_euler_index_honors_outside_stops_across_nested_owners() {
         extra_ancestors: &mut extra_ancestors,
         line_tokens: &[],
     };
-    session.begin_node(0, RootTokenCache::Direct);
+    session.begin_node(ChainNodeId(0), RootTokenCache::Direct);
     let mut outer_target = VmMatchTarget {
         step: &mut step_outer,
         hits: &mut outer_hits,
@@ -471,14 +472,14 @@ fn r5_07_file_level_euler_index_honors_outside_stops_across_nested_owners() {
         .match_root(
             &mut outer_target,
             ClauseId(0),
-            0,
-            tree.node(0),
+            ChainNodeId(0),
+            tree.node(ChainNodeId(0)),
             &prog.body.clauses[0],
         )
         .expect("outer match_root succeeds");
 
     let inner_base = [AncestorFrame {
-        node: 0,
+        node: ChainNodeId(0),
         kind: KindBits(K_FUNC),
     }];
     let mut step_inner = NodeStep {
@@ -489,7 +490,7 @@ fn r5_07_file_level_euler_index_honors_outside_stops_across_nested_owners() {
         extra_ancestors: &mut extra_ancestors,
         line_tokens: &[],
     };
-    session.begin_node(2, RootTokenCache::Direct);
+    session.begin_node(ChainNodeId(2), RootTokenCache::Direct);
     let mut inner_target = VmMatchTarget {
         step: &mut step_inner,
         hits: &mut inner_hits,
@@ -498,8 +499,8 @@ fn r5_07_file_level_euler_index_honors_outside_stops_across_nested_owners() {
         .match_root(
             &mut inner_target,
             ClauseId(0),
-            2,
-            tree.node(2),
+            ChainNodeId(2),
+            tree.node(ChainNodeId(2)),
             &prog.body.clauses[0],
         )
         .expect("inner match_root succeeds");

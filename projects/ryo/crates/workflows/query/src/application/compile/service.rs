@@ -10,6 +10,13 @@ use super::types::{
     CompiledRuleCount, CompiledStageOneData, CompiledStageOneMatch, DigestBytes,
     ExpectedHostedSpec, HostedNullability, ProviderCompileMeta,
 };
+use crate::domain::compare_digest::types::{
+    CapabilityAtoms, ComparePlanAtoms, ExtractPlanAtoms, GrammarAtoms,
+};
+use crate::domain::match_digest::types::{
+    CanonicalAtom, CanonicalAtomStream, CanonicalByte, CanonicalBytes, CanonicalCount,
+    CanonicalI64, CanonicalText, CanonicalU16, CanonicalU32, CanonicalU64,
+};
 use instrumentation::{Instruments, PointName};
 use ryo_operators::compare::interface::CompareServicePort;
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort;
@@ -21,15 +28,12 @@ use ryo_plan::compare_plan::types::{
 use ryo_plan::pattern_plan::interface::PatternPlanServicePort;
 use ryo_plan::pattern_plan::types::MatchPlan;
 use ryo_relations::description::types::{
-    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers, FieldWord,
-    FixedName, GrammarClosure, KindVocabulary, KindWord, LanguageName, ProviderCapabilities,
-    RawNameNormalization, StringDecodedSource,
+    FieldWord, FixedName, KindVocabulary, KindWord, LanguageName,
 };
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use std::hash::{Hash, Hasher};
 
 /// Collaborator environment required by [`CompileService`].
 pub(super) trait CompileEnv: Send + Sync {
@@ -61,214 +65,128 @@ struct PreparedVocabulary {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct SchemaNameKey<'a>(&'a str);
 
-/// Nominal domain tag passed when initializing [`FingerprintHasher`].
+/// Nominal domain tag passed when initializing [`CanonicalEncoder`].
 #[derive(Clone, Copy)]
 struct DigestDomain(&'static [u8]);
 
-/// Nominal length value encoded as a deterministic 8-byte little-endian frame into [`FingerprintHasher`].
-#[derive(Clone, Copy)]
-struct DigestCount(usize);
-
-/// Nominal borrowed text framed into [`FingerprintHasher`].
-#[derive(Clone, Copy)]
-struct DigestText<'a>(&'a str);
-
-/// Domain-separated SHA-256 accumulator implementing `Hasher` for zero-allocation IR hashing.
-struct FingerprintHasher {
+/// Domain-separated canonical SHA-256 encoder with strictly fixed-width little-endian framing.
+struct CanonicalEncoder {
     /// Running SHA-256 state.
     hasher: Sha256,
 }
 
-impl FingerprintHasher {
-    /// Start a new digest tagged with `domain`.
+impl CanonicalEncoder {
+    /// Start a new canonical digest tagged with `domain`.
     fn start(domain: DigestDomain) -> Self {
-        let mut hasher = Sha256::new();
-        let len = match u64::try_from(domain.0.len()) {
-            Ok(wide) => wide,
-            Err(_) => u64::MAX,
+        let mut encoder = Self {
+            hasher: Sha256::new(),
         };
-        hasher.update(len.to_le_bytes());
-        hasher.update(domain.0);
-        Self { hasher }
+        encoder.write_len_prefixed_bytes(CanonicalBytes(domain.0));
+        encoder
     }
 
-    /// Append one count as deterministic little-endian 8-byte frame.
-    fn push_count(&mut self, count: DigestCount) {
-        let wide = match u64::try_from(count.0) {
-            Ok(converted) => converted,
-            Err(_) => u64::MAX,
-        };
-        self.hasher.update(wide.to_le_bytes());
+    /// Append one canonical unsigned 8-bit integer.
+    fn write_u8(&mut self, value: CanonicalByte) {
+        self.hasher.update([value.0]);
     }
 
-    /// Append one length-prefixed UTF-8 string.
-    fn push_text(&mut self, text: DigestText<'_>) {
+    /// Append one canonical little-endian unsigned 16-bit integer.
+    fn write_u16_le(&mut self, value: CanonicalU16) {
+        self.hasher.update(value.0.to_le_bytes());
+    }
+
+    /// Append one canonical little-endian unsigned 32-bit integer.
+    fn write_u32_le(&mut self, value: CanonicalU32) {
+        self.hasher.update(value.0.to_le_bytes());
+    }
+
+    /// Append one canonical little-endian unsigned 64-bit integer.
+    fn write_u64_le(&mut self, value: CanonicalU64) {
+        self.hasher.update(value.0.to_le_bytes());
+    }
+
+    /// Append one canonical little-endian signed 64-bit integer.
+    fn write_i64_le(&mut self, value: CanonicalI64) {
+        self.hasher.update(value.0.to_le_bytes());
+    }
+
+    /// Append one length-prefixed byte slice using an 8-byte little-endian length prefix.
+    fn write_len_prefixed_bytes(&mut self, bytes: CanonicalBytes<'_>) {
+        let wide = CanonicalU64::from(CanonicalCount(bytes.0.len()));
+        self.hasher.update(wide.0.to_le_bytes());
+        self.hasher.update(bytes.0);
+    }
+
+    /// Append one length-prefixed UTF-8 string using an 8-byte little-endian byte length prefix.
+    fn write_len_prefixed_str(&mut self, text: CanonicalText<'_>) {
         let bytes = text.0.as_bytes();
-        let len = match u64::try_from(bytes.len()) {
-            Ok(wide) => wide,
-            Err(_) => u64::MAX,
-        };
-        self.hasher.update(len.to_le_bytes());
+        let wide = CanonicalU64::from(CanonicalCount(bytes.len()));
+        self.hasher.update(wide.0.to_le_bytes());
         self.hasher.update(bytes);
     }
 
-    /// Append one [`GrammarClosure`] with explicit little-endian `u16` framing.
-    fn push_grammar_rule(&mut self, rule: &GrammarClosure) {
-        self.write_u16(rule.root);
-        self.push_count(DigestCount(rule.children.len()));
-        for &child in &rule.children {
-            self.write_u16(child);
-        }
-        self.push_count(DigestCount(rule.descendants.len()));
-        for &desc in &rule.descendants {
-            self.write_u16(desc);
+    /// Stream every projected [`CanonicalAtom`] through explicit fixed-width little-endian methods.
+    fn write_atoms(&mut self, atoms: &[CanonicalAtom<'_>]) {
+        for &atom in atoms {
+            match atom {
+                CanonicalAtom::Byte(v) => self.write_u8(v),
+                CanonicalAtom::U16(v) => self.write_u16_le(v),
+                CanonicalAtom::U32(v) => self.write_u32_le(v),
+                CanonicalAtom::U64(v) => self.write_u64_le(v),
+                CanonicalAtom::I64(v) => self.write_i64_le(v),
+                CanonicalAtom::Text(s) => self.write_len_prefixed_str(s),
+            }
         }
     }
 
     /// Append one expected hosted relation schema with explicit column framing.
-    fn push_hosted_spec(&mut self, spec: &ExpectedHostedSpec) {
-        self.push_text(DigestText(spec.relation_name.0.as_ref()));
-        self.push_count(DigestCount(spec.columns.len()));
+    fn write_hosted_spec(&mut self, spec: &ExpectedHostedSpec) {
+        self.write_len_prefixed_str(CanonicalText(spec.relation_name.0.as_ref()));
+        self.write_u64_le(CanonicalU64::from(CanonicalCount(spec.columns.len())));
         for col in &spec.columns {
-            self.push_text(DigestText(col.column_name.0.as_ref()));
-            self.push_hash(&col.cell_type);
-            self.push_hash(&col.nullability);
+            self.write_len_prefixed_str(CanonicalText(col.column_name.0.as_ref()));
+            self.write_u8(CanonicalByte::from(col.cell_type));
+            self.write_u8(CanonicalByte(match col.nullability {
+                HostedNullability::NonNull => 0_u8,
+                HostedNullability::Nullable => 1_u8,
+            }));
         }
     }
 
-    /// Feed any `Hash` IR value directly into the SHA-256 stream without heap formatting.
-    fn push_hash<T: Hash + ?Sized>(&mut self, value: &T) {
-        value.hash(self);
-    }
-
-    /// Append one [`ProviderCapabilities`] using explicit canonical little-endian framing.
-    fn push_capabilities(&mut self, caps: &ProviderCapabilities) {
-        self.push_hash(&caps.supported_properties);
-        self.push_hash(&caps.token_properties);
-        self.write_u8(match caps.static_name_raw_bytes {
-            RawNameNormalization::Normalized => 0_u8,
-            RawNameNormalization::VerbatimOrBackslashEscaped => 1_u8,
-        });
-        self.write_u8(match caps.string_decoded_source {
-            StringDecodedSource::LocalSpan => 0_u8,
-            StringDecodedSource::AliasResolved => 1_u8,
-        });
-        self.push_hash(&caps.multi_valued_fields);
-        self.write_u8(match caps.escape_introducers {
-            EscapeIntroducers::None => 0_u8,
-            EscapeIntroducers::UnicodeEscapeOnly => 1_u8,
-            EscapeIntroducers::HexUnicodeOrLineJoin => 2_u8,
-            EscapeIntroducers::Backslash => 3_u8,
-            EscapeIntroducers::BackslashAndAmpersand => 4_u8,
-            EscapeIntroducers::DoubledQuote => 5_u8,
-        });
-        self.write_u8(match caps.binding_target_source {
-            BindingTargetSource::Verbatim => 0_u8,
-            BindingTargetSource::MayBeSynthetic => 1_u8,
-        });
-        self.write_u8(match caps.scoped_directives {
-            DirectiveSupport::Unsupported => 0_u8,
-            DirectiveSupport::ScopedAttributes => 1_u8,
-        });
-        self.write_u8(match caps.binding_root_axis {
-            BindingRootSupport::Unsupported => 0_u8,
-            BindingRootSupport::Supported => 1_u8,
-        });
-    }
-
-    /// Append provider identity, vocabulary, and capability bitset into the digest.
-    fn push_provider_meta(&mut self, meta: &ProviderCompileMeta) {
-        self.push_text(DigestText(meta.adapter_id.0.as_ref()));
-        self.push_text(DigestText(meta.provider_identity.0.as_ref()));
-        self.push_count(DigestCount(meta.vocab.node_kinds.0));
-        self.push_count(DigestCount(meta.vocab.roots.len()));
+    /// Append provider identity, vocabulary, and capability bitsets into the digest.
+    fn write_provider_meta(&mut self, meta: &ProviderCompileMeta) {
+        self.write_len_prefixed_str(CanonicalText(meta.adapter_id.0.as_ref()));
+        self.write_len_prefixed_str(CanonicalText(meta.provider_identity.0.as_ref()));
+        self.write_u64_le(CanonicalU64::from(CanonicalCount(meta.vocab.node_kinds.0)));
+        self.write_u64_le(CanonicalU64::from(CanonicalCount(meta.vocab.roots.len())));
         for root in &meta.vocab.roots {
-            self.push_text(DigestText(root.0));
+            self.write_len_prefixed_str(CanonicalText(root.0));
         }
-        self.push_count(DigestCount(meta.vocab.kinds.0.len()));
+        self.write_u64_le(CanonicalU64::from(CanonicalCount(meta.vocab.kinds.0.len())));
         for kind in &meta.vocab.kinds.0 {
-            self.push_text(DigestText(kind.0));
+            self.write_len_prefixed_str(CanonicalText(kind.0));
         }
-        self.push_count(DigestCount(meta.vocab.fields.0.len()));
+        self.write_u64_le(CanonicalU64::from(CanonicalCount(
+            meta.vocab.fields.0.len(),
+        )));
         for field in &meta.vocab.fields.0 {
-            self.push_text(DigestText(field.0));
+            self.write_len_prefixed_str(CanonicalText(field.0));
         }
-        self.push_count(DigestCount(meta.vocab.fixed.0.len()));
+        self.write_u64_le(CanonicalU64::from(CanonicalCount(meta.vocab.fixed.0.len())));
         for fixed in &meta.vocab.fixed.0 {
-            self.push_text(DigestText(fixed.0));
+            self.write_len_prefixed_str(CanonicalText(fixed.0));
         }
-        self.push_count(DigestCount(meta.vocab.grammar.len()));
+        self.write_u64_le(CanonicalU64::from(CanonicalCount(meta.vocab.grammar.len())));
         for rule in &meta.vocab.grammar {
-            self.push_grammar_rule(rule);
+            self.write_atoms(&GrammarAtoms::from(rule).0);
         }
-        self.push_capabilities(&meta.capabilities);
+        self.write_atoms(&CapabilityAtoms::from(&meta.capabilities).0);
     }
 
     /// Finalize into a 32-byte [`DigestBytes`].
     fn finish(self) -> DigestBytes {
         DigestBytes(self.hasher.finalize().into())
     }
-}
-
-impl Hasher for FingerprintHasher {
-    fn finish(&self) -> u64 {
-        0_u64
-    }
-    fn write(&mut self, bytes: &[u8]) {
-        self.push_count(DigestCount(bytes.len()));
-        self.hasher.update(bytes);
-    }
-    fn write_u8(&mut self, value: u8) {
-        self.hasher.update([value]);
-    }
-    fn write_u16(&mut self, value: u16) {
-        self.hasher.update(value.to_le_bytes());
-    }
-    fn write_u32(&mut self, value: u32) {
-        self.hasher.update(value.to_le_bytes());
-    }
-    fn write_u64(&mut self, value: u64) {
-        self.hasher.update(value.to_le_bytes());
-    }
-    fn write_u128(&mut self, value: u128) {
-        self.hasher.update(value.to_le_bytes());
-    }
-    fn write_usize(&mut self, value: usize) {
-        let wide = match u64::try_from(value) {
-            Ok(converted) => converted,
-            Err(_) => u64::MAX,
-        };
-        self.hasher.update(wide.to_le_bytes());
-    }
-    fn write_i8(&mut self, value: i8) {
-        self.hasher.update(value.to_le_bytes());
-    }
-    fn write_i16(&mut self, value: i16) {
-        self.hasher.update(value.to_le_bytes());
-    }
-    fn write_i32(&mut self, value: i32) {
-        self.hasher.update(value.to_le_bytes());
-    }
-    fn write_i64(&mut self, value: i64) {
-        self.hasher.update(value.to_le_bytes());
-    }
-    fn write_i128(&mut self, value: i128) {
-        self.hasher.update(value.to_le_bytes());
-    }
-    fn write_isize(&mut self, value: isize) {
-        let wide = match i64::try_from(value) {
-            Ok(converted) => converted,
-            Err(_) => i64::MAX,
-        };
-        self.hasher.update(wide.to_le_bytes());
-    }
-}
-
-/// Derive a deterministic SHA-256 contract digest from `meta`'s identity, vocabulary, and capabilities.
-fn compute_provider_contract(meta: &ProviderCompileMeta) -> DigestBytes {
-    let mut hasher = FingerprintHasher::start(DigestDomain(PROVIDER_CONTRACT_DOMAIN));
-    hasher.push_provider_meta(meta);
-    hasher.finish()
 }
 
 /// Convert `meta` into [`PreparedVocabulary`] for RyoQL planning.
@@ -477,7 +395,9 @@ impl<E: CompileEnv> CompileService<E> {
         compare: E::Compare,
         instruments: E::Instruments,
     ) -> Self {
-        let contract_digest = compute_provider_contract(&meta);
+        let mut encoder = CanonicalEncoder::start(DigestDomain(PROVIDER_CONTRACT_DOMAIN));
+        encoder.write_provider_meta(&meta);
+        let contract_digest = encoder.finish();
         Self {
             meta,
             contract_digest,
@@ -510,24 +430,24 @@ impl<E: CompileEnv> CompileService<E> {
         )?;
         let rule_count = CompiledRuleCount(program.profile.rules.0);
         let clause_count = CompiledClauseCount(program.profile.clauses.0);
-        let mut hasher = FingerprintHasher::start(DigestDomain(STAGE_ONE_DOMAIN));
-        hasher.push_provider_meta(&self.meta);
-        hasher.push_count(DigestCount(rule_count.0));
-        hasher.push_count(DigestCount(clause_count.0));
-        hasher.push_count(DigestCount(input.rule_names.len()));
+        let mut encoder = CanonicalEncoder::start(DigestDomain(STAGE_ONE_DOMAIN));
+        encoder.write_provider_meta(&self.meta);
+        encoder.write_u64_le(CanonicalU64::from(CanonicalCount(rule_count.0)));
+        encoder.write_u64_le(CanonicalU64::from(CanonicalCount(clause_count.0)));
+        encoder.write_u64_le(CanonicalU64::from(CanonicalCount(input.rule_names.len())));
         for name in &input.rule_names {
-            hasher.push_text(DigestText(name.0.as_ref()));
+            encoder.write_len_prefixed_str(CanonicalText(name.0.as_ref()));
         }
-        hasher.push_count(DigestCount(input.settings.len()));
+        encoder.write_u64_le(CanonicalU64::from(CanonicalCount(input.settings.len())));
         for setting in &input.settings {
-            hasher.push_text(DigestText(setting.setting_key.0.as_ref()));
-            hasher.push_text(DigestText(setting.setting_value.0.as_ref()));
+            encoder.write_len_prefixed_str(CanonicalText(setting.setting_key.0.as_ref()));
+            encoder.write_len_prefixed_str(CanonicalText(setting.setting_value.0.as_ref()));
         }
-        hasher.push_count(DigestCount(input.plans.len()));
+        encoder.write_u64_le(CanonicalU64::from(CanonicalCount(input.plans.len())));
         for plan in &input.plans {
-            hasher.push_hash(plan);
+            encoder.write_atoms(&CanonicalAtomStream::from(plan).0);
         }
-        let fingerprint = hasher.finish();
+        let fingerprint = encoder.finish();
         let kind_names: Box<[CompiledKindName]> = self
             .meta
             .vocab
@@ -596,32 +516,40 @@ impl<E: CompileEnv> CompileService<E> {
         if rule_count.0 != input.match_rule_ordinals.len() {
             return Err(CompileError::RuleOrdinalMismatch);
         }
-        let mut hasher = FingerprintHasher::start(DigestDomain(MULTI_FILE_DOMAIN));
-        hasher.push_provider_meta(&self.meta);
-        hasher.push_count(DigestCount(rule_count.0));
-        hasher.push_count(DigestCount(clause_count.0));
-        hasher.push_count(DigestCount(input.match_plans.len()));
+        let mut encoder = CanonicalEncoder::start(DigestDomain(MULTI_FILE_DOMAIN));
+        encoder.write_provider_meta(&self.meta);
+        encoder.write_u64_le(CanonicalU64::from(CanonicalCount(rule_count.0)));
+        encoder.write_u64_le(CanonicalU64::from(CanonicalCount(clause_count.0)));
+        encoder.write_u64_le(CanonicalU64::from(CanonicalCount(input.match_plans.len())));
         for plan in &input.match_plans {
-            hasher.push_hash(plan);
+            encoder.write_atoms(&CanonicalAtomStream::from(plan).0);
         }
-        hasher.push_count(DigestCount(input.match_rule_ordinals.len()));
+        encoder.write_u64_le(CanonicalU64::from(CanonicalCount(
+            input.match_rule_ordinals.len(),
+        )));
         for ordinal in &input.match_rule_ordinals {
-            hasher.push_count(DigestCount(ordinal.0));
+            encoder.write_u64_le(CanonicalU64::from(CanonicalCount(ordinal.0)));
         }
-        hasher.push_hash(&input.extract_plan);
-        hasher.push_count(DigestCount(input.compare_plans.len()));
+        encoder.write_atoms(&ExtractPlanAtoms::from(&input.extract_plan).0);
+        encoder.write_u64_le(CanonicalU64::from(CanonicalCount(
+            input.compare_plans.len(),
+        )));
         for plan in &input.compare_plans {
-            hasher.push_hash(plan);
+            encoder.write_atoms(&ComparePlanAtoms::from(plan).0);
         }
-        hasher.push_count(DigestCount(input.compare_rule_ordinals.len()));
+        encoder.write_u64_le(CanonicalU64::from(CanonicalCount(
+            input.compare_rule_ordinals.len(),
+        )));
         for ordinal in &input.compare_rule_ordinals {
-            hasher.push_count(DigestCount(ordinal.0));
+            encoder.write_u64_le(CanonicalU64::from(CanonicalCount(ordinal.0)));
         }
-        hasher.push_count(DigestCount(input.expected_hosted.len()));
+        encoder.write_u64_le(CanonicalU64::from(CanonicalCount(
+            input.expected_hosted.len(),
+        )));
         for spec in &input.expected_hosted {
-            hasher.push_hosted_spec(spec);
+            encoder.write_hosted_spec(spec);
         }
-        let fingerprint = hasher.finish();
+        let fingerprint = encoder.finish();
         Ok(CompiledMultiFileData {
             stage_one_match,
             match_rule_ordinals: input.match_rule_ordinals.into_boxed_slice(),

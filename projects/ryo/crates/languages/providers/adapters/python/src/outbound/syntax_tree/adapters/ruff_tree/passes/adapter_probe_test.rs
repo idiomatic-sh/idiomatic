@@ -34,7 +34,7 @@ use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePor
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingState, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    BindingNodeFilter, FileSemanticSummary, SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING,
+    BindingNodeFilter, FileSemanticSummary, NodeList, SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING,
     SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN, SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING,
     SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING, SEMANTIC_SUMMARY_HAS_UNBOUND_NAME,
     SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW, SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ,
@@ -330,15 +330,15 @@ impl TreeConsumerServicePort for SemanticQueryConsumer {
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for SemanticQueryWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             let val = self.1.fact(node, SyntaxProperty::BindingState)?;
             if !matches!(val, SyntaxValue::Absent) {
                 self.0.hits += 1_usize;
             }
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            for &ch in kids.iter().rev() {
+            for &ch in kids.0.iter().rev() {
                 stack.push(ch);
             }
         }
@@ -459,7 +459,7 @@ impl TreeConsumerServicePort for BindingTargetConsumer {
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for BindingTargetWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             let target_fact = self.1.fact_bytes(node, SyntaxProperty::BindingTarget)?;
             if let SyntaxFactBytesView::Bytes(bytes) = SyntaxFactBytesView::from(&target_fact) {
@@ -467,9 +467,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for BindingTargetWalk<'_, T> 
                     .map_or_else(|_| String::new(), str::to_owned);
                 self.0.targets.push(text);
             }
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            for &ch in kids.iter().rev() {
+            for &ch in kids.0.iter().rev() {
                 stack.push(ch);
             }
         }
@@ -637,12 +637,12 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for BindingAuditWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let mut preorder = Vec::new();
         let mut stack = vec![self.1.root()];
-        let mut children = Vec::new();
+        let mut children = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             preorder.push(node);
-            children.clear();
+            children.0.clear();
             self.1.children(node, &mut children);
-            for child in children.iter().rev().copied() {
+            for child in children.0.iter().rev().copied() {
                 stack.push(child);
             }
         }
@@ -656,7 +656,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for BindingAuditWalk<'_, T> {
             BindingNodeFilter::WriteWithoutRead,
             BindingNodeFilter::AllBindings,
         ];
-        let mut indexed = Vec::new();
+        let mut indexed = NodeList(Vec::new());
         let mut expected = Vec::new();
         for filter in filters {
             expected.clear();
@@ -667,9 +667,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for BindingAuditWalk<'_, T> {
             }
             self.1.binding_nodes(filter, &mut indexed);
             assert!(
-                indexed == expected,
+                indexed.0 == expected,
                 "mismatch for filter {filter:?}: got {} nodes, expected {}",
-                indexed.len(),
+                indexed.0.len(),
                 expected.len()
             );
         }

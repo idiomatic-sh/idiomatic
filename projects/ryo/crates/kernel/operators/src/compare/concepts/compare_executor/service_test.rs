@@ -17,7 +17,7 @@ fn check(service: &impl CompareExecutorServicePort) {
     let hits = service
         .execute_program(&empty, &[])
         .expect("empty program executes");
-    assert!(hits.is_empty());
+    assert!(hits.0.is_empty());
 }
 
 #[test]
@@ -60,9 +60,9 @@ fn single_clause_projects_seed_row_and_reports_zero_subquery_stats() {
     let hits = svc
         .execute_program(&prog, std::slice::from_ref(&table))
         .expect("executes");
-    assert_eq!(hits.len(), 1_usize);
-    assert_eq!(hits[0].rule, RuleOrdinal(2_usize));
-    assert_eq!(hits[0].file.as_ref(), "alpha.txt");
+    assert_eq!(hits.0.len(), 1_usize);
+    assert_eq!(hits.0[0].rule, RuleOrdinal(2_usize));
+    assert_eq!(hits.0[0].file.as_ref(), "alpha.txt");
 
     let stats_out = svc
         .execute_program_with_stats(&prog, &[table])

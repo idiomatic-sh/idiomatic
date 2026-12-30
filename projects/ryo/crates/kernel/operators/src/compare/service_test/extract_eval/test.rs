@@ -4,8 +4,8 @@
 use super::super as support;
 use super::super::super::errors::CompareCompileError;
 use super::super::super::interface::CompareServicePort as _;
-use super::super::super::schema::{CompareCell, ExtractProgram, ExtractedRow};
-use super::super::{MiniProvider, MiniTree};
+use super::super::super::schema::{CompareCell, ExtractProgram, ExtractedRow, ExtractedRowList};
+use super::super::{MiniNodeId, MiniProvider, MiniTree};
 use crate::direct_match::concepts::matched_hits::schema::{
     HitHeader, MatchedHits, SlabLen, SlabStart,
 };
@@ -153,7 +153,7 @@ fn run_extract(program: &ExtractProgram, provider: &MiniProvider, src: &str) -> 
         Off,
     );
     let mut dm = direct_factory::new(provider, runner, Off);
-    let mut rows = Vec::new();
+    let mut rows = ExtractedRowList(Vec::new());
     dm.extract_rows(
         program,
         FileContext::from("src/m"),
@@ -161,7 +161,7 @@ fn run_extract(program: &ExtractProgram, provider: &MiniProvider, src: &str) -> 
         &mut rows,
     )
     .expect("extract rows");
-    rows
+    rows.0
 }
 
 /// R2-P0-14: extraction honors `count_in_file(...)` windows, `child_count`, and `ancestor_count`.
@@ -225,11 +225,11 @@ fn extraction_honors_policy_suppression() {
 
 /// Append a 2-slot structural hit for `(fn_node, name_node)` in `multi_fn_provider()`.
 fn push_fn_hit(
-    slab: &mut MatchedHits<usize>,
+    slab: &mut MatchedHits<MiniNodeId>,
     clause: ClauseId,
-    fn_node: usize,
+    fn_node: MiniNodeId,
     fn_span: (u32, u32),
-    name_node: usize,
+    name_node: MiniNodeId,
     name_span: (u32, u32),
 ) {
     let bindings = [
@@ -300,25 +300,25 @@ fn extraction_honors_exclusion_clauses() {
     push_fn_hit(
         &mut hits,
         ClauseId(0_usize),
-        1_usize,
+        MiniNodeId(1_usize),
         (0_u32, 11_u32),
-        2_usize,
+        MiniNodeId(2_usize),
         (3_u32, 6_u32),
     );
     push_fn_hit(
         &mut hits,
         ClauseId(0_usize),
-        7_usize,
+        MiniNodeId(7_usize),
         (24_u32, 36_u32),
-        8_usize,
+        MiniNodeId(8_usize),
         (27_u32, 31_u32),
     );
     push_fn_hit(
         &mut hits,
         excl_cid,
-        1_usize,
+        MiniNodeId(1_usize),
         (0_u32, 11_u32),
-        2_usize,
+        MiniNodeId(2_usize),
         (3_u32, 6_u32),
     );
     let excl_rows = support::extract_direct_rows(

@@ -411,3 +411,14 @@ pub(super) enum ActionWork<'a> {
     /// Return action-capture verdict to the top continuation.
     Return(Flag),
 }
+
+/// Dispatch domain expected for every `ClauseId` indexed inside one `FusedBucket`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum DispatchBucketDomain {
+    /// AST-owned (non-flat) token-root bucket requiring `TokenRootMeta { flat_scope: Lowered }`.
+    NodeToken,
+    /// Flat token-root bucket requiring `TokenRootMeta { flat_scope: Raised }`.
+    FlatToken,
+    /// Line-root dispatch bucket.
+    Line,
+}

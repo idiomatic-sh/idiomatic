@@ -10,7 +10,7 @@ use ryo_language::{
     MultiValuedFields, NameText, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxAcceptance, SyntaxPropertyMask,
 };
-use ryo_operators::compare::schema::{ExtractProgram, ExtractedRow};
+use ryo_operators::compare::schema::{ExtractProgram, ExtractedRowList};
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use ryo_operators::direct_match::interface::{
     DirectHitSinkServicePort, DirectMatchServicePort, DirectMatchStreamServicePort,
@@ -148,7 +148,7 @@ impl DirectMatchServicePort for ZeroAllocMatcher {
         _program: &ExtractProgram,
         _file: FileContext<'_>,
         _source: ByteSlice<'_>,
-        _out: &mut Vec<ExtractedRow>,
+        _out: &mut ExtractedRowList,
     ) -> Result<(), WalkError> {
         Ok(())
     }

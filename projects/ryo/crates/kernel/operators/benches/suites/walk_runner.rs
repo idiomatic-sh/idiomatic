@@ -9,7 +9,9 @@ use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePor
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, NodeInterest, TokenSelection};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    DiagnosticSpanList, KindMask, NodeInterest, TokenSelection,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
@@ -32,14 +34,16 @@ use ryo_operators::direct_match::concepts::screener::interface::{
     ScreenerServicePort, ScreenerTableSessionServicePort,
 };
 use ryo_operators::direct_match::concepts::token_roots::interface::{
-    FlatTokenInput, TokenRootsServicePort, TokenRootsSessionServicePort,
+    FlatTokenInput, TokenRootHitList, TokenRootsServicePort, TokenRootsSessionServicePort,
 };
 use ryo_operators::direct_match::concepts::vm_ir::schema::{KIND_FLAG_EMPTY, SourceBytes};
 use ryo_operators::direct_match::concepts::{
     compiler, decision_dag, evaluator, flow_reachability, matcher, screener, token_roots,
 };
 use ryo_operators::direct_match::interface::DirectMatchServicePort;
-use ryo_operators::direct_match::schema::{DirectHit, DirectProgram, FileContext, WalkObserver};
+use ryo_operators::direct_match::schema::{
+    DirectHit, DirectHitList, DirectProgram, FileContext, WalkObserver,
+};
 use ryo_operators::walk_runner;
 use ryo_operators::walk_runner::concepts::walk_pass::interface::{
     WalkPassServicePort, WalkPassSessionServicePort,
@@ -215,7 +219,7 @@ where
             let mut tr_sess =
                 Tr::Session::from((self.probe.token_roots, &mut tr_scratch, self.tree));
             let mut line_starts = Vec::new();
-            let mut tok_hits = Vec::new();
+            let mut tok_hits = TokenRootHitList(Vec::new());
             TokenRootsSessionServicePort::eval_flat(
                 &mut tr_sess,
                 ScreenerServicePort::active_view(self.probe.screener, &sc_scratch),
@@ -288,7 +292,7 @@ where
         EvaluatorStreamServicePort::push_exclude_chunk(&mut eval_stream, &hits)?;
         let _empty = EvaluatorStreamServicePort::is_eval_empty_with(&eval_stream, &hits);
         let finished = EvaluatorStreamServicePort::finish_eval(eval_stream, &mut hits)?;
-        let mut published = finished.hits;
+        let mut published = DirectHitList(finished.hits);
         let ex_stream = E::Stream::from((
             self.probe.evaluator,
             self.tree,
@@ -322,7 +326,7 @@ fn verify_consumer_surface<R: WalkRunnerServicePort>(
 ) {
     let mut observer = WalkObserver::Quiet;
     let mut on_hits = |_: &[DirectHit]| Ok(());
-    let mut diagnostics = Vec::new();
+    let mut diagnostics = DiagnosticSpanList(Vec::new());
     let mut ast_walk_ran = Flag::Lowered;
     let mut consumer = R::Consumer::from((
         runner,
@@ -426,7 +430,7 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
         source: SourceBytes::from(source.as_bytes()),
         observed_interest: NodeInterest::SkipSubtree,
     };
-    let mut probe_storage = ();
+    let mut probe_storage = probe_provider.storage();
     let mut probe_session = <FixtureProvider as SyntaxTreeProviderServicePort>::Session::from((
         &probe_provider,
         TreeSessionContext {

@@ -16,9 +16,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeLookup,
-    NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxFactBytes,
-    SyntaxToken, TokenKindMasks, TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList, SemanticEdge,
+    SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -45,6 +45,8 @@ use ryo_query::inbound::use_cases::query::types::{
     ProfileRecording, QueryRequest, QuerySettings, RecordedProfile, ScreeningPolicy, SourceFile,
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct EmptyNode(usize);
 struct EmptyTree;
 struct EmptyWalk;
 impl<'a, V> From<(&'a EmptyTree, &'a mut V)> for EmptyWalk {
@@ -58,9 +60,9 @@ impl PreorderWalkServicePort for EmptyWalk {
     }
 }
 impl SyntaxTreeServicePort for EmptyTree {
-    type Node = usize;
+    type Node = EmptyNode;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a> = EmptyWalk where Self: 'a;
-    fn root(&self) -> Self::Node { 0 }
+    fn root(&self) -> Self::Node { EmptyNode(0) }
     fn is_leaf(&self, _: Self::Node) -> Flag { Flag::Raised }
     fn sibling_edges(&self, _: Self::Node) -> SiblingEdges { SiblingEdges::Both }
     fn field_child(&self, _: Self::Node, _: FieldCode) -> FieldChild<Self::Node> { FieldChild::Absent }
@@ -73,26 +75,26 @@ impl SyntaxTreeServicePort for EmptyTree {
         }
     }
     fn operator(&self, _: Self::Node) -> NodeOperator { NodeOperator::Absent }
-    fn children(&self, _: Self::Node, _: &mut Vec<Self::Node>) {}
-    fn field_children(&self, _: Self::Node, _: FieldCode, _: &mut Vec<Self::Node>) {}
-    fn tokens(&self, _: Self::Node, _: TokenSelection, _: &mut Vec<SyntaxToken>) {}
+    fn children(&self, _: Self::Node, _: &mut NodeList<Self::Node>) {}
+    fn field_children(&self, _: Self::Node, _: FieldCode, _: &mut NodeList<Self::Node>) {}
+    fn tokens(&self, _: Self::Node, _: TokenSelection, _: &mut SyntaxTokenList) {}
     fn fact(&self, _: Self::Node, _: SyntaxProperty) -> Result<SyntaxValue, WalkError> { Err(WalkError::Unsupported) }
     fn fact_bytes(&self, _: Self::Node, _: SyntaxProperty) -> Result<SyntaxFactBytes<'_>, WalkError> { Err(WalkError::Unsupported) }
     fn comments(&self) -> &[RawComment] { &[] }
     fn logical_line_end(&self, offset: Offset) -> Offset { offset }
     fn node_kind(&self, _: Self::Node) -> KindBits { KindBits::from(0_u16) }
-    fn span_tokens(&self, _: Self::Node, _: ByteSpan, _: TokenSelection, _: &mut Vec<SyntaxToken>) {}
-    fn file_tokens(&self, _: TokenSelection, _: &mut Vec<SyntaxToken>) {}
+    fn span_tokens(&self, _: Self::Node, _: ByteSpan, _: TokenSelection, _: &mut SyntaxTokenList) {}
+    fn file_tokens(&self, _: TokenSelection, _: &mut SyntaxTokenList) {}
     fn absent_node_mask(&self) -> AbsentNodeMask { AbsentNodeMask::Unsupported }
     fn token_kind_masks(&self) -> TokenKindMasks { TokenKindMasks::UNSUPPORTED }
     fn semantic_edge(&self, _: Self::Node, _: SemanticEdge) -> NodeLookup<Self::Node> { NodeLookup::Absent }
-    fn semantic_edge_with_ancestors(&self, _: Self::Node, _: SemanticEdge, _: &mut Vec<Self::Node>) -> NodeLookup<Self::Node> { NodeLookup::Absent }
+    fn semantic_edge_with_ancestors(&self, _: Self::Node, _: SemanticEdge, _: &mut NodeList<Self::Node>) -> NodeLookup<Self::Node> { NodeLookup::Absent }
     fn has_semantic_edge(&self, _: Self::Node, _: SemanticEdge) -> Flag { Flag::Lowered }
-    fn scoped_directives(&self, _: &mut Vec<ScopedDirective>) {}
+    fn scoped_directives(&self, _: &mut ScopedDirectiveList) {}
     fn semantic_summary(&self) -> FileSemanticSummary { FileSemanticSummary::Unsupported }
-    fn binding_nodes(&self, _: BindingNodeFilter, _: &mut Vec<Self::Node>) {}
+    fn binding_nodes(&self, _: BindingNodeFilter, _: &mut NodeList<Self::Node>) {}
     fn token_fact(&self, _: Self::Node, _: SyntaxToken, _: SyntaxProperty) -> Result<SyntaxValue, WalkError> { Err(WalkError::Unsupported) }
-    fn semantic_diagnostics(&self, _: &mut Vec<ByteSpan>) {}
+    fn semantic_diagnostics(&self, _: &mut DiagnosticSpanList) {}
     fn has_token_kind(&self, _: KindBits) -> Flag { Flag::Lowered }
     fn flow_region(&self, _: Self::Node) -> Result<FlowRegion, WalkError> { Err(WalkError::Unsupported) }
 }

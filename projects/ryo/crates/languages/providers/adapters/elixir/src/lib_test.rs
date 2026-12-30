@@ -10,7 +10,7 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    NodeFacts, NodeInterest, NodeLookup, SemanticEdge, WalkDecision,
+    NodeFacts, NodeInterest, NodeList, NodeLookup, SemanticEdge, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
@@ -100,7 +100,7 @@ where
         if let Ok(SyntaxValue::Text(qname)) = self.tree.fact(node, SyntaxProperty::QualifiedName) {
             self.qualified.push(qname.as_str().to_owned());
         }
-        let mut ancestors = Vec::new();
+        let mut ancestors = NodeList(Vec::new());
         if matches!(
             self.tree
                 .semantic_edge_with_ancestors(node, SemanticEdge::Declaration, &mut ancestors),
@@ -108,7 +108,7 @@ where
         ) {
             self.decl_edges += 1_usize;
         }
-        let mut shadow_ancestors = Vec::new();
+        let mut shadow_ancestors = NodeList(Vec::new());
         if matches!(
             self.tree.semantic_edge_with_ancestors(
                 node,

@@ -4,11 +4,14 @@ use super::super::schema::{
     BindingRootMatch, CompiledDraftBatch, CompiledDraftOut, EmitTrieRoute, FinalizeInputs,
     PackScreening, PackScreens, RegexPrep,
 };
-use super::super::types::{DraftClause, FastGatePatcher, KindBuckets, PackCompiler, PackState};
+use super::super::types::{
+    ClauseCompileEnv, DraftClause, FastGatePatcher, KindBuckets, PackCompiler, PackIdAllocator,
+    PackState,
+};
 use super::{
     clause, clause_semantic, dag_emit_vm, dag_ir, gates, gates_fast_gate, pack_finalize,
     pack_prune, pack_slots, profile, regex_opt, scoped_guards, screening_compact, screening_policy,
-    trie, vm,
+    trie, verify, vm,
 };
 use crate::direct_match::concepts::binding_root::schema::FilterSortKey;
 use crate::direct_match::concepts::compiler_dag_ir::schema::{ClauseIr, DagLowerInputs};
@@ -18,13 +21,17 @@ use crate::direct_match::concepts::compiler_screening::types::{
 };
 use crate::direct_match::concepts::compiler_shape::types::ByteBox;
 use crate::direct_match::concepts::compiler_trie::schema::{BuiltTries, TriePackInputs};
-use crate::direct_match::concepts::compiler_vm::schema::{EmittedPackIr, VmCompileConfig};
+use crate::direct_match::concepts::compiler_vm::schema::{
+    EmittedPackIr, LeafOverrideEntry, VmCompileConfig,
+};
 use crate::direct_match::concepts::program_ir::schema::{TokenRootPresence, TokenRootVm};
 use crate::direct_match::concepts::screen_ir::schema::{RegexScreenEntry, ScreenId};
 use crate::direct_match::concepts::vm_ir::schema::{ClauseFastGate, ClauseId, EdgeId};
 use crate::direct_match::concepts::vm_trie::schema::TrieNode;
 use crate::direct_match::errors::DirectCompileError;
-use crate::direct_match::schema::{CompiledClause, DirectProgram, RuleOrdinal};
+use crate::direct_match::schema::{
+    CompiledClause, DirectProgram, DirectProgramBody, ProgramProfile, RuleOrdinal,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Flag, GrammarClosure, KindBits};
@@ -204,6 +211,7 @@ impl PackCompiler {
         grammar: &[GrammarClosure],
         plans: &[MatchPlan],
         extra_exported: &[Box<[Count]>],
+        ids: &mut PackIdAllocator,
     ) -> Result<CompiledDraftBatch, DirectCompileError> {
         let mut node_kind_mask = KindMask::EMPTY;
         for closure in grammar {
@@ -217,7 +225,7 @@ impl PackCompiler {
                 .unwrap_or(0),
         );
         let mut drafts: Vec<DraftClause> = Vec::with_capacity(plans.len());
-        let mut tok_state = init_pack_compiler(self.st.capabilities).st;
+        let mut tok_state = init_pack_state(self.st.capabilities);
         for (rule, local_idx, raw) in plans.iter().enumerate().flat_map(|(rule, plan)| {
             iter::once(&plan.first)
                 .chain(&plan.alternatives)
@@ -234,7 +242,10 @@ impl PackCompiler {
                 RuleOrdinal(rule),
                 Count(local_idx),
                 raw,
-                &mut self.st,
+                ClauseCompileEnv {
+                    pack: &mut self.st,
+                    ids,
+                },
                 node_kind_mask,
                 max_kind,
             )?;
@@ -242,20 +253,20 @@ impl PackCompiler {
             if draft.root.element == MatchElement::Element
                 && let TokenRootPresence::Token(meta) = &mut draft.clause.token_root
             {
-                tok_state.next_edge = self.st.next_edge;
-                let tok_compiled = clause::compile_clause(
-                    RuleOrdinal(rule),
-                    Count(local_idx),
-                    raw,
-                    &mut tok_state,
-                    node_kind_mask,
-                    max_kind,
-                );
-                self.st.next_edge = tok_state.next_edge;
                 let CompiledDraftOut {
                     draft: mut tok_draft,
                     ..
-                } = tok_compiled?;
+                } = clause::compile_clause(
+                    RuleOrdinal(rule),
+                    Count(local_idx),
+                    raw,
+                    ClauseCompileEnv {
+                        pack: &mut tok_state,
+                        ids,
+                    },
+                    node_kind_mask,
+                    max_kind,
+                )?;
                 let extra = match extra_exported.get(rule) {
                     Some(slice) => slice.as_ref(),
                     None => &[],
@@ -415,20 +426,24 @@ impl FastGatePatcher<'_> {
     }
 }
 
+/// Initializes an empty [`PackState`] for `capabilities`.
+fn init_pack_state(capabilities: ProviderCapabilities) -> PackState {
+    PackState {
+        capabilities,
+        needles: NeedleCatalog {
+            items: Vec::new(),
+            index: FxHashMap::default(),
+        },
+        regexes: Vec::new(),
+        comment_spec: CommentSpec::Absent,
+        scoped_guards: scoped_guards::new_catalog(),
+    }
+}
+
 /// Initializes an empty [`PackCompiler`] for `capabilities`.
 fn init_pack_compiler(capabilities: ProviderCapabilities) -> PackCompiler {
     PackCompiler {
-        st: PackState {
-            capabilities,
-            needles: NeedleCatalog {
-                items: Vec::new(),
-                index: FxHashMap::default(),
-            },
-            regexes: Vec::new(),
-            comment_spec: CommentSpec::Absent,
-            next_edge: EdgeId(1),
-            scoped_guards: scoped_guards::new_catalog(),
-        },
+        st: init_pack_state(capabilities),
     }
 }
 
@@ -441,6 +456,24 @@ pub(super) fn compile_pack(
     compile_pack_with_exports(grammar, capabilities, plans, &[])
 }
 
+/// Attaches finalized `leaf_overrides`, builds [`DirectProgram`], and runs post-compile verification.
+fn finish_verified_program(
+    mut body: DirectProgramBody,
+    leaf_overrides: Box<[LeafOverrideEntry]>,
+    profile: ProgramProfile,
+) -> Result<DirectProgram, DirectCompileError> {
+    body.leaf_overrides = leaf_overrides
+        .into_iter()
+        .map(|entry| (entry.cid.0, entry.leaf_override))
+        .collect();
+    let program = DirectProgram {
+        body: Arc::new(body),
+        profile,
+    };
+    verify::verify_direct_program(&program)?;
+    Ok(program)
+}
+
 /// Compiles a pack of `MatchPlan`s while preserving caller-requested extra exported capture slots
 /// per rule (used by Stage-1 `ExtractProgram` column projections).
 pub(super) fn compile_pack_with_exports(
@@ -450,11 +483,14 @@ pub(super) fn compile_pack_with_exports(
     extra_exported: &[Box<[Count]>],
 ) -> Result<DirectProgram, DirectCompileError> {
     let mut compiler = init_pack_compiler(capabilities);
+    let mut id_alloc = PackIdAllocator {
+        next_edge: EdgeId(1),
+    };
     let CompiledDraftBatch {
         mut drafts,
         node_kind_mask,
         max_kind,
-    } = compiler.compile_drafts(grammar, plans, extra_exported)?;
+    } = compiler.compile_drafts(grammar, plans, extra_exported, &mut id_alloc)?;
     let buckets = build_kind_buckets(
         &drafts,
         Count(plans.len()),
@@ -526,7 +562,7 @@ pub(super) fn compile_pack_with_exports(
     let scoped_guards = mem::replace(&mut compiler.st.scoped_guards, scoped_guards::new_catalog());
     let screens = compiler.build_screens(prep, &mut clauses)?;
     prog_profile.screen_summary = screens.screen_summary;
-    let mut body = pack_finalize::finalize_program_body(FinalizeInputs {
+    let body = pack_finalize::finalize_program_body(FinalizeInputs {
         rule_count: Count(plans.len()),
         max_kind,
         clauses,
@@ -539,12 +575,5 @@ pub(super) fn compile_pack_with_exports(
         screens,
         scoped_guards,
     })?;
-    body.leaf_overrides = leaf_overrides
-        .into_iter()
-        .map(|entry| (entry.cid.0, entry.leaf_override))
-        .collect();
-    Ok(DirectProgram {
-        body: Arc::new(body),
-        profile: prog_profile,
-    })
+    finish_verified_program(body, leaf_overrides, prog_profile)
 }

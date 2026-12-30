@@ -25,8 +25,8 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    FieldChild, NodeFacts, NodeInterest, NodeOperator, SyntaxFactBytesView, TokenSelection,
-    WalkDecision,
+    FieldChild, NodeFacts, NodeInterest, NodeList, NodeOperator, SyntaxFactBytesView,
+    SyntaxTokenList, TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -116,10 +116,10 @@ impl<T: SyntaxTreeServicePort> RecordVisitor<'_, T> {
             if let SyntaxValue::Text(name) = self.tree.fact(node, SyntaxProperty::StaticName)? {
                 self.out.decl_names.push(name.to_string());
             }
-            let mut toks = Vec::new();
+            let mut toks = SyntaxTokenList(Vec::new());
             self.tree
                 .tokens(node, TokenSelection::SignificantOnly, &mut toks);
-            for tok in toks {
+            for tok in toks.0 {
                 if tok.field == FieldCode::from(Role::Important) {
                     self.out.important_count += 1;
                 }
@@ -207,9 +207,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for InspectWalk<'_, T> {
         }
         self.0.logical_end = u32::from(self.1.logical_line_end(Offset::from(0_u32)));
         let root = self.1.root();
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         self.1.children(root, &mut kids);
-        if let Some(&first_rule) = kids.first() {
+        if let Some(&first_rule) = kids.0.first() {
             assert!(matches!(
                 self.1
                     .field_child(first_rule, FieldCode::from(Role::Prelude)),
@@ -286,15 +286,15 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ExprKeyReuseWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let decl_bits = syntax_types::kind_bits(Kind::Node(Node::Declaration));
         let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         let mut decl_nodes = Vec::new();
         while let Some(node) = stack.pop() {
             if self.1.node(node).kind == decl_bits {
                 decl_nodes.push(node);
             }
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            for &ch in kids.iter().rev() {
+            for &ch in kids.0.iter().rev() {
                 stack.push(ch);
             }
         }

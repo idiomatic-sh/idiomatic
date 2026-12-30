@@ -5,14 +5,14 @@ use crate::direct_match::concepts::matched_hits::schema::HitHeader;
 use crate::direct_match::concepts::matcher::types::AncKindCount;
 use crate::direct_match::concepts::program_ir::schema::SlotAncCount;
 use crate::direct_match::concepts::screener::types::{ScreenerScratch, TokenRootPlan};
-use crate::direct_match::concepts::token_roots::interface::{TokenRootHit, TokenRootsScratch};
+use crate::direct_match::concepts::token_roots::interface::{TokenRootHitList, TokenRootsScratch};
 use crate::direct_match::concepts::vm_ir::schema::{
     AxisExec, BitWord, ClauseId, LexicalNoNode, SlotTarget, SourceBytes,
 };
 use crate::direct_match::schema::{BoundSlot, DirectProgram, WalkObserver};
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, NodeFacts, SyntaxToken, TokenSelection,
+    KindMask, NodeFacts, NodeList, SyntaxToken, SyntaxTokenList, TokenSelection,
 };
 use ryo_language::{ByteSpan, Count, Flag, KindBits, SyntaxProperty};
 use std::collections::BTreeMap;
@@ -561,7 +561,7 @@ pub(super) struct LexVmScratch {
     /// Prebuilt O(1) kind-mask entries for lexical direct token-root clauses.
     pub(super) direct_entries: Vec<DirectTokenEntry>,
     /// Warm buffer for direct file tokens in lexical passes.
-    pub(super) direct_toks: Vec<SyntaxToken>,
+    pub(super) direct_toks: SyntaxTokenList,
     /// Small FIFO batch of pending clause candidates drained by the flat lexical/line loop.
     pub(super) pending: Vec<LexPendingItem>,
     /// Next FIFO index into `pending`.
@@ -615,7 +615,7 @@ pub(super) struct WalkPassState<Node> {
     /// Reusable per-node buffer of prefix-proven DAG resume handoffs.
     pub(super) dag_resumes: Vec<DagResumeHit<Node>>,
     /// Scratch node buffer populated by `tree.binding_nodes` during indexed binding-root dispatch.
-    pub(super) binding_nodes: Vec<Node>,
+    pub(super) binding_nodes: NodeList<Node>,
     /// Active binding-root groups collected for the current pass.
     pub(super) binding_groups: Vec<BindingGroupSpan>,
     /// Current preorder nesting depth.
@@ -715,11 +715,11 @@ pub struct WalkPassScratch {
     /// Reusable live regex chunk index buffers for line fused buckets.
     pub(super) line_live: LineLiveChunks,
     /// Reusable lifetime-free token-root hit buffer persisted across files on this worker.
-    pub(super) token_hits: Vec<TokenRootHit>,
+    pub(super) token_hits: TokenRootHitList,
     /// Reusable spatial containment CSR cache avoiding per-file spatial allocation churn.
     pub(super) spatial_cache: SpatialSetCache,
     /// Reusable lexical token buffer for `LexicalWalk` descendant token axes.
-    pub(super) lexical_tokens: Vec<SyntaxToken>,
+    pub(super) lexical_tokens: SyntaxTokenList,
     /// Reusable warm lexical VM buffers persisted across files on this worker.
     pub(super) lex_vm: LexVmScratch,
     /// Reusable hit headers for rejected-file lexical passes persisted across files.

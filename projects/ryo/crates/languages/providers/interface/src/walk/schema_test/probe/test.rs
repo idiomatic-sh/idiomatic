@@ -8,9 +8,10 @@ use crate::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use crate::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
-    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection, TokenSignificance, WalkDecision,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
+    SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
+    TokenSelection, TokenSignificance, WalkDecision,
 };
 use crate::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -46,6 +47,9 @@ enum ProbeMode {
     MonotonicGrowth,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct TestNode(usize);
+
 struct ProbedTree<'a> {
     lines: &'a [ByteSpan],
     source: &'a [u8],
@@ -60,34 +64,35 @@ impl<'a, 't, V> From<(&'a ProbedTree<'t>, &'a mut V)> for ProbedWalk<'a, 't, V> 
     }
 }
 
-impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort for ProbedWalk<'_, '_, V> {
+impl<V: PreorderVisitorServicePort<TestNode>> PreorderWalkServicePort for ProbedWalk<'_, '_, V> {
     fn run(self) -> Result<(), WalkError> {
-        let root_facts = self.0.node(0);
+        let root_facts = self.0.node(TestNode(0));
         if self.1.interest(root_facts.kind) == NodeInterest::Visit
-            && self.1.enter(0, root_facts)? != WalkDecision::SkipSubtree
+            && self.1.enter(TestNode(0), root_facts)? != WalkDecision::SkipSubtree
         {
             for idx in 1..=self.0.lines.len() {
-                self.1.visit_leaf(idx, self.0.node(idx))?;
+                self.1
+                    .visit_leaf(TestNode(idx), self.0.node(TestNode(idx)))?;
             }
-            self.1.leave(0);
+            self.1.leave(TestNode(0));
         }
         Ok(())
     }
 }
 
 impl<'t> SyntaxTreeServicePort for ProbedTree<'t> {
-    type Node = usize;
+    type Node = TestNode;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = ProbedWalk<'a, 't, V>
     where
         Self: 'a;
 
     fn root(&self) -> Self::Node {
-        0
+        TestNode(0)
     }
 
     fn node(&self, node: Self::Node) -> NodeFacts {
-        if node == 0 {
+        if node.0 == 0 {
             let end = u32::try_from(self.source.len()).unwrap_or(u32::MAX);
             return NodeFacts {
                 kind: KindBits(1),
@@ -103,12 +108,12 @@ impl<'t> SyntaxTreeServicePort for ProbedTree<'t> {
             kind: KindBits(2),
             field: FieldCode::NO_FIELD,
             tag: OperatorTag::Absent,
-            span: self.lines[node - 1],
+            span: self.lines[node.0 - 1],
         }
     }
 
     fn is_leaf(&self, node: Self::Node) -> Flag {
-        if node == 0 {
+        if node.0 == 0 {
             Flag::Lowered
         } else {
             Flag::Raised
@@ -123,25 +128,25 @@ impl<'t> SyntaxTreeServicePort for ProbedTree<'t> {
         NodeOperator::Absent
     }
 
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        if node == 0 {
-            out.extend(1..=self.lines.len());
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
+        if node.0 == 0 {
+            out.0.extend((1..=self.lines.len()).map(TestNode));
         }
     }
 
-    fn field_children(&self, _: Self::Node, _: FieldCode, _: &mut Vec<Self::Node>) {}
+    fn field_children(&self, _: Self::Node, _: FieldCode, _: &mut NodeList<Self::Node>) {}
 
     fn field_child(&self, _: Self::Node, _: FieldCode) -> FieldChild<Self::Node> {
         FieldChild::Absent
     }
 
-    fn tokens(&self, node: Self::Node, _: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn tokens(&self, node: Self::Node, _: TokenSelection, out: &mut SyntaxTokenList) {
         bump(self.lazy_calls);
-        if node > 0 {
-            out.push(SyntaxToken {
+        if node.0 > 0 {
+            out.0.push(SyntaxToken {
                 kind: KindBits(3),
                 field: FieldCode::NO_FIELD,
-                span: self.lines[node - 1],
+                span: self.lines[node.0 - 1],
                 significance: TokenSignificance::Significant,
             });
         }
@@ -151,10 +156,10 @@ impl<'t> SyntaxTreeServicePort for ProbedTree<'t> {
         if property != SyntaxProperty::StaticName {
             return Err(WalkError::Unsupported);
         }
-        if node == 0 {
+        if node.0 == 0 {
             return Ok(SyntaxValue::Absent);
         }
-        let span = self.lines[node - 1];
+        let span = self.lines[node.0 - 1];
         let start = usize::try_from(u32::from(span.start)).unwrap_or(0);
         let end = usize::try_from(u32::from(span.end)).unwrap_or(0);
         Ok(SyntaxValue::Text(
@@ -172,11 +177,11 @@ impl<'t> SyntaxTreeServicePort for ProbedTree<'t> {
         if property != SyntaxProperty::StaticName {
             return Err(WalkError::Unsupported);
         }
-        if node == 0 {
+        if node.0 == 0 {
             return Ok(SyntaxFactBytes::Absent);
         }
         bump(self.lazy_calls);
-        let span = self.lines[node - 1];
+        let span = self.lines[node.0 - 1];
         let start = usize::try_from(u32::from(span.start)).unwrap_or(0);
         let end = usize::try_from(u32::from(span.end)).unwrap_or(0);
         Ok(SyntaxFactBytes::Borrowed(ByteSlice::from(
@@ -193,8 +198,8 @@ impl<'t> SyntaxTreeServicePort for ProbedTree<'t> {
         Err(WalkError::Unsupported)
     }
 
-    fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>) {
-        out.clear();
+    fn semantic_diagnostics(&self, out: &mut DiagnosticSpanList) {
+        out.0.clear();
     }
 
     fn has_token_kind(&self, _: KindBits) -> Flag {
@@ -210,13 +215,13 @@ impl<'t> SyntaxTreeServicePort for ProbedTree<'t> {
         offset
     }
 
-    fn scoped_directives(&self, _: &mut Vec<ScopedDirective>) {}
+    fn scoped_directives(&self, _: &mut ScopedDirectiveList) {}
 
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
 
-    fn binding_nodes(&self, _: BindingNodeFilter, _: &mut Vec<Self::Node>) {}
+    fn binding_nodes(&self, _: BindingNodeFilter, _: &mut NodeList<Self::Node>) {}
 
     fn flow_region(&self, _: Self::Node) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Unsupported)
@@ -231,12 +236,12 @@ impl<'t> SyntaxTreeServicePort for ProbedTree<'t> {
         node: Self::Node,
         _: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         token_collector::factory::new(Off, self).collect_span_tokens(node, selection, out);
     }
 
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         token_collector::factory::new(Off, self).collect_file_tokens(selection, out);
     }
 
@@ -256,7 +261,7 @@ impl<'t> SyntaxTreeServicePort for ProbedTree<'t> {
         &self,
         _: Self::Node,
         _: SemanticEdge,
-        _: &mut Vec<Self::Node>,
+        _: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }

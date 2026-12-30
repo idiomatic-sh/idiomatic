@@ -17,7 +17,7 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::SyntaxFactBytesView;
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeList, SyntaxFactBytesView};
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
@@ -101,14 +101,14 @@ impl_tree_consumer!(CallReachConsumer, CallReachWalk);
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for CallReachWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let call_kind = syntax_types::kind_bits(Kind::Node(Node::CallExpression));
-        let mut children = Vec::new();
+        let mut children = NodeList(Vec::new());
         for (node, facts) in adapter_probe_test::collect_nodes(self.1) {
             if facts.kind != call_kind {
                 continue;
             }
-            children.clear();
+            children.0.clear();
             self.1.children(node, &mut children);
-            let Some(&callee) = children.first() else {
+            let Some(&callee) = children.0.first() else {
                 continue;
             };
             let SyntaxValue::Text(name) = self.1.fact(callee, SyntaxProperty::StaticName)? else {

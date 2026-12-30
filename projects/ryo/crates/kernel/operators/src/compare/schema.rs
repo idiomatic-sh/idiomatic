@@ -89,6 +89,18 @@ pub struct CompareHit {
     pub cells: Box<[(Box<str>, CompareCell)]>,
 }
 
+/// Ordered list of deterministically sorted findings emitted by `CompareServicePort`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompareHitList(pub Vec<CompareHit>);
+
+/// Ordered list of materialized `RelationSet`s produced from Stage-1 extracted rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelationSetList(pub Vec<RelationSet>);
+
+/// Ordered list of Stage-1 extracted rows across a file or batch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtractedRowList(pub Vec<ExtractedRow>);
+
 /// One row extracted during Stage-1 per-file execution tagged with its target relation index.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExtractedRow {

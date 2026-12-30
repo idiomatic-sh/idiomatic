@@ -1,6 +1,6 @@
 //! Traverse only the requested control-flow region for `MatchValue::Path` predicates.
 
-use super::interface::FlowReachabilityServicePort;
+use super::interface::{FlowPathSpanList, FlowReachabilityServicePort};
 use super::types::{
     BeforeCheck, BeforeCheckVisit, BeforeRegionScan, BeforeScanner, BlockEvent, BlockEventTable,
     BlockRoot, BlockTargetOutcome, BlockWitnessOutcome, EndOrderedSpan, FlowVisitStep, VisitBits,
@@ -432,13 +432,14 @@ where
         entry: Count,
         query: &BoundPathQuery,
         owner: ByteSpan,
-    ) -> Result<Vec<ByteSpan>, WalkError> {
+    ) -> Result<FlowPathSpanList, WalkError> {
         self.instruments
             .measure_leaf(module_path!().into(), || match query {
                 BoundPathQuery::Count(mode, selectors) => {
                     let events = Self::scan_count_region(graph, entry, selectors)?;
                     let entries = Self::propagate_visits(graph, entry, &events)?;
                     Self::collect_count_witnesses(graph, *mode, entries, &events, owner)
+                        .map(FlowPathSpanList)
                 }
                 BoundPathQuery::Before(target_kinds, parent_kind, child_kind) => {
                     let scan = Self::scan_before_region(
@@ -449,23 +450,26 @@ where
                         *child_kind,
                     )?;
                     let entries = Self::propagate_visits(graph, entry, &scan.events)?;
-                    Ok(scan
-                        .targets
-                        .into_iter()
-                        .find(|idx| entries.get(idx).is_some_and(|bits| bits.0 & ZERO_BIT != 0))
-                        .map(|_| owner)
-                        .into_iter()
-                        .collect())
+                    Ok(FlowPathSpanList(
+                        scan.targets
+                            .into_iter()
+                            .find(|idx| entries.get(idx).is_some_and(|bits| bits.0 & ZERO_BIT != 0))
+                            .map(|_| owner)
+                            .into_iter()
+                            .collect(),
+                    ))
                 }
                 BoundPathQuery::Void => {
                     let targets = Self::scan_void_region(graph, entry)?;
                     let entries = Self::propagate_visits(graph, entry, &BlockEventTable::empty())?;
-                    Ok(targets
-                        .into_iter()
-                        .find(|idx| entries.get(idx).is_some_and(|bits| bits.0 & ZERO_BIT != 0))
-                        .map(|_| owner)
-                        .into_iter()
-                        .collect())
+                    Ok(FlowPathSpanList(
+                        targets
+                            .into_iter()
+                            .find(|idx| entries.get(idx).is_some_and(|bits| bits.0 & ZERO_BIT != 0))
+                            .map(|_| owner)
+                            .into_iter()
+                            .collect(),
+                    ))
                 }
             })
     }

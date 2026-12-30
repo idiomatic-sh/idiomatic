@@ -34,7 +34,7 @@ query = 1
 query = ["findings"]
 "query.compile" = ["findings"]
 "query.batch" = ["findings"]
-"query.stream_sink" = ["findings"]
+"query.stream_sink" = ["findings", "stream_chunks"]
 "query.cache" = ["findings"]
 "query.scheduler" = ["findings"]
 
@@ -58,7 +58,7 @@ counts = {}
 
 [[points]]
 operation = "query.stream_sink"
-point = "query.stream_sink"
+point = "query.stream_sink_chunk"
 calls = 1
 counts = {}
 

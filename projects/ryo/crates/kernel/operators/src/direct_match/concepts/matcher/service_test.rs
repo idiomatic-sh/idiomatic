@@ -28,9 +28,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
 };
 use ryo_language::walk::concepts::syntax_tree::schema::SEMANTIC_SUMMARY_EMPTY;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, KindMask, NodeFacts,
-    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection, TokenSignificance,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    KindMask, NodeFacts, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
+    SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
+    TokenSelection, TokenSignificance,
 };
 use ryo_language::walk::concepts::token_collector::factory as token_collector_factory;
 use ryo_language::walk::concepts::token_collector::interface::TokenCollectorServicePort;
@@ -42,6 +43,9 @@ use std::mem;
 
 mod descendant_keyed;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct EmptyNode(u32);
+
 struct EmptyTree;
 
 struct EmptyPreorderWalk<'a, V>(&'a EmptyTree, &'a mut V);
@@ -52,7 +56,9 @@ impl<'a, V> From<(&'a EmptyTree, &'a mut V)> for EmptyPreorderWalk<'a, V> {
     }
 }
 
-impl<V: PreorderVisitorServicePort<u32>> PreorderWalkServicePort for EmptyPreorderWalk<'_, V> {
+impl<V: PreorderVisitorServicePort<EmptyNode>> PreorderWalkServicePort
+    for EmptyPreorderWalk<'_, V>
+{
     fn run(self) -> Result<(), WalkError> {
         let EmptyPreorderWalk(_tree, _visitor) = self;
         Ok(())
@@ -60,14 +66,14 @@ impl<V: PreorderVisitorServicePort<u32>> PreorderWalkServicePort for EmptyPreord
 }
 
 impl SyntaxTreeServicePort for EmptyTree {
-    type Node = u32;
+    type Node = EmptyNode;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = EmptyPreorderWalk<'a, V>
     where
         Self: 'a;
 
     fn root(&self) -> Self::Node {
-        0
+        EmptyNode(0)
     }
 
     fn is_leaf(&self, _node: Self::Node) -> Flag {
@@ -90,9 +96,15 @@ impl SyntaxTreeServicePort for EmptyTree {
         FieldChild::Absent
     }
 
-    fn field_children(&self, _node: Self::Node, _field: FieldCode, _out: &mut Vec<Self::Node>) {}
+    fn field_children(
+        &self,
+        _node: Self::Node,
+        _field: FieldCode,
+        _out: &mut NodeList<Self::Node>,
+    ) {
+    }
 
-    fn children(&self, _node: Self::Node, _out: &mut Vec<Self::Node>) {}
+    fn children(&self, _node: Self::Node, _out: &mut NodeList<Self::Node>) {}
 
     fn sibling_edges(&self, _node: Self::Node) -> SiblingEdges {
         SiblingEdges::Neither
@@ -102,7 +114,7 @@ impl SyntaxTreeServicePort for EmptyTree {
         NodeOperator::Absent
     }
 
-    fn tokens(&self, _node: Self::Node, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
+    fn tokens(&self, _node: Self::Node, _selection: TokenSelection, _out: &mut SyntaxTokenList) {}
 
     fn has_token_kind(&self, _kind: KindBits) -> Flag {
         Flag::Lowered
@@ -146,7 +158,7 @@ impl SyntaxTreeServicePort for EmptyTree {
         node: Self::Node,
         _span: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         TokenCollectorServicePort::collect_span_tokens(
             &token_collector_factory::new(Off, self),
@@ -156,7 +168,7 @@ impl SyntaxTreeServicePort for EmptyTree {
         );
     }
 
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         TokenCollectorServicePort::collect_file_tokens(
             &token_collector_factory::new(Off, self),
             selection,
@@ -180,7 +192,7 @@ impl SyntaxTreeServicePort for EmptyTree {
         &self,
         _node: Self::Node,
         _edge: SemanticEdge,
-        _ancestors: &mut Vec<Self::Node>,
+        _ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
@@ -189,19 +201,19 @@ impl SyntaxTreeServicePort for EmptyTree {
         Flag::Lowered
     }
 
-    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn scoped_directives(&self, _out: &mut ScopedDirectiveList) {}
 
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
 
-    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut NodeList<Self::Node>) {}
 
     fn flow_region(&self, _node: Self::Node) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Library)
     }
 
-    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
+    fn semantic_diagnostics(&self, _out: &mut DiagnosticSpanList) {}
 }
 
 fn trivial_emit_clause() -> CompiledClause {
@@ -544,7 +556,7 @@ fn prior_extrema_retain_one_shared_prefix_across_sorted_records() -> Result<(), 
     let items = vec![
         CachedDirectItem::Node {
             node: 0_usize,
-            facts: EmptyTree.node(0),
+            facts: EmptyTree.node(EmptyNode(0)),
             idx: Count(0),
         };
         4096
@@ -597,7 +609,7 @@ fn prior_extrema_reuse_wide_projections_across_owners() -> Result<(), WalkError>
     let mut stack = service.new_prefix_stack_for_test();
     let items = [CachedDirectItem::Node {
         node: 0_usize,
-        facts: EmptyTree.node(0),
+        facts: EmptyTree.node(EmptyNode(0)),
         idx: Count(0),
     }; 32];
     let mut name = [b'z'; 257];
@@ -689,7 +701,7 @@ fn prior_extrema_nested_key_builds_reuse_every_direct_view() {
                 view.items.clear();
                 view.items.push(CachedDirectItem::Node {
                     node: 0,
-                    facts: tree.node(0),
+                    facts: tree.node(EmptyNode(0)),
                     idx: Count(0),
                 });
                 growths += usize::from(old != view.items.capacity());

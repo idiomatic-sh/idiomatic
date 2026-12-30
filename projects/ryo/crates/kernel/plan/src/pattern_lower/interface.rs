@@ -1,6 +1,6 @@
 //! Top-level service port for structural pattern lowering, clause binding, and static profiling.
 
-use super::types::{BoundClause, ConditionEnv, LoweredScalar, RuleDefs};
+use super::types::{BoundClauses, ConditionEnv, LoweredScalar, RuleDefs};
 use crate::pattern_plan::types::{MatchPlan, PatternFault, PlanProfile, StructuralMatch};
 use ryo_relations::description::types::{KindVocabulary, MultiValuedFields, ProviderCapabilities};
 use ryo_ryoql::pattern::types::{MatchRule, WrittenClause, WrittenValue};
@@ -36,7 +36,7 @@ pub trait PatternLowerServicePort: Send + Sync {
         vocabulary: &KindVocabulary,
         node_count: Count,
         multi_valued_fields: MultiValuedFields,
-    ) -> Result<Vec<BoundClause>, PatternFault>;
+    ) -> Result<BoundClauses, PatternFault>;
 
     /// Validate that every descendant scan in `root` is properly bounded and Cartesian-safe.
     ///

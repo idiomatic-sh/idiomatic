@@ -194,13 +194,13 @@ where
                 };
                 let mut seen_leaf_kinds = KindMask::EMPTY;
                 for idx in (range.base.0..range.end.0).rev() {
-                    if let Some(&child) = self.field_buf.get(idx) {
+                    if let Some(&child) = self.field_buf.0.get(idx) {
                         self.push_multi_field_child(&mctx, &mut seen_leaf_kinds, child);
                     }
                 }
             }
         }
-        self.field_buf.truncate(range.base.0);
+        self.field_buf.0.truncate(range.base.0);
         self.cur_id = TRIE_EMPTY;
     }
 
@@ -234,17 +234,17 @@ where
                 self.step_single_field_child(trie_live, child, branch)?;
             }
             FieldChild::Multiple => {
-                let base = self.field_buf.len();
+                let base = self.field_buf.0.len();
                 self.tree
                     .field_children(owner, branch.field, &mut self.field_buf);
-                let end = self.field_buf.len();
+                let end = self.field_buf.0.len();
                 let count = end - base;
                 if count == 0 {
-                    self.field_buf.truncate(base);
+                    self.field_buf.0.truncate(base);
                     self.step_absent_field(trie_live, branch.absent, branch.wildcard);
                 } else if count == 1 {
-                    let single = self.field_buf.get(base).copied();
-                    self.field_buf.truncate(base);
+                    let single = self.field_buf.0.get(base).copied();
+                    self.field_buf.0.truncate(base);
                     if let Some(child) = single {
                         self.step_single_field_child(trie_live, child, branch)?;
                     } else {

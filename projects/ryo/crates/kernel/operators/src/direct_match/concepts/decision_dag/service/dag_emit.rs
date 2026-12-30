@@ -398,15 +398,15 @@ where
             let cid_usize = (usize::from(word_idx.0) << 6_u32) | bit;
             let clause_id = ClauseId(cid_usize);
             let Some(&gate) = input.program.body.fast_gates.get(cid_usize) else {
-                continue;
+                return Err(WalkError::Library);
             };
             let override_mode = match u16::try_from(cid_usize) {
                 Ok(cid_u16) => trie_eval::lookup_leaf_override(
                     leaf,
                     LeafOverrideTable(input.program.body.leaf_overrides.as_ref()),
                     LeafClauseOrdinal(cid_u16),
-                ),
-                Err(_) => LeafOverrideLookup::Matcher,
+                )?,
+                Err(_) => return Err(WalkError::Library),
             };
             match override_mode {
                 LeafOverrideLookup::Direct(plan_id) => {

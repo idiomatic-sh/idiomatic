@@ -11,9 +11,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
-    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
+    SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
+    TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -41,6 +42,10 @@ use ryo_query::inbound::use_cases::query::types::{
     RuleSourceText, ScreeningPolicy, SourceFile,
 };
 
+/// Opaque node handle for [`StubTree`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct StubNode(usize);
+
 /// Minimal single-node syntax tree emitting one `item` leaf for non-empty files.
 struct StubTree {
     /// Total source byte length.
@@ -56,11 +61,11 @@ impl<'a, V> From<(&'a StubTree, &'a mut V)> for StubWalk<'a, V> {
     }
 }
 
-impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort for StubWalk<'_, V> {
+impl<V: PreorderVisitorServicePort<StubNode>> PreorderWalkServicePort for StubWalk<'_, V> {
     fn run(self) -> Result<(), WalkError> {
-        let facts = self.0.node(0_usize);
+        let facts = self.0.node(StubNode(0_usize));
         match self.1.interest(facts.kind) {
-            NodeInterest::Visit => self.1.visit_leaf(0_usize, facts),
+            NodeInterest::Visit => self.1.visit_leaf(StubNode(0_usize), facts),
             NodeInterest::SkipSubtree | NodeInterest::DescendOnly | NodeInterest::AncestorsOnly => {
                 Ok(())
             }
@@ -69,14 +74,14 @@ impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort for StubWalk<
 }
 
 impl SyntaxTreeServicePort for StubTree {
-    type Node = usize;
+    type Node = StubNode;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = StubWalk<'a, V>
     where
         Self: 'a;
 
     fn root(&self) -> Self::Node {
-        0_usize
+        StubNode(0_usize)
     }
     fn is_leaf(&self, _: Self::Node) -> Flag {
         Flag::Raised
@@ -101,9 +106,9 @@ impl SyntaxTreeServicePort for StubTree {
     fn operator(&self, _: Self::Node) -> NodeOperator {
         NodeOperator::Absent
     }
-    fn children(&self, _: Self::Node, _: &mut Vec<Self::Node>) {}
-    fn field_children(&self, _: Self::Node, _: FieldCode, _: &mut Vec<Self::Node>) {}
-    fn tokens(&self, _: Self::Node, _: TokenSelection, _: &mut Vec<SyntaxToken>) {}
+    fn children(&self, _: Self::Node, _: &mut NodeList<Self::Node>) {}
+    fn field_children(&self, _: Self::Node, _: FieldCode, _: &mut NodeList<Self::Node>) {}
+    fn tokens(&self, _: Self::Node, _: TokenSelection, _: &mut SyntaxTokenList) {}
     fn fact(&self, _: Self::Node, _: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         Err(WalkError::Unsupported)
     }
@@ -123,9 +128,8 @@ impl SyntaxTreeServicePort for StubTree {
     fn node_kind(&self, node: Self::Node) -> KindBits {
         self.node(node).kind
     }
-    fn span_tokens(&self, _: Self::Node, _: ByteSpan, _: TokenSelection, _: &mut Vec<SyntaxToken>) {
-    }
-    fn file_tokens(&self, _: TokenSelection, _: &mut Vec<SyntaxToken>) {}
+    fn span_tokens(&self, _: Self::Node, _: ByteSpan, _: TokenSelection, _: &mut SyntaxTokenList) {}
+    fn file_tokens(&self, _: TokenSelection, _: &mut SyntaxTokenList) {}
     fn absent_node_mask(&self) -> AbsentNodeMask {
         AbsentNodeMask::Unsupported
     }
@@ -139,18 +143,18 @@ impl SyntaxTreeServicePort for StubTree {
         &self,
         _: Self::Node,
         _: SemanticEdge,
-        _: &mut Vec<Self::Node>,
+        _: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
     fn has_semantic_edge(&self, _: Self::Node, _: SemanticEdge) -> Flag {
         Flag::Lowered
     }
-    fn scoped_directives(&self, _: &mut Vec<ScopedDirective>) {}
+    fn scoped_directives(&self, _: &mut ScopedDirectiveList) {}
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
-    fn binding_nodes(&self, _: BindingNodeFilter, _: &mut Vec<Self::Node>) {}
+    fn binding_nodes(&self, _: BindingNodeFilter, _: &mut NodeList<Self::Node>) {}
     fn token_fact(
         &self,
         _: Self::Node,
@@ -159,7 +163,7 @@ impl SyntaxTreeServicePort for StubTree {
     ) -> Result<SyntaxValue, WalkError> {
         Err(WalkError::Unsupported)
     }
-    fn semantic_diagnostics(&self, _: &mut Vec<ByteSpan>) {}
+    fn semantic_diagnostics(&self, _: &mut DiagnosticSpanList) {}
     fn has_token_kind(&self, _: KindBits) -> Flag {
         Flag::Lowered
     }

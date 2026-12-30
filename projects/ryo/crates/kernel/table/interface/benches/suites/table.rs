@@ -13,6 +13,10 @@ pub(crate) struct TableReplay;
 pub(crate) struct PreparedTable<W: TableServicePort> {
     /// Table service under replay.
     worker: W,
+    /// Captured start offset.
+    start: Offset,
+    /// Captured end offset.
+    end: Offset,
 }
 
 impl<I: Instruments, W: TableServicePort + 'static> ReplayCase<I, W> for TableReplay {
@@ -25,6 +29,20 @@ impl<I: Instruments, W: TableServicePort + 'static> ReplayCase<I, W> for TableRe
         capture: &Capture,
         kit: W,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let input_bytes = capture.file("input.txt")?;
+        let input_text = str::from_utf8(input_bytes)
+            .map_err(|err| ReplayError::new(format!("non-UTF-8 span input: {err}")))?;
+        let mut parts = input_text.split_whitespace();
+        let start_raw: u32 = parts
+            .next()
+            .ok_or_else(|| ReplayError::new("missing start offset"))?
+            .parse()
+            .map_err(|err| ReplayError::new(format!("invalid start offset: {err}")))?;
+        let end_raw: u32 = parts
+            .next()
+            .ok_or_else(|| ReplayError::new("missing end offset"))?
+            .parse()
+            .map_err(|err| ReplayError::new(format!("invalid end offset: {err}")))?;
         let expected_bytes = capture.file("answer.txt")?;
         let expected_text = str::from_utf8(expected_bytes)
             .map_err(|err| ReplayError::new(format!("non-UTF-8 expected width: {err}")))?;
@@ -33,15 +51,17 @@ impl<I: Instruments, W: TableServicePort + 'static> ReplayCase<I, W> for TableRe
             .parse()
             .map_err(|err| ReplayError::new(format!("invalid expected width: {err}")))?;
         Ok(Preparation {
-            prepared: PreparedTable { worker: kit },
+            prepared: PreparedTable {
+                worker: kit,
+                start: Offset::from(start_raw),
+                end: Offset::from(end_raw),
+            },
             expected,
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let span = state
-            .worker
-            .byte_span(Offset::from(4_u32), Offset::from(5_u32));
+        let span = state.worker.byte_span(state.start, state.end);
         u32::from(span.end).saturating_sub(u32::from(span.start))
     }
 

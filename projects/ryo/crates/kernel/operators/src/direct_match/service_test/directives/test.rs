@@ -11,6 +11,7 @@ use super::super::harness::fixtures::{self as harness, FixtureProvider, QuietKit
 use super::fixtures;
 use crate::compare::schema::{
     CompiledExtractColumn, CompiledExtractSpec, ExtractProgram, ExtractRelationHeader,
+    ExtractedRowList,
 };
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
@@ -649,7 +650,7 @@ fn execute_and_extract_runs_single_session_and_preserves_rejected_acceptance() {
     );
 
     // 3. `extract_rows` on a rejected file returns `Err(WalkError::Rejected)` honestly.
-    let mut err_rows = Vec::new();
+    let mut err_rows = ExtractedRowList(Vec::new());
     assert_eq!(
         exec_rej.extract_rows(
             &extract_prog,

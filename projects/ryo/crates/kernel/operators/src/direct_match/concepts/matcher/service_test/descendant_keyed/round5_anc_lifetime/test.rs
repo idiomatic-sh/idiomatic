@@ -10,7 +10,7 @@ use super::super::super::super::service::{MatcherService, MatcherSessionService}
 use super::super::super::super::types::{
     AncKindCount, MatcherState, NodeStep, RootTokenCache, VmMatchTarget,
 };
-use super::super::fixtures::{self, ChainNode, ChainTree};
+use super::super::fixtures::{self, ChainNode, ChainNodeId, ChainTree};
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use crate::direct_match::concepts::evaluator;
@@ -304,7 +304,7 @@ fn r6_13_collect_last_2000_replacements_keep_anc_pool_peak_o1() {
         extra_ancestors: &mut extra_ancestors,
         line_tokens: &[],
     };
-    session.begin_node(0, RootTokenCache::Direct);
+    session.begin_node(ChainNodeId(0), RootTokenCache::Direct);
     let mut target = VmMatchTarget {
         step: &mut step,
         hits: &mut hits,
@@ -313,8 +313,8 @@ fn r6_13_collect_last_2000_replacements_keep_anc_pool_peak_o1() {
         .match_root(
             &mut target,
             ClauseId(0),
-            0,
-            tree.node(0),
+            ChainNodeId(0),
+            tree.node(ChainNodeId(0)),
             &prog.body.clauses[0],
         )
         .expect("match_root succeeds");
@@ -549,7 +549,7 @@ fn r5_08_repeated_root_depth_2000_ancestor_init_is_linear() {
     let mut extra_ancestors = Vec::new();
     let mut hits = fixtures::empty_hits();
     let src = vec![b'x'; 4_000];
-    let mut base_anc: Vec<AncestorFrame<usize>> = Vec::with_capacity(DEPTH);
+    let mut base_anc: Vec<AncestorFrame<ChainNodeId>> = Vec::with_capacity(DEPTH);
     let mut base_counts: Vec<AncKindCount> = vec![AncKindCount(0); usize::from(K_BLOCK) + 1];
 
     for node_id in 0..DEPTH {
@@ -561,7 +561,8 @@ fn r5_08_repeated_root_depth_2000_ancestor_init_is_linear() {
             extra_ancestors: &mut extra_ancestors,
             line_tokens: &[],
         };
-        session.begin_node(node_id, RootTokenCache::Direct);
+        let node = ChainNodeId(node_id);
+        session.begin_node(node, RootTokenCache::Direct);
         let mut target = VmMatchTarget {
             step: &mut step,
             hits: &mut hits,
@@ -570,13 +571,13 @@ fn r5_08_repeated_root_depth_2000_ancestor_init_is_linear() {
             .match_root(
                 &mut target,
                 ClauseId(0),
-                node_id,
-                tree.node(node_id),
+                node,
+                tree.node(node),
                 &prog.body.clauses[0],
             )
             .expect("match_root succeeds");
         base_anc.push(AncestorFrame {
-            node: node_id,
+            node,
             kind: KindBits(K_BLOCK),
         });
         base_counts[usize::from(K_BLOCK)].0 += 1;

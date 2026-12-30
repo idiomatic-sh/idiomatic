@@ -4,23 +4,25 @@ use super::{dag_emit_vm_restore, vm};
 use crate::direct_match::concepts::compiler_dag_ir::constants::MAX_IR_NODES;
 use crate::direct_match::concepts::compiler_dag_ir::schema::{NodeClauseIr, ShapeIr};
 use crate::direct_match::concepts::compiler_dag_ir::types::{FieldNodeMask, IrNodeIdx};
-use crate::direct_match::concepts::compiler_shape::types::ExportCaps;
+use crate::direct_match::concepts::compiler_shape::types::{ClauseU16, ExportCaps};
 use crate::direct_match::concepts::compiler_vm::constants::NO_VM_REG;
 use crate::direct_match::concepts::compiler_vm::schema::{
-    ClauseLeafPlan, CompiledNodeClause, EmitEdgeCtx, IrTreeSummary, LeafPatchAcc, MergedEdge,
-    PreparedLeafPatch, RegNodeBind, ReserveStep, ResumeBuildAcc, ResumePlanSpec, ResumeVmEmitState,
-    ShapeDepthWork, SlotNodeBind, VmCompileConfig,
+    ClauseLeafPlan, CompiledNodeClause, EmitEdgeCtx, IrTreeSummary, LeafOverrideEntry,
+    LeafPatchAcc, MergedEdge, PreparedLeafPatch, RegNodeBind, ReserveStep, ResumeBuildAcc,
+    ResumePlanSpec, ResumeVmEmitState, ShapeDepthWork, SlotNodeBind, VmCompileConfig,
 };
 use crate::direct_match::concepts::compiler_vm::types::{CaptureSlotU16, PeakRegCount, VmReg};
 use crate::direct_match::concepts::program_ir::constants::{MAX_VM_REGS, MAX_VM_SLOTS};
-use crate::direct_match::concepts::vm_ir::schema::{AxisExec, CapturePattern, SlotTarget};
+use crate::direct_match::concepts::vm_ir::schema::{
+    AxisExec, CapturePattern, ClauseFastGate, SlotTarget,
+};
 use crate::direct_match::concepts::vm_ops::schema::VmProgram;
-use crate::direct_match::concepts::vm_trie::schema::MAX_DAG_RESUME_NODES;
+use crate::direct_match::concepts::vm_trie::schema::{ClauseSet, MAX_DAG_RESUME_NODES};
 use crate::direct_match::errors::DirectCompileError;
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Count, Flag};
 use ryo_plan::pattern_plan::types::CaptureMode;
-use std::mem;
+use std::{iter, mem};
 
 /// Compute O(N + E) bottom-up topological summary over `nodes` (`parent_idx < child_idx` invariant).
 pub(super) fn summarize_ir_tree(nodes: &[ShapeIr], valid: FieldNodeMask) -> IrTreeSummary {
@@ -678,12 +680,65 @@ pub(super) fn compile_node_clause_ir(
     try_compile_resume_tail(ir, valid, node_kinds)
 }
 
-/// Append sorted `acc.current_overrides` onto `acc.leaf_overrides` for a multi-clause `TrieNode::Leaf`.
+/// Return `Flag::Raised` iff `cid` is present in `clauses`.
+pub(super) fn clause_set_contains(clauses: &ClauseSet, cid: ClauseU16) -> Flag {
+    let word = cid.0 >> 6_u16;
+    let bit = 1_u64 << (cid.0 & 63_u16);
+    if clauses.word0 == word && (clauses.mask0 & bit) != 0 {
+        return Flag::Raised;
+    }
+    for &(extra_word, extra_mask) in &clauses.extra {
+        if extra_word == word && (extra_mask & bit) != 0 {
+            return Flag::Raised;
+        }
+    }
+    Flag::Lowered
+}
+
+/// Validate that every clause in `clauses` has a `fast_gates` entry and every override belongs to `clauses` without duplicates.
+pub(super) fn validate_multi_leaf_overrides(
+    clauses: &ClauseSet,
+    fast_gates: &[ClauseFastGate],
+    overrides: &[LeafOverrideEntry],
+) -> Result<(), DirectCompileError> {
+    for (word, mask) in
+        iter::once((clauses.word0, clauses.mask0)).chain(clauses.extra.iter().copied())
+    {
+        if mask == 0 {
+            continue;
+        }
+        let Ok(highest_bit) = usize::try_from(63_u32 - mask.leading_zeros()) else {
+            return Err(DirectCompileError::InvalidCapture);
+        };
+        let max_cid = (usize::from(word) << 6_u32) | highest_bit;
+        if fast_gates.get(max_cid).is_none() {
+            return Err(DirectCompileError::InvalidCapture);
+        }
+    }
+    let mut prev_cid = ClauseU16(0);
+    let mut has_prev = Flag::Lowered;
+    for entry in overrides {
+        if has_prev == Flag::Raised && entry.cid.0 <= prev_cid.0 {
+            return Err(DirectCompileError::InvalidCapture);
+        }
+        if clause_set_contains(clauses, entry.cid) == Flag::Lowered {
+            return Err(DirectCompileError::InvalidCapture);
+        }
+        prev_cid = entry.cid;
+        has_prev = Flag::Raised;
+    }
+    Ok(())
+}
+
+/// Append validated, sorted `acc.current_overrides` onto `acc.leaf_overrides` for a multi-clause `TrieNode::Leaf`.
 pub(super) fn commit_multi_leaf_overrides(
+    clauses: &ClauseSet,
+    fast_gates: &[ClauseFastGate],
     acc: &mut LeafPatchAcc,
 ) -> Result<PreparedLeafPatch, DirectCompileError> {
     acc.current_overrides
         .sort_unstable_by_key(|entry| entry.cid);
+    validate_multi_leaf_overrides(clauses, fast_gates, &acc.current_overrides)?;
     let Ok(start) = u32::try_from(acc.leaf_overrides.len()) else {
         return Err(DirectCompileError::VmCapacityExceeded);
     };

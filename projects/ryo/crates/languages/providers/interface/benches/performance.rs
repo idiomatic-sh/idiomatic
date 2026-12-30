@@ -27,9 +27,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeLookup,
-    NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxFactBytes,
-    SyntaxToken, TokenKindMasks, TokenSelection, TokenSignificance,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList, SemanticEdge,
+    SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks, TokenSelection,
+    TokenSignificance,
 };
 use ryo_language::walk::concepts::token_collector;
 use ryo_language::walk::concepts::token_collector::interface::TokenCollectorServicePort;
@@ -455,6 +456,10 @@ impl Counterexample<VocabularyReplay> for CountAnswer {
     }
 }
 
+/// Opaque node handle for [`ReplayTree`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct ReplayNode(usize);
+
 /// Minimal two-node tree backing `TokenCollectorReplay`.
 struct ReplayTree {
     /// Two static tokens attached to root and child nodes.
@@ -477,22 +482,22 @@ impl PreorderWalkServicePort for ReplayPreorder {
 }
 
 impl SyntaxTreeServicePort for ReplayTree {
-    type Node = usize;
+    type Node = ReplayNode;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = ReplayPreorder
     where
         Self: 'a;
 
     fn root(&self) -> Self::Node {
-        0_usize
+        ReplayNode(0_usize)
     }
 
     fn node(&self, node: Self::Node) -> NodeFacts {
         NodeFacts {
-            kind: KindBits(if node == 0_usize { 1_u16 } else { 2_u16 }),
+            kind: KindBits(if node.0 == 0_usize { 1_u16 } else { 2_u16 }),
             field: FieldCode::NO_FIELD,
             tag: OperatorTag::Absent,
-            span: self.tokens[node].span,
+            span: self.tokens[node.0].span,
         }
     }
 
@@ -509,7 +514,7 @@ impl SyntaxTreeServicePort for ReplayTree {
     }
 
     fn is_leaf(&self, node: Self::Node) -> Flag {
-        if node == 0_usize {
+        if node.0 == 0_usize {
             Flag::Lowered
         } else {
             Flag::Raised
@@ -524,20 +529,26 @@ impl SyntaxTreeServicePort for ReplayTree {
         NodeOperator::Absent
     }
 
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        if node == 0_usize {
-            out.push(1_usize);
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
+        if node.0 == 0_usize {
+            out.0.push(ReplayNode(1_usize));
         }
     }
 
-    fn field_children(&self, _node: Self::Node, _field: FieldCode, _out: &mut Vec<Self::Node>) {}
+    fn field_children(
+        &self,
+        _node: Self::Node,
+        _field: FieldCode,
+        _out: &mut NodeList<Self::Node>,
+    ) {
+    }
 
     fn field_child(&self, _node: Self::Node, _field: FieldCode) -> FieldChild<Self::Node> {
         FieldChild::Absent
     }
 
-    fn tokens(&self, node: Self::Node, _selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        out.push(self.tokens[node]);
+    fn tokens(&self, node: Self::Node, _selection: TokenSelection, out: &mut SyntaxTokenList) {
+        out.0.push(self.tokens[node.0]);
     }
 
     fn span_tokens(
@@ -545,11 +556,11 @@ impl SyntaxTreeServicePort for ReplayTree {
         _node: Self::Node,
         _span: ByteSpan,
         _selection: TokenSelection,
-        _out: &mut Vec<SyntaxToken>,
+        _out: &mut SyntaxTokenList,
     ) {
     }
 
-    fn file_tokens(&self, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
+    fn file_tokens(&self, _selection: TokenSelection, _out: &mut SyntaxTokenList) {}
 
     fn fact(&self, _node: Self::Node, _property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         Err(WalkError::Unsupported)
@@ -564,7 +575,7 @@ impl SyntaxTreeServicePort for ReplayTree {
         Err(WalkError::Unsupported)
     }
 
-    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
+    fn semantic_diagnostics(&self, _out: &mut DiagnosticSpanList) {}
 
     fn absent_node_mask(&self) -> AbsentNodeMask {
         AbsentNodeMask::Unsupported
@@ -586,13 +597,13 @@ impl SyntaxTreeServicePort for ReplayTree {
         offset
     }
 
-    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn scoped_directives(&self, _out: &mut ScopedDirectiveList) {}
 
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
 
-    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut NodeList<Self::Node>) {}
 
     fn flow_region(&self, _entry: Self::Node) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Unsupported)
@@ -606,7 +617,7 @@ impl SyntaxTreeServicePort for ReplayTree {
         &self,
         _node: Self::Node,
         _edge: SemanticEdge,
-        _ancestors: &mut Vec<Self::Node>,
+        _ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
@@ -675,9 +686,9 @@ impl<I: Instruments + 'static> ReplayCase<RecordingKit, I> for TokenCollectorRep
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let collector = token_collector::factory::new(state.instruments.clone(), &state.tree);
-        let mut tokens = Vec::new();
+        let mut tokens = SyntaxTokenList(Vec::new());
         collector.collect_file_tokens(TokenSelection::All, &mut tokens);
-        Ok(CountAnswer(tokens.len()))
+        Ok(CountAnswer(tokens.0.len()))
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

@@ -3,7 +3,7 @@
 use super::super::super::interface::{MatcherServicePort as _, MatcherSessionServicePort as _};
 use super::super::super::service::{MatcherService, MatcherSessionService};
 use super::super::super::types::{NodeStep, RootTokenCache, VmMatchTarget};
-use super::fixtures;
+use super::fixtures::{self, ChainNodeId};
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use crate::direct_match::concepts::evaluator;
@@ -48,7 +48,7 @@ fn r2_05_depth_2000_chain_anc_pool_is_linear_with_exact_parent_semantics() {
         extra_ancestors: &mut extra_ancestors,
         line_tokens: &[],
     };
-    session.begin_node(0, RootTokenCache::Direct);
+    session.begin_node(ChainNodeId(0), RootTokenCache::Direct);
     let mut target = VmMatchTarget {
         step: &mut step,
         hits: &mut hits,
@@ -57,8 +57,8 @@ fn r2_05_depth_2000_chain_anc_pool_is_linear_with_exact_parent_semantics() {
         .match_root(
             &mut target,
             ClauseId(0),
-            0,
-            tree.node(0),
+            ChainNodeId(0),
+            tree.node(ChainNodeId(0)),
             &prog.body.clauses[0],
         )
         .expect("match_root succeeds");

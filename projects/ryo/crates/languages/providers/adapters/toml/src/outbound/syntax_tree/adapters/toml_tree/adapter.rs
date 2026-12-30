@@ -22,9 +22,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
-    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenProbe, TokenSelection, WalkDecision,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
+    SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
+    TokenProbe, TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -289,7 +290,7 @@ where
 {
     fn run(self) -> Result<(), WalkError> {
         let mut stack = Vec::with_capacity(WALK_STACK_INIT_CAP);
-        let mut kids = Vec::with_capacity(16_usize);
+        let mut kids = NodeList(Vec::with_capacity(16_usize));
         let mut structural_only_depth = 0_usize;
         stack.push(TomlWalkFrame::Enter(self.tree.root()));
         while let Some(frame) = stack.pop() {
@@ -343,9 +344,9 @@ where
                         }
                     };
                     if descend == Flag::Raised {
-                        kids.clear();
+                        kids.0.clear();
                         self.tree.children(node_id, &mut kids);
-                        stack.extend(kids.iter().rev().copied().map(TomlWalkFrame::Enter));
+                        stack.extend(kids.0.iter().rev().copied().map(TomlWalkFrame::Enter));
                     }
                 }
             }
@@ -412,13 +413,13 @@ impl<I: Instruments> SyntaxTreeServicePort for TomlTreeService<'_, I> {
         NodeOperator::Absent
     }
 
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
         let AstNodeLookup::Found(parent) = schemas::node_at(self.arena, node) else {
             return;
         };
         let mut cursor = parent.first_child;
         while let NodeLink::Node(child_id) = cursor {
-            out.push(child_id);
+            out.0.push(child_id);
             cursor = if let AstNodeLookup::Found(child) = schemas::node_at(self.arena, child_id) {
                 child.next_sibling
             } else {
@@ -427,9 +428,9 @@ impl<I: Instruments> SyntaxTreeServicePort for TomlTreeService<'_, I> {
         }
     }
 
-    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut NodeList<Self::Node>) {
         if let FieldChild::Single(child) = self.field_child(node, field) {
-            out.push(child);
+            out.0.push(child);
         }
     }
 
@@ -454,9 +455,9 @@ impl<I: Instruments> SyntaxTreeServicePort for TomlTreeService<'_, I> {
         }
     }
 
-    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut SyntaxTokenList) {
         let lazy = self.ensure_tokens();
-        tokens::direct_tokens(self.arena, &lazy.tokens, node, selection, out);
+        tokens::direct_tokens(self.arena, &lazy.tokens, node, selection, &mut out.0);
     }
 
     #[inline]
@@ -603,8 +604,8 @@ impl<I: Instruments> SyntaxTreeServicePort for TomlTreeService<'_, I> {
         }
     }
 
-    fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>) {
-        out.clear();
+    fn semantic_diagnostics(&self, out: &mut DiagnosticSpanList) {
+        out.0.clear();
     }
 
     #[inline]
@@ -621,7 +622,7 @@ impl<I: Instruments> SyntaxTreeServicePort for TomlTreeService<'_, I> {
         node: Self::Node,
         span: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         let lazy = self.ensure_tokens();
         let target = if span.start < span.end {
@@ -629,10 +630,10 @@ impl<I: Instruments> SyntaxTreeServicePort for TomlTreeService<'_, I> {
         } else {
             self.node(node).span
         };
-        tokens::slice_tokens_in_span(&lazy.tokens, target, selection, out);
+        tokens::slice_tokens_in_span(&lazy.tokens, target, selection, &mut out.0);
     }
 
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         let lazy = self.ensure_tokens();
         for &tok in &lazy.tokens {
             if selection[TokenProbe {
@@ -640,7 +641,7 @@ impl<I: Instruments> SyntaxTreeServicePort for TomlTreeService<'_, I> {
                 significance: tok.significance,
             }] == Flag::Raised
             {
-                out.push(tok);
+                out.0.push(tok);
             }
         }
     }
@@ -667,8 +668,8 @@ impl<I: Instruments> SyntaxTreeServicePort for TomlTreeService<'_, I> {
     }
 
     #[inline]
-    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
-        out.clear();
+    fn scoped_directives(&self, out: &mut ScopedDirectiveList) {
+        out.0.clear();
     }
 
     #[inline]
@@ -677,7 +678,7 @@ impl<I: Instruments> SyntaxTreeServicePort for TomlTreeService<'_, I> {
     }
 
     #[inline]
-    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut NodeList<Self::Node>) {
         match filter {
             BindingNodeFilter::ZeroRead
             | BindingNodeFilter::ZeroValueRead
@@ -686,7 +687,7 @@ impl<I: Instruments> SyntaxTreeServicePort for TomlTreeService<'_, I> {
             | BindingNodeFilter::AlternativeDeclarations
             | BindingNodeFilter::Shadowed
             | BindingNodeFilter::WriteWithoutRead
-            | BindingNodeFilter::AllBindings => out.clear(),
+            | BindingNodeFilter::AllBindings => out.0.clear(),
         }
     }
 
@@ -706,9 +707,9 @@ impl<I: Instruments> SyntaxTreeServicePort for TomlTreeService<'_, I> {
         &self,
         node: Self::Node,
         edge: SemanticEdge,
-        ancestors: &mut Vec<Self::Node>,
+        ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
-        ancestors.clear();
+        ancestors.0.clear();
         self.semantic_edge(node, edge)
     }
 

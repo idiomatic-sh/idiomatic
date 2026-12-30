@@ -1,7 +1,6 @@
 //! Leaf compiled kind filter, needle/regex, join, and axis-mode IR contracts for `vm_ir`.
 
 use crate::direct_match::concepts::vm_search::schema::{CompiledByteFinder, CompiledByteRegex};
-use memchr::memmem::Finder;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSelection};
 use ryo_language::{FieldCode, Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{Comparison, MatchProperty};
@@ -166,21 +165,8 @@ pub(crate) enum CompiledNeedle {
     Byte(u8),
     /// Matches any slice containing at least one non-ASCII byte.
     NonAscii,
-    /// Multi-byte SIMD substring finder paired with its raw needle bytes.
-    Finder(Box<[u8]>, CompiledByteFinder),
-}
-
-impl From<Box<[u8]>> for CompiledNeedle {
-    fn from(bytes: Box<[u8]>) -> Self {
-        match bytes.as_ref() {
-            [] => Self::Empty,
-            [single] => Self::Byte(*single),
-            slice => {
-                let finder = CompiledByteFinder(Finder::new(slice).into_owned());
-                Self::Finder(bytes, finder)
-            }
-        }
-    }
+    /// Multi-byte SIMD substring finder paired with its raw needle bytes (boxed to keep `CompiledNeedle` compact).
+    Finder(Box<[u8]>, Box<CompiledByteFinder>),
 }
 
 impl AsRef<[u8]> for CompiledNeedle {

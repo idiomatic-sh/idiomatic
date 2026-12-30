@@ -18,7 +18,8 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
 };
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, NodeLookup, SemanticEdge, TokenSelection, TokenSignificance,
+    KindMask, NodeList, NodeLookup, SemanticEdge, SyntaxTokenList, TokenSelection,
+    TokenSignificance,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
@@ -79,13 +80,13 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DiffTokenWalk<'_, '_, T> 
         ];
         let mut union_mask = KindMask::EMPTY;
         let mut seen_spans: HashSet<(u32, u32)> = HashSet::new();
-        let mut all_toks = Vec::new();
-        let mut filtered_toks = Vec::new();
-        let mut sig_toks = Vec::new();
+        let mut all_toks = SyntaxTokenList(Vec::new());
+        let mut filtered_toks = SyntaxTokenList(Vec::new());
+        let mut sig_toks = SyntaxTokenList(Vec::new());
         for (node, _) in adapter_probe_test::collect_nodes(self.1) {
-            all_toks.clear();
+            all_toks.0.clear();
             self.1.tokens(node, TokenSelection::All, &mut all_toks);
-            for tok in &all_toks {
+            for tok in &all_toks.0 {
                 union_mask.extend([tok.kind]);
                 let pair = (u32::from(tok.span.start), u32::from(tok.span.end));
                 assert!(
@@ -103,32 +104,34 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DiffTokenWalk<'_, '_, T> 
                 );
                 self.0.tokens.push((tok.kind, tok.span));
             }
-            sig_toks.clear();
+            sig_toks.0.clear();
             self.1
                 .tokens(node, TokenSelection::SignificantOnly, &mut sig_toks);
             let expected_sig: Vec<_> = all_toks
+                .0
                 .iter()
                 .copied()
                 .filter(|tok| tok.significance == TokenSignificance::Significant)
                 .collect();
             assert_eq!(
-                sig_toks, expected_sig,
+                sig_toks.0, expected_sig,
                 "SignificantOnly must match filtering All"
             );
             for kind in check_kinds {
                 let bits = syntax_types::kind_bits(kind);
                 let mut only_mask = KindMask::EMPTY;
                 only_mask.extend([bits]);
-                filtered_toks.clear();
+                filtered_toks.0.clear();
                 self.1
                     .tokens(node, TokenSelection::Only(only_mask), &mut filtered_toks);
                 let expected: Vec<_> = all_toks
+                    .0
                     .iter()
                     .copied()
                     .filter(|tok| tok.kind == bits)
                     .collect();
                 assert_eq!(
-                    filtered_toks, expected,
+                    filtered_toks.0, expected,
                     "Only({kind:?}) must match filtering All on `{}`",
                     self.0.src
                 );
@@ -170,34 +173,37 @@ impl TreeConsumerServicePort for ShorthandFieldConsumer {
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ShorthandFieldWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let spec_kind = syntax_types::kind_bits(Kind::Node(Node::ImportSpecifier));
-        let mut kids = Vec::new();
-        let mut toks = Vec::new();
+        let mut kids = NodeList(Vec::new());
+        let mut toks = SyntaxTokenList(Vec::new());
         for (node, facts) in adapter_probe_test::collect_nodes(self.1) {
             if facts.kind != spec_kind {
                 continue;
             }
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            assert_eq!(kids.len(), 2);
-            assert_eq!(self.1.node(kids[0]).field, FieldCode::from(Field::Imported));
-            assert_eq!(self.1.node(kids[1]).field, FieldCode::from(Field::Local));
+            assert_eq!(kids.0.len(), 2);
             assert_eq!(
-                self.1.fact(kids[0], SyntaxProperty::StaticName)?,
+                self.1.node(kids.0[0]).field,
+                FieldCode::from(Field::Imported)
+            );
+            assert_eq!(self.1.node(kids.0[1]).field, FieldCode::from(Field::Local));
+            assert_eq!(
+                self.1.fact(kids.0[0], SyntaxProperty::StaticName)?,
                 SyntaxValue::Text("x".into())
             );
             assert_eq!(
-                self.1.fact(kids[1], SyntaxProperty::StaticName)?,
+                self.1.fact(kids.0[1], SyntaxProperty::StaticName)?,
                 SyntaxValue::Text("x".into())
             );
-            toks.clear();
-            self.1.tokens(kids[0], TokenSelection::All, &mut toks);
+            toks.0.clear();
+            self.1.tokens(kids.0[0], TokenSelection::All, &mut toks);
             assert!(
-                toks.is_empty(),
+                toks.0.is_empty(),
                 "shorthand imported alias must emit zero direct tokens"
             );
-            self.1.tokens(kids[1], TokenSelection::All, &mut toks);
+            self.1.tokens(kids.0[1], TokenSelection::All, &mut toks);
             assert_eq!(
-                toks.len(),
+                toks.0.len(),
                 1,
                 "shorthand local binding must own the single token"
             );
@@ -248,7 +254,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for MappedWalk<'_, T> {
             let SyntaxValue::Text(name) = self.1.fact(node, SyntaxProperty::StaticName)? else {
                 continue;
             };
-            let mut ancs = Vec::new();
+            let mut ancs = NodeList(Vec::new());
             let NodeLookup::Found(decl) =
                 self.1
                     .semantic_edge_with_ancestors(node, SemanticEdge::Declaration, &mut ancs)
@@ -256,7 +262,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for MappedWalk<'_, T> {
                 panic!("missing declaration for `{name}`");
             };
             let decl_kind = self.1.node(decl).kind;
-            let anc_kinds: Vec<_> = ancs.iter().map(|&anc| self.1.node(anc).kind).collect();
+            let anc_kinds: Vec<_> = ancs.0.iter().map(|&anc| self.1.node(anc).kind).collect();
             match name.as_str() {
                 "K" => {
                     self.0.k_decl = Some(decl_kind);
@@ -299,15 +305,15 @@ impl TreeConsumerServicePort for ChainConsumer {
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ChainWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let call_kind = syntax_types::kind_bits(Kind::Node(Node::CallExpression));
-        let mut args = Vec::new();
+        let mut args = NodeList(Vec::new());
         for (node, facts) in adapter_probe_test::collect_nodes(self.1) {
             if facts.kind != call_kind {
                 continue;
             }
-            args.clear();
+            args.0.clear();
             self.1
                 .field_children(node, FieldCode::from(Field::Arguments), &mut args);
-            let Some(&arg) = args.first() else {
+            let Some(&arg) = args.0.first() else {
                 continue;
             };
             let SyntaxValue::Text(name) = self.1.fact(arg, SyntaxProperty::StaticName)? else {
@@ -362,15 +368,15 @@ impl TreeConsumerServicePort for PurityConsumer {
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for PurityWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let decl_kind = syntax_types::kind_bits(Kind::Node(Node::VariableDeclarator));
-        let mut inits = Vec::new();
+        let mut inits = NodeList(Vec::new());
         for (node, facts) in adapter_probe_test::collect_nodes(self.1) {
             if facts.kind != decl_kind {
                 continue;
             }
-            inits.clear();
+            inits.0.clear();
             self.1
                 .field_children(node, FieldCode::from(Field::Init), &mut inits);
-            if let Some(&init) = inits.first() {
+            if let Some(&init) = inits.0.first() {
                 let SyntaxValue::Number(val) = self.1.fact(init, SyntaxProperty::ExpressionPure)?
                 else {
                     panic!("expected ExpressionPure number");

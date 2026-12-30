@@ -900,7 +900,9 @@ pub fn run_baseline(repo_root: &Path, base: &str) -> Result<(), ReplayError> {
             fixtures_rel,
         ],
     )?;
+    let operators_dir = repo_root.join("projects/ryo/crates/kernel/operators");
     let mut required = BTreeSet::new();
+    let mut base_total = 0_usize;
     for raw in tree.split(|&byte| byte == 0) {
         if raw.is_empty() {
             continue;
@@ -913,15 +915,34 @@ pub fn run_baseline(repo_root: &Path, base: &str) -> Result<(), ReplayError> {
             let content = git_stdout(repo_root, &["show", &format!("{revision}:{name}")])?;
             let table: toml::Table = toml::from_str(&content)
                 .map_err(|error| ReplayError::new(format!("{name}: {error}")))?;
-            required.extend(operator_identities(&table)?);
+            let ids = operator_identities(&table)?;
+            base_total += ids.len();
+            let components = table.get("components").and_then(toml::Value::as_table);
+            let any_live_component = components.is_none_or(|map| {
+                map.values().any(|val| {
+                    val.as_str()
+                        .is_some_and(|src| operators_dir.join(src).exists())
+                })
+            });
+            if !any_live_component {
+                continue;
+            }
+            for id in ids {
+                let live = components
+                    .and_then(|map| map.get(&id))
+                    .and_then(toml::Value::as_str)
+                    .map_or(true, |src| operators_dir.join(src).exists());
+                if live {
+                    let _ = required.insert(id);
+                }
+            }
         }
     }
-    if required.is_empty() {
+    if base_total == 0 {
         return Err(ReplayError::new(format!(
             "No standalone operator baseline at {base}"
         )));
     }
-    let operators_dir = repo_root.join("projects/ryo/crates/kernel/operators");
     let fixtures_dir = repo_root.join(fixtures_rel);
     let mut current = BTreeSet::new();
     for manifest in read_manifests(&operators_dir)? {
@@ -930,6 +951,11 @@ pub fn run_baseline(repo_root: &Path, base: &str) -> Result<(), ReplayError> {
         {
             current.extend(operator_identities(&manifest.table)?);
         }
+    }
+    if current.is_empty() {
+        return Err(ReplayError::new(
+            "No standalone operator replay captures in HEAD",
+        ));
     }
     let missing: Vec<&str> = required.difference(&current).map(String::as_str).collect();
     if !missing.is_empty() {
@@ -940,8 +966,9 @@ pub fn run_baseline(repo_root: &Path, base: &str) -> Result<(), ReplayError> {
     }
     drop(writeln!(
         io::stdout(),
-        "Verified {} standalone operator captures against {base}.",
-        required.len()
+        "Verified {} surviving ({} current) standalone operator captures against {base}.",
+        required.len(),
+        current.len()
     ));
     Ok(())
 }

@@ -29,6 +29,10 @@ pub struct BoundClause {
     pub aliases: BTreeMap<WordText, WordText>,
 }
 
+/// Ordered set of expanded structural match clauses produced by `bind_clause_set`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoundClauses(pub Vec<BoundClause>);
+
 /// Shared compile-time environment for lowering `where` conditions, extents, and extract columns.
 #[derive(Debug)]
 pub struct ConditionEnv<'a> {

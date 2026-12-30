@@ -4,7 +4,8 @@ use super::interface::TokenCollectorServicePort;
 use crate::Flag;
 use crate::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use crate::walk::concepts::syntax_tree::schema::{
-    KindMask, MaskAvailability, SemanticSummaryMask, SyntaxToken, TokenKindMasks, TokenSelection,
+    KindMask, MaskAvailability, NodeList, SemanticSummaryMask, SyntaxTokenList, TokenKindMasks,
+    TokenSelection,
 };
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign};
 use instrumentation::{Instruments, PointName};
@@ -91,7 +92,7 @@ where
         &self,
         node: Self::Node,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         self.instruments.measure_leaf(
             PointName::from(concat!(
@@ -101,20 +102,20 @@ where
             )),
             || {
                 let mut stack = vec![node];
-                let mut children = Vec::new();
+                let mut children = NodeList(Vec::new());
                 while let Some(cur) = stack.pop() {
                     self.tree.tokens(cur, selection, out);
                     if self.tree.is_leaf(cur) == Flag::Lowered {
-                        children.clear();
+                        children.0.clear();
                         self.tree.children(cur, &mut children);
-                        stack.extend(children.iter().rev().copied());
+                        stack.extend(children.0.iter().rev().copied());
                     }
                 }
             },
         );
     }
 
-    fn collect_file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn collect_file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         self.collect_span_tokens(self.tree.root(), selection, out);
     }
 }

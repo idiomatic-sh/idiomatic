@@ -28,7 +28,7 @@ use super::super::super::concepts::{
 use super::super::super::interface::DirectMatchServicePort as _;
 use super::super::super::schema::{DirectProgram, FileContext};
 use super::super::harness::fixtures::{
-    self as harness, DirectTestError, FixtureProvider, FixtureTree, QuietKit,
+    self as harness, DirectTestError, FixtureNodeId, FixtureProvider, FixtureTree, QuietKit,
 };
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
@@ -346,7 +346,7 @@ fn dispatch_trie_node<D>(
     scratch: &mut DecisionDagScratch,
     tree: &FixtureTree<'_>,
     active: ActiveScreenView<'_>,
-    input: DecisionDagInput<'_, usize>,
+    input: DecisionDagInput<'_, FixtureNodeId>,
     out: &mut Vec<ClauseId>,
 ) -> Result<(), WalkError>
 where
@@ -495,7 +495,7 @@ fn screener_and_decision_dag_handle_65535_vs_65536_trie_activation_entries()
         program: &program,
         source: SourceBytes(src),
         ancestors: &[],
-        root: 1,
+        root: FixtureNodeId(1),
         root_facts,
         nbytes: SourceBytes(src),
         trie_id,

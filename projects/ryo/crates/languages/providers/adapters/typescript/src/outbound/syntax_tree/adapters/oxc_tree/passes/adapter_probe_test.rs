@@ -27,12 +27,12 @@ use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePor
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingState, FlowRegion, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    BindingNodeFilter, FileSemanticSummary, NodeFacts, SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING,
-    SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN, SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING,
-    SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING, SEMANTIC_SUMMARY_HAS_UNBOUND_NAME,
-    SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW, SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ,
-    SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING, SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING,
-    SemanticEdge, SemanticSummaryMask,
+    BindingNodeFilter, FileSemanticSummary, NodeFacts, NodeList,
+    SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING, SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN,
+    SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING, SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING,
+    SEMANTIC_SUMMARY_HAS_UNBOUND_NAME, SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW,
+    SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ, SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING,
+    SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING, SemanticEdge, SemanticSummaryMask,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -142,14 +142,14 @@ where
     T: SyntaxTreeServicePort,
 {
     let mut stack = vec![tree.root()];
-    let mut children = Vec::new();
+    let mut children = NodeList(Vec::new());
     let mut seen = Vec::new();
     while let Some(node) = stack.pop() {
         let facts = tree.node(node);
         seen.push((node, facts));
-        children.clear();
+        children.0.clear();
         tree.children(node, &mut children);
-        for &child in children.iter().rev() {
+        for &child in children.0.iter().rev() {
             stack.push(child);
         }
     }
@@ -471,12 +471,12 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for BindingAuditWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let mut preorder = Vec::new();
         let mut stack = vec![self.1.root()];
-        let mut children = Vec::new();
+        let mut children = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             preorder.push(node);
-            children.clear();
+            children.0.clear();
             self.1.children(node, &mut children);
-            for child in children.iter().rev().copied() {
+            for child in children.0.iter().rev().copied() {
                 stack.push(child);
             }
         }
@@ -490,7 +490,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for BindingAuditWalk<'_, T> {
             BindingNodeFilter::WriteWithoutRead,
             BindingNodeFilter::AllBindings,
         ];
-        let mut indexed = Vec::new();
+        let mut indexed = NodeList(Vec::new());
         let mut expected = Vec::new();
         for filter in filters {
             expected.clear();
@@ -501,9 +501,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for BindingAuditWalk<'_, T> {
             }
             self.1.binding_nodes(filter, &mut indexed);
             assert!(
-                indexed == expected,
+                indexed.0 == expected,
                 "mismatch for filter {filter:?}: got {} nodes, expected {}",
-                indexed.len(),
+                indexed.0.len(),
                 expected.len()
             );
         }

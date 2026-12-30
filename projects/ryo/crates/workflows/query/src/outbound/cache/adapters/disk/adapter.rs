@@ -2,20 +2,18 @@
 
 use super::connection::{
     self, CacheFileTarget, DiskBacking, DiskBatchMeta, OwnedReplaySession, OwnedSpillSession,
-    PendingStageState, ReplayReaderState, SpillSlot,
+    PendingStageState, ReplayAdvance, ReplayReaderState, ReplaySlot, SpillSessionSlot, SpillSlot,
 };
 use super::constants::{
-    ACTIVE_CACHE_SESSIONS, DIAG_BYTES, DIAG_CHUNK_COUNT, HIT_BYTES, HIT_CHUNK_COUNT,
-    PENDING_SPILL_THRESHOLD, TAG_ACCEPTED, TAG_REJECTED,
+    ACTIVE_CACHE_SESSIONS, PENDING_SPILL_THRESHOLD, TAG_ACCEPTED, TAG_REJECTED,
 };
 use super::schemas;
 use super::settings::CacheDiskSettings;
 use super::types::{
-    ActiveCacheSessions, CacheDiskPoint, DiskEntryRef, DiskOffset, OutcomeTag, PendingOutcome,
-    RecordCount, SpillFileRef, SpilledRecordCount, StagedEntry, TempFileSeq,
+    ActiveCacheSessions, CacheDiskPoint, DiskEntryRef, OutcomeTag, PendingOutcome, SessionRegistry,
+    SpillFileRef, SpilledRecordCount, StagedEntry, TempFileSeq,
 };
 use super::writer::{self, AtomicMergeRequest, LazyIndexLoad};
-use crate::outbound::cache::constants::REPLAY_STREAM_CHUNK_HITS;
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::interface::CacheOutboundPort;
 use crate::outbound::cache::types::{
@@ -27,36 +25,39 @@ use instrumentation::{Instruments, PointName};
 use ryo_language::{ByteSpan, Flag, SyntaxAcceptance};
 use ryo_operators::direct_match::schema::DirectHit;
 use std::collections::BTreeMap;
-use std::fs::File;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::collections::btree_map::Entry;
+use std::fs;
+use std::io::ErrorKind;
+use std::mem;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-/// Outcome of advancing one pull-based replay cursor step.
-enum ReplayAdvance {
-    /// Emitted one bounded chunk and retained the cursor for subsequent steps.
-    More {
-        /// Emitted chunk step.
-        step: CacheReplayStep,
-        /// Remaining cursor state.
-        next: ReplayReaderState,
+/// Result of detaching an open batch session and sweeping its owned cursors and spills.
+enum DetachedBatch {
+    /// Batch token was already closed or unknown.
+    Absent,
+    /// Detached open batch metadata, pending staging buffer, and atomic merge sequence number.
+    Removed {
+        /// Detached batch metadata.
+        meta: Arc<DiskBatchMeta>,
+        /// Detached pending staging buffer.
+        stage: PendingStageState,
+        /// Unique sequence identifier for temporary flush output files.
+        seq: TempFileSeq,
     },
-    /// Emitted final completion step; cursor is exhausted.
-    Done(CacheReplayStep),
 }
+
+/// Concrete single-lock session registry instantiated by [`CacheDiskAdapter`].
+type DiskSessionRegistry =
+    SessionRegistry<Arc<DiskBatchMeta>, PendingStageState, ReplaySlot, SpillSessionSlot>;
 
 /// Packed disk warm-cache adapter owning its configured storage directory and bounded sessions.
 #[derive(Clone, Debug)]
 pub(super) struct CacheDiskAdapter<I> {
     /// Backing storage mode and retention limits bound at construction.
     settings: Arc<CacheDiskSettings>,
-    /// Bounded concurrent session registry capped by `ACTIVE_CACHE_SESSIONS`.
-    sessions: Arc<
-        ActiveCacheSessions<
-            Arc<DiskBatchMeta>,
-            PendingStageState,
-            OwnedReplaySession,
-            OwnedSpillSession,
-        >,
+    /// Single-lock bounded concurrent session registry capped by `ACTIVE_CACHE_SESSIONS`.
+    pub(super) sessions: Arc<
+        ActiveCacheSessions<Arc<DiskBatchMeta>, PendingStageState, ReplaySlot, SpillSessionSlot>,
     >,
     /// Performance instrumentation recorder bound at construction.
     instruments: I,
@@ -68,27 +69,37 @@ impl<I: Instruments + Send + Sync> CacheDiskAdapter<I> {
         Self {
             settings: Arc::new(settings),
             sessions: Arc::new(ActiveCacheSessions {
-                batches: RwLock::new(BTreeMap::new()),
-                pending: Mutex::new(BTreeMap::new()),
-                replays: Mutex::new(BTreeMap::new()),
-                spills: Mutex::new(BTreeMap::new()),
-                next_seq: AtomicU64::new(1_u64),
+                registry: Mutex::new(SessionRegistry {
+                    batches: BTreeMap::new(),
+                    pending: BTreeMap::new(),
+                    replays: BTreeMap::new(),
+                    spills: BTreeMap::new(),
+                    next_seq: TempFileSeq(1_u64),
+                }),
             }),
             instruments,
         }
     }
 
-    /// Allocate the next unique sequence identifier.
-    fn next_seq(&self) -> TempFileSeq {
-        TempFileSeq(self.sessions.next_seq.fetch_add(1_u64, Ordering::Relaxed))
+    /// Acquire the single session registry lock, recovering from any poisoned holder.
+    fn lock_sessions(&self) -> MutexGuard<'_, DiskSessionRegistry> {
+        self.sessions
+            .registry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Allocate the next unique sequence identifier while holding the registry lock.
+    const fn next_seq(reg: &mut DiskSessionRegistry) -> TempFileSeq {
+        let current = reg.next_seq;
+        reg.next_seq = TempFileSeq(current.0.wrapping_add(1_u64));
+        current
     }
 
     /// Clone the open batch metadata handle for `batch`, if active.
     fn lookup_batch(&self, batch: BatchToken) -> Result<Arc<DiskBatchMeta>, CacheError> {
-        self.sessions
+        self.lock_sessions()
             .batches
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
             .get(&batch)
             .cloned()
             .ok_or(CacheError::ReadIo)
@@ -110,111 +121,47 @@ impl<I: Instruments + Send + Sync> CacheDiskAdapter<I> {
         CacheByteCount(total)
     }
 
-    /// Decode all diagnostic spans for a streaming entry.
-    fn read_all_diags(
-        file: &File,
-        diags_offset: DiskOffset,
-        diag_count: RecordCount,
-        source_len: CacheByteCount,
-    ) -> Result<Vec<ByteSpan>, CacheError> {
-        let Ok(total) = usize::try_from(diag_count.0) else {
+    /// Build a validated pull-based [`ReplayReaderState`] from `meta` and `entry_ref`.
+    fn build_replay_state(
+        meta: &DiskBatchMeta,
+        key: &CacheKey,
+        entry_ref: DiskEntryRef,
+    ) -> Result<ReplayReaderState, CacheError> {
+        let acceptance = if entry_ref.tag.0 == TAG_ACCEPTED {
+            SyntaxAcceptance::Accepted
+        } else if entry_ref.tag.0 == TAG_REJECTED {
+            SyntaxAcceptance::Rejected
+        } else {
+            return Err(CacheError::Corrupt);
+        };
+        if entry_ref.hit_count.0 == 0_u32 && entry_ref.diag_count.0 == 0_u32 {
+            return Ok(ReplayReaderState::Ready {
+                acceptance,
+                hits: Vec::new(),
+                diagnostics: Vec::new(),
+            });
+        }
+        let Ok(hit_count) = usize::try_from(entry_ref.hit_count.0) else {
             return Err(CacheError::LimitExceeded);
         };
-        let mut diagnostics = Vec::with_capacity(total);
-        let mut diag_buf = [0_u8; DIAG_BYTES * DIAG_CHUNK_COUNT];
-        let mut remaining = total;
-        let mut offset = diags_offset.0;
-        while remaining > 0_usize {
-            let batch = remaining.min(DIAG_CHUNK_COUNT);
-            let byte_len = batch
-                .checked_mul(DIAG_BYTES)
-                .ok_or(CacheError::EncodingOverflow)?;
-            let slice = diag_buf.get_mut(..byte_len).ok_or(CacheError::Corrupt)?;
-            schemas::read_exact_at_file(file, DiskOffset(offset), slice)?;
-            schemas::decode_diags_into(slice, source_len, &mut diagnostics)?;
-            let Ok(added) = u64::try_from(byte_len) else {
-                return Err(CacheError::EncodingOverflow);
-            };
-            offset = offset
-                .checked_add(added)
-                .ok_or(CacheError::EncodingOverflow)?;
-            remaining = remaining.saturating_sub(batch);
+        let Ok(diag_count) = usize::try_from(entry_ref.diag_count.0) else {
+            return Err(CacheError::LimitExceeded);
+        };
+        if hit_count > meta.limits.hits_per_file.0 || diag_count > meta.limits.hits_per_file.0 {
+            return Err(CacheError::LimitExceeded);
         }
-        Ok(diagnostics)
-    }
-
-    /// Advance one streaming replay cursor by at most `REPLAY_STREAM_CHUNK_HITS`.
-    fn advance_replay(state: ReplayReaderState) -> Result<ReplayAdvance, CacheError> {
-        match state {
-            ReplayReaderState::Ready {
+        match &meta.disk_file {
+            DiskBacking::Open(file) => Ok(ReplayReaderState::Streaming {
+                file: Arc::clone(file),
+                source_len: key.source_len,
+                domain: meta.domain,
                 acceptance,
-                hits,
-                diagnostics,
-            } => Ok(ReplayAdvance::Done(CacheReplayStep::Complete {
-                acceptance,
-                tail_hits: hits,
-                diagnostics,
-            })),
-            ReplayReaderState::Streaming {
-                file,
-                source_len,
-                domain,
-                acceptance,
-                hit_offset,
-                remaining_hits,
-                diags_offset,
-                diag_count,
-            } => {
-                let Ok(mut remaining) = usize::try_from(remaining_hits.0) else {
-                    return Err(CacheError::LimitExceeded);
-                };
-                let mut cur_offset = hit_offset.0;
-                let mut chunk_hits = Vec::with_capacity(remaining.min(REPLAY_STREAM_CHUNK_HITS));
-                let mut hit_buf = [0_u8; HIT_BYTES * HIT_CHUNK_COUNT];
-                while remaining > 0_usize && chunk_hits.len() < REPLAY_STREAM_CHUNK_HITS {
-                    let room = REPLAY_STREAM_CHUNK_HITS.saturating_sub(chunk_hits.len());
-                    let batch = remaining.min(HIT_CHUNK_COUNT).min(room);
-                    let byte_len = batch
-                        .checked_mul(HIT_BYTES)
-                        .ok_or(CacheError::EncodingOverflow)?;
-                    let slice = hit_buf.get_mut(..byte_len).ok_or(CacheError::Corrupt)?;
-                    schemas::read_exact_at_file(&file, DiskOffset(cur_offset), slice)?;
-                    schemas::decode_hits_into(slice, domain, source_len, &mut chunk_hits)?;
-                    let Ok(added) = u64::try_from(byte_len) else {
-                        return Err(CacheError::EncodingOverflow);
-                    };
-                    cur_offset = cur_offset
-                        .checked_add(added)
-                        .ok_or(CacheError::EncodingOverflow)?;
-                    remaining = remaining.saturating_sub(batch);
-                }
-                if remaining > 0_usize {
-                    let Ok(rem_u32) = u32::try_from(remaining) else {
-                        return Err(CacheError::LimitExceeded);
-                    };
-                    let next_state = ReplayReaderState::Streaming {
-                        file,
-                        source_len,
-                        domain,
-                        acceptance,
-                        hit_offset: DiskOffset(cur_offset),
-                        remaining_hits: RecordCount(rem_u32),
-                        diags_offset,
-                        diag_count,
-                    };
-                    return Ok(ReplayAdvance::More {
-                        step: CacheReplayStep::Chunk(chunk_hits),
-                        next: next_state,
-                    });
-                }
-                let diagnostics =
-                    Self::read_all_diags(&file, diags_offset, diag_count, source_len)?;
-                Ok(ReplayAdvance::Done(CacheReplayStep::Complete {
-                    acceptance,
-                    tail_hits: chunk_hits,
-                    diagnostics,
-                }))
-            }
+                hit_offset: entry_ref.hits_offset,
+                remaining_hits: entry_ref.hit_count,
+                diags_offset: entry_ref.diags_offset,
+                diag_count: entry_ref.diag_count,
+            }),
+            DiskBacking::Absent => Err(CacheError::ReadIo),
         }
     }
 
@@ -231,6 +178,12 @@ impl<I: Instruments + Send + Sync> CacheDiskAdapter<I> {
                 Flag::Lowered,
             ),
             CacheStorage::Directory(dir) => {
+                match fs::metadata(dir) {
+                    Ok(meta) if !meta.is_dir() => return Err(CacheError::ReadIo),
+                    Ok(_) => {}
+                    Err(err) if err.kind() == ErrorKind::NotFound => {}
+                    Err(_) => return Err(CacheError::ReadIo),
+                }
                 let file = writer::cache_file_path(dir, request.fingerprint);
                 let lazy = writer::load_index_from_file(
                     &file,
@@ -249,7 +202,6 @@ impl<I: Instruments + Send + Sync> CacheDiskAdapter<I> {
             }
         };
         let status = loaded.status;
-        let token = BatchToken(self.next_seq().0);
         let meta = Arc::new(DiskBatchMeta {
             disk_index: loaded.index,
             disk_file: loaded.backing,
@@ -258,24 +210,16 @@ impl<I: Instruments + Send + Sync> CacheDiskAdapter<I> {
             domain: request.domain,
             limits: self.settings.limits,
         });
-        let mut batches = self
-            .sessions
-            .batches
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        if batches.len() >= ACTIVE_CACHE_SESSIONS {
+        let mut reg = self.lock_sessions();
+        if reg.batches.len() >= ACTIVE_CACHE_SESSIONS {
             return Err(CacheError::LimitExceeded);
         }
-        let mut pending = self
-            .sessions
-            .pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if batches.contains_key(&token) || pending.contains_key(&token) {
+        let token = BatchToken(Self::next_seq(&mut reg).0);
+        if reg.batches.contains_key(&token) || reg.pending.contains_key(&token) {
             return Err(CacheError::DuplicateKey);
         }
-        drop(batches.insert(token, meta));
-        drop(pending.insert(
+        drop(reg.batches.insert(token, meta));
+        drop(reg.pending.insert(
             token,
             PendingStageState {
                 entries: Vec::new(),
@@ -283,13 +227,32 @@ impl<I: Instruments + Send + Sync> CacheDiskAdapter<I> {
                 spill: SpillSlot::Inactive,
             },
         ));
-        drop(pending);
-        drop(batches);
+        drop(reg);
         Ok(CacheBatchOpened {
             token,
             status,
             active,
         })
+    }
+
+    /// Atomically detach `batch` and sweep all owned replay slots (active and in-flight) and spills.
+    fn detach_batch(&self, batch: BatchToken) -> DetachedBatch {
+        let mut reg = self.lock_sessions();
+        let Some(meta) = reg.batches.remove(&batch) else {
+            return DetachedBatch::Absent;
+        };
+        reg.replays.retain(|_, slot| slot.owner() != batch);
+        reg.spills.retain(|_, slot| slot.owner() != batch);
+        let stage = reg.pending.remove(&batch);
+        let seq = Self::next_seq(&mut reg);
+        drop(reg);
+        match stage {
+            Some(stage) => DetachedBatch::Removed { meta, stage, seq },
+            None => {
+                drop(meta);
+                DetachedBatch::Absent
+            }
+        }
     }
 }
 
@@ -314,77 +277,34 @@ impl<I: Instruments + Send + Sync> CacheOutboundPort for CacheDiskAdapter<I> {
     }
 
     fn open_replay(&self, batch: BatchToken, key: &CacheKey) -> Result<ReplayToken, CacheError> {
-        let batches = self
-            .sessions
-            .batches
-            .read()
-            .unwrap_or_else(PoisonError::into_inner);
-        let Some(meta) = batches.get(&batch) else {
-            return Err(CacheError::ReadIo);
-        };
-        let Some(&entry_ref) = meta.disk_index.get(key) else {
-            return Err(CacheError::ReadIo);
-        };
-        let acceptance = if entry_ref.tag.0 == TAG_ACCEPTED {
-            SyntaxAcceptance::Accepted
-        } else if entry_ref.tag.0 == TAG_REJECTED {
-            SyntaxAcceptance::Rejected
-        } else {
-            return Err(CacheError::Corrupt);
-        };
-        let state = if entry_ref.hit_count.0 == 0_u32 && entry_ref.diag_count.0 == 0_u32 {
-            ReplayReaderState::Ready {
-                acceptance,
-                hits: Vec::new(),
-                diagnostics: Vec::new(),
-            }
-        } else {
-            let Ok(hit_count) = usize::try_from(entry_ref.hit_count.0) else {
-                return Err(CacheError::LimitExceeded);
+        let mut reg = self.lock_sessions();
+        let state = {
+            let Some(meta) = reg.batches.get(&batch) else {
+                return Err(CacheError::ReadIo);
             };
-            let Ok(diag_count) = usize::try_from(entry_ref.diag_count.0) else {
-                return Err(CacheError::LimitExceeded);
+            let Some(&entry_ref) = meta.disk_index.get(key) else {
+                return Err(CacheError::ReadIo);
             };
-            if hit_count > meta.limits.hits_per_file.0 || diag_count > meta.limits.hits_per_file.0 {
-                return Err(CacheError::LimitExceeded);
-            }
-            match &meta.disk_file {
-                DiskBacking::Open(file) => ReplayReaderState::Streaming {
-                    file: Arc::clone(file),
-                    source_len: key.source_len,
-                    domain: meta.domain,
-                    acceptance,
-                    hit_offset: entry_ref.hits_offset,
-                    remaining_hits: entry_ref.hit_count,
-                    diags_offset: entry_ref.diags_offset,
-                    diag_count: entry_ref.diag_count,
-                },
-                DiskBacking::Absent => return Err(CacheError::ReadIo),
-            }
+            Self::build_replay_state(meta, key, entry_ref)?
         };
-        let token = ReplayToken(self.next_seq().0);
-        let mut replays = self
-            .sessions
-            .replays
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if replays.len() >= ACTIVE_CACHE_SESSIONS {
+        if reg.replays.len() >= ACTIVE_CACHE_SESSIONS {
             return Err(CacheError::LimitExceeded);
         }
-        if replays
+        let token = ReplayToken(Self::next_seq(&mut reg).0);
+        if reg
+            .replays
             .insert(
                 token,
-                OwnedReplaySession {
+                ReplaySlot::Active(OwnedReplaySession {
                     owner: batch,
                     state,
-                },
+                }),
             )
             .is_some()
         {
             return Err(CacheError::DuplicateKey);
         }
-        drop(replays);
-        drop(batches);
+        drop(reg);
         Ok(token)
     }
 
@@ -394,68 +314,70 @@ impl<I: Instruments + Send + Sync> CacheOutboundPort for CacheDiskAdapter<I> {
         replay: ReplayToken,
     ) -> Result<CacheReplayStep, CacheError> {
         let owned = {
-            let batches = self
-                .sessions
-                .batches
-                .read()
-                .unwrap_or_else(PoisonError::into_inner);
-            let Some(meta) = batches.get(&batch) else {
+            let mut reg = self.lock_sessions();
+            let Some(meta) = reg.batches.get(&batch) else {
                 return Err(CacheError::ReadIo);
             };
             if meta.limits.entries.0 == 0_usize {
                 return Err(CacheError::LimitExceeded);
             }
-            let mut replays = self
-                .sessions
-                .replays
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            let Some(entry) = replays.get(&replay) else {
+            let Some(slot) = reg.replays.get_mut(&replay) else {
                 return Err(CacheError::ReadIo);
             };
-            if entry.owner != batch {
-                return Err(CacheError::ReadIo);
-            }
-            let Some(removed) = replays.remove(&replay) else {
-                return Err(CacheError::ReadIo);
-            };
-            drop(replays);
-            drop(batches);
-            removed
-        };
-        match Self::advance_replay(owned.state)? {
-            ReplayAdvance::More { step, next } => {
-                let batches = self
-                    .sessions
-                    .batches
-                    .read()
-                    .unwrap_or_else(PoisonError::into_inner);
-                if !batches.contains_key(&batch) {
+            match slot {
+                ReplaySlot::Active(session) if session.owner == batch => {}
+                ReplaySlot::Active(_) | ReplaySlot::InFlight { .. } => {
                     return Err(CacheError::ReadIo);
                 }
-                let mut replays = self
-                    .sessions
-                    .replays
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                if replays
-                    .insert(
-                        replay,
-                        OwnedReplaySession {
-                            owner: batch,
-                            state: next,
-                        },
-                    )
-                    .is_some()
-                {
-                    return Err(CacheError::DuplicateKey);
-                }
-                drop(replays);
-                drop(batches);
+            }
+            let ReplaySlot::Active(session) =
+                mem::replace(slot, ReplaySlot::InFlight { owner: batch })
+            else {
+                return Err(CacheError::ReadIo);
+            };
+            drop(reg);
+            session
+        };
+        let advance = owned.state.advance();
+        let mut reg = self.lock_sessions();
+        let batch_open = reg.batches.contains_key(&batch);
+        let verdict = match (advance, reg.replays.entry(replay)) {
+            (Ok(ReplayAdvance::More { step, next }), Entry::Occupied(mut occ))
+                if batch_open
+                    && matches!(occ.get(), ReplaySlot::InFlight { owner } if *owner == batch) =>
+            {
+                *occ.get_mut() = ReplaySlot::Active(OwnedReplaySession {
+                    owner: batch,
+                    state: next,
+                });
                 Ok(step)
             }
-            ReplayAdvance::Done(step) => Ok(step),
-        }
+            (Ok(ReplayAdvance::Done(step)), Entry::Occupied(occ))
+                if batch_open
+                    && matches!(occ.get(), ReplaySlot::InFlight { owner } if *owner == batch) =>
+            {
+                drop(occ.remove());
+                Ok(step)
+            }
+            (Ok(ReplayAdvance::More { .. } | ReplayAdvance::Done(_)), Entry::Occupied(occ)) => {
+                if matches!(occ.get(), ReplaySlot::InFlight { owner } if *owner == batch) {
+                    drop(occ.remove());
+                }
+                Err(CacheError::ReadIo)
+            }
+            (Ok(ReplayAdvance::More { .. } | ReplayAdvance::Done(_)), Entry::Vacant(_)) => {
+                Err(CacheError::ReadIo)
+            }
+            (Err(err), Entry::Occupied(occ)) => {
+                if matches!(occ.get(), ReplaySlot::InFlight { owner } if *owner == batch) {
+                    drop(occ.remove());
+                }
+                Err(err)
+            }
+            (Err(err), Entry::Vacant(_)) => Err(err),
+        };
+        drop(reg);
+        verdict
     }
 
     fn begin_hit_spill(
@@ -463,42 +385,41 @@ impl<I: Instruments + Send + Sync> CacheOutboundPort for CacheDiskAdapter<I> {
         batch: BatchToken,
         source_len: CacheByteCount,
     ) -> Result<SpillToken, CacheError> {
-        let meta = self.lookup_batch(batch)?;
+        let (meta, seq) = {
+            let mut reg = self.lock_sessions();
+            let Some(meta) = reg.batches.get(&batch).cloned() else {
+                return Err(CacheError::ReadIo);
+            };
+            let seq = Self::next_seq(&mut reg);
+            drop(reg);
+            (meta, seq)
+        };
         let CacheFileTarget::File { dir, .. } = &meta.target else {
             return Err(CacheError::WriteIo);
         };
-        let spill = connection::open_streamed_spill(dir, self.next_seq(), source_len)?;
-        let token = SpillToken(self.next_seq().0);
-        let batches = self
-            .sessions
-            .batches
-            .read()
-            .unwrap_or_else(PoisonError::into_inner);
-        if !batches.contains_key(&batch) {
+        let spill = connection::open_streamed_spill(dir, seq, source_len)?;
+        let mut reg = self.lock_sessions();
+        if !reg.batches.contains_key(&batch) {
             return Err(CacheError::WriteIo);
         }
-        let mut spills = self
-            .sessions
-            .spills
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if spills.len() >= ACTIVE_CACHE_SESSIONS {
+        if reg.spills.len() >= ACTIVE_CACHE_SESSIONS {
             return Err(CacheError::LimitExceeded);
         }
-        if spills
+        let token = SpillToken(Self::next_seq(&mut reg).0);
+        if reg
+            .spills
             .insert(
                 token,
-                OwnedSpillSession {
+                SpillSessionSlot::Active(OwnedSpillSession {
                     owner: batch,
                     spill,
-                },
+                }),
             )
             .is_some()
         {
             return Err(CacheError::DuplicateKey);
         }
-        drop(spills);
-        drop(batches);
+        drop(reg);
         Ok(token)
     }
 
@@ -508,19 +429,49 @@ impl<I: Instruments + Send + Sync> CacheOutboundPort for CacheDiskAdapter<I> {
         spill: SpillToken,
         hits: &[DirectHit],
     ) -> Result<(), CacheError> {
-        let meta = self.lookup_batch(batch)?;
-        let mut spills = self
-            .sessions
-            .spills
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let Some(active) = spills.get_mut(&spill) else {
-            return Err(CacheError::WriteIo);
+        let (meta, mut owned) = {
+            let mut reg = self.lock_sessions();
+            let Some(meta) = reg.batches.get(&batch).cloned() else {
+                return Err(CacheError::ReadIo);
+            };
+            let Some(slot) = reg.spills.get_mut(&spill) else {
+                return Err(CacheError::WriteIo);
+            };
+            match slot {
+                SpillSessionSlot::Active(session) if session.owner == batch => {}
+                SpillSessionSlot::Active(_) | SpillSessionSlot::InFlight { .. } => {
+                    return Err(CacheError::WriteIo);
+                }
+            }
+            let SpillSessionSlot::Active(session) =
+                mem::replace(slot, SpillSessionSlot::InFlight { owner: batch })
+            else {
+                return Err(CacheError::WriteIo);
+            };
+            drop(reg);
+            (meta, session)
         };
-        if active.owner != batch {
-            return Err(CacheError::WriteIo);
-        }
-        active.spill.append_hits(hits, meta.domain, meta.limits)
+        let verdict = owned.spill.append_hits(hits, meta.domain, meta.limits);
+        let mut reg = self.lock_sessions();
+        let batch_open = reg.batches.contains_key(&batch);
+        let outcome = match reg.spills.entry(spill) {
+            Entry::Occupied(mut occ)
+                if batch_open
+                    && matches!(occ.get(), SpillSessionSlot::InFlight { owner } if *owner == batch) =>
+            {
+                *occ.get_mut() = SpillSessionSlot::Active(owned);
+                verdict
+            }
+            Entry::Occupied(occ) => {
+                if matches!(occ.get(), SpillSessionSlot::InFlight { owner } if *owner == batch) {
+                    drop(occ.remove());
+                }
+                Err(CacheError::WriteIo)
+            }
+            Entry::Vacant(_) => Err(CacheError::WriteIo),
+        };
+        drop(reg);
+        outcome
     }
 
     fn commit_hit_spill(
@@ -529,23 +480,23 @@ impl<I: Instruments + Send + Sync> CacheOutboundPort for CacheDiskAdapter<I> {
         spill: SpillToken,
         commit: StreamSpillCommit,
     ) -> Result<(), CacheError> {
-        let meta = self.lookup_batch(batch)?;
-        let mut active_spill = {
-            let mut spills = self
-                .sessions
-                .spills
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            let Some(entry) = spills.get(&spill) else {
-                return Err(CacheError::WriteIo);
+        let (meta, mut active_spill) = {
+            let mut reg = self.lock_sessions();
+            let Some(meta) = reg.batches.get(&batch).cloned() else {
+                return Err(CacheError::ReadIo);
             };
-            if entry.owner != batch {
+            let is_owned_active = matches!(
+                reg.spills.get(&spill),
+                Some(SpillSessionSlot::Active(entry)) if entry.owner == batch
+            );
+            if !is_owned_active {
                 return Err(CacheError::WriteIo);
             }
-            let Some(removed) = spills.remove(&spill) else {
+            let Some(SpillSessionSlot::Active(removed)) = reg.spills.remove(&spill) else {
                 return Err(CacheError::WriteIo);
             };
-            removed.spill
+            drop(reg);
+            (meta, removed.spill)
         };
         if commit.key.path.0.len() > meta.limits.path_bytes.0
             || commit.key.module.0.len() > meta.limits.path_bytes.0
@@ -566,16 +517,16 @@ impl<I: Instruments + Send + Sync> CacheOutboundPort for CacheDiskAdapter<I> {
         let CacheFileTarget::File { dir, .. } = &meta.target else {
             return Ok(());
         };
-        let mut pending = self
-            .sessions
-            .pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let Some(stage) = pending.get_mut(&batch) else {
+        let mut reg = self.lock_sessions();
+        if !reg.batches.contains_key(&batch) {
+            return Err(CacheError::WriteIo);
+        }
+        let seq = Self::next_seq(&mut reg);
+        let Some(stage) = reg.pending.get_mut(&batch) else {
             return Err(CacheError::WriteIo);
         };
         if matches!(stage.spill, SpillSlot::Inactive) {
-            let pending_spill = connection::open_pending_spill(dir, self.next_seq())?;
+            let pending_spill = connection::open_pending_spill(dir, seq)?;
             stage.spill = SpillSlot::Active(pending_spill);
         }
         if let SpillSlot::Active(pending_spill) = &mut stage.spill {
@@ -591,14 +542,13 @@ impl<I: Instruments + Send + Sync> CacheOutboundPort for CacheDiskAdapter<I> {
     }
 
     fn discard_hit_spill(&self, batch: BatchToken, spill: SpillToken) {
-        let mut spills = self
-            .sessions
+        let mut reg = self.lock_sessions();
+        let owned = reg
             .spills
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let owned = spills.get(&spill).is_some_and(|entry| entry.owner == batch);
+            .get(&spill)
+            .is_some_and(|slot| slot.owner() == batch);
         if owned {
-            drop(spills.remove(&spill));
+            drop(reg.spills.remove(&spill));
         }
     }
 
@@ -619,18 +569,18 @@ impl<I: Instruments + Send + Sync> CacheOutboundPort for CacheDiskAdapter<I> {
         }
         schemas::validate_outcome(outcome, meta.domain, key.source_len, meta.limits)?;
         let counts = schemas::outcome_counts(outcome);
-        let mut pending = self
-            .sessions
-            .pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let Some(stage) = pending.get_mut(&batch) else {
+        let mut reg = self.lock_sessions();
+        if !reg.batches.contains_key(&batch) {
+            return Err(CacheError::WriteIo);
+        }
+        let seq = Self::next_seq(&mut reg);
+        let Some(stage) = reg.pending.get_mut(&batch) else {
             return Err(CacheError::WriteIo);
         };
         let next_in_ram = stage.hits_in_ram.0.saturating_add(counts.hits.0);
         if next_in_ram > PENDING_SPILL_THRESHOLD {
             if matches!(stage.spill, SpillSlot::Inactive) {
-                let pending_spill = connection::open_pending_spill(dir, self.next_seq())?;
+                let pending_spill = connection::open_pending_spill(dir, seq)?;
                 stage.spill = SpillSlot::Active(pending_spill);
             }
             if let SpillSlot::Active(spill) = &mut stage.spill {
@@ -651,36 +601,8 @@ impl<I: Instruments + Send + Sync> CacheOutboundPort for CacheDiskAdapter<I> {
     }
 
     fn flush_batch(&self, batch: BatchToken) -> Result<(), CacheError> {
-        let (meta, stage) = {
-            let mut batches = self
-                .sessions
-                .batches
-                .write()
-                .unwrap_or_else(PoisonError::into_inner);
-            let Some(meta) = batches.remove(&batch) else {
-                return Ok(());
-            };
-            self.sessions
-                .replays
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .retain(|_, entry| entry.owner != batch);
-            self.sessions
-                .spills
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .retain(|_, entry| entry.owner != batch);
-            let stage = self
-                .sessions
-                .pending
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&batch);
-            drop(batches);
-            let Some(stage) = stage else {
-                return Ok(());
-            };
-            (meta, stage)
+        let DetachedBatch::Removed { meta, stage, seq } = self.detach_batch(batch) else {
+            return Ok(());
         };
         let CacheFileTarget::File { dir, file } = &meta.target else {
             return Ok(());
@@ -713,7 +635,6 @@ impl<I: Instruments + Send + Sync> CacheOutboundPort for CacheDiskAdapter<I> {
             SpillSlot::Inactive => SpillFileRef::Absent,
             SpillSlot::Active(spill_file) => SpillFileRef::Active(spill_file.reader_file()),
         };
-        let seq = self.next_seq();
         writer::flush_streaming_merge(
             AtomicMergeRequest {
                 dir: &dir_owned,
@@ -731,33 +652,6 @@ impl<I: Instruments + Send + Sync> CacheOutboundPort for CacheDiskAdapter<I> {
     }
 
     fn discard_batch(&self, batch: BatchToken) {
-        let (removed_meta, removed_stage) = {
-            let mut batches = self
-                .sessions
-                .batches
-                .write()
-                .unwrap_or_else(PoisonError::into_inner);
-            let removed_meta = batches.remove(&batch);
-            self.sessions
-                .replays
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .retain(|_, entry| entry.owner != batch);
-            self.sessions
-                .spills
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .retain(|_, entry| entry.owner != batch);
-            let removed_stage = self
-                .sessions
-                .pending
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&batch);
-            drop(batches);
-            (removed_meta, removed_stage)
-        };
-        drop(removed_stage);
-        drop(removed_meta);
+        drop(self.detach_batch(batch));
     }
 }

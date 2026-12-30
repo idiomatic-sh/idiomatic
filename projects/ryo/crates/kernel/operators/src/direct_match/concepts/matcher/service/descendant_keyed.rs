@@ -180,10 +180,10 @@ where
             .desc_index
             .build_dfs_stack
             .push(DescDfsStep::Leave);
-        let node_base = Count(self.state.nodes_buf.len());
+        let node_base = Count(self.state.nodes_buf.0.len());
         self.tree.children(node, &mut self.state.nodes_buf);
-        let node_end = self.state.nodes_buf.len();
-        if let Some(children) = self.state.nodes_buf.get(node_base.0..node_end) {
+        let node_end = self.state.nodes_buf.0.len();
+        if let Some(children) = self.state.nodes_buf.0.get(node_base.0..node_end) {
             self.state
                 .desc_index
                 .build_dfs_stack

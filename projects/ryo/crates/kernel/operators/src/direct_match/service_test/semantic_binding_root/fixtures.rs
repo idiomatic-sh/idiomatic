@@ -24,9 +24,10 @@ use ryo_language::walk::concepts::syntax_tree::schema::SEMANTIC_SUMMARY_HAS_WRIT
 use ryo_language::walk::concepts::syntax_tree::schema::SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING;
 use ryo_language::walk::concepts::syntax_tree::schema::SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
-    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SemanticSummaryMask,
-    SiblingEdges, SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection, WalkDecision,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
+    SemanticEdge, SemanticSummaryMask, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList,
+    TokenKindMasks, TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -80,12 +81,18 @@ impl SemNode {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct SemNodeId(pub(super) usize);
+
+#[derive(Default)]
+pub(super) struct SemStorage;
+
 pub(super) struct SemWalk<'a, 't, V> {
     tree: &'a SemTree<'t>,
     visitor: &'a mut V,
 }
 
-impl<'a, 't, V: PreorderVisitorServicePort<usize> + 'a> From<(&'a SemTree<'t>, &'a mut V)>
+impl<'a, 't, V: PreorderVisitorServicePort<SemNodeId> + 'a> From<(&'a SemTree<'t>, &'a mut V)>
     for SemWalk<'a, 't, V>
 {
     fn from((tree, visitor): (&'a SemTree<'t>, &'a mut V)) -> Self {
@@ -93,14 +100,14 @@ impl<'a, 't, V: PreorderVisitorServicePort<usize> + 'a> From<(&'a SemTree<'t>, &
     }
 }
 
-impl<V: PreorderVisitorServicePort<usize>> SemWalk<'_, '_, V> {
-    fn walk_node(&mut self, id: usize) -> Result<(), WalkError> {
-        let node = &self.tree.nodes[id];
+impl<V: PreorderVisitorServicePort<SemNodeId>> SemWalk<'_, '_, V> {
+    fn walk_node(&mut self, id: SemNodeId) -> Result<(), WalkError> {
+        let node = &self.tree.nodes[id.0];
         match self.visitor.interest(node.facts.kind) {
             NodeInterest::SkipSubtree => return Ok(()),
             NodeInterest::DescendOnly => {
                 for &child in &node.children {
-                    self.walk_node(child)?;
+                    self.walk_node(SemNodeId(child))?;
                 }
             }
             NodeInterest::AncestorsOnly => {
@@ -109,7 +116,7 @@ impl<V: PreorderVisitorServicePort<usize>> SemWalk<'_, '_, V> {
                         != WalkDecision::SkipSubtree
                 {
                     for &child in &node.children {
-                        self.walk_node(child)?;
+                        self.walk_node(SemNodeId(child))?;
                     }
                     self.visitor.leave(id);
                 }
@@ -119,7 +126,7 @@ impl<V: PreorderVisitorServicePort<usize>> SemWalk<'_, '_, V> {
                     self.visitor.visit_leaf(id, node.facts)?;
                 } else if self.visitor.enter(id, node.facts)? != WalkDecision::SkipSubtree {
                     for &child in &node.children {
-                        self.walk_node(child)?;
+                        self.walk_node(SemNodeId(child))?;
                     }
                     self.visitor.leave(id);
                 } else {
@@ -131,12 +138,12 @@ impl<V: PreorderVisitorServicePort<usize>> SemWalk<'_, '_, V> {
     }
 }
 
-impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort for SemWalk<'_, '_, V> {
+impl<V: PreorderVisitorServicePort<SemNodeId>> PreorderWalkServicePort for SemWalk<'_, '_, V> {
     fn run(mut self) -> Result<(), WalkError> {
         self.tree
             .preorder_runs
             .set(self.tree.preorder_runs.get() + 1);
-        self.walk_node(0)
+        self.walk_node(SemNodeId(0))
     }
 }
 
@@ -149,51 +156,58 @@ pub(super) struct SemTree<'a> {
 }
 
 impl<'t> SyntaxTreeServicePort for SemTree<'t> {
-    type Node = usize;
+    type Node = SemNodeId;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = SemWalk<'a, 't, V>
     where
         Self: 'a;
 
-    fn root(&self) -> usize {
-        0
+    fn root(&self) -> Self::Node {
+        SemNodeId(0)
     }
-    fn node(&self, node: usize) -> NodeFacts {
-        self.nodes[node].facts
+    fn node(&self, node: Self::Node) -> NodeFacts {
+        self.nodes[node.0].facts
     }
-    fn node_kind(&self, node: usize) -> KindBits {
-        self.nodes[node].facts.kind
+    fn node_kind(&self, node: Self::Node) -> KindBits {
+        self.nodes[node.0].facts.kind
     }
-    fn is_leaf(&self, node: usize) -> Flag {
-        if self.nodes[node].children.is_empty() {
+    fn is_leaf(&self, node: Self::Node) -> Flag {
+        if self.nodes[node.0].children.is_empty() {
             Flag::Raised
         } else {
             Flag::Lowered
         }
     }
-    fn sibling_edges(&self, _node: usize) -> SiblingEdges {
+    fn sibling_edges(&self, _node: Self::Node) -> SiblingEdges {
         SiblingEdges::Both
     }
-    fn operator(&self, _node: usize) -> NodeOperator {
+    fn operator(&self, _node: Self::Node) -> NodeOperator {
         NodeOperator::Absent
     }
-    fn children(&self, node: usize, out: &mut Vec<usize>) {
-        out.extend_from_slice(&self.nodes[node].children);
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
+        out.0
+            .extend(self.nodes[node.0].children.iter().copied().map(SemNodeId));
     }
-    fn field_children(&self, _node: usize, _field: FieldCode, _out: &mut Vec<usize>) {}
-    fn field_child(&self, _node: usize, _field: FieldCode) -> FieldChild<usize> {
-        FieldChild::Absent
-    }
-    fn tokens(&self, _node: usize, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
-    fn span_tokens(
+    fn field_children(
         &self,
-        _node: usize,
-        _span: ByteSpan,
-        _selection: TokenSelection,
-        _out: &mut Vec<SyntaxToken>,
+        _node: Self::Node,
+        _field: FieldCode,
+        _out: &mut NodeList<Self::Node>,
     ) {
     }
-    fn file_tokens(&self, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
+    fn field_child(&self, _node: Self::Node, _field: FieldCode) -> FieldChild<Self::Node> {
+        FieldChild::Absent
+    }
+    fn tokens(&self, _node: Self::Node, _selection: TokenSelection, _out: &mut SyntaxTokenList) {}
+    fn span_tokens(
+        &self,
+        _node: Self::Node,
+        _span: ByteSpan,
+        _selection: TokenSelection,
+        _out: &mut SyntaxTokenList,
+    ) {
+    }
+    fn file_tokens(&self, _selection: TokenSelection, _out: &mut SyntaxTokenList) {}
     fn has_token_kind(&self, _kind: KindBits) -> Flag {
         Flag::Lowered
     }
@@ -203,8 +217,8 @@ impl<'t> SyntaxTreeServicePort for SemTree<'t> {
     fn token_kind_masks(&self) -> TokenKindMasks {
         TokenKindMasks::UNSUPPORTED
     }
-    fn fact(&self, node: usize, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
-        let item = &self.nodes[node];
+    fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
+        let item = &self.nodes[node.0];
         let val = match property {
             SyntaxProperty::BindingReads => item
                 .reads
@@ -269,11 +283,11 @@ impl<'t> SyntaxTreeServicePort for SemTree<'t> {
     }
     fn fact_bytes(
         &self,
-        node: usize,
+        node: Self::Node,
         property: SyntaxProperty,
     ) -> Result<SyntaxFactBytes<'_>, WalkError> {
         if property == SyntaxProperty::BindingState
-            && let Some(text) = self.nodes[node].binding_state
+            && let Some(text) = self.nodes[node.0].binding_state
         {
             return Ok(SyntaxFactBytes::Borrowed(ByteSlice::from(text.as_bytes())));
         }
@@ -281,7 +295,7 @@ impl<'t> SyntaxTreeServicePort for SemTree<'t> {
     }
     fn token_fact(
         &self,
-        _owner: usize,
+        _owner: Self::Node,
         _token: SyntaxToken,
         _property: SyntaxProperty,
     ) -> Result<SyntaxValue, WalkError> {
@@ -293,12 +307,12 @@ impl<'t> SyntaxTreeServicePort for SemTree<'t> {
     fn logical_line_end(&self, offset: Offset) -> Offset {
         offset
     }
-    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn scoped_directives(&self, _out: &mut ScopedDirectiveList) {}
     fn semantic_summary(&self) -> FileSemanticSummary {
         self.summary_calls.set(self.summary_calls.get() + 1);
         self.summary
     }
-    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<usize>) {
+    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut NodeList<Self::Node>) {
         self.binding_calls.borrow_mut().push(filter);
         for (idx, item) in self.nodes.iter().enumerate() {
             let matches = match filter {
@@ -321,42 +335,44 @@ impl<'t> SyntaxTreeServicePort for SemTree<'t> {
                 }
             };
             if matches {
-                out.push(idx);
+                out.0.push(SemNodeId(idx));
             }
         }
     }
-    fn flow_region(&self, _entry: usize) -> Result<FlowRegion, WalkError> {
+    fn flow_region(&self, _entry: Self::Node) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Unsupported)
     }
-    fn semantic_edge(&self, node: usize, edge: SemanticEdge) -> NodeLookup<usize> {
+    fn semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> NodeLookup<Self::Node> {
         match edge {
-            SemanticEdge::Shadowed => self.nodes[node]
+            SemanticEdge::Shadowed => self.nodes[node.0]
                 .shadowed_target
-                .map_or(NodeLookup::Absent, NodeLookup::Found),
+                .map_or(NodeLookup::Absent, |target| {
+                    NodeLookup::Found(SemNodeId(target))
+                }),
             SemanticEdge::Declaration => NodeLookup::Absent,
         }
     }
     fn semantic_edge_with_ancestors(
         &self,
-        node: usize,
+        node: Self::Node,
         edge: SemanticEdge,
-        ancestors: &mut Vec<usize>,
-    ) -> NodeLookup<usize> {
+        ancestors: &mut NodeList<Self::Node>,
+    ) -> NodeLookup<Self::Node> {
         match self.semantic_edge(node, edge) {
             NodeLookup::Found(target) => {
-                ancestors.push(0);
+                ancestors.0.push(SemNodeId(0));
                 NodeLookup::Found(target)
             }
             NodeLookup::Absent => NodeLookup::Absent,
         }
     }
-    fn has_semantic_edge(&self, node: usize, edge: SemanticEdge) -> Flag {
+    fn has_semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> Flag {
         match self.semantic_edge(node, edge) {
             NodeLookup::Found(_) => Flag::Raised,
             NodeLookup::Absent => Flag::Lowered,
         }
     }
-    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
+    fn semantic_diagnostics(&self, _out: &mut DiagnosticSpanList) {}
 }
 
 pub(super) struct SemProvider {
@@ -387,7 +403,7 @@ impl SemProvider {
 
 pub(super) struct SemSession<'a, C>(&'a SemProvider, &'a mut C);
 
-impl<'a, C> From<(&'a SemProvider, TreeSessionContext<'a, C, ()>)> for SemSession<'a, C> {
+impl<'a, C> From<(&'a SemProvider, TreeSessionContext<'a, C, SemStorage>)> for SemSession<'a, C> {
     fn from(
         (
             provider,
@@ -395,7 +411,7 @@ impl<'a, C> From<(&'a SemProvider, TreeSessionContext<'a, C, ()>)> for SemSessio
                 consumer,
                 storage: _,
             },
-        ): (&'a SemProvider, TreeSessionContext<'a, C, ()>),
+        ): (&'a SemProvider, TreeSessionContext<'a, C, SemStorage>),
     ) -> Self {
         Self(provider, consumer)
     }
@@ -420,13 +436,15 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for SemSession<'_,
 }
 
 impl SyntaxTreeProviderServicePort for SemProvider {
-    type Storage = ();
+    type Storage = SemStorage;
     type Session<'a, C: TreeConsumerServicePort + 'a>
         = SemSession<'a, C>
     where
         Self: 'a;
 
-    fn storage(&self) -> Self::Storage {}
+    fn storage(&self) -> Self::Storage {
+        SemStorage
+    }
 
     fn provider_identity(&self) -> ProviderIdentity {
         ProviderIdentity::from(String::from("semantic-binding-root-fixture"))

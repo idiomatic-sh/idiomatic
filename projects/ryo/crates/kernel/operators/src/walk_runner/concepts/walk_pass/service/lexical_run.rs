@@ -114,7 +114,12 @@ impl<
         }
         match self.scratch.lex_vm.stage {
             LexStage::FlatTokens => {
-                if let Some(&hit) = self.scratch.token_hits.get(self.scratch.lex_vm.flat_idx.0) {
+                if let Some(&hit) = self
+                    .scratch
+                    .token_hits
+                    .0
+                    .get(self.scratch.lex_vm.flat_idx.0)
+                {
                     self.scratch.lex_vm.flat_idx.0 += 1;
                     if program.body.clauses.get(hit.cid.0).is_some_and(|clause| {
                         local_helpers::is_rule_syntax_independent(program, clause.rule)

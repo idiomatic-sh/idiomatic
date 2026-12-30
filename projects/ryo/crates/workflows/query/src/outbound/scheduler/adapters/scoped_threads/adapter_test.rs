@@ -4,14 +4,20 @@ use super::constants::IN_FLIGHT_BUDGET_GATE;
 use super::factory;
 use super::types::{BudgetCounters, InFlightBudgetGate, InFlightByteTotal, WaiterCount};
 use crate::outbound::scheduler::constants::MAX_INFLIGHT_BYTES;
-use crate::outbound::scheduler::interface::SchedulerOutboundPort as _;
+use crate::outbound::scheduler::fixtures::fake::ContractItems;
+use crate::outbound::scheduler::interface::{SchedulerOutboundPort as _, WorkerOutput};
 use crate::outbound::scheduler::types::{
     BudgetLimitBytes, EstimatedBytes, ItemIndex, OpenWorkerState, ScheduleEntry, SchedulePlan,
-    StepVerdict, WorkerCount, WorkerPolicy,
+    StepVerdict, WorkerCount, WorkerOutputs, WorkerPolicy,
 };
 use instrumentation::Off;
 use std::num::NonZeroUsize;
 use std::sync::{Condvar, Mutex};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PanicCode(usize);
+
+impl WorkerOutput for PanicCode {}
 
 #[test]
 fn enforces_in_flight_budget_gate_bound() {
@@ -36,15 +42,15 @@ fn single_and_parallel_adapters_pass_port_contract_and_handle_panics() {
     let single = factory::new(
         WorkerPolicy::Single,
         BudgetLimitBytes(MAX_INFLIGHT_BYTES),
-        |_: &Vec<usize>| OpenWorkerState::Ready(Vec::new()),
-        |input: &Vec<usize>, state: &mut Vec<usize>, idx: ItemIndex| {
-            if let Some(&value) = input.get(idx.0) {
+        |_: &ContractItems| OpenWorkerState::Ready(Vec::new()),
+        |input: &ContractItems, state: &mut Vec<usize>, idx: ItemIndex| {
+            if let Some(&value) = input.0.get(idx.0) {
                 state.push(value);
             }
             StepVerdict::Continue
         },
-        |state: Vec<usize>| state,
-        Vec::new,
+        ContractItems,
+        || ContractItems(Vec::new()),
         Off,
     );
     crate::outbound::scheduler::fixtures::contract::check(&single);
@@ -56,15 +62,15 @@ fn single_and_parallel_adapters_pass_port_contract_and_handle_panics() {
     let parallel = factory::new(
         WorkerPolicy::Parallel(two),
         BudgetLimitBytes(100_u64),
-        |_: &Vec<usize>| OpenWorkerState::Ready(Vec::new()),
-        |input: &Vec<usize>, state: &mut Vec<usize>, idx: ItemIndex| {
-            if let Some(&value) = input.get(idx.0) {
+        |_: &ContractItems| OpenWorkerState::Ready(Vec::new()),
+        |input: &ContractItems, state: &mut Vec<usize>, idx: ItemIndex| {
+            if let Some(&value) = input.0.get(idx.0) {
                 state.push(value);
             }
             StepVerdict::Continue
         },
-        |state: Vec<usize>| state,
-        Vec::new,
+        ContractItems,
+        || ContractItems(Vec::new()),
         Off,
     );
     crate::outbound::scheduler::fixtures::contract::check(&parallel);
@@ -72,10 +78,10 @@ fn single_and_parallel_adapters_pass_port_contract_and_handle_panics() {
     let panicking = factory::new(
         WorkerPolicy::Parallel(two),
         BudgetLimitBytes(MAX_INFLIGHT_BYTES),
-        |_: &Vec<usize>| -> OpenWorkerState<usize> { OpenWorkerState::Panicked },
-        |_: &Vec<usize>, _: &mut usize, _: ItemIndex| StepVerdict::Continue,
-        |state: usize| state,
-        || 99_usize,
+        |_: &ContractItems| -> OpenWorkerState<PanicCode> { OpenWorkerState::Panicked },
+        |_: &ContractItems, _: &mut PanicCode, _: ItemIndex| StepVerdict::Continue,
+        |state: PanicCode| state,
+        || PanicCode(99_usize),
         Off,
     );
     let plan = SchedulePlan {
@@ -91,7 +97,7 @@ fn single_and_parallel_adapters_pass_port_contract_and_handle_panics() {
         ],
     };
     assert_eq!(
-        panicking.run_batch(plan, &vec![1_usize, 2_usize]),
-        vec![99_usize, 99_usize]
+        panicking.run_batch(plan, &ContractItems(vec![1_usize, 2_usize])),
+        WorkerOutputs(vec![PanicCode(99_usize), PanicCode(99_usize)])
     );
 }

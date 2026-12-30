@@ -363,6 +363,70 @@ pub(in super::super) fn collect_file_annotations(
     }
 }
 
+/// Closed dispatch route for `RuffTreeReader::fact_bytes`.
+pub(in super::super) enum FactBytesRoute {
+    /// Resolve `QualifiedName` lazily via semantic analysis.
+    QualifiedName,
+    /// Resolve a node-local textual or key property.
+    Local,
+    /// Resolve `BindingKind` via semantic analysis.
+    BindingKind,
+    /// Resolve `BindingTarget` via semantic and binding-target analysis.
+    BindingTarget,
+    /// Supported non-textual property yielding `SyntaxFactBytes::Absent`.
+    NonTextual,
+    /// Property unsupported by the Python provider.
+    Unsupported,
+}
+
+/// Classify `property` into its zero-copy `fact_bytes` dispatch route.
+#[inline]
+pub(in super::super) const fn fact_bytes_route(property: SyntaxProperty) -> FactBytesRoute {
+    match property {
+        SyntaxProperty::QualifiedName => FactBytesRoute::QualifiedName,
+        SyntaxProperty::StaticName
+        | SyntaxProperty::StringDecoded
+        | SyntaxProperty::NumericDigits
+        | SyntaxProperty::ExpressionKey
+        | SyntaxProperty::ConstantKey
+        | SyntaxProperty::NumericOrder => FactBytesRoute::Local,
+        SyntaxProperty::BindingKind => FactBytesRoute::BindingKind,
+        SyntaxProperty::BindingTarget => FactBytesRoute::BindingTarget,
+        SyntaxProperty::StringRaw
+        | SyntaxProperty::StringEscaped
+        | SyntaxProperty::NumericValue
+        | SyntaxProperty::NumericFloat
+        | SyntaxProperty::NumericRadix
+        | SyntaxProperty::ExpressionPure
+        | SyntaxProperty::BindingId
+        | SyntaxProperty::BindingState
+        | SyntaxProperty::BindingAccess
+        | SyntaxProperty::BindingReads
+        | SyntaxProperty::BindingValueReads
+        | SyntaxProperty::BindingDepth
+        | SyntaxProperty::BindingWrites
+        | SyntaxProperty::BindingDeclaration
+        | SyntaxProperty::ScopeId => FactBytesRoute::NonTextual,
+        SyntaxProperty::NumericSuffix
+        | SyntaxProperty::NumericExact
+        | SyntaxProperty::RangeStart
+        | SyntaxProperty::RangeEnd
+        | SyntaxProperty::DecorationTarget
+        | SyntaxProperty::DecorationArguments
+        | SyntaxProperty::DecorationItem
+        | SyntaxProperty::FlowReachable
+        | SyntaxProperty::FlowImplicitReturn
+        | SyntaxProperty::FlowPath
+        | SyntaxProperty::PatternStatus
+        | SyntaxProperty::PatternFlags
+        | SyntaxProperty::PatternCharacter
+        | SyntaxProperty::PatternClass
+        | SyntaxProperty::PatternReference
+        | SyntaxProperty::PatternSequence
+        | SyntaxProperty::PatternIssue => FactBytesRoute::Unsupported,
+    }
+}
+
 /// Check property support for `RuffLexicalReader::token_fact`.
 #[inline]
 pub(in super::super) fn lexical_token_fact(

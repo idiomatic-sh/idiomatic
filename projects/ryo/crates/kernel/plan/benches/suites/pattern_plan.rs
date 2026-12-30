@@ -186,7 +186,7 @@ impl ReplayCase<RecordingKit> for PatternLowererReplay {
             1_usize.into(),
             capabilities.multi_valued_fields,
         )?;
-        let first_bound = bound.first().ok_or(PatternFault::Element)?;
+        let first_bound = bound.0.first().ok_or(PatternFault::Element)?;
         PatternLowererServicePort::check_descendant_scans(
             &lowerer,
             &first_bound.matcher.root,
@@ -212,7 +212,7 @@ impl ReplayCase<RecordingKit> for PatternLowererReplay {
         Ok(PatternLowererOutcome {
             plan,
             profile_clauses: profile.clauses,
-            bound_clauses: bound.len(),
+            bound_clauses: bound.0.len(),
             scalar,
             slot,
         })

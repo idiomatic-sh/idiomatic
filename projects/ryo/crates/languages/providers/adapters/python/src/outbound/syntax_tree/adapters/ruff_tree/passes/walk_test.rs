@@ -24,7 +24,8 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    NodeFacts, NodeInterest, SyntaxFactBytesView, TokenSelection, WalkDecision,
+    NodeFacts, NodeInterest, NodeList, SyntaxFactBytesView, SyntaxTokenList, TokenSelection,
+    WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -447,19 +448,19 @@ impl TreeConsumerServicePort for QualCollector {
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for QualWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
-        let mut ftoks = Vec::new();
+        let mut ftoks = SyntaxTokenList(Vec::new());
         self.1.file_tokens(TokenSelection::All, &mut ftoks);
-        self.0.file_token_count = ftoks.len();
+        self.0.file_token_count = ftoks.0.len();
         let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         let name_kind = syntax_types::kind_bits(Kind::Node(Node::Name));
         let attr_kind = syntax_types::kind_bits(Kind::Node(Node::Attribute));
         let const_kind = syntax_types::kind_bits(Kind::Node(Node::Constant));
         while let Some(node) = stack.pop() {
             let info = self.1.node(node);
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            if info.kind == const_kind && kids.len() >= 2 {
+            if info.kind == const_kind && kids.0.len() >= 2 {
                 self.0.ann_child_count += 1;
             }
             if info.kind == name_kind || info.kind == attr_kind {
@@ -486,7 +487,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for QualWalk<'_, T> {
                 assert_eq!(owned, borrowed);
                 self.0.names.push((format!("{:?}", info.span), owned));
             }
-            for child in kids.iter().rev().copied() {
+            for child in kids.0.iter().rev().copied() {
                 stack.push(child);
             }
         }

@@ -2,7 +2,7 @@
 
 use super::adapter::SchedulerScopedThreadsAdapter;
 use super::settings::SchedulerScopedThreadsSettings;
-use crate::outbound::scheduler::interface::SchedulerOutboundPort;
+use crate::outbound::scheduler::interface::{SchedulerOutboundPort, WorkerOutput};
 use crate::outbound::scheduler::types::{
     BudgetLimitBytes, ItemIndex, OpenWorkerState, StepVerdict, WorkerPolicy,
 };
@@ -20,7 +20,7 @@ pub(crate) fn new<I, S, O, Open, Step, Finish, Panicked, K>(
 ) -> impl SchedulerOutboundPort<I, Output = O>
 where
     I: Sync,
-    O: Send,
+    O: WorkerOutput,
     Open: Fn(&I) -> OpenWorkerState<S> + Send + Sync,
     Step: Fn(&I, &mut S, ItemIndex) -> StepVerdict + Send + Sync,
     Finish: Fn(S) -> O + Send + Sync,

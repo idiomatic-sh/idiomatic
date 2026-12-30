@@ -22,7 +22,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
 };
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    NodeOperator, OperatorTag, TokenSelection,
+    NodeList, NodeOperator, OperatorTag, SyntaxTokenList, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort as _, SyntaxTreeSessionServicePort as _,
@@ -135,9 +135,9 @@ impl<T: SyntaxTreeServicePort, F: FnMut(InspectSnapshot)> TreeWalkServicePort
 {
     fn run(&mut self) -> Result<(), WalkError> {
         let root = self.1.root();
-        let mut tokens = Vec::new();
+        let mut tokens = SyntaxTokenList(Vec::new());
         self.1.tokens(root, TokenSelection::All, &mut tokens);
-        let token_count = tokens.len();
+        let token_count = tokens.0.len();
         if let Some(callback) = self.0.run.as_mut() {
             callback(InspectSnapshot { token_count });
         }
@@ -189,7 +189,7 @@ impl TreeConsumerServicePort for FactCollector {
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for FactWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let mut stack = vec![self.1.root()];
-        let mut children = Vec::new();
+        let mut children = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             let info = self.1.node(node);
             if info.kind.0 == self.0.target_kind {
@@ -197,9 +197,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for FactWalk<'_, T> {
                 self.0.fields.push(info.field.0);
                 self.0.values.push(self.1.fact(node, self.0.property));
             }
-            children.clear();
+            children.0.clear();
             self.1.children(node, &mut children);
-            for child in children.iter().rev().copied() {
+            for child in children.0.iter().rev().copied() {
                 stack.push(child);
             }
         }
@@ -245,7 +245,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DormancyWalk<'_, T> {
             facts.kind,
             syntax_types::kind_bits(Kind::Node(Node::SourceFile))
         );
-        let mut children = Vec::new();
+        let mut children = NodeList(Vec::new());
         self.0.children(root, &mut children);
         Ok(())
     }
@@ -287,14 +287,15 @@ impl TreeConsumerServicePort for OperatorParityConsumer {
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OperatorParityWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let mut stack = vec![self.1.root()];
-        let mut children = Vec::new();
-        let mut toks = Vec::new();
+        let mut children = NodeList(Vec::new());
+        let mut toks = SyntaxTokenList(Vec::new());
         let op_field =
             fields_factory::new(QuietKit, labels_factory::new(QuietKit)).field_bits(Field::Op);
         while let Some(node) = stack.pop() {
-            toks.clear();
+            toks.0.clear();
             self.1.tokens(node, TokenSelection::All, &mut toks);
             let expected = toks
+                .0
                 .iter()
                 .find(|tok| tok.field == op_field)
                 .map(|tok| (tok.kind, tok.field, tok.span));
@@ -306,9 +307,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OperatorParityWalk<'_, T>
             if actual.is_some() {
                 self.0.matched += 1;
             }
-            children.clear();
+            children.0.clear();
             self.1.children(node, &mut children);
-            for &child in children.iter().rev() {
+            for &child in children.0.iter().rev() {
                 stack.push(child);
             }
         }

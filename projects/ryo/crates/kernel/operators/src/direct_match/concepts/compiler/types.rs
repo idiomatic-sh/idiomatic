@@ -34,6 +34,20 @@ use ryo_plan::pattern_plan::types::{MatchValue, PlanProfile, Series};
 use ryo_relations::description::types::{EscapeIntroducers, ProviderCapabilities};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Monotonic pack-wide edge identifier allocator shared across primary and dedicated token-VM compilation.
+pub(super) struct PackIdAllocator {
+    /// Next non-zero pack-wide edge identifier to dispense.
+    pub(super) next_edge: EdgeId,
+}
+
+/// Cohesive mutable compilation environment bundling pack interning state and shared edge ID allocator.
+pub(super) struct ClauseCompileEnv<'a> {
+    /// Pack-wide interning and capability state for the active compilation lane.
+    pub(super) pack: &'a mut PackState,
+    /// Pack-root monotonic edge identifier allocator shared across main and dedicated token lanes.
+    pub(super) ids: &'a mut PackIdAllocator,
+}
+
 /// Mutable pack-wide interning tables shared while compiling all clauses.
 pub(super) struct PackState {
     /// Immutable target provider capability contract validated during compilation.
@@ -44,8 +58,6 @@ pub(super) struct PackState {
     pub(super) regexes: Vec<RegexScreenSpec>,
     /// Shared suppression comment specification.
     pub(super) comment_spec: CommentSpec,
-    /// Monotonic edge identifier allocator.
-    pub(super) next_edge: EdgeId,
     /// Pack-wide deduplicated catalog of hoisted closed ancestor guards.
     pub(super) scoped_guards: ScopedGuardCatalog,
 }
@@ -54,6 +66,8 @@ pub(super) struct PackState {
 pub(super) struct ShapeCtx<'a> {
     /// Pack-wide interning state.
     pub(super) pack: &'a mut PackState,
+    /// Shared pack-wide monotonic edge identifier allocator.
+    pub(super) ids: &'a mut PackIdAllocator,
     /// Bitmask of grammar kinds that correspond strictly to syntax nodes.
     pub(super) node_kinds: KindMask,
     /// Element capability domain for every capture slot bound in the clause shape tree.

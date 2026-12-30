@@ -2,7 +2,8 @@
 
 use super::errors::{CompareCompileError, CompareExecError};
 use super::schema::{
-    CompareHit, CompareProgram, ExtractProgram, ExtractRelationHeader, ExtractedRow, RelationSet,
+    CompareHitList, CompareProgram, ExtractProgram, ExtractRelationHeader, ExtractedRow,
+    RelationSet, RelationSetList,
 };
 use ryo_language::ProviderCapabilities;
 use ryo_language::{Flag, GrammarClosure};
@@ -36,7 +37,7 @@ pub trait CompareServicePort: Send + Sync {
         &self,
         program: &CompareProgram,
         tables: &[RelationSet],
-    ) -> Result<Vec<CompareHit>, CompareExecError>;
+    ) -> Result<CompareHitList, CompareExecError>;
 
     /// Report whether `program` contains zero Stage-1 extraction specs.
     fn extract_is_empty(&self, program: &ExtractProgram) -> Flag;
@@ -52,7 +53,7 @@ pub trait CompareServicePort: Send + Sync {
         &self,
         program: &ExtractProgram,
         rows: &[ExtractedRow],
-    ) -> Result<Vec<RelationSet>, CompareExecError>;
+    ) -> Result<RelationSetList, CompareExecError>;
 
     /// Report how many compiled comparison clauses are in `program`.
     fn clause_count(&self, program: &CompareProgram) -> Count;

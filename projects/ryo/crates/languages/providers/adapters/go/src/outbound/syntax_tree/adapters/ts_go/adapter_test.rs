@@ -23,8 +23,8 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    FieldChild, MaskAvailability, NodeFacts, NodeInterest, NodeLookup, NodeOperator, SemanticEdge,
-    SiblingEdges, SyntaxFactBytesView, WalkDecision,
+    FieldChild, MaskAvailability, NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator,
+    SemanticEdge, SiblingEdges, SyntaxFactBytesView, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort as _, SyntaxTreeSessionServicePort as _,
@@ -204,7 +204,7 @@ where
             tree.has_semantic_edge(node, SemanticEdge::Declaration),
             Flag::Raised
         );
-        let mut ancs = Vec::new();
+        let mut ancs = NodeList(Vec::new());
         if let NodeLookup::Found(decl_node) =
             tree.semantic_edge_with_ancestors(node, SemanticEdge::Declaration, &mut ancs)
         {
@@ -212,7 +212,7 @@ where
                 tree.node_kind(decl_node),
                 syntax_types::kind_bits(Kind::Node(Node::ShortVarDeclaration))
             );
-            assert!(ancs.first().copied() == Some(tree.root()));
+            assert!(ancs.0.first().copied() == Some(tree.root()));
             checks.decl_edge += 1;
         }
     }
@@ -223,7 +223,7 @@ where
             tree.has_semantic_edge(node, SemanticEdge::Shadowed),
             Flag::Raised
         );
-        let mut ancs = Vec::new();
+        let mut ancs = NodeList(Vec::new());
         if let NodeLookup::Found(outer_decl) =
             tree.semantic_edge_with_ancestors(node, SemanticEdge::Shadowed, &mut ancs)
         {
@@ -231,7 +231,7 @@ where
                 tree.node_kind(outer_decl),
                 syntax_types::kind_bits(Kind::Node(Node::ImportSpec))
             );
-            assert!(ancs.first().copied() == Some(tree.root()));
+            assert!(ancs.0.first().copied() == Some(tree.root()));
             checks.shadow_edge += 1;
         }
     }
@@ -339,7 +339,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for FactsWalk<'_, T> {
         );
 
         let mut stack = vec![self.1.root()];
-        let mut children = Vec::new();
+        let mut children = NodeList(Vec::new());
         let mut fact_checks = FactChecks::default();
         let mut ident_checks = IdentChecks::default();
         let ident_kind = syntax_types::kind_bits(Kind::Node(Node::Identifier));
@@ -351,14 +351,14 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for FactsWalk<'_, T> {
             } else {
                 check_node_facts(self.1, node, facts.kind, &mut fact_checks)?;
             }
-            children.clear();
+            children.0.clear();
             self.1.children(node, &mut children);
-            if let Some(&first) = children.first()
-                && children.len() > 1
+            if let Some(&first) = children.0.first()
+                && children.0.len() > 1
             {
                 assert_eq!(self.1.sibling_edges(first), SiblingEdges::NoPrev);
             }
-            for child in children.iter().rev().copied() {
+            for child in children.0.iter().rev().copied() {
                 stack.push(child);
             }
         }
@@ -408,14 +408,14 @@ impl TreeConsumerServicePort for DormancyConsumer {
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DormancyWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let mut stack = vec![self.1.root()];
-        let mut children = Vec::new();
+        let mut children = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             let facts = self.1.node(node);
             assert!(facts.span.start <= facts.span.end);
             self.0.visited += 1;
-            children.clear();
+            children.0.clear();
             self.1.children(node, &mut children);
-            for child in children.iter().rev().copied() {
+            for child in children.0.iter().rev().copied() {
                 stack.push(child);
             }
         }
@@ -456,7 +456,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for IndexCallWalk<'_, T> {
         let ident_kind = syntax_types::kind_bits(Kind::Node(Node::Identifier));
         let index_kind = syntax_types::kind_bits(Kind::Node(Node::IndexExpression));
         let mut stack = vec![self.1.root()];
-        let mut children = Vec::new();
+        let mut children = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             let facts = self.1.node(node);
             if facts.kind == index_kind {
@@ -475,9 +475,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for IndexCallWalk<'_, T> {
                     // Other identifier.
                 }
             }
-            children.clear();
+            children.0.clear();
             self.1.children(node, &mut children);
-            for child in children.iter().rev().copied() {
+            for child in children.0.iter().rev().copied() {
                 stack.push(child);
             }
         }

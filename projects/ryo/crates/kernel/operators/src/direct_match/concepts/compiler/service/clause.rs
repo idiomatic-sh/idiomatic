@@ -4,8 +4,8 @@ use super::super::schema::{
     ClauseSlots, CompiledClauseConds, CompiledDraftOut, PushdownOut, SlotReads, TokenRootInputs,
 };
 use super::super::types::{
-    ClauseConditionCompiler, ClausePreScan, ClausePushdownState, DraftAssembly, DraftClause,
-    PackState, RequiredKindCollector, ShapeCtx,
+    ClauseCompileEnv, ClauseConditionCompiler, ClausePreScan, ClausePushdownState, DraftAssembly,
+    DraftClause, RequiredKindCollector, ShapeCtx,
 };
 use super::{
     classify, clause_meta, clause_semantic, conditions, edge_order, gates, ir_builders,
@@ -550,10 +550,11 @@ pub(super) fn compile_clause(
     rule: RuleOrdinal,
     clause_in_rule: Count,
     clause: &MatchClause,
-    pack: &mut PackState,
+    env: ClauseCompileEnv<'_>,
     node_kinds: KindMask,
     max_kind: Count,
 ) -> Result<CompiledDraftOut, DirectCompileError> {
+    let ClauseCompileEnv { pack, ids } = env;
     let slots = collect_clause_slots(clause);
     let pre = scan_clause_flags(clause, &slots);
     let needs_anc_capture = if pre.anc_count_queries.is_empty() {
@@ -565,6 +566,7 @@ pub(super) fn compile_clause(
     shape_validate::collect_slot_domains(&clause.root, node_kinds, &mut slot_domains);
     let mut ctx = ShapeCtx {
         pack,
+        ids,
         node_kinds,
         slot_domains,
         max_kind,

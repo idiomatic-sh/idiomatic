@@ -7,7 +7,7 @@ use super::types::{
     DirectExtractPlan, DirectMatchStreamBind, ProfiledStreamExecutionRequest,
     StreamExecutionRequest,
 };
-use crate::compare::schema::{ExtractProgram, ExtractedRow};
+use crate::compare::schema::{ExtractProgram, ExtractedRowList};
 use crate::direct_walk::schema::WalkAction;
 use ryo_language::NameText;
 use ryo_language::author::types::ByteSlice;
@@ -130,7 +130,7 @@ pub trait DirectMatchServicePort {
         program: &ExtractProgram,
         file: FileContext<'_>,
         source: ByteSlice<'_>,
-        out: &mut Vec<ExtractedRow>,
+        out: &mut ExtractedRowList,
     ) -> Result<(), WalkError>;
 
     /// Execute ordinary matching and optional Stage-1 extraction in ONE screened provider session.

@@ -14,6 +14,7 @@ use crate::direct_match::concepts::vm_ir::schema::{DedupGen, TRIE_EMPTY, TrieId}
 use instrumentation::{Instruments, PointName};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::NodeList;
 use ryo_language::{Count, Flag};
 
 mod cursor;
@@ -99,7 +100,7 @@ where
     /// Borrow of the live native syntax tree.
     tree: &'a T,
     /// Reusable buffer for field children and node children queries (kept warm per file).
-    field_buf: Vec<T::Node>,
+    field_buf: NodeList<T::Node>,
     /// Explicit inline-first stack of deferred trie branches (zero heap allocation in common cases).
     stack: TrieFrameStack<T::Node>,
     /// Persistent inline register trail reset in O(1) per node (avoids per-node array-wide memset).
@@ -136,7 +137,7 @@ where
             instruments,
             scratch,
             tree,
-            field_buf: Vec::new(),
+            field_buf: NodeList(Vec::new()),
             stack: TrieFrameStack {
                 inline: [FrameSlot::Empty; INLINE_STACK_CAP],
                 inline_len: Count(0),

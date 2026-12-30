@@ -9,7 +9,9 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::TokenSelection;
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    NodeList, SyntaxTokenList, TokenSelection,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
@@ -78,12 +80,12 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ProbeWalk<'_, T> {
         let root = self.1.root();
         let facts = self.1.node(root);
         self.0.root_kind = facts.kind.0;
-        let mut children = Vec::new();
+        let mut children = NodeList(Vec::new());
         self.1.children(root, &mut children);
-        self.0.child_count = children.len();
-        let mut tokens = Vec::new();
+        self.0.child_count = children.0.len();
+        let mut tokens = SyntaxTokenList(Vec::new());
         self.1.tokens(root, TokenSelection::All, &mut tokens);
-        self.0.token_count = tokens.len();
+        self.0.token_count = tokens.0.len();
         self.0.comment_count = self.1.comments().len();
         self.0.unsupported_refused =
             self.1.fact(root, SyntaxProperty::DecorationItem) == Err(WalkError::Unsupported);

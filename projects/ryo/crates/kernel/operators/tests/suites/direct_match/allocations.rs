@@ -113,7 +113,7 @@ fn measure_direct_match() {
                 .paths(&flow, Count(0), &query, owner)
                 .expect("flow paths"),
         );
-        assert_eq!(spans.len(), 1);
+        assert_eq!(spans.0.len(), 1);
     }
     let after = HeapStats::get();
     drop(profiler);

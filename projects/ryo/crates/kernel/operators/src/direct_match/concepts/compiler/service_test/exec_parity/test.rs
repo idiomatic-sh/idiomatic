@@ -19,9 +19,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
-    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection, WalkDecision,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
+    SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
+    TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -64,6 +65,9 @@ struct MiniProvider {
     parses: Cell<usize>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct MiniNodeId(usize);
+
 struct MiniWalk<'a, T, V>(&'a T, &'a mut V);
 
 impl<'a, T, V> From<(&'a T, &'a mut V)> for MiniWalk<'a, T, V> {
@@ -77,7 +81,7 @@ impl<T: SyntaxTreeServicePort, V: PreorderVisitorServicePort<T::Node>> PreorderW
 {
     fn run(self) -> Result<(), WalkError> {
         let mut stack = vec![(self.0.root(), false)];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         while let Some((node, leaving)) = stack.pop() {
             if leaving {
                 self.1.leave(node);
@@ -102,9 +106,9 @@ impl<T: SyntaxTreeServicePort, V: PreorderVisitorServicePort<T::Node>> PreorderW
                 }
             };
             if descend {
-                kids.clear();
+                kids.0.clear();
                 self.0.children(node, &mut kids);
-                for &child in kids.iter().rev() {
+                for &child in kids.0.iter().rev() {
                     stack.push((child, false));
                 }
             }
@@ -116,17 +120,17 @@ impl<T: SyntaxTreeServicePort, V: PreorderVisitorServicePort<T::Node>> PreorderW
 struct MiniTree<'a>(&'a MiniProvider);
 
 impl SyntaxTreeServicePort for MiniTree<'_> {
-    type Node = usize;
+    type Node = MiniNodeId;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = MiniWalk<'a, Self, V>
     where
         Self: 'a;
 
     fn root(&self) -> Self::Node {
-        0
+        MiniNodeId(0)
     }
     fn is_leaf(&self, node: Self::Node) -> Flag {
-        if self.0.nodes[node].children.is_empty() {
+        if self.0.nodes[node.0].children.is_empty() {
             Flag::Raised
         } else {
             Flag::Lowered
@@ -139,24 +143,30 @@ impl SyntaxTreeServicePort for MiniTree<'_> {
         FieldChild::Multiple
     }
     fn node(&self, node: Self::Node) -> NodeFacts {
-        self.0.nodes[node].facts
+        self.0.nodes[node.0].facts
     }
     fn operator(&self, _node: Self::Node) -> NodeOperator {
         NodeOperator::Absent
     }
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        out.extend_from_slice(&self.0.nodes[node].children);
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
+        out.0.extend(
+            self.0.nodes[node.0]
+                .children
+                .iter()
+                .copied()
+                .map(MiniNodeId),
+        );
     }
-    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
-        for &child in &self.0.nodes[node].children {
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut NodeList<Self::Node>) {
+        for &child in &self.0.nodes[node.0].children {
             if self.0.nodes[child].facts.field == field {
-                out.push(child);
+                out.0.push(MiniNodeId(child));
             }
         }
     }
-    fn tokens(&self, _node: Self::Node, _sel: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
+    fn tokens(&self, _node: Self::Node, _sel: TokenSelection, _out: &mut SyntaxTokenList) {}
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
-        let rec = &self.0.nodes[node];
+        let rec = &self.0.nodes[node.0];
         if property == SyntaxProperty::StaticName {
             return Ok(rec
                 .static_name
@@ -186,7 +196,7 @@ impl SyntaxTreeServicePort for MiniTree<'_> {
         node: Self::Node,
         _span: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         TokenCollectorServicePort::collect_span_tokens(
             &token_collector_factory::new(Off, self),
@@ -196,7 +206,7 @@ impl SyntaxTreeServicePort for MiniTree<'_> {
         );
     }
 
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         TokenCollectorServicePort::collect_file_tokens(
             &token_collector_factory::new(Off, self),
             selection,
@@ -220,7 +230,7 @@ impl SyntaxTreeServicePort for MiniTree<'_> {
         &self,
         _node: Self::Node,
         _edge: SemanticEdge,
-        _ancestors: &mut Vec<Self::Node>,
+        _ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
@@ -228,11 +238,11 @@ impl SyntaxTreeServicePort for MiniTree<'_> {
     fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag {
         Flag::Lowered
     }
-    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn scoped_directives(&self, _out: &mut ScopedDirectiveList) {}
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
-    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut NodeList<Self::Node>) {}
     fn token_fact(
         &self,
         _owner: Self::Node,
@@ -241,7 +251,7 @@ impl SyntaxTreeServicePort for MiniTree<'_> {
     ) -> Result<SyntaxValue, WalkError> {
         Err(WalkError::Unsupported)
     }
-    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
+    fn semantic_diagnostics(&self, _out: &mut DiagnosticSpanList) {}
     fn has_token_kind(&self, _kind: KindBits) -> Flag {
         Flag::Lowered
     }

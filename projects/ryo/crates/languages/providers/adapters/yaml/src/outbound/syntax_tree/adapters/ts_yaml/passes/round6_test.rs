@@ -16,7 +16,7 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::SyntaxFactBytesView;
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeList, SyntaxFactBytesView};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
@@ -75,12 +75,12 @@ impl TreeConsumerServicePort for FullWalkConsumer {
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for FullWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             self.0.node_count += 1_usize;
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            stack.extend(kids.iter().rev().copied());
+            stack.extend(kids.0.iter().rev().copied());
         }
         Ok(())
     }
@@ -335,7 +335,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ExprKeyWalk<'_, T> {
         let doc_k = syntax_types::kind_bits(Kind::Node(Node::Document));
         let item_k = syntax_types::kind_bits(Kind::Node(Node::BlockSequenceItem));
         let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             let kind = self.1.node_kind(node);
             if kind == doc_k {
@@ -344,9 +344,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ExprKeyWalk<'_, T> {
                 {
                     self.0.doc_key = Some(expr.shape.to_string());
                 }
-                kids.clear();
+                kids.0.clear();
                 self.1.children(node, &mut kids);
-                if let Some(&body) = kids.last()
+                if let Some(&body) = kids.0.last()
                     && let SyntaxValue::Expression(expr) =
                         self.1.fact(body, SyntaxProperty::ExpressionKey)?
                 {
@@ -359,9 +359,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ExprKeyWalk<'_, T> {
             {
                 self.0.item_keys.push(expr.shape.to_string());
             }
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            stack.extend(kids.iter().rev().copied());
+            stack.extend(kids.0.iter().rev().copied());
         }
         Ok(())
     }
@@ -478,7 +478,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for QuotedFoldWalk<'_, T> {
         let pair_k = syntax_types::kind_bits(Kind::Node(Node::BlockMappingPair));
         let val_field = FieldCode::from(Field::Value);
         let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             if self.1.node_kind(node) == pair_k {
                 if let SyntaxValue::Text(name) = self.1.fact(node, SyntaxProperty::StaticName)? {
@@ -487,9 +487,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for QuotedFoldWalk<'_, T> {
                 if let SyntaxValue::Text(ptr) = self.1.fact(node, SyntaxProperty::QualifiedName)? {
                     self.0.key_pointers.push(ptr.to_string());
                 }
-                let mut vals = Vec::new();
+                let mut vals = NodeList(Vec::new());
                 self.1.field_children(node, val_field, &mut vals);
-                let val = vals[0];
+                let val = vals.0[0];
                 let SyntaxValue::Text(decoded) = self.1.fact(val, SyntaxProperty::StringDecoded)?
                 else {
                     panic!("expected StringDecoded");
@@ -517,9 +517,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for QuotedFoldWalk<'_, T> {
                 self.0.val_escaped.push(i64::from(esc));
                 self.0.val_expr_keys.push(expr.shape.to_string());
             }
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            stack.extend(kids.iter().rev().copied());
+            stack.extend(kids.0.iter().rev().copied());
         }
         Ok(())
     }

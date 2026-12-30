@@ -148,9 +148,9 @@ where
 
     /// Count direct children of `node` whose AST kind is in `kinds` using O(1) `kind_set` probes.
     fn count_matching_children(&mut self, node: T::Node, kinds: &[KindBits]) -> Count {
-        self.bufs.eval.children.clear();
-        if self.bufs.eval.children.capacity() > SCRATCH_RETAIN_CAP {
-            self.bufs.eval.children.shrink_to(SCRATCH_RETAIN_CAP);
+        self.bufs.eval.children.0.clear();
+        if self.bufs.eval.children.0.capacity() > SCRATCH_RETAIN_CAP {
+            self.bufs.eval.children.0.shrink_to(SCRATCH_RETAIN_CAP);
         }
         self.bufs.eval.kind_set.clear();
         if self.bufs.eval.kind_set.capacity() > SCRATCH_RETAIN_CAP {
@@ -159,7 +159,7 @@ where
         self.bufs.eval.kind_set.extend(kinds.iter().copied());
         self.tree.children(node, &mut self.bufs.eval.children);
         let mut matched = 0_usize;
-        for &child in &self.bufs.eval.children {
+        for &child in &self.bufs.eval.children.0 {
             if self
                 .bufs
                 .eval

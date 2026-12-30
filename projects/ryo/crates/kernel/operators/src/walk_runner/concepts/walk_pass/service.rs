@@ -526,10 +526,10 @@ impl<
                         &mut self.scratch.token_hits,
                     )?;
                 }
-                if !self.scratch.token_hits.is_empty() {
+                if !self.scratch.token_hits.0.is_empty() {
                     self.state.clear_extra_anc();
-                    for idx in 0..self.scratch.token_hits.len() {
-                        let Some(&hit) = self.scratch.token_hits.get(idx) else {
+                    for idx in 0..self.scratch.token_hits.0.len() {
+                        let Some(&hit) = self.scratch.token_hits.0.get(idx) else {
                             continue;
                         };
                         let Some(clause) = program.body.clauses.get(hit.cid.0) else {

@@ -20,7 +20,7 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    NodeFacts, NodeInterest, SyntaxFactBytesView, WalkDecision,
+    NodeFacts, NodeInterest, NodeList, SyntaxFactBytesView, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort as _, SyntaxTreeSessionServicePort as _,
@@ -261,7 +261,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for PointerAuditWalk<'_, T> {
         let flow_pair = syntax_types::kind_bits(Kind::Node(Node::FlowPair));
         let string_scalar = syntax_types::kind_bits(Kind::Node(Node::StringScalar));
         let mut stack = vec![self.1.root()];
-        let mut children = Vec::new();
+        let mut children = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             let kind = self.1.node_kind(node);
             if kind == block_pair || kind == flow_pair || kind == string_scalar {
@@ -301,9 +301,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for PointerAuditWalk<'_, T> {
                 }
                 self.0.entries.push((kind, name, ptr_fact));
             }
-            children.clear();
+            children.0.clear();
             self.1.children(node, &mut children);
-            for child in children.iter().rev().copied() {
+            for child in children.0.iter().rev().copied() {
                 stack.push(child);
             }
         }
@@ -337,7 +337,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for BlockScalarWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let block_kind = syntax_types::kind_bits(Kind::Node(Node::BlockScalar));
         let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             if self.1.node_kind(node) == block_kind {
                 let SyntaxValue::Text(text) = self.1.fact(node, SyntaxProperty::StringDecoded)?
@@ -356,9 +356,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for BlockScalarWalk<'_, T> {
                 assert_eq!(text.as_str(), from_bytes.as_str());
                 self.0.decoded.push(from_bytes);
             }
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            stack.extend(kids.iter().rev().copied());
+            stack.extend(kids.0.iter().rev().copied());
         }
         Ok(())
     }

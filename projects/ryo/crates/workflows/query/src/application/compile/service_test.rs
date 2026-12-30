@@ -401,8 +401,7 @@ fn hex_digest(bytes: [u8; 32]) -> String {
     out
 }
 
-fn expected_golden_contract_digest() -> [u8; 32] {
-    let mut h = Sha256::new();
+fn push_golden_provider_meta(h: &mut Sha256) {
     let push_bytes = |h: &mut Sha256, bytes: &[u8]| {
         h.update(u64::try_from(bytes.len()).unwrap_or(u64::MAX).to_le_bytes());
         h.update(bytes);
@@ -410,37 +409,113 @@ fn expected_golden_contract_digest() -> [u8; 32] {
     let push_u64 = |h: &mut Sha256, val: u64| {
         h.update(val.to_le_bytes());
     };
-    push_bytes(&mut h, b"ryo.provider.contract.v1");
-    push_bytes(&mut h, b"sample");
-    push_bytes(&mut h, b"golden-provider:v1");
-    push_u64(&mut h, 1_u64); // node_kinds
-    push_u64(&mut h, 0_u64); // roots.len
-    push_u64(&mut h, 1_u64); // kinds.len
-    push_bytes(&mut h, b"item");
-    push_u64(&mut h, 0_u64); // fields.len
-    push_u64(&mut h, 0_u64); // fixed.len
-    push_u64(&mut h, 1_u64); // grammar.len
+    push_bytes(h, b"sample");
+    push_bytes(h, b"golden-provider:v1");
+    push_u64(h, 1_u64); // node_kinds
+    push_u64(h, 0_u64); // roots.len
+    push_u64(h, 1_u64); // kinds.len
+    push_bytes(h, b"item");
+    push_u64(h, 0_u64); // fields.len
+    push_u64(h, 0_u64); // fixed.len
+    push_u64(h, 1_u64); // grammar.len
     h.update(0x0102_u16.to_le_bytes()); // root
-    push_u64(&mut h, 2_u64); // children.len
+    push_u64(h, 2_u64); // children.len
     h.update(0x0304_u16.to_le_bytes());
     h.update(0x0506_u16.to_le_bytes());
-    push_u64(&mut h, 3_u64); // descendants.len
+    push_u64(h, 3_u64); // descendants.len
     h.update(0x0708_u16.to_le_bytes());
     h.update(0x090A_u16.to_le_bytes());
     h.update(0x0B0C_u16.to_le_bytes());
     // ProviderCapabilities in explicit canonical little-endian order:
-    push_u64(&mut h, 0_u64); // supported_properties
-    push_u64(&mut h, 0_u64); // token_properties
+    push_u64(h, 0_u64); // supported_properties
+    push_u64(h, 0_u64); // token_properties
     h.update([0_u8]); // static_name_raw_bytes = Normalized
     h.update([0_u8]); // string_decoded_source = LocalSpan
-    push_u64(&mut h, 8_u64); // multi_valued_fields.words length prefix ([FieldMaskWord; 8])
+    push_u64(h, 8_u64); // multi_valued_fields.words length prefix
     for _ in 0_usize..8_usize {
-        push_u64(&mut h, 0_u64); // multi_valued_fields.words[0..8]
+        push_u64(h, 0_u64); // multi_valued_fields.words[0..8]
     }
     h.update([3_u8]); // escape_introducers = Backslash
     h.update([0_u8]); // binding_target_source = Verbatim
     h.update([0_u8]); // scoped_directives = Unsupported
     h.update([0_u8]); // binding_root_axis = Unsupported
+}
+
+fn push_golden_sample_match_plan(h: &mut Sha256) {
+    h.update(0x4E4C_504D_u32.to_le_bytes()); // MPLN
+    h.update([0_u8]); // MatchElement::Node
+    h.update(1_u64.to_le_bytes()); // kinds.len = 1
+    h.update(0_u16.to_le_bytes()); // KindBits(0)
+    h.update([0_u8]); // LineSpatialFilter::Any
+    h.update(0_u64.to_le_bytes()); // tests.len
+    h.update(0_u64.to_le_bytes()); // edges.len
+    h.update([0_u8]); // CaptureMode::Project
+    h.update([3_u8]); // MatchExtent::Single
+    h.update(0_u64.to_le_bytes()); // conditions.len
+    h.update(0_u64.to_le_bytes()); // or_groups.len
+    h.update([0_u8]); // EmissionPolicy::Unconditional
+    h.update(0_u64.to_le_bytes()); // alternatives.len
+}
+
+fn expected_golden_contract_digest() -> [u8; 32] {
+    let mut h = Sha256::new();
+    let domain = b"ryo.provider.contract.v1";
+    h.update(
+        u64::try_from(domain.len())
+            .unwrap_or(u64::MAX)
+            .to_le_bytes(),
+    );
+    h.update(domain);
+    push_golden_provider_meta(&mut h);
+    h.finalize().into()
+}
+
+fn expected_golden_stage1_digest() -> [u8; 32] {
+    let mut h = Sha256::new();
+    let domain = b"ryo.stage1.fp.v3";
+    h.update(
+        u64::try_from(domain.len())
+            .unwrap_or(u64::MAX)
+            .to_le_bytes(),
+    );
+    h.update(domain);
+    push_golden_provider_meta(&mut h);
+    h.update(1_u64.to_le_bytes()); // rule_count
+    h.update(1_u64.to_le_bytes()); // clause_count
+    h.update(1_u64.to_le_bytes()); // rule_names.len
+    h.update(2_u64.to_le_bytes()); // "r0".len
+    h.update(b"r0");
+    h.update(0_u64.to_le_bytes()); // settings.len
+    h.update(1_u64.to_le_bytes()); // plans.len
+    push_golden_sample_match_plan(&mut h);
+    h.finalize().into()
+}
+
+fn expected_golden_multi_digest() -> [u8; 32] {
+    let mut h = Sha256::new();
+    let domain = b"ryo.multi.fp.v2";
+    h.update(
+        u64::try_from(domain.len())
+            .unwrap_or(u64::MAX)
+            .to_le_bytes(),
+    );
+    h.update(domain);
+    push_golden_provider_meta(&mut h);
+    h.update(1_u64.to_le_bytes()); // rule_count
+    h.update(1_u64.to_le_bytes()); // clause_count
+    h.update(1_u64.to_le_bytes()); // match_plans.len
+    push_golden_sample_match_plan(&mut h);
+    h.update(1_u64.to_le_bytes()); // match_rule_ordinals.len
+    h.update(0_u64.to_le_bytes()); // ordinal 0
+    h.update(0x4E4C_5045_u32.to_le_bytes()); // EPLN
+    h.update(0_u64.to_le_bytes()); // extract clauses.len
+    h.update(0_u64.to_le_bytes()); // extract schemas.len
+    h.update(1_u64.to_le_bytes()); // compare_plans.len
+    h.update(0x4E4C_5043_u32.to_le_bytes()); // CPLN
+    h.update(0_u64.to_le_bytes()); // compare clauses.len
+    h.update(1_u64.to_le_bytes()); // compare_rule_ordinals.len
+    h.update(1_u64.to_le_bytes()); // ordinal 1
+    h.update(0_u64.to_le_bytes()); // expected_hosted.len
     h.finalize().into()
 }
 
@@ -513,15 +588,25 @@ fn golden_canonical_little_endian_digests_pin_framing_and_grammar_closures() {
         Err(err) => panic!("golden multi compile failed: {err}"),
     };
     assert_eq!(
+        stage1,
+        hex_digest(expected_golden_stage1_digest()),
+        "stage1 fingerprint must match independent canonical little-endian SHA-256 framing"
+    );
+    assert_eq!(
+        multi,
+        hex_digest(expected_golden_multi_digest()),
+        "multi fingerprint must match independent canonical little-endian SHA-256 framing"
+    );
+    assert_eq!(
         contract_hex, "647eac0bc11687dc8f9bc8d61ec2a9475e363a24c343e3fdd716d113bec0f525",
         "golden provider_contract SHA-256 hex digest drifted"
     );
     assert_eq!(
-        stage1, "ae074fe5f757183f0af0c9f910651a673e6d9eb5e79a0dbc48aa87c2b04ce54a",
+        stage1, "cfb9feab25a3193ac619db9ba366d2c6b71c23b7a4faaca06fc8c6969ad99125",
         "golden Stage-1 pack SHA-256 hex digest drifted"
     );
     assert_eq!(
-        multi, "9c29f62635180468b83b458e56f6aaef754482733101374a44cdef46b4b69883",
+        multi, "83163db5e9320c5db9e448b8cae1a130e604409bf8656b705735503d7e579ab0",
         "golden 2-stage multi-file pack SHA-256 hex digest drifted"
     );
 }

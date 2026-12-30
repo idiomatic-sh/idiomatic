@@ -23,9 +23,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, KindMask, NodeFacts,
-    NodeInterest, NodeLookup, NodeOperator, ScopedDirective, SemanticEdge, SemanticSummaryMask,
-    SiblingEdges, SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection, WalkDecision,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    KindMask, NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, ScopedDirectiveList,
+    SemanticEdge, SemanticSummaryMask, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList,
+    TokenKindMasks, TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -544,13 +545,13 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
     }
 
     #[inline]
-    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        schemas::collect_children(self.nodes, node, out);
+    fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
+        schemas::collect_children(self.nodes, node, &mut out.0);
     }
 
     #[inline]
-    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
-        schemas::collect_field_children(self.nodes, node, field, out);
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut NodeList<Self::Node>) {
+        schemas::collect_field_children(self.nodes, node, field, &mut out.0);
     }
 
     #[inline]
@@ -559,7 +560,7 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
     }
 
     #[inline]
-    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut SyntaxTokenList) {
         let comments = if tokens::selection_needs_comments(selection) == Flag::Raised {
             self.comments()
         } else {
@@ -575,7 +576,7 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
                 source: self.source,
                 selection,
             },
-            out,
+            &mut out.0,
         );
     }
 
@@ -628,8 +629,8 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
         literals::token_fact_value(self.nodes, owner, token, self.source, property)
     }
 
-    fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>) {
-        out.clear();
+    fn semantic_diagnostics(&self, out: &mut DiagnosticSpanList) {
+        out.0.clear();
     }
 
     fn span_tokens(
@@ -637,25 +638,25 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
         node: Self::Node,
         span: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         if span.start > span.end {
-            out.clear();
+            out.0.clear();
             return;
         }
         let mut stack = vec![node];
-        let mut children = Vec::new();
+        let mut children = NodeList(Vec::new());
         while let Some(cur) = stack.pop() {
             self.tokens(cur, selection, out);
             if self.is_leaf(cur) == Flag::Lowered {
-                children.clear();
+                children.0.clear();
                 self.children(cur, &mut children);
-                stack.extend(children.iter().rev().copied());
+                stack.extend(children.0.iter().rev().copied());
             }
         }
     }
 
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         let zero = Offset::from(0_u32);
         self.span_tokens(
             self.root(),
@@ -701,8 +702,8 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
         })
     }
 
-    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
-        out.clear();
+    fn scoped_directives(&self, out: &mut ScopedDirectiveList) {
+        out.0.clear();
     }
 
     fn semantic_summary(&self) -> FileSemanticSummary {
@@ -715,12 +716,12 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
         FileSemanticSummary::Supported(mask)
     }
 
-    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
-        out.clear();
+    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut NodeList<Self::Node>) {
+        out.0.clear();
         let Ok(table) = self.ensure_bindings() else {
             panic!("Go bindings scratch must be available for binding_nodes");
         };
-        bindings_scope::binding_nodes(table, filter, out);
+        bindings_scope::binding_nodes(table, filter, &mut out.0);
     }
 
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {
@@ -746,14 +747,14 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
         &self,
         node: Self::Node,
         edge: SemanticEdge,
-        ancestors: &mut Vec<Self::Node>,
+        ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         let Ok(table) = self.ensure_bindings() else {
             panic!("Go bindings scratch must be available for semantic_edge_with_ancestors lookup");
         };
         let found = bindings_scope::semantic_target(table, node, edge);
         if let NodeLookup::Found(target) = found {
-            bindings_scope::push_ancestors(self.parents, target, ancestors);
+            bindings_scope::push_ancestors(self.parents, target, &mut ancestors.0);
         }
         found
     }

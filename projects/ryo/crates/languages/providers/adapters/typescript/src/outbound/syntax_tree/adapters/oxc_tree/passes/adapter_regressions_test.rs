@@ -24,8 +24,8 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, NodeFacts, NodeInterest, NodeOperator, SyntaxFactBytesView, TokenSelection,
-    WalkDecision,
+    KindMask, NodeFacts, NodeInterest, NodeList, NodeOperator, SyntaxFactBytesView,
+    SyntaxTokenList, TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
@@ -80,39 +80,39 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OwnershipWalk<'_, T> {
         assert_eq!(self.1.has_token_kind(block_tok), Flag::Raised);
 
         let mut stack = vec![self.1.root()];
-        let mut children = Vec::new();
+        let mut children = NodeList(Vec::new());
         let mut saw_debugger_comment = false;
         let mut saw_this_param = false;
         while let Some(node) = stack.pop() {
             let facts = self.1.node(node);
             if facts.kind == debugger_node {
-                let mut all_toks = Vec::new();
+                let mut all_toks = SyntaxTokenList(Vec::new());
                 self.1.tokens(node, TokenSelection::All, &mut all_toks);
-                assert!(all_toks.iter().any(|tok| tok.kind == block_tok));
+                assert!(all_toks.0.iter().any(|tok| tok.kind == block_tok));
                 let mut mask = KindMask::EMPTY;
                 mask.extend([block_tok]);
-                let mut only_block = Vec::new();
+                let mut only_block = SyntaxTokenList(Vec::new());
                 self.1
                     .tokens(node, TokenSelection::Only(mask), &mut only_block);
-                assert_eq!(only_block.len(), 1);
-                assert_eq!(only_block[0].kind, block_tok);
+                assert_eq!(only_block.0.len(), 1);
+                assert_eq!(only_block.0[0].kind, block_tok);
                 saw_debugger_comment = true;
             }
-            children.clear();
+            children.0.clear();
             self.1.children(node, &mut children);
-            if facts.kind == ident_node && !children.is_empty() {
-                let mut toks = Vec::new();
+            if facts.kind == ident_node && !children.0.is_empty() {
+                let mut toks = SyntaxTokenList(Vec::new());
                 self.1.tokens(node, TokenSelection::All, &mut toks);
-                for &child in &children {
+                for &child in &children.0 {
                     let child_span = self.1.node(child).span;
                     assert!(
-                        toks.iter().all(|tok| tok.span.end <= child_span.start
+                        toks.0.iter().all(|tok| tok.span.end <= child_span.start
                             || tok.span.start >= child_span.end)
                     );
                 }
                 saw_this_param = true;
             }
-            for child in children.iter().rev().copied() {
+            for child in children.0.iter().rev().copied() {
                 stack.push(child);
             }
         }
@@ -139,17 +139,17 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ContextualKindWalk<'_, T>
         let ident_tok = syntax_types::kind_bits(Kind::Token(Token::Identifier));
         assert_eq!(self.1.has_token_kind(ident_tok), Flag::Raised);
         let mut stack = vec![self.1.root()];
-        let mut children = Vec::new();
-        let mut toks = Vec::new();
+        let mut children = NodeList(Vec::new());
+        let mut toks = SyntaxTokenList(Vec::new());
         while let Some(node) = stack.pop() {
-            toks.clear();
+            toks.0.clear();
             self.1.tokens(node, TokenSelection::All, &mut toks);
-            for tok in &toks {
+            for tok in &toks.0 {
                 assert_eq!(self.1.has_token_kind(tok.kind), Flag::Raised);
             }
-            children.clear();
+            children.0.clear();
             self.1.children(node, &mut children);
-            for child in children.iter().rev().copied() {
+            for child in children.0.iter().rev().copied() {
                 stack.push(child);
             }
         }
@@ -167,12 +167,13 @@ impl_tree_consumer!(OperatorParityConsumer, OperatorParityWalk);
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OperatorParityWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
-        let mut toks = Vec::new();
+        let mut toks = SyntaxTokenList(Vec::new());
         let op_field = FieldCode::from(Field::Operator);
         for (node, _facts) in adapter_probe_test::collect_nodes(self.1) {
-            toks.clear();
+            toks.0.clear();
             self.1.tokens(node, TokenSelection::All, &mut toks);
             let expected = toks
+                .0
                 .iter()
                 .find(|tok| tok.field == op_field)
                 .map(|tok| (tok.kind, tok.field, tok.span));
@@ -357,7 +358,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for QNameWalk<'_, T> {
         let ident_kind = syntax_types::kind_bits(Kind::Node(Node::Identifier));
         let member_kind = syntax_types::kind_bits(Kind::Node(Node::MemberExpression));
         let mut stack = vec![self.1.root()];
-        let mut children = Vec::new();
+        let mut children = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             let info = self.1.node(node);
             if info.kind == ident_kind || info.kind == member_kind {
@@ -366,9 +367,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for QNameWalk<'_, T> {
                     self.0.names.push(val);
                 }
             }
-            children.clear();
+            children.0.clear();
             self.1.children(node, &mut children);
-            for &child in children.iter().rev() {
+            for &child in children.0.iter().rev() {
                 stack.push(child);
             }
         }

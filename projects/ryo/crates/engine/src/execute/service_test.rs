@@ -11,7 +11,7 @@ use ryo_language::{
     KindBits, MultiValuedFields, NameText, Offset, ProviderCapabilities, RawNameNormalization,
     StringDecodedSource, SyntaxAcceptance, SyntaxPropertyMask,
 };
-use ryo_operators::compare::schema::{ExtractProgram, ExtractedRow};
+use ryo_operators::compare::schema::{ExtractProgram, ExtractedRowList};
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use ryo_operators::direct_match::interface::{
     DirectHitSinkServicePort, DirectMatchServicePort, DirectMatchStreamServicePort,
@@ -166,7 +166,7 @@ impl DirectMatchServicePort for StubDirectMatch {
         _program: &ExtractProgram,
         _file: FileContext<'_>,
         source: ByteSlice<'_>,
-        _out: &mut Vec<ExtractedRow>,
+        _out: &mut ExtractedRowList,
     ) -> Result<(), WalkError> {
         if <&[u8]>::from(source).is_empty() {
             return Err(WalkError::Rejected);

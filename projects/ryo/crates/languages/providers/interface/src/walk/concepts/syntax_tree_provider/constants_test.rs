@@ -18,8 +18,8 @@ use crate::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use crate::walk::concepts::syntax_tree::schema::{
-    BindingNodeFilter, FileSemanticSummary, NodeFacts, NodeInterest, NodeLookup, ScopedDirective,
-    SyntaxFactBytesView, SyntaxToken, TokenSelection, WalkDecision,
+    BindingNodeFilter, FileSemanticSummary, NodeFacts, NodeInterest, NodeList, NodeLookup,
+    ScopedDirectiveList, SyntaxFactBytesView, SyntaxTokenList, TokenSelection, WalkDecision,
 };
 use crate::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
@@ -96,7 +96,7 @@ struct FullVisitorService<'a, T: SyntaxTreeServicePort> {
     /// Consumer accumulators.
     out: &'a mut FullWalkConsumerService,
     /// Reusable per-node direct token scratch buffer.
-    tok_buf: Vec<SyntaxToken>,
+    tok_buf: SyntaxTokenList,
     /// Reusable per-node scratch buffer for verifying `with_fact_bytes` against `fact`.
     fact_buf: FactByteBuffer,
     /// Stack of open ancestor spans verifying proper nesting and enter/leave balance.
@@ -141,11 +141,11 @@ impl<T: SyntaxTreeServicePort> FullVisitorService<'_, T> {
         self.out.metrics.mix_bytes(&bounds.start.0.to_le_bytes());
         self.out.metrics.mix_bytes(&bounds.end.0.to_le_bytes());
         self.out.metrics.nodes.0 = self.out.metrics.nodes.0.saturating_add(1_usize);
-        self.tok_buf.clear();
-        self.tok_buf.shrink_to(256_usize);
+        self.tok_buf.0.clear();
+        self.tok_buf.0.shrink_to(256_usize);
         self.tree
             .tokens(node, TokenSelection::SignificantOnly, &mut self.tok_buf);
-        for tok in &self.tok_buf {
+        for tok in &self.tok_buf.0 {
             let tok_bounds =
                 visitors::checked_span(tok.span, self.out.source_len, DiagnosticLabel(SPAN_TOKEN));
             assert_eq!(
@@ -164,7 +164,8 @@ impl<T: SyntaxTreeServicePort> FullVisitorService<'_, T> {
                 .mix_bytes(&tok_bounds.start.0.to_le_bytes());
             self.out.metrics.mix_bytes(&tok_bounds.end.0.to_le_bytes());
         }
-        self.out.metrics.tokens.0 = self.out.metrics.tokens.0.saturating_add(self.tok_buf.len());
+        let tokens = &mut self.out.metrics.tokens.0;
+        *tokens = tokens.saturating_add(self.tok_buf.0.len());
         if self.out.probe_static_name == StaticNameProbe::Check {
             self.inspect_static_name(node, bounds.start, bounds.end)?;
         }
@@ -282,7 +283,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for FullWalkService<'_, T> {
         let mut visitor = FullVisitorService {
             tree: self.1,
             out: self.0,
-            tok_buf: Vec::new(),
+            tok_buf: SyntaxTokenList(Vec::new()),
             fact_buf: Vec::new(),
             open_spans: Vec::new(),
             open_nodes: Vec::new(),
@@ -532,7 +533,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for CapabilityCheckWalkServic
         }
 
         if self.0.capabilities.binding_root_axis == BindingRootSupport::Supported {
-            let mut bindings = Vec::new();
+            let mut bindings = NodeList(Vec::new());
             self.1
                 .binding_nodes(BindingNodeFilter::AllBindings, &mut bindings);
             let summary = self.1.semantic_summary();
@@ -544,9 +545,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for CapabilityCheckWalkServic
         }
 
         if self.0.capabilities.scoped_directives == DirectiveSupport::ScopedAttributes {
-            let mut directives: Vec<ScopedDirective> = Vec::new();
+            let mut directives = ScopedDirectiveList(Vec::new());
             self.1.scoped_directives(&mut directives);
-            for directive in &directives {
+            for directive in &directives.0 {
                 visitors::validate_span(
                     directive.scope,
                     self.0.source_len,

@@ -5,7 +5,7 @@ use super::super::super::super::interface::{
 };
 use super::super::super::super::service::{MatcherService, MatcherSessionService};
 use super::super::super::super::types::{NodeStep, RootTokenCache, VmMatchTarget};
-use super::super::fixtures::{self, ChainNode, ChainTree};
+use super::super::fixtures::{self, ChainNode, ChainNodeId, ChainTree};
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use crate::direct_match::concepts::vm_ir::schema::{ClauseId, SourceBytes};
@@ -43,7 +43,7 @@ fn run_matcher_root(prog: &DirectProgram, tree: &ChainTree, src_len: usize) -> R
         extra_ancestors: &mut extra_ancestors,
         line_tokens: &[],
     };
-    session.begin_node(0, RootTokenCache::Direct);
+    session.begin_node(ChainNodeId(0), RootTokenCache::Direct);
     let mut target = VmMatchTarget {
         step: &mut step,
         hits: &mut hits,
@@ -52,8 +52,8 @@ fn run_matcher_root(prog: &DirectProgram, tree: &ChainTree, src_len: usize) -> R
         .match_root(
             &mut target,
             ClauseId(0),
-            0,
-            tree.node(0),
+            ChainNodeId(0),
+            tree.node(ChainNodeId(0)),
             &prog.body.clauses[0],
         )
         .expect("match_root succeeds");

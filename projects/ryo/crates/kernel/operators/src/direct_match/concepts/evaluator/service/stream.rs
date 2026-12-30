@@ -131,7 +131,7 @@ where
                     .scoped_directives(&mut self.eval.out.scoped_directives);
                 self.eval.out.scoped_directives_loaded = Flag::Raised;
             }
-            if policy::decide_scoped_directives(&self.eval.out.scoped_directives, policy, span)
+            if policy::decide_scoped_directives(&self.eval.out.scoped_directives.0, policy, span)
                 == AttributeDecision::Publish
             {
                 self.eval.out.published.push(cand);

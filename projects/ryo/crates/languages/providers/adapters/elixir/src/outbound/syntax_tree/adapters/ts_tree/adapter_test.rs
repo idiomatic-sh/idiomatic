@@ -16,7 +16,7 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    NodeFacts, NodeInterest, NodeLookup, NodeOperator, SemanticEdge, WalkDecision,
+    NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, SemanticEdge, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
@@ -99,12 +99,12 @@ where
                 BindingAccess::Write | BindingAccess::ReadWrite | BindingAccess::Type => {}
             }
         }
-        let mut ancestors = Vec::new();
+        let mut ancestors = NodeList(Vec::new());
         if matches!(
             self.tree
                 .semantic_edge_with_ancestors(node, SemanticEdge::Shadowed, &mut ancestors),
             NodeLookup::Found(_)
-        ) && !ancestors.is_empty()
+        ) && !ancestors.0.is_empty()
         {
             self.report.shadow_ancestors_ok = true;
         }

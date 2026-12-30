@@ -21,10 +21,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
-    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenProbe, TokenSelection, TokenSignificance,
-    WalkDecision,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
+    SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
+    TokenProbe, TokenSelection, TokenSignificance, WalkDecision,
 };
 use ryo_language::{
     BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
@@ -55,9 +55,12 @@ struct TokenPruneTree {
     root_ignored_structural: RefCell<NodeInterest>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct PruneNode(usize);
+
 struct TokenPruneWalk<'a, V>(&'a TokenPruneTree, &'a mut V);
 
-impl<'a, V: PreorderVisitorServicePort<usize> + 'a> From<(&'a TokenPruneTree, &'a mut V)>
+impl<'a, V: PreorderVisitorServicePort<PruneNode> + 'a> From<(&'a TokenPruneTree, &'a mut V)>
     for TokenPruneWalk<'a, V>
 {
     fn from((tree, visitor): (&'a TokenPruneTree, &'a mut V)) -> Self {
@@ -70,7 +73,7 @@ struct RecordingProxy<'a, V> {
     inner: &'a mut V,
 }
 
-impl<V: PreorderVisitorServicePort<usize>> PreorderVisitorServicePort<usize>
+impl<V: PreorderVisitorServicePort<PruneNode>> PreorderVisitorServicePort<PruneNode>
     for RecordingProxy<'_, V>
 {
     fn interest(&self, kind: KindBits) -> NodeInterest {
@@ -81,33 +84,37 @@ impl<V: PreorderVisitorServicePort<usize>> PreorderVisitorServicePort<usize>
         self.inner.structural_interest(kind)
     }
 
-    fn enter(&mut self, node: usize, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
-        if node == 0 {
+    fn enter(&mut self, node: PruneNode, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
+        if node.0 == 0 {
             *self.tree.root_ignored_active.borrow_mut() = self.inner.interest(IGNORED_KIND);
             *self.tree.root_ignored_structural.borrow_mut() =
                 self.inner.structural_interest(IGNORED_KIND);
         }
-        self.tree.visited.borrow_mut().push(node);
+        self.tree.visited.borrow_mut().push(node.0);
         let decision = self.inner.enter(node, facts)?;
-        self.tree.decisions.borrow_mut().push((node, decision));
+        self.tree.decisions.borrow_mut().push((node.0, decision));
         Ok(decision)
     }
 
-    fn enter_ancestor(&mut self, node: usize, kind: KindBits) -> Result<WalkDecision, WalkError> {
+    fn enter_ancestor(
+        &mut self,
+        node: PruneNode,
+        kind: KindBits,
+    ) -> Result<WalkDecision, WalkError> {
         self.inner.enter_ancestor(node, kind)
     }
 
-    fn leave(&mut self, node: usize) {
+    fn leave(&mut self, node: PruneNode) {
         self.inner.leave(node);
     }
 
-    fn visit_leaf(&mut self, node: usize, facts: NodeFacts) -> Result<(), WalkError> {
-        self.tree.visited.borrow_mut().push(node);
+    fn visit_leaf(&mut self, node: PruneNode, facts: NodeFacts) -> Result<(), WalkError> {
+        self.tree.visited.borrow_mut().push(node.0);
         self.inner.visit_leaf(node, facts)
     }
 }
 
-impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort for TokenPruneWalk<'_, V> {
+impl<V: PreorderVisitorServicePort<PruneNode>> PreorderWalkServicePort for TokenPruneWalk<'_, V> {
     fn run(self) -> Result<(), WalkError> {
         let tree = self.0;
         let mut proxy = RecordingProxy {
@@ -125,7 +132,7 @@ impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort for TokenPrun
                 if structural == Flag::Raised {
                     struct_depth = struct_depth.saturating_sub(1_usize);
                 }
-                proxy.leave(node);
+                proxy.leave(PruneNode(node));
                 continue;
             }
             let Some(entry) = nodes.get(idx) else {
@@ -156,14 +163,14 @@ impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort for TokenPrun
                 }
                 NodeInterest::AncestorsOnly if entry.leaf == Flag::Raised => end,
                 NodeInterest::Visit if entry.leaf == Flag::Raised => {
-                    proxy.visit_leaf(idx, facts)?;
+                    proxy.visit_leaf(PruneNode(idx), facts)?;
                     end
                 }
                 NodeInterest::AncestorsOnly | NodeInterest::Visit => {
                     let dec = if interest == NodeInterest::AncestorsOnly {
-                        proxy.enter_ancestor(idx, entry.kind)?
+                        proxy.enter_ancestor(PruneNode(idx), entry.kind)?
                     } else {
-                        proxy.enter(idx, facts)?
+                        proxy.enter(PruneNode(idx), facts)?
                     };
                     match dec {
                         WalkDecision::Descend => {
@@ -185,68 +192,68 @@ impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort for TokenPrun
 }
 
 impl SyntaxTreeServicePort for TokenPruneTree {
-    type Node = usize;
+    type Node = PruneNode;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = TokenPruneWalk<'a, V>
     where
         Self: 'a;
 
-    fn root(&self) -> usize {
-        0
+    fn root(&self) -> Self::Node {
+        PruneNode(0)
     }
-    fn node(&self, node: usize) -> NodeFacts {
+    fn node(&self, node: Self::Node) -> NodeFacts {
         NodeFacts {
-            kind: self.nodes[node].kind,
+            kind: self.nodes[node.0].kind,
             field: FieldCode::NO_FIELD,
             tag: OperatorTag::Absent,
-            span: self.nodes[node].span,
+            span: self.nodes[node.0].span,
         }
     }
-    fn node_kind(&self, node: usize) -> KindBits {
-        self.nodes[node].kind
+    fn node_kind(&self, node: Self::Node) -> KindBits {
+        self.nodes[node.0].kind
     }
     fn fact_bytes(
         &self,
-        _node: usize,
+        _node: Self::Node,
         _property: SyntaxProperty,
     ) -> Result<SyntaxFactBytes<'_>, WalkError> {
         Ok(SyntaxFactBytes::Absent)
     }
-    fn is_leaf(&self, node: usize) -> Flag {
-        self.nodes[node].leaf
+    fn is_leaf(&self, node: Self::Node) -> Flag {
+        self.nodes[node.0].leaf
     }
-    fn sibling_edges(&self, _: usize) -> SiblingEdges {
+    fn sibling_edges(&self, _: Self::Node) -> SiblingEdges {
         SiblingEdges::Both
     }
-    fn operator(&self, _: usize) -> NodeOperator {
+    fn operator(&self, _: Self::Node) -> NodeOperator {
         NodeOperator::Absent
     }
-    fn children(&self, _: usize, _: &mut Vec<usize>) {}
-    fn field_children(&self, _: usize, _: FieldCode, _: &mut Vec<usize>) {}
-    fn field_child(&self, _: usize, _: FieldCode) -> FieldChild<usize> {
+    fn children(&self, _: Self::Node, _: &mut NodeList<Self::Node>) {}
+    fn field_children(&self, _: Self::Node, _: FieldCode, _: &mut NodeList<Self::Node>) {}
+    fn field_child(&self, _: Self::Node, _: FieldCode) -> FieldChild<Self::Node> {
         FieldChild::Absent
     }
-    fn tokens(&self, node: usize, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        for &tok in &self.nodes[node].tokens {
+    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut SyntaxTokenList) {
+        for &tok in &self.nodes[node.0].tokens {
             if selection[TokenProbe {
                 kind: tok.kind,
                 significance: tok.significance,
             }] == Flag::Raised
             {
-                out.push(tok);
+                out.0.push(tok);
             }
         }
     }
     fn span_tokens(
         &self,
-        node: usize,
+        node: Self::Node,
         _: ByteSpan,
         selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        out: &mut SyntaxTokenList,
     ) {
         self.tokens(node, selection, out);
     }
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+    fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
         for node in &self.nodes {
             for &tok in &node.tokens {
                 if selection[TokenProbe {
@@ -254,23 +261,23 @@ impl SyntaxTreeServicePort for TokenPruneTree {
                     significance: tok.significance,
                 }] == Flag::Raised
                 {
-                    out.push(tok);
+                    out.0.push(tok);
                 }
             }
         }
     }
-    fn fact(&self, _: usize, _: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
+    fn fact(&self, _: Self::Node, _: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         Ok(SyntaxValue::Absent)
     }
     fn token_fact(
         &self,
-        _: usize,
+        _: Self::Node,
         _: SyntaxToken,
         _: SyntaxProperty,
     ) -> Result<SyntaxValue, WalkError> {
         Ok(SyntaxValue::Absent)
     }
-    fn semantic_diagnostics(&self, _: &mut Vec<ByteSpan>) {}
+    fn semantic_diagnostics(&self, _: &mut DiagnosticSpanList) {}
     fn absent_node_mask(&self) -> AbsentNodeMask {
         AbsentNodeMask::Unsupported
     }
@@ -286,26 +293,26 @@ impl SyntaxTreeServicePort for TokenPruneTree {
     fn logical_line_end(&self, offset: Offset) -> Offset {
         offset
     }
-    fn scoped_directives(&self, _: &mut Vec<ScopedDirective>) {}
+    fn scoped_directives(&self, _: &mut ScopedDirectiveList) {}
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
-    fn binding_nodes(&self, _: BindingNodeFilter, _: &mut Vec<usize>) {}
-    fn flow_region(&self, _: usize) -> Result<FlowRegion, WalkError> {
+    fn binding_nodes(&self, _: BindingNodeFilter, _: &mut NodeList<Self::Node>) {}
+    fn flow_region(&self, _: Self::Node) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Unsupported)
     }
-    fn semantic_edge(&self, _: usize, _: SemanticEdge) -> NodeLookup<usize> {
+    fn semantic_edge(&self, _: Self::Node, _: SemanticEdge) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
     fn semantic_edge_with_ancestors(
         &self,
-        _: usize,
+        _: Self::Node,
         _: SemanticEdge,
-        _: &mut Vec<usize>,
-    ) -> NodeLookup<usize> {
+        _: &mut NodeList<Self::Node>,
+    ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
-    fn has_semantic_edge(&self, _: usize, _: SemanticEdge) -> Flag {
+    fn has_semantic_edge(&self, _: Self::Node, _: SemanticEdge) -> Flag {
         Flag::Lowered
     }
 }
@@ -342,7 +349,7 @@ where
             source,
             observer: &mut observer,
         },
-        on_chunk: |_: &mut MatchedHits<usize>| Ok(()),
+        on_chunk: |_: &mut MatchedHits<PruneNode>| Ok(()),
     });
     let tok_plan_res = sess.prepare_emit(program);
     assert_eq!(

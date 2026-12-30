@@ -64,7 +64,7 @@ fn measure_compare() {
             svc.execute(hint::black_box(&program), std::slice::from_ref(&relation))
                 .expect("compare executes"),
         );
-        assert_eq!(hits.len(), 1);
+        assert_eq!(hits.0.len(), 1);
     }
     let after = HeapStats::get();
     drop(profiler);

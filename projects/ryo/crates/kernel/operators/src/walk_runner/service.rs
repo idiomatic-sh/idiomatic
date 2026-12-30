@@ -20,7 +20,7 @@ use crate::direct_match::concepts::matcher::interface::{
 use crate::direct_match::concepts::screener::types::ExcludePlan;
 use crate::direct_match::concepts::vm_ir::schema::{LexicalNoNode, SourceBytes};
 use crate::direct_match::schema::{
-    DirectHit, DirectProgram, FileContext, FileScreenFlags, WalkObserver,
+    DirectHit, DirectHitList, DirectProgram, FileContext, FileScreenFlags, WalkObserver,
 };
 use instrumentation::{Instruments, PointName};
 use ryo_language::author::types::ByteSlice;
@@ -336,7 +336,7 @@ where
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
         self.instruments
             .measure_leaf(WalkRunnerPoint::SyntaxDiagnostic.into(), || {
-                self.input.diagnostics.push(span);
+                self.input.diagnostics.0.push(span);
             });
     }
 
@@ -669,7 +669,7 @@ where
                         if self
                             .owner
                             .pass
-                            .mark_hit_rules(&mut self.scratch.pass, prog, &probe)
+                            .mark_hit_rules(&mut self.scratch.pass, prog, &probe.0)
                             == Flag::Raised
                         {
                             run_walk_pass!(exclude, self, prog, source, matcher, hit_slab, |c| {
@@ -683,14 +683,14 @@ where
                     }
                     let finished = eval_stream.finish_eval(&mut hit_slab)?;
                     record_streamed_counts!(&mut *self.input.observer, &finished.streamed_counts);
-                    let mut published = finished.hits;
+                    let mut published = DirectHitList(finished.hits);
                     if has_audit == Flag::Lowered
-                        && !published.is_empty()
+                        && !published.0.is_empty()
                         && !prog.body.base_admit.exclude_deltas.is_empty()
                         && self.owner.pass.mark_hit_rules_with_spans(
                             &mut self.scratch.pass,
                             prog,
-                            &published,
+                            &published.0,
                         ) == Flag::Raised
                     {
                         clear_hits_bounded!(hit_slab);
@@ -710,7 +710,7 @@ where
                             ex_stream.finish_exclude(&hit_slab, &mut published)?;
                         }
                     }
-                    **results = published;
+                    **results = published.0;
                 }
             }
             self.tree.semantic_diagnostics(self.input.diagnostics);
@@ -744,7 +744,7 @@ where
                     extract_stream.push_extract_chunk(c)
                 });
                 if extract_stream.is_extract_empty_with(&hit_slab) == Flag::Lowered {
-                    rows.extend(extract_stream.finish_extract(&mut hit_slab)?);
+                    rows.extend(extract_stream.finish_extract(&mut hit_slab)?.0);
                 }
             }
             Ok(())

@@ -18,7 +18,7 @@ use crate::outbound::cache::interface::CacheOutboundPort;
 use crate::outbound::cache::types::{
     CacheDomainBounds, CacheOpenRequest, CacheOpenStatus, CacheProgramDigest,
 };
-use crate::outbound::scheduler::interface::SchedulerOutboundPort;
+use crate::outbound::scheduler::interface::{SchedulerOutboundPort, WorkerOutput};
 use crate::outbound::scheduler::types::{EstimatedBytes, ItemIndex, ScheduleEntry, SchedulePlan};
 use instrumentation::{Instruments, PointName};
 use ryo_language::{Flag, SyntaxAcceptance};
@@ -28,6 +28,9 @@ use ryo_operators::direct_match::schema::{DirectProgram, ExecutionProfile, RuleO
 use ryo_plan::compare_plan::types::CompareCellType;
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+
+impl WorkerOutput for SingleWorkerSummary {}
+impl WorkerOutput for MultiWorkerSummary {}
 
 /// Collaborator environment required by [`BatchService`].
 pub(super) trait BatchEnv: Send + Sync {
@@ -571,12 +574,10 @@ impl<E: BatchEnv> BatchService<E> {
             screening: args.screening,
             capture: args.capture,
         };
-        let summaries = self.single_scheduler.run_batch(
-            SchedulePlan {
-                entries: args.entries,
-            },
-            &batch,
-        );
+        let plan = SchedulePlan {
+            entries: args.entries,
+        };
+        let summaries = self.single_scheduler.run_batch(plan, &batch).0;
         let (mut panicked, mut earliest) = (Flag::Lowered, WorkerErrorSlot::Clear);
         let mut merger = ProfileMerger {
             state: match args.capture {
@@ -699,12 +700,10 @@ impl<E: BatchEnv> BatchServicePort for BatchService<E> {
                 let summaries = if plan_entries.is_empty() {
                     Vec::new()
                 } else {
-                    self.multi_scheduler.run_batch(
-                        SchedulePlan {
-                            entries: plan_entries,
-                        },
-                        &work,
-                    )
+                    let plan = SchedulePlan {
+                        entries: plan_entries,
+                    };
+                    self.multi_scheduler.run_batch(plan, &work).0
                 };
                 let collected = collect_multi_workers(summaries, request.capture)?;
                 let corpus = build_corpus_context(
@@ -719,9 +718,10 @@ impl<E: BatchEnv> BatchServicePort for BatchService<E> {
                     request.rejected_policy,
                 )?;
                 let extracted_count = s1.extracted_rows.len();
-                let extracted_tables = self
+                let extracted = self
                     .compare
                     .build_relation_sets(&work.extract, &s1.extracted_rows)?;
+                let extracted_tables = extracted.0;
                 let extracted_names: BTreeSet<TextKey<'_>> = extracted_tables
                     .iter()
                     .map(|t| TextKey(t.name.as_ref()))
@@ -733,12 +733,8 @@ impl<E: BatchEnv> BatchServicePort for BatchService<E> {
                     &corpus,
                     TextKey(request.files_schema.files_relation.0.as_ref()),
                 )?;
-                let mut all_tables = Vec::with_capacity(
-                    extracted_tables
-                        .len()
-                        .saturating_add(hosted_tables.len())
-                        .saturating_add(1_usize),
-                );
+                let n = extracted_tables.len().saturating_add(hosted_tables.len());
+                let mut all_tables = Vec::with_capacity(n.saturating_add(1_usize));
                 all_tables.extend(extracted_tables);
                 all_tables.extend(hosted_tables);
                 all_tables.push(corpus.files_table);
@@ -746,7 +742,7 @@ impl<E: BatchEnv> BatchServicePort for BatchService<E> {
                 let mut compare_hits = if compare_clauses == 0_usize {
                     Vec::new()
                 } else {
-                    self.compare.execute(&request.compare, &all_tables)?
+                    self.compare.execute(&request.compare, &all_tables)?.0
                 };
                 for hit in &mut compare_hits {
                     let &mapped = request

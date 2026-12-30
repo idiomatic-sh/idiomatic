@@ -1,7 +1,7 @@
 //! Profiled structural pattern lowering, expansion, key inference, and static profiling service.
 
 use super::interface::PatternLowererServicePort;
-use crate::pattern_lower::types::{BoundClause, ConditionEnv, LoweredScalar, RuleDefs};
+use crate::pattern_lower::types::{BoundClauses, ConditionEnv, LoweredScalar, RuleDefs};
 use crate::pattern_plan::types::{MatchPlan, PatternFault, PlanProfile, StructuralMatch};
 use instrumentation::{Instruments, PointName};
 #[cfg(test)]
@@ -84,7 +84,7 @@ impl<I: Instruments> PatternLowererServicePort for PatternLowererService<I> {
         vocabulary: &KindVocabulary,
         node_count: Count,
         multi_valued_fields: MultiValuedFields,
-    ) -> Result<Vec<BoundClause>, PatternFault> {
+    ) -> Result<BoundClauses, PatternFault> {
         self.instruments
             .measure(PointName::from(module_path!()), || {
                 shape::bind_clause_set(
@@ -95,6 +95,7 @@ impl<I: Instruments> PatternLowererServicePort for PatternLowererService<I> {
                     node_count,
                     multi_valued_fields,
                 )
+                .map(BoundClauses)
             })
     }
 

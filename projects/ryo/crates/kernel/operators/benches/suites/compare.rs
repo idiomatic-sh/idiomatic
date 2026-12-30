@@ -104,7 +104,7 @@ impl ReplayCase<RecordingKit> for CompareReplay {
         let rel = sample_relation(&prepared.file_name);
         let hits = CompareServicePort::execute(&svc, &program, &[rel])
             .map_err(|err| ReplayError::new(err.to_string()))?;
-        Ok(hits.len())
+        Ok(hits.0.len())
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -234,7 +234,7 @@ impl ReplayCase<RecordingKit> for CompareExecutorReplay {
             std::slice::from_ref(&prepared.relation),
         )
         .map_err(|err| ReplayError::new(err.to_string()))?;
-        Ok(hits.len())
+        Ok(hits.0.len())
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -291,7 +291,7 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
     let empty_rows: &[ExtractedRow] = &[];
     let sets = CompareServicePort::build_relation_sets(&svc, &extract, empty_rows)
         .map_err(|err| ReplayError::new(err.to_string()))?;
-    if !sets.is_empty() {
+    if !sets.0.is_empty() {
         return Err(ReplayError::new("expected zero built relation sets"));
     }
     Ok(())

@@ -209,7 +209,8 @@ fn round3_preserves_overflow_and_absent_semantics_for_canceled_expressions() {
     let tables = round3_overflow_tables();
     let hits = svc
         .execute(&prog, &tables)
-        .expect("execute residual overflow/absent test");
+        .expect("execute residual overflow/absent test")
+        .0;
     let files: Vec<&str> = hits.iter().map(|hit| hit.file.as_ref()).collect();
     assert_eq!(
         files,
@@ -223,7 +224,8 @@ fn round3_preserves_overflow_and_absent_semantics_for_canceled_expressions() {
         .expect("compile shifted equi-key");
     let shift_hits = svc
         .execute(&prog_shift, &tables)
-        .expect("execute shifted equi-key");
+        .expect("execute shifted equi-key")
+        .0;
     let shift_files: Vec<&str> = shift_hits.iter().map(|hit| hit.file.as_ref()).collect();
     assert_eq!(
         shift_files,

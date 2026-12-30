@@ -2,7 +2,7 @@
 
 use ryo_parser::{FlatTreeBuilder, OpenNodeHandle};
 
-/// Compact 1-byte JSON/JSONC AST production kind stored inside [`FlatNode<JsonNodeKind, JsonField>`].
+/// Compact 1-byte JSON/JSONC AST production kind stored inside `FlatNode<JsonNodeKind, JsonField>`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum JsonNodeKind {
@@ -36,7 +36,7 @@ pub enum JsonEscapeState {
     Escaped,
 }
 
-/// Compact 1-byte structural field role stored inside [`FlatNode<JsonNodeKind, JsonField>`].
+/// Compact 1-byte structural field role stored inside `FlatNode<JsonNodeKind, JsonField>`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum JsonField {

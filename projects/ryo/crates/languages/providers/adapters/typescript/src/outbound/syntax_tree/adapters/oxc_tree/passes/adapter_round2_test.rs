@@ -17,8 +17,8 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, NodeFacts, NodeInterest, NodeLookup, OperatorTag, SemanticEdge, TokenSelection,
-    WalkDecision,
+    KindMask, NodeFacts, NodeInterest, NodeList, NodeLookup, OperatorTag, SemanticEdge,
+    SyntaxTokenList, TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
@@ -79,17 +79,17 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DeclResolveWalk<'_, T> {
                 self.1.has_semantic_edge(node, SemanticEdge::Declaration),
                 Flag::Raised
             );
-            let mut ancs = Vec::new();
+            let mut ancs = NodeList(Vec::new());
             let NodeLookup::Found(decl) =
                 self.1
                     .semantic_edge_with_ancestors(node, SemanticEdge::Declaration, &mut ancs)
             else {
                 panic!("missing declaration for read of `{name}`");
             };
-            assert!(ancs.first().copied() == Some(self.1.root()));
+            assert!(ancs.0.first().copied() == Some(self.1.root()));
             self.0
                 .targets
-                .push((name.to_string(), self.1.node(decl).kind, ancs.len()));
+                .push((name.to_string(), self.1.node(decl).kind, ancs.0.len()));
         }
         Ok(())
     }
@@ -137,24 +137,25 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for TokenInvariantWalk<'_, T>
         let mut ident_mask = KindMask::EMPTY;
         ident_mask.extend([ident_tok]);
         let mut actual_kinds = KindMask::EMPTY;
-        let mut all_toks = Vec::new();
-        let mut only_ident = Vec::new();
+        let mut all_toks = SyntaxTokenList(Vec::new());
+        let mut only_ident = SyntaxTokenList(Vec::new());
         for (node, _) in adapter_probe_test::collect_nodes(self.1) {
-            all_toks.clear();
-            only_ident.clear();
+            all_toks.0.clear();
+            only_ident.0.clear();
             self.1.tokens(node, TokenSelection::All, &mut all_toks);
             self.1
                 .tokens(node, TokenSelection::Only(ident_mask), &mut only_ident);
             let filtered: Vec<_> = all_toks
+                .0
                 .iter()
                 .copied()
                 .filter(|tok| tok.kind == ident_tok)
                 .collect();
             assert_eq!(
-                only_ident, filtered,
+                only_ident.0, filtered,
                 "identifier-only token selection must agree identically with TokenSelection::All"
             );
-            for tok in &all_toks {
+            for tok in &all_toks.0 {
                 actual_kinds.extend([tok.kind]);
             }
             self.0.nodes_checked += 1;
@@ -560,9 +561,9 @@ impl<N: Copy + Eq> PreorderVisitorServicePort<N> for StructuralOnlyVisitor<'_> {
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for StructuralOnlyWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         self.1.children(self.1.root(), &mut kids);
-        assert_eq!(kids.len(), 3, "expected 3 top-level functions");
+        assert_eq!(kids.0.len(), 3, "expected 3 top-level functions");
         let mut visitor = StructuralOnlyVisitor {
             func_kind: syntax_types::kind_bits(Kind::Node(Node::FunctionDeclaration)),
             call_kind: syntax_types::kind_bits(Kind::Node(Node::CallExpression)),
@@ -571,9 +572,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for StructuralOnlyWalk<'_, T>
                 syntax_types::kind_bits(Kind::Node(Node::VariableDeclaration)),
                 syntax_types::kind_bits(Kind::Node(Node::VariableDeclarator)),
             ],
-            hot1_span: self.1.node(kids[0]).span,
-            cold_span: self.1.node(kids[1]).span,
-            hot2_span: self.1.node(kids[2]).span,
+            hot1_span: self.1.node(kids.0[0]).span,
+            cold_span: self.1.node(kids.0[1]).span,
+            hot2_span: self.1.node(kids.0[2]).span,
             out: self.0,
         };
         T::Preorder::from((self.1, &mut visitor)).run()

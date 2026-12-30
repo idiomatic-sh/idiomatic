@@ -21,7 +21,7 @@ use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePor
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, MaskAvailability, SyntaxToken, TokenSelection,
+    KindMask, MaskAvailability, NodeList, SyntaxToken, SyntaxTokenList, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -139,13 +139,13 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for TokenProbeWalk<'_, T> {
             Flag::Lowered
         };
         self.0.saw_start_tag = self.1.has_token_kind(start_tag);
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         self.1.children(self.1.root(), &mut kids);
-        let mut toks: Vec<SyntaxToken> = Vec::new();
-        for kid in kids {
+        let mut toks = SyntaxTokenList(Vec::new());
+        for kid in kids.0 {
             self.1.tokens(kid, TokenSelection::All, &mut toks);
         }
-        self.0.tok_count = toks.len();
+        self.0.tok_count = toks.0.len();
         Ok(())
     }
 }
@@ -190,34 +190,33 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for SpanWalk<'_, T> {
         let mut only_start = KindMask::EMPTY;
         only_start.extend([start_tag]);
 
-        self.1
-            .file_tokens(TokenSelection::All, &mut self.0.file_all);
+        let mut file_all = SyntaxTokenList(core::mem::take(&mut self.0.file_all));
+        self.1.file_tokens(TokenSelection::All, &mut file_all);
+        self.0.file_all = file_all.0;
+        let mut div_all = SyntaxTokenList(core::mem::take(&mut self.0.div_all));
+        let mut div_sig = SyntaxTokenList(core::mem::take(&mut self.0.div_sig));
+        let mut div_tags = SyntaxTokenList(core::mem::take(&mut self.0.div_tags));
         let mut stack = vec![self.1.root()];
-        let mut kids = Vec::new();
+        let mut kids = NodeList(Vec::new());
         while let Some(node) = stack.pop() {
             if self.1.node_kind(node) == elem_kind
                 && self.1.fact(node, SyntaxProperty::StaticName)? == SyntaxValue::Text("div".into())
             {
                 let span = self.1.node(node).span;
                 self.1
-                    .span_tokens(node, span, TokenSelection::All, &mut self.0.div_all);
-                self.1.span_tokens(
-                    node,
-                    span,
-                    TokenSelection::SignificantOnly,
-                    &mut self.0.div_sig,
-                );
-                self.1.span_tokens(
-                    node,
-                    span,
-                    TokenSelection::Only(only_start),
-                    &mut self.0.div_tags,
-                );
+                    .span_tokens(node, span, TokenSelection::All, &mut div_all);
+                self.1
+                    .span_tokens(node, span, TokenSelection::SignificantOnly, &mut div_sig);
+                self.1
+                    .span_tokens(node, span, TokenSelection::Only(only_start), &mut div_tags);
             }
-            kids.clear();
+            kids.0.clear();
             self.1.children(node, &mut kids);
-            stack.extend(kids.iter().rev().copied());
+            stack.extend(kids.0.iter().rev().copied());
         }
+        self.0.div_all = div_all.0;
+        self.0.div_sig = div_sig.0;
+        self.0.div_tags = div_tags.0;
         Ok(())
     }
 }
