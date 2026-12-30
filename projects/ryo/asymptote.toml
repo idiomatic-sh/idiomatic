@@ -243,6 +243,21 @@ groups = ["crate/sdk", "crate-replay", "check", "pr"]
 target = "crates/sdk/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-sdk"]
 [[tools]]
+id = "bindings/clippy"
+groups = ["crate/bindings", "crate-clippy", "pr", "pr-clippy"]
+target = "crates/bindings/interface/**"
+run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-ryo-bindings"]
+[[tools]]
+id = "bindings/test"
+groups = ["crate/bindings", "crate-test", "check", "pr", "pr-test"]
+target = "crates/bindings/interface/**"
+run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-bindings"]
+[[tools]]
+id = "bindings/doc"
+groups = ["crate/bindings", "crate-doc", "check", "pr", "pr-test"]
+target = "crates/bindings/interface/**"
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-bindings"]
+[[tools]]
 id = "bash/clippy"
 groups = ["crate/bash", "crate-clippy", "pr", "pr-clippy"]
 target = "crates/languages/providers/adapters/bash/**"

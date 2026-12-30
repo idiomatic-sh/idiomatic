@@ -11,6 +11,7 @@ rules = [
 [workspace]
 name = "ryo"
 members = [
+  "crates/bindings/interface",
   "crates/kernel/*",
   "crates/engine",
   "crates/sdk",

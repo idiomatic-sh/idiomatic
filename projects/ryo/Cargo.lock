@@ -1114,6 +1114,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "idiomatic-sh-ryo-bindings"
+version = "0.5.0"
+dependencies = [
+ "idiomatic-sh-ryo-sdk",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "idiomatic-sh-ryo-css"
 version = "0.5.0"
 dependencies = [

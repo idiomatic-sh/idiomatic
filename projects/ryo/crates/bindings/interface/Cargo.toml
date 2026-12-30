@@ -1,0 +1,22 @@
+[package]
+name = "idiomatic-sh-ryo-bindings"
+description = "Host-language binding interface translating authored query scripts into typed Ryo SDK specifications."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+autobenches = false
+keywords = ["bindings", "query", "sdk", "ryo"]
+categories = ["development-tools"]
+
+[lib]
+name = "ryo_bindings"
+
+[dependencies]
+ryo = { package = "idiomatic-sh-ryo-sdk", path = "../../sdk", version = "0.5.0" }
+thiserror.workspace = true
+
+[lints]
+workspace = true

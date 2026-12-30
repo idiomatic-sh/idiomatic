@@ -1,5 +1,6 @@
 [workspace]
 members = [
+  "crates/bindings/interface",
   "crates/sdk",
   "crates/engine",
   "crates/kernel/operators",
