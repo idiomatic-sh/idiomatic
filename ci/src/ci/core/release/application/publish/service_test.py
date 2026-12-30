@@ -162,31 +162,28 @@ def test_library_only_builds_and_publishes_cargo() -> None:
     ]
 
 
-def test_standalone_instrumentation_crate_requires_full_product_verification() -> None:
+def test_standalone_instrumentation_crate_requires_ryo_verification() -> None:
     class StandaloneManifest(FakeManifest):
         def read(self, product: str) -> Product:
             return Product(product, "idiomatic-instrumentation", "0.1.1", "MIT", "", True, None, ())
 
-    class PartialVerification:
+    class OtherVerification:
         def products(self, revision, *, require_tip=False):
-            return frozenset({"ryo", "tastemaker"})
+            return frozenset({"tastemaker", "asymptote"})
 
-    class FullVerification:
+    class RyoVerification:
         def products(self, revision, *, require_tip=False):
-            return frozenset({"ryo", "tastemaker", "asymptote"})
+            return frozenset({"ryo"})
 
     req = Request(("instrumentation",), False, Path("/scratch"), "refs/tags/idiomatic-sh-instrumentation-v0.1.1")
     partial_journal = Journal()
     with pytest.raises(Refused, match="verified instrumentation"):
-        Service(PartialVerification(), StandaloneManifest(("instrumentation",)), registries(partial_journal)).execute(
-            req
-        )
+        Service(OtherVerification(), StandaloneManifest(("instrumentation",)), registries(partial_journal)).execute(req)
     assert partial_journal.calls == []
 
     full_journal = Journal()
     assert (
-        Service(FullVerification(), StandaloneManifest(("instrumentation",)), registries(full_journal)).execute(req)
-        == 0
+        Service(RyoVerification(), StandaloneManifest(("instrumentation",)), registries(full_journal)).execute(req) == 0
     )
     assert full_journal.calls == [
         ("build", "source", "instrumentation", SHARED),

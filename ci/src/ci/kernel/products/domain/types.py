@@ -12,12 +12,14 @@ class StandaloneCrate:
 
     directory: str
     package: str
+    verified_products: tuple[str, ...]
 
 
 STANDALONE_CRATES: dict[str, StandaloneCrate] = {
     "instrumentation": StandaloneCrate(
         directory="tools/perf/instrumentation/interface",
         package="idiomatic-instrumentation",
+        verified_products=("ryo",),
     ),
 }
 RELEASE_PRODUCTS = (*PRODUCTS, *STANDALONE_CRATES)
@@ -46,5 +48,5 @@ def expected_package(product: str, command: str | None) -> str:
 def required_verified_products(product: str) -> frozenset[str]:
     """The `check.yml` verified products required before tagging or publishing `product`."""
     if product in STANDALONE_CRATES:
-        return frozenset(PRODUCTS)
+        return frozenset(STANDALONE_CRATES[product].verified_products)
     return frozenset((product,))

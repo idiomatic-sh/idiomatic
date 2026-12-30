@@ -54,8 +54,8 @@ def test_every_workflow_uses_one_feature_command() -> None:
     """Every workflow is a thin edge over `asymptote check`."""
 
 
-def test_check_runs_one_job_per_crate_on_every_runner() -> None:
-    """One job per crate and platform."""
+def test_check_batches_affected_crates_into_one_job_per_product_on_every_runner() -> None:
+    """One batched job per product and platform."""
 
 
 def test_synchronize_uses_the_base_branch_even_with_a_before_sha() -> None:

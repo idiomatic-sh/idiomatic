@@ -78,7 +78,12 @@ def test_compiler_and_build_inputs_require_every_crate(path):
 
 def test_product_ownership_is_independent_of_shared_checks():
     assert service.classify("tastemaker/benchmarks/package.toml") == (service.Scope.ROOT, "tastemaker")
-    for path in ("projects/ryo/cli/src/main.rs", "tools/perf/e2e-gate/runner/src/main.rs"):
+    for path in (
+        "projects/ryo/cli/src/main.rs",
+        "tools/perf/e2e-gate/runner/src/main.rs",
+        "tools/perf/instrumentation/interface/src/lib.rs",
+        "tools/perf/runners/replay/src/lib.rs",
+    ):
         assert service.classify(path) == (service.Scope.ROOT, "ryo")
 
 

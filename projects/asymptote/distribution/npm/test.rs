@@ -62,29 +62,35 @@ fn host() -> std::io::Result<String> {
         .ok_or_else(|| std::io::Error::other("`rustc -vV` names no host"))
 }
 
-/// Builds the host wheel from PyPI's `pyproject.toml` into `directory`, as the release builds the wheel npm's
-/// packages take their binary from, and returns it. Maturin writes the wheel into the shared target directory
-/// before the build backend copies it out, so a lock file there serializes both across test processes.
-fn wheel(directory: &Path) -> std::io::Result<PathBuf> {
+/// Builds the host wheel once per test process from `PyPI`'s `pyproject.toml` and returns it.
+fn wheel() -> std::io::Result<PathBuf> {
+    static BUILT: std::sync::OnceLock<(tempfile::TempDir, PathBuf)> = std::sync::OnceLock::new();
+    if let Some((_, path)) = BUILT.get() {
+        return Ok(path.clone());
+    }
     let lock =
         std::fs::File::create(Path::new(env!("CARGO_TARGET_TMPDIR")).join("wheel-build.lock"))?;
     lock.lock()?;
-    let wheels = directory.join("wheels");
+    if let Some((_, path)) = BUILT.get() {
+        return Ok(path.clone());
+    }
+    let staging = tempfile::tempdir()?;
+    let wheels = staging.path().join("wheels");
     run(Command::new("uv")
         .args(["build", "--wheel", "--out-dir"])
         .arg(&wheels)
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("pypi")));
-    let built = entries(&wheels)?
+    let built: Vec<_> = entries(&wheels)?
         .into_iter()
         .filter(|path| path.extension().is_some_and(|extension| extension == "whl"))
-        .collect::<Vec<_>>();
-    let [wheel] = built.as_slice() else {
+        .collect();
+    let [artifact] = built.as_slice() else {
         return Err(std::io::Error::other(format!(
             "the build made {} wheels, expected one",
             built.len()
         )));
     };
-    Ok(wheel.clone())
+    Ok(BUILT.get_or_init(|| (staging, artifact.clone())).1.clone())
 }
 
 /// The wheel's `asymptote` script, unpacked under `into`: the binary the release's npm build takes.
@@ -155,7 +161,7 @@ fn install(directory: &Path) -> std::io::Result<Installation> {
     let source = platforms.join(host()?);
     stage(&source, &platform)?;
     let _: u64 = std::fs::copy(source.join("README.md"), platform.join("README.md"))?;
-    let binary = wheel_binary(&wheel(directory)?, &directory.join("wheel"));
+    let binary = wheel_binary(&wheel()?, &directory.join("wheel"));
     let bin = platform.join("bin");
     std::fs::create_dir_all(&bin)?;
     run(Command::new("uv")

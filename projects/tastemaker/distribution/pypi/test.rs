@@ -47,34 +47,37 @@ fn project() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("pypi")
 }
 
-/// Builds the host wheel from `pyproject.toml` into `directory` and returns it. Maturin writes
-/// the wheel into the shared target directory (`target/wheels`, one file name per version)
-/// before the build backend copies it out, so two builds at once write one file and either
-/// copy can read a torn zip. A lock file in that target directory serializes the build and the
-/// copy across threads and across test processes (nextest runs each test in its own), and
-/// npm's test takes the same lock.
-fn wheel(directory: &Path) -> std::io::Result<PathBuf> {
+/// Builds the host wheel once per test process from `pyproject.toml` and returns it.
+fn wheel() -> std::io::Result<PathBuf> {
+    static BUILT: std::sync::OnceLock<(tempfile::TempDir, PathBuf)> = std::sync::OnceLock::new();
+    if let Some((_, path)) = BUILT.get() {
+        return Ok(path.clone());
+    }
     let lock =
         std::fs::File::create(Path::new(env!("CARGO_TARGET_TMPDIR")).join("wheel-build.lock"))?;
     lock.lock()?;
-    let wheels = directory.join("wheels");
+    if let Some((_, path)) = BUILT.get() {
+        return Ok(path.clone());
+    }
+    let staging = tempfile::tempdir()?;
+    let wheels = staging.path().join("wheels");
     run(Command::new("uv")
         .args(["build", "--wheel", "--out-dir"])
         .arg(&wheels)
         .arg(project()));
-    let built = std::fs::read_dir(&wheels)?
+    let built: Vec<_> = std::fs::read_dir(&wheels)?
         .map(|entry| entry.map(|entry| entry.path()))
         .collect::<std::io::Result<Vec<_>>>()?
         .into_iter()
         .filter(|path| path.extension().is_some_and(|extension| extension == "whl"))
-        .collect::<Vec<_>>();
-    let [wheel] = built.as_slice() else {
+        .collect();
+    let [artifact] = built.as_slice() else {
         return Err(std::io::Error::other(format!(
             "the build made {} wheels, expected one",
             built.len()
         )));
     };
-    Ok(wheel.clone())
+    Ok(BUILT.get_or_init(|| (staging, artifact.clone())).1.clone())
 }
 
 /// What an installation leaves in its scratch directory.
@@ -90,7 +93,7 @@ struct Installation {
 /// Builds the wheel under `directory` and installs it into a fresh virtual environment
 /// there, without the index.
 fn install(directory: &Path) -> std::io::Result<Installation> {
-    let wheel = wheel(directory)?;
+    let wheel = wheel()?;
     let environment = directory.join("environment");
     run(Command::new("uv")
         .args(["venv", "--python", PYTHON])

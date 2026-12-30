@@ -80,29 +80,35 @@ fn host() -> std::io::Result<String> {
         .ok_or_else(|| std::io::Error::other("`rustc -vV` names no host"))
 }
 
-/// Builds the host wheel from PyPI's `pyproject.toml` into `directory`, as the release builds the wheel npm's
-/// packages take their binary from, and returns it. Maturin writes the wheel into the shared target directory
-/// before the build backend copies it out, so a lock file there serializes both across test processes.
-fn wheel(directory: &Path) -> std::io::Result<PathBuf> {
+/// Builds the host wheel once per test process from `PyPI`'s `pyproject.toml` and returns it.
+fn wheel() -> std::io::Result<PathBuf> {
+    static BUILT: std::sync::OnceLock<(tempfile::TempDir, PathBuf)> = std::sync::OnceLock::new();
+    if let Some((_, path)) = BUILT.get() {
+        return Ok(path.clone());
+    }
     let lock =
         std::fs::File::create(Path::new(env!("CARGO_TARGET_TMPDIR")).join("wheel-build.lock"))?;
     lock.lock()?;
-    let wheels = directory.join("wheels");
+    if let Some((_, path)) = BUILT.get() {
+        return Ok(path.clone());
+    }
+    let staging = tempfile::tempdir()?;
+    let wheels = staging.path().join("wheels");
     run(Command::new("uv")
         .args(["build", "--wheel", "--out-dir"])
         .arg(&wheels)
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("pypi")));
-    let built = entries(&wheels)?
+    let built: Vec<_> = entries(&wheels)?
         .into_iter()
         .filter(|path| path.extension().is_some_and(|extension| extension == "whl"))
-        .collect::<Vec<_>>();
-    let [wheel] = built.as_slice() else {
+        .collect();
+    let [artifact] = built.as_slice() else {
         return Err(std::io::Error::other(format!(
             "the build made {} wheels, expected one",
             built.len()
         )));
     };
-    Ok(wheel.clone())
+    Ok(BUILT.get_or_init(|| (staging, artifact.clone())).1.clone())
 }
 
 /// The wheel's `tm` script, unpacked under `into`: the binary the release's npm build takes.
@@ -173,7 +179,7 @@ fn install(directory: &Path) -> std::io::Result<Installation> {
     let source = platforms.join(host()?);
     stage(&source, &platform)?;
     let _: u64 = std::fs::copy(source.join("README.md"), platform.join("README.md"))?;
-    let binary = wheel_binary(&wheel(directory)?, &directory.join("wheel"));
+    let binary = wheel_binary(&wheel()?, &directory.join("wheel"));
     let bin = platform.join("bin");
     std::fs::create_dir_all(&bin)?;
     run(Command::new("uv")
@@ -192,15 +198,13 @@ fn install(directory: &Path) -> std::io::Result<Installation> {
 
     let packed = directory.join("packed");
     std::fs::create_dir_all(&packed)?;
+    let pack = [
+        OsStr::new("pack"),
+        OsStr::new("--pack-destination"),
+        packed.as_os_str(),
+    ];
     for package in [&platform, &staged] {
-        npm_in(
-            package,
-            [
-                OsStr::new("pack"),
-                OsStr::new("--pack-destination"),
-                packed.as_os_str(),
-            ],
-        );
+        npm_in(package, pack);
     }
     let prefix = directory.join("prefix");
     run(Command::new(NPM)
@@ -210,8 +214,8 @@ fn install(directory: &Path) -> std::io::Result<Installation> {
             "--offline",
             "--no-audit",
             "--no-fund",
+            "--prefix",
         ])
-        .arg("--prefix")
         .arg(&prefix)
         .args(entries(&packed)?));
 
@@ -305,11 +309,9 @@ fn installs_and_runs() {
     );
 
     let platform_name = &installation.platform_name;
+    let dep = format!(".optionalDependencies['{platform_name}']");
     assert_eq!(
-        field(
-            &installation.package,
-            &format!(".optionalDependencies['{platform_name}']")
-        ),
+        field(&installation.package, &dep),
         env!("CARGO_PKG_VERSION")
     );
     prints(
@@ -317,8 +319,6 @@ fn installs_and_runs() {
         version().unwrap(),
     );
     probe(&installation.command).unwrap();
-    // The launcher passes arguments and the exit status through: an argument the command refuses
-    // fails through the launcher exactly as it fails from the binary.
     let refused = "--no-such-argument";
     let direct = std::process::Command::new(&installation.installed)
         .arg(refused)
@@ -335,15 +335,10 @@ fn installs_and_runs() {
     assert_signal_forwarding(&installation, directory.path()).unwrap();
 }
 
-/// Replaces the installed native binary with a child that exits 73 on a signal, and holds the
-/// launcher to forwarding each of SIGINT, SIGTERM and SIGHUP to it.
+/// Replaces the installed native binary with a child that exits 73 on a signal and checks forwarding.
 #[cfg(unix)]
 fn assert_signal_forwarding(installation: &Installation, directory: &Path) -> std::io::Result<()> {
-    // A controlled child makes signal delivery observable without relying on how long a real query
-    // runs. Only this temporary install's executable is replaced. Written by a child process, never
-    // by this one: a file this multi-threaded process held open for writing while another thread
-    // forks would stay open in that child, and launching it would fail with "Text file busy". `cat`
-    // keeps the installed file's mode, so nothing here sets one.
+    // Written by a child process to avoid ETXTBSY across threads; `cat` preserves executable mode.
     run(Command::new("sh")
         .args(["-c", "cat > \"$1\"", "sh"])
         .arg(&installation.installed)
@@ -365,8 +360,6 @@ setInterval(() => {}, 1000);
             run(Command::new("kill").args(["-s", signal, &launcher.id().to_string()]));
         }
         let ended = poll(|| Ok(launcher.try_wait()?.is_some()))?;
-        // The teardown, best effort: the child may be gone already, and the status below decides
-        // the probe.
         if let Ok(native) = std::fs::read_to_string(&ready) {
             drop(
                 std::process::Command::new("kill")

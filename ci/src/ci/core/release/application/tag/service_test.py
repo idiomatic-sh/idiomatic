@@ -88,13 +88,13 @@ def test_unknown_product_is_refused_before_any_lookup():
     assert journal.calls == []
 
 
-def test_standalone_crate_requires_every_product_verdict_before_tagging():
+def test_standalone_crate_requires_its_verified_product_before_tagging():
     journal = Journal()
     manifest = FakeManifest(journal, versions(instrumentation="0.1.1"))
-    partial = Service(FakeVerification(frozenset({"ryo", "tastemaker"})), manifest, FakeTags(journal))
+    partial = Service(FakeVerification(frozenset({"tastemaker", "asymptote"})), manifest, FakeTags(journal))
     with pytest.raises(Refused, match="gate verified instrumentation"):
         partial.execute(Request("HEAD", "instrumentation", push=True))
     assert not created(journal)
-    full = Service(FakeVerification(frozenset(UNCHANGED)), manifest, FakeTags(journal))
+    full = Service(FakeVerification(frozenset({"ryo"})), manifest, FakeTags(journal))
     assert full.execute(Request("HEAD", "instrumentation", push=True)) == "idiomatic-sh-instrumentation-v0.1.1"
     assert created(journal) == [("create", "idiomatic-sh-instrumentation-v0.1.1", "HEAD")]

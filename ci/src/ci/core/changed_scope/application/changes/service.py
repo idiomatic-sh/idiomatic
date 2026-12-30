@@ -110,20 +110,21 @@ class Service:
         )
 
     def crate_rows(self, crates: tuple[CrateTarget, ...]) -> list[dict[str, str | bool]]:
-        """Choose one cache writer per product for each crate matrix."""
-        products = {item.product for item in crates}
-        packages = {product: dict(self.manifest.crates(product)) for product in products}
-        seen_products = set()
-        rows = []
+        """Batch affected crates into one matrix row per product to avoid 1-VM-per-crate fan-out."""
+        grouped: dict[str, list[str]] = {}
         for item in crates:
+            grouped.setdefault(item.product, []).append(item.crate)
+        rows: list[dict[str, str | bool]] = []
+        for product, selected in grouped.items():
+            packages = dict(self.manifest.crates(product))
             rows.append(
                 {
-                    **item.shard(),
-                    "package": packages[item.product][item.crate],
-                    "first": item.product not in seen_products,
+                    "product": product,
+                    "groups": ",".join(f"crate/{crate}" for crate in selected),
+                    "package": ",".join(packages[crate] for crate in selected),
+                    "first": True,
                 }
             )
-            seen_products.add(item.product)
         return rows
 
     def msrv_rows(self, plan: Plan) -> list[dict[str, str]]:
