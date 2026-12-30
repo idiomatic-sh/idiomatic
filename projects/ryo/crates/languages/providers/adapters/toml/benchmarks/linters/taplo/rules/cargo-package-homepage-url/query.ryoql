@@ -1,0 +1,6 @@
+match p: pair {
+    value: s: string
+} where p.file matches "(?:^|/)Cargo\.toml$"
+  and p.qualified_name = "package.homepage"
+  and s.string_decoded excludes "^https?://";
+emit s;

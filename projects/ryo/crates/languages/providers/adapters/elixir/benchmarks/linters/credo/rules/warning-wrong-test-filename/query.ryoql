@@ -1,0 +1,13 @@
+match m: call {
+    target: t: identifier where t.static_name = "defmodule",
+    has "do-block" {
+        has u: call {
+            target: ut: identifier where ut.static_name = "use",
+            has arguments {
+                has a: alias { not exists prior _ } where a.static_name matches "(?:^|\.)Case$"
+            }
+        }
+    }
+} where m.file matches "(?:^|/)test/.*\.exs$"
+  and m.file excludes "_test\.exs$";
+emit u suppress comments("Credo.Check.Warning.WrongTestFilename") from "elixir/credo/credo-directives";

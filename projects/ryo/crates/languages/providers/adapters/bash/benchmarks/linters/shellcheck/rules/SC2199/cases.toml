@@ -1,0 +1,17 @@
+[[cases]]
+name = "array-in-double-bracket"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\narr=(a b)\nif [[ \"${arr[@]}\" == \"a\" ]]; then echo ok; fi\n" }
+expected = [{ rule = "SC2199", file = "case.sh", start = 29, end = 38 }]
+
+[[cases]]
+name = "array-star-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\narr=(a b)\nif [[ \"${arr[*]}\" == \"a b\" ]]; then echo ok; fi\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\narr=(a b)\n# shellcheck disable=SC2199\nif [[ \"${arr[@]}\" == \"a\" ]]; then echo ok; fi\n" }
+expected = []

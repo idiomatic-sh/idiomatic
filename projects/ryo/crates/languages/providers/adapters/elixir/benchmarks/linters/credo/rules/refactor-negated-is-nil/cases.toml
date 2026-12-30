@@ -1,0 +1,31 @@
+[[cases]]
+name = "negated-is-nil-in-guard-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def present?(x) when not is_nil(x), do: true
+  def present?(_), do: false
+end
+""" }
+expected = [
+  { rule = "refactor-negated-is-nil", file = "lib/demo.ex", line = 2 },
+]
+
+[[cases]]
+name = "non-guard-or-positive-is-nil-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def empty?(x) when is_nil(x), do: true
+  def present?(x), do: !is_nil(x)
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  # credo:disable-for-next-line Credo.Check.Refactor.NegatedIsNil
+  def present?(x) when not is_nil(x), do: true
+end
+""" }
+expected = []

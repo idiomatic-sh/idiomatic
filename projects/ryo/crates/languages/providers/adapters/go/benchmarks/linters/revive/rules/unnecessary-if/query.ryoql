@@ -1,0 +1,30 @@
+pattern ret-true = "block" {
+    has "statement-list" {
+        count(has _) = 1,
+        has "return-statement" {
+            has "expression-list" { count(has _) = 1, has "true" }
+        }
+    }
+};
+pattern ret-false = "block" {
+    has "statement-list" {
+        count(has _) = 1,
+        has "return-statement" {
+            has "expression-list" { count(has _) = 1, has "false" }
+        }
+    }
+};
+
+match s: "if-statement" {
+    not exists initializer: _,
+    consequence: @ret-true,
+    alternative: @ret-false
+};
+emit s suppress comments("unnecessary-if") from "go/revive/revive-directives";
+
+match s: "if-statement" {
+    not exists initializer: _,
+    consequence: @ret-false,
+    alternative: @ret-true
+};
+emit s suppress comments("unnecessary-if") from "go/revive/revive-directives";

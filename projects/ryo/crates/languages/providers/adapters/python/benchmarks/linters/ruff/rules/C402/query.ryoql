@@ -1,0 +1,10 @@
+match "generator-exp" {
+    not exists after _,
+    not exists before _,
+    elt: tuple {
+        count(elts: _) = 2,
+        not exists elts: starred
+    },
+    parent element "call-arguments" { parent c: call { func: f: name } }
+} where f.static_name = "dict";
+emit c suppress comments("C402") from "python/ruff/noqa-directives";

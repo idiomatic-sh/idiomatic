@@ -1,0 +1,2 @@
+match "member-expression" { object: a: identifier where a.text = "arguments", property: n: identifier where n.text in ["caller", "callee"] };
+emit n suppress comments("no-caller") from "typescript/oxlint/eslint-directives";

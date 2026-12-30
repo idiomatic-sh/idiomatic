@@ -1,0 +1,24 @@
+pattern invoke = "call-expression" | "new-expression" { callee: c: identifier where c.text in ["fetch", "Request"], count(has lp: token punctuator where lp.text = "(") = 1, count(arguments: _) = 2 };
+pattern data = "object-expression" { not exists properties: "spread-element", last properties: property { key: lastBody: identifier where lastBody.text = "body" }, properties: property { key: n: identifier where n.text = "body", not exists value: v: identifier where v.text = "undefined", not exists value: l: literal where l.text = "null", not exists value: "unary-expression" { operator: neg: token keyword where neg.text = "void" } } };
+pattern method = property { key: name: identifier where name.text = "method" };
+pattern verb = identifier { has methodWord: token "identifier-token" where methodWord.text = "method" };
+pattern ref = @data { last properties: @method { value: x: identifier } };
+pattern refUntypedParam = @data { last properties: @method { value: x: identifier { declaration a: identifier { parent "function-declaration" | "function-expression" | "arrow-function-expression", not exists "type-annotation": _ } } } };
+pattern refTypedTemplateParam = @data { last properties: @method { value: x: identifier { declaration a: identifier { parent "function-declaration" | "function-expression" | "arrow-function-expression", "type-annotation": "ts-type-annotation" { contains m: "template-literal" where m.string_decoded matches "(?i)^(GET|HEAD)$" } } } } };
+match @invoke { arguments: @data { not exists properties: @method } } where n.start = lastBody.start;
+emit n suppress comments("no-invalid-fetch-options") from "typescript/oxlint/eslint-directives";
+
+match @invoke { arguments: @data { last properties: @method { value: m: literal | "template-literal" { not exists contains temp: token template where temp.matches = "\x5c" } } } } where n.start = lastBody.start and m.string_decoded matches "(?i)^(GET|HEAD)$";
+emit n suppress comments("no-invalid-fetch-options") from "typescript/oxlint/eslint-directives";
+
+match @invoke { arguments: @ref } where n.start = lastBody.start and x.binding_depth = 1 and x.binding_target = "string" and x.string_decoded matches "(?i)^(GET|HEAD)$";
+emit n suppress comments("no-invalid-fetch-options") from "typescript/oxlint/eslint-directives";
+
+match @invoke { arguments: @ref } where n.start = lastBody.start and x.binding_depth = 1 and x.binding_target = "template" and x.string_escaped = 0 and x.string_decoded matches "(?i)^(GET|HEAD)$";
+emit n suppress comments("no-invalid-fetch-options") from "typescript/oxlint/eslint-directives";
+
+match @invoke { arguments: @refUntypedParam } where n.start = lastBody.start;
+emit n suppress comments("no-invalid-fetch-options") from "typescript/oxlint/eslint-directives";
+
+match @invoke { arguments: @refTypedTemplateParam } where n.start = lastBody.start;
+emit n suppress comments("no-invalid-fetch-options") from "typescript/oxlint/eslint-directives";

@@ -1,0 +1,19 @@
+[[cases]]
+name = "empty-comment"
+files = { "a.css" = "/**/\n" }
+expected = [{ file = "a.css", start = 0, end = 4 }]
+
+[[cases]]
+name = "whitespace-only-comment"
+files = { "a.css" = "/*   \n\t */\n" }
+expected = [{ file = "a.css", start = 0, end = 10 }]
+
+[[cases]]
+name = "non-empty-comment-ok"
+files = { "a.css" = "/* hello */\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "/* stylelint-disable-next-line comment-no-empty */\n/**/\n" }
+expected = []

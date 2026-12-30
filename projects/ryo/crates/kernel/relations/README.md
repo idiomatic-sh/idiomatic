@@ -1,41 +1,26 @@
 # idiomatic-sh-ryo-relations
 
-Ryo’s relation catalog defines the columns, encodings and scope of built-in facts. The planner uses the scope to decide which facts it can query within one file and which require the whole project.
+Shared structural grammar vocabularies, syntax element codes, provider capabilities, control-flow operators, and scalar values for Ryo.
 
 ## Usage example
 
 ```rust
-use instrumentation::Off;
-use ryo_relations::{
-    terms::collections::vocabularies,
-    catalog::interface::CatalogServicePort,
-    catalog::{schema::Function, types::{Relation, RowScope}},
-    cells::interface::RelationsItem,
-    terms::interface::TermsServicePort,
-    terms::types::WordBlock,
+use ryo_relations::cells::types::{Flag, Integer};
+use ryo_relations::description::types::{
+    FieldCode, FieldMultiplicity, MultiValuedFields, PropertySupport, SyntaxProperty,
+    SyntaxPropertyMask,
 };
 
-let description = ryo_relations::description::factory::new(Off);
-let terms = ryo_relations::terms::factory::new(
-    Off,
-    vocabularies::declaration_kind::factory::new(Off),
-    vocabularies::parameter_kind::factory::new(Off),
-    vocabularies::value_kind::factory::new(Off),
-    vocabularies::mapping_kind::factory::new(Off),
-    vocabularies::dependency_kind::factory::new(Off),
-    vocabularies::dependency_origin::factory::new(Off),
-);
-let cells = ryo_relations::cells::factory::new(Off);
-let writer = ryo_relations::row_writer::factory::new(Off);
-let form = ryo_relations::form::factory::new(cells.clone(), writer.clone(), Off);
-let catalog = ryo_relations::factory::new(description, terms, cells, writer, form, Off);
-assert_eq!(catalog.scope_of(Function::RELATION), RowScope::File);
+let mask = SyntaxPropertyMask::EMPTY | SyntaxProperty::StaticName;
 assert_eq!(
-    catalog.scope_of(Relation::PackageDependency),
-    RowScope::Project
+    mask[SyntaxProperty::StaticName],
+    PropertySupport::Supported
 );
-
-let terms = catalog.terms();
-let declarations = terms.words_of(WordBlock::Declaration);
-assert_eq!(declarations.0.first().copied(), Some("function".into()));
+let fields = MultiValuedFields::EMPTY | FieldCode::from(2_u16);
+assert_eq!(
+    fields[FieldCode::from(2_u16)],
+    FieldMultiplicity::Multiple
+);
+assert_eq!(i64::from(Integer::from(7_i64)), 7_i64);
+assert_eq!(Flag::Raised.to_string(), "true");
 ```

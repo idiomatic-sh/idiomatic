@@ -1,0 +1,39 @@
+[[cases]]
+name = "deprecated-html-type"
+files = { "a.css" = "marquee { color: red; }\n" }
+expected = [{ file = "a.css", start = 0, end = 7 }]
+
+[[cases]]
+name = "deprecated-pseudo-class"
+files = { "a.css" = "a:focus-ring { color: red; }\n" }
+expected = [{ file = "a.css", start = 1, end = 12 }]
+
+[[cases]]
+name = "deprecated-functional-pseudo-class"
+files = { "a.css" = "a:matches(.foo) { color: red; }\n" }
+expected = [{ file = "a.css", start = 1, end = 15 }]
+
+[[cases]]
+name = "deprecated-pseudo-element"
+files = { "a.css" = "a::shadow { color: red; }\n" }
+expected = [{ file = "a.css", start = 1, end = 9 }]
+
+[[cases]]
+name = "modern-selector-ok"
+files = { "a.css" = "div:focus-visible { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "attribute-name-not-flagged"
+files = { "a.css" = "a[dir=\"rtl\"] { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "class-name-not-flagged"
+files = { "a.css" = ".center { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "marquee { color: red; } /* stylelint-disable-line selector-no-deprecated */\n" }
+expected = []

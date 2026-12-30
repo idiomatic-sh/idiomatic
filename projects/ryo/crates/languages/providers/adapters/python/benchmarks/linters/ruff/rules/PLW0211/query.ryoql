@@ -1,0 +1,114 @@
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        args: arguments { first posonlyargs: p: arg },
+        "decorator-list": element decorator { has d: name | attribute where d.qualified_name in ["builtins.staticmethod", "abc.abstractstaticmethod"] }
+    }
+} where p.field_index = 0 and p.static_name in ["self", "cls"]
+  and (fn.static_name != "__new__" or p.static_name != "cls");
+emit p suppress comments("PLW0211") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        args: arguments { first posonlyargs: p: arg },
+        "decorator-list": element decorator { has call { func: d: name | attribute where d.qualified_name in ["builtins.staticmethod", "abc.abstractstaticmethod"] } }
+    }
+} where p.field_index = 0 and p.static_name in ["self", "cls"]
+  and (fn.static_name != "__new__" or p.static_name != "cls");
+emit p suppress comments("PLW0211") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        args: arguments { not exists posonlyargs: _, not exists posonlyargs: element "parameter-with-default", first args: p: arg },
+        "decorator-list": element decorator { has d: name | attribute where d.qualified_name in ["builtins.staticmethod", "abc.abstractstaticmethod"] }
+    }
+} where p.field_index = 0 and p.static_name in ["self", "cls"]
+  and (fn.static_name != "__new__" or p.static_name != "cls");
+emit p suppress comments("PLW0211") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        args: arguments { not exists posonlyargs: _, not exists posonlyargs: element "parameter-with-default", first args: p: arg },
+        "decorator-list": element decorator { has call { func: d: name | attribute where d.qualified_name in ["builtins.staticmethod", "abc.abstractstaticmethod"] } }
+    }
+} where p.field_index = 0 and p.static_name in ["self", "cls"]
+  and (fn.static_name != "__new__" or p.static_name != "cls");
+emit p suppress comments("PLW0211") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        args: arguments {
+            contains p: arg {
+                parent element "parameter-with-default" {
+                    not exists after arg,
+                    not exists after element "parameter-with-default",
+                    not exists after token star
+                }
+            }
+        },
+        "decorator-list": element decorator { has d: name | attribute where d.qualified_name in ["builtins.staticmethod", "abc.abstractstaticmethod"] }
+    }
+} where p.static_name in ["self", "cls"]
+  and (fn.static_name != "__new__" or p.static_name != "cls");
+emit p suppress comments("PLW0211") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        args: arguments {
+            contains p: arg {
+                parent element "parameter-with-default" {
+                    not exists after arg,
+                    not exists after element "parameter-with-default",
+                    not exists after token star
+                }
+            }
+        },
+        "decorator-list": element decorator { has call { func: d: name | attribute where d.qualified_name in ["builtins.staticmethod", "abc.abstractstaticmethod"] } }
+    }
+} where p.static_name in ["self", "cls"]
+  and (fn.static_name != "__new__" or p.static_name != "cls");
+emit p suppress comments("PLW0211") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        args: arguments { posonlyargs: p: arg }
+    }
+} where fn.static_name = "__new__" and p.field_index = 0 and p.static_name = "self";
+emit p suppress comments("PLW0211") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        args: arguments { not exists posonlyargs: _, not exists posonlyargs: element "parameter-with-default", args: p: arg }
+    }
+} where fn.static_name = "__new__" and p.field_index = 0 and p.static_name = "self";
+emit p suppress comments("PLW0211") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        args: arguments {
+            contains p: arg {
+                parent element "parameter-with-default" {
+                    not exists after arg,
+                    not exists after element "parameter-with-default",
+                    not exists after token star
+                }
+            }
+        }
+    }
+} where fn.static_name = "__new__" and p.static_name = "self";
+emit p suppress comments("PLW0211") from "python/ruff/noqa-directives";
+
+match d: name | attribute {
+    parent element decorator {
+        parent fn: "function-def" | "async-function-def" {
+            not exists contains outside("function-def" | "async-function-def" | "class-def" | lambda) sd: name | attribute {
+                parent element decorator
+            } where sd.qualified_name in ["builtins.staticmethod", "abc.abstractstaticmethod"],
+            not exists contains outside("function-def" | "async-function-def" | "class-def" | lambda) sd2: name | attribute {
+                parent call { parent element decorator }
+            } where sd2.qualified_name in ["builtins.staticmethod", "abc.abstractstaticmethod"],
+            args: arguments { contains p: arg }
+        }
+    }
+} where fn.static_name = "__new__" and p.static_name = "self"
+  and d.qualified_name in ["builtins.classmethod", "abc.abstractclassmethod"];
+exclude p;

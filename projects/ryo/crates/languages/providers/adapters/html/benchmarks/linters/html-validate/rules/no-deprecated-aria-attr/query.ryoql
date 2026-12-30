@@ -1,0 +1,5 @@
+match e: "element" {
+    attribute: a: attribute where a.static_name in ["aria-dropeffect", "aria-grabbed"]
+} where e.qualified_name starts_with "html:"
+    and e.static_name not in ["base", "head", "html", "link", "meta", "noscript", "script", "slot", "style", "template", "title"];
+emit a suppress comments("no-deprecated-aria-attr") from "html/html-validate/html-validate-directives";

@@ -1,0 +1,14 @@
+[[cases]]
+name = "subquery-in-join"
+files = { "a.sql" = "SELECT a.id FROM t AS a INNER JOIN (SELECT id FROM u) AS b ON a.id = b.id;\n" }
+expected = [{ file = "a.sql", start = 35, end = 58 }]
+
+[[cases]]
+name = "cte-join-ok"
+files = { "a.sql" = "WITH b AS (SELECT id FROM u) SELECT a.id FROM t AS a INNER JOIN b ON a.id = b.id;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT a.id FROM t AS a INNER JOIN (SELECT id FROM u) AS b ON a.id = b.id; -- noqa: ST05\n" }
+expected = []

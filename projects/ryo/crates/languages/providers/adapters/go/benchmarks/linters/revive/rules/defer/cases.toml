@@ -1,0 +1,24 @@
+[[cases]]
+name = "defer-in-loop"
+files = { "a.go" = "package p\n\nfunc f(xs []int) {\n\tfor _, x := range xs {\n\t\tdefer println(x)\n\t}\n}\n" }
+expected = [{ file = "a.go", start = 56, end = 72 }]
+
+[[cases]]
+name = "defer-immediate-recover"
+files = { "a.go" = "package p\n\nfunc f() {\n\tdefer recover()\n}\n" }
+expected = [{ file = "a.go", start = 23, end = 38 }]
+
+[[cases]]
+name = "defer-call-chain"
+files = { "a.go" = "package p\n\nfunc g() func() { return func() {} }\nfunc f() {\n\tdefer g()()\n}\n" }
+expected = [{ file = "a.go", start = 66, end = 69 }]
+
+[[cases]]
+name = "valid-defer-ok"
+files = { "a.go" = "package p\n\nfunc f() {\n\tdefer func() { _ = recover() }()\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nfunc f() {\n\t//revive:disable-next-line:defer\n\tdefer recover()\n}\n" }
+expected = []

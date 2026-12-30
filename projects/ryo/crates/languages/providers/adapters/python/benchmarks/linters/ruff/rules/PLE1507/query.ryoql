@@ -1,0 +1,55 @@
+match c: call {
+    func: f: name | attribute where f.qualified_name = "os.getenv",
+    contains outside(call) v: constant {
+        parent element "call-arguments",
+        not exists contains token string
+    }
+} where v.field_index = 0;
+emit v suppress comments("PLE1507") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute where f.qualified_name = "os.getenv",
+    contains outside(call) v: constant {
+        parent element "call-arguments",
+        contains t: token string where t.matches = "^(?i)(?:b|rb|br)"
+    }
+} where v.field_index = 0;
+emit v suppress comments("PLE1507") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute where f.qualified_name = "os.getenv",
+    contains outside(call) v: list | tuple | set | dict | "list-comp" | "set-comp" | "dict-comp" | "generator-exp" | lambda | "unary-op" {
+        parent element "call-arguments"
+    }
+} where v.field_index = 0;
+emit v suppress comments("PLE1507") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute where f.qualified_name = "os.getenv",
+    contains outside(call) keyword {
+        parent element "call-arguments",
+        arg: a: element identifier where a.text = "key",
+        value: v: constant { not exists contains token string }
+    }
+};
+emit v suppress comments("PLE1507") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute where f.qualified_name = "os.getenv",
+    contains outside(call) keyword {
+        parent element "call-arguments",
+        arg: a: element identifier where a.text = "key",
+        value: v: constant { contains t: token string where t.matches = "^(?i)(?:b|rb|br)" }
+    }
+};
+emit v suppress comments("PLE1507") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute where f.qualified_name = "os.getenv",
+    contains outside(call) keyword {
+        parent element "call-arguments",
+        arg: a: element identifier where a.text = "key",
+        value: v: list | tuple | set | dict | "list-comp" | "set-comp" | "dict-comp" | "generator-exp" | lambda | "unary-op"
+    }
+};
+emit v suppress comments("PLE1507") from "python/ruff/noqa-directives";

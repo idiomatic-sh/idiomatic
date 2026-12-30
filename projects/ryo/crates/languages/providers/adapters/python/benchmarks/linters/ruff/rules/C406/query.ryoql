@@ -1,0 +1,10 @@
+match list | tuple {
+    not exists after _,
+    not exists before _,
+    not exists elts: except tuple,
+    not exists elts: tuple { not exists elts: _ },
+    not exists elts: tuple { count(elts: _) = 1 },
+    not exists elts: tuple { count(elts: _) > 2 },
+    parent element "call-arguments" { parent c: call { func: f: name } }
+} where f.static_name = "dict" and f.qualified_name = "builtins.dict" and f.binding_state = "builtin";
+emit c suppress comments("C406") from "python/ruff/noqa-directives";

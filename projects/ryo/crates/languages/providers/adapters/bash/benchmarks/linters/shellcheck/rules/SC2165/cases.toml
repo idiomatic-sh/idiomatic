@@ -1,0 +1,17 @@
+[[cases]]
+name = "shadowed-loop-var"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nfor i in 1 2; do\n  for i in 3 4; do\n    echo \"$i\"\n  done\ndone\n" }
+expected = [{ rule = "SC2165", file = "case.sh", start = 31, end = 68 }]
+
+[[cases]]
+name = "distinct-loop-vars-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nfor i in 1 2; do\n  for j in 3 4; do\n    echo \"$i $j\"\n  done\ndone\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nfor i in 1 2; do\n  # shellcheck disable=SC2165\n  for i in 3 4; do\n    echo \"$i\"\n  done\ndone\n" }
+expected = []

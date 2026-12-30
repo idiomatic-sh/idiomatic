@@ -1,0 +1,24 @@
+[[cases]]
+name = "neq-then-ltgt"
+files = { "a.sql" = "SELECT a FROM t WHERE a != 1 AND b <> 2;\n" }
+expected = [{ file = "a.sql", start = 35, end = 37 }]
+
+[[cases]]
+name = "ltgt-then-neq"
+files = { "a.sql" = "SELECT a FROM t WHERE a <> 1 AND b != 2;\n" }
+expected = [{ file = "a.sql", start = 35, end = 37 }]
+
+[[cases]]
+name = "all-neq-ok"
+files = { "a.sql" = "SELECT a FROM t WHERE a != 1 AND b != 2;\n" }
+expected = []
+
+[[cases]]
+name = "all-ltgt-ok"
+files = { "a.sql" = "SELECT a FROM t WHERE a <> 1 AND b <> 2;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT a FROM t WHERE a != 1 AND b <> 2; -- noqa: CV01\n" }
+expected = []

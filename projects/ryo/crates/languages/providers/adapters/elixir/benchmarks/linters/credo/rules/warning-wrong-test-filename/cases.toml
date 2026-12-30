@@ -1,0 +1,31 @@
+[[cases]]
+name = "test-file-missing-suffix-flagged"
+files = { "test/demo_spec.exs" = """
+defmodule DemoTest do
+  use ExUnit.Case
+  test "ok", do: assert true
+end
+""" }
+expected = [
+  { rule = "warning-wrong-test-filename", file = "test/demo_spec.exs", line = 2 },
+]
+
+[[cases]]
+name = "test-file-with-suffix-allowed"
+files = { "test/demo_test.exs" = """
+defmodule DemoTest do
+  use ExUnit.Case
+  test "ok", do: assert true
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-for-file"
+files = { "test/demo_spec.exs" = """
+# credo:disable-for-this-file Credo.Check.Warning.WrongTestFilename
+defmodule DemoTest do
+  use ExUnit.Case
+end
+""" }
+expected = []

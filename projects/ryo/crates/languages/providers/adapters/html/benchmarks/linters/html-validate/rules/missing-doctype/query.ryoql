@@ -1,0 +1,4 @@
+match d: document {
+    not exists has dt: "document-type"
+};
+emit d suppress comments("missing-doctype") from "html/html-validate/html-validate-directives";

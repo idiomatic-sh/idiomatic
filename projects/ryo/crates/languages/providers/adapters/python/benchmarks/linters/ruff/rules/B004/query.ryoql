@@ -1,0 +1,24 @@
+match c: call {
+    func: f: name | attribute,
+    contains outside(call) s: constant {
+        has element "string-part",
+        count(after _) = 1,
+        not exists after keyword,
+        not exists before _,
+        parent element "call-arguments"
+    }
+} where f.qualified_name in ["builtins.hasattr", "builtins.getattr"] and s.string_decoded = "__call__";
+emit c suppress comments("B004") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute,
+    contains outside(call) s: constant {
+        has element "string-part",
+        count(after _) = 1,
+        not exists after keyword,
+        count(before _) = 1,
+        not exists before keyword,
+        parent element "call-arguments"
+    }
+} where f.qualified_name = "builtins.getattr" and s.string_decoded = "__call__";
+emit c suppress comments("B004") from "python/ruff/noqa-directives";

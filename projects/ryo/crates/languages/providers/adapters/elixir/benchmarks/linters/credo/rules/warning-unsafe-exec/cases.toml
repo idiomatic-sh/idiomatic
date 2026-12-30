@@ -1,0 +1,38 @@
+[[cases]]
+name = "os-cmd-and-erlang-open-port-spawn-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(cmd) do
+    :os.cmd(cmd)
+    :erlang.open_port({:spawn, cmd}, [:binary])
+  end
+end
+""" }
+expected = [
+  { rule = "warning-unsafe-exec", file = "lib/demo.ex", line = 3 },
+  { rule = "warning-unsafe-exec", file = "lib/demo.ex", line = 4 },
+]
+
+[[cases]]
+name = "spawn-executable-and-system-cmd-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    System.cmd("ls", [], env: [])
+    :erlang.open_port({:spawn_executable, "/bin/ls"}, [:binary])
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(cmd) do
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeExec
+    :os.cmd(cmd)
+  end
+end
+""" }
+expected = []

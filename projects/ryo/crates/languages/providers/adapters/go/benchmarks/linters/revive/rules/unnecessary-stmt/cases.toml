@@ -1,0 +1,34 @@
+[[cases]]
+name = "trailing-return-in-void-func"
+files = { "a.go" = "package p\n\nfunc f() {\n\tprintln(1)\n\treturn\n}\n" }
+expected = [{ file = "a.go", start = 35, end = 41 }]
+
+[[cases]]
+name = "trailing-break-in-case"
+files = { "a.go" = "package p\n\nfunc f(x int) {\n\tswitch x {\n\tcase 1:\n\t\tprintln(1)\n\t\tbreak\n\tcase 2:\n\t\tprintln(2)\n\t}\n}\n" }
+expected = [{ file = "a.go", start = 63, end = 68 }]
+
+[[cases]]
+name = "single-case-switch"
+files = { "a.go" = "package p\n\nfunc f(x int) {\n\tswitch x {\n\tcase 1:\n\t\tprintln(1)\n\t}\n}\n" }
+expected = [{ file = "a.go", start = 37, end = 63 }]
+
+[[cases]]
+name = "named-return-ok"
+files = { "a.go" = "package p\n\nfunc f() (r int) {\n\tr = 1\n\treturn\n}\n" }
+expected = []
+
+[[cases]]
+name = "labeled-break-in-case-ok"
+files = { "a.go" = "package p\n\nfunc f(x int) {\nL:\n\tfor {\n\t\tswitch x {\n\t\tcase 1:\n\t\t\tbreak L\n\t\tcase 2:\n\t\t\tprintln(2)\n\t\t}\n\t}\n}\n" }
+expected = []
+
+[[cases]]
+name = "case-plus-default-ok"
+files = { "a.go" = "package p\n\nfunc f(x int) {\n\tswitch x {\n\tcase 1:\n\t\tprintln(1)\n\tdefault:\n\t\tprintln(2)\n\t}\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nfunc f() {\n\tprintln(1)\n\t//revive:disable-next-line:unnecessary-stmt\n\treturn\n}\n" }
+expected = []

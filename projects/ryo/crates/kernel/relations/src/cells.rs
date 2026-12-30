@@ -1,13 +1,8 @@
-//! Typed values and stored words.
+//! Scalar cell value types shared across structural queries and providers.
 
-mod constants;
-pub mod factory;
-pub mod interface;
-mod service;
-pub mod types;
-
+mod schema;
 #[cfg(test)]
-pub mod service_test;
-
+mod schema_test;
+pub mod types;
 #[cfg(test)]
 mod types_test;

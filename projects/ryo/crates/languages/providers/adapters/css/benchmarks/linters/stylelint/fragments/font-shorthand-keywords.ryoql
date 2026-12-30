@@ -1,0 +1,10 @@
+const FONT_SHORTHAND_KEYWORDS = [
+    "-konq-xxx-large", "-webkit-xxx-large", "100", "200", "300", "400", "500", "600", "700", "800",
+    "900", "bold", "bolder", "condensed", "cursive", "emoji", "expanded", "extra-condensed",
+    "extra-expanded", "fangsong", "fantasy", "inherit", "initial", "italic", "large", "larger",
+    "lighter", "math", "medium", "monospace", "none", "normal", "oblique", "revert",
+    "revert-layer", "sans-serif", "semi-condensed", "semi-expanded", "serif", "small",
+    "small-caps", "smaller", "system-ui", "ui-monospace", "ui-rounded", "ui-sans-serif",
+    "ui-serif", "ultra-condensed", "ultra-expanded", "unset", "x-large", "x-small", "xx-large",
+    "xx-small", "xxx-large"
+];

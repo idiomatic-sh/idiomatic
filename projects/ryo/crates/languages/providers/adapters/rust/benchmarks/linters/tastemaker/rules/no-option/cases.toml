@@ -1,0 +1,14 @@
+[[cases]]
+name = "reject-local-trait-and-owned-declarations"
+files = { "src/service.rs" = "struct State { value: Option<u32> }\nenum Value { Choice(Vec<Option<u32>>) }\nfn decide(x: Option<u32>) {}\ntrait Read { fn read(&self) -> Option<u32>; }\nimpl State { fn get(&self) -> Option<u32> { loop {} } }\ntype Hidden = Option<u32>;\ntrait DefaultValue { const DEFAULT: Option<u32>; }\n" }
+expected = [{ file = "src/service.rs", start = 22, end = 28 }, { file = "src/service.rs", start = 60, end = 66 }, { file = "src/service.rs", start = 89, end = 95 }, { file = "src/service.rs", start = 136, end = 142 }, { file = "src/service.rs", start = 181, end = 187 }, { file = "src/service.rs", start = 221, end = 227 }, { file = "src/service.rs", start = 270, end = 276 }]
+
+[[cases]]
+name = "reject-import-alias"
+files = { "src/service.rs" = "use core::option::Option as Maybe; struct State(Maybe<u8>);\n" }
+expected = [{ file = "src/service.rs", start = 48, end = 53 }]
+
+[[cases]]
+name = "accept"
+files = { "src/service.rs" = "enum Demand { Skip, Read }\nimpl Iterator for Items { type Item = u32; fn next(&mut self) -> Option<u32> { None } }\nimpl PartialEq for Items { fn eq(&self, other: &Self) -> bool { true } }\nfn local() { let value: Option<u32>; }\n" }
+expected = []

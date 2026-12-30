@@ -1,0 +1,22 @@
+pattern read_dir_call = "call-expr" {
+    has "path-expr" {
+        contains id: token ident where id.text = "read_dir"
+    }
+};
+
+match "method-call-expr" {
+    receiver: c: @read_dir_call,
+    "name-ref": nr: "name-ref" where nr.text in ["into_iter", "ok", "flatten", "unwrap_or_default", "unwrap_or", "unwrap_or_else"]
+};
+emit c;
+
+match "let-stmt" {
+    has "let-else",
+    has c: @read_dir_call
+};
+emit c;
+
+match "let-expr" {
+    has c: @read_dir_call
+};
+emit c;

@@ -1,0 +1,16 @@
+language = "sql"
+
+[[projects]]
+name = "postgres"
+repository = "https://github.com/postgres/postgres.git"
+revision = "8a2dc9a38fa17f09e75fcb58b39420579ae7b2f9"
+
+[[projects]]
+name = "timescaledb"
+repository = "https://github.com/timescale/timescaledb.git"
+revision = "dc8715d7935b10f9dd552bc48757a0d93b2113e6"
+
+[[projects]]
+name = "citus"
+repository = "https://github.com/citusdata/citus.git"
+revision = "bcb8b96c033573d41bef56034bf23e31e80ef48f"

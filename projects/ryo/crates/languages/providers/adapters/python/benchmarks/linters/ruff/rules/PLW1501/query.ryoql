@@ -1,0 +1,63 @@
+match s: constant {
+    has element "string-part",
+    count(after except keyword) = 1,
+    parent element "call-arguments" {
+        parent call { func: f: name | attribute }
+    }
+} where f.qualified_name = "builtins.open"
+  and (
+      s.string_decoded matches "[^rwaxUbt+]"
+      or s.string_decoded matches "r.*r|w.*w|a.*a|x.*x|U.*U|b.*b|t.*t|\+.*\+|r.*w|w.*r|r.*a|a.*r|r.*x|x.*r|w.*a|a.*w|w.*x|x.*w|a.*x|x.*a|U.*[wax]|[wax].*U|b.*t|t.*b"
+      or s.string_decoded matches "^[bt+]*$"
+  );
+emit s suppress comments("PLW1501") from "python/ruff/noqa-directives";
+
+match kw: keyword {
+    arg: a: element identifier,
+    first value: s: constant { has element "string-part" },
+    parent element "call-arguments" {
+        parent call { func: f: name | attribute }
+    }
+} where f.qualified_name = "builtins.open"
+  and a.text = "mode"
+  and (
+      s.string_decoded matches "[^rwaxUbt+]"
+      or s.string_decoded matches "r.*r|w.*w|a.*a|x.*x|U.*U|b.*b|t.*t|\+.*\+|r.*w|w.*r|r.*a|a.*r|r.*x|x.*r|w.*a|a.*w|w.*x|x.*w|a.*x|x.*a|U.*[wax]|[wax].*U|b.*t|t.*b"
+      or s.string_decoded matches "^[bt+]*$"
+  );
+emit s suppress comments("PLW1501") from "python/ruff/noqa-directives";
+
+match s: constant {
+    has element "string-part",
+    not exists after except keyword,
+    parent element "call-arguments" {
+        parent call {
+            func: op: attribute { first value: call { func: pf: name | attribute } }
+        }
+    }
+} where op.static_name = "open"
+  and pf.qualified_name = "pathlib.Path"
+  and (
+      s.string_decoded matches "[^rwaxUbt+]"
+      or s.string_decoded matches "r.*r|w.*w|a.*a|x.*x|U.*U|b.*b|t.*t|\+.*\+|r.*w|w.*r|r.*a|a.*r|r.*x|x.*r|w.*a|a.*w|w.*x|x.*w|a.*x|x.*a|U.*[wax]|[wax].*U|b.*t|t.*b"
+      or s.string_decoded matches "^[bt+]*$"
+  );
+emit s suppress comments("PLW1501") from "python/ruff/noqa-directives";
+
+match kw: keyword {
+    arg: a: element identifier,
+    first value: s: constant { has element "string-part" },
+    parent element "call-arguments" {
+        parent call {
+            func: op: attribute { first value: call { func: pf: name | attribute } }
+        }
+    }
+} where op.static_name = "open"
+  and pf.qualified_name = "pathlib.Path"
+  and a.text = "mode"
+  and (
+      s.string_decoded matches "[^rwaxUbt+]"
+      or s.string_decoded matches "r.*r|w.*w|a.*a|x.*x|U.*U|b.*b|t.*t|\+.*\+|r.*w|w.*r|r.*a|a.*r|r.*x|x.*r|w.*a|a.*w|w.*x|x.*w|a.*x|x.*a|U.*[wax]|[wax].*U|b.*t|t.*b"
+      or s.string_decoded matches "^[bt+]*$"
+  );
+emit s suppress comments("PLW1501") from "python/ruff/noqa-directives";

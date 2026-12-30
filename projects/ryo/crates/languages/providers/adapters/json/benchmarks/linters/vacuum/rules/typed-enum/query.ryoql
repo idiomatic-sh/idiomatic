@@ -1,0 +1,59 @@
+match em: member {
+    parent object {
+        exists has tm: member {
+            value: tv: string where tv.static_name = "string"
+        } where tm.static_name = "type"
+    },
+    value: array {
+        has bad: number | boolean | array | object
+    }
+} where em.static_name = "enum";
+emit bad;
+
+match em: member {
+    parent object {
+        exists has tm: member {
+            value: tv: string where tv.static_name in ["integer", "number", "boolean"]
+        } where tm.static_name = "type"
+    },
+    value: array {
+        has bad: string
+    }
+} where em.static_name = "enum";
+emit bad;
+
+match em: member {
+    parent object {
+        exists has tm: member {
+            value: tv: string where tv.static_name in ["integer", "number"]
+        } where tm.static_name = "type"
+    },
+    value: array {
+        has bad: boolean | array | object
+    }
+} where em.static_name = "enum";
+emit bad;
+
+match em: member {
+    parent object {
+        exists has tm: member {
+            value: tv: string where tv.static_name = "integer"
+        } where tm.static_name = "type"
+    },
+    value: array {
+        has bad: number where bad.numeric_float = 1
+    }
+} where em.static_name = "enum";
+emit bad;
+
+match em: member {
+    parent object {
+        exists has tm: member {
+            value: tv: string where tv.static_name = "boolean"
+        } where tm.static_name = "type"
+    },
+    value: array {
+        has bad: number | array | object
+    }
+} where em.static_name = "enum";
+emit bad;

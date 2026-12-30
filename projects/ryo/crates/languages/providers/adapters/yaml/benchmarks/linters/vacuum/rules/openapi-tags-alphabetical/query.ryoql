@@ -1,0 +1,52 @@
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+
+match np: @pair {
+    value: cn: "flow-node" | "block-node",
+    parent @mapping {
+        parent "block-node" | "flow-node" {
+            parent "block-sequence-item" {
+                parent seq: "block-sequence" {
+                    parent "block-node" | "flow-node" {
+                        parent tp: @pair {
+                            parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } }
+                        } where tp.static_name = "tags"
+                    }
+                },
+                prior "block-sequence-item" {
+                    first has "block-node" | "flow-node" {
+                        first has @mapping {
+                            has pp: @pair { value: prev_node: "flow-node" | "block-node" } where pp.static_name = "name"
+                        }
+                    }
+                }
+            }
+        }
+    }
+} where np.static_name = "name"
+  and cn.string_decoded < prev_node.string_decoded;
+emit cn;
+
+match np: @pair {
+    value: cn: "flow-node" | "block-node",
+    parent @mapping {
+        parent "flow-node" {
+            parent seq: "flow-sequence" {
+                parent "block-node" | "flow-node" {
+                    parent tp: @pair {
+                            parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } }
+                        } where tp.static_name = "tags"
+                }
+            },
+            prior token comma {
+                prior "flow-node" {
+                    first has @mapping {
+                        has pp: @pair { value: prev_node: "flow-node" | "block-node" } where pp.static_name = "name"
+                    }
+                }
+            }
+        }
+    }
+} where np.static_name = "name"
+  and cn.string_decoded < prev_node.string_decoded;
+emit cn;

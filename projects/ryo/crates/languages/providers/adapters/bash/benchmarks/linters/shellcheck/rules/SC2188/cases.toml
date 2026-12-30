@@ -1,0 +1,17 @@
+[[cases]]
+name = "standalone-redirect"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n> out.txt\n" }
+expected = [{ rule = "SC2188", file = "case.sh", start = 12, end = 21 }]
+
+[[cases]]
+name = "colon-redirect-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n: > out.txt\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2188\n> out.txt\n" }
+expected = []

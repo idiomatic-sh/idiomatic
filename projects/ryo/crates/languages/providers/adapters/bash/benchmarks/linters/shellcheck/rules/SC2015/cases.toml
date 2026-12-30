@@ -1,0 +1,17 @@
+[[cases]]
+name = "and-or-not-if-else"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\na=\"$1\"\n[[ \"$a\" == b ]] && mv c d || rm e\n" }
+expected = [{ rule = "SC2015", file = "case.sh", start = 19, end = 52 }]
+
+[[cases]]
+name = "proper-if-else-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\na=\"$1\"\nif [[ \"$a\" == b ]]; then mv c d; else rm e; fi\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\na=\"$1\"\n# shellcheck disable=SC2015\n[[ \"$a\" == b ]] && mv c d || rm e\n" }
+expected = []

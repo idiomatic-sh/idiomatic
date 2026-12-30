@@ -1,0 +1,12 @@
+match b: name | attribute {
+    exists before except keyword,
+    parent a: element "call-arguments" { parent "class-def" }
+} where b.qualified_name in ["typing.Generic", "typing_extensions.Generic"];
+emit a suppress comments("PYI059") from "python/ruff/noqa-directives";
+
+match subscript {
+    value: b: name | attribute,
+    exists before except keyword,
+    parent a: element "call-arguments" { parent "class-def" }
+} where b.qualified_name in ["typing.Generic", "typing_extensions.Generic"];
+emit a suppress comments("PYI059") from "python/ruff/noqa-directives";

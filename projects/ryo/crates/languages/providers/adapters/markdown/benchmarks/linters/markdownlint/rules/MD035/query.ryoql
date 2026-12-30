@@ -1,0 +1,3 @@
+match hr: thematic-break
+    where hr.static_name != first_in_file(hr.static_name);
+emit hr suppress comments("MD035", "hr-style") from "markdown/markdownlint/directives";

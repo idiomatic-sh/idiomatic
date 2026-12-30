@@ -1,0 +1,15 @@
+match c: command {
+    argument: e: expansion {
+        has sub: subscript {
+            index: idx: word where idx.static_name in ["@", "*"]
+        }
+    }
+};
+emit e suppress comments("SC2068") from "bash/shellcheck/shellcheck-directives";
+
+match c: command {
+    argument: e: "simple-expansion" {
+        has sv: "special-variable-name" where sv.static_name = "@"
+    }
+};
+emit e suppress comments("SC2068") from "bash/shellcheck/shellcheck-directives";

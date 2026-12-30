@@ -1,0 +1,4 @@
+match d: dict {
+    count(keys: constant) > 5000
+};
+emit d;

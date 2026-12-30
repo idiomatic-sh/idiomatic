@@ -1,0 +1,4 @@
+match id: "package-identifier" {
+    parent "import-spec"
+} where id.static_name excludes "^[a-z][a-z0-9]{0,}$";
+emit id suppress comments("import-alias-naming") from "go/revive/revive-directives";

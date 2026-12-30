@@ -1,0 +1,17 @@
+[[cases]]
+name = "echo-flag-posix-sh"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\necho -n hi\n" }
+expected = [{ rule = "SC3037", file = "case.sh", start = 15, end = 17 }]
+
+[[cases]]
+name = "echo-flag-bash-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho -n hi\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\n# shellcheck disable=SC3037\necho -n hi\n" }
+expected = []

@@ -1,0 +1,9 @@
+match "method-declaration" {
+    receiver: "parameter-list" {
+        has "parameter-declaration" {
+            name: id: "identifier"
+        }
+    },
+    body: "block"
+} where id.text != "_" and id.binding_reads = 0 and id.binding_writes = 0;
+emit id suppress comments("unused-receiver") from "go/revive/revive-directives";

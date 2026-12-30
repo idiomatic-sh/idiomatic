@@ -1,0 +1,80 @@
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+
+match rp: @pair {
+    value: "block-node" {
+        has "block-sequence" {
+            has "block-sequence-item" {
+                has req: "flow-node" | "block-node" where req.string_decoded != ""
+            }
+        }
+    },
+    parent schema: @mapping {
+        has pp: @pair {
+            value: "block-node" | "flow-node" {
+                has props: @mapping {
+                    not exists has prop: @pair where prop.static_name = req.string_decoded
+                }
+            }
+        } where pp.static_name = "properties",
+        not exists has comp: @pair where comp.static_name in ["allOf", "oneOf", "anyOf", "$ref"]
+    },
+    ancestor "document" { has "block-node" | "flow-node" { has root_map: @mapping {
+        has oa: @pair where oa.static_name in ["openapi", "swagger"]
+    } } }
+} where rp.static_name = "required";
+emit req;
+
+match rp: @pair {
+    value: "flow-node" {
+        has "flow-sequence" {
+            has req: "flow-node" | "block-node" where req.string_decoded != ""
+        }
+    },
+    parent schema: @mapping {
+        has pp: @pair {
+            value: "block-node" | "flow-node" {
+                has props: @mapping {
+                    not exists has prop: @pair where prop.static_name = req.string_decoded
+                }
+            }
+        } where pp.static_name = "properties",
+        not exists has comp: @pair where comp.static_name in ["allOf", "oneOf", "anyOf", "$ref"]
+    },
+    ancestor "document" { has "block-node" | "flow-node" { has root_map: @mapping {
+        has oa: @pair where oa.static_name in ["openapi", "swagger"]
+    } } }
+} where rp.static_name = "required";
+emit req;
+
+match rp: @pair {
+    value: "block-node" {
+        has "block-sequence" {
+            has "block-sequence-item" {
+                has req: "flow-node" | "block-node" where req.string_decoded != ""
+            }
+        }
+    },
+    parent schema: @mapping {
+        not exists has pp: @pair where pp.static_name in ["properties", "allOf", "oneOf", "anyOf", "$ref"]
+    },
+    ancestor "document" { has "block-node" | "flow-node" { has root_map: @mapping {
+        has oa: @pair where oa.static_name in ["openapi", "swagger"]
+    } } }
+} where rp.static_name = "required";
+emit keyed(rp, schema);
+
+match rp: @pair {
+    value: "flow-node" {
+        has "flow-sequence" {
+            has req: "flow-node" | "block-node" where req.string_decoded != ""
+        }
+    },
+    parent schema: @mapping {
+        not exists has pp: @pair where pp.static_name in ["properties", "allOf", "oneOf", "anyOf", "$ref"]
+    },
+    ancestor "document" { has "block-node" | "flow-node" { has root_map: @mapping {
+        has oa: @pair where oa.static_name in ["openapi", "swagger"]
+    } } }
+} where rp.static_name = "required";
+emit keyed(rp, schema);

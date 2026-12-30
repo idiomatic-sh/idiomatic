@@ -1,0 +1,14 @@
+match t: token "text-span" {
+    parent text {
+        parent paragraph
+    }
+} where t.line_head = true
+    and t.text matches "^#+[^# \t].*#\s*$"
+    and t.text excludes "\\#\s*$";
+emit t suppress comments("MD020", "no-missing-space-closed-atx") from "markdown/markdownlint/directives";
+
+match h: heading {
+    has token "atx-open"
+} where h.op = "atx-open"
+    and h.string_decoded matches "[^ \t\\]#+$";
+emit h suppress comments("MD020", "no-missing-space-closed-atx") from "markdown/markdownlint/directives";

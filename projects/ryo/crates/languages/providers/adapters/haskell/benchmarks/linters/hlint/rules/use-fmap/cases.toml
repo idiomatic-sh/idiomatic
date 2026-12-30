@@ -1,0 +1,17 @@
+[[cases]]
+name = "liftM-unqualified"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nimport Control.Monad (liftM)\nfoo = liftM show\n" }
+expected = [{ rule = "use-fmap", file = "Case.hs", start = 53, end = 58 }]
+
+[[cases]]
+name = "fmap-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo = fmap show\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use fmap\" #-}\nmodule Case where\nimport Control.Monad (liftM)\nfoo = liftM show\n" }
+expected = []

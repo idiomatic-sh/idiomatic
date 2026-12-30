@@ -1,0 +1,24 @@
+[[cases]]
+name = "padding-overrides-padding-left"
+files = { "a.css" = "a { padding-left: 10px; padding: 20px; }\n" }
+expected = [{ file = "a.css", start = 24, end = 31 }]
+
+[[cases]]
+name = "border-overrides-border-top-width"
+files = { "a.css" = "a { border-top-width: 1px; border: 2px solid red; }\n" }
+expected = [{ file = "a.css", start = 27, end = 33 }]
+
+[[cases]]
+name = "background-overrides-background-color"
+files = { "a.css" = "a { background-color: red; background: blue; }\n" }
+expected = [{ file = "a.css", start = 27, end = 37 }]
+
+[[cases]]
+name = "shorthand-before-longhand-ok"
+files = { "a.css" = "a { padding: 20px; padding-left: 10px; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "a {\n  padding-left: 10px;\n  /* stylelint-disable-next-line declaration-block-no-shorthand-property-overrides */\n  padding: 20px;\n}\n" }
+expected = []

@@ -1,27 +1,70 @@
-//! Public query run entry contracts.
+//! Public SDK contracts for compiling and executing single-file, streaming, and multi-file queries.
 
 use super::errors::RunError;
-use super::types::{RunReport, RunRequest, Runner};
+use super::types::{
+    BatchPath, CompiledMultiFileQuery, CompiledQuery, FileDelivery, FileIndex, LoadedSourceFile,
+    MultiFilePackSpec, MultiFileRunReport, MultiFileRunRequest, QueryPackSpec, RunReport,
+    RunRequest, SdkHitChunk, StreamRunReport, StreamRunRequest,
+};
 
-/// Executes a tabular query under the caller's memory budget.
-pub trait RunEntryServicePort: Send + Sync {
-    /// Run the checked request.
+/// On-demand per-file loader invoked by streaming workers inside the engine's in-flight byte budget.
+pub trait FileLoaderServicePort: Send + Sync {
+    /// Load raw source bytes and file-context metadata for `(index, path)`.
     ///
     /// # Errors
-    /// Returns the path, query, budget or I/O failure reported during execution.
-    fn run(&self, request: RunRequest) -> Result<RunReport, RunError>;
+    /// Return [`RunError::LoaderFailed`] to abort batch execution cleanly.
+    fn load_file(&self, index: FileIndex, path: &BatchPath) -> Result<LoadedSourceFile, RunError>;
 }
 
-impl<U: RunEntryServicePort> Runner<U> {
-    /// Runs one or more RyoQL queries over a repository held to the configured memory budget and
-    /// returns the formatted tabular [`RunReport`].
+/// Thread-safe per-file streaming findings sink receiving bounded mid-file chunks and completed files.
+pub trait QuerySinkServicePort: Send + Sync {
+    /// Consume one bounded mid-file chunk of finalized hits for `file_index` before file completion.
     ///
     /// # Errors
+    /// Return [`RunError::SinkFailed`] to abort batch execution cleanly.
+    fn on_file_chunk(&self, file_index: FileIndex, hits: SdkHitChunk<'_>) -> Result<(), RunError>;
+
+    /// Consume one completed file's acceptance, remaining tail hits, diagnostics, and per-file counters.
     ///
-    /// Returns [`RunError`] when the request has zero queries, the root path is non-UTF-8, any
-    /// query fails heading validation or execution, the memory budget is exceeded, or a
-    /// repository/memory port fails.
-    pub fn run(&self, request: RunRequest) -> Result<RunReport, RunError> {
-        self.inner.run(request)
-    }
+    /// # Errors
+    /// Return [`RunError::SinkFailed`] to abort batch execution cleanly.
+    fn on_file(&self, delivery: FileDelivery) -> Result<(), RunError>;
+}
+
+/// Execute single-file, streaming, and 2-stage multi-file queries through the SDK boundary.
+pub trait RunEntryServicePort {
+    /// On-demand streaming file loader handle injected at SDK construction.
+    type Loader: FileLoaderServicePort;
+    /// Streaming per-file findings sink handle injected at SDK construction.
+    type Sink: QuerySinkServicePort;
+
+    /// Validate and compile a Stage-1 rule pack against the bound language provider.
+    ///
+    /// # Errors
+    /// Returns [`RunError::InvalidSpec`] or [`RunError::Compile`] on malformed rules or plans.
+    fn compile(&self, spec: QueryPackSpec) -> Result<CompiledQuery, RunError>;
+
+    /// Validate and compile a 2-stage multi-file rule pack against the bound language provider.
+    ///
+    /// # Errors
+    /// Returns [`RunError`] on invalid specs, schema collisions, planning, or compilation errors.
+    fn compile_multi(&self, spec: MultiFilePackSpec) -> Result<CompiledMultiFileQuery, RunError>;
+
+    /// Check `request` at the edge schema boundary and evaluate an in-memory source file batch.
+    ///
+    /// # Errors
+    /// Returns [`RunError`] when the input batch is empty, any path is blank, or execution fails.
+    fn run(&self, request: RunRequest) -> Result<RunReport, RunError>;
+
+    /// Validate `request` at the edge boundary and stream every file's outcome through `Sink`.
+    ///
+    /// # Errors
+    /// Returns [`RunError`] when the batch is empty, any path is blank, or loading/execution/sink fails.
+    fn run_stream(&self, request: StreamRunRequest) -> Result<StreamRunReport, RunError>;
+
+    /// Validate `request` at the edge boundary and execute Stage-1 + Stage-2 comparison.
+    ///
+    /// # Errors
+    /// Returns [`RunError`] when validation, hosted table checks, or Stage-1/Stage-2 execution fails.
+    fn run_multi(&self, request: MultiFileRunRequest) -> Result<MultiFileRunReport, RunError>;
 }

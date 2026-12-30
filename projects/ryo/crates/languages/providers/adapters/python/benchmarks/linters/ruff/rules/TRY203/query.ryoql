@@ -1,0 +1,49 @@
+match t: try {
+    handlers: h: "except-handler" {
+        body: r: raise { not exists exc: _, not exists cause: _ }
+    }
+} where r.field_index = 0;
+emit h suppress comments("TRY203", "TRY302") from "python/ruff/noqa-directives";
+
+match t: try {
+    handlers: h: "except-handler" {
+        name: a: element identifier,
+        body: r: raise { not exists cause: _, exc: e: name }
+    }
+} where r.field_index = 0 and a.static_name = e.static_name;
+emit h suppress comments("TRY203", "TRY302") from "python/ruff/noqa-directives";
+
+match h: "except-handler" {
+    parent t: try {
+        handlers: "except-handler" { body: s: except raise }
+    }
+} where s.field_index = 0;
+exclude h;
+
+match h: "except-handler" {
+    parent t: try {
+        handlers: "except-handler" { body: r: raise { cause: _ } }
+    }
+} where r.field_index = 0;
+exclude h;
+
+match h: "except-handler" {
+    parent t: try {
+        handlers: "except-handler" { not exists name: element _, body: r: raise { exc: _ } }
+    }
+} where r.field_index = 0;
+exclude h;
+
+match h: "except-handler" {
+    parent t: try {
+        handlers: "except-handler" { body: r: raise { exc: except name } }
+    }
+} where r.field_index = 0;
+exclude h;
+
+match h: "except-handler" {
+    parent t: try {
+        handlers: "except-handler" { name: a: element identifier, body: r: raise { exc: e: name } }
+    }
+} where r.field_index = 0 and a.static_name != e.static_name;
+exclude h;

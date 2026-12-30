@@ -1,5 +1,0 @@
-mod child;
-
-pub fn run() {
-    child::answer();
-}

@@ -1,0 +1,19 @@
+[[cases]]
+name = "static-and-default"
+files = { "sample/src/nested/interface.rs" = "trait Reservoir {\n    fn read(key: Key) -> Value;\n    fn ready() -> bool { true }\n    fn write(&mut self, value: Value);\n    fn into_bytes(self) -> Vec<u8>;\n    fn poll(self: Pin<&mut Self>);\n    fn project(&self) -> Item;\n    const SIZE: usize;\n}\n" }
+expected = [{ file = "sample/src/nested/interface.rs", start = 22, end = 49 }, { file = "sample/src/nested/interface.rs", start = 54, end = 81 }]
+
+[[cases]]
+name = "construction"
+files = { "demo/src/port.rs" = "trait Plain { fn new(source: Source) -> Self; }\ntrait Fallible { fn new(source: Source) -> Result<Self, Error>; }\ntrait Maybe { fn new() -> Option<Self>; }\ntrait Other { fn new(source: Source) -> Record; }\ntrait Accident { fn new() -> Result<Record, Self>; }\ntrait Factory { fn fresh() -> Self; }\ntrait Handle { type Output; fn new() -> Self::Output; }\n" }
+expected = [{ file = "demo/src/port.rs", start = 170, end = 203 }, { file = "demo/src/port.rs", start = 223, end = 256 }, { file = "demo/src/port.rs", start = 275, end = 294 }, { file = "demo/src/port.rs", start = 325, end = 350 }]
+
+[[cases]]
+name = "selected-implementation"
+files = { "demo/src/entry.rs" = "trait Drain {\n    type Work;\n    fn new(source: Source) -> Self;\n    fn deliver<'a>(&'a mut self, row: &'a Self::Work);\n    fn close(self);\n}\n" }
+expected = []
+
+[[cases]]
+name = "feature-selection"
+files = { "demo/src/lib.rs" = "#[cfg(all(test, not(miri)))]\ntrait Test { fn build(); }\n#[cfg(any(test))]\ntrait Fixture { fn build(); }\n#[cfg(any(test, feature = \"preview\"))]\ntrait Live { fn build(); }\n" }
+expected = [{ file = "demo/src/lib.rs", start = 156, end = 167 }]

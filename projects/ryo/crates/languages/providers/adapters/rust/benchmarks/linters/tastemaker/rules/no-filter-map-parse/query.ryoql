@@ -1,0 +1,19 @@
+match "method-call-expr" {
+    "name-ref": nr: "name-ref" where nr.text = "filter_map",
+    "arg-list": "arg-list" {
+        contains "method-call-expr" {
+            "name-ref": p: "name-ref" where p.text = "parse"
+        }
+    }
+};
+emit nr;
+
+match "method-call-expr" {
+    "name-ref": nr: "name-ref" where nr.text = "filter_map",
+    "arg-list": "arg-list" {
+        contains "path-segment" {
+            "name-ref": p: "name-ref" where p.text in ["parse", "from_str"]
+        }
+    }
+};
+emit nr;

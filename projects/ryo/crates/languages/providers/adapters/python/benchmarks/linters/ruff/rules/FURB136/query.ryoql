@@ -1,0 +1,11 @@
+match e: "if-exp" {
+    test: c: compare {
+        count(comparators: _) = 1,
+        left: l: _,
+        first comparators: r: _
+    } where c.op in ["less", "lessequal", "greater", "greaterequal"],
+    first body: b: _,
+    first orelse: o: _
+} where ((b.expression_key = l.expression_key and o.expression_key = r.expression_key)
+     or (b.expression_key = r.expression_key and o.expression_key = l.expression_key));
+emit e suppress comments("FURB136") from "python/ruff/noqa-directives";

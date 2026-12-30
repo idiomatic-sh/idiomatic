@@ -1,0 +1,7 @@
+match p: pipeline {
+    has c2: command {
+        after c1: command where c1.static_name = "echo",
+        argument: w: word where w.static_name in ["-c", "-m"]
+    } where c2.static_name = "wc"
+};
+emit p suppress comments("SC2000") from "bash/shellcheck/shellcheck-directives";

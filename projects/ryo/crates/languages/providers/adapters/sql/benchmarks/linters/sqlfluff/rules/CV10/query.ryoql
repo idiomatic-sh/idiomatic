@@ -1,0 +1,4 @@
+match s: token "single-quoted-string" | "double-quoted-string"
+    where first_in_file(count_matches(s.text, "^[rRbBeEnNuU]*'"))
+          != count_matches(s.text, "^[rRbBeEnNuU]*'");
+emit s suppress comments("CV10") from "sql/sqlfluff/sqlfluff-directives";

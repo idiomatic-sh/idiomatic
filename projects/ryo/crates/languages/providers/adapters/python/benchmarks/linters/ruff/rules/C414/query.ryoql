@@ -1,0 +1,131 @@
+match c1: call {
+    func: f1: name | attribute,
+    contains c2: call {
+        func: f2: name | attribute,
+        parent element "call-arguments"
+    }
+} where c2.field_index = 0
+  and f1.qualified_name in ["builtins.set", "builtins.sorted", "builtins.list", "builtins.tuple"]
+  and (
+    (f1.qualified_name in ["builtins.set", "builtins.sorted"] and f2.qualified_name in ["builtins.list", "builtins.tuple", "builtins.reversed"])
+    or (f1.qualified_name = "builtins.set" and f2.qualified_name in ["builtins.set", "builtins.sorted"])
+    or (f1.qualified_name in ["builtins.list", "builtins.tuple"] and f2.qualified_name in ["builtins.list", "builtins.tuple"])
+  );
+emit c1 suppress comments("C414") from "python/ruff/noqa-directives";
+
+match c1: call {
+    func: f1: name | attribute,
+    not exists contains outside(call) keyword,
+    contains c2: call {
+        func: f2: name | attribute,
+        not exists contains outside(call) keyword,
+        parent element "call-arguments"
+    }
+} where c2.field_index = 0
+  and f1.qualified_name = "builtins.sorted"
+  and f2.qualified_name = "builtins.sorted";
+emit c1 suppress comments("C414") from "python/ruff/noqa-directives";
+
+match c1: call {
+    func: f1: name | attribute,
+    first has element "call-arguments" {
+        first has c2: call {
+            func: f2: name | attribute,
+            first has element "call-arguments" {
+                has kw2: keyword {
+                    arg: a2: element identifier,
+                    value: v2: _
+                }
+            }
+        },
+        has kw1: keyword {
+            arg: a1: element identifier,
+            value: v1: _
+        }
+    }
+} where c2.field_index = 0
+  and f1.qualified_name = "builtins.sorted"
+  and f2.qualified_name = "builtins.sorted"
+  and a1.text = a2.text
+  and v1.expression_key = v2.expression_key;
+emit c1 suppress comments("C414") from "python/ruff/noqa-directives";
+
+match c1: call {
+    func: f1: name | attribute,
+    first has element "call-arguments" {
+        first has c2: call {
+            func: f2: name | attribute,
+            first has element "call-arguments" {
+                has kw2: keyword {
+                    arg: a2: element identifier,
+                    value: v2: _
+                }
+            }
+        },
+        has kw1: keyword {
+            arg: a1: element identifier,
+            value: v1: _
+        }
+    }
+} where c2.field_index = 0
+  and f1.qualified_name = "builtins.sorted"
+  and f2.qualified_name = "builtins.sorted"
+  and a1.text = a2.text
+  and v1.expression_key != v2.expression_key;
+exclude c1;
+
+match c1: call {
+    func: f1: name | attribute,
+    first has element "call-arguments" {
+        not exists has keyword { arg: a1: element identifier where a1.text = "key" },
+        first has c2: call {
+            func: f2: name | attribute,
+            first has element "call-arguments" {
+                has kw2: keyword { arg: a2: element identifier where a2.text = "key" }
+            }
+        }
+    }
+} where c2.field_index = 0 and f1.qualified_name = "builtins.sorted" and f2.qualified_name = "builtins.sorted";
+exclude c1;
+
+match c1: call {
+    func: f1: name | attribute,
+    first has element "call-arguments" {
+        has kw1: keyword { arg: a1: element identifier where a1.text = "key" },
+        first has c2: call {
+            func: f2: name | attribute,
+            first has element "call-arguments" {
+                not exists has keyword { arg: a2: element identifier where a2.text = "key" }
+            }
+        }
+    }
+} where c2.field_index = 0 and f1.qualified_name = "builtins.sorted" and f2.qualified_name = "builtins.sorted";
+exclude c1;
+
+match c1: call {
+    func: f1: name | attribute,
+    first has element "call-arguments" {
+        not exists has keyword { arg: a1: element identifier where a1.text = "reverse" },
+        first has c2: call {
+            func: f2: name | attribute,
+            first has element "call-arguments" {
+                has kw2: keyword { arg: a2: element identifier where a2.text = "reverse" }
+            }
+        }
+    }
+} where c2.field_index = 0 and f1.qualified_name = "builtins.sorted" and f2.qualified_name = "builtins.sorted";
+exclude c1;
+
+match c1: call {
+    func: f1: name | attribute,
+    first has element "call-arguments" {
+        has kw1: keyword { arg: a1: element identifier where a1.text = "reverse" },
+        first has c2: call {
+            func: f2: name | attribute,
+            first has element "call-arguments" {
+                not exists has keyword { arg: a2: element identifier where a2.text = "reverse" }
+            }
+        }
+    }
+} where c2.field_index = 0 and f1.qualified_name = "builtins.sorted" and f2.qualified_name = "builtins.sorted";
+exclude c1;

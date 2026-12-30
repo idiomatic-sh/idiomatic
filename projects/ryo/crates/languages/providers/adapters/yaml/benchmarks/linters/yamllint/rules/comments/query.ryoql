@@ -1,0 +1,10 @@
+match c: token comment
+where c.text matches "^#+[^ #\r\n]"
+  and (c.start > 0 or c.text excludes "^#!");
+emit c suppress comments("comments") from "yaml/yamllint/yamllint-directives";
+
+match c: token comment
+where c.start > len(leading_gap(c))
+  and leading_gap(c) excludes "\n|\r"
+  and len(leading_gap(c)) < 2;
+emit c suppress comments("comments") from "yaml/yamllint/yamllint-directives";

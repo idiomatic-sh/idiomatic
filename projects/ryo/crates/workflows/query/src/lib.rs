@@ -2,13 +2,11 @@
 #![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
 
 mod application;
-mod domain;
-pub mod factory;
-pub mod inbound;
-mod outbound;
-
 #[cfg(test)]
 pub(crate) mod cases;
-
-#[cfg(test)]
-pub(crate) mod cases_test;
+mod domain;
+/// Construct the query workflow with caller-selected ports.
+pub mod factory;
+/// Inbound query execution use cases.
+pub mod inbound;
+mod outbound;

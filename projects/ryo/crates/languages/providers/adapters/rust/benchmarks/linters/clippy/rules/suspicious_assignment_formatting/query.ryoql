@@ -1,0 +1,4 @@
+import pattern prefix from "rust/clippy/prefix";
+match n: "bin-expr" { lhs: a: _, op: op: token eq, rhs: b: @prefix { expr: x: _ } }
+where op.end = b.start;
+emit gap(a,x) suppress attributes("clippy::suspicious_assignment_formatting,clippy::suspicious,clippy::all");

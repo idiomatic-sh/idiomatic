@@ -1,0 +1,2 @@
+match n: token comment where n.matches = "^#!" and n.file_executable = 0;
+emit n suppress comments("EXE001") from "python/ruff/noqa-directives";

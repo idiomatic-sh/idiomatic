@@ -1,0 +1,19 @@
+[[cases]]
+name = "self-equality-column"
+files = { "a.sql" = "SELECT a FROM t WHERE a = a;\n" }
+expected = [{ file = "a.sql", start = 22, end = 27 }]
+
+[[cases]]
+name = "self-comparison-different-col-ok"
+files = { "a.sql" = "SELECT a FROM t WHERE a = b;\n" }
+expected = []
+
+[[cases]]
+name = "column-equals-literal-ok"
+files = { "a.sql" = "SELECT a FROM t WHERE a = 1;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT a FROM t WHERE a = a; -- noqa: ST10\n" }
+expected = []

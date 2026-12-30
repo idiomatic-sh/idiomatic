@@ -1,0 +1,30 @@
+[[cases]]
+name = "single-item-alias-braces-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  alias MyApp.{Foo}
+end
+""" }
+expected = [
+  { rule = "readability-unnecessary-alias-expansion", file = "lib/demo.ex", line = 2 },
+]
+
+[[cases]]
+name = "multi-item-or-plain-alias-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  alias MyApp.Foo
+  alias MyApp.{Bar, Baz}
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  # credo:disable-for-next-line Credo.Check.Readability.UnnecessaryAliasExpansion
+  alias MyApp.{Foo}
+end
+""" }
+expected = []

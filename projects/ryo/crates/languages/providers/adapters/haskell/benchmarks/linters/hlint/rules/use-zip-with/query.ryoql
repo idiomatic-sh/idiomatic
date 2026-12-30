@@ -1,0 +1,18 @@
+match a: apply {
+    function: apply {
+        function: m: variable where m.qualified_name = "Prelude.map",
+        argument: parens {
+            expression: apply {
+                function: u: variable where u.qualified_name = "Prelude.uncurry"
+            }
+        }
+    },
+    argument: parens {
+        expression: apply {
+            function: apply {
+                function: z: variable where z.qualified_name = "Prelude.zip"
+            }
+        }
+    }
+};
+emit a suppress comments("Use zipWith") from "haskell/hlint/hlint-directives";

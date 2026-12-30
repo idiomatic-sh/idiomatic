@@ -1,0 +1,8 @@
+match m: member {
+    value: arr: array {
+        has e: string | number | boolean | null | array | object {
+            after _ by expression_key
+        }
+    }
+} where m.static_name = "enum";
+emit e;

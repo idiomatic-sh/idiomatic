@@ -1,0 +1,17 @@
+[[cases]]
+name = "status-after-echo"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nf() {\n  echo hi || return $?\n}\n" }
+expected = [{ rule = "SC2320", file = "case.sh", start = 38, end = 40 }]
+
+[[cases]]
+name = "status-after-other-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nf() {\n  false || return $?\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nf() {\n  # shellcheck disable=SC2320\n  echo hi || return $?\n}\n" }
+expected = []

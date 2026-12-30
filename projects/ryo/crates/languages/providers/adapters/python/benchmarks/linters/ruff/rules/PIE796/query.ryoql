@@ -1,0 +1,41 @@
+match b: name | attribute {
+    parent element "call-arguments" {
+        parent "class-def" {
+            body: s1: assign { value: v1: _ },
+            body: s2: assign { value: v2: _ }
+        }
+    }
+} where b.qualified_name = "enum.Enum"
+  and s1.start < s2.start
+  and v1.expression_key = v2.expression_key;
+emit s2 suppress comments("PIE796") from "python/ruff/noqa-directives";
+
+match s: assign {
+    value: call { func: f: name | attribute }
+} where f.qualified_name = "enum.auto";
+exclude s;
+
+match s: assign {
+    value: tuple { elts: call { func: f: name | attribute } }
+} where f.qualified_name = "enum.auto";
+exclude s;
+
+match s: assign {
+    value: c: constant
+} where s.file matches "\.pyi$" and c.text = "...";
+exclude s;
+
+match arg2: constant {
+    count(after _) = 1,
+    not exists after keyword,
+    not exists before _,
+    parent element "call-arguments" {
+        parent call {
+            func: f: name | attribute,
+            parent s: assign
+        }
+    }
+} where s.file matches "\.pyi$"
+  and arg2.text = "..."
+  and f.qualified_name in ["typing.cast", "typing_extensions.cast"];
+exclude s;

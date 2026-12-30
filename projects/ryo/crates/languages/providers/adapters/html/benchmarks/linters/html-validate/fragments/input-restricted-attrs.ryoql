@@ -1,0 +1,6 @@
+const INPUT_RESTRICTED_ATTRS = [
+    "accept", "alpha", "alt", "autocapitalize", "autocomplete", "capture", "checked",
+    "colorspace", "dirname", "height", "list", "max", "maxlength", "min", "minlength", "multiple",
+    "pattern", "placeholder", "popovertarget", "popovertargetaction", "readonly", "required",
+    "size", "src", "step", "value", "width"
+];

@@ -1,0 +1,9 @@
+match c: command {
+    name: "command-name" {
+        has w: word where w.static_name = "alias"
+    },
+    argument: arg: concatenation {
+        has rs: "raw-string" where rs.string_decoded matches "\$[1-9@*]"
+    }
+};
+emit rs suppress comments("SC2142") from "bash/shellcheck/shellcheck-directives";

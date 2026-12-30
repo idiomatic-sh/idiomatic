@@ -1,0 +1,23 @@
+match a: "ann-assign" {
+    target: t: name,
+    annotation: ann: name | attribute
+} where t.static_name matches "^_"
+  and t.binding_reads = 0
+  and ann.qualified_name in ["typing.TypeAlias", "typing_extensions.TypeAlias"];
+emit t suppress comments("PYI047") from "python/ruff/noqa-directives";
+
+match "type-alias" {
+    name: t: name
+} where t.static_name matches "^_"
+  and t.binding_reads = 0;
+emit t suppress comments("PYI047") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: "ann-assign" { target: t: name }
+} where t.file excludes "\.pyi$";
+exclude t;
+
+match "class-def" {
+    body: "type-alias" { name: t: name }
+} where t.file excludes "\.pyi$";
+exclude t;

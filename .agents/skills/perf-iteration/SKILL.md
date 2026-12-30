@@ -11,15 +11,25 @@ Bounce between an **outer loop** (whole program) and an **inner loop** (captured
 
 ## Outer loop (whole program)
 
-- **Single-worker (`1w`) first.** Optimize and report `1w` wall time, CPU time, and peak RSS before scaling to multi-worker (`10w`). Multi-core parallelism must never mask single-thread waste. Always include the heaviest real-world corpora per language (for example: TypeScript `vscode`, Python `django` and `dagster`, Rust `polars`).
+Follow this exact 5-step cycle on every performance iteration:
+
+1. **Measure broad + local across all 10 repos** (3 massive repos × 3 languages + TM `projects/ryo`: TypeScript `typescript`/`vscode`/`kibana`, Rust `zed`/`servo`/`rust`, Python `airflow`/`pytorch`/`core`, plus Tastemaker `projects/ryo`). Pick the **single largest real wall/CPU/RSS issue** across all 10 — never wormhole locally on a single repo, and **never use tiny subset proxies** (e.g., 50-file slices) that hide quadratic or RSS blowups.
+2. **Consider RyoQL / `ryo-plan` first.** Before touching the engine, ask whether the bottleneck is a missing RyoQL primitive or compile-time structural law. Any new concept must be added cleanly via a typed interface and compile-time law (zero language or rule leakage).
+3. **Update RyoQL (and rules) if applicable.**
+4. **Fix the engine behind a granular, profiled `*ServicePort` interface.** Decompose hot paths into isolated single-concept ports with forced `Instruments` profiling and delete fragile heuristics rather than stacking them.
+5. **Repeat across all 10 repos** until we beat live upstream `1w` cold wall time, CPU time, and peak RSS across the board with exact parity.
+
+Core invariants:
+
+- **Single-worker (`1w`) first.** Optimize and report `1w` cold wall time, CPU time, and peak RSS before scaling to multi-worker (`10w`). Multi-core parallelism must never mask single-thread waste.
 - **Zero-materialization default.** Do not eagerly materialize full per-file syntax or semantic tables or intern every symbol when rules can evaluate directly over the parsed AST and source bytes. Store compact summaries only when a rule genuinely requires cross-file or project-scope facts (such as comparing directories, files, modules, or classes across file boundaries).
-- **Zero fallbacks in performance paths.** Never treat a fast path or trie as a prefilter in front of a whole-file fallback evaluator. Every rule executes and emits natively through the primary engine, enforced by deleting catch-all interpreters and panicking at compile or startup time on any unhandled construct.
+- **Zero fallbacks in performance paths.** Never treat a fast path or trie as a prefilter in front of a whole-file fallback evaluator, and never leave silent pushdown/screening denylists that punt work to post-walk evaluators. Every rule executes and emits natively through the primary engine, enforced by deleting catch-all interpreters and panicking at compile or startup time on any unhandled construct.
 - **Standalone proof before workspace wiring.** For major engine or algorithmic overhauls, prove the pure new algorithm in an isolated standalone binary (without linking legacy engine or store crates) at exact `0/0` parity and target `1w` speed and RSS before replacing production workspace crates behind the engine port.
 - **Fast iteration builds.** Use a thin-LTO parallel-CGU release profile (`dev-release`) during local perf iteration; reserve single-CGU fat-LTO release builds strictly for final verification and release gates.
-- Run `e2e-shootout --profile-stages --profile-self-time self.tsv` with the corpus arguments. Rank stages by summed thread self time, then inspect rule, operator and point rows separately.
+- Run `e2e-shootout --profile-stages --profile-self-time self.tsv` and `--profile-ryoql` with the full corpus arguments. Rank stages, AST kinds, rules, and clauses by real time/RSS, then inspect rule, operator and point rows separately.
 - Run `e2e-shootout floor --repo-root ROOT --mode LANGUAGE --screen-kinds RULES.json --verify-oracle FINDINGS.jsonl` on the same files. Require zero missed findings when screening by the native syntax kinds listed for each rule.
-- Repeat the uninstrumented gate for wall time, CPU, peak RSS and parity. Use `ryo-profile CASE_DIRECTORY --self-time cut.tsv` to replay the captured Django index-build instrumentation call. It measures the span and counters only. Use the linked engine to profile the index construction itself.
-- **Symmetric corpora:** Keep the same repo count per major language (e.g. 2 complex external giants/lang locally, 1 fast smoke/lang for CI, plus relational dogfood).
+- Repeat the uninstrumented gate for wall time, CPU, peak RSS and parity across all 10 repos.
+- **Symmetric corpora:** Always run all 3 massive repos per language (`typescript`/`vscode`/`kibana`, `zed`/`servo`/`rust`, `airflow`/`pytorch`/`core`) plus Tastemaker `projects/ryo`.
 - **Capture a cut:** Run the full program once to capture real boundary inputs/outputs for the hottest crate(s).
 
 ## Inner loop (hot crate cut)

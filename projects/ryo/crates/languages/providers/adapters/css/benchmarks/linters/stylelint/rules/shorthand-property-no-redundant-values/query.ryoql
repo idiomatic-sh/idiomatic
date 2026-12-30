@@ -1,0 +1,34 @@
+match d: "declaration" {
+    count(value: token except "whitespace-token" | "comment") = 2,
+    not exists value: "function",
+    not exists value: "simple-block",
+    first value: v1: token except "whitespace-token" | "comment",
+    last value: v2: token except "whitespace-token" | "comment"
+} where d.static_name matches "(?i)^(?:margin|margin-block|margin-inline|padding|padding-block|padding-inline|border-color|border-style|border-width|border-radius|border-block-color|border-block-style|border-block-width|border-inline-color|border-inline-style|border-inline-width|gap|grid-gap|overflow|overscroll-behavior|scroll-margin|scroll-margin-block|scroll-margin-inline|scroll-padding|scroll-padding-block|scroll-padding-inline|inset|inset-block|inset-inline)$"
+    and v1.text = v2.text;
+emit span(v1, v2) suppress comments("shorthand-property-no-redundant-values") from "css/stylelint/stylelint-directives";
+
+match d: "declaration" {
+    count(value: token except "whitespace-token" | "comment") = 3,
+    not exists value: "function",
+    not exists value: "simple-block",
+    first value: v1: token except "whitespace-token" | "comment",
+    last value: v3: token except "whitespace-token" | "comment"
+} where d.static_name matches "(?i)^(?:margin|padding|border-color|border-style|border-width|border-radius|scroll-margin|scroll-padding|inset)$"
+    and v1.text = v3.text;
+emit span(v1, v3) suppress comments("shorthand-property-no-redundant-values") from "css/stylelint/stylelint-directives";
+
+match d: "declaration" {
+    count(value: token except "whitespace-token" | "comment") = 4,
+    not exists value: "function",
+    not exists value: "simple-block",
+    first value: v1: token except "whitespace-token" | "comment",
+    value: v2: token except "whitespace-token" | "comment" {
+        prior v1_prev: token except "whitespace-token" | "comment" {
+            prior token "colon-token"
+        }
+    },
+    last value: v4: token except "whitespace-token" | "comment"
+} where d.static_name matches "(?i)^(?:margin|padding|border-color|border-style|border-width|border-radius|scroll-margin|scroll-padding|inset)$"
+    and v2.text = v4.text;
+emit span(v1, v4) suppress comments("shorthand-property-no-redundant-values") from "css/stylelint/stylelint-directives";

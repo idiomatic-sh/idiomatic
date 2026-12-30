@@ -1,0 +1,24 @@
+match outer: call {
+    func: a: attribute {
+        value: inner: call {
+            func: pf: name | attribute,
+            not exists contains outside(call) except keyword {
+                exists after except keyword,
+                parent element "call-arguments"
+            },
+            not exists contains outside(call) except constant | keyword {
+                parent element "call-arguments"
+            },
+            not exists contains outside(call) s1: constant {
+                not exists has element "string-part",
+                parent element "call-arguments"
+            },
+            not exists contains outside(call) s2: constant {
+                has element "string-part",
+                parent element "call-arguments"
+            } where s2.string_decoded not in ["", "."]
+        }
+    },
+    not exists contains outside(call) _ { parent element "call-arguments" }
+} where a.static_name = "resolve" and pf.qualified_name = "pathlib.Path";
+emit outer suppress comments("FURB177") from "python/ruff/noqa-directives";

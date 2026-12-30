@@ -1,0 +1,19 @@
+[[cases]]
+name = "union-same-line-as-left"
+files = { "a.sql" = "SELECT a FROM t1 UNION ALL\nSELECT b FROM t2;\n" }
+expected = [{ file = "a.sql", start = 17, end = 22 }]
+
+[[cases]]
+name = "union-same-line-as-right"
+files = { "a.sql" = "SELECT a FROM t1\nUNION ALL SELECT b FROM t2;\n" }
+expected = [{ file = "a.sql", start = 17, end = 22 }]
+
+[[cases]]
+name = "union-own-line-ok"
+files = { "a.sql" = "SELECT a FROM t1\nUNION ALL\nSELECT b FROM t2;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT a FROM t1 UNION ALL -- noqa: LT11\nSELECT b FROM t2;\n" }
+expected = []

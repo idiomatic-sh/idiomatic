@@ -1,0 +1,5 @@
+match c: command {
+    argument: _,
+    before nxt: command where nxt.static_name not in ["echo", "printf"]
+} where c.static_name = "exec";
+emit c suppress comments("SC2093") from "bash/shellcheck/shellcheck-directives";

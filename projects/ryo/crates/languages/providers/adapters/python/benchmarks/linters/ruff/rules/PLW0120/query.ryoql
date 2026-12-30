@@ -1,0 +1,24 @@
+match for | "async-for" | while {
+    has kw: token "name-token" where kw.text = "else",
+    not exists body: break,
+    not exists body: except "function-def" | "async-function-def" | "class-def" | lambda | for | "async-for" | while {
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda | for | "async-for" | while) break
+    }
+};
+emit kw suppress comments("PLW0120") from "python/ruff/noqa-directives";
+
+match for | "async-for" | while {
+    has kw: token "name-token" where kw.text = "else",
+    body: for | "async-for" | while { orelse: break }
+};
+exclude kw;
+
+match for | "async-for" | while {
+    has kw: token "name-token" where kw.text = "else",
+    body: for | "async-for" | while {
+        orelse: except "function-def" | "async-function-def" | "class-def" | lambda | for | "async-for" | while {
+            contains outside("function-def" | "async-function-def" | "class-def" | lambda | for | "async-for" | while) break
+        }
+    }
+};
+exclude kw;

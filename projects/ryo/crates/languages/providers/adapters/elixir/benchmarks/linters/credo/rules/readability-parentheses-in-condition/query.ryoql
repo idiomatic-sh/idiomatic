@@ -1,0 +1,7 @@
+match c: call {
+    target: t: identifier where t.static_name in ["if", "unless"],
+    has arguments {
+        has b: block { not exists prior _ }
+    }
+};
+emit b suppress comments("Credo.Check.Readability.ParenthesesInCondition") from "elixir/credo/credo-directives";

@@ -1,0 +1,8 @@
+match e: "element" where e.qualified_name = "html:title";
+emit e suppress comments("empty-title") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    has t: text
+} where e.qualified_name = "html:title"
+    and t.string_decoded matches "\S";
+exclude e;

@@ -1,0 +1,7 @@
+match f: "function-definition" {
+    name: n: word where n.binding_reads = 0,
+    ancestor program {
+        has command
+    }
+};
+emit f suppress comments("SC2329") from "bash/shellcheck/shellcheck-directives";

@@ -1,0 +1,39 @@
+match b: "bin-op" {
+    left: m: name | attribute
+} where b.op = "vbar"
+  and m.qualified_name in [
+      "typing.Never", "typing.NoReturn",
+      "typing_extensions.Never", "typing_extensions.NoReturn",
+      "_typeshed.Never", "_typeshed.NoReturn"
+  ];
+emit m suppress comments("RUF020") from "python/ruff/noqa-directives";
+
+match b: "bin-op" {
+    right: m: name | attribute
+} where b.op = "vbar"
+  and m.qualified_name in [
+      "typing.Never", "typing.NoReturn",
+      "typing_extensions.Never", "typing_extensions.NoReturn",
+      "_typeshed.Never", "_typeshed.NoReturn"
+  ];
+emit m suppress comments("RUF020") from "python/ruff/noqa-directives";
+
+match subscript {
+    first value: u: name | attribute,
+    slice: tuple {
+        count(elts: _) > 1,
+        elts: m: name | attribute
+    }
+} where u.qualified_name in ["typing.Union", "typing_extensions.Union", "_typeshed.Union"]
+  and m.qualified_name in [
+      "typing.Never", "typing.NoReturn",
+      "typing_extensions.Never", "typing_extensions.NoReturn",
+      "_typeshed.Never", "_typeshed.NoReturn"
+  ];
+emit m suppress comments("RUF020") from "python/ruff/noqa-directives";
+
+match call {
+    func: f: name | attribute,
+    contains keyword { first value: _ { contains m: name | attribute } }
+} where f.qualified_name = "builtins.bool";
+exclude m;

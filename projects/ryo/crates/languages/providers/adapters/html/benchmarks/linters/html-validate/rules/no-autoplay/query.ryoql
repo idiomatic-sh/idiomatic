@@ -1,0 +1,4 @@
+match a: attribute {
+    parent e: "element" where e.qualified_name in ["html:audio", "html:video"]
+} where a.static_name = "autoplay";
+emit a suppress comments("no-autoplay") from "html/html-validate/html-validate-directives";

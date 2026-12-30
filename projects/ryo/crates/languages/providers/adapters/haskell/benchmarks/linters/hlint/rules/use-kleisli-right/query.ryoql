@@ -1,0 +1,12 @@
+match l: lambda {
+    patterns: patterns {
+        count(has _) = 1,
+        has p: variable where p.binding_reads = 1
+    },
+    expression: i: infix {
+        "left-operand": apply {
+            argument: a: variable
+        }
+    } where i.op = ">>="
+} where a.binding_id = p.binding_id;
+emit l suppress comments("Use >=>") from "haskell/hlint/hlint-directives";

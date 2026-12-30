@@ -1,0 +1,9 @@
+import pattern posix_sh from "bash/shellcheck/posix-sh";
+
+match c: command {
+    ancestor @posix_sh,
+    argument: w: word {
+        has tok: token "word-lex" where tok.matches = "^-[a-zA-Z]*[aAdDeinNpstu]"
+    }
+} where c.static_name = "read";
+emit w suppress comments("SC3045") from "bash/shellcheck/shellcheck-directives";

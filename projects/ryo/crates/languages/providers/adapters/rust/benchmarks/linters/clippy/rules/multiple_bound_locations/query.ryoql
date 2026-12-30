@@ -1,0 +1,17 @@
+match "fn" {
+    has "generic-param-list" { has "type-param" { has n: name, has "type-bound-list" { has _ } } },
+    has "where-clause" { has "where-pred" { has t: "path-type", has "type-bound-list" { has _ } } }
+} where n.text = t.text;
+emit n suppress attributes("clippy::multiple_bound_locations,clippy::style,clippy::all");
+
+match "fn" {
+    has "generic-param-list" { has "lifetime-param" { has n: lifetime, has "type-bound-list" { has _ } } },
+    has "where-clause" { has "where-pred" { has t: lifetime, has "type-bound-list" { has _ } } }
+} where n.text = t.text;
+emit n suppress attributes("clippy::multiple_bound_locations,clippy::style,clippy::all");
+
+match "fn" {
+    has "generic-param-list" { has "type-param" { has n: name, has "type-bound-list" { has _ } } },
+    has "where-clause" { has wp: "where-pred" { has t: "path-type", has "for-binder" } }
+} where n.text = t.text;
+emit n suppress attributes("clippy::multiple_bound_locations,clippy::style,clippy::all");

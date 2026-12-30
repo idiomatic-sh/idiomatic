@@ -1,0 +1,42 @@
+match "json-text" {
+    has root_obj: object {
+        exists has oa: member where oa.static_name = "openapi",
+        not exists has sm: member {
+            value: array {
+                has object
+            }
+        } where sm.static_name = "servers"
+    }
+};
+emit root_obj;
+
+match "json-text" {
+    has object {
+        has sm: member {
+            value: array {
+                has srv: object {
+                    not exists has um: member where um.static_name = "url"
+                }
+            }
+        } where sm.static_name = "servers"
+    }
+};
+emit srv;
+
+match "json-text" {
+    has object {
+        has sm: member {
+            value: array {
+                has object {
+                    has um: member {
+                        name: k: string,
+                        value: v: string where v.static_name != "/"
+                            and v.static_name matches "/$"
+                            and v.static_name excludes "\{.*\}"
+                    } where um.static_name = "url"
+                }
+            }
+        } where sm.static_name = "servers"
+    }
+};
+emit k;

@@ -1,0 +1,14 @@
+[[cases]]
+name = "static-generics-and-impl-trait-pass"
+files = { "src/service.rs" = "use crate::Store;\n\npub trait Env: Send + Sync {\n    type Store: Store;\n}\n\npub struct Runner<S> {\n    store: S,\n}\n\nimpl<S: Store> Runner<S> {\n    pub fn count(&self) -> usize {\n        self.store.count()\n    }\n}\n\npub fn run(store: &impl Store) -> usize {\n    store.count()\n}\n" }
+expected = []
+
+[[cases]]
+name = "dyn-in-refs-boxes-arcs-and-bounds-flagged"
+files = { "src/service.rs" = "use std::sync::Arc;\nuse crate::Store;\n\npub struct Holder {\n    pub store: Arc<dyn Store>,\n}\n\npub fn borrow(store: &dyn Store) -> usize {\n    store.count()\n}\n\npub fn boxed(f: Box<dyn Fn(usize) -> usize + Send>) -> usize {\n    f(1)\n}\n" }
+expected = [{ file = "src/service.rs", start = 78, end = 87 }, { file = "src/service.rs", start = 115, end = 124 }, { file = "src/service.rs", start = 178, end = 207 }]
+
+[[cases]]
+name = "tests-and-fixtures-excluded"
+files = { "src/service_test.rs" = "use crate::Store;\n\nfn check(store: &dyn Store) -> usize {\n    store.count()\n}\n" }
+expected = []

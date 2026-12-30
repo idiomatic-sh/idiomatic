@@ -1,0 +1,11 @@
+match arr: array {
+    has e: "simple-expansion" {
+        has "variable-name"
+    }
+};
+emit e suppress comments("SC2206") from "bash/shellcheck/shellcheck-directives";
+
+match arr: array {
+    has e: "command-substitution"
+};
+emit e suppress comments("SC2206") from "bash/shellcheck/shellcheck-directives";

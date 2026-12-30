@@ -1,0 +1,17 @@
+[[cases]]
+name = "pipefail-posix-sh"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\nset -o pipefail\n" }
+expected = [{ rule = "SC3040", file = "case.sh", start = 17, end = 25 }]
+
+[[cases]]
+name = "pipefail-bash-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nset -o pipefail\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\n# shellcheck disable=SC3040\nset -o pipefail\n" }
+expected = []

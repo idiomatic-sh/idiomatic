@@ -1,0 +1,14 @@
+match v: constant {
+    not exists after _,
+    parent element "call-arguments" { parent call { func: f: name | attribute } }
+} where f.qualified_name = "decimal.Decimal" and v.numeric_float = 1;
+emit v suppress comments("RUF032") from "python/ruff/noqa-directives";
+
+match u: "unary-op" {
+    not exists after _,
+    parent element "call-arguments" { parent call { func: f: name | attribute } },
+    contains v: constant,
+    not exists contains except "unary-op" | constant,
+    not exists contains b: "unary-op" where b.op in ["invert", "not"]
+} where u.op in ["plus", "minus"] and f.qualified_name = "decimal.Decimal" and v.numeric_float = 1;
+emit u suppress comments("RUF032") from "python/ruff/noqa-directives";

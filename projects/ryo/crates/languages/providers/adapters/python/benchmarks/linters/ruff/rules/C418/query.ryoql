@@ -1,0 +1,6 @@
+match dict | "dict-comp" {
+    not exists after _,
+    not exists before _,
+    parent element "call-arguments" { parent c: call { func: f: name } }
+} where f.static_name = "dict" and f.qualified_name = "builtins.dict" and f.binding_state = "builtin";
+emit c suppress comments("C418") from "python/ruff/noqa-directives";

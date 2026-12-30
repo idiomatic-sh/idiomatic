@@ -1,0 +1,9 @@
+match d: "declaration" {
+    value: id: token "ident-token"
+} where id.static_name matches "(?i)^-(?:webkit|moz|ms|o)-(?:flex|inline-flex|grid|inline-grid|sticky|grab|grabbing|zoom-in|zoom-out|min-content|max-content|fit-content|fill-available)$";
+emit id suppress comments("value-no-vendor-prefix") from "css/stylelint/stylelint-directives";
+
+match f: "function" {
+    ancestor "declaration"
+} where f.static_name matches "(?i)^-(?:webkit|moz|ms|o)-(?:linear-gradient|radial-gradient|repeating-linear-gradient|repeating-radial-gradient|calc|image-set|cross-fade|element)$";
+emit f suppress comments("value-no-vendor-prefix") from "css/stylelint/stylelint-directives";

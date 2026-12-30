@@ -1,0 +1,6 @@
+match c: "where-clause" | "group-by-clause" | "having-clause" | "order-by-clause" {
+    not exists ancestor "window-spec",
+    last after prev_item: _,
+    first has k: token keyword
+} where k.start_line = prev_item.end_line;
+emit k suppress comments("LT14") from "sql/sqlfluff/sqlfluff-directives";

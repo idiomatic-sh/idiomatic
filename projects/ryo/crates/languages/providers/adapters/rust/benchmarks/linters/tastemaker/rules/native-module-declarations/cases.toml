@@ -1,0 +1,9 @@
+[[cases]]
+name = "external-modules-only"
+files = { "tests/suites.rs" = "//! Native module registration.\n#[path = \"row/contract.rs\"]\nmod contract;\nmod bad {}\nfn unexpected() {}\n" }
+expected = [{ file = "tests/suites.rs", start = 82, end = 84 }, { file = "tests/suites.rs", start = 85, end = 103 }]
+
+[[cases]]
+name = "native-registry"
+files = { "tests/suites.rs" = "//! Native module registration.\n#[path = \"row/contract.rs\"]\nmod contract;\n" }
+expected = []

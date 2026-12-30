@@ -1,0 +1,18 @@
+match b: "block" {
+    not exists has "statement-list",
+    parent "if-statement" | "statement-list"
+};
+emit b suppress comments("empty-block") from "go/revive/revive-directives";
+
+match b: "block" {
+    not exists has "statement-list",
+    parent "for-statement" {
+        not exists has "range-clause"
+    }
+};
+emit b suppress comments("empty-block") from "go/revive/revive-directives";
+
+match s: "expression-switch-statement" | "type-switch-statement" {
+    not exists has "expression-case" | "type-case" | "default-case"
+};
+emit s suppress comments("empty-block") from "go/revive/revive-directives";

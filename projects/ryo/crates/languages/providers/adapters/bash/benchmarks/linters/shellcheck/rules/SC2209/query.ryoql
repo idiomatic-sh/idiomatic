@@ -1,0 +1,4 @@
+match a: "variable-assignment" {
+    value: w: word where w.static_name in ["ls", "pwd", "date", "uname", "whoami", "id", "cat", "grep", "sed", "awk", "find", "head", "tail", "cut", "sort", "uniq", "wc", "tr", "basename", "dirname", "mktemp", "hostname"]
+};
+emit w suppress comments("SC2209") from "bash/shellcheck/shellcheck-directives";

@@ -1,0 +1,23 @@
+[[cases]]
+name = "fold-fmap"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f x = fold (f <$> x)\n" }
+expected = [{ rule = "use-fold-map", file = "Case.hs", start = 26, end = 40 }]
+
+[[cases]]
+name = "fold-flipped-fmap"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f x = fold (x <&> f)\n" }
+expected = [{ rule = "use-fold-map", file = "Case.hs", start = 26, end = 40 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh x = fold x\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use foldMap\" #-}\nmodule Case where\nh f x = fold (f <$> x)\n" }
+expected = []

@@ -1,0 +1,10 @@
+match outer: "binary-operator" {
+    left: inner: "binary-operator" {
+        left: l1: _,
+        right: mid: _
+    } where inner.op = "|>",
+    right: r2: _
+} where outer.op = "|>"
+  and l1.end_line = mid.start_line
+  and mid.end_line = r2.start_line;
+emit outer suppress comments("Credo.Check.Readability.OnePipePerLine") from "elixir/credo/credo-directives";

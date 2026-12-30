@@ -1,0 +1,7 @@
+match a: apply {
+    function: f: variable where f.static_name = "fold",
+    argument: parens {
+        expression: op: infix where op.op in ["<$>", "<&>"]
+    }
+};
+emit a suppress comments("Use foldMap") from "haskell/hlint/hlint-directives";

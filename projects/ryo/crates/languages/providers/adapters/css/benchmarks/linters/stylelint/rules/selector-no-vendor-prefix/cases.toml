@@ -1,0 +1,19 @@
+[[cases]]
+name = "webkit-input-placeholder"
+files = { "a.css" = "input::-webkit-input-placeholder { color: gray; }\n" }
+expected = [{ file = "a.css", start = 7, end = 32 }]
+
+[[cases]]
+name = "moz-selection"
+files = { "a.css" = "::-moz-selection { background: yellow; }\n" }
+expected = [{ file = "a.css", start = 2, end = 16 }]
+
+[[cases]]
+name = "standard-placeholder-ok"
+files = { "a.css" = "input::placeholder { color: gray; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "input::-webkit-input-placeholder { color: gray; } /* stylelint-disable-line selector-no-vendor-prefix */\n" }
+expected = []

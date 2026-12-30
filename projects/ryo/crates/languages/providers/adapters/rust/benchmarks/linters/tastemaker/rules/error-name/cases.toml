@@ -1,0 +1,34 @@
+[[cases]]
+name = "part-error"
+files = { "src/inbound/use_cases/greet/errors.rs" = "//! The `greet` use case's failures.\n\n#[derive(Debug, thiserror::Error)]\npub enum GreetError {\n    EmptyName,\n}\n" }
+expected = []
+
+[[cases]]
+name = "no-enum"
+files = { "src/inbound/use_cases/greet/errors.rs" = "//! The `greet` use case's failures.\n" }
+expected = [{ file = "src/inbound/use_cases/greet/errors.rs", start = 0, end = 37 }]
+
+[[cases]]
+name = "two-enums"
+files = { "src/inbound/use_cases/greet/errors.rs" = "//! The `greet` use case's failures.\n\n#[derive(Debug, thiserror::Error)]\npub enum GreetError {\n    EmptyName,\n}\n\npub enum GreetWarningError {}\n" }
+expected = [{ file = "src/inbound/use_cases/greet/errors.rs", start = 38, end = 111 }, { file = "src/inbound/use_cases/greet/errors.rs", start = 113, end = 142 }]
+
+[[cases]]
+name = "enum-named-error"
+files = { "src/inbound/use_cases/greet/errors.rs" = "pub enum GreetFailure { EmptyName }\n" }
+expected = [{ file = "src/inbound/use_cases/greet/errors.rs", start = 0, end = 35 }]
+
+[[cases]]
+name = "struct-beside-enum"
+files = { "src/inbound/use_cases/greet/errors.rs" = "//! The `greet` use case's failures.\n\n#[derive(Debug, thiserror::Error)]\npub enum GreetError {\n    EmptyName,\n}\n\npub struct Detail;\n" }
+expected = [{ file = "src/inbound/use_cases/greet/errors.rs", start = 113, end = 131 }]
+
+[[cases]]
+name = "alias-beside-enum"
+files = { "src/inbound/use_cases/greet/errors.rs" = "//! The `greet` use case's failures.\n\n#[derive(Debug, thiserror::Error)]\npub enum GreetError {\n    EmptyName,\n}\n\npub type Outcome = Result<(), GreetError>;\n" }
+expected = [{ file = "src/inbound/use_cases/greet/errors.rs", start = 113, end = 155 }]
+
+[[cases]]
+name = "trait-beside-enum"
+files = { "src/inbound/use_cases/greet/errors.rs" = "//! The `greet` use case's failures.\n\n#[derive(Debug, thiserror::Error)]\npub enum GreetError {\n    EmptyName,\n}\n\npub trait Retryable {}\n" }
+expected = [{ file = "src/inbound/use_cases/greet/errors.rs", start = 113, end = 135 }]

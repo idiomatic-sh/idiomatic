@@ -1,0 +1,29 @@
+[[cases]]
+name = "invalid-type-name"
+files = { "a.css" = "@property --foo { syntax: \"<unknown>\"; }\n" }
+expected = [{ file = "a.css", start = 26, end = 37 }]
+
+[[cases]]
+name = "empty-syntax-string"
+files = { "a.css" = "@property --foo { syntax: \"\"; }\n" }
+expected = [{ file = "a.css", start = 26, end = 28 }]
+
+[[cases]]
+name = "transform-list-with-multiplier"
+files = { "a.css" = "@property --foo { syntax: \"<transform-list>+\"; }\n" }
+expected = [{ file = "a.css", start = 26, end = 45 }]
+
+[[cases]]
+name = "valid-universal-syntax"
+files = { "a.css" = "@property --foo { syntax: \"*\"; }\n" }
+expected = []
+
+[[cases]]
+name = "valid-union-syntax"
+files = { "a.css" = "@property --foo { syntax: \"<length>+ | <percentage> | auto\"; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "@property --foo {\n  /* stylelint-disable-next-line syntax-string-no-invalid */\n  syntax: \"<bad>\";\n}\n" }
+expected = []

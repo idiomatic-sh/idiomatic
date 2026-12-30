@@ -1,0 +1,77 @@
+description = "The inbound trait determines which reader roles are required."
+why = "An absent walk constructor must not hide missing reader files. Projects can have independent reader concepts but never own the walk fills service."
+params = { trait = { type = "string", description = "The inbound trait assigned by the provider." }, role = { type = "string", description = "The reader list or the fills service." } }
+query = '''
+param trait: string;
+param role: string;
+let direct-imports = select file from "static-import" where target = "ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort";
+let direct-use-cases = select file from direct-imports where glob_any(file, "{use_case.rs,**/use_case.rs}");
+let direct-flag = extend(from=direct-use-cases, values={"flag": "1"});
+let direct-key = project(from=direct-flag, columns=["flag"]);
+let walk-candidates = select path as file from "filesystem.file" where $trait = "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort";
+let walk-tagged = extend(from=walk-candidates, values={"flag": "1"});
+let legacy-walk = antijoin(left=walk-tagged, right=direct-key, left-on=["flag"], right-on=["flag"]);
+let legacy-walk-files = project(from=legacy-walk, columns=["file"]);
+let reader-files = select path as file from "filesystem.file" where $role = "list" and matches(path, "\A(?:(?:.*/)?use_cases/[^/]+/)?readers(?:\.rs|/.*\.rs)\z");
+let required = union(left=legacy-walk-files, right=reader-files);
+emit required subject "file" key("file");
+'''
+[diagnostic]
+primary = "file"
+message = "This contract requires a reader role."
+help = "Declare the readers beside this contract."
+
+[given]
+include = ["**"]
+exclude = ["tastemaker.toml"]
+params = { trait = "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort", role = "fills" }
+
+[[scenarios]]
+id = "walk"
+scenario = "The assigned walk needs a fills reader before a constructor exists."
+given.files.'second/use_case.rs' = ''
+then.findings = [{ path = "second/use_case.rs" }]
+
+[[scenarios]]
+id = "project"
+scenario = "A project factory is independent of fills."
+given.params = { trait = "ryo_language::project::concepts::provider::interface::ProviderServicePort", role = "fills" }
+given.files.'src/inbound/use_cases/project/factory.rs' = ''
+
+[[scenarios]]
+id = "project-with-readers"
+scenario = "Project readers require their own list."
+given.params = { trait = "ryo_language::project::concepts::provider::interface::ProviderServicePort", role = "list" }
+given.files.'src/inbound/use_cases/project/readers/format.rs' = 'pub(crate) mod service;'
+then.findings = [{ path = "src/inbound/use_cases/project/readers/format.rs" }]
+
+[[scenarios]]
+id = "project-without-fills"
+scenario = "A project reader does not trigger the walk service."
+given.params = { trait = "ryo_language::project::concepts::provider::interface::ProviderServicePort", role = "fills" }
+given.files.'src/inbound/use_cases/project/readers/format.rs' = 'pub(crate) mod service;'
+
+[[scenarios]]
+id = "nested"
+scenario = "A nested concept cannot activate the inbound reader list."
+given.params = { trait = "ryo_language::project::concepts::provider::interface::ProviderServicePort", role = "list" }
+given.files.'src/inbound/use_cases/project/concepts/details/readers/format.rs' = ''
+
+[[scenarios]]
+id = "partial"
+scenario = "Even a non-Rust file keeps the walk scope visible."
+given.files.'partial/notes.txt' = ''
+then.findings = [{ path = "partial/notes.txt" }]
+
+[[scenarios]]
+id = "project-documentation"
+scenario = "A non-source file cannot declare a project reader."
+given.params = { trait = "ryo_language::project::concepts::provider::interface::ProviderServicePort", role = "list" }
+given.files.'use_cases/project/readers/README.md' = ''
+
+[[scenarios]]
+id = "relative"
+scenario = "A project reader activates its list from a relative use-cases root."
+given.params = { trait = "ryo_language::project::concepts::provider::interface::ProviderServicePort", role = "list" }
+given.files.'use_cases/project/readers/format.rs' = ''
+then.findings = [{ path = "use_cases/project/readers/format.rs" }]

@@ -1,0 +1,158 @@
+project-context-mode = "isolated"
+tool = "sqlfluff"
+version = "4.6.1"
+
+# All 81 built-in SQLFluff 4.6.1 rules (ANSI default pack inventory).
+defaults = [
+  "AL01",
+  "AL02",
+  "AL03",
+  "AL04",
+  "AL05",
+  "AL06",
+  "AL07",
+  "AL08",
+  "AL09",
+  "AL10",
+  "AM01",
+  "AM02",
+  "AM03",
+  "AM04",
+  "AM05",
+  "AM06",
+  "AM07",
+  "AM08",
+  "AM09",
+  "BQ01",
+  "CP01",
+  "CP02",
+  "CP03",
+  "CP04",
+  "CP05",
+  "CV01",
+  "CV02",
+  "CV03",
+  "CV04",
+  "CV05",
+  "CV06",
+  "CV07",
+  "CV08",
+  "CV09",
+  "CV10",
+  "CV11",
+  "CV12",
+  "CV13",
+  "JJ01",
+  "LT01",
+  "LT02",
+  "LT03",
+  "LT04",
+  "LT05",
+  "LT06",
+  "LT07",
+  "LT08",
+  "LT09",
+  "LT10",
+  "LT11",
+  "LT12",
+  "LT13",
+  "LT14",
+  "LT15",
+  "OR01",
+  "PG01",
+  "PG02",
+  "RF01",
+  "RF02",
+  "RF03",
+  "RF04",
+  "RF05",
+  "RF06",
+  "RF07",
+  "ST01",
+  "ST02",
+  "ST03",
+  "ST04",
+  "ST05",
+  "ST06",
+  "ST07",
+  "ST08",
+  "ST09",
+  "ST10",
+  "ST11",
+  "ST12",
+  "TQ01",
+  "TQ02",
+  "TQ03",
+  "TQ04",
+  "TQ05",
+]
+
+[query-modules]
+"sql/sqlfluff/sqlfluff-directives" = "fragments/sqlfluff-directives.ryoql"
+"sql/sqlfluff/sql-types" = "fragments/sql-types.ryoql"
+
+[rule-applicability]
+"AL01" = "accepted-syntax"
+"AL02" = "accepted-syntax"
+"AL03" = "accepted-syntax"
+"AL04" = "accepted-syntax"
+"AL05" = "accepted-syntax"
+"AL08" = "accepted-syntax"
+"AL09" = "accepted-syntax"
+"AL10" = "accepted-syntax"
+"AM01" = "accepted-syntax"
+"AM02" = "accepted-syntax"
+"AM03" = "accepted-syntax"
+"AM04" = "accepted-syntax"
+"AM05" = "accepted-syntax"
+"AM06" = "accepted-syntax"
+"AM07" = "accepted-syntax"
+"AM08" = "accepted-syntax"
+"AM09" = "accepted-syntax"
+"CP01" = "accepted-syntax"
+"CP02" = "accepted-syntax"
+"CP03" = "accepted-syntax"
+"CP04" = "accepted-syntax"
+"CP05" = "accepted-syntax"
+"CV01" = "accepted-syntax"
+"CV02" = "accepted-syntax"
+"CV03" = "accepted-syntax"
+"CV04" = "accepted-syntax"
+"CV05" = "accepted-syntax"
+"CV07" = "accepted-syntax"
+"CV08" = "accepted-syntax"
+"CV10" = "accepted-syntax"
+"CV11" = "accepted-syntax"
+"CV12" = "accepted-syntax"
+"LT01" = "accepted-syntax"
+"LT03" = "accepted-syntax"
+"LT04" = "accepted-syntax"
+"LT05" = "accepted-syntax"
+"LT06" = "accepted-syntax"
+"LT07" = "accepted-syntax"
+"LT08" = "accepted-syntax"
+"LT09" = "accepted-syntax"
+"LT10" = "accepted-syntax"
+"LT11" = "accepted-syntax"
+"LT12" = "accepted-syntax"
+"LT13" = "accepted-syntax"
+"LT14" = "accepted-syntax"
+"LT15" = "accepted-syntax"
+"RF01" = "accepted-syntax"
+"RF02" = "accepted-syntax"
+"RF03" = "accepted-syntax"
+"RF04" = "accepted-syntax"
+"RF05" = "accepted-syntax"
+"RF06" = "accepted-syntax"
+"ST01" = "accepted-syntax"
+"ST02" = "accepted-syntax"
+"ST03" = "accepted-syntax"
+"ST04" = "accepted-syntax"
+"ST05" = "accepted-syntax"
+"ST06" = "accepted-syntax"
+"ST07" = "accepted-syntax"
+"ST08" = "accepted-syntax"
+"ST09" = "accepted-syntax"
+"ST10" = "accepted-syntax"
+"ST11" = "accepted-syntax"
+"ST12" = "accepted-syntax"

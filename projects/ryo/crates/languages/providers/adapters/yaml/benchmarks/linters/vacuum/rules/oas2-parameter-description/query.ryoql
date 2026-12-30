@@ -1,0 +1,183 @@
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+
+match "document" {
+    has "block-node" | "flow-node" {
+        has @mapping {
+            has sw: @pair where sw.static_name = "swagger",
+            has paths_p: @pair {
+                value: "block-node" | "flow-node" {
+                    has @mapping {
+                        has @pair {
+                            value: "block-node" | "flow-node" {
+                                has @mapping {
+                                    has params_p: @pair {
+                                        value: "block-node" {
+                                            has "block-sequence" {
+                                                has "block-sequence-item" {
+                                                    has "block-node" | "flow-node" {
+                                                        has param: @mapping {
+                                                            not exists has ref_p: @pair where ref_p.static_name = "$ref",
+                                                            not exists has d: @pair {
+                                                                value: v: "flow-node" | "block-node" where v.string_decoded != ""
+                                                            } where d.static_name = "description"
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } where params_p.static_name = "parameters"
+                                }
+                            }
+                        }
+                    }
+                }
+            } where paths_p.static_name = "paths"
+        }
+    }
+};
+emit param;
+
+match "document" {
+    has "block-node" | "flow-node" {
+        has @mapping {
+            has sw: @pair where sw.static_name = "swagger",
+            has paths_p: @pair {
+                value: "block-node" | "flow-node" {
+                    has @mapping {
+                        has @pair {
+                            value: "block-node" | "flow-node" {
+                                has @mapping {
+                                    has op_p: @pair {
+                                        value: "block-node" | "flow-node" {
+                                            has @mapping {
+                                                has params_p: @pair {
+                                                    value: "block-node" {
+                                                        has "block-sequence" {
+                                                            has "block-sequence-item" {
+                                                                has "block-node" | "flow-node" {
+                                                                    has param: @mapping {
+                                                                        not exists has ref_p: @pair where ref_p.static_name = "$ref",
+                                                                        not exists has d: @pair {
+                                                                            value: v: "flow-node" | "block-node" where v.string_decoded != ""
+                                                                        } where d.static_name = "description"
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                } where params_p.static_name = "parameters"
+                                            }
+                                        }
+                                    } where op_p.static_name in ["get", "put", "post", "delete", "options", "head", "patch"]
+                                }
+                            }
+                        }
+                    }
+                }
+            } where paths_p.static_name = "paths"
+        }
+    }
+};
+emit param;
+
+match "document" {
+    has "block-node" | "flow-node" {
+        has @mapping {
+            has sw: @pair where sw.static_name = "swagger",
+            has paths_p: @pair {
+                value: "block-node" | "flow-node" {
+                    has @mapping {
+                        has @pair {
+                            value: "block-node" | "flow-node" {
+                                has @mapping {
+                                    has params_p: @pair {
+                                        value: "flow-node" {
+                                            has "flow-sequence" {
+                                                has "flow-node" {
+                                                    has param: @mapping {
+                                                        not exists has ref_p: @pair where ref_p.static_name = "$ref",
+                                                        not exists has d: @pair {
+                                                            value: v: "flow-node" | "block-node" where v.string_decoded != ""
+                                                        } where d.static_name = "description"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } where params_p.static_name = "parameters"
+                                }
+                            }
+                        }
+                    }
+                }
+            } where paths_p.static_name = "paths"
+        }
+    }
+};
+emit param;
+
+match "document" {
+    has "block-node" | "flow-node" {
+        has @mapping {
+            has sw: @pair where sw.static_name = "swagger",
+            has paths_p: @pair {
+                value: "block-node" | "flow-node" {
+                    has @mapping {
+                        has @pair {
+                            value: "block-node" | "flow-node" {
+                                has @mapping {
+                                    has op_p: @pair {
+                                        value: "block-node" | "flow-node" {
+                                            has @mapping {
+                                                has params_p: @pair {
+                                                    value: "flow-node" {
+                                                        has "flow-sequence" {
+                                                            has "flow-node" {
+                                                                has param: @mapping {
+                                                                    not exists has ref_p: @pair where ref_p.static_name = "$ref",
+                                                                    not exists has d: @pair {
+                                                                        value: v: "flow-node" | "block-node" where v.string_decoded != ""
+                                                                    } where d.static_name = "description"
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                } where params_p.static_name = "parameters"
+                                            }
+                                        }
+                                    } where op_p.static_name in ["get", "put", "post", "delete", "options", "head", "patch"]
+                                }
+                            }
+                        }
+                    }
+                }
+            } where paths_p.static_name = "paths"
+        }
+    }
+};
+emit param;
+
+match "document" {
+    has "block-node" | "flow-node" {
+        has @mapping {
+            has sw: @pair where sw.static_name = "swagger",
+            has params_p: @pair {
+                value: "block-node" | "flow-node" {
+                    has @mapping {
+                        has @pair {
+                            value: "block-node" | "flow-node" {
+                                has param: @mapping {
+                                    not exists has ref_p: @pair where ref_p.static_name = "$ref",
+                                    not exists has d: @pair {
+                                        value: v: "flow-node" | "block-node" where v.string_decoded != ""
+                                    } where d.static_name = "description"
+                                }
+                            }
+                        }
+                    }
+                }
+            } where params_p.static_name = "parameters"
+        }
+    }
+};
+emit param;

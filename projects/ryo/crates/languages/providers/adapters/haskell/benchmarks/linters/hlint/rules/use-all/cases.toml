@@ -1,0 +1,23 @@
+[[cases]]
+name = "and-map"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf p x = and (map p x)\n" }
+expected = [{ rule = "use-all", file = "Case.hs", start = 26, end = 39 }]
+
+[[cases]]
+name = "null-concat"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = null (concat x)\n" }
+expected = [{ rule = "use-all", file = "Case.hs", start = 24, end = 39 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = and x\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use all\" #-}\nmodule Case where\nf p x = and (map p x)\n" }
+expected = []

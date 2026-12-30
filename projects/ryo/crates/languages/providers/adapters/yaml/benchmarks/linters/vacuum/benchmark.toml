@@ -1,0 +1,6 @@
+name = "vacuum"
+tool = "vacuum"
+version = "0.44.0"
+language = "yaml"
+ruleset = "all"
+description = "vacuum OpenAPI built-in ruleset for YAML specifications"

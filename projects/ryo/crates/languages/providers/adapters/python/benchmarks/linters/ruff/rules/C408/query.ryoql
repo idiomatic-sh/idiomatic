@@ -1,0 +1,12 @@
+match c: call {
+    func: f: name | attribute,
+    not exists contains outside(call) except keyword { parent element "call-arguments" },
+    not exists contains outside(call) keyword { not exists arg: element identifier, parent element "call-arguments" }
+} where f.qualified_name = "builtins.dict";
+emit c suppress comments("C408") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute,
+    not exists contains outside(call) _ { parent element "call-arguments" }
+} where f.qualified_name in ["builtins.list", "builtins.tuple"];
+emit c suppress comments("C408") from "python/ruff/noqa-directives";

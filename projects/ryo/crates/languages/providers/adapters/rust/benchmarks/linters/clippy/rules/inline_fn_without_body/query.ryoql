@@ -1,0 +1,6 @@
+match trait {
+    has "assoc-item-list" {
+        has "fn" { has n: attr, not exists has "block-expr" }
+    }
+} where n.decoration_target = "inline";
+emit n suppress attributes("clippy::inline_fn_without_body,clippy::correctness,clippy::all");

@@ -1,0 +1,4 @@
+match i: impl {
+    not exists has token "for-kw"
+} where i.file glob ["**/types.rs", "types.rs"];
+emit i;

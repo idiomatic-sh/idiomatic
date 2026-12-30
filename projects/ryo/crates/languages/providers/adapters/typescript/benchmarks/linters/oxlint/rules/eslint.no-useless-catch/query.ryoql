@@ -1,0 +1,2 @@
+match "catch-clause" { param: identifier { first has n: token "identifier-token" }, first body: "block-statement" { count(has _) = 1, first body: "throw-statement" { argument: a: identifier } } } where n.text = a.text;
+emit n suppress comments("no-useless-catch") from "typescript/oxlint/eslint-directives";

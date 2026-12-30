@@ -1,0 +1,15 @@
+match c: call {
+    target: t: identifier where t.static_name = "unless",
+    not exists parent u: "unary-operator" where u.op = "@",
+    has "do-block" { has "else-block" }
+};
+emit c suppress comments("Credo.Check.Refactor.UnlessWithElse") from "elixir/credo/credo-directives";
+
+match c: call {
+    target: t: identifier where t.static_name = "unless",
+    not exists parent u: "unary-operator" where u.op = "@",
+    has arguments {
+        has keywords { has ep: pair where ep.static_name = "else" }
+    }
+};
+emit c suppress comments("Credo.Check.Refactor.UnlessWithElse") from "elixir/credo/credo-directives";

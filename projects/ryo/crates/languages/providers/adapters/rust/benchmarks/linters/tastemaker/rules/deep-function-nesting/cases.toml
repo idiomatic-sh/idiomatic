@@ -1,0 +1,9 @@
+[[cases]]
+name = "three-deep"
+files = { "src/lib.rs" = "pub fn outer() {\n    fn middle() {\n        fn inner() {}\n        inner();\n    }\n    middle();\n}\n" }
+expected = [{ file = "src/lib.rs", start = 43, end = 56 }]
+
+[[cases]]
+name = "two-deep"
+files = { "src/lib.rs" = "pub fn outer() {\n    fn inner() {}\n    inner();\n}\n" }
+expected = []

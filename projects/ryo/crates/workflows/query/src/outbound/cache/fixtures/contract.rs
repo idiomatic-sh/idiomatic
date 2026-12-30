@@ -1,113 +1,174 @@
-//! Shared behavioral contract every `cache` adapter and fake must pass.
+//! Shared behavioral contract that every `CacheOutboundPort` adapter and fake must pass.
 
-use super::super::constants::MAX_KEPT_SCOPES;
+use super::super::errors::CacheError;
 use super::super::interface::CacheOutboundPort;
-use super::super::types::{CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope};
+use super::super::types::{
+    BatchToken, CacheByteCount, CacheDomainBounds, CacheEntryPath, CacheKey, CacheKindLimit,
+    CacheModuleId, CacheOpenRequest, CacheOpenStatus, CacheProbe, CacheProgramDigest,
+    CacheReplayStep, CacheRuleLimit, CachedOutcome, SourceSha256, StreamSpillCommit,
+};
+use ryo_language::{ByteSpan, Flag, KindBits, Offset, SyntaxAcceptance};
+use ryo_operators::direct_match::schema::{DirectHit, NodeIdentity, RuleOrdinal};
+use std::sync::Arc;
 
-/// Verifies the baseline `CacheOutboundPort` contract honored by every store (retaining or discard).
-pub(crate) fn check(adapter: &impl CacheOutboundPort) {
-    let initial = adapter.read().expect("fresh store read succeeds");
-    assert!(
-        initial.scopes.is_empty(),
-        "fresh store must answer empty Kept"
-    );
-
-    let entry = KeptEntry {
-        key: KeptKey([1_u8; 16]),
-        scope: KeptScope {
-            whole: KeptRecord::from(vec![1_u8, 2_u8, 3_u8]),
-        },
+/// Drain every replay chunk for `(batch, key)` and assert exact acceptance, hit, and diagnostic.
+fn assert_replay(
+    adapter: &impl CacheOutboundPort,
+    batch: BatchToken,
+    key: &CacheKey,
+    expected_acceptance: SyntaxAcceptance,
+    expected_hit: DirectHit,
+    expected_diag: ByteSpan,
+) {
+    let replay = match adapter.open_replay(batch, key) {
+        Ok(token) => token,
+        Err(err) => panic!("open_replay must succeed: {err}"),
     };
-    let updates = Kept {
-        scopes: vec![entry.clone()],
-    };
-    adapter.keep(&updates).expect("keep succeeds");
-
-    let persistence = adapter.persistence();
-    let after = adapter.read().expect("read after keep succeeds");
-    assert!(
-        after.scopes.len() <= MAX_KEPT_SCOPES,
-        "retained scopes must never exceed MAX_KEPT_SCOPES"
-    );
-    match persistence {
-        CachePersistence::Active => assert_eq!(after.scopes, vec![entry]),
-        CachePersistence::Discard => assert!(
-            after.scopes.is_empty(),
-            "discard store must read empty after keep"
-        ),
+    let mut hits = Vec::new();
+    loop {
+        match adapter.next_replay_step(batch, replay) {
+            Ok(CacheReplayStep::Chunk(chunk)) => hits.extend(chunk),
+            Ok(CacheReplayStep::Complete {
+                acceptance,
+                tail_hits,
+                diagnostics,
+            }) => {
+                hits.extend(tail_hits);
+                assert_eq!(acceptance, expected_acceptance);
+                assert_eq!(hits, vec![expected_hit]);
+                assert_eq!(diagnostics, vec![expected_diag]);
+                return;
+            }
+            Err(err) => panic!("replay failed: {err}"),
+        }
     }
-
-    adapter
-        .keep(&Kept::default())
-        .expect("empty update keep succeeds");
-    let build = adapter
-        .build_identity()
-        .expect("healthy cache adapter must resolve build_identity");
-    assert!(
-        Option::<crate::outbound::cache::types::BuildIdentity>::from(build)
-            .is_none_or(|tag| !tag.as_ref().is_empty()),
-        "resolved build identity must be non-empty"
-    );
-    ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
-/// Verifies retention, update-order replacement, and 8-scope eviction for retaining stores.
-pub(crate) fn check_retaining(adapter: &impl CacheOutboundPort) {
-    let first_key = KeptKey([11_u8; 16]);
-    let second_key = KeptKey([12_u8; 16]);
-    let initial = Kept {
-        scopes: vec![
-            KeptEntry {
-                key: first_key,
-                scope: KeptScope {
-                    whole: KeptRecord::from(vec![1_u8]),
-                },
-            },
-            KeptEntry {
-                key: second_key,
-                scope: KeptScope {
-                    whole: KeptRecord::from(vec![2_u8]),
-                },
-            },
-        ],
-    };
-    adapter.keep(&initial).expect("initial keep succeeds");
-    assert_eq!(adapter.read().expect("read succeeds"), initial);
-
-    // Updating first_key replaces its payload and promotes it to most recent.
-    let updated_first = KeptEntry {
-        key: first_key,
-        scope: KeptScope {
-            whole: KeptRecord::from(vec![9_u8, 9_u8]),
+/// Verify cold creation, direct recording, streamed hit spilling, atomic flush, and warm replay.
+pub(crate) fn check(adapter: &impl CacheOutboundPort) {
+    let request = CacheOpenRequest {
+        fingerprint: CacheProgramDigest([7_u8; 32]),
+        domain: CacheDomainBounds {
+            rule_count: CacheRuleLimit(4_usize),
+            kind_count: CacheKindLimit(8_usize),
         },
     };
-    adapter
-        .keep(&Kept {
-            scopes: vec![updated_first.clone()],
-        })
-        .expect("replacement keep succeeds");
-    let after_replace = adapter.read().expect("read after replace succeeds");
-    assert_eq!(after_replace.scopes.len(), 2_usize);
-    assert_eq!(after_replace.scopes[0].key, second_key);
-    assert_eq!(after_replace.scopes[1], updated_first);
+    let key_a = CacheKey {
+        path: CacheEntryPath(Arc::from("a.txt")),
+        source_len: CacheByteCount(16_u64),
+        source_sha256: SourceSha256([1_u8; 32]),
+        executable: Flag::Lowered,
+        readable: Flag::Raised,
+        module: CacheModuleId(Arc::from("")),
+    };
+    let key_b = CacheKey {
+        path: CacheEntryPath(Arc::from("b.txt")),
+        source_len: CacheByteCount(24_u64),
+        source_sha256: SourceSha256([2_u8; 32]),
+        executable: Flag::Raised,
+        readable: Flag::Raised,
+        module: CacheModuleId(Arc::from("pkg.b")),
+    };
+    let hit = DirectHit {
+        rule: RuleOrdinal(1_usize),
+        id: NodeIdentity {
+            start: Offset::from(0_u32),
+            end: Offset::from(4_u32),
+            kind: KindBits::from(2_u16),
+        },
+        start: Offset::from(0_u32),
+        end: Offset::from(4_u32),
+    };
+    let diag = ByteSpan {
+        start: Offset::from(2_u32),
+        end: Offset::from(6_u32),
+    };
 
-    // Keeping 9 distinct scopes evicts the oldest and keeps the 8 most recent.
-    let nine: Vec<KeptEntry> = (20_u8..29_u8)
-        .map(|seed| KeptEntry {
-            key: KeptKey([seed; 16]),
-            scope: KeptScope {
-                whole: KeptRecord::from(vec![seed]),
-            },
-        })
-        .collect();
-    adapter
-        .keep(&Kept { scopes: nine })
-        .expect("eviction keep succeeds");
-    let capped = adapter.read().expect("read after cap succeeds");
-    assert_eq!(capped.scopes.len(), MAX_KEPT_SCOPES);
-    assert_eq!(capped.scopes[0].key, KeptKey([21_u8; 16]));
+    let cold = match adapter.open_batch(request) {
+        Ok(opened) => opened,
+        Err(err) => panic!("cold open must succeed: {err}"),
+    };
+    assert_eq!(cold.active, Flag::Raised);
+    assert_eq!(cold.status, CacheOpenStatus::Created);
+    assert_eq!(adapter.probe(cold.token, &key_a), Ok(CacheProbe::Miss));
+    let outcome_a = CachedOutcome::Accepted {
+        hits: Arc::from([hit]),
+        diagnostics: Arc::from([diag]),
+    };
     assert_eq!(
-        capped.scopes[MAX_KEPT_SCOPES - 1_usize].key,
-        KeptKey([28_u8; 16])
+        adapter.record_outcome(cold.token, key_a.clone(), &outcome_a),
+        Ok(())
+    );
+    let spill = match adapter.begin_hit_spill(cold.token, key_b.source_len) {
+        Ok(token) => token,
+        Err(err) => panic!("begin_hit_spill must succeed: {err}"),
+    };
+    assert_eq!(adapter.append_spill_hits(cold.token, spill, &[hit]), Ok(()));
+    assert_eq!(
+        adapter.commit_hit_spill(
+            cold.token,
+            spill,
+            StreamSpillCommit {
+                key: key_b.clone(),
+                acceptance: SyntaxAcceptance::Rejected,
+                diagnostics: vec![diag]
+            },
+        ),
+        Ok(())
+    );
+    let aborted_spill = match adapter.begin_hit_spill(cold.token, key_b.source_len) {
+        Ok(token) => token,
+        Err(err) => panic!("begin_hit_spill for abort check must succeed: {err}"),
+    };
+    assert_eq!(
+        adapter.append_spill_hits(cold.token, aborted_spill, &[hit]),
+        Ok(())
+    );
+    adapter.discard_hit_spill(cold.token, aborted_spill);
+    assert_eq!(
+        adapter.append_spill_hits(cold.token, aborted_spill, &[hit]),
+        Err(CacheError::WriteIo)
+    );
+    assert_eq!(adapter.flush_batch(cold.token), Ok(()));
+
+    let warm = match adapter.open_batch(request) {
+        Ok(opened) => opened,
+        Err(err) => panic!("warm open must succeed: {err}"),
+    };
+    assert_eq!(warm.status, CacheOpenStatus::Loaded);
+    assert!(matches!(
+        adapter.probe(warm.token, &key_a),
+        Ok(CacheProbe::Hit { .. })
+    ));
+    assert!(matches!(
+        adapter.probe(warm.token, &key_b),
+        Ok(CacheProbe::Hit { .. })
+    ));
+    assert_replay(
+        adapter,
+        warm.token,
+        &key_a,
+        SyntaxAcceptance::Accepted,
+        hit,
+        diag,
+    );
+    assert_replay(
+        adapter,
+        warm.token,
+        &key_b,
+        SyntaxAcceptance::Rejected,
+        hit,
+        diag,
+    );
+    adapter.discard_batch(warm.token);
+    assert_eq!(
+        adapter.probe(warm.token, &key_a),
+        Err(CacheError::ReadIo),
+        "probe after discard_batch must fail closed"
+    );
+    assert_eq!(
+        adapter.probe(BatchToken(u64::MAX), &key_a),
+        Err(CacheError::ReadIo),
+        "probe with unknown batch token must fail closed"
     );
 }

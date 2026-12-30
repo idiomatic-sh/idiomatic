@@ -1,0 +1,124 @@
+match b: "bool-op" {
+    has and_tok: token "name-token" where and_tok.text = "and",
+    count(values: _) = 2,
+    first values: cmp: compare {
+        count(comparators: _) = 1,
+        has in_tok: token "name-token" where in_tok.text = "in",
+        not exists has not_tok: token "name-token" where not_tok.text = "not",
+        left: k: _,
+        comparators: d: _
+    },
+    last values: sub: subscript {
+        value: d2: _,
+        slice: k2: _
+    }
+} where cmp.field_index = 0 and sub.field_index = 1
+  and k.expression_key = k2.expression_key
+  and d.expression_key = d2.expression_key
+  and k.expression_pure = 1
+  and d.expression_pure = 1;
+emit b suppress comments("RUF019") from "python/ruff/noqa-directives";
+
+match b: "bool-op" {
+    has and_tok: token "name-token" where and_tok.text = "and",
+    count(values: _) = 2,
+    first values: cmp: compare {
+        count(comparators: _) = 1,
+        has in_tok: token "name-token" where in_tok.text = "in",
+        not exists has not_tok: token "name-token" where not_tok.text = "not",
+        left: k: call {
+            func: kf: name,
+            not exists contains outside(call) _ { parent element "call-arguments" }
+        },
+        comparators: d: _
+    },
+    last values: sub: subscript {
+        value: d2: _,
+        slice: k2: _
+    }
+} where cmp.field_index = 0 and sub.field_index = 1
+  and kf.qualified_name in ["builtins.list", "builtins.dict", "builtins.set", "builtins.tuple", "builtins.frozenset"]
+  and kf.binding_state = "builtin"
+  and k.expression_key = k2.expression_key
+  and d.expression_key = d2.expression_key
+  and d.expression_pure = 1;
+emit b suppress comments("RUF019") from "python/ruff/noqa-directives";
+
+match b: "bool-op" {
+    values: compare { comparators: "bin-op" { left: except constant | "joined-str" | list | tuple | set | dict } }
+};
+exclude b;
+
+match b: "bool-op" {
+    values: compare { comparators: "bin-op" { right: except constant | "joined-str" | list | tuple | set | dict } }
+};
+exclude b;
+
+match b: "bool-op" {
+    values: compare { left: "bin-op" { left: except constant | "joined-str" | list | tuple | set | dict } }
+};
+exclude b;
+
+match b: "bool-op" {
+    values: compare { left: "bin-op" { right: except constant | "joined-str" | list | tuple | set | dict } }
+};
+exclude b;
+
+match b: "bool-op" {
+    values: compare { left: lambda { args: arguments { contains subscript } } }
+};
+exclude b;
+
+match b: "bool-op" {
+    not exists parent if | while | assert | "if-exp" { test: _ },
+    not exists parent element "elif-else-clause",
+    not exists parent "match-case" { guard: _ },
+    not exists parent comprehension { ifs: _ },
+    not exists parent u: "unary-op" where u.op = "name-token",
+    not exists parent "bool-op",
+    not exists parent element "call-arguments" {
+        parent call { func: f: name | attribute }
+    }
+};
+exclude b;
+
+match if | while | assert | "if-exp" {
+    body: b: "bool-op"
+};
+exclude b;
+
+match "if-exp" {
+    orelse: b: "bool-op"
+};
+exclude b;
+
+match call {
+    func: f: name | attribute,
+    contains b: "bool-op" {
+        not exists after _,
+        parent element "call-arguments"
+    }
+} where f.static_name != "bool";
+exclude b;
+
+match call {
+    func: f: name | attribute,
+    contains b: "bool-op" {
+        not exists after _,
+        parent element "call-arguments"
+    }
+} where f.static_name = "bool" and f.binding_state != "builtin";
+exclude b;
+
+match b: "bool-op" {
+    exists after _,
+    parent element "call-arguments"
+};
+exclude b;
+
+match b: "bool-op" {
+    parent "bool-op" {
+        not exists ancestor if | while | assert | "if-exp" | "match-case" | comprehension | "unary-op" | call
+    }
+};
+exclude b;

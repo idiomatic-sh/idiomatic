@@ -1,0 +1,157 @@
+match c: call {
+    func: attribute {
+        first value: recv: constant { contains t1: token string where t1.excludes = "^(?i)(?:b|rb|br)" },
+        attr: a: element identifier where a.text in ["strip", "lstrip", "rstrip"]
+    },
+    not exists contains outside(call) keyword,
+    contains outside(call) arg: constant {
+        not exists before except keyword,
+        parent element "call-arguments",
+        contains t2: token string where t2.excludes = "^(?i)(?:b|rb|br)"
+    }
+} where arg.field_index = 0
+  and distinct_matches(arg.string_decoded, "(?s).") < len(arg.string_decoded);
+emit arg suppress comments("PLE1310") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: attribute {
+        first value: recv: constant { contains t1: token string where t1.matches = "^(?i)(?:b|rb|br)" },
+        attr: a: element identifier where a.text in ["strip", "lstrip", "rstrip"]
+    },
+    not exists contains outside(call) keyword,
+    contains outside(call) arg: constant {
+        not exists before except keyword,
+        parent element "call-arguments",
+        contains t2: token string where t2.matches = "^(?i)(?:b|rb|br)"
+    }
+} where arg.field_index = 0
+  and distinct_matches(arg.string_decoded, "(?s).") < len(arg.string_decoded);
+emit arg suppress comments("PLE1310") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: attribute {
+        first value: recv: name {
+            declaration d: name {
+                parent assign {
+                    first value: init: constant { contains t1: token string where t1.excludes = "^(?i)(?:b|rb|br)" }
+                }
+            }
+        },
+        attr: a: element identifier where a.text in ["strip", "lstrip", "rstrip"]
+    },
+    not exists contains outside(call) keyword,
+    contains outside(call) arg: constant {
+        not exists before except keyword,
+        parent element "call-arguments",
+        contains t2: token string where t2.excludes = "^(?i)(?:b|rb|br)"
+    }
+} where recv.binding_writes = 0
+  and arg.field_index = 0
+  and distinct_matches(arg.string_decoded, "(?s).") < len(arg.string_decoded);
+emit arg suppress comments("PLE1310") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: attribute {
+        first value: recv: name {
+            declaration d: name {
+                parent assign {
+                    first value: init: constant { contains t1: token string where t1.matches = "^(?i)(?:b|rb|br)" }
+                }
+            }
+        },
+        attr: a: element identifier where a.text in ["strip", "lstrip", "rstrip"]
+    },
+    not exists contains outside(call) keyword,
+    contains outside(call) arg: constant {
+        not exists before except keyword,
+        parent element "call-arguments",
+        contains t2: token string where t2.matches = "^(?i)(?:b|rb|br)"
+    }
+} where recv.binding_writes = 0
+  and arg.field_index = 0
+  and distinct_matches(arg.string_decoded, "(?s).") < len(arg.string_decoded);
+emit arg suppress comments("PLE1310") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: attribute {
+        first value: recv: name {
+            declaration d: name {
+                parent "ann-assign" {
+                    annotation: af: name | attribute where af.qualified_name = "builtins.str"
+                }
+            }
+        },
+        attr: a: element identifier where a.text in ["strip", "lstrip", "rstrip"]
+    },
+    not exists contains outside(call) keyword,
+    contains outside(call) arg: constant {
+        not exists before except keyword,
+        parent element "call-arguments",
+        contains t2: token string where t2.excludes = "^(?i)(?:b|rb|br)"
+    }
+} where recv.binding_writes = 0
+  and arg.field_index = 0
+  and distinct_matches(arg.string_decoded, "(?s).") < len(arg.string_decoded);
+emit arg suppress comments("PLE1310") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: attribute {
+        first value: recv: name {
+            declaration p: arg {
+                annotation: af: name | attribute where af.qualified_name = "builtins.str"
+            }
+        },
+        attr: a: element identifier where a.text in ["strip", "lstrip", "rstrip"]
+    },
+    not exists contains outside(call) keyword,
+    contains outside(call) arg: constant {
+        not exists before except keyword,
+        parent element "call-arguments",
+        contains t2: token string where t2.excludes = "^(?i)(?:b|rb|br)"
+    }
+} where recv.binding_writes = 0
+  and arg.field_index = 0
+  and distinct_matches(arg.string_decoded, "(?s).") < len(arg.string_decoded);
+emit arg suppress comments("PLE1310") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: attribute {
+        first value: recv: name {
+            declaration d: name {
+                parent "ann-assign" {
+                    annotation: af: name | attribute where af.qualified_name in ["builtins.bytes", "builtins.bytearray"]
+                }
+            }
+        },
+        attr: a: element identifier where a.text in ["strip", "lstrip", "rstrip"]
+    },
+    not exists contains outside(call) keyword,
+    contains outside(call) arg: constant {
+        not exists before except keyword,
+        parent element "call-arguments",
+        contains t2: token string where t2.matches = "^(?i)(?:b|rb|br)"
+    }
+} where recv.binding_writes = 0
+  and arg.field_index = 0
+  and distinct_matches(arg.string_decoded, "(?s).") < len(arg.string_decoded);
+emit arg suppress comments("PLE1310") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: attribute {
+        first value: recv: name {
+            declaration p: arg {
+                annotation: af: name | attribute where af.qualified_name in ["builtins.bytes", "builtins.bytearray"]
+            }
+        },
+        attr: a: element identifier where a.text in ["strip", "lstrip", "rstrip"]
+    },
+    not exists contains outside(call) keyword,
+    contains outside(call) arg: constant {
+        not exists before except keyword,
+        parent element "call-arguments",
+        contains t2: token string where t2.matches = "^(?i)(?:b|rb|br)"
+    }
+} where recv.binding_writes = 0
+  and arg.field_index = 0
+  and distinct_matches(arg.string_decoded, "(?s).") < len(arg.string_decoded);
+emit arg suppress comments("PLE1310") from "python/ruff/noqa-directives";

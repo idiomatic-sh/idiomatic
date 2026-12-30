@@ -1,0 +1,19 @@
+match b: "binary-expr" {
+    left: l: _,
+    right: r: _,
+    has op: token eq | neq | lt | gt | "lt-eq" | "gt-eq" | plus | minus | mul | div | mod | "string-concat"
+} where op.start >= l.end
+  and op.end <= r.start
+  and op.line = l.end_line
+  and op.end_line < r.line;
+emit op suppress comments("LT03") from "sql/sqlfluff/sqlfluff-directives";
+
+match b: "binary-expr" {
+    left: l: _,
+    right: r: _,
+    has op: token keyword where op.matches = "(?i)^(and|or)$"
+} where op.start >= l.end
+  and op.end <= r.start
+  and op.line = l.end_line
+  and op.end_line < r.line;
+emit op suppress comments("LT03") from "sql/sqlfluff/sqlfluff-directives";

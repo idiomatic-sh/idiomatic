@@ -1,0 +1,6 @@
+match a: "variable-assignment" {
+    name: v: "variable-name" {
+        has tok: token "variable-name-lex" where tok.excludes = "^_"
+    } where v.binding_reads = 0 and v.binding_kind != "export"
+};
+emit v suppress comments("SC2034") from "bash/shellcheck/shellcheck-directives";

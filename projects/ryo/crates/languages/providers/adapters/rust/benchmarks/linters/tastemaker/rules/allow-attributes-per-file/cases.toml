@@ -1,0 +1,9 @@
+[[cases]]
+name = "three-allows-over-limit-two"
+files = { "src/lib.rs" = "#[allow(dead_code)]\nfn first() {}\n\n#[allow(dead_code)]\nfn second() {}\n\n#[derive(Debug)]\n#[allow(clippy::large_enum_variant)]\nenum Shape {\n    Circle,\n}\n" }
+expected = [{ file = "src/lib.rs", start = 0, end = 152 }]
+
+[[cases]]
+name = "two-allows-derive-limit-two"
+files = { "src/lib.rs" = "#[allow(dead_code)]\nfn first() {}\n\n#[allow(dead_code)]\n#[derive(Debug)]\nstruct Point;\n" }
+expected = []

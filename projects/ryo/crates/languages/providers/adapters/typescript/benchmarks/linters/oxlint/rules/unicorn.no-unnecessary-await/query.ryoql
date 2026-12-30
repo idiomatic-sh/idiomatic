@@ -1,0 +1,5 @@
+match "await-expression" { has n: token keyword | "identifier-token" where n.text = "await", argument: literal | "template-literal" | "update-expression" | "await-expression" | "array-expression" | "unary-expression" | "binary-expression" | "arrow-function-expression" | "function-expression" | "class-expression" | "this-expression" };
+emit n suppress comments("no-unnecessary-await") from "typescript/oxlint/eslint-directives";
+
+match "await-expression" { has n: token keyword | "identifier-token" where n.text = "await", argument: "sequence-expression" { expressions: literal { after _ } } };
+emit n suppress comments("no-unnecessary-await") from "typescript/oxlint/eslint-directives";

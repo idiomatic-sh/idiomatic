@@ -1,0 +1,12 @@
+match cmp: compare {
+    left: l: subscript {
+        first value: v: name | attribute,
+        slice: idx: constant
+    },
+    count(comparators: _) = 1,
+    comparators: r: constant
+} where cmp.op in ["eqequal", "notequal"]
+  and v.qualified_name = "sys.version_info"
+  and idx.numeric_float = 0 and idx.numeric_value = 0
+  and r.numeric_float = 0 and r.numeric_value = 3;
+emit l suppress comments("YTT201") from "python/ruff/noqa-directives";

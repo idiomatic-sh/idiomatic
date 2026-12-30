@@ -1,0 +1,291 @@
+tool = "hlint"
+version = "3.6.1"
+sha256 = ["465749fa33a131bf32e6aa238c8fd86a1c4a6e3b3ae5aae421cdb467e726753e"]
+defaults = [
+  "avoid-lambda",
+  "avoid-lambda-using-infix",
+  "avoid-reverse",
+  "eta-reduce",
+  "evaluate-boolean",
+  "functor-law",
+  "fuse-concat-map-map",
+  "fuse-fold-map-fmap",
+  "fuse-foldr-map",
+  "hoist-not",
+  "monad-law-left-identity",
+  "monad-law-right-identity",
+  "move-brackets-to-avoid-dollar",
+  "move-map-inside-list-comprehension",
+  "move-nub-ord-out",
+  "redundant-bang-pattern",
+  "redundant-bracket",
+  "redundant-case",
+  "redundant-compare",
+  "redundant-dollar",
+  "redundant-eq",
+  "redundant-first",
+  "redundant-flipped-fmap-op",
+  "redundant-fmap-op",
+  "redundant-guard",
+  "redundant-id",
+  "redundant-if",
+  "redundant-lambda",
+  "redundant-map",
+  "redundant-maybe",
+  "redundant-negate",
+  "redundant-neq",
+  "redundant-not",
+  "redundant-pure",
+  "redundant-return",
+  "redundant-second",
+  "redundant-seq",
+  "redundant-strict-dollar",
+  "redundant-where",
+  "replace-case-with-from-maybe",
+  "replace-case-with-maybe",
+  "use-all",
+  "use-alternative",
+  "use-and",
+  "use-any",
+  "use-bimap",
+  "use-bind-flipped",
+  "use-camel-case",
+  "use-cat-maybes",
+  "use-concat",
+  "use-concat-map",
+  "use-cons",
+  "use-const",
+  "use-curry",
+  "use-elem",
+  "use-elem-indices",
+  "use-eq",
+  "use-even",
+  "use-fewer-imports",
+  "use-fewer-language-pragmas",
+  "use-find",
+  "use-first",
+  "use-flipped-fmap",
+  "use-fmap",
+  "use-fmap-op",
+  "use-fmap-op-applicative",
+  "use-fold",
+  "use-fold-map",
+  "use-for-m-unit",
+  "use-for-unit",
+  "use-from-left",
+  "use-from-maybe",
+  "use-from-right",
+  "use-fst",
+  "use-functor-const-left",
+  "use-functor-const-right",
+  "use-ge",
+  "use-gt",
+  "use-guards",
+  "use-head",
+  "use-id",
+  "use-if",
+  "use-infix",
+  "use-init",
+  "use-is-ascii-lower",
+  "use-is-ascii-upper",
+  "use-is-digit",
+  "use-is-just",
+  "use-is-nothing",
+  "use-join",
+  "use-kleisli-left",
+  "use-kleisli-right",
+  "use-lambda-case",
+  "use-last",
+  "use-le",
+  "use-lefts",
+  "use-let",
+  "use-list-comprehension",
+  "use-list-literal",
+  "use-list-literal-pattern",
+  "use-lt",
+  "use-map-m",
+  "use-map-m-unit",
+  "use-map-maybe",
+  "use-map-once",
+  "use-map-with-tuple-section",
+  "use-max",
+  "use-maximum",
+  "use-maximum-by",
+  "use-maybe-to-list",
+  "use-min",
+  "use-minimum",
+  "use-minimum-by",
+  "use-neq",
+  "use-newtype-instead-of-data",
+  "use-not-elem",
+  "use-null",
+  "use-odd",
+  "use-optional",
+  "use-or",
+  "use-print",
+  "use-product",
+  "use-record-patterns",
+  "use-replicate",
+  "use-replicate-m",
+  "use-replicate-m-unit",
+  "use-rights",
+  "use-second",
+  "use-section",
+  "use-set-maybe",
+  "use-snd",
+  "use-span",
+  "use-split-at",
+  "use-sum",
+  "use-traverse",
+  "use-traverse-unit",
+  "use-tuple-section",
+  "use-uncurry",
+  "use-unless",
+  "use-void",
+  "use-when",
+  "use-zip-with",
+]
+
+[rule-applicability]
+avoid-lambda = "accepted-syntax"
+avoid-lambda-using-infix = "accepted-syntax"
+avoid-reverse = "accepted-syntax"
+eta-reduce = "accepted-syntax"
+evaluate-boolean = "accepted-syntax"
+functor-law = "accepted-syntax"
+fuse-concat-map-map = "accepted-syntax"
+fuse-fold-map-fmap = "accepted-syntax"
+fuse-foldr-map = "accepted-syntax"
+hoist-not = "accepted-syntax"
+monad-law-left-identity = "accepted-syntax"
+monad-law-right-identity = "accepted-syntax"
+move-brackets-to-avoid-dollar = "accepted-syntax"
+move-map-inside-list-comprehension = "accepted-syntax"
+move-nub-ord-out = "accepted-syntax"
+redundant-bang-pattern = "accepted-syntax"
+redundant-bracket = "accepted-syntax"
+redundant-case = "accepted-syntax"
+redundant-compare = "accepted-syntax"
+redundant-dollar = "accepted-syntax"
+redundant-eq = "accepted-syntax"
+redundant-first = "accepted-syntax"
+redundant-flipped-fmap-op = "accepted-syntax"
+redundant-fmap-op = "accepted-syntax"
+redundant-guard = "accepted-syntax"
+redundant-id = "accepted-syntax"
+redundant-if = "accepted-syntax"
+redundant-lambda = "accepted-syntax"
+redundant-map = "accepted-syntax"
+redundant-maybe = "accepted-syntax"
+redundant-negate = "accepted-syntax"
+redundant-neq = "accepted-syntax"
+redundant-not = "accepted-syntax"
+redundant-pure = "accepted-syntax"
+redundant-return = "accepted-syntax"
+redundant-second = "accepted-syntax"
+redundant-seq = "accepted-syntax"
+redundant-strict-dollar = "accepted-syntax"
+redundant-where = "accepted-syntax"
+replace-case-with-from-maybe = "accepted-syntax"
+replace-case-with-maybe = "accepted-syntax"
+use-all = "accepted-syntax"
+use-alternative = "accepted-syntax"
+use-and = "accepted-syntax"
+use-any = "accepted-syntax"
+use-bimap = "accepted-syntax"
+use-bind-flipped = "accepted-syntax"
+use-camel-case = "accepted-syntax"
+use-cat-maybes = "accepted-syntax"
+use-concat = "accepted-syntax"
+use-concat-map = "accepted-syntax"
+use-cons = "accepted-syntax"
+use-const = "accepted-syntax"
+use-curry = "accepted-syntax"
+use-elem = "accepted-syntax"
+use-elem-indices = "accepted-syntax"
+use-eq = "accepted-syntax"
+use-even = "accepted-syntax"
+use-fewer-imports = "accepted-syntax"
+use-fewer-language-pragmas = "accepted-syntax"
+use-find = "accepted-syntax"
+use-first = "accepted-syntax"
+use-flipped-fmap = "accepted-syntax"
+use-fmap = "accepted-syntax"
+use-fmap-op = "accepted-syntax"
+use-fmap-op-applicative = "accepted-syntax"
+use-fold = "accepted-syntax"
+use-fold-map = "accepted-syntax"
+use-for-m-unit = "accepted-syntax"
+use-for-unit = "accepted-syntax"
+use-from-left = "accepted-syntax"
+use-from-maybe = "accepted-syntax"
+use-from-right = "accepted-syntax"
+use-fst = "accepted-syntax"
+use-functor-const-left = "accepted-syntax"
+use-functor-const-right = "accepted-syntax"
+use-ge = "accepted-syntax"
+use-gt = "accepted-syntax"
+use-guards = "accepted-syntax"
+use-head = "accepted-syntax"
+use-id = "accepted-syntax"
+use-if = "accepted-syntax"
+use-infix = "accepted-syntax"
+use-init = "accepted-syntax"
+use-is-ascii-lower = "accepted-syntax"
+use-is-ascii-upper = "accepted-syntax"
+use-is-digit = "accepted-syntax"
+use-is-just = "accepted-syntax"
+use-is-nothing = "accepted-syntax"
+use-join = "accepted-syntax"
+use-kleisli-left = "accepted-syntax"
+use-kleisli-right = "accepted-syntax"
+use-lambda-case = "accepted-syntax"
+use-last = "accepted-syntax"
+use-le = "accepted-syntax"
+use-lefts = "accepted-syntax"
+use-let = "accepted-syntax"
+use-list-comprehension = "accepted-syntax"
+use-list-literal = "accepted-syntax"
+use-list-literal-pattern = "accepted-syntax"
+use-lt = "accepted-syntax"
+use-map-m = "accepted-syntax"
+use-map-m-unit = "accepted-syntax"
+use-map-maybe = "accepted-syntax"
+use-map-once = "accepted-syntax"
+use-map-with-tuple-section = "accepted-syntax"
+use-max = "accepted-syntax"
+use-maximum = "accepted-syntax"
+use-maximum-by = "accepted-syntax"
+use-maybe-to-list = "accepted-syntax"
+use-min = "accepted-syntax"
+use-minimum = "accepted-syntax"
+use-minimum-by = "accepted-syntax"
+use-neq = "accepted-syntax"
+use-newtype-instead-of-data = "accepted-syntax"
+use-not-elem = "accepted-syntax"
+use-null = "accepted-syntax"
+use-odd = "accepted-syntax"
+use-optional = "accepted-syntax"
+use-or = "accepted-syntax"
+use-print = "accepted-syntax"
+use-product = "accepted-syntax"
+use-record-patterns = "accepted-syntax"
+use-replicate = "accepted-syntax"
+use-replicate-m = "accepted-syntax"
+use-replicate-m-unit = "accepted-syntax"
+use-rights = "accepted-syntax"
+use-second = "accepted-syntax"
+use-section = "accepted-syntax"
+use-set-maybe = "accepted-syntax"
+use-snd = "accepted-syntax"
+use-span = "accepted-syntax"
+use-split-at = "accepted-syntax"
+use-sum = "accepted-syntax"
+use-traverse = "accepted-syntax"
+use-traverse-unit = "accepted-syntax"
+use-tuple-section = "accepted-syntax"
+use-uncurry = "accepted-syntax"
+use-unless = "accepted-syntax"
+use-void = "accepted-syntax"
+use-when = "accepted-syntax"
+use-zip-with = "accepted-syntax"

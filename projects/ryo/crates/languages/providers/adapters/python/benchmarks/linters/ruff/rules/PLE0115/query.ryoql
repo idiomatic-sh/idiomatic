@@ -1,0 +1,13 @@
+match gn: element identifier {
+    parent g: global {
+        nearest fn: "function-def" | "async-function-def" | "class-def" {
+            contains outside("function-def" | "async-function-def" | "class-def") nl: nonlocal {
+                names: nln: element identifier
+            },
+            not exists contains outside("function-def" | "async-function-def" | "class-def") g2: global {
+                names: gn2: element identifier where gn2.text = gn.text and gn2.start > gn.start
+            }
+        }
+    }
+} where gn.text = nln.text;
+emit keyed(gn, nln) suppress comments("PLE0115") from "python/ruff/noqa-directives";

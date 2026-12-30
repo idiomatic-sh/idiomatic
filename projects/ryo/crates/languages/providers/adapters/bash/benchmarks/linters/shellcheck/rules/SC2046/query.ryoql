@@ -1,0 +1,10 @@
+match c: command {
+    argument: cs: "command-substitution"
+};
+emit cs suppress comments("SC2046") from "bash/shellcheck/shellcheck-directives";
+
+match t: "test-command" {
+    contains cs: "command-substitution",
+    not exists ancestor "test-command"
+} where t.static_name = "[";
+emit cs suppress comments("SC2046") from "bash/shellcheck/shellcheck-directives";

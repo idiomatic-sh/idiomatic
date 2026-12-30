@@ -1,0 +1,180 @@
+const BLIND_EXCS = ["builtins.Exception", "builtins.BaseException"];
+
+const LOG_EXC_QNS = ["logging.exception", "flask.current_app.logger.exception"];
+
+const LOG_METHOD_QNS = [
+    "logging.debug", "logging.info", "logging.warn", "logging.warning",
+    "logging.error", "logging.critical", "logging.log", "logging.exception"
+];
+
+const LOG_METHOD_NAMES = [
+    "debug", "info", "warn", "warning", "error", "critical", "log", "exception"
+];
+
+const EMPTY_CTORS = [
+    "list", "tuple", "set", "dict", "frozenset", "str", "bytes", "bytearray",
+    "int", "float", "complex", "bool"
+];
+
+const SEQ_CTORS = ["list", "tuple", "set", "dict", "frozenset"];
+
+pattern blind_exc_type = e: name | attribute {} | tuple { contains e: name | attribute };
+
+pattern truthy_exc_info = v: except constant | list | tuple | set | dict | call | "joined-str" {}
+                        | v: list | tuple | set { elts: _ }
+                        | v: dict { values: _ }
+                        | v: constant where v.text = "True"
+                        | v: "joined-str" { contains lit: constant { not exists parent "formatted-value" } where lit.text != "" }
+                        | v: "joined-str" { contains fv: "formatted-value" { has token exclamation | colon | equal } }
+                        | v: "joined-str" { contains fv: "formatted-value" { value: except constant | "joined-str" } }
+                        | v: "joined-str" { contains fv: "formatted-value" { value: c: constant { has element "bytes-part" } } }
+                        | c: call { func: except name }
+                        | c: call {
+                              func: cf: name where cf.binding_state = "builtin" and cf.static_name in @SEQ_CTORS,
+                              contains outside(call) arg: except constant | list | tuple | set | dict | call { parent element "call-arguments" }
+                          }
+                        | c: call {
+                              func: cf: name where cf.binding_state = "builtin" and cf.static_name in @SEQ_CTORS,
+                              contains outside(call) arg: constant { not exists has element "string-part", not exists has element "bytes-part", parent element "call-arguments" }
+                          };
+
+pattern log_exc_info_call = call {
+    func: f: name | attribute,
+    contains outside(call) kw: keyword {
+        arg: ka: element identifier where ka.static_name = "exc_info"
+    }
+};
+
+pattern log_recv_name = recv: name where recv.static_name matches "^(?i:.*log.*|.*logger.*)$" and recv.binding_state = "unbound"
+                      | recv: name where recv.static_name matches "^(?i:.*log.*|.*logger.*)$" and recv.binding_kind != "import"
+                      | recv: name where recv.static_name matches "^(?i:.*log.*|.*logger.*)$" and recv.binding_state = "alternative-declarations";
+
+pattern log_method_func = f: name | attribute where f.qualified_name in @LOG_METHOD_QNS
+                        | f: name | attribute where f.static_name in @LOG_METHOD_NAMES;
+
+match h: "except-handler" { type: @blind_exc_type } where e.qualified_name in @BLIND_EXCS;
+emit e suppress comments("BLE001") from "python/ruff/noqa-directives";
+
+match h: "except-handler" {
+    type: tuple {
+        first contains outside(call) e1: name | attribute where e1.qualified_name in @BLIND_EXCS,
+        contains outside(call) e2: name | attribute
+    }
+} where e2.qualified_name in @BLIND_EXCS and e1.start < e2.start;
+exclude e2;
+
+match h: "except-handler" {
+    type: @blind_exc_type,
+    body: contains_self outside("except-handler" | try | "try-star" | "function-def" | "async-function-def" | "class-def") raise {
+        not exists exc: _,
+        not exists cause: _
+    }
+};
+exclude e;
+
+match h: "except-handler" {
+    type: @blind_exc_type,
+    name: hn: element identifier,
+    body: contains_self outside("except-handler" | try | "try-star" | "function-def" | "async-function-def" | "class-def") raise {
+        exc: r: name where r.static_name = hn.static_name
+    }
+};
+exclude e;
+
+match h: "except-handler" {
+    type: e: name | attribute,
+    name: hn: element identifier,
+    body: contains_self outside("except-handler" | try | "try-star" | "function-def" | "async-function-def" | "class-def") raise {
+        cause: r: name
+    }
+} where r.static_name = hn.static_name;
+exclude e;
+
+match h: "except-handler" {
+    type: @blind_exc_type,
+    body: contains_self outside("except-handler" | try | "try-star" | "function-def" | "async-function-def" | "class-def") expr {
+        value: call { func: f: name | attribute where f.qualified_name in @LOG_EXC_QNS }
+    }
+};
+exclude e;
+
+match h: "except-handler" {
+    type: e: name | attribute,
+    body: expr { value: call { func: f: attribute { value: call { func: lf: name | attribute }, attr: a: element identifier where a.static_name = "exception" } } }
+} where lf.qualified_name in ["logging.getLogger", "logging.Logger"];
+exclude e;
+
+match h: "except-handler" {
+    type: @blind_exc_type,
+    body: contains_self outside("except-handler" | try | "try-star" | "function-def" | "async-function-def" | "class-def") expr {
+        value: call { func: f: attribute { value: @log_recv_name, attr: a: element identifier where a.static_name = "exception" } }
+    }
+};
+exclude e;
+
+match h: "except-handler" {
+    type: e: name | attribute,
+    body: expr { value: call { func: f: attribute { value: recv: attribute { value: root: name }, attr: a: element identifier where a.static_name = "exception" } } }
+} where recv.static_name matches "^(?i:.*log.*|.*logger.*)$"
+  and ((root.binding_state = "unbound") or (root.binding_kind != "import") or (root.binding_state = "alternative-declarations"));
+exclude e;
+
+match h: "except-handler" {
+    type: @blind_exc_type,
+    body: expr {
+        value: call {
+            func: @log_method_func,
+            contains outside(call) kw2: keyword { arg: ka2: element identifier where ka2.static_name = "exc_info", value: @truthy_exc_info }
+        }
+    }
+};
+exclude e;
+
+match h: "except-handler" {
+    type: e: name | attribute,
+    body: expr {
+        value: call {
+            func: f: name | attribute,
+            contains outside(call) kw: keyword { arg: ka: element identifier where ka.static_name = "exc_info", value: v: constant }
+        }
+    }
+} where ((f.qualified_name in @LOG_METHOD_QNS) or (f.static_name in @LOG_METHOD_NAMES))
+  and ((v.numeric_float = 0 and v.numeric_value != 0) or (v.numeric_float = 1 and v.numeric_order != "i100000000000000000000000000000000"));
+exclude e;
+
+match h: "except-handler" {
+    type: e: name | attribute,
+    body: expr {
+        value: call {
+            func: f: name | attribute,
+            contains outside(call) kw: keyword { arg: ka: element identifier where ka.static_name = "exc_info", value: v: constant { has element "string-part" | "bytes-part" } }
+        }
+    }
+} where ((f.qualified_name in @LOG_METHOD_QNS) or (f.static_name in @LOG_METHOD_NAMES)) and v.string_decoded != "";
+exclude e;
+
+match h: "except-handler" {
+    type: e: name | attribute,
+    body: expr {
+        value: call {
+            func: f: name | attribute,
+            contains outside(call) kw: keyword {
+                arg: ka: element identifier where ka.static_name = "exc_info",
+                value: v: "joined-str" { contains fv: "formatted-value" { value: c: constant { has element "string-part" } } }
+            }
+        }
+    }
+} where ((f.qualified_name in @LOG_METHOD_QNS) or (f.static_name in @LOG_METHOD_NAMES)) and c.string_decoded != "";
+exclude e;
+
+match h: "except-handler" {
+    type: e: name | attribute,
+    body: expr {
+        value: call {
+            func: f: name | attribute,
+            contains outside(call) kw: keyword { arg: ka: element identifier where ka.static_name = "exc_info", value: c: call { func: cf: name } }
+        }
+    }
+} where ((f.qualified_name in @LOG_METHOD_QNS) or (f.static_name in @LOG_METHOD_NAMES))
+  and ((cf.static_name not in @EMPTY_CTORS) or (cf.binding_state != "builtin"));
+exclude e;

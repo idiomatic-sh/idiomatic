@@ -1,0 +1,69 @@
+match a: await {
+    not exists ancestor outside("class-def") "function-def" | "async-function-def" | lambda {
+        not exists args: ag: arguments where ag.start <= a.start and ag.end >= a.end,
+        not exists returns: r: _ where r.start <= a.start and r.end >= a.end,
+        not exists "decorator-list": d: element decorator where d.start <= a.start and d.end >= a.end,
+        not exists "type-params": tp: element "type-params" where tp.start <= a.start and tp.end >= a.end
+    },
+    not exists ancestor outside("class-def" | "list-comp" | "set-comp" | "dict-comp" | "generator-exp") element "call-arguments" {
+        parent "class-def" { parent "function-def" | "async-function-def" }
+    },
+    not exists ancestor outside("class-def") "generator-exp" {
+        elt: e1: _ where e1.start <= a.start and e1.end >= a.end
+    },
+    not exists ancestor outside("class-def") comprehension {
+        parent "generator-exp",
+        ifs: i1: _ where i1.start <= a.start and i1.end >= a.end
+    }
+};
+emit a suppress comments("F704") from "python/ruff/noqa-directives";
+
+match y: yield | "yield-from" {
+    not exists ancestor outside("class-def" | "list-comp" | "set-comp" | "dict-comp" | "generator-exp") "function-def" | "async-function-def" | lambda {
+        not exists args: ag: arguments where ag.start <= y.start and ag.end >= y.end,
+        not exists returns: r: _ where r.start <= y.start and r.end >= y.end,
+        not exists "decorator-list": d: element decorator where d.start <= y.start and d.end >= y.end,
+        not exists "type-params": tp: element "type-params" where tp.start <= y.start and tp.end >= y.end
+    },
+    not exists ancestor outside("class-def" | "list-comp" | "set-comp" | "dict-comp" | "generator-exp") element "call-arguments" {
+        parent "class-def" { parent "function-def" | "async-function-def" }
+    }
+};
+emit y suppress comments("F704") from "python/ruff/noqa-directives";
+
+match "function-def" | "async-function-def" | lambda {
+    body: _ {
+        contains outside("class-def") "list-comp" | "set-comp" | "dict-comp" | "generator-exp" {
+            generators: comprehension {
+                not exists after comprehension,
+                iter: y: yield | "yield-from"
+            }
+        }
+    }
+};
+exclude y;
+
+match "function-def" | "async-function-def" | lambda {
+    body: _ {
+        contains outside("class-def") "list-comp" | "set-comp" | "dict-comp" | "generator-exp" {
+            generators: comprehension {
+                not exists after comprehension,
+                iter: except "class-def" | "list-comp" | "set-comp" | "dict-comp" | "generator-exp" {
+                    contains outside("class-def" | "list-comp" | "set-comp" | "dict-comp" | "generator-exp") y: yield | "yield-from"
+                }
+            }
+        }
+    }
+};
+exclude y;
+
+match "generator-exp" { generators: comprehension { exists after comprehension, iter: a: await } };
+exclude a;
+
+match "generator-exp" {
+    generators: comprehension {
+        exists after comprehension,
+        iter: except "class-def" { contains outside("class-def") a: await }
+    }
+};
+exclude a;

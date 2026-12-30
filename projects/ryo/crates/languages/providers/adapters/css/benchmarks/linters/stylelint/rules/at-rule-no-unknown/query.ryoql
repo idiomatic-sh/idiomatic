@@ -1,0 +1,12 @@
+match r: "at-rule" {
+    prelude: "prelude"
+} where r.static_name not starts_with "-"
+    and r.static_name excludes "(?i)^(?:annotation|apply|bottom-center|bottom-left|bottom-left-corner|bottom-right|bottom-right-corner|character-variant|charset|container|counter-style|custom-media|custom-selector|document|font-face|font-feature-values|font-palette-values|function|historical-forms|import|keyframes|layer|left-bottom|left-middle|left-top|media|namespace|nest|ornaments|page|position-try|property|right-bottom|right-middle|right-top|scope|scroll-timeline|starting-style|styleset|stylistic|supports|swash|top-center|top-left|top-left-corner|top-right|top-right-corner|view-transition|viewport)$";
+emit r suppress comments("at-rule-no-unknown") from "css/stylelint/stylelint-directives";
+
+match r: "at-rule" {
+    block: "block",
+    not exists prelude: "prelude"
+} where r.static_name not starts_with "-"
+    and r.static_name excludes "(?i)^(?:annotation|apply|bottom-center|bottom-left|bottom-left-corner|bottom-right|bottom-right-corner|character-variant|charset|container|counter-style|custom-media|custom-selector|document|font-face|font-feature-values|font-palette-values|function|historical-forms|import|keyframes|layer|left-bottom|left-middle|left-top|media|namespace|nest|ornaments|page|position-try|property|right-bottom|right-middle|right-top|scope|scroll-timeline|starting-style|styleset|stylistic|supports|swash|top-center|top-left|top-left-corner|top-right|top-right-corner|view-transition|viewport)$";
+emit r suppress comments("at-rule-no-unknown") from "css/stylelint/stylelint-directives";

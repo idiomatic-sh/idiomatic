@@ -1,0 +1,12 @@
+match i: infix {
+    "left-operand": parens {
+        expression: m: infix {
+            "left-operand": j: constructor where j.static_name = "Just"
+        } where m.op = "<$>"
+    },
+    "right-operand": apply {
+        function: p: variable where p.qualified_name in ["Prelude.pure", "Prelude.return"],
+        argument: n: constructor where n.static_name = "Nothing"
+    }
+} where i.op = "<|>";
+emit i suppress comments("Use optional") from "haskell/hlint/hlint-directives";

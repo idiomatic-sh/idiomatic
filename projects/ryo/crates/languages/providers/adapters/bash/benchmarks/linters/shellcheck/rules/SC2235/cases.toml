@@ -1,0 +1,17 @@
+[[cases]]
+name = "subshell-in-boolean-list"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n( [ -f a ] && [ -f b ] ) || echo no\n" }
+expected = [{ rule = "SC2235", file = "case.sh", start = 12, end = 36 }]
+
+[[cases]]
+name = "brace-group-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n{ [ -f a ] && [ -f b ]; } || echo no\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2235\n( [ -f a ] && [ -f b ] ) || echo no\n" }
+expected = []

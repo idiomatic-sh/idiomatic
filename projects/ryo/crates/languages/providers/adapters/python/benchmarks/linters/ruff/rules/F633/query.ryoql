@@ -1,0 +1,2 @@
+match b: "bin-op" { left: l: name | attribute } where b.op = "rightshift" and l.qualified_name = "builtins.print";
+emit l suppress comments("F633") from "python/ruff/noqa-directives";

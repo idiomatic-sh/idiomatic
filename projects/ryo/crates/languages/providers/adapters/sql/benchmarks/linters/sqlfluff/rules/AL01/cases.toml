@@ -1,0 +1,19 @@
+[[cases]]
+name = "implicit-table-alias"
+files = { "a.sql" = "SELECT a.id FROM users a;\n" }
+expected = [{ file = "a.sql", start = 23, end = 24 }]
+
+[[cases]]
+name = "implicit-join-table-alias"
+files = { "a.sql" = "SELECT a.id FROM users AS a INNER JOIN orders o ON a.id = o.user_id;\n" }
+expected = [{ file = "a.sql", start = 46, end = 47 }]
+
+[[cases]]
+name = "explicit-table-alias-ok"
+files = { "a.sql" = "SELECT a.id FROM users AS a;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT a.id FROM users a; -- noqa: AL01\n" }
+expected = []

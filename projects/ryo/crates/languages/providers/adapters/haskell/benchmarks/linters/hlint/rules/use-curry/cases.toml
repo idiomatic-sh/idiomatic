@@ -1,0 +1,17 @@
+[[cases]]
+name = "lambda-pair-arg"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo f = \\a b -> f (a, b)\n" }
+expected = [{ rule = "use-curry", file = "Case.hs", start = 26, end = 42 }]
+
+[[cases]]
+name = "curry-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo f = curry f\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use curry\" #-}\nmodule Case where\nfoo f = \\a b -> f (a, b)\n" }
+expected = []

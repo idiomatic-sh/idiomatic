@@ -1,0 +1,24 @@
+[[cases]]
+name = "types-without-inline-module"
+files = { "src/types.rs" = "pub struct Name(pub String);\n\npub(crate) mod sealed {\n    pub trait Sealed {}\n}\n\npub trait Shape: sealed::Sealed {}\n" }
+expected = []
+
+[[cases]]
+name = "types-with-inline-module"
+files = { "src/types.rs" = "pub struct Name(pub String);\n\nmod wire {\n    pub(super) fn write() {}\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn writes() {}\n}\n" }
+expected = [{ file = "src/types.rs", start = 30, end = 71 }, { file = "src/types.rs", start = 73, end = 130 }]
+
+[[cases]]
+name = "seal-beside-a-function"
+files = { "src/interface.rs" = "pub(crate) mod sealed {\n    pub trait Sealed {}\n    pub(crate) fn helper() {}\n}\n" }
+expected = [{ file = "src/interface.rs", start = 0, end = 79 }]
+
+[[cases]]
+name = "macro-expansion-modules"
+files = { "src/service_test.rs" = "enum Kind { One }\n\nmod first {\n    use super::Kind;\n    numbered!(Kind);\n}\n\nmod second {\n    use super::Kind;\n    numbered!(Kind);\n}\n" }
+expected = []
+
+[[cases]]
+name = "macro-beside-a-function"
+files = { "src/service_test.rs" = "mod first {\n    numbered!(Kind);\n    fn helper() {}\n}\n" }
+expected = [{ file = "src/service_test.rs", start = 0, end = 53 }]

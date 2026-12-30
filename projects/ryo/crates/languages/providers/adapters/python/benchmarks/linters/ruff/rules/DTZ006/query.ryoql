@@ -1,0 +1,34 @@
+match c: call {
+    func: f: name | attribute,
+    not exists contains outside(call) kw: keyword {
+        parent element "call-arguments",
+        arg: element identifier,
+        value: v: _ where v.text != "None"
+    } where kw.static_name = "tz",
+    not exists contains outside(call) v2: except starred | keyword {
+        count(after _) = 1,
+        not exists after starred,
+        not exists after keyword,
+        not exists before keyword { arg: a: element identifier where a.text = "tz" },
+        parent element "call-arguments"
+    } where v2.text != "None"
+} where f.qualified_name = "datetime.datetime.fromtimestamp";
+emit c suppress comments("DTZ006") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute,
+    parent a0: attribute
+} where f.qualified_name = "datetime.datetime.fromtimestamp" and a0.static_name = "astimezone";
+exclude c;
+
+match c: call {
+    func: f: name | attribute,
+    parent r1: attribute { parent call { parent a1: attribute } }
+} where f.qualified_name = "datetime.datetime.fromtimestamp" and r1.static_name = "replace" and a1.static_name = "astimezone";
+exclude c;
+
+match c: call {
+    func: f: name | attribute,
+    parent r1: attribute { parent call { parent r2: attribute { parent call { parent a2: attribute } } } }
+} where f.qualified_name = "datetime.datetime.fromtimestamp" and r1.static_name = "replace" and r2.static_name = "replace" and a2.static_name = "astimezone";
+exclude c;

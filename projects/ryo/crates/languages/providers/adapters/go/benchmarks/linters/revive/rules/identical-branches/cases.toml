@@ -1,0 +1,14 @@
+[[cases]]
+name = "identical-if-else"
+files = { "a.go" = "package p\n\nfunc f(a bool) int {\n\tif a {\n\t\treturn 1\n\t} else {\n\t\treturn 1\n\t}\n}\n" }
+expected = [{ file = "a.go", start = 33, end = 74 }]
+
+[[cases]]
+name = "different-if-else-ok"
+files = { "a.go" = "package p\n\nfunc f(a bool) int {\n\tif a {\n\t\treturn 1\n\t} else {\n\t\treturn 2\n\t}\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nfunc f(a bool) int {\n\t//revive:disable-next-line:identical-branches\n\tif a {\n\t\treturn 1\n\t} else {\n\t\treturn 1\n\t}\n}\n" }
+expected = []

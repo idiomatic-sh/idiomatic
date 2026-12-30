@@ -1,0 +1,11 @@
+match item: "select-item" {
+    parent select {
+        count(has "select-item") > 1
+    },
+    not exists alias: "column-alias",
+    operand: "binary-expr" | "unary-expr" | "function-call" | "case-expr" | "cast-expr"
+        | "subquery-expr" | "nested-expr" | "is-null-expr" | "between-expr"
+        | "in-list-expr" | "in-subquery-expr" | "exists-expr" | "number-lit"
+        | "string-lit" | "boolean-lit" | "null-lit" | "other-expr"
+};
+emit item suppress comments("AL03") from "sql/sqlfluff/sqlfluff-directives";

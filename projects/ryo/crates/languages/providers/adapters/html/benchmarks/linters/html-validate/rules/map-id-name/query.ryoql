@@ -1,0 +1,7 @@
+match id_attr: attribute {
+    parent e: "element" {
+        attribute: name_attr: attribute where name_attr.static_name = "name"
+    } where e.qualified_name = "html:map"
+} where id_attr.static_name = "id"
+    and id_attr.string_decoded != name_attr.string_decoded;
+emit id_attr suppress comments("map-id-name") from "html/html-validate/html-validate-directives";

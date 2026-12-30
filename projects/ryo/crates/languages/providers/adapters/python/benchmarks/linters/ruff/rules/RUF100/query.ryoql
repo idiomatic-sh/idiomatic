@@ -1,0 +1,2 @@
+match n: file where n.matches = "(?i)noqa|ruff\s*:";
+emit n audit comments("RUF100") from "python/ruff/noqa-directives";

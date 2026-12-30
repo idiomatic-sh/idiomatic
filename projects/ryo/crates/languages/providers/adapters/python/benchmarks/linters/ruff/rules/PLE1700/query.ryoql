@@ -1,0 +1,44 @@
+match "async-function-def" {
+    body: _ { contains y: "yield-from" }
+};
+emit y suppress comments("PLE1700") from "python/ruff/noqa-directives";
+
+match "function-def" | "class-def" | lambda {
+    body: y: "yield-from"
+};
+exclude y;
+
+match "function-def" | "class-def" | lambda {
+    body: except "async-function-def" { contains outside("async-function-def") y: "yield-from" }
+};
+exclude y;
+
+match "list-comp" | "set-comp" | "dict-comp" | "generator-exp" { elt: y: "yield-from" };
+exclude y;
+
+match "list-comp" | "set-comp" | "dict-comp" | "generator-exp" { elt: _ { contains outside("async-function-def") y: "yield-from" } };
+exclude y;
+
+match "dict-comp" { key: y: "yield-from" };
+exclude y;
+
+match "dict-comp" { key: _ { contains outside("async-function-def") y: "yield-from" } };
+exclude y;
+
+match "dict-comp" { value: y: "yield-from" };
+exclude y;
+
+match "dict-comp" { value: _ { contains outside("async-function-def") y: "yield-from" } };
+exclude y;
+
+match comprehension { ifs: y: "yield-from" };
+exclude y;
+
+match comprehension { ifs: _ { contains outside("async-function-def") y: "yield-from" } };
+exclude y;
+
+match comprehension { exists after comprehension, iter: y: "yield-from" };
+exclude y;
+
+match comprehension { exists after comprehension, iter: _ { contains outside("async-function-def") y: "yield-from" } };
+exclude y;

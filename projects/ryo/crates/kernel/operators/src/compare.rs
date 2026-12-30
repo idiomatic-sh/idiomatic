@@ -1,19 +1,14 @@
-//! Binds scalar predicates to worker resources and evaluates them against typed cells.
-/// Registered scalar function implementations.
-pub mod collections;
-pub(crate) mod constants;
+//! Stage-2 multi-file / hosted-relation comparison engine and Stage-1 summary extraction.
+
+pub mod concepts;
+pub mod errors;
+#[cfg(test)]
+mod errors_test;
 pub mod factory;
 pub mod interface;
-/// Cells, spellings and cache lookups shared with scalar evaluators.
 pub mod schema;
-mod service;
-#[cfg(test)]
-pub(crate) mod service_test;
-pub mod types;
-
-/// scalar comparison sub-concepts.
-pub mod concepts;
 #[cfg(test)]
 mod schema_test;
+mod service;
 #[cfg(test)]
-mod types_test;
+mod service_test;

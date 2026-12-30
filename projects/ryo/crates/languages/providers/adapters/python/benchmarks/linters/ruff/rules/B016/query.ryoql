@@ -1,0 +1,2 @@
+match raise { exc: c: constant };
+emit c suppress comments("B016") from "python/ruff/noqa-directives";

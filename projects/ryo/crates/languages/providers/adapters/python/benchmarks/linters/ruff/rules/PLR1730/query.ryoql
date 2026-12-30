@@ -1,0 +1,17 @@
+match s: if {
+    not exists orelse: _,
+    not exists orelse: element "elif-else-clause",
+    count(body: _) = 1,
+    test: c: compare {
+        count(comparators: _) = 1,
+        left: l: _,
+        first comparators: r: _
+    } where c.op in ["less", "lessequal", "greater", "greaterequal"],
+    first body: assign {
+        count(targets: _) = 1,
+        first targets: t: _,
+        first value: v: _
+    }
+} where ((t.expression_key = l.expression_key and v.expression_key = r.expression_key)
+     or (t.expression_key = r.expression_key and v.expression_key = l.expression_key));
+emit s suppress comments("PLR1730") from "python/ruff/noqa-directives";

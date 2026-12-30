@@ -1,31 +1,25 @@
-//! Bind caller-selected scalar evaluation and instrumentation to a comparison worker.
-use super::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
+//! Construct the canonical Stage-2 comparison compiler and executor.
+
+use super::concepts::compare_compiler::interface::CompareCompilerServicePort;
+use super::concepts::compare_executor::interface::CompareExecutorServicePort;
 use super::interface::CompareServicePort;
 use super::service::CompareService;
-use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
-use crate::match_binding::interface::MatchBindingServicePort;
-use crate::observation::interface::ObservationServicePort;
-use crate::scalar_bindings::interface::ScalarBindingsServicePort;
-use crate::scalar_selection::interface::ScalarSelectionServicePort;
+use crate::direct_match::concepts::compiler::interface::CompilerServicePort;
 use instrumentation::Instruments;
 
-/// Use the supplied evaluator for file matching and row scans.
-pub fn new<I, Fns>(
-    evaluation: impl EvaluationBindingServicePort
-    + ScalarBindingsServicePort<Selection = Fns>
-    + GlobCompilerServicePort
-    + Clone,
+/// Bind caller-selected compiler, compare-compiler, compare-executor, and instrumentation into the Stage-2 comparison service.
+#[must_use = "use the compare service to compile and execute Stage-2 comparison plans"]
+pub fn new<C, CC, CE, I>(
+    compiler: C,
+    compare_compiler: CC,
+    compare_executor: CE,
     instruments: I,
 ) -> impl CompareServicePort
-+ EvaluationBindingServicePort
-+ ScalarBindingsServicePort<Selection = Fns>
-+ GlobCompilerServicePort
-+ MatchBindingServicePort
-+ ObservationServicePort<Kit = I>
-+ Clone
 where
+    C: CompilerServicePort,
+    CC: CompareCompilerServicePort,
+    CE: CompareExecutorServicePort,
     I: Instruments,
-    Fns: ScalarSelectionServicePort + Clone,
 {
-    CompareService::new(evaluation, instruments)
+    CompareService::new(compiler, compare_compiler, compare_executor, instruments)
 }

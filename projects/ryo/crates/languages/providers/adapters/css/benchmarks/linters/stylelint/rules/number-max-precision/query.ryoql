@@ -1,0 +1,2 @@
+match n: token "number-token" | "dimension-token" | "percentage-token" where n.text matches "\.[0-9]{5,}";
+emit n suppress comments("number-max-precision") from "css/stylelint/stylelint-directives";

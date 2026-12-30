@@ -1,6 +1,0 @@
-//! Collect physical provider demands from each rule's reachable inputs.
-pub mod factory;
-pub mod interface;
-mod service;
-#[cfg(test)]
-mod service_test;

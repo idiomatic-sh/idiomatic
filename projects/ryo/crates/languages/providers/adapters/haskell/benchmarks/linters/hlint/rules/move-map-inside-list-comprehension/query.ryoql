@@ -1,0 +1,7 @@
+match a: apply {
+    function: apply {
+        function: m: variable where m.qualified_name = "Prelude.map"
+    },
+    argument: "list-comprehension"
+};
+emit a suppress comments("Move map inside list comprehension") from "haskell/hlint/hlint-directives";

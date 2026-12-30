@@ -1,0 +1,291 @@
+match lp: for {
+    not exists orelse: _,
+    count(body: _) = 1,
+    target: lt: name,
+    body: expr {
+        first value: c: call {
+            func: attribute {
+                first value: recv: name {
+                    declaration d: name {
+                        parent assign {
+                            first value: list | "list-comp"
+                        }
+                    }
+                },
+                attr: a: element identifier where a.text in ["append", "insert"]
+            },
+            not exists contains outside(call) keyword,
+            first contains outside(call) av: name {
+                not exists before except keyword,
+                parent element "call-arguments"
+            }
+        }
+    }
+} where recv.binding_writes = 0
+  and av.field_index = 0
+  and av.binding_id = lt.binding_id
+  and recv.binding_id != lt.binding_id;
+emit c suppress comments("PERF402") from "python/ruff/noqa-directives";
+
+match lp: for {
+    not exists orelse: _,
+    count(body: _) = 1,
+    target: lt: name,
+    body: expr {
+        first value: c: call {
+            func: attribute {
+                first value: recv: name {
+                    declaration d: name {
+                        parent assign {
+                            first value: "if-exp" {
+                                body: list | "list-comp",
+                                orelse: list | "list-comp"
+                            }
+                        }
+                    }
+                },
+                attr: a: element identifier where a.text in ["append", "insert"]
+            },
+            not exists contains outside(call) keyword,
+            first contains outside(call) av: name {
+                not exists before except keyword,
+                parent element "call-arguments"
+            }
+        }
+    }
+} where recv.binding_writes = 0
+  and av.field_index = 0
+  and av.binding_id = lt.binding_id
+  and recv.binding_id != lt.binding_id;
+emit c suppress comments("PERF402") from "python/ruff/noqa-directives";
+
+match lp: for {
+    not exists orelse: _,
+    count(body: _) = 1,
+    target: lt: name,
+    body: expr {
+        first value: c: call {
+            func: attribute {
+                first value: recv: name {
+                    declaration d: name {
+                        parent tuple | list {
+                            parent assign {
+                                first value: tuple | list | set { elts: lv: list | "list-comp" }
+                            }
+                        }
+                    }
+                },
+                attr: a: element identifier where a.text in ["append", "insert"]
+            },
+            not exists contains outside(call) keyword,
+            first contains outside(call) av: name {
+                not exists before except keyword,
+                parent element "call-arguments"
+            }
+        }
+    }
+} where d.field_index = lv.field_index
+  and recv.binding_writes = 0
+  and av.field_index = 0
+  and av.binding_id = lt.binding_id
+  and recv.binding_id != lt.binding_id;
+emit c suppress comments("PERF402") from "python/ruff/noqa-directives";
+
+match lp: for {
+    not exists orelse: _,
+    count(body: _) = 1,
+    target: lt: name,
+    body: expr {
+        first value: c: call {
+            func: attribute {
+                first value: recv: name {
+                    declaration d: name {
+                        parent inner_t: tuple | list {
+                            parent tuple | list {
+                                parent assign {
+                                    first value: tuple | list { elts: inner_v: tuple | list { elts: lv: list | "list-comp" } }
+                                }
+                            }
+                        }
+                    }
+                },
+                attr: a: element identifier where a.text in ["append", "insert"]
+            },
+            not exists contains outside(call) keyword,
+            first contains outside(call) av: name {
+                not exists before except keyword,
+                parent element "call-arguments"
+            }
+        }
+    }
+} where inner_t.field_index = inner_v.field_index
+  and d.field_index = lv.field_index
+  and recv.binding_writes = 0
+  and av.field_index = 0
+  and av.binding_id = lt.binding_id
+  and recv.binding_id != lt.binding_id;
+emit c suppress comments("PERF402") from "python/ruff/noqa-directives";
+
+match lp: for {
+    not exists orelse: _,
+    count(body: _) = 1,
+    target: lt: name,
+    body: expr {
+        first value: c: call {
+            func: attribute {
+                first value: recv: name {
+                    declaration d: name {
+                        parent assign {
+                            first value: call { func: lf: name | attribute where lf.qualified_name = "builtins.list" }
+                        }
+                    }
+                },
+                attr: a: element identifier where a.text in ["append", "insert"]
+            },
+            not exists contains outside(call) keyword,
+            first contains outside(call) av: name {
+                not exists before except keyword,
+                parent element "call-arguments"
+            }
+        }
+    }
+} where recv.binding_writes = 0
+  and av.field_index = 0
+  and av.binding_id = lt.binding_id
+  and recv.binding_id != lt.binding_id;
+emit c suppress comments("PERF402") from "python/ruff/noqa-directives";
+
+match lp: for {
+    not exists orelse: _,
+    count(body: _) = 1,
+    target: lt: name,
+    body: expr {
+        first value: c: call {
+            func: attribute {
+                first value: recv: name {
+                    declaration d: name {
+                        parent "ann-assign" {
+                            annotation: af: name | attribute where af.qualified_name in ["builtins.list", "typing.List", "typing_extensions.List", "_typeshed.List", "typing.MutableSequence", "typing_extensions.MutableSequence", "collections.abc.MutableSequence", "_typeshed.MutableSequence"]
+                        }
+                    }
+                },
+                attr: a: element identifier where a.text in ["append", "insert"]
+            },
+            not exists contains outside(call) keyword,
+            first contains outside(call) av: name {
+                not exists before except keyword,
+                parent element "call-arguments"
+            }
+        }
+    }
+} where recv.binding_writes = 0
+  and av.field_index = 0
+  and av.binding_id = lt.binding_id
+  and recv.binding_id != lt.binding_id;
+emit c suppress comments("PERF402") from "python/ruff/noqa-directives";
+
+match lp: for {
+    not exists orelse: _,
+    count(body: _) = 1,
+    target: lt: name,
+    body: expr {
+        first value: c: call {
+            func: attribute {
+                first value: recv: name {
+                    declaration d: name {
+                        parent "ann-assign" {
+                            annotation: subscript { first value: af: name | attribute where af.qualified_name in ["builtins.list", "typing.List", "typing_extensions.List", "_typeshed.List", "typing.MutableSequence", "typing_extensions.MutableSequence", "collections.abc.MutableSequence", "_typeshed.MutableSequence"] }
+                        }
+                    }
+                },
+                attr: a: element identifier where a.text in ["append", "insert"]
+            },
+            not exists contains outside(call) keyword,
+            first contains outside(call) av: name {
+                not exists before except keyword,
+                parent element "call-arguments"
+            }
+        }
+    }
+} where recv.binding_writes = 0
+  and av.field_index = 0
+  and av.binding_id = lt.binding_id
+  and recv.binding_id != lt.binding_id;
+emit c suppress comments("PERF402") from "python/ruff/noqa-directives";
+
+match lp: for {
+    not exists orelse: _,
+    count(body: _) = 1,
+    target: lt: name,
+    body: expr {
+        first value: c: call {
+            func: attribute {
+                first value: recv: name {
+                    declaration p: arg {
+                        annotation: af: name | attribute where af.qualified_name in ["builtins.list", "typing.List", "typing_extensions.List", "_typeshed.List", "typing.MutableSequence", "typing_extensions.MutableSequence", "collections.abc.MutableSequence", "_typeshed.MutableSequence"]
+                    }
+                },
+                attr: a: element identifier where a.text in ["append", "insert"]
+            },
+            not exists contains outside(call) keyword,
+            first contains outside(call) av: name {
+                not exists before except keyword,
+                parent element "call-arguments"
+            }
+        }
+    }
+} where av.field_index = 0
+  and av.binding_id = lt.binding_id
+  and recv.binding_id != lt.binding_id;
+emit c suppress comments("PERF402") from "python/ruff/noqa-directives";
+
+match lp: for {
+    not exists orelse: _,
+    count(body: _) = 1,
+    target: lt: name,
+    body: expr {
+        first value: c: call {
+            func: attribute {
+                first value: recv: name {
+                    declaration t2: name {
+                        parent asg: assign {
+                            before ann: "ann-assign" {
+                                not exists value: _,
+                                target: t1: name
+                            }
+                        }
+                    }
+                },
+                attr: a: element identifier where a.text in ["append", "insert"]
+            }
+        }
+    }
+} where t1.static_name = t2.static_name
+  and ann.scope_id = asg.scope_id;
+exclude c;
+
+match lp: for {
+    not exists orelse: _,
+    count(body: _) = 1,
+    target: lt: name,
+    body: expr {
+        first value: c: call {
+            func: attribute {
+                first value: recv: name {
+                    declaration p: arg {
+                        annotation: subscript { first value: af: name | attribute where af.qualified_name in ["builtins.list", "typing.List", "typing_extensions.List", "_typeshed.List", "typing.MutableSequence", "typing_extensions.MutableSequence", "collections.abc.MutableSequence", "_typeshed.MutableSequence"] }
+                    }
+                },
+                attr: a: element identifier where a.text in ["append", "insert"]
+            },
+            not exists contains outside(call) keyword,
+            first contains outside(call) av: name {
+                not exists before except keyword,
+                parent element "call-arguments"
+            }
+        }
+    }
+} where av.field_index = 0
+  and av.binding_id = lt.binding_id
+  and recv.binding_id != lt.binding_id;
+emit c suppress comments("PERF402") from "python/ruff/noqa-directives";

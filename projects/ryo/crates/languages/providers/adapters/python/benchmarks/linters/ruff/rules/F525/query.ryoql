@@ -1,0 +1,8 @@
+match c: call {
+    func: attribute {
+        value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        attr: a: element identifier where a.text = "format"
+    }
+} where s.string_decoded matches "(?:^|[^{])(?:\{\{)*\{(?:[:!}]|\.[a-zA-Z_]|\[)"
+  and s.string_decoded matches "(?:^|[^{])(?:\{\{)*\{[0-9]+(?:[:!}.\[]|\})";
+emit c suppress comments("F525") from "python/ruff/noqa-directives";

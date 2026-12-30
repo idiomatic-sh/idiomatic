@@ -1,0 +1,6 @@
+match p: pair {
+    value: s: string
+} where p.file matches "(?:^|/)Cargo\.toml$"
+  and p.qualified_name = "package.name"
+  and s.string_decoded excludes "^[A-Za-z][A-Za-z0-9_-]*$";
+emit s;

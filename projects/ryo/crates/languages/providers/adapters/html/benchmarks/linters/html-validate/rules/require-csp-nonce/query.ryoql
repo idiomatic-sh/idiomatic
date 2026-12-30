@@ -1,0 +1,10 @@
+match e: "element" {
+    not exists attribute: src: attribute where src.static_name = "src",
+    not exists attribute: n: attribute where n.static_name = "nonce" and n.string_decoded != ""
+} where e.qualified_name = "html:script";
+emit e suppress comments("require-csp-nonce") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    not exists attribute: n: attribute where n.static_name = "nonce" and n.string_decoded != ""
+} where e.qualified_name = "html:style";
+emit e suppress comments("require-csp-nonce") from "html/html-validate/html-validate-directives";

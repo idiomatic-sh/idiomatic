@@ -1,0 +1,4 @@
+match d: "dyn-trait-type"
+where d.file glob ["src/**/*.rs", "**/src/**/*.rs"]
+    and d.file not glob ["**/*_test.rs", "**/test.rs", "**/*_test/**", "**/tests/**", "**/benches/**", "**/fixtures.rs", "**/fixtures/**"];
+emit d;

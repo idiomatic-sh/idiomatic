@@ -1,0 +1,27 @@
+match a: apply {
+    function: apply {
+        function: f: variable where f.static_name = "first"
+    },
+    argument: parens {
+        expression: apply {
+            function: apply {
+                function: g: variable where g.static_name = "second"
+            }
+        }
+    }
+};
+emit a suppress comments("Use bimap") from "haskell/hlint/hlint-directives";
+
+match a: apply {
+    function: apply {
+        function: f: variable where f.static_name = "second"
+    },
+    argument: parens {
+        expression: apply {
+            function: apply {
+                function: g: variable where g.static_name = "first"
+            }
+        }
+    }
+};
+emit a suppress comments("Use bimap") from "haskell/hlint/hlint-directives";

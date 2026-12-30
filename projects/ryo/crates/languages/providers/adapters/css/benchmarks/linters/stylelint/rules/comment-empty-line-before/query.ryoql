@@ -1,0 +1,38 @@
+match c: token "comment" {
+    parent b: "block",
+    prev token "whitespace-token" {
+        prev token "{-token"
+    }
+} where c.string_decoded excludes "^\s*stylelint-"
+    and c.line - b.line >= 2;
+emit c suppress comments("comment-empty-line-before") from "css/stylelint/stylelint-directives";
+
+match c: token "comment" {
+    parent "stylesheet" | "block",
+    prev token "whitespace-token" {
+        prev prev: "qualified-rule" | "at-rule" | "declaration"
+    }
+} where c.string_decoded excludes "^\s*stylelint-"
+    and c.line > prev.end_line
+    and c.line - prev.end_line < 2;
+emit c suppress comments("comment-empty-line-before") from "css/stylelint/stylelint-directives";
+
+match c: token "comment" {
+    parent "block",
+    prev token "whitespace-token" {
+        prev semi: token "semicolon-token"
+    }
+} where c.string_decoded excludes "^\s*stylelint-"
+    and c.line > semi.end_line
+    and c.line - semi.end_line < 2;
+emit c suppress comments("comment-empty-line-before") from "css/stylelint/stylelint-directives";
+
+match c: token "comment" {
+    parent "stylesheet" | "block",
+    prev token "whitespace-token" {
+        prev pc: token "comment"
+    }
+} where c.string_decoded excludes "^\s*stylelint-"
+    and c.line > pc.end_line
+    and c.line - pc.end_line < 2;
+emit c suppress comments("comment-empty-line-before") from "css/stylelint/stylelint-directives";

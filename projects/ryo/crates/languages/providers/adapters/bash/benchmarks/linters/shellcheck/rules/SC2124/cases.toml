@@ -1,0 +1,23 @@
+[[cases]]
+name = "assign-dollar-at-to-string"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=\"$@\"\necho \"$x\"\n" }
+expected = [{ rule = "SC2124", file = "case.sh", start = 12, end = 18 }]
+
+[[cases]]
+name = "assign-array-at-to-string"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\narr=(a b)\nx=\"${arr[@]}\"\necho \"$x\"\n" }
+expected = [{ rule = "SC2124", file = "case.sh", start = 22, end = 35 }]
+
+[[cases]]
+name = "assign-dollar-star-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=\"$*\"\necho \"$x\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2124\nx=\"$@\"\necho \"$x\"\n" }
+expected = []

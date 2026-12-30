@@ -1,0 +1,5 @@
+match s: select {
+    has k: token keyword where k.matches = "(?i)^distinct$",
+    group-by: "group-by-clause"
+};
+emit s suppress comments("AM01") from "sql/sqlfluff/sqlfluff-directives";

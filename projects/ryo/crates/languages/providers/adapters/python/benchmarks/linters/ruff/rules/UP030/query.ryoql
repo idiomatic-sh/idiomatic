@@ -1,0 +1,60 @@
+match c: call {
+    func: attribute {
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        attr: a: element identifier where a.text = "format"
+    }
+} where s.string_decoded matches "(?:^|[^{])(?:\{\{)*\{0*0(?:[:!}]|\.[a-zA-Z_]|\[)"
+  and s.string_decoded excludes "(?:^|[^{])(?:\{\{)*\{(?:[:!}]|\.[a-zA-Z_]|\[)"
+  and s.string_decoded excludes "(?:^|[^{])(?:\{\{)*\{[0-9]+\.(?:[:!}\[]|$)"
+  and s.string_decoded excludes "(?:^|[^{])(?:\{\{)*\{[a-zA-Z_]"
+  and s.string_decoded excludes "(?:^|[^{])(?:\{\{)*\{[0-9]+[^{}]*:[^{}]*\{"
+  and s.string_decoded excludes "(?:^|[^{])(?:\{\{)*\{[0-9]{4,}"
+  and count_matches(s.string_decoded, "(?:^|[^{])(?:\{\{)*\{0*0(?:[:!}]|\.[a-zA-Z_]|\[)") = 1
+  and count_matches(s.string_decoded, "(?:^|[^{])(?:\{\{)*\{0*1(?:[:!}]|\.[a-zA-Z_]|\[)") <= 1
+  and count_matches(s.string_decoded, "(?:^|[^{])(?:\{\{)*\{0*2(?:[:!}]|\.[a-zA-Z_]|\[)") <= 1
+  and count_matches(s.string_decoded, "(?:^|[^{])(?:\{\{)*\{0*3(?:[:!}]|\.[a-zA-Z_]|\[)") <= 1
+  and (
+      count_matches(s.string_decoded, "(?:^|[^{])(?:\{\{)*\{0*2(?:[:!}]|\.[a-zA-Z_]|\[)") = 0
+      or count_matches(s.string_decoded, "(?:^|[^{])(?:\{\{)*\{0*1(?:[:!}]|\.[a-zA-Z_]|\[)") = 1
+  )
+  and (
+      count_matches(s.string_decoded, "(?:^|[^{])(?:\{\{)*\{0*3(?:[:!}]|\.[a-zA-Z_]|\[)") = 0
+      or count_matches(s.string_decoded, "(?:^|[^{])(?:\{\{)*\{0*2(?:[:!}]|\.[a-zA-Z_]|\[)") = 1
+  );
+emit c suppress comments("UP030") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: attribute {
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        attr: a: element identifier where a.text = "format"
+    },
+    contains outside(call) st: starred {
+        parent element "call-arguments"
+    }
+} where st.field_index <= 1
+  and (s.string_decoded matches "(?:^|[^{])(?:\{\{)*\{0*[1-9][0-9]*(?:[:!}]|\.[a-zA-Z_]|\[).*\{0*0(?:[:!}]|\.[a-zA-Z_]|\[)"
+  or s.string_decoded matches "(?:^|[^{])(?:\{\{)*\{0*[2-9][0-9]*(?:[:!}]|\.[a-zA-Z_]|\[).*\{0*1(?:[:!}]|\.[a-zA-Z_]|\[)");
+exclude c;
+
+match c: call {
+    func: attribute {
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        attr: a: element identifier where a.text = "format"
+    },
+    contains outside(call) keyword
+} where (s.string_decoded matches "(?:^|[^{])(?:\{\{)*\{0*[1-9][0-9]*(?:[:!}]|\.[a-zA-Z_]|\[).*\{0*0(?:[:!}]|\.[a-zA-Z_]|\[)"
+  or s.string_decoded matches "(?:^|[^{])(?:\{\{)*\{0*[2-9][0-9]*(?:[:!}]|\.[a-zA-Z_]|\[).*\{0*1(?:[:!}]|\.[a-zA-Z_]|\[)");
+exclude c;
+
+match c: call {
+    func: attribute {
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        attr: a: element identifier where a.text = "format"
+    },
+    not exists contains outside(call) starred,
+    not exists contains outside(call) arg1: except keyword {
+        parent element "call-arguments",
+        after _
+    }
+} where s.string_decoded matches "(?:^|[^{])(?:\{\{)*\{0*[1-9][0-9]*(?:[:!}]|\.[a-zA-Z_]|\[).*\{0*0(?:[:!}]|\.[a-zA-Z_]|\[)";
+exclude c;

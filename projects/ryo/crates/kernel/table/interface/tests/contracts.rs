@@ -1,9 +1,4 @@
-//! Public table behavior exercised as an external caller.
-#![cfg(test)]
-use ryo_table as subject;
-// Executable table contracts.
-#[path = "support/row_lookup/factory.rs"]
-mod capture;
+//! External contract suites for `idiomatic-sh-ryo-table`.
+
 #[path = "suites/contracts.rs"]
 mod suites;
-mod support;

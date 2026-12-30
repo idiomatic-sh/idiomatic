@@ -1,0 +1,309 @@
+description = "Forbid `.clone()` and `Clone::clone(..)` on heap-allocated collections, strings, and boxed slices (`Vec`, `String`, `HashMap`, `HashSet`, `FxHashMap`, `FxHashSet`, `BTreeMap`, `BTreeSet`, `VecDeque`, `BinaryHeap`, `IndexMap`, `IndexSet`, `SmallVec`, `Box<[_]>`) in production Rust."
+why = "Cloning an entire heap collection or `String` duplicates its backing buffer and every element, driving up peak RSS and allocator latency. Borrow `&[T]`/`&str`, pass ownership via move or `std::mem::take`, share immutable buffers via `Arc<[T]>`/`Arc<str>`, or store compact `Copy` indices. Matches receivers provably typed or initialized as heap collections/strings (and excludes `Arc`/`Rc` wrappers and `Copy` scalars) as well as `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+let name-edges = select parent, child from "syntax-child" where field = "name-ref";
+let ref-tokens = select e.parent as owner, r.child as token from name-edges as e join "syntax-child" as r on e.child = r.parent;
+let raw-named = select r.owner as owner, t.file as file, t.span as span, t.text as spelling from ref-tokens as r join idents as t on r.token = t.id;
+let named = replace(from=raw-named, text="spelling", pattern="^r#", replacement="", output="method");
+let method-calls = select id from tree where kind = "method-call-expr";
+let functions = select id from tree where kind = "fn";
+
+let arg-lists = select parent as call, child as list from "syntax-child" where field = "arg-list";
+let call-args = select l.call as call, a.child as arg, a.ordinal as ordinal from arg-lists as l join "syntax-child" as a on l.list = a.parent where a.field = "args";
+let with-args = project(from=call-args, columns=["call"]);
+
+let clone-method-raw = select n.owner as id, n.file as file, n.span as span from named as n join method-calls as m on n.owner = m.id where n.method = "clone";
+let clone-methods = antijoin(left=clone-method-raw, right=with-args, left-on=["id"], right-on=["call"]);
+let clone-method-targets = select c.id as id, c.file as file, c.span as span, e.child as target from clone-methods as c join "syntax-child" as e on c.id = e.parent where e.field = "receiver";
+
+let refs = replace(from="reference", text="target", pattern="r#", replacement="", output="path");
+let clone-refs = select occurrence as id, file, span from refs where glob_any(path, "{Clone::clone,*::Clone::clone}");
+let clone-exprs = select e.parent as id, r.file as file, r.span as span from clone-refs as r join "syntax-child" as e on r.id = e.child where e.field = "path";
+let containers = select id from tree where text = "" and kind != "paren-expr";
+let clone-parents = axis(from=clone-exprs, relation="syntax-child", direction=nearest-ancestor, domain=containers);
+let assoc-clones = select p.related as id, p.file as file, p.span as span from clone-parents as p join tree as t on p.related = t.id where t.kind = "call-expr";
+let first-args = group-min(from=call-args, keys=["call"], order="ordinal");
+let assoc-args = select c.id as id, c.file as file, c.span as span, f.arg as raw-arg from assoc-clones as c join first-args as f on c.id = f.call;
+let ref-exprs = select id from tree where kind = "ref-expr";
+let assoc-ref-matched = select a.id as id, a.file as file, a.span as span, r.id as ref-id from assoc-args as a join ref-exprs as r on a.raw-arg = r.id;
+let assoc-ref-args = select a.id as id, a.file as file, a.span as span, e.child as target from assoc-ref-matched as a join "syntax-child" as e on a.ref-id = e.parent where e.field = "expr";
+let assoc-nonref-args = antijoin(left=assoc-args, right=ref-exprs, left-on=["raw-arg"], right-on=["id"]);
+let assoc-direct-targets = select id, file, span, raw-arg as target from assoc-nonref-args;
+let assoc-targets = union(left=assoc-ref-args, right=assoc-direct-targets);
+
+let all-clone-targets = union(left=clone-method-targets, right=assoc-targets);
+
+let coll-annots-named = select owner from "annotates" where matches(annotation, "(^|[^A-Za-z0-9_])(Vec|String|HashMap|HashSet|FxHashMap|FxHashSet|BTreeMap|BTreeSet|VecDeque|BinaryHeap|IndexMap|IndexSet|SmallVec)([^A-Za-z0-9_]|$)");
+let coll-annots-box = select owner from "annotates" where matches(annotation, "(^|[^A-Za-z0-9_])Box<\s*\[");
+let coll-annots-all = union(left=coll-annots-named, right=coll-annots-box);
+let arc-annots = select owner from "annotates" where matches(annotation, "(^|[^A-Za-z0-9_])(Arc|Rc)<");
+let coll-annots = antijoin(left=coll-annots-all, right=arc-annots, left-on=["owner"], right-on=["owner"]);
+
+let coll-params = select p.owner as fn, p.name as name from "parameter" as p join coll-annots as a on p.id = a.owner;
+
+let let-stmts = select id from tree where kind = "let-stmt";
+let let-pats = select l.id as stmt, e.child as id from let-stmts as l join "syntax-child" as e on l.id = e.parent where e.field = "pat";
+let name-nodes = select id from tree where kind = "name";
+let let-name-nodes = axis(from=let-pats, relation="syntax-child", direction=descendant, domain=name-nodes);
+let let-tokens = select l.stmt as stmt, e.child as tok from let-name-nodes as l join "syntax-child" as e on l.related = e.parent;
+let let-bindings = select l.stmt as id, t.text as name from let-tokens as l join idents as t on l.tok = t.id;
+let let-fns = axis(from=let-bindings, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+
+let let-coll-typed = select l.id as stmt from let-stmts as l join coll-annots as a on l.id = a.owner;
+let coll-typed-lets = select f.related as fn, f.name as name from let-fns as f join let-coll-typed as t on f.id = t.stmt;
+
+let coll-ctor-refs = select occurrence as id from refs where matches(path, "(^|::)(Vec|String|HashMap|HashSet|FxHashMap|FxHashSet|BTreeMap|BTreeSet|VecDeque|BinaryHeap|IndexMap|IndexSet|SmallVec)::(new|with_capacity|with_capacity_and_hasher|from|from_iter|default)$");
+let coll-ctor-path-exprs = select e.parent as id from coll-ctor-refs as r join "syntax-child" as e on r.id = e.child where e.field = "path";
+let coll-ctor-calls = select e.parent as id from coll-ctor-path-exprs as p join "syntax-child" as e on p.id = e.child where e.field = "expr";
+let coll-ctor-exprs = select c.id as id from coll-ctor-calls as c join tree as t on c.id = t.id where t.kind = "call-expr";
+
+let macro-idents = select id from idents where glob_any(text, "{vec,format}");
+let macro-name-refs = select e.parent as id from macro-idents as i join "syntax-child" as e on i.id = e.child;
+let macro-segs = select e.parent as id from macro-name-refs as r join "syntax-child" as e on r.id = e.child where e.field = "name-ref";
+let macro-paths = select e.parent as id from macro-segs as s join "syntax-child" as e on s.id = e.child where e.field = "segment";
+let macro-owners = select e.parent as id from macro-paths as p join "syntax-child" as e on p.id = e.child where e.field = "path";
+let coll-macro-calls = select o.id as id from macro-owners as o join tree as t on o.id = t.id where t.kind = "macro-call";
+let coll-macro-parents = select e.parent as id from coll-macro-calls as c join "syntax-child" as e on c.id = e.child;
+let coll-macro-exprs = select p.id as id from coll-macro-parents as p join tree as t on p.id = t.id where t.kind = "macro-expr";
+let coll-macros = union(left=coll-macro-calls, right=coll-macro-exprs);
+
+let coll-prod-methods-raw = select n.owner as id from named as n join method-calls as m on n.owner = m.id where glob_any(n.method, "{to_vec,to_string,into_boxed_slice}");
+let coll-prod-methods = antijoin(left=coll-prod-methods-raw, right=with-args, left-on=["id"], right-on=["call"]);
+
+let coll-exprs-a = union(left=coll-ctor-exprs, right=coll-macros);
+let coll-exprs = union(left=coll-exprs-a, right=coll-prod-methods);
+
+let let-inits = select l.id as stmt, e.child as init from let-stmts as l join "syntax-child" as e on l.id = e.parent where e.field = "initializer";
+let coll-init-stmts = select i.stmt as stmt from let-inits as i join coll-exprs as c on i.init = c.id;
+let coll-init-lets = select f.related as fn, f.name as name from let-fns as f join coll-init-stmts as s on f.id = s.stmt;
+
+let coll-locals-a = union(left=coll-params, right=coll-typed-lets);
+let coll-locals = union(left=coll-locals-a, right=coll-init-lets);
+
+let paths = select e.parent as id, r.path as name from refs as r join "syntax-child" as e on r.occurrence = e.child where e.field = "path";
+let clone-with-fn = axis(from=all-clone-targets, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let clone-ident-targets = select c.id as id, c.file as file, c.span as span, c.related as fn, p.name as name from clone-with-fn as c join paths as p on c.target = p.id;
+let local-coll-clones = select c.id as id, c.file as file, c.span as span from clone-ident-targets as c join coll-locals as l on c.fn = l.fn and c.name = l.name;
+
+let direct-expr-clones = select c.id as id, c.file as file, c.span as span from all-clone-targets as c join coll-exprs as e on c.target = e.id;
+
+let record-fields = select id, file from tree where kind = "record-field";
+let rf-name-nodes = select f.id as id, f.file as file, e.child as name-node from record-fields as f join "syntax-child" as e on f.id = e.parent where e.field = "name";
+let rf-name-tokens = select n.id as id, n.file as file, e.child as tok from rf-name-nodes as n join "syntax-child" as e on n.name-node = e.parent;
+let rf-named = select n.id as id, n.file as file, t.text as name from rf-name-tokens as n join idents as t on n.tok = t.id;
+let rf-tys = select f.id as field, e.child as ty from record-fields as f join "syntax-child" as e on f.id = e.parent where e.field = "ty";
+
+let path-types = select id from tree where kind = "path-type";
+let ref-types = select id from tree where kind = "ref-type";
+let direct-rf-ptys = select r.field as field, p.id as pty from rf-tys as r join path-types as p on r.ty = p.id;
+let ref-rf-matched = select r.field as field, rt.id as rt-id from rf-tys as r join ref-types as rt on r.ty = rt.id;
+let ref-rf-inner = select r.field as field, e.child as inner from ref-rf-matched as r join "syntax-child" as e on r.rt-id = e.parent where e.field = "ty";
+let ref-rf-ptys = select r.field as field, p.id as pty from ref-rf-inner as r join path-types as p on r.inner = p.id;
+let rf-outer-ptys = union(left=direct-rf-ptys, right=ref-rf-ptys);
+
+let pty-path-edges = select p.field as field, p.pty as pty, e.child as occ from rf-outer-ptys as p join "syntax-child" as e on p.pty = e.parent where e.field = "path";
+let pty-paths = select p.field as field, p.pty as pty, r.path as ty-name from pty-path-edges as p join refs as r on p.occ = r.occurrence;
+let coll-rf-direct = select field from pty-paths where matches(ty-name, "(^|::)(Vec|String|HashMap|HashSet|FxHashMap|FxHashSet|BTreeMap|BTreeSet|VecDeque|BinaryHeap|IndexMap|IndexSet|SmallVec)$");
+
+let box-rf-ptys = select field, pty as id from pty-paths where matches(ty-name, "(^|::)Box$");
+let slice-types = select id from tree where kind = "slice-type";
+let box-slice-rfs = axis(from=box-rf-ptys, relation="syntax-child", direction=descendant, domain=slice-types);
+let coll-rf-box-slice = project(from=box-slice-rfs, columns=["field"]);
+
+let coll-field-ids = union(left=coll-rf-direct, right=coll-rf-box-slice);
+let non-coll-fields = antijoin(left=rf-named, right=coll-field-ids, left-on=["id"], right-on=["field"]);
+let same-file-coll-fields = select n.file as file, n.name as name from rf-named as n join coll-field-ids as c on n.id = c.field;
+let unambiguous-coll-fields = antijoin(left=same-file-coll-fields, right=non-coll-fields, left-on=["name"], right-on=["name"]);
+
+let field-exprs = select id from tree where kind = "field-expr";
+let field-names = select n.owner as id, n.method as name from named as n join field-exprs as f on n.owner = f.id;
+let clone-field-targets = select c.id as id, c.file as file, c.span as span, f.name as name from all-clone-targets as c join field-names as f on c.target = f.id;
+let same-file-field-clones = select c.id as id, c.file as file, c.span as span from clone-field-targets as c join same-file-coll-fields as f on c.file = f.file and c.name = f.name;
+let cross-file-field-clones = select c.id as id, c.file as file, c.span as span from clone-field-targets as c join unambiguous-coll-fields as f on c.name = f.name;
+let field-coll-clones = union(left=same-file-field-clones, right=cross-file-field-clones);
+
+let uoe-calls = select n.owner as id from named as n join method-calls as m on n.owner = m.id where n.method = "unwrap_or_else";
+let uoe-args = select u.id as call, a.arg as arg from uoe-calls as u join call-args as a on u.id = a.call;
+let closures = select id from tree where kind = "closure-expr";
+let uoe-closures = select c.id as id from uoe-args as a join closures as c on a.arg = c.id;
+let uoe-boundaries = union(left=uoe-closures, right=functions);
+let clone-in-uoe-raw = axis(from=all-clone-targets, relation="syntax-child", direction=nearest-ancestor, domain=uoe-boundaries);
+let clone-in-uoe = select c.id as id, c.file as file, c.span as span, c.target as target from clone-in-uoe-raw as c join uoe-closures as u on c.related = u.id;
+
+let arc-params = select p.owner as fn, p.name as name from "parameter" as p join arc-annots as a on p.id = a.owner;
+let let-arc-typed = select l.id as stmt from let-stmts as l join arc-annots as a on l.id = a.owner;
+let arc-typed-lets = select f.related as fn, f.name as name from let-fns as f join let-arc-typed as t on f.id = t.stmt;
+let arc-ctor-refs = select occurrence as id from refs where matches(path, "(^|::)(Arc|Rc)::(new|from|clone)$");
+let arc-ctor-path-exprs = select e.parent as id from arc-ctor-refs as r join "syntax-child" as e on r.id = e.child where e.field = "path";
+let arc-ctor-calls = select e.parent as id from arc-ctor-path-exprs as p join "syntax-child" as e on p.id = e.child where e.field = "expr";
+let arc-init-stmts = select i.stmt as stmt from let-inits as i join arc-ctor-calls as c on i.init = c.id;
+let arc-init-lets = select f.related as fn, f.name as name from let-fns as f join arc-init-stmts as s on f.id = s.stmt;
+let arc-locals-a = union(left=arc-params, right=arc-typed-lets);
+let arc-locals = union(left=arc-locals-a, right=arc-init-lets);
+let uoe-clone-with-fn = axis(from=clone-in-uoe, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let uoe-clone-idents = select c.id as id, c.related as fn, p.name as name from uoe-clone-with-fn as c join paths as p on c.target = p.id;
+let uoe-arc-clones = select c.id as id from uoe-clone-idents as c join arc-locals as a on c.fn = a.fn and c.name = a.name;
+let fallback-clones-raw = antijoin(left=clone-in-uoe, right=uoe-arc-clones, left-on=["id"], right-on=["id"]);
+let fallback-clones = select id, file, span from fallback-clones-raw;
+
+let coll-clones-a = union(left=local-coll-clones, right=direct-expr-clones);
+let coll-clones-b = union(left=coll-clones-a, right=field-coll-clones);
+let candidates-raw = union(left=coll-clones-b, right=fallback-clones);
+let candidates = project(from=candidates-raw, columns=["id", "file", "span"]);
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test = axis(from=candidates, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=candidates, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Whole-collection or `String` `.clone()` duplicates heap memory"
+help = "Borrow `&[T]`/`&str`, transfer ownership via move or `std::mem::take`, share immutable data via `Arc<[T]>`/`Arc<str>`, or store compact `Copy` indices instead of cloning the whole collection."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "collection-and-string-clones-rejected"
+scenario = "Cloning typed `Vec`, `String`, `BTreeMap`, `Box<[_]>` parameters, locals, and struct fields is flagged."
+given.files.'src/lib.rs' = '''
+use std::collections::BTreeMap;
+
+pub struct State {
+    pub items: Vec<u32>,
+    pub lookup: BTreeMap<u32, u32>,
+    pub frozen: Box<[u8]>,
+}
+
+pub fn duplicate(name: &String, state: &State) -> (String, Vec<u32>, BTreeMap<u32, u32>, Box<[u8]>) {
+    let local = Vec::<u32>::new();
+    let _copy_local = local.clone();
+    (
+        Clone::clone(name),
+        state.items.clone(),
+        state.lookup.clone(),
+        state.frozen.clone(),
+    )
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 11 },
+  { path = "src/lib.rs", line = 13 },
+  { path = "src/lib.rs", line = 14 },
+  { path = "src/lib.rs", line = 15 },
+  { path = "src/lib.rs", line = 16 },
+]
+
+[[scenarios]]
+id = "direct-collection-expr-clone-rejected"
+scenario = "Cloning directly on a `vec!`, `format!`, or `.to_vec()` expression is flagged."
+given.files.'src/lib.rs' = '''
+pub fn wasteful(raw: &[u8]) -> (Vec<u8>, String) {
+    let a = raw.to_vec().clone();
+    let b = format!("len={}", raw.len()).clone();
+    (a, b)
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 2 },
+  { path = "src/lib.rs", line = 3 },
+]
+
+[[scenarios]]
+id = "unwrap-or-else-clone-fallback-rejected"
+scenario = "Falling back to `.clone()` inside `.unwrap_or_else(|...| ...)` (such as `Arc::try_unwrap(arc).unwrap_or_else(|shared| shared.as_ref().clone())`) is flagged."
+given.files.'src/lib.rs' = '''
+use std::sync::Arc;
+
+pub fn take_or_clone(arc: Arc<Vec<u32>>) -> Vec<u32> {
+    Arc::try_unwrap(arc).unwrap_or_else(|shared| shared.as_ref().clone())
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 4 },
+]
+
+[[scenarios]]
+id = "arc-and-copy-scalar-clones-pass"
+scenario = "Cloning `Arc<Vec<u8>>`, `Arc<str>`, `Copy` integers/flags, and custom `Copy` handles passes."
+given.files.'src/lib.rs' = '''
+use std::sync::Arc;
+
+#[derive(Copy, Clone)]
+pub struct StringId(pub u32);
+
+pub struct Shared {
+    pub buf: Arc<Vec<u8>>,
+    pub label: Arc<str>,
+    pub id: StringId,
+    pub count: usize,
+}
+
+pub fn cheap(s: &Shared, extra: &Arc<String>, flag: &bool) -> (Arc<Vec<u8>>, Arc<str>, Arc<String>, StringId, usize, bool) {
+    let local_arc = Arc::new(Vec::<u8>::new());
+    let _ = local_arc.clone();
+    (
+        Arc::clone(&s.buf),
+        s.label.clone(),
+        extra.clone(),
+        s.id.clone(),
+        s.count.clone(),
+        flag.clone(),
+    )
+}
+'''
+
+[[scenarios]]
+id = "borrowing-moving-and-tests-pass"
+scenario = "Borrowing slices/strings, moving ownership, `std::mem::take`, and `#[cfg(test)]` clones pass."
+given.files.'src/lib.rs' = '''
+pub fn take_buf(buf: &mut Vec<u8>) -> Vec<u8> {
+    std::mem::take(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_clone() {
+        let v = vec![1u32, 2, 3];
+        let copy = v.clone();
+        assert_eq!(v, copy);
+    }
+}
+'''

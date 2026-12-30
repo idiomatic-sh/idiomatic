@@ -1,0 +1,7 @@
+match m: call {
+    target: t: identifier where t.static_name = "defmodule",
+    has arguments {
+        has name: alias { not exists prior _ } where name.static_name matches "_"
+    }
+};
+emit name suppress comments("Credo.Check.Readability.ModuleNames") from "elixir/credo/credo-directives";

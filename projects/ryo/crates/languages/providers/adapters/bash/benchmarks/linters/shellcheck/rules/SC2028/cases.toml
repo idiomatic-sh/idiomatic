@@ -1,0 +1,23 @@
+[[cases]]
+name = "echo-with-backslash-n"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho \"hello\\nworld\"\n" }
+expected = [{ rule = "SC2028", file = "case.sh", start = 12, end = 31 }]
+
+[[cases]]
+name = "printf-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nprintf \"hello\\nworld\\n\"\n" }
+expected = []
+
+[[cases]]
+name = "echo-dash-e-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho -e \"hello\\nworld\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2028\necho \"hello\\nworld\"\n" }
+expected = []

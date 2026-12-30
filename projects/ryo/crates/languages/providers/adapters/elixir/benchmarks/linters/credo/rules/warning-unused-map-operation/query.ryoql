@@ -1,0 +1,21 @@
+pattern expr = call | "binary-operator" | "unary-operator" | identifier | alias | atom | integer | float | string | list | tuple | map | bitstring | boolean | nil | char | charlist | sigil | "quoted-atom" | "anonymous-function" | "access-call" | dot | block;
+
+pattern def-ancestor = call {
+    target: dt: identifier where dt.static_name in ["def", "defp", "defmacro"]
+};
+
+match c: call {
+    target: d: dot where d.static_name in ["delete", "drop", "equal?", "fetch", "fetch!", "filter", "from_keys", "from_struct", "get", "get_and_update", "get_and_update!", "get_lazy", "has_key?", "intersect", "keys", "merge", "new", "pop", "pop!", "pop_lazy", "put", "put_new", "put_new_lazy", "reject", "replace", "replace!", "replace_lazy", "split", "split_with", "take", "to_list", "update", "update!", "values"] and d.qualified_name in ["Map.delete", "Map.drop", "Map.equal?", "Map.fetch", "Map.fetch!", "Map.filter", "Map.from_keys", "Map.from_struct", "Map.get", "Map.get_and_update", "Map.get_and_update!", "Map.get_lazy", "Map.has_key?", "Map.intersect", "Map.keys", "Map.merge", "Map.new", "Map.pop", "Map.pop!", "Map.pop_lazy", "Map.put", "Map.put_new", "Map.put_new_lazy", "Map.reject", "Map.replace", "Map.replace!", "Map.replace_lazy", "Map.split", "Map.split_with", "Map.take", "Map.to_list", "Map.update", "Map.update!", "Map.values"],
+    parent "do-block" | "else-block" | "rescue-block" | "catch-block" | "after-block" | body | block,
+    first before @expr,
+    ancestor @def-ancestor
+};
+emit c suppress comments("Credo.Check.Warning.UnusedMapOperation") from "elixir/credo/credo-directives";
+
+match p: "binary-operator" {
+    right: c: call { target: d: dot where d.static_name in ["delete", "drop", "equal?", "fetch", "fetch!", "filter", "from_keys", "from_struct", "get", "get_and_update", "get_and_update!", "get_lazy", "has_key?", "intersect", "keys", "merge", "new", "pop", "pop!", "pop_lazy", "put", "put_new", "put_new_lazy", "reject", "replace", "replace!", "replace_lazy", "split", "split_with", "take", "to_list", "update", "update!", "values"] and d.qualified_name in ["Map.delete", "Map.drop", "Map.equal?", "Map.fetch", "Map.fetch!", "Map.filter", "Map.from_keys", "Map.from_struct", "Map.get", "Map.get_and_update", "Map.get_and_update!", "Map.get_lazy", "Map.has_key?", "Map.intersect", "Map.keys", "Map.merge", "Map.new", "Map.pop", "Map.pop!", "Map.pop_lazy", "Map.put", "Map.put_new", "Map.put_new_lazy", "Map.reject", "Map.replace", "Map.replace!", "Map.replace_lazy", "Map.split", "Map.split_with", "Map.take", "Map.to_list", "Map.update", "Map.update!", "Map.values"] },
+    parent "do-block" | "else-block" | "rescue-block" | "catch-block" | "after-block" | body | block,
+    first before @expr,
+    ancestor @def-ancestor
+} where p.op = "|>";
+emit c suppress comments("Credo.Check.Warning.UnusedMapOperation") from "elixir/credo/credo-directives";

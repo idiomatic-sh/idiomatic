@@ -1,33 +1,7 @@
-//! Check storage costs of repeated statement sessions.
-#[path = "arguments/allocations.rs"]
-mod arguments;
-#[path = "expansion/allocations.rs"]
-mod expansion;
-#[path = "operators/allocations.rs"]
-mod operators;
-#[path = "parsers/allocations.rs"]
-mod parsers;
-#[path = "passes/allocations.rs"]
-mod passes;
-#[path = "text_ops/allocations.rs"]
-mod text_ops;
-#[path = "typing_sessions/allocations.rs"]
-mod typing_sessions;
-
-#[path = "lower/allocations.rs"]
-mod lower;
-
-#[path = "typing/allocations.rs"]
-mod typing;
-
-#[path = "kind_check/allocations.rs"]
-mod kind_check;
-
-#[path = "partition/allocations.rs"]
-mod partition;
-
-#[path = "instruments/allocations.rs"]
-mod instruments;
-
-#[path = "statement_typing/allocations.rs"]
-mod statement_typing;
+//! Allocations for structural and multi-stage plan lowering.
+#[path = "compare_plan/allocations_suite.rs"]
+pub(crate) mod compare_plan;
+#[path = "pattern_lower/allocations_suite.rs"]
+pub(crate) mod pattern_lower;
+#[path = "pattern_plan/allocations_suite.rs"]
+pub(crate) mod pattern_plan;

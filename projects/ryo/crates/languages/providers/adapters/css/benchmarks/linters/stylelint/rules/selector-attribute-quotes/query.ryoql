@@ -1,0 +1,7 @@
+match val: token "ident-token" | "number-token" {
+    prior eq: token "delim-token",
+    parent sb: "simple-block" {
+        ancestor "prelude"
+    }
+} where eq.text = "=" and sb.op = "[";
+emit val suppress comments("selector-attribute-quotes") from "css/stylelint/stylelint-directives";

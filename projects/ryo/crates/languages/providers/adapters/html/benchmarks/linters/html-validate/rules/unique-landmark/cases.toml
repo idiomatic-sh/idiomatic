@@ -1,0 +1,54 @@
+[[cases]]
+name = "unnamed_duplicate_nav_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><nav>A</nav><nav>B</nav></body></html>"
+
+[[cases.expected]]
+rule = "unique-landmark"
+file = "index.html"
+start = 66
+end = 78
+
+[[cases.expected]]
+rule = "unique-landmark"
+file = "index.html"
+start = 78
+end = 90
+
+[[cases]]
+name = "one_named_one_unnamed_nav_flags_unnamed"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><nav aria-label=\"Primary\">A</nav><nav>B</nav></body></html>"
+
+[[cases.expected]]
+rule = "unique-landmark"
+file = "index.html"
+start = 99
+end = 111
+
+[[cases]]
+name = "duplicate_aria_label_on_same_landmark_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><nav aria-label=\"Main\">A</nav><nav aria-label=\"Main\">B</nav></body></html>"
+
+[[cases.expected]]
+rule = "unique-landmark"
+file = "index.html"
+start = 71
+end = 88
+
+[[cases.expected]]
+rule = "unique-landmark"
+file = "index.html"
+start = 101
+end = 118
+
+[[cases]]
+name = "uniquely_named_landmarks_and_unnamed_sections_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><nav aria-label=\"Primary\">A</nav><nav aria-label=\"Footer\">B</nav><section>S1</section><section>S2</section></body></html>"

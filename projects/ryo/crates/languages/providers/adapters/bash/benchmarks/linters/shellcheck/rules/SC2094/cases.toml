@@ -1,0 +1,17 @@
+[[cases]]
+name = "read-and-overwrite-same-file"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ngrep foo file.txt > file.txt\n" }
+expected = [{ rule = "SC2094", file = "case.sh", start = 32, end = 40 }]
+
+[[cases]]
+name = "distinct-output-file-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ngrep foo file.txt > out.txt\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2094\ngrep foo file.txt > file.txt\n" }
+expected = []

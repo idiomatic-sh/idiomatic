@@ -1,0 +1,53 @@
+match c: call { func: f: name | attribute } where f.qualified_name = "datetime.datetime.strptime";
+emit c suppress comments("DTZ007") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute,
+    parent a0: attribute
+} where f.qualified_name = "datetime.datetime.strptime" and a0.static_name = "astimezone";
+exclude c;
+
+match c: call {
+    func: f: name | attribute,
+    parent r1: attribute { parent call { parent a1: attribute } }
+} where f.qualified_name = "datetime.datetime.strptime" and r1.static_name = "replace" and a1.static_name = "astimezone";
+exclude c;
+
+match c: call {
+    func: f: name | attribute,
+    parent r1: attribute { parent call { parent r2: attribute { parent call { parent a2: attribute } } } }
+} where f.qualified_name = "datetime.datetime.strptime" and r1.static_name = "replace" and r2.static_name = "replace" and a2.static_name = "astimezone";
+exclude c;
+
+match kw: keyword {
+    parent element "call-arguments" {
+        parent call {
+            func: r: attribute { first value: c: call { func: f: name | attribute } }
+        }
+    },
+    arg: element identifier,
+    first value: v: _
+} where f.qualified_name = "datetime.datetime.strptime" and r.static_name = "replace" and kw.static_name = "tzinfo" and v.text != "None";
+exclude c;
+
+match fmt: constant {
+    count(after _) = 1,
+    not exists after keyword,
+    parent element "call-arguments" { parent c: call { func: f: name | attribute } }
+} where f.qualified_name = "datetime.datetime.strptime" and fmt.string_decoded matches "(?s)%z";
+exclude c;
+
+match fmt: "joined-str" {
+    count(after _) = 1,
+    not exists after keyword,
+    parent element "call-arguments" { parent c: call { func: f: name | attribute } },
+    contains outside("formatted-value") tok: token "fstring-middle" | string where tok.matches = "(?s)%z"
+} where f.qualified_name = "datetime.datetime.strptime";
+exclude c;
+
+match kw: keyword {
+    parent element "call-arguments" { parent c: call { func: f: name | attribute } },
+    arg: element identifier,
+    first value: fmt: "joined-str" { contains outside("formatted-value") tok: token "fstring-middle" | string where tok.matches = "(?s)%z" }
+} where f.qualified_name = "datetime.datetime.strptime" and kw.static_name = "format";
+exclude c;

@@ -1,0 +1,47 @@
+[[cases]]
+name = "not-true"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf = not True\n" }
+expected = [{ rule = "evaluate-boolean", file = "Case.hs", start = 22, end = 30 }]
+
+[[cases]]
+name = "not-false"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf = not False\n" }
+expected = [{ rule = "evaluate-boolean", file = "Case.hs", start = 22, end = 31 }]
+
+[[cases]]
+name = "true-and"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = True && x\n" }
+expected = [{ rule = "evaluate-boolean", file = "Case.hs", start = 24, end = 33 }]
+
+[[cases]]
+name = "false-and"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = False && x\n" }
+expected = [{ rule = "evaluate-boolean", file = "Case.hs", start = 24, end = 34 }]
+
+[[cases]]
+name = "true-or"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = True || x\n" }
+expected = [{ rule = "evaluate-boolean", file = "Case.hs", start = 24, end = 33 }]
+
+[[cases]]
+name = "false-or"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = False || x\n" }
+expected = [{ rule = "evaluate-boolean", file = "Case.hs", start = 24, end = 34 }]
+
+[[cases]]
+name = "right-true-lazy-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = x && True\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Evaluate\" #-}\nmodule Case where\nf = not True\n" }
+expected = []

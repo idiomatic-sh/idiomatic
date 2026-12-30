@@ -1,0 +1,1 @@
+pattern accessor = "method-definition" | property { has get: token "identifier-token" | keyword where get.text = "get" };

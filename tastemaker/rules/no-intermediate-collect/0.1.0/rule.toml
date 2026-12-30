@@ -1,0 +1,136 @@
+description = "Forbid intermediate `.collect()` immediately followed by `.into_iter()`, `.iter()`, `.iter_mut()`, or `.drain(..)` in production Rust."
+why = "Materializing an iterator into a temporary `Vec` (or boxed slice) only to immediately re-iterate it via `.into_iter()`, `.iter()`, `.iter_mut()`, or `.drain(..)` wastes a full heap allocation and memory pass. Fuse both stages into a single lazy iterator chain. Skips set/map deduplicating `.collect::<*Set*/*Map*>()`, and skips `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+let name-edges = select parent, child from "syntax-child" where field = "name-ref";
+let ref-tokens = select e.parent as owner, r.child as token from name-edges as e join "syntax-child" as r on e.child = r.parent;
+let raw-named = select r.owner as owner, t.file as file, t.span as span, t.text as spelling from ref-tokens as r join idents as t on r.token = t.id;
+let named = replace(from=raw-named, text="spelling", pattern="^r#", replacement="", output="method");
+let method-calls = select id from tree where kind = "method-call-expr";
+let all-calls = select n.owner as id, n.file as file, n.span as span, n.method as method from named as n join method-calls as m on n.owner = m.id;
+
+let arg-lists = select parent as call, child as list from "syntax-child" where field = "arg-list";
+let with-args = select l.call as id from arg-lists as l join "syntax-child" as a on l.list = a.parent where a.field = "args";
+
+let collect-all = select id from all-calls where method = "collect";
+let bare-collect = antijoin(left=collect-all, right=with-args, left-on=["id"], right-on=["id"]);
+let set-map-refs = select occurrence as id from "reference" where glob_any(target, "{*Set*,*Map*}");
+let collect-generics = select c.id as call, e.child as id from bare-collect as c join "syntax-child" as e on c.id = e.parent where e.field = "generic-arg-list";
+let set-map-collects = axis(from=collect-generics, relation="syntax-child", direction=descendant, domain=set-map-refs);
+let seq-collects = antijoin(left=bare-collect, right=set-map-collects, left-on=["id"], right-on=["call"]);
+
+let reiters = select id, file, span, method from all-calls where glob_any(method, "{into_iter,iter,iter_mut,drain}");
+let reiter-recvs = select r.id as id, r.file as file, r.span as span, r.method as method, e.child as recv from reiters as r join "syntax-child" as e on r.id = e.parent where e.field = "receiver";
+let direct-chained = select r.id as id, r.file as file, r.span as span, r.method as method from reiter-recvs as r join seq-collects as c on r.recv = c.id;
+
+let as-slice-all = select id from all-calls where glob_any(method, "{as_slice,as_mut_slice}");
+let bare-as-slice = antijoin(left=as-slice-all, right=with-args, left-on=["id"], right-on=["id"]);
+let as-slice-recvs = select s.id as id, e.child as recv from bare-as-slice as s join "syntax-child" as e on s.id = e.parent where e.field = "receiver";
+let as-slice-of-collect = select s.id as id from as-slice-recvs as s join seq-collects as c on s.recv = c.id;
+let slice-chained = select r.id as id, r.file as file, r.span as span, r.method as method from reiter-recvs as r join as-slice-of-collect as s on r.recv = s.id;
+
+let candidates = union(left=direct-chained, right=slice-chained);
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test = axis(from=candidates, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=candidates, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Intermediate `.collect()` immediately followed by `.{method}(...)` allocates a throwaway collection"
+help = "Fuse the two stages into a single lazy iterator chain (remove `.collect::<Vec<_>>().{method}(...)`) so elements flow without an intermediate heap allocation."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "collect-into-iter-and-iter-rejected"
+scenario = "Chaining `.collect::<Vec<_>>().into_iter()`, `.collect::<Vec<_>>().iter()`, or `.collect::<Vec<_>>().as_slice().iter()` is flagged."
+given.files.'src/lib.rs' = '''
+pub fn sum_doubled(xs: &[u32]) -> u32 {
+    let a: u32 = xs.iter().map(|x| x * 2).collect::<Vec<_>>().into_iter().sum();
+    let b: u32 = xs.iter().map(|x| x + 1).collect::<Vec<_>>().iter().sum();
+    let c: u32 = xs.iter().copied().collect::<Vec<_>>().as_slice().iter().sum();
+    a + b + c
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 2 },
+  { path = "src/lib.rs", line = 3 },
+  { path = "src/lib.rs", line = 4 },
+]
+
+[[scenarios]]
+id = "collect-drain-rejected"
+scenario = "Chaining `.collect::<Vec<_>>().drain(..)` is flagged."
+given.files.'src/lib.rs' = '''
+pub fn drain_all(xs: &[u32]) -> Vec<u32> {
+    xs.iter().copied().collect::<Vec<_>>().drain(..).collect()
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 2 },
+]
+
+[[scenarios]]
+id = "fused-iterator-and-windows-pass"
+scenario = "A single fused iterator chain and slice-only `.windows(2)` / `.collect::<BTreeSet<_>>().into_iter()` pass."
+given.files.'src/lib.rs' = '''
+use std::collections::BTreeSet;
+
+pub fn fused(xs: &[u32]) -> (u32, usize, Vec<u32>) {
+    let total: u32 = xs.iter().map(|x| x * 2).filter(|x| x % 4 == 0).sum();
+    let pairs = xs.iter().copied().collect::<Vec<_>>().windows(2).count();
+    let uniq: Vec<u32> = xs.iter().copied().collect::<BTreeSet<_>>().into_iter().collect();
+    (total, pairs, uniq)
+}
+'''
+
+[[scenarios]]
+id = "test-scoped-intermediate-collect-passes"
+scenario = "Intermediate `.collect().into_iter()` inside `#[cfg(test)]` passes."
+given.files.'src/lib.rs' = '''
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_chain() {
+        let s: u32 = [1u32, 2, 3].iter().copied().collect::<Vec<_>>().into_iter().sum();
+        assert_eq!(s, 6);
+    }
+}
+'''

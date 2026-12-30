@@ -1,5 +1,6 @@
-//! Inbound use-case replay modules.
+//! Inbound replay modules for `idiomatic-sh-ryo-query`.
+
+/// Use-case replay benchmarks.
 pub(crate) mod use_cases {
-    //! Colocated use-case replay modules.
     pub(crate) mod query;
 }

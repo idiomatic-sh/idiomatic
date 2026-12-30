@@ -1,0 +1,8 @@
+match c: command {
+    name: "command-name" {
+        has w: word where w.static_name = "mv"
+    },
+    argument: src: word | string | "raw-string" where src.static_name excludes "^-",
+    not exists argument: other: _ where other.start != src.start and other.static_name excludes "^-"
+};
+emit c suppress comments("SC2224") from "bash/shellcheck/shellcheck-directives";

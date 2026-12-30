@@ -1,0 +1,17 @@
+[[cases]]
+name = "positive"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = putStrLn (show x)\n" }
+expected = [{ rule = "use-print", file = "Case.hs", start = 24, end = 41 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = putStrLn x\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use print\" #-}\nmodule Case where\nf x = putStrLn (show x)\n" }
+expected = []

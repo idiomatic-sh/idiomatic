@@ -1,0 +1,9 @@
+const GLOBAL_HTML_ATTRS = [
+    "accesskey", "aria-activedescendant", "aria-controls", "aria-describedby", "aria-details",
+    "aria-errormessage", "aria-flowto", "aria-labelledby", "aria-owns", "autocapitalize",
+    "autocorrect", "autofocus", "class", "contenteditable", "contextmenu", "customelementregistry",
+    "dir", "draggable", "dropzone", "enterkeyhint", "exportparts", "headingoffset", "headingreset",
+    "hidden", "id", "inert", "inputmode", "is", "itemid", "itemprop", "itemref", "itemscope",
+    "itemtype", "lang", "nonce", "onshow", "part", "popover", "role", "slot", "spellcheck",
+    "style", "tabindex", "title", "translate", "writingsuggestions", "xmlns"
+];

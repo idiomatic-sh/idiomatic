@@ -1,0 +1,19 @@
+[[cases]]
+name = "deprecated-clip"
+files = { "a.css" = "a { clip: rect(0, 0, 0, 0); }\n" }
+expected = [{ file = "a.css", start = 4, end = 26 }]
+
+[[cases]]
+name = "deprecated-word-wrap"
+files = { "a.css" = "a { word-wrap: break-word; }\n" }
+expected = [{ file = "a.css", start = 4, end = 25 }]
+
+[[cases]]
+name = "modern-overflow-wrap-ok"
+files = { "a.css" = "a { overflow-wrap: break-word; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "a { word-wrap: break-word; } /* stylelint-disable-line property-no-deprecated */\n" }
+expected = []

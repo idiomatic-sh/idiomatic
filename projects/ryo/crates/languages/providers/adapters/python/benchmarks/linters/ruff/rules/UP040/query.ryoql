@@ -1,0 +1,88 @@
+match stmt: "ann-assign" {
+    target: name,
+    annotation: ann: name | attribute,
+    exists value: _
+} where ann.qualified_name in ["typing.TypeAlias", "typing_extensions.TypeAlias"];
+emit stmt suppress comments("UP040") from "python/ruff/noqa-directives";
+
+match stmt: assign {
+    count(targets: _) = 1,
+    targets: t: name,
+    first value: c: call {
+        func: f: name | attribute,
+        not exists contains outside(call) keyword,
+        contains outside(call) s: constant {
+            parent element "call-arguments"
+        }
+    }
+} where f.qualified_name in ["typing.TypeAliasType", "typing_extensions.TypeAliasType"]
+  and s.field_index = 0
+  and s.string_decoded = t.static_name;
+emit stmt suppress comments("UP040") from "python/ruff/noqa-directives";
+
+match stmt: assign {
+    count(targets: _) = 1,
+    targets: t: name,
+    first value: c: call {
+        func: f: name | attribute,
+        first has element "call-arguments" {
+            first has s: constant,
+            first has kw: keyword {
+                arg: ka: element identifier where ka.text = "type_params",
+                first value: tuple { not exists elts: except name }
+            }
+        }
+    }
+} where f.qualified_name in ["typing.TypeAliasType", "typing_extensions.TypeAliasType"]
+  and s.field_index = 0
+  and s.string_decoded = t.static_name;
+emit stmt suppress comments("UP040") from "python/ruff/noqa-directives";
+
+match stmt: "ann-assign" {
+    parent module,
+    first value: except constant {
+        contains r: name {
+            declaration tv: name {
+                parent tv_stmt: assign {
+                    parent module,
+                    first value: call {
+                        func: tvf: name | attribute,
+                        contains outside(call) keyword { arg: ka: element identifier where ka.text = "default" }
+                    }
+                }
+            }
+        }
+    }
+} where tvf.qualified_name in [
+    "typing.TypeVar", "typing_extensions.TypeVar",
+    "typing.TypeVarTuple", "typing_extensions.TypeVarTuple",
+    "typing.ParamSpec", "typing_extensions.ParamSpec"
+] and tv_stmt.start < stmt.start;
+exclude stmt;
+
+match stmt: assign {
+    parent module,
+    first value: call {
+        contains outside(call) keyword {
+            arg: ka2: element identifier where ka2.text = "type_params",
+            first value: tuple {
+                elts: r: name {
+                    declaration tv: name {
+                        parent tv_stmt: assign {
+                            parent module,
+                            first value: call {
+                                func: tvf: name | attribute,
+                                contains outside(call) keyword { arg: ka: element identifier where ka.text = "default" }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+} where tvf.qualified_name in [
+    "typing.TypeVar", "typing_extensions.TypeVar",
+    "typing.TypeVarTuple", "typing_extensions.TypeVarTuple",
+    "typing.ParamSpec", "typing_extensions.ParamSpec"
+] and tv_stmt.start < stmt.start;
+exclude stmt;

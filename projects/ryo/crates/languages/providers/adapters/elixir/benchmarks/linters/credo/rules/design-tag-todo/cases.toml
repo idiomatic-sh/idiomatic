@@ -1,0 +1,32 @@
+[[cases]]
+name = "todo-comment-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  # TODO: refactor this
+  def run, do: :ok
+end
+""" }
+expected = [
+  { rule = "design-tag-todo", file = "lib/demo.ex", line = 2 },
+]
+
+[[cases]]
+name = "normal-comment-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  # Regular documentation comment
+  def run, do: :ok
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-for-file"
+files = { "lib/demo.ex" = """
+# credo:disable-for-this-file Credo.Check.Design.TagTODO
+defmodule Demo do
+  # TODO: ignored
+  def run, do: :ok
+end
+""" }
+expected = []

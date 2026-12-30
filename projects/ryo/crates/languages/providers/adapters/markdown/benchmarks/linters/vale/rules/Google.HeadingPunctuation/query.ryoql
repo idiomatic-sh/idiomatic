@@ -1,0 +1,3 @@
+match h: heading
+    where h.string_decoded matches "[a-z0-9]\.\s*$";
+emit h suppress comments("Google.HeadingPunctuation") from "markdown/vale/directives";

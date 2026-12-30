@@ -1,0 +1,6 @@
+match env: name | attribute {
+    not exists after _,
+    not exists before _,
+    parent element "call-arguments" { parent c: call { func: f: name | attribute } }
+} where f.qualified_name = "copy.copy" and env.qualified_name = "os.environ";
+emit c suppress comments("PLW1507") from "python/ruff/noqa-directives";

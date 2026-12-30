@@ -1,0 +1,6 @@
+match list {
+    has s: subshell {
+        has list | "test-command"
+    }
+};
+emit s suppress comments("SC2235") from "bash/shellcheck/shellcheck-directives";

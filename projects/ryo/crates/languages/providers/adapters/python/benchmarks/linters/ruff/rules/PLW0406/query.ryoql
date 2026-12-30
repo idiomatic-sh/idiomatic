@@ -1,0 +1,42 @@
+match import {
+    names: a: alias { name: m: element identifier }
+} where a.file_module != "" and m.text = a.file_module;
+emit a suppress comments("PLW0406") from "python/ruff/noqa-directives";
+
+match "import-from" {
+    not exists has token dot,
+    not exists has token ellipsis,
+    module: m: element identifier,
+    names: a: alias { name: n: element identifier }
+} where a.file_module != ""
+    and concat(m.text, ".", n.text) = a.file_module;
+emit a suppress comments("PLW0406") from "python/ruff/noqa-directives";
+
+match "import-from" {
+    first has fk: token "name-token" where fk.text = "from",
+    first has ik: token "name-token" where ik.text = "import",
+    not exists module: _,
+    names: a: alias { name: n: element identifier }
+} where a.file_module != ""
+    and count_matches(between(fk, ik), "\.") = 1
+    and a.file_module ends_with concat(".", n.text);
+emit a suppress comments("PLW0406") from "python/ruff/noqa-directives";
+
+match "import-from" {
+    has token dot { prior token dot },
+    first has fk: token "name-token" where fk.text = "from",
+    module: m: element identifier,
+    names: a: alias { name: n: element identifier }
+} where a.file_module != ""
+    and count_matches(between(fk, m), "\.") = count_matches(m.static_name, "\.") + 2
+    and count_matches(between(fk, m), "\.") <= count_matches(a.file_module, "\.")
+    and a.file_module ends_with concat(".", m.text, ".", n.text);
+emit a suppress comments("PLW0406") from "python/ruff/noqa-directives";
+
+match "import-from" {
+    names: a: alias {
+        name: n: element identifier,
+        after prior: alias { name: pn: element identifier }
+    }
+} where a.file_module != "" and pn.text = n.text;
+exclude a;

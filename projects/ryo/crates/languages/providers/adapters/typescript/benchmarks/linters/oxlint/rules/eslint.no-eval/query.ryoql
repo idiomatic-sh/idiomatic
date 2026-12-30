@@ -1,0 +1,12 @@
+pattern direct = "call-expression" { not exists has opt: token punctuator where opt.text = "?." };
+match @direct { callee: n: identifier where n.text = "eval", count(has lp: token punctuator where lp.text = "(") = 1 };
+emit n suppress comments("no-eval") from "typescript/oxlint/eslint-directives";
+
+match @direct { callee: n: "ts-non-null-expression" { expression: id: identifier where id.text = "eval" } };
+emit n suppress comments("no-eval") from "typescript/oxlint/eslint-directives";
+
+match @direct { callee: identifier { has id: token "identifier-token" where id.text = "eval" }, first has a: token punctuator where a.text = "(", first has b: token punctuator where b.text = ")", count(has p: token punctuator where p.text = "(") > 1 };
+emit span(a,b) suppress comments("no-eval") from "typescript/oxlint/eslint-directives";
+
+match @direct { callee: "ts-as-expression" { expression: id: identifier where id.text = "eval" }, first has a: token punctuator where a.text = "(", first has b: token punctuator where b.text = ")" };
+emit span(a,b) suppress comments("no-eval") from "typescript/oxlint/eslint-directives";

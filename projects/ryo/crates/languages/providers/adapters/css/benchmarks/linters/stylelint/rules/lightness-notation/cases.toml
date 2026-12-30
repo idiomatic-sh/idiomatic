@@ -1,0 +1,34 @@
+[[cases]]
+name = "oklch-number-lightness"
+files = { "a.css" = "a { color: oklch(0.5 0.2 120deg); }\n" }
+expected = [{ file = "a.css", start = 17, end = 20 }]
+
+[[cases]]
+name = "lab-number-lightness"
+files = { "a.css" = "a { color: lab(50 20 30); }\n" }
+expected = [{ file = "a.css", start = 15, end = 17 }]
+
+[[cases]]
+name = "oklch-relative-number-lightness"
+files = { "a.css" = "a { color: oklch(from red 0.5 c h); }\n" }
+expected = [{ file = "a.css", start = 26, end = 29 }]
+
+[[cases]]
+name = "oklch-relative-fn-number-lightness"
+files = { "a.css" = "a { color: oklch(from rgb(0 0 0) 0.5 c h); }\n" }
+expected = [{ file = "a.css", start = 33, end = 36 }]
+
+[[cases]]
+name = "oklch-percentage-ok"
+files = { "a.css" = "a { color: oklch(50% 0.2 120deg); }\n" }
+expected = []
+
+[[cases]]
+name = "oklch-none-ok"
+files = { "a.css" = "a { color: oklch(none 0.2 120deg); }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "a { color: oklch(0.5 0.2 120deg); } /* stylelint-disable-line lightness-notation */\n" }
+expected = []

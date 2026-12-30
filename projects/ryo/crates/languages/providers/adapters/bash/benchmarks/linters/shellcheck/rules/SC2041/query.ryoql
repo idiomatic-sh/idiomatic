@@ -1,0 +1,5 @@
+match f: "for-statement" {
+    count(value: _) = 1,
+    value: s: "raw-string"
+};
+emit s suppress comments("SC2041") from "bash/shellcheck/shellcheck-directives";

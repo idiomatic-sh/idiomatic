@@ -1,0 +1,3 @@
+match a: attribute where a.static_name = "role"
+    and a.string_decoded = "presentation";
+emit a suppress comments("presentation-role-style") from "html/html-validate/html-validate-directives";

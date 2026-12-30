@@ -1,0 +1,17 @@
+match "method-call-expr" {
+    "name-ref": nr: "name-ref" where nr.text in ["exists", "try_exists"],
+    "arg-list": "arg-list" { not exists args: _ }
+};
+emit nr;
+
+match path {
+    segment: "path-segment" {
+        "name-ref": nr: "name-ref" where nr.text in ["exists", "try_exists"]
+    },
+    qualifier: path {
+        segment: "path-segment" {
+            "name-ref": q: "name-ref" where q.text in ["Path", "PathBuf", "fs"]
+        }
+    }
+};
+emit nr;

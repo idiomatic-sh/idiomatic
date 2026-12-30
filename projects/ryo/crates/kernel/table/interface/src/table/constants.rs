@@ -1,4 +1,4 @@
-//! Name lookup thresholds.
+//! Instrumentation point literal for table primitive operations.
 
-/// First width where sorted name lookup wins on both Django-derived name families.
-pub(super) const INDEXABLE_WIDTH: usize = 192;
+/// Point recorded when constructing a byte span.
+pub(super) const BYTE_SPAN_POINT: &[u8] = b"table.byte_span";

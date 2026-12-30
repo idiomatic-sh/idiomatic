@@ -1,0 +1,2 @@
+match n: file where n.file_readable = 0;
+emit n;

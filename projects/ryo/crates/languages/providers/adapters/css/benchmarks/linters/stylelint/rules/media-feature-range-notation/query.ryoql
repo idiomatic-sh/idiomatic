@@ -1,0 +1,11 @@
+match id: token "ident-token" {
+    next token "colon-token",
+    parent sb: "simple-block" {
+        ancestor "prelude" {
+            parent r: "at-rule"
+        }
+    }
+} where sb.op = "("
+    and r.static_name matches "(?i)^media$"
+    and id.static_name matches "(?i)^(?:min|max)-(?:width|height|aspect-ratio|color|color-index|monochrome|resolution|device-width|device-height|device-aspect-ratio)$";
+emit id suppress comments("media-feature-range-notation") from "css/stylelint/stylelint-directives";

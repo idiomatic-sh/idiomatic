@@ -1,0 +1,44 @@
+match list | dict | set | "list-comp" | "dict-comp" | "set-comp" {
+    count(after except keyword) = 1,
+    not exists before except keyword,
+    parent element "call-arguments" {
+        parent c: call {
+            func: a: attribute { first value: recv: name | attribute }
+        }
+    }
+} where a.static_name = "fromkeys" and recv.qualified_name = "builtins.dict";
+emit c suppress comments("RUF024") from "python/ruff/noqa-directives";
+
+match call {
+    func: mf: name | attribute,
+    count(after except keyword) = 1,
+    not exists before except keyword,
+    parent element "call-arguments" {
+        parent c: call {
+            func: a: attribute { first value: recv: name | attribute }
+        }
+    }
+} where a.static_name = "fromkeys"
+  and recv.qualified_name = "builtins.dict"
+  and mf.qualified_name in [
+      "builtins.list", "builtins.dict", "builtins.set",
+      "collections.Counter", "collections.OrderedDict", "collections.defaultdict", "collections.deque"
+  ];
+emit c suppress comments("RUF024") from "python/ruff/noqa-directives";
+
+match call {
+    func: subscript { first value: mf: name | attribute },
+    count(after except keyword) = 1,
+    not exists before except keyword,
+    parent element "call-arguments" {
+        parent c: call {
+            func: a: attribute { first value: recv: name | attribute }
+        }
+    }
+} where a.static_name = "fromkeys"
+  and recv.qualified_name = "builtins.dict"
+  and mf.qualified_name in [
+      "builtins.list", "builtins.dict", "builtins.set",
+      "collections.Counter", "collections.OrderedDict", "collections.defaultdict", "collections.deque"
+  ];
+emit c suppress comments("RUF024") from "python/ruff/noqa-directives";

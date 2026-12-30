@@ -1,0 +1,5 @@
+match p: "block-mapping-pair" | "flow-pair" {
+    key: k: _,
+    after "block-mapping-pair" | "flow-pair" by static_name
+} where p.static_name != "<<";
+emit k suppress comments("key-duplicates") from "yaml/yamllint/yamllint-directives";

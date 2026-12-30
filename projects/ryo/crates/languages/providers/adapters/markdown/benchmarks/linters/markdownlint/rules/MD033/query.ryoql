@@ -1,0 +1,6 @@
+match h: inline-html where h.static_name matches "^[a-z]";
+emit h suppress comments("MD033", "no-inline-html") from "markdown/markdownlint/directives";
+
+match line: token "html-line"
+    where line.capture = "(<[a-zA-Z][a-zA-Z0-9-]*(?:[\s/>]|$))";
+emit line suppress comments("MD033", "no-inline-html") from "markdown/markdownlint/directives";

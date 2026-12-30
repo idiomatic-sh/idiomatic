@@ -1,0 +1,7 @@
+match p: pipeline {
+    has c2: command {
+        argument: fl: word where fl.static_name = "-l",
+        after c1: command where c1.static_name in ["grep", "egrep", "fgrep"]
+    } where c2.static_name = "wc"
+};
+emit p suppress comments("SC2126") from "bash/shellcheck/shellcheck-directives";

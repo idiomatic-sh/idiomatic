@@ -1,0 +1,4 @@
+match t: tuple {
+    elts: constant
+};
+emit t;

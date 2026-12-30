@@ -1,0 +1,27 @@
+import const KNOWN_HTML_ELEMENTS from "html/html-validate/html-elements";
+import const KNOWN_HTML_ATTR_PAIRS from "html/html-validate/known-html-attr-pairs";
+
+const GLOBAL_AND_ARIA_ATTRS = [
+    "accesskey", "aria-activedescendant", "aria-atomic", "aria-autocomplete", "aria-busy",
+    "aria-checked", "aria-colcount", "aria-colindex", "aria-colspan", "aria-controls",
+    "aria-current", "aria-describedby", "aria-details", "aria-disabled", "aria-dropeffect",
+    "aria-errormessage", "aria-expanded", "aria-flowto", "aria-grabbed", "aria-haspopup",
+    "aria-hidden", "aria-invalid", "aria-keyshortcuts", "aria-label", "aria-labelledby",
+    "aria-level", "aria-live", "aria-modal", "aria-multiline", "aria-multiselectable",
+    "aria-orientation", "aria-owns", "aria-placeholder", "aria-posinset", "aria-pressed",
+    "aria-readonly", "aria-relevant", "aria-required", "aria-roledescription", "aria-rowcount",
+    "aria-rowindex", "aria-rowspan", "aria-selected", "aria-setsize", "aria-sort",
+    "aria-valuemax", "aria-valuemin", "aria-valuenow", "aria-valuetext", "autocapitalize",
+    "autocorrect", "autofocus", "class", "contenteditable", "contextmenu", "customelementregistry",
+    "dir", "draggable", "dropzone", "enterkeyhint", "exportparts", "headingoffset", "headingreset",
+    "hidden", "id", "inert", "inputmode", "is", "itemid", "itemprop", "itemref", "itemscope",
+    "itemtype", "lang", "nonce", "onshow", "part", "popover", "role", "slot", "spellcheck",
+    "style", "tabindex", "title", "translate", "writingsuggestions", "xmlns"
+];
+
+match a: attribute {
+    parent e: "element" where e.static_name in @KNOWN_HTML_ELEMENTS and e.qualified_name matches "^html:"
+} where a.static_name not in @GLOBAL_AND_ARIA_ATTRS
+    and a.static_name excludes "^(?:data-|on|xml:|xmlns:|:|@|ng-|v-|x-|\[|#)"
+    and (e.static_name, a.static_name) not in @KNOWN_HTML_ATTR_PAIRS;
+emit a suppress comments("no-unknown-attributes") from "html/html-validate/html-validate-directives";

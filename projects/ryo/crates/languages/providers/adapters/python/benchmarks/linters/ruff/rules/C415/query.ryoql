@@ -1,0 +1,10 @@
+match subscript {
+    not exists after _,
+    slice: slice {
+        not exists lower: _,
+        not exists upper: _,
+        step: u: "unary-op" { operand: one: constant } where u.op = "minus"
+    },
+    parent element "call-arguments" { parent c: call { func: f: name | attribute } }
+} where f.qualified_name in ["builtins.reversed", "builtins.set", "builtins.sorted"] and one.numeric_float = 0 and one.numeric_value = 1;
+emit c suppress comments("C415") from "python/ruff/noqa-directives";

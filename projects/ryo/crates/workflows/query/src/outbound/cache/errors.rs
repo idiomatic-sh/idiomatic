@@ -1,30 +1,27 @@
-//! Errors returned by the `cache` port.
+//! Failures emitted when loading, validating, or persisting the packed warm cache.
 
-use super::types::{CacheDirectory, CacheFailure};
-
-/// Why a cache store could not be read, written, or bound to a binary build identity.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+/// Failure emitted when loading, validating, or persisting the packed warm cache.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum CacheError {
-    /// The store directory or findings file could not be accessed or read.
-    #[error("{reason}")]
-    Unreadable {
-        /// Store directory where the read failed.
-        directory: CacheDirectory,
-        /// Underlying failure diagnostic.
-        reason: CacheFailure,
-    },
-    /// Writing, syncing, or atomically replacing the findings file failed.
-    #[error("{reason}")]
-    Unwritable {
-        /// Store directory where the write failed.
-        directory: CacheDirectory,
-        /// Underlying failure diagnostic.
-        reason: CacheFailure,
-    },
-    /// The running binary's build identity could not be determined.
-    #[error("{reason}")]
-    Unidentified {
-        /// Underlying failure diagnostic.
-        reason: CacheFailure,
-    },
+    /// Reading an existing warm cache file failed due to an I/O error.
+    #[error("failed to read warm cache file")]
+    ReadIo,
+    /// Creating or atomically renaming the warm cache file failed due to an I/O error.
+    #[error("failed to persist warm cache file")]
+    WriteIo,
+    /// A warm cache payload exceeded configured byte, entry, path, or hit limits.
+    #[error("warm cache payload exceeded configured bounds")]
+    LimitExceeded,
+    /// A warm cache file had invalid framing, fingerprint, checksum, or hit bounds.
+    #[error("warm cache payload is corrupt or incompatible")]
+    Corrupt,
+    /// A warm cache file contained duplicate content keys.
+    #[error("warm cache payload contained a duplicate key")]
+    DuplicateKey,
+    /// Serializing a cache count or ordinal would overflow its wire width.
+    #[error("warm cache serialization count or ordinal overflowed")]
+    EncodingOverflow,
+    /// Timed out acquiring the exclusive cross-process cache publication lock.
+    #[error("timed out acquiring exclusive warm cache lock")]
+    LockTimeout,
 }

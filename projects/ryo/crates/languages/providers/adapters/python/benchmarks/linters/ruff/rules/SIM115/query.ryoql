@@ -1,0 +1,110 @@
+match c: call {
+    func: f: name | attribute,
+    not exists ancestor outside(
+        "function-def" | "async-function-def" | "class-def" |
+        delete | assign | "type-alias" | "aug-assign" | "ann-assign" |
+        for | "async-for" | while | if | match | raise | try | "try-star" |
+        assert | import | "import-from" | global | nonlocal | expr | pass | break | continue
+    ) return | with | "async-with"
+} where f.qualified_name in [
+    "builtins.open", "bz2.open", "codecs.open", "dbm.open", "gzip.open",
+    "tarfile.open", "shelve.open", "tokenize.open", "wave.open",
+    "dbm.gnu.open", "dbm.ndbm.open", "dbm.dumb.open", "dbm.sqlite3.open",
+    "io.open", "lzma.open", "fileinput.FileInput", "fileinput.input",
+    "io.open_code", "lzma.LZMAFile", "tarfile.TarFile.taropen",
+    "tempfile.TemporaryFile", "tempfile.NamedTemporaryFile", "tempfile.SpooledTemporaryFile"
+];
+emit f suppress comments("SIM115") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: attribute {
+        first value: call {
+            func: cf: name | attribute
+        }
+    },
+    not exists ancestor outside(
+        "function-def" | "async-function-def" | "class-def" |
+        delete | assign | "type-alias" | "aug-assign" | "ann-assign" |
+        for | "async-for" | while | if | match | raise | try | "try-star" |
+        assert | import | "import-from" | global | nonlocal | expr | pass | break | continue
+    ) return | with | "async-with"
+} where f.static_name in ["open", "taropen", "gzopen", "bz2open", "xzopen"]
+  and cf.qualified_name in ["pathlib.Path", "zipfile.ZipFile", "lzma.LZMAFile", "tarfile.TarFile"]
+  and ((f.static_name = "open" and cf.qualified_name in ["pathlib.Path", "zipfile.ZipFile", "lzma.LZMAFile"])
+  or (cf.qualified_name = "tarfile.TarFile" and f.static_name in ["open", "taropen", "gzopen", "bz2open", "xzopen"]));
+emit f suppress comments("SIM115") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute,
+    parent close_attr: attribute {
+        parent outer: call {
+            not exists contains outside(call) _ { parent element "call-arguments" }
+        }
+    }
+} where close_attr.static_name = "close";
+exclude f;
+
+match c: call {
+    func: f: name | attribute,
+    parent element "call-arguments" {
+        parent call {
+            func: m: attribute { first value: recv: name }
+        }
+    }
+} where ((recv.static_name = "cls" and m.static_name = "enterClassContext")
+  or (recv.static_name = "self" and m.static_name in ["enterContext", "enterAsyncContext"]));
+exclude f;
+
+match c: call {
+    func: f: name | attribute,
+    parent keyword {
+        parent element "call-arguments" {
+            parent call {
+                func: m: attribute { first value: recv: name }
+            }
+        }
+    }
+} where ((recv.static_name = "cls" and m.static_name = "enterClassContext")
+  or (recv.static_name = "self" and m.static_name in ["enterContext", "enterAsyncContext"]));
+exclude f;
+
+match w: with | "async-with" {
+    items: element withitem {
+        "context-expr": call { func: sf: name | attribute where sf.qualified_name = "contextlib.ExitStack" }
+    },
+    body: _ {
+        contains c: call {
+            func: f: name | attribute,
+            parent element "call-arguments" {
+                parent call { func: m: attribute where m.static_name = "enter_context" }
+            }
+        }
+    }
+};
+exclude f;
+
+match w: with | "async-with" {
+    items: element withitem {
+        "context-expr": call { func: sf: name | attribute where sf.qualified_name = "contextlib.AsyncExitStack" }
+    },
+    body: _ {
+        contains c: call {
+            func: f: name | attribute,
+            parent element "call-arguments" {
+                parent call {
+                    func: m: attribute where m.static_name = "enter_async_context",
+                    parent await
+                }
+            }
+        }
+    }
+};
+exclude f;
+
+match c: call {
+    func: f: name | attribute,
+    nearest "function-def" | "async-function-def" | "class-def" | lambda {
+        name: n: element identifier where n.text = "__enter__"
+    }
+};
+exclude f;

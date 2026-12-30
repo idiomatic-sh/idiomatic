@@ -1,0 +1,3 @@
+match h: heading
+    where prior_count_in_file(h.static_name) > 0;
+emit h suppress comments("MD024", "no-duplicate-heading") from "markdown/markdownlint/directives";

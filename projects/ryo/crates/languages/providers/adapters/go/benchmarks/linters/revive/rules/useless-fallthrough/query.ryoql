@@ -1,0 +1,10 @@
+match ft: "fallthrough-statement" {
+    not exists after _,
+    not exists before _,
+    parent "statement-list" {
+        parent "expression-case" {
+            first before "expression-case"
+        }
+    }
+};
+emit ft suppress comments("useless-fallthrough") from "go/revive/revive-directives";

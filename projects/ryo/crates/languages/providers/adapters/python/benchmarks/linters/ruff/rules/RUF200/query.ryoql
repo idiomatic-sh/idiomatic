@@ -1,0 +1,2 @@
+match n: token errortoken where n.file matches "(?:^|/)pyproject\.toml$";
+emit n;

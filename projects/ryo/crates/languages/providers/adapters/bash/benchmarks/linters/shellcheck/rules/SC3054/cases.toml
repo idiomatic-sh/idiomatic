@@ -1,0 +1,17 @@
+[[cases]]
+name = "array-ref-posix-sh"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\necho \"${arr[0]}\"\n" }
+expected = [{ rule = "SC3054", file = "case.sh", start = 18, end = 24 }]
+
+[[cases]]
+name = "array-ref-bash-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\narr=(a)\necho \"${arr[0]}\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\n# shellcheck disable=SC3054\necho \"${arr[0]}\"\n" }
+expected = []

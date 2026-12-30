@@ -1,0 +1,17 @@
+[[cases]]
+name = "lambda-first-arg"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo y = map (\\x -> mod x y)\n" }
+expected = [{ rule = "avoid-lambda-using-infix", file = "Case.hs", start = 31, end = 44 }]
+
+[[cases]]
+name = "infix-section-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo y = map (`mod` y)\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Avoid lambda using `infix`\" #-}\nmodule Case where\nfoo y = map (\\x -> mod x y)\n" }
+expected = []

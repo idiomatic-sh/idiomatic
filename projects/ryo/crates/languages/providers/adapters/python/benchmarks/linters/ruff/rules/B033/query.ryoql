@@ -1,0 +1,79 @@
+match set {
+    elts: e1: constant,
+    elts: e2: constant
+} where e1.start < e2.start and e1.expression_key = e2.expression_key;
+emit e2 suppress comments("B033") from "python/ruff/noqa-directives";
+
+match set {
+    elts: e1: constant,
+    elts: e2: constant
+} where e1.start < e2.start and e1.numeric_order = e2.numeric_order;
+emit e2 suppress comments("B033") from "python/ruff/noqa-directives";
+
+match set {
+    first elts: e1: constant where e1.text = "True",
+    elts: e2: constant
+} where e1.start < e2.start and e2.numeric_float = 0 and e2.numeric_value = 1;
+emit e2 suppress comments("B033") from "python/ruff/noqa-directives";
+
+match set {
+    first elts: e1: constant where e1.numeric_float = 0 and e1.numeric_value = 1,
+    elts: e2: constant
+} where e1.start < e2.start and e2.text = "True";
+emit e2 suppress comments("B033") from "python/ruff/noqa-directives";
+
+match set {
+    first elts: e1: constant where e1.text = "False",
+    elts: e2: constant
+} where e1.start < e2.start and e2.numeric_float = 0 and e2.numeric_value = 0;
+emit e2 suppress comments("B033") from "python/ruff/noqa-directives";
+
+match set {
+    first elts: e1: constant where e1.numeric_float = 0 and e1.numeric_value = 0,
+    elts: e2: constant
+} where e1.start < e2.start and e2.text = "False";
+emit e2 suppress comments("B033") from "python/ruff/noqa-directives";
+
+match set {
+    first elts: e1: constant where e1.text = "True",
+    elts: e2: constant
+} where e1.start < e2.start and e2.numeric_float = 1 and e2.numeric_order = "fbff0000000000000";
+emit e2 suppress comments("B033") from "python/ruff/noqa-directives";
+
+match set {
+    elts: e2: constant { after e1: constant }
+} where e1.numeric_float = 1 and e1.numeric_order = "fbff0000000000000" and e2.text = "True";
+emit e2 suppress comments("B033") from "python/ruff/noqa-directives";
+
+match set {
+    first elts: e1: constant where e1.text = "False",
+    elts: e2: constant
+} where e1.start < e2.start and e2.numeric_float = 1 and e2.numeric_order in ["f8000000000000000", "f7fffffffffffffff"];
+emit e2 suppress comments("B033") from "python/ruff/noqa-directives";
+
+match set {
+    elts: e2: constant { after e1: constant }
+} where e1.numeric_float = 1 and e1.numeric_order in ["f8000000000000000", "f7fffffffffffffff"] and e2.text = "False";
+emit e2 suppress comments("B033") from "python/ruff/noqa-directives";
+
+match set {
+    first elts: e1: constant where e1.numeric_float = 0 and e1.numeric_value = 1,
+    elts: e2: constant
+} where e1.start < e2.start and e2.numeric_float = 1 and e2.numeric_order = "fbff0000000000000";
+emit e2 suppress comments("B033") from "python/ruff/noqa-directives";
+
+match set {
+    elts: e2: constant { after e1: constant }
+} where e1.numeric_float = 1 and e1.numeric_order = "fbff0000000000000" and e2.numeric_float = 0 and e2.numeric_value = 1;
+emit e2 suppress comments("B033") from "python/ruff/noqa-directives";
+
+match set {
+    first elts: e1: constant where e1.numeric_float = 0 and e1.numeric_value = 0,
+    elts: e2: constant
+} where e1.start < e2.start and e2.numeric_float = 1 and e2.numeric_order in ["f8000000000000000", "f7fffffffffffffff"];
+emit e2 suppress comments("B033") from "python/ruff/noqa-directives";
+
+match set {
+    elts: e2: constant { after e1: constant }
+} where e1.numeric_float = 1 and e1.numeric_order in ["f8000000000000000", "f7fffffffffffffff"] and e2.numeric_float = 0 and e2.numeric_value = 0;
+emit e2 suppress comments("B033") from "python/ruff/noqa-directives";

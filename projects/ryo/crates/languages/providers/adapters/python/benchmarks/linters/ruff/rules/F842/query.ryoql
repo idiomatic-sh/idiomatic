@@ -1,0 +1,9 @@
+match "ann-assign" {
+    not exists value: _,
+    ancestor outside("class-def") "function-def" | "async-function-def",
+    target: t: name
+} where t.binding_reads = 0
+  and t.binding_writes = 0
+  and t.binding_access = "declaration"
+  and t.static_name excludes "^(?:_+|_+[a-zA-Z0-9_]*[a-zA-Z0-9]+)$";
+emit t suppress comments("F842") from "python/ruff/noqa-directives";

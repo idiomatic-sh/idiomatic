@@ -1,0 +1,34 @@
+[[cases]]
+name = "composition-root-calls-std-env-var"
+files = { "src/lib.rs" = "#![allow(clippy::disallowed_methods)]\npub fn mode() -> Result<String, std::env::VarError> {\n    std::env::var(\"PRODUCT_MODE\")\n}\n" }
+expected = [{ file = "src/lib.rs", start = 96, end = 109 }]
+
+[[cases]]
+name = "vars-as-value"
+files = { "src/lib.rs" = "pub fn values() -> usize {\n    let read = std::env::vars;\n    read().count()\n}\n" }
+expected = [{ file = "src/lib.rs", start = 42, end = 56 }]
+
+[[cases]]
+name = "renamed-import"
+files = { "src/main.rs" = "use std::env::var_os as lookup;\nfn main() { let _ = lookup(\"PRODUCT_MODE\"); }\n" }
+expected = [{ file = "src/main.rs", start = 4, end = 20 }, { file = "src/main.rs", start = 52, end = 58 }]
+
+[[cases]]
+name = "option-env"
+files = { "src/main.rs" = "fn main() { let _ = option_env!(\"PRODUCT_MODE\"); }\n" }
+expected = [{ file = "src/main.rs", start = 20, end = 30 }]
+
+[[cases]]
+name = "args-and-env"
+files = { "src/main.rs" = "fn main() {\n    let _ = std::env::args().any(|a| a == \"--verbose\");\n    let _ = env!(\"CARGO_MANIFEST_DIR\");\n}\n" }
+expected = []
+
+[[cases]]
+name = "read-variable-pager-exception"
+files = { "src/lib.rs" = "pub fn pager() -> Option<std::ffi::OsString> {\n    std::env::var_os(\"PAGER\")\n}\npub fn named() -> Result<String, std::env::VarError> {\n    use std::env;\n    env::var(\"PAGER\")\n}\n" }
+expected = []
+
+[[cases]]
+name = "pager-by-a-binding"
+files = { "src/lib.rs" = "pub fn pager() -> Option<std::ffi::OsString> {\n    let name = \"PAGER\";\n    std::env::var_os(name)\n}\n" }
+expected = [{ file = "src/lib.rs", start = 75, end = 91 }]

@@ -52,7 +52,7 @@ done
 case $pkg in
   idiomatic-sh-ryo-table) operations='&OPERATIONS' ;;
   idiomatic-sh-ryo-symbols) operations=SUBJECTS ;;
-  idiomatic-sh-ryo-tree|idiomatic-sh-ryo-relations|idiomatic-sh-ryo-operators|idiomatic-sh-ryo-ryoql|idiomatic-sh-ryo-plan|idiomatic-sh-ryo-programs)
+  idiomatic-sh-ryo-tree|idiomatic-sh-ryo-relations|idiomatic-sh-ryo-operators|idiomatic-sh-ryo-ryoql|idiomatic-sh-ryo-plan)
     operations=
     [[ $ref == 2a207464cebad3f30235abc5c9276de4bc6a1e9e ]] || {
       echo "The original engine reference driver uses build 139." >&2; exit 2;

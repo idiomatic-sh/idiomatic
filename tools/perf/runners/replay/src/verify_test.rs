@@ -6,7 +6,7 @@ use crate::verify::{
     CallgrindMetrics, Contract, DispatchedKey, base_revision_from_event, callgrind_benchmark_name,
     contract_for, dispatched_key, fill_clock, format_callgrind_bmf, operator_identities,
     parse_callgrind_summary, run_baseline, run_cli,
-    runner::{inventory, inventory_json},
+    runner::{DEFAULT_CALLGRIND_CASES, inventory, inventory_json},
     tool_deps::{
         check_config_table, check_manifest_git_pins, check_workspace_git_pins, normalize_git_url,
         validate_graph,
@@ -570,6 +570,12 @@ sha256 = "abc"
 [operations]
 select_rows = 1
 "qualified.op" = 1
+"operators.direct_match.matcher" = 2
+".leading_dot" = 1
+"trailing_dot." = 1
+"double..dot" = 1
+"Upper.case" = 1
+"op.1digit" = 1
 decoy_bool = true
 "#,
     );
@@ -579,7 +585,11 @@ decoy_bool = true
     ));
     assert_eq!(
         operator_identities(&valid_table).ok(),
-        Some(BTreeSet::from(["select_rows".to_owned()]))
+        Some(BTreeSet::from([
+            "operators.direct_match.matcher".to_owned(),
+            "qualified.op".to_owned(),
+            "select_rows".to_owned(),
+        ]))
     );
 
     let non_table_ops = parse_toml("operations = \"broken\"\n");
@@ -595,6 +605,45 @@ sha256 = "abc"
 "#,
     );
     assert_err(validate_workload_files(Path::new("case.toml"), &bad_table));
+}
+
+#[test]
+fn operator_identities_recognizes_all_ten_dotted_workspace_operations() {
+    let fixtures_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../projects/ryo/crates/kernel/operators/tests/fixtures");
+    let manifests = [
+        fixtures_root.join("direct_match/projection/case.toml"),
+        fixtures_root.join("walk_runner/screen_and_walk/case.toml"),
+    ];
+    let mut found = BTreeSet::new();
+    for path in manifests {
+        let raw = match fs::read_to_string(&path) {
+            Ok(content) => content,
+            Err(error) => panic!("failed to read {}: {error}", path.display()),
+        };
+        let table = parse_toml(&raw);
+        let ids = match operator_identities(&table) {
+            Ok(ids) => ids,
+            Err(error) => panic!(
+                "failed to extract identities from {}: {error}",
+                path.display()
+            ),
+        };
+        found.extend(ids);
+    }
+    let expected = BTreeSet::from([
+        "operators.direct_match".to_owned(),
+        "operators.direct_match.compiler".to_owned(),
+        "operators.direct_match.evaluator".to_owned(),
+        "operators.direct_match.flow_reachability".to_owned(),
+        "operators.direct_match.matcher".to_owned(),
+        "operators.direct_match.screener".to_owned(),
+        "operators.direct_match.token_roots".to_owned(),
+        "operators.direct_match.decision_dag".to_owned(),
+        "operators.walk_runner".to_owned(),
+        "operators.walk_runner.walk_pass".to_owned(),
+    ]);
+    assert_eq!(found, expected);
 }
 
 #[test]
@@ -721,6 +770,40 @@ fn baseline_detects_erased_renamed_and_decoy_operator_captures_in_git_repo() {
     assert_err(run_baseline(&repo, "HEAD"));
 
     assert_eq!(fs::remove_file(&manifest).ok(), Some(()));
+    assert_err(run_baseline(&repo, "HEAD"));
+
+    drop(fs::remove_dir_all(&repo));
+}
+
+#[test]
+fn baseline_recognizes_and_enforces_dotted_operator_captures_in_git_repo() {
+    let repo = scratch_dir("baseline-dotted-git");
+    let run_git = |args: &[&str]| {
+        let status = Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .env("GIT_AUTHOR_NAME", "test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .status();
+        assert!(status.is_ok_and(|code| code.success()), "git {args:?}");
+    };
+    run_git(&["init", "-q"]);
+    let op_fixture =
+        repo.join("projects/ryo/crates/kernel/operators/tests/fixtures/direct_match/projection");
+    assert_eq!(fs::create_dir_all(&op_fixture).ok(), Some(()));
+    let manifest = op_fixture.join("case.toml");
+    let full =
+        "[operations]\n\"operators.direct_match\" = 1\n\"operators.direct_match.matcher\" = 2\n";
+    assert_eq!(fs::write(&manifest, full).ok(), Some(()));
+    run_git(&["add", "."]);
+    run_git(&["commit", "-q", "-m", "dotted baseline"]);
+
+    assert_ok(run_baseline(&repo, "HEAD"));
+
+    let missing_one = "[operations]\n\"operators.direct_match\" = 1\n";
+    assert_eq!(fs::write(&manifest, missing_one).ok(), Some(()));
     assert_err(run_baseline(&repo, "HEAD"));
 
     drop(fs::remove_dir_all(&repo));
@@ -1249,7 +1332,7 @@ fn callgrind_bmf_formatter_emits_sorted_asymptote_bmf_json() {
     assert_err(format_callgrind_bmf(&BTreeMap::new()));
     let mut results = BTreeMap::new();
     let _prev: Option<CallgrindMetrics> = results.insert(
-        "engine/screen.contents_and_checks".to_owned(),
+        "engine/execute".to_owned(),
         CallgrindMetrics {
             instructions: 1_000,
             data_reads: 200,
@@ -1270,7 +1353,7 @@ fn callgrind_bmf_formatter_emits_sorted_asymptote_bmf_json() {
     assert_eq!(
         parsed,
         json!({
-            "engine/screen.contents_and_checks": {
+            "engine/execute": {
                 "estimated-cycles": { "value": 1_300_u64 },
                 "instructions": { "value": 1_000_u64 },
                 "l1-misses": { "value": 10_u64 },
@@ -1302,11 +1385,19 @@ summary: 10000 3000 2000 50 40 10 5
         }
     );
     assert_eq!(
+        callgrind_benchmark_name("idiomatic-sh-ryo-ryoql", "ryoql.pattern"),
+        "ryoql/pattern"
+    );
+    assert_eq!(
         callgrind_benchmark_name(
-            "idiomatic-sh-ryo-engine",
-            "engine.completeness.sensitivity_of"
+            "idiomatic-sh-ryo-operators",
+            "operators.direct_match.evaluator"
         ),
-        "engine/completeness.sensitivity_of"
+        "operators/direct_match.evaluator"
+    );
+    assert_eq!(
+        callgrind_benchmark_name("idiomatic-sh-ryo-query", "query"),
+        "query/query"
     );
     assert_eq!(
         callgrind_benchmark_name("idiomatic-sh-ryo-engine", "custom.op"),
@@ -1315,12 +1406,57 @@ summary: 10000 3000 2000 50 40 10 5
 }
 
 #[test]
+fn default_callgrind_cases_exist_in_workspace_replay_inventory() {
+    let ryo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../projects/ryo");
+    let pkg_dirs = BTreeMap::from([
+        (
+            "idiomatic-sh-ryo-ryoql",
+            ryo_root.join("crates/kernel/ryoql"),
+        ),
+        ("idiomatic-sh-ryo-plan", ryo_root.join("crates/kernel/plan")),
+        (
+            "idiomatic-sh-ryo-operators",
+            ryo_root.join("crates/kernel/operators"),
+        ),
+        (
+            "idiomatic-sh-ryo-query",
+            ryo_root.join("crates/workflows/query"),
+        ),
+    ]);
+    let mut inventories = BTreeMap::new();
+    for (pkg, dir) in pkg_dirs {
+        let pkg_inv = match inventory(&dir, None) {
+            Ok(inv) => inv,
+            Err(error) => panic!("failed to load inventory for {pkg}: {error}"),
+        };
+        let _prev = inventories.insert(pkg, pkg_inv);
+    }
+
+    let mut seen_benchmarks = BTreeSet::new();
+    for (pkg, op, bench) in DEFAULT_CALLGRIND_CASES {
+        let Some(pkg_inv) = inventories.get(pkg) else {
+            panic!("unexpected default callgrind package: {pkg}");
+        };
+        let registered = pkg_inv.operations.contains_key(op) || pkg_inv.workflows.contains_key(op);
+        assert!(
+            registered,
+            "default callgrind op {pkg}::{op} is not registered in replay inventory"
+        );
+        assert_eq!(callgrind_benchmark_name(pkg, op), bench);
+        assert!(
+            seen_benchmarks.insert(bench),
+            "duplicate default callgrind benchmark name: {bench}"
+        );
+    }
+}
+
+#[test]
 fn callgrind_cli_rejects_case_without_package_and_unknown_flags() {
     assert_err(run_cli([
         OsString::from("ryo-replay"),
         OsString::from("callgrind"),
         OsString::from("--case"),
-        OsString::from("engine.screen.contents_and_checks"),
+        OsString::from("engine.execute"),
     ]));
     assert_err(run_cli([
         OsString::from("ryo-replay"),

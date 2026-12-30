@@ -1,0 +1,39 @@
+match if {
+    test: t: except compare | "bool-op"
+} where t.file matches "\.pyi$";
+emit t suppress comments("PYI002") from "python/ruff/noqa-directives";
+
+match if {
+    test: "bool-op" { values: t: except compare }
+} where t.file matches "\.pyi$";
+emit t suppress comments("PYI002") from "python/ruff/noqa-directives";
+
+match if {
+    test: t: compare { count(comparators: _) > 1 }
+} where t.file matches "\.pyi$";
+emit t suppress comments("PYI002") from "python/ruff/noqa-directives";
+
+match if {
+    test: "bool-op" { values: t: compare { count(comparators: _) > 1 } }
+} where t.file matches "\.pyi$";
+emit t suppress comments("PYI002") from "python/ruff/noqa-directives";
+
+match if {
+    test: t: compare { left: except name | attribute | subscript }
+} where t.file matches "\.pyi$";
+emit t suppress comments("PYI002") from "python/ruff/noqa-directives";
+
+match if {
+    test: "bool-op" { values: t: compare { left: except name | attribute | subscript } }
+} where t.file matches "\.pyi$";
+emit t suppress comments("PYI002") from "python/ruff/noqa-directives";
+
+match if {
+    test: t: compare { left: l: name | attribute }
+} where t.file matches "\.pyi$" and l.qualified_name not in ["sys.version_info", "sys.platform"];
+emit t suppress comments("PYI002") from "python/ruff/noqa-directives";
+
+match if {
+    test: "bool-op" { values: t: compare { left: l: name | attribute } }
+} where t.file matches "\.pyi$" and l.qualified_name not in ["sys.version_info", "sys.platform"];
+emit t suppress comments("PYI002") from "python/ruff/noqa-directives";

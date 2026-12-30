@@ -1,0 +1,13 @@
+match kw: keyword {
+    not exists after _,
+    not exists before _,
+    arg: element identifier,
+    value: v: constant,
+    parent a: element "call-arguments" {
+        parent call {
+            func: f: name | attribute,
+            parent element decorator { parent "function-def" | "async-function-def" }
+        }
+    }
+} where f.qualified_name = "functools.lru_cache" and kw.static_name = "maxsize" and v.text = "None";
+emit a suppress comments("UP033") from "python/ruff/noqa-directives";

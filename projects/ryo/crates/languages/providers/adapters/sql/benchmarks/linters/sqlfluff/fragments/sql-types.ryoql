@@ -1,0 +1,12 @@
+const SQL_DATA_TYPES = [
+    "int", "integer", "bigint", "smallint", "tinyint", "mediumint",
+    "int2", "int4", "int8", "uint8", "uint16", "uint32", "uint64",
+    "float", "float4", "float8", "double", "real", "decimal", "numeric", "dec", "number",
+    "varchar", "char", "character", "text", "string", "nchar", "nvarchar", "clob",
+    "boolean", "bool", "bit",
+    "date", "time", "timestamp", "timestamptz", "timetz", "datetime", "interval", "year",
+    "blob", "bytea", "binary", "varbinary", "bytes",
+    "json", "jsonb", "uuid", "xml", "money", "serial", "bigserial", "smallserial",
+    "unsigned", "signed", "varying", "precision", "regclass", "inet", "cidr", "macaddr",
+    "array", "map", "struct", "enum"
+];

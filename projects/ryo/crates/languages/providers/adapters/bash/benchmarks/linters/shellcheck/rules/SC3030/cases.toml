@@ -1,0 +1,17 @@
+[[cases]]
+name = "array-literal-posix-sh"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\narr=(a b)\necho \"$arr\"\n" }
+expected = [{ rule = "SC3030", file = "case.sh", start = 14, end = 19 }]
+
+[[cases]]
+name = "array-literal-bash-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\narr=(a b)\necho \"${arr[0]}\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\n# shellcheck disable=SC3030\narr=(a b)\necho \"$arr\"\n" }
+expected = []

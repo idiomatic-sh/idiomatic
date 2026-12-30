@@ -1,0 +1,54 @@
+[[cases]]
+name = "nth-child-zero"
+files = { "a.css" = "a:nth-child(0) { color: red; }\n" }
+expected = [{ file = "a.css", start = 1, end = 14 }]
+
+[[cases]]
+name = "nth-child-negative-zero"
+files = { "a.css" = "a:nth-child(-0) { color: red; }\n" }
+expected = [{ file = "a.css", start = 1, end = 15 }]
+
+[[cases]]
+name = "nth-child-0n"
+files = { "a.css" = "a:nth-child(0n) { color: red; }\n" }
+expected = [{ file = "a.css", start = 1, end = 15 }]
+
+[[cases]]
+name = "nth-child-0n-plus-0"
+files = { "a.css" = "a:nth-child(0n+0) { color: red; }\n" }
+expected = [{ file = "a.css", start = 1, end = 17 }]
+
+[[cases]]
+name = "nth-child-0n-minus-0"
+files = { "a.css" = "a:nth-child(0n-0) { color: red; }\n" }
+expected = [{ file = "a.css", start = 1, end = 17 }]
+
+[[cases]]
+name = "nth-child-0n-spaced-minus-0"
+files = { "a.css" = "a:nth-child(0n - 0) { color: red; }\n" }
+expected = [{ file = "a.css", start = 1, end = 19 }]
+
+[[cases]]
+name = "nth-child-0-of-selector"
+files = { "a.css" = "a:nth-child(0 of .foo) { color: red; }\n" }
+expected = [{ file = "a.css", start = 1, end = 22 }]
+
+[[cases]]
+name = "nth-child-0n-plus-1-ok"
+files = { "a.css" = "a:nth-child(0n+1) { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "nth-child-2n-ok"
+files = { "a.css" = "a:nth-child(2n) { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "nth-child-odd-ok"
+files = { "a.css" = "a:nth-child(odd) { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "a:nth-child(0) { color: red; } /* stylelint-disable-line selector-anb-no-unmatchable */\n" }
+expected = []

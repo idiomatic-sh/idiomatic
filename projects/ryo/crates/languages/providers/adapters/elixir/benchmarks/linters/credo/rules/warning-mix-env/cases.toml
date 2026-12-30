@@ -1,0 +1,38 @@
+[[cases]]
+name = "mix-env-in-def-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def prod? do
+    Mix.env() == :prod
+  end
+end
+""" }
+expected = [
+  { rule = "warning-mix-env", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "mix-env-in-exs-or-module-body-allowed"
+files = { "test/demo_test.exs" = """
+defmodule DemoTest do
+  def prod?, do: Mix.env() == :prod
+end
+""", "lib/demo.ex" = """
+defmodule Demo do
+  @env Mix.env()
+  def env, do: @env
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def prod? do
+    # credo:disable-for-next-line Credo.Check.Warning.MixEnv
+    Mix.env() == :prod
+  end
+end
+""" }
+expected = []

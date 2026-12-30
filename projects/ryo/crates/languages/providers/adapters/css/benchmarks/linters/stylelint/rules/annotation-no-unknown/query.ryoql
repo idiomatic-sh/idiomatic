@@ -1,0 +1,5 @@
+match ann: token "ident-token" {
+    prior bang: token "delim-token" where bang.text = "!",
+    parent "declaration"
+} where ann.static_name excludes "(?i)^important$";
+emit ann suppress comments("annotation-no-unknown") from "css/stylelint/stylelint-directives";

@@ -1,0 +1,219 @@
+description = "Forbid direct self-recursion and intra-file mutual recursion cycles in production Rust."
+why = "Direct or mutual recursion on syntax trees, expressions, or nested data structures overflows the thread call stack on deeply nested inputs (e.g., thousands of nested parentheses, binary expressions, or blocks) and hides O(depth) re-traversal costs. Replace recursion with an explicit heap-allocated `Vec` worklist stack. Detects direct self-recursion (`foo(..)`, `self.foo(..)`, `Self::foo(..)`) and intra-file mutual recursion cycles within the same `impl` block or module scope (`a() -> b() -> a()`, `self.a() -> self.b() -> self.a()`), while distinguishing forwarding delegation (`self.inner.foo(..)`, `module::foo(..)`) and skipping `#[cfg(test)]`/`#[test]`/`#[bench]` scopes. Scope note: cross-file mutual recursion and dynamic-dispatch (`dyn`/closure) recursion lie outside single-file syntactic analysis."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+let functions = select id from tree where kind = "fn";
+
+let fn-name-nodes = select f.id as fn, e.child as name-node from functions as f join "syntax-child" as e on f.id = e.parent where e.field = "name";
+let fn-name-tokens = select n.fn as fn, e.child as tok from fn-name-nodes as n join "syntax-child" as e on n.name-node = e.parent;
+let fn-named = select n.fn as id, t.text as name from fn-name-tokens as n join idents as t on n.tok = t.id;
+let self-methods = select owner as id from "parameter" where kind = "receiver";
+let non-self-fns = antijoin(left=fn-named, right=self-methods, left-on=["id"], right-on=["id"]);
+
+let name-edges = select parent, child from "syntax-child" where field = "name-ref";
+let ref-tokens = select e.parent as owner, r.child as token from name-edges as e join "syntax-child" as r on e.child = r.parent;
+let method-named = select r.owner as owner, t.file as file, t.span as span, t.text as name from ref-tokens as r join idents as t on r.token = t.id;
+let method-calls = select id from tree where kind = "method-call-expr";
+let all-method-calls = select n.owner as id, n.file as file, n.span as span, n.name as name from method-named as n join method-calls as m on n.owner = m.id;
+
+let paths = select e.parent as id, r.target as target from "reference" as r join "syntax-child" as e on r.occurrence = e.child where e.field = "path";
+let self-paths = select id from paths where target = "self";
+let method-recvs = select c.id as id, c.file as file, c.span as span, c.name as name, e.child as recv from all-method-calls as c join "syntax-child" as e on c.id = e.parent where e.field = "receiver";
+let self-method-calls = select m.id as id, m.file as file, m.span as span, m.name as name from method-recvs as m join self-paths as s on m.recv = s.id;
+let self-method-enclosing = axis(from=self-method-calls, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let recursive-methods = select c.id as id, c.file as file, c.span as span, c.name as name from self-method-enclosing as c join fn-named as f on c.related = f.id and c.name = f.name;
+
+let refs = replace(from="reference", text="target", pattern="r#", replacement="", output="path");
+let call-exprs = select id from tree where kind = "call-expr";
+let callee-exprs = select c.id as call, e.child as expr from call-exprs as c join "syntax-child" as e on c.id = e.parent where e.field = "expr";
+let callee-paths = select c.call as id, e.child as occ from callee-exprs as c join "syntax-child" as e on c.expr = e.parent where e.field = "path";
+let direct-calls = select c.id as id, r.path as target, r.file as file, r.span as span from callee-paths as c join refs as r on c.occ = r.occurrence;
+let direct-enclosing = axis(from=direct-calls, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+
+let bare-recursive = select c.id as id, c.file as file, c.span as span, f.name as name from direct-enclosing as c join non-self-fns as f on c.related = f.id where c.target = f.name or c.target = concat("self::", f.name);
+let assoc-recursive = select c.id as id, c.file as file, c.span as span, f.name as name from direct-enclosing as c join fn-named as f on c.related = f.id where c.target = concat("Self::", f.name);
+
+let direct-recursive = union(left=bare-recursive, right=assoc-recursive);
+let direct-all = union(left=recursive-methods, right=direct-recursive);
+
+let impls = select id from tree where kind = "impl";
+let fn-in-impl = axis(from=fn-named, relation="syntax-child", direction=nearest-ancestor, domain=impls);
+let impl-fns = select id, name, related as owner from fn-in-impl;
+
+let method-calls-in-impl = select c.id as call_id, c.file as file, c.span as span, c.name as callee_name, c.related as src, caller.owner as owner from self-method-enclosing as c join impl-fns as caller on c.related = caller.id;
+let method-mutual-edges = select m.call_id as id, m.file as file, m.span as span, callee.name as name, m.src as src, callee.id as dst from method-calls-in-impl as m join impl-fns as callee on m.owner = callee.owner and m.callee_name = callee.name where m.src != callee.id;
+
+let assoc-calls-in-impl = select c.id as call_id, c.file as file, c.span as span, c.target as target, c.related as src, caller.owner as owner from direct-enclosing as c join impl-fns as caller on c.related = caller.id;
+let assoc-mutual-edges = select a.call_id as id, a.file as file, a.span as span, callee.name as name, a.src as src, callee.id as dst from assoc-calls-in-impl as a join impl-fns as callee on a.owner = callee.owner where a.target = concat("Self::", callee.name) and a.src != callee.id;
+
+let containers = select id from tree where glob_any(kind, "{impl,trait,fn}");
+let fn-nested = axis(from=non-self-fns, relation="syntax-child", direction=nearest-ancestor, domain=containers);
+let top-free-fns = antijoin(left=non-self-fns, right=fn-nested, left-on=["id"], right-on=["id"]);
+let mod-scopes = select id from tree where kind = "source-file" or kind = "module";
+let free-in-scope = axis(from=top-free-fns, relation="syntax-child", direction=nearest-ancestor, domain=mod-scopes);
+let free-fns = select id, name, related as owner from free-in-scope;
+
+let free-calls-in-scope = select c.id as call_id, c.file as file, c.span as span, c.target as target, c.related as src, caller.owner as owner from direct-enclosing as c join free-fns as caller on c.related = caller.id;
+let free-mutual-edges = select a.call_id as id, a.file as file, a.span as span, callee.name as name, a.src as src, callee.id as dst from free-calls-in-scope as a join free-fns as callee on a.owner = callee.owner where (a.target = callee.name or a.target = concat("self::", callee.name)) and a.src != callee.id;
+
+let impl-mutual-edges = union(left=method-mutual-edges, right=assoc-mutual-edges);
+let all-mutual-edges = union(left=impl-mutual-edges, right=free-mutual-edges);
+let call-graph = select src, dst from all-mutual-edges;
+let call-reach = closure(edges=call-graph, source="src", destination="dst");
+let mutual-recursive = select e.id as id, e.file as file, e.span as span, e.name as name from all-mutual-edges as e join call-reach as r on e.dst = r.src and e.src = r.dst;
+
+let recursive = union(left=direct-all, right=mutual-recursive);
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test = axis(from=recursive, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=recursive, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Recursive call to `{name}` (direct or intra-file mutual cycle) risks stack overflow on deeply nested inputs"
+help = "Replace direct and mutual recursion with an explicit `Vec` worklist stack (`let mut stack = vec![root]; while let Some(frame) = stack.pop() { ... }`) so deep inputs never overflow the call stack."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "self-recursive-fn-and-method-rejected"
+scenario = "Direct self-recursion in free functions, `self.method()`, and `Self::method()` is flagged."
+given.files.'src/lib.rs' = '''
+pub fn walk(depth: usize) -> usize {
+    if depth == 0 { 0 } else { 1 + walk(depth - 1) }
+}
+
+pub struct Visitor;
+impl Visitor {
+    pub fn visit(&mut self, depth: usize) -> usize {
+        if depth == 0 { 0 } else { self.visit(depth - 1) }
+    }
+
+    pub fn count(depth: usize) -> usize {
+        if depth == 0 { 0 } else { Self::count(depth - 1) }
+    }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 2 },
+  { path = "src/lib.rs", line = 8 },
+  { path = "src/lib.rs", line = 12 },
+]
+
+[[scenarios]]
+id = "explicit-worklist-and-delegation-pass"
+scenario = "Iterative `Vec` worklist traversal and forwarding delegation (`self.inner.run()`, `inner::run()`) pass."
+given.files.'src/lib.rs' = '''
+mod inner {
+    pub fn run(n: usize) -> usize { n }
+}
+
+pub struct Inner;
+impl Inner { pub fn run(&self, n: usize) -> usize { n } }
+
+pub struct Wrapper { inner: Inner }
+impl Wrapper {
+    pub fn run(&self, n: usize) -> usize {
+        self.inner.run(n)
+    }
+}
+
+pub fn run(n: usize) -> usize {
+    inner::run(n)
+}
+
+pub fn walk_iterative(root: usize) -> usize {
+    let mut stack = vec![root];
+    let mut total = 0;
+    while let Some(frame) = stack.pop() {
+        total += 1;
+        if frame > 0 {
+            stack.push(frame - 1);
+        }
+    }
+    total
+}
+'''
+
+[[scenarios]]
+id = "mutual-recursion-free-fn-and-method-rejected"
+scenario = "Intra-file mutual recursion cycles between free functions or methods in the same impl block are flagged."
+given.files.'src/lib.rs' = '''
+pub fn is_even(n: usize) -> bool {
+    if n == 0 { true } else { is_odd(n - 1) }
+}
+pub fn is_odd(n: usize) -> bool {
+    if n == 0 { false } else { is_even(n - 1) }
+}
+
+pub struct Walk;
+impl Walk {
+    pub fn ping(&mut self, n: usize) -> usize {
+        if n == 0 { 0 } else { self.pong(n - 1) }
+    }
+    pub fn pong(&mut self, n: usize) -> usize {
+        if n == 0 { 0 } else { self.ping(n - 1) }
+    }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 2 },
+  { path = "src/lib.rs", line = 5 },
+  { path = "src/lib.rs", line = 11 },
+  { path = "src/lib.rs", line = 14 },
+]
+
+[[scenarios]]
+id = "separate-impls-and-non-cyclic-helpers-pass"
+scenario = "Acyclic helper calls and identically named methods on distinct impl blocks pass."
+given.files.'src/lib.rs' = '''
+pub fn entry(n: usize) -> usize { helper(n) }
+pub fn helper(n: usize) -> usize { n + 1 }
+
+pub struct A;
+impl A {
+    pub fn step(&self, n: usize) -> usize { self.finish(n) }
+    pub fn finish(&self, n: usize) -> usize { n }
+}
+pub struct B;
+impl B {
+    pub fn finish(&self, n: usize) -> usize { self.step(n) }
+    pub fn step(&self, n: usize) -> usize { n }
+}
+'''

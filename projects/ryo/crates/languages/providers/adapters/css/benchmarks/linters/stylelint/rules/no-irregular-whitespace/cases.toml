@@ -1,0 +1,14 @@
+[[cases]]
+name = "nbsp-in-declaration"
+files = { "a.css" = "a { color:\u00A0red; }\n" }
+expected = [{ file = "a.css", start = 0, end = 18 }]
+
+[[cases]]
+name = "regular-whitespace-ok"
+files = { "a.css" = "a { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "a { color:\u00A0red; } /* stylelint-disable-line no-irregular-whitespace */\n" }
+expected = []

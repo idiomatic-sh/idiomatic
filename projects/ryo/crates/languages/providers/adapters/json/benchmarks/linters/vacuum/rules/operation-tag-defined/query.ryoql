@@ -1,0 +1,35 @@
+const HTTP_METHODS = ["get", "put", "post", "delete", "options", "head", "patch", "trace"];
+
+match "json-text" {
+    has object {
+        exists has oa: member where oa.static_name = "openapi",
+        has paths: member {
+            value: object {
+                has member {
+                    value: object {
+                        has op: member {
+                            value: object {
+                                has tm: member {
+                                    value: array {
+                                        has t: string
+                                    }
+                                } where tm.static_name = "tags"
+                            }
+                        } where op.static_name in @HTTP_METHODS
+                    }
+                }
+            }
+        } where paths.static_name = "paths",
+        not exists has gt: member {
+            value: array {
+                contains outside(array) object {
+                    parent array,
+                    has nm: member {
+                        value: g: string where g.static_name = t.static_name
+                    } where nm.static_name = "name"
+                }
+            }
+        } where gt.static_name = "tags"
+    }
+};
+emit t;

@@ -1,0 +1,9 @@
+match e: "element" {
+    not exists ancestor a: "element" where a.static_name in ["map", "template"]
+} where e.qualified_name = "html:area";
+emit e suppress comments("element-required-ancestor") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    not exists ancestor a: "element" where a.static_name in ["dl", "template"]
+} where e.qualified_name in ["html:dt", "html:dd"];
+emit e suppress comments("element-required-ancestor") from "html/html-validate/html-validate-directives";

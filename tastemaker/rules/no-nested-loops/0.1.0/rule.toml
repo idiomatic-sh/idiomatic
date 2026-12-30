@@ -1,0 +1,165 @@
+description = "Forbid nested `for`, `while`, or `loop` expressions in production Rust."
+why = "Nested loops multiply iteration counts and turn linear workloads into O(N²) or worse latency cliffs on large files or rule packs. Moving the inner work to a precomputed index, a monotonic two-pointer scan, or an explicit worklist keeps per-file execution linear. Checked across `for`, `while`, and `loop` bodies and repeated `while` conditions (including closures inside loops); stops at nested `fn` declarations and skips `#[cfg(test)]`, `#[test]`, and `#[bench]` scopes."
+
+query = '''
+let bodies = select child as id from "syntax-child" where field = "loop-body";
+let whiles = select id from "syntax-tree" where kind = "while-expr";
+let repeated = union(left=bodies, right=whiles);
+let functions = select id from "syntax-tree" where kind = "fn";
+let boundaries = union(left=repeated, right=functions);
+
+let loops = select id, kind, file, span from "syntax-tree" where glob_any(kind, "{for-expr,while-expr,loop-expr}");
+let enclosing = axis(from=loops, relation="syntax-child", direction=nearest-ancestor, domain=boundaries);
+let nested = select l.id as id, l.kind as kind, l.file as file, l.span as span from enclosing as l join repeated as r on l.related = r.id;
+
+let tree = project(from="syntax-tree", columns=["id", "kind", "text"]);
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test = axis(from=nested, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=nested, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Nested `{kind}` inside an enclosing loop risks O(N²) execution"
+help = "Flatten into a single pass using a precomputed index (`FxHashMap`/`BTreeMap`/bitset), a monotonic two-pointer cursor (`partition_point` + index advance), or an explicit worklist stack; if the inner loop is genuinely small and constant-bounded, extract it into a named helper function with an explicit bounded contract."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "nested-for-and-while-rejected"
+scenario = "Nested `for`, `while`, and `loop` expressions inside an enclosing loop are flagged."
+given.files.'src/lib.rs' = '''
+pub fn count_matches(left: &[u32], right: &[u32]) -> usize {
+    let mut hits = 0;
+    for a in left {
+        for b in right {
+            if a == b {
+                hits += 1;
+            }
+        }
+    }
+    let mut idx = 0;
+    while idx < left.len() {
+        let mut cur = left[idx];
+        while cur > 0 {
+            cur >>= 1;
+        }
+        idx += 1;
+    }
+    hits
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 4 },
+  { path = "src/lib.rs", line = 13 },
+]
+
+[[scenarios]]
+id = "preindexed-single-pass-and-helper-pass"
+scenario = "Flattening with a precomputed index or two-pointer scan passes, and test scopes are skipped."
+given.files.'src/lib.rs' = '''
+use std::collections::HashSet;
+
+pub fn count_matches(left: &[u32], right: &[u32]) -> usize {
+    let right_set: HashSet<u32> = right.iter().copied().collect();
+    let mut hits = 0;
+    for a in left {
+        if right_set.contains(a) {
+            hits += 1;
+        }
+    }
+    hits
+}
+
+pub fn merge_sorted(left: &[u32], right: &[u32]) -> usize {
+    let (mut i, mut j, mut hits) = (0, 0, 0);
+    while i < left.len() && j < right.len() {
+        if left[i] == right[j] {
+            hits += 1;
+            i += 1;
+            j += 1;
+        } else if left[i] < right[j] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    hits
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn exhaustive_matrix() {
+        for i in 0..4 {
+            for j in 0..4 {
+                assert!(i + j < 10);
+            }
+        }
+    }
+}
+'''
+
+[[scenarios]]
+id = "closure-inside-loop-rejected-nested-fn-allowed"
+scenario = "A loop inside a closure inside a loop is caught, while declaring a named helper `fn` establishes its own boundary."
+given.files.'src/lib.rs' = '''
+pub fn run(groups: &[Vec<u32>]) {
+    for group in groups {
+        let _sum: u32 = group
+            .iter()
+            .map(|&x| {
+                let mut acc = 0;
+                for i in 0..x {
+                    acc += i;
+                }
+                acc
+            })
+            .sum();
+        fn bounded_step(items: &[u32]) -> u32 {
+            let mut acc = 0;
+            for item in items {
+                acc += *item;
+            }
+            acc
+        }
+        let _ = bounded_step(group);
+    }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 7 },
+]

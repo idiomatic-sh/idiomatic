@@ -1,0 +1,17 @@
+step alt = "if-statement".alternative;
+
+match "if-statement" {
+    consequence: b1: "block",
+    alternative: through(alt)* "if-statement" {
+        consequence: b2: "block"
+    }
+} where b1.expression_key = b2.expression_key;
+emit b1 suppress comments("identical-ifelseif-branches") from "go/revive/revive-directives";
+
+match "if-statement" {
+    consequence: b1: "block",
+    alternative: "if-statement" {
+        alternative: through(alt)* b2: "block"
+    }
+} where b1.expression_key = b2.expression_key;
+emit b1 suppress comments("identical-ifelseif-branches") from "go/revive/revive-directives";

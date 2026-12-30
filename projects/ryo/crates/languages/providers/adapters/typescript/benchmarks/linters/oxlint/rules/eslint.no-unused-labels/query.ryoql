@@ -1,0 +1,5 @@
+match "labeled-statement" { label: n: identifier, not exists contains "break-statement" | "continue-statement" { label: _ } };
+emit n suppress comments("no-unused-labels") from "typescript/oxlint/eslint-directives";
+
+match "labeled-statement" { label: n: identifier, count(contains "break-statement" | "continue-statement" { label: _ }) = 1, contains "break-statement" | "continue-statement" { label: b: identifier } } where n.text != b.text;
+emit n suppress comments("no-unused-labels") from "typescript/oxlint/eslint-directives";

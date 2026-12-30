@@ -1,3 +1,0 @@
-import pf from "path-frag";
-let hits = pf(source="syntax-tree");
-emit hits subject "file" key("span");

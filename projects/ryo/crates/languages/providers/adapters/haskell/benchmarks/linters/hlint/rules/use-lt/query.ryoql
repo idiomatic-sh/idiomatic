@@ -1,0 +1,7 @@
+match a: apply {
+    function: f: variable where f.qualified_name = "Prelude.not",
+    argument: parens {
+        expression: cmp: infix where cmp.op = ">="
+    }
+};
+emit a suppress comments("Use <") from "haskell/hlint/hlint-directives";

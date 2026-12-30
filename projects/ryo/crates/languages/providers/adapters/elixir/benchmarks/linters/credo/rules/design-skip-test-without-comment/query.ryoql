@@ -1,0 +1,11 @@
+match l: line outside("string", "sigil", "charlist") {
+    prev p: line where p.text excludes "^\s*#"
+} where l.file matches "(?:^|/)test/.*_test\.exs$"
+  and l.text matches "^\s*@tag :skip\s*$";
+emit l suppress comments("Credo.Check.Design.SkipTestWithoutComment") from "elixir/credo/credo-directives";
+
+match l: line outside("string", "sigil", "charlist")
+where l.file matches "(?:^|/)test/.*_test\.exs$"
+  and l.line = 1
+  and l.text matches "^\s*@tag :skip\s*$";
+emit l suppress comments("Credo.Check.Design.SkipTestWithoutComment") from "elixir/credo/credo-directives";

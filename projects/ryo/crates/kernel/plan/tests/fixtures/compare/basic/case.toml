@@ -1,0 +1,40 @@
+format = 1
+corpus = "Multi-stage query planning contract"
+corpus_revision = "8ce7c3a95a223201921df37282685ce475518d36"
+engine_revision = "8ce7c3a95a223201921df37282685ce475518d36"
+workload = "One byte-constrained root match validated and planned through ComparePlanServicePort and CompareLowererServicePort."
+producer = "Handwritten contract and expected match clause count."
+
+[[files]]
+path = "rule.txt"
+roles = ["input"]
+sha256 = "c83dc357f45d3239cccc4897ab1db5af7ae1075c1336f95cff37a4c5426a3514"
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+
+[components]
+"plan.compare_plan" = "src/compare_plan/service.rs"
+"plan.compare_plan.compare_lowerer" = "src/compare_plan/concepts/compare_lowerer/service.rs"
+
+[operations]
+"plan.compare_plan" = 1
+"plan.compare_plan.compare_lowerer" = 1
+
+[expected_outputs]
+"plan.compare_plan" = ["compare_plan"]
+"plan.compare_plan.compare_lowerer" = ["compare_lowerer"]
+
+[[points]]
+operation = "plan.compare_plan"
+point = "ryo_plan::compare_plan::service"
+calls = 5
+counts = {}
+
+[[points]]
+operation = "plan.compare_plan.compare_lowerer"
+point = "ryo_plan::compare_plan::concepts::compare_lowerer::service"
+calls = 5
+counts = {}

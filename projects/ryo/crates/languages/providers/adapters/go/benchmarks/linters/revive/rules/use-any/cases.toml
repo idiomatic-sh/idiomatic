@@ -1,0 +1,24 @@
+[[cases]]
+name = "empty-interface-param"
+files = { "a.go" = "package p\n\nfunc f(x interface{}) { _ = x }\n" }
+expected = [{ file = "a.go", start = 20, end = 31 }]
+
+[[cases]]
+name = "empty-interface-slice"
+files = { "a.go" = "package p\n\nvar xs []interface{}\n" }
+expected = [{ file = "a.go", start = 20, end = 31 }]
+
+[[cases]]
+name = "any-keyword-ok"
+files = { "a.go" = "package p\n\nfunc f(x any) { _ = x }\n" }
+expected = []
+
+[[cases]]
+name = "non-empty-interface-ok"
+files = { "a.go" = "package p\n\ntype I interface { M() }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\n//revive:disable-next-line:use-any\nfunc f(x interface{}) { _ = x }\n" }
+expected = []

@@ -1,0 +1,7 @@
+match exp: expansion {
+    has op: token hash | "double-hash" | percent | "double-percent" | slash | "double-slash" | "exp-op" where op.text in ["#", "##", "%", "%%", "/", "//", "/#", "/%"],
+    has r: regex {
+        has tok: token "regex-lex" where tok.matches = "\$[A-Za-z_{]"
+    }
+};
+emit r suppress comments("SC2295") from "bash/shellcheck/shellcheck-directives";

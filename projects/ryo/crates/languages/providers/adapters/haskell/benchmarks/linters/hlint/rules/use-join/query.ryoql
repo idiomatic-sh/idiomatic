@@ -1,0 +1,9 @@
+match i: infix {
+    "right-operand": f: variable where f.qualified_name = "Prelude.id"
+} where i.op = ">>=";
+emit i suppress comments("Use join") from "haskell/hlint/hlint-directives";
+
+match i: infix {
+    "left-operand": f: variable where f.qualified_name = "Prelude.id"
+} where i.op = "=<<";
+emit i suppress comments("Use join") from "haskell/hlint/hlint-directives";

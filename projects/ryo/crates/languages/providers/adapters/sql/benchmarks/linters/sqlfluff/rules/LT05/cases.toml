@@ -1,0 +1,14 @@
+[[cases]]
+name = "line-exceeds-80-chars"
+files = { "a.sql" = "SELECT aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa FROM t;\n" }
+expected = [{ file = "a.sql", start = 0, end = 100 }]
+
+[[cases]]
+name = "short-line-ok"
+files = { "a.sql" = "SELECT a FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa FROM t; -- noqa: LT05\n" }
+expected = []

@@ -1,0 +1,24 @@
+[[cases]]
+name = "unknown-property"
+files = { "a.css" = "a { colr: red; }\n" }
+expected = [{ file = "a.css", start = 4, end = 8 }]
+
+[[cases]]
+name = "known-standard-properties-ok"
+files = { "a.css" = "a { color: red; background-color: blue; display: grid; }\n" }
+expected = []
+
+[[cases]]
+name = "custom-and-vendor-properties-ok"
+files = { "a.css" = "a { --my-var: 1px; -webkit-appearance: none; }\n" }
+expected = []
+
+[[cases]]
+name = "at-rule-descriptor-ignored"
+files = { "a.css" = "@property --x { syntax: \"<color>\"; inherits: false; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "a {\n  /* stylelint-disable-next-line property-no-unknown */\n  colr: red;\n}\n" }
+expected = []

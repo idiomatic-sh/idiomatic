@@ -1,0 +1,23 @@
+[[cases]]
+name = "dynamic-source-quoted"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nsource \"$1\"\n" }
+expected = [{ rule = "SC1090", file = "case.sh", start = 19, end = 23 }]
+
+[[cases]]
+name = "dynamic-dot-unquoted"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n. $1\n" }
+expected = [{ rule = "SC1090", file = "case.sh", start = 14, end = 16 }]
+
+[[cases]]
+name = "source-directive-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck source=/dev/null\nsource \"$1\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC1090\nsource \"$1\"\n" }
+expected = []

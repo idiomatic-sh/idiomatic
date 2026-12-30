@@ -1,0 +1,19 @@
+match "assignment-statement" {
+    left: "expression-list" {
+        has id: "identifier" where id.text != "_" and id.binding_kind = "parameter"
+    }
+};
+emit id suppress comments("modifies-parameter") from "go/revive/revive-directives";
+
+match "short-var-declaration" {
+    left: "expression-list" {
+        count(has _) > 1,
+        has id: "identifier" where id.text != "_" and id.binding_access = "write" and id.binding_kind = "parameter"
+    }
+};
+emit id suppress comments("modifies-parameter") from "go/revive/revive-directives";
+
+match "inc-statement" | "dec-statement" {
+    has id: "identifier" where id.text != "_" and id.binding_kind = "parameter"
+};
+emit id suppress comments("modifies-parameter") from "go/revive/revive-directives";

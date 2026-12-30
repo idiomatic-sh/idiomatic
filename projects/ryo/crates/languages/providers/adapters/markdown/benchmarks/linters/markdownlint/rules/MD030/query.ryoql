@@ -1,0 +1,5 @@
+match w: token "whitespace" {
+    parent list-item,
+    prev token "bullet-marker" | "ordered-marker"
+} where len(w.text) > 1;
+emit w suppress comments("MD030", "list-marker-space") from "markdown/markdownlint/directives";

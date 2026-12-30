@@ -1,0 +1,11 @@
+match paths_p: "block-mapping-pair" | "flow-pair" {
+    parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } },
+    value: "block-node" | "flow-node" {
+        has "block-mapping" | "flow-mapping" {
+            has pair: "block-mapping-pair" | "flow-pair" {
+                key: k: "flow-node" | "block-node" where k.string_decoded matches "(?i)/(get|put|post|delete|options|head|patch|trace)(/|$)"
+            }
+        }
+    }
+} where paths_p.static_name = "paths";
+emit k;

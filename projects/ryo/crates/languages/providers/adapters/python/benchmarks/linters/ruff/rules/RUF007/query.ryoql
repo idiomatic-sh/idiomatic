@@ -1,0 +1,158 @@
+match call {
+    func: f: name | attribute where f.qualified_name = "builtins.zip",
+    contains outside(call) first: name {
+        not exists after _,
+        count(before except keyword) = 1,
+        before subscript {
+            value: v2: name,
+            slice: slice {
+                lower: lo2: constant,
+                not exists step: _
+            }
+        },
+        parent element "call-arguments"
+    }
+} where first.static_name = v2.static_name
+  and lo2.numeric_float = 0 and lo2.numeric_value = 1;
+emit f suppress comments("RUF007") from "python/ruff/noqa-directives";
+
+match call {
+    func: f: name | attribute where f.qualified_name = "builtins.zip",
+    contains outside(call) first: name {
+        not exists after _,
+        count(before except keyword) = 1,
+        before subscript {
+            value: v2: name,
+            slice: slice {
+                lower: lo2: constant,
+                step: st2: constant
+            }
+        },
+        parent element "call-arguments"
+    }
+} where first.static_name = v2.static_name
+  and lo2.numeric_float = 0 and lo2.numeric_value = 1
+  and st2.numeric_float = 0 and st2.numeric_value = 1;
+emit f suppress comments("RUF007") from "python/ruff/noqa-directives";
+
+match call {
+    func: f: name | attribute where f.qualified_name = "builtins.zip",
+    contains outside(call) subscript {
+        not exists after _,
+        count(before except keyword) = 1,
+        value: v1: name,
+        slice: slice { not exists lower: _, not exists step: _ },
+        before subscript {
+            value: v2: name,
+            slice: slice { lower: lo2: constant, not exists step: _ }
+        },
+        parent element "call-arguments"
+    }
+} where v1.static_name = v2.static_name
+  and lo2.numeric_float = 0 and lo2.numeric_value = 1;
+emit f suppress comments("RUF007") from "python/ruff/noqa-directives";
+
+match call {
+    func: f: name | attribute where f.qualified_name = "builtins.zip",
+    contains outside(call) subscript {
+        not exists after _,
+        count(before except keyword) = 1,
+        value: v1: name,
+        slice: slice { lower: lo1: constant, not exists step: _ },
+        before subscript {
+            value: v2: name,
+            slice: slice { lower: lo2: constant, not exists step: _ }
+        },
+        parent element "call-arguments"
+    }
+} where v1.static_name = v2.static_name
+  and lo1.numeric_float = 0 and lo2.numeric_float = 0
+  and lo2.numeric_value = lo1.numeric_value + 1;
+emit f suppress comments("RUF007") from "python/ruff/noqa-directives";
+
+match call {
+    func: f: name | attribute where f.qualified_name = "builtins.zip",
+    contains outside(call) subscript {
+        not exists after _,
+        count(before except keyword) = 1,
+        value: v1: name,
+        slice: slice { lower: lo1: constant, step: st1: constant },
+        before subscript {
+            value: v2: name,
+            slice: slice { lower: lo2: constant, not exists step: _ }
+        },
+        parent element "call-arguments"
+    }
+} where v1.static_name = v2.static_name
+  and lo1.numeric_float = 0 and lo2.numeric_float = 0
+  and st1.numeric_float = 0 and st1.numeric_value = 1
+  and lo2.numeric_value = lo1.numeric_value + 1;
+emit f suppress comments("RUF007") from "python/ruff/noqa-directives";
+
+match call {
+    func: f: name | attribute where f.qualified_name = "builtins.zip",
+    contains outside(call) subscript {
+        not exists after _,
+        count(before except keyword) = 1,
+        value: v1: name,
+        slice: slice { lower: lo1: constant, not exists step: _ },
+        before subscript {
+            value: v2: name,
+            slice: slice { lower: lo2: constant, step: st2: constant }
+        },
+        parent element "call-arguments"
+    }
+} where v1.static_name = v2.static_name
+  and lo1.numeric_float = 0 and lo2.numeric_float = 0
+  and st2.numeric_float = 0 and st2.numeric_value = 1
+  and lo2.numeric_value = lo1.numeric_value + 1;
+emit f suppress comments("RUF007") from "python/ruff/noqa-directives";
+
+match call {
+    func: f: name | attribute where f.qualified_name = "builtins.zip",
+    contains outside(call) subscript {
+        not exists after _,
+        count(before except keyword) = 1,
+        value: v1: name,
+        slice: slice { lower: lo1: constant, step: st1: constant },
+        before subscript {
+            value: v2: name,
+            slice: slice { lower: lo2: constant, step: st2: constant }
+        },
+        parent element "call-arguments"
+    }
+} where v1.static_name = v2.static_name
+  and lo1.numeric_float = 0 and lo2.numeric_float = 0
+  and st1.numeric_float = 0 and st1.numeric_value = 1
+  and st2.numeric_float = 0 and st2.numeric_value = 1
+  and lo2.numeric_value = lo1.numeric_value + 1;
+emit f suppress comments("RUF007") from "python/ruff/noqa-directives";
+
+match call {
+    func: f: name | attribute where f.qualified_name = "builtins.zip",
+    contains outside(call) subscript {
+        not exists after _,
+        count(before except keyword) = 1,
+        value: v1: name,
+        slice: slice { lower: lo1: constant, not exists step: _ },
+        before subscript {
+            value: v2: name,
+            slice: slice { lower: lo2: constant, not exists step: _ }
+        },
+        parent element "call-arguments"
+    }
+} where v1.static_name = v2.static_name
+  and lo1.numeric_float = 0 and lo2.numeric_float = 0
+  and lo1.numeric_radix = 10 and lo2.numeric_radix = 10
+  and (
+      (lo1.numeric_digits ends_with "0" and lo2.numeric_digits ends_with "1" and strip_suffix(lo1.numeric_digits, "0") = strip_suffix(lo2.numeric_digits, "1"))
+      or (lo1.numeric_digits ends_with "1" and lo2.numeric_digits ends_with "2" and strip_suffix(lo1.numeric_digits, "1") = strip_suffix(lo2.numeric_digits, "2"))
+      or (lo1.numeric_digits ends_with "2" and lo2.numeric_digits ends_with "3" and strip_suffix(lo1.numeric_digits, "2") = strip_suffix(lo2.numeric_digits, "3"))
+      or (lo1.numeric_digits ends_with "3" and lo2.numeric_digits ends_with "4" and strip_suffix(lo1.numeric_digits, "3") = strip_suffix(lo2.numeric_digits, "4"))
+      or (lo1.numeric_digits ends_with "4" and lo2.numeric_digits ends_with "5" and strip_suffix(lo1.numeric_digits, "4") = strip_suffix(lo2.numeric_digits, "5"))
+      or (lo1.numeric_digits ends_with "5" and lo2.numeric_digits ends_with "6" and strip_suffix(lo1.numeric_digits, "5") = strip_suffix(lo2.numeric_digits, "6"))
+      or (lo1.numeric_digits ends_with "6" and lo2.numeric_digits ends_with "7" and strip_suffix(lo1.numeric_digits, "6") = strip_suffix(lo2.numeric_digits, "7"))
+      or (lo1.numeric_digits ends_with "7" and lo2.numeric_digits ends_with "8" and strip_suffix(lo1.numeric_digits, "7") = strip_suffix(lo2.numeric_digits, "8"))
+      or (lo1.numeric_digits ends_with "8" and lo2.numeric_digits ends_with "9" and strip_suffix(lo1.numeric_digits, "8") = strip_suffix(lo2.numeric_digits, "9"))
+  );
+emit f suppress comments("RUF007") from "python/ruff/noqa-directives";

@@ -1,0 +1,7 @@
+match b: "break-statement" {
+    not exists has "label-name",
+    parent "statement-list" {
+        parent "expression-case" | "type-case" | "default-case" | "communication-case"
+    }
+};
+emit b suppress comments("useless-break") from "go/revive/revive-directives";

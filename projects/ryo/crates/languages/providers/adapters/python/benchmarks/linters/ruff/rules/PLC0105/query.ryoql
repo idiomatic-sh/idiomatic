@@ -1,0 +1,121 @@
+match s: constant {
+    not exists after _,
+    not exists before keyword { arg: a: element identifier where a.text = "name" },
+    has element "string-part",
+    not exists before keyword { arg: co: element identifier where co.text = "covariant", first value: v: constant where v.text = "True" },
+    parent element "call-arguments" {
+        parent call {
+            func: f: name | attribute,
+            parent assign
+        }
+    }
+} where f.qualified_name in ["typing.TypeVar", "typing_extensions.TypeVar", "typing.ParamSpec", "typing_extensions.ParamSpec", "_typeshed.TypeVar", "_typeshed.ParamSpec"]
+  and s.string_decoded matches "_co$";
+emit f suppress comments("PLC0105") from "python/ruff/noqa-directives";
+
+match s: constant {
+    not exists after _,
+    not exists before keyword { arg: a: element identifier where a.text = "name" },
+    has element "string-part",
+    not exists before keyword { arg: co: element identifier where co.text = "contravariant", first value: v: constant where v.text = "True" },
+    parent element "call-arguments" {
+        parent call {
+            func: f: name | attribute,
+            parent assign
+        }
+    }
+} where f.qualified_name in ["typing.TypeVar", "typing_extensions.TypeVar", "typing.ParamSpec", "typing_extensions.ParamSpec", "_typeshed.TypeVar", "_typeshed.ParamSpec"]
+  and s.string_decoded matches "_contra$";
+emit f suppress comments("PLC0105") from "python/ruff/noqa-directives";
+
+match s: constant {
+    not exists after _,
+    not exists before keyword { arg: a: element identifier where a.text = "name" },
+    has element "string-part",
+    before keyword { arg: co: element identifier where co.text in ["covariant", "contravariant"], first value: v: constant where v.text = "True" },
+    parent element "call-arguments" {
+        parent call {
+            func: f: name | attribute,
+            parent assign
+        }
+    }
+} where f.qualified_name in ["typing.TypeVar", "typing_extensions.TypeVar", "typing.ParamSpec", "typing_extensions.ParamSpec", "_typeshed.TypeVar", "_typeshed.ParamSpec"]
+  and s.string_decoded excludes "_(?:co|contra)$";
+emit f suppress comments("PLC0105") from "python/ruff/noqa-directives";
+
+match kw: keyword {
+    arg: a: element identifier,
+    first value: s: constant { has element "string-part" },
+    not exists before keyword { arg: co: element identifier where co.text = "covariant", first value: v: constant where v.text = "True" },
+    not exists after keyword { arg: co2: element identifier where co2.text = "covariant", first value: v2: constant where v2.text = "True" },
+    parent element "call-arguments" {
+        parent call {
+            func: f: name | attribute,
+            parent assign
+        }
+    }
+} where f.qualified_name in ["typing.TypeVar", "typing_extensions.TypeVar", "typing.ParamSpec", "typing_extensions.ParamSpec", "_typeshed.TypeVar", "_typeshed.ParamSpec"]
+  and a.text = "name"
+  and s.string_decoded matches "_co$";
+emit f suppress comments("PLC0105") from "python/ruff/noqa-directives";
+
+match kw: keyword {
+    arg: a: element identifier,
+    first value: s: constant { has element "string-part" },
+    not exists before keyword { arg: co: element identifier where co.text = "contravariant", first value: v: constant where v.text = "True" },
+    not exists after keyword { arg: co2: element identifier where co2.text = "contravariant", first value: v2: constant where v2.text = "True" },
+    parent element "call-arguments" {
+        parent call {
+            func: f: name | attribute,
+            parent assign
+        }
+    }
+} where f.qualified_name in ["typing.TypeVar", "typing_extensions.TypeVar", "typing.ParamSpec", "typing_extensions.ParamSpec", "_typeshed.TypeVar", "_typeshed.ParamSpec"]
+  and a.text = "name"
+  and s.string_decoded matches "_contra$";
+emit f suppress comments("PLC0105") from "python/ruff/noqa-directives";
+
+match kw: keyword {
+    arg: a: element identifier,
+    first value: s: constant { has element "string-part" },
+    before keyword { arg: co: element identifier where co.text in ["covariant", "contravariant"], first value: v: constant where v.text = "True" },
+    parent element "call-arguments" {
+        parent call {
+            func: f: name | attribute,
+            parent assign
+        }
+    }
+} where f.qualified_name in ["typing.TypeVar", "typing_extensions.TypeVar", "typing.ParamSpec", "typing_extensions.ParamSpec", "_typeshed.TypeVar", "_typeshed.ParamSpec"]
+  and a.text = "name"
+  and s.string_decoded excludes "_(?:co|contra)$";
+emit f suppress comments("PLC0105") from "python/ruff/noqa-directives";
+
+match kw: keyword {
+    arg: a: element identifier,
+    first value: s: constant { has element "string-part" },
+    after keyword { arg: co: element identifier where co.text in ["covariant", "contravariant"], first value: v: constant where v.text = "True" },
+    parent element "call-arguments" {
+        parent call {
+            func: f: name | attribute,
+            parent assign
+        }
+    }
+} where f.qualified_name in ["typing.TypeVar", "typing_extensions.TypeVar", "typing.ParamSpec", "typing_extensions.ParamSpec", "_typeshed.TypeVar", "_typeshed.ParamSpec"]
+  and a.text = "name"
+  and s.string_decoded excludes "_(?:co|contra)$";
+emit f suppress comments("PLC0105") from "python/ruff/noqa-directives";
+
+match kw1: keyword {
+    arg: a1: element identifier,
+    first value: v1: constant,
+    before kw2: keyword {
+        arg: a2: element identifier,
+        first value: v2: constant
+    },
+    parent element "call-arguments" {
+        parent call { func: f: name | attribute, parent assign }
+    }
+} where f.qualified_name in ["typing.TypeVar", "typing_extensions.TypeVar", "typing.ParamSpec", "typing_extensions.ParamSpec", "_typeshed.TypeVar", "_typeshed.ParamSpec"]
+  and ((a1.text = "covariant" and a2.text = "contravariant") or (a1.text = "contravariant" and a2.text = "covariant"))
+  and v1.text = "True" and v2.text = "True";
+exclude f;

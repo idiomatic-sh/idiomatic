@@ -1,0 +1,114 @@
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        body: except "function-def" | "async-function-def" | "class-def" {
+            contains outside("function-def" | "async-function-def" | "class-def" | lambda) y: yield | "yield-from"
+        }
+    }
+} where fn.static_name = "__init__";
+emit y suppress comments("PLE0100") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: except "function-def" | "async-function-def" | "class-def" {
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda) s: except "function-def" | "async-function-def" | "class-def" {
+            body: fn: "function-def" | "async-function-def" {
+                body: except "function-def" | "async-function-def" | "class-def" {
+                    contains outside("function-def" | "async-function-def" | "class-def" | lambda) y: yield | "yield-from"
+                }
+            }
+        }
+    }
+} where fn.static_name = "__init__";
+emit y suppress comments("PLE0100") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        body: "function-def" | "async-function-def" {
+            args: arguments {
+                contains outside("function-def" | "async-function-def" | "class-def" | lambda | arg) y: yield | "yield-from"
+            }
+        }
+    }
+} where fn.static_name = "__init__";
+emit y suppress comments("PLE0100") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        body: except "function-def" | "async-function-def" | "class-def" {
+            has lambda {
+                args: arguments {
+                    contains outside("function-def" | "async-function-def" | "class-def" | lambda | arg) y: yield | "yield-from"
+                }
+            }
+        }
+    }
+} where fn.static_name = "__init__";
+emit y suppress comments("PLE0100") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        body: except "function-def" | "async-function-def" | "class-def" {
+            contains outside("function-def" | "async-function-def" | "class-def" | lambda) _ {
+                has "function-def" | "async-function-def" | lambda {
+                    args: arguments {
+                        contains outside("function-def" | "async-function-def" | "class-def" | lambda | arg) y: yield | "yield-from"
+                    }
+                }
+            }
+        }
+    }
+} where fn.static_name = "__init__";
+emit y suppress comments("PLE0100") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        body: "class-def" | "function-def" | "async-function-def" {
+            contains outside("function-def" | "async-function-def" | "class-def" | lambda) dec: _ {
+                parent element decorator,
+                contains outside("function-def" | "async-function-def" | "class-def" | lambda) y: yield | "yield-from"
+            }
+        }
+    }
+} where fn.static_name = "__init__";
+emit y suppress comments("PLE0100") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        body: except "function-def" | "async-function-def" | "class-def" {
+            contains outside("function-def" | "async-function-def" | "class-def" | lambda) _ {
+                has "class-def" | "function-def" | "async-function-def" {
+                    contains outside("function-def" | "async-function-def" | "class-def" | lambda) dec: _ {
+                        parent element decorator,
+                        contains outside("function-def" | "async-function-def" | "class-def" | lambda) y: yield | "yield-from"
+                    }
+                }
+            }
+        }
+    }
+} where fn.static_name = "__init__";
+emit y suppress comments("PLE0100") from "python/ruff/noqa-directives";
+
+match d: name | attribute {
+    parent element decorator {
+        parent fn: "function-def" | "async-function-def" {
+            body: _ {
+                contains y: yield | "yield-from"
+            }
+        }
+    }
+} where fn.static_name = "__init__"
+  and d.qualified_name in ["builtins.staticmethod", "builtins.classmethod", "abc.abstractstaticmethod", "abc.abstractclassmethod"];
+exclude y;
+
+match d: name | attribute {
+    parent call {
+        parent element decorator {
+            parent fn: "function-def" | "async-function-def" {
+                body: _ {
+                    contains y: yield | "yield-from"
+                }
+            }
+        }
+    }
+} where fn.static_name = "__init__"
+  and d.qualified_name in ["builtins.staticmethod", "builtins.classmethod", "abc.abstractstaticmethod", "abc.abstractclassmethod"];
+exclude y;

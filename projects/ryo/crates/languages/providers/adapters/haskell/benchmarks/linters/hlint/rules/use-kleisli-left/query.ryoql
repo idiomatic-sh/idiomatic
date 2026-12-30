@@ -1,0 +1,5 @@
+match a: apply {
+    function: f: variable where f.qualified_name = "Prelude.flip",
+    argument: "prefix-id" { has op: operator where op.static_name = ">=>" }
+};
+emit a suppress comments("Use <=<") from "haskell/hlint/hlint-directives";

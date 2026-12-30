@@ -1,0 +1,10 @@
+match n: "paren-expr" {
+    expr: "paren-expr" | "tuple-expr",
+    not exists has token comment | comma
+};
+emit n suppress attributes("clippy::double_parens,clippy::complexity,clippy::all");
+
+match "arg-list" {
+    args: n: "paren-expr", not exists has token comment | comma
+};
+emit n suppress attributes("clippy::double_parens,clippy::complexity,clippy::all");

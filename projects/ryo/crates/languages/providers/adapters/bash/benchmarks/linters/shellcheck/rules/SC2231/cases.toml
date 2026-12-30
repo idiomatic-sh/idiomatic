@@ -1,0 +1,17 @@
+[[cases]]
+name = "unquoted-expansion-in-for-glob"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ndir=/tmp\nfor f in $dir/*.txt; do echo \"$f\"; done\n" }
+expected = [{ rule = "SC2231", file = "case.sh", start = 30, end = 34 }]
+
+[[cases]]
+name = "quoted-expansion-in-for-glob-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ndir=/tmp\nfor f in \"$dir\"/*.txt; do echo \"$f\"; done\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ndir=/tmp\n# shellcheck disable=SC2231\nfor f in $dir/*.txt; do echo \"$f\"; done\n" }
+expected = []

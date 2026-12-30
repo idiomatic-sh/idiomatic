@@ -1,0 +1,6 @@
+match b: "binary-expr" {
+    left: l: "column-ref" | "number-lit" | "string-lit" | "boolean-lit" | "binary-expr" | "function-call",
+    right: r: "column-ref" | "number-lit" | "string-lit" | "boolean-lit" | "binary-expr" | "function-call"
+} where b.op in ["=", "!=", "<>", "<", ">", "<=", ">="]
+  and l.expression_key = r.expression_key;
+emit b suppress comments("ST10") from "sql/sqlfluff/sqlfluff-directives";

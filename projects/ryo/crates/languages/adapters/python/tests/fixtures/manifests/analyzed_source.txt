@@ -1,4 +1,0 @@
-[File("app.py")]
-[File("packages/lib_one/src/lib_one/__init__.py")]
-[File("packages/lib_one/src/lib_one/workers.py")]
-partials []

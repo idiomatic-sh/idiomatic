@@ -1,0 +1,59 @@
+match c: call {
+    func: f: name | attribute,
+    ancestor outside("function-def" | "class-def" | lambda) "async-function-def"
+} where f.qualified_name in ["subprocess.Popen", "os.popen"];
+emit f suppress comments("ASYNC220") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute,
+    ancestor outside("function-def" | "class-def" | lambda) "async-function-def",
+    contains outside(call) mode: except keyword { parent element "call-arguments" }
+} where mode.field_index = 0 and f.qualified_name in [
+    "os.spawnl", "os.spawnle", "os.spawnlp", "os.spawnlpe",
+    "os.spawnv", "os.spawnve", "os.spawnvp", "os.spawnvpe"
+];
+emit f suppress comments("ASYNC220") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute,
+    ancestor outside("function-def" | "class-def" | lambda) "async-function-def",
+    contains outside(call) keyword {
+        arg: k: element identifier where k.text = "mode",
+        parent element "call-arguments"
+    }
+} where f.qualified_name in [
+    "os.spawnl", "os.spawnle", "os.spawnlp", "os.spawnlpe",
+    "os.spawnv", "os.spawnve", "os.spawnvp", "os.spawnvpe"
+];
+emit f suppress comments("ASYNC220") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute,
+    contains outside(call) mode: name | attribute { parent element "call-arguments" }
+} where mode.field_index = 0 and mode.qualified_name = "os.P_WAIT";
+exclude f;
+
+match c: call {
+    func: f: name | attribute,
+    contains outside(call) keyword {
+        arg: k: element identifier where k.text = "mode",
+        value: mode: name | attribute,
+        parent element "call-arguments"
+    }
+} where mode.qualified_name = "os.P_WAIT";
+exclude f;
+
+match c: call {
+    func: f: name | attribute,
+    contains outside(call) mode: name {
+        parent element "call-arguments",
+        declaration lhs: name {
+            parent a: assign {
+                value: v: attribute where v.qualified_name = "os.P_WAIT"
+            }
+        }
+    }
+} where mode.field_index = 0
+  and a.start < c.start
+  and ((lhs.binding_writes = 0) or (lhs.binding_access = "write"));
+exclude f;

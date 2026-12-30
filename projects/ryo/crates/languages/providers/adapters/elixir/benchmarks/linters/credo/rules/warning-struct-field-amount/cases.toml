@@ -1,0 +1,44 @@
+[[cases]]
+name = "struct-with-32-fields-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  defstruct [
+    :f01, :f02, :f03, :f04, :f05, :f06, :f07, :f08,
+    :f09, :f10, :f11, :f12, :f13, :f14, :f15, :f16,
+    :f17, :f18, :f19, :f20, :f21, :f22, :f23, :f24,
+    :f25, :f26, :f27, :f28, :f29, :f30, :f31, :f32
+  ]
+end
+""" }
+expected = [
+  { rule = "warning-struct-field-amount", file = "lib/demo.ex", line = 2 },
+]
+
+[[cases]]
+name = "struct-with-31-fields-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  defstruct [
+    :f01, :f02, :f03, :f04, :f05, :f06, :f07, :f08,
+    :f09, :f10, :f11, :f12, :f13, :f14, :f15, :f16,
+    :f17, :f18, :f19, :f20, :f21, :f22, :f23, :f24,
+    :f25, :f26, :f27, :f28, :f29, :f30, :f31
+  ]
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  # credo:disable-for-next-line Credo.Check.Warning.StructFieldAmount
+  defstruct [
+    :f01, :f02, :f03, :f04, :f05, :f06, :f07, :f08,
+    :f09, :f10, :f11, :f12, :f13, :f14, :f15, :f16,
+    :f17, :f18, :f19, :f20, :f21, :f22, :f23, :f24,
+    :f25, :f26, :f27, :f28, :f29, :f30, :f31, :f32
+  ]
+end
+""" }
+expected = []

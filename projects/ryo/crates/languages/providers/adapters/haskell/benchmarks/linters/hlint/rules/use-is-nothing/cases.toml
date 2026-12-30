@@ -1,0 +1,17 @@
+[[cases]]
+name = "eq-nothing"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo x = x == Nothing\n" }
+expected = [{ rule = "use-is-nothing", file = "Case.hs", start = 26, end = 38 }]
+
+[[cases]]
+name = "is-nothing-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nimport Data.Maybe (isNothing)\nfoo x = isNothing x\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use isNothing\" #-}\nmodule Case where\nfoo x = x == Nothing\n" }
+expected = []

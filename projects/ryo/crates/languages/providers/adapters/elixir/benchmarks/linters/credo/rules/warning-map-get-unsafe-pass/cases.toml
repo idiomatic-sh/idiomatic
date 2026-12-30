@@ -1,0 +1,38 @@
+[[cases]]
+name = "map-get-without-default-piped-to-enum-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(map) do
+    Map.get(map, :items) |> Enum.map(& &1)
+    map |> Map.get(:items) |> Enum.count()
+  end
+end
+""" }
+expected = [
+  { rule = "warning-map-get-unsafe-pass", file = "lib/demo.ex", line = 3 },
+  { rule = "warning-map-get-unsafe-pass", file = "lib/demo.ex", line = 4 },
+]
+
+[[cases]]
+name = "map-get-with-default-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(map) do
+    Map.get(map, :items, []) |> Enum.map(& &1)
+    map |> Map.get(:items, []) |> Enum.count()
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(map) do
+    # credo:disable-for-next-line Credo.Check.Warning.MapGetUnsafePass
+    Map.get(map, :items) |> Enum.map(& &1)
+  end
+end
+""" }
+expected = []

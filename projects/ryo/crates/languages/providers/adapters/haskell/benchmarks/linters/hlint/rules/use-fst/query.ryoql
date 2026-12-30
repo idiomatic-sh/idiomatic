@@ -1,0 +1,12 @@
+match l: lambda {
+    patterns: patterns {
+        count(has _) = 1,
+        has tuple {
+            count(element: _) = 2,
+            first element: p1: variable where p1.binding_reads = 1,
+            last element: wildcard
+        }
+    },
+    expression: a1: variable
+} where a1.binding_id = p1.binding_id;
+emit l suppress comments("Use fst") from "haskell/hlint/hlint-directives";

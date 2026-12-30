@@ -1,0 +1,24 @@
+[[cases]]
+name = "invalid_custom_element_names_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><foobar></foobar><my_widget></my_widget></body></html>"
+
+[[cases.expected]]
+rule = "element-name"
+file = "index.html"
+start = 66
+end = 83
+
+[[cases.expected]]
+rule = "element-name"
+file = "index.html"
+start = 83
+end = 106
+
+[[cases]]
+name = "standard_html_and_valid_custom_element_names_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><section><my-widget></my-widget><svg><rect></rect></svg></section></body></html>"

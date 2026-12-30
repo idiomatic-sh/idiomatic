@@ -1,0 +1,31 @@
+match sub: subscript {
+    value: a: attribute,
+    slice: s: constant { has element "string-part" }
+} where a.static_name = "__dict__" and s.string_decoded = "__annotations__";
+emit sub suppress comments("RUF063") from "python/ruff/noqa-directives";
+
+match s: constant {
+    not exists after _,
+    not exists before keyword,
+    count(before _) = 0,
+    has element "string-part",
+    parent element "call-arguments" {
+        parent c: call {
+            func: g: attribute { value: d: attribute }
+        }
+    }
+} where g.static_name = "get" and d.static_name = "__dict__" and s.string_decoded = "__annotations__";
+emit c suppress comments("RUF063") from "python/ruff/noqa-directives";
+
+match s: constant {
+    not exists after _,
+    not exists before keyword,
+    count(before _) = 1,
+    has element "string-part",
+    parent element "call-arguments" {
+        parent c: call {
+            func: g: attribute { value: d: attribute }
+        }
+    }
+} where g.static_name = "get" and d.static_name = "__dict__" and s.string_decoded = "__annotations__";
+emit c suppress comments("RUF063") from "python/ruff/noqa-directives";

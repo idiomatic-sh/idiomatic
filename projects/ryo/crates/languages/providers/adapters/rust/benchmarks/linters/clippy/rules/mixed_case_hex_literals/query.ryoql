@@ -1,0 +1,4 @@
+match n: token "int-number" {
+    not exists ancestor "macro-rules" | "macro-def" | attr
+} where n.matches = "^0x[0-9a-fA-F_]*(?:[a-f][0-9a-fA-F_]*[A-F]|[A-F][0-9a-fA-F_]*[a-f])";
+emit n suppress attributes("clippy::mixed_case_hex_literals,clippy::style,clippy::all");

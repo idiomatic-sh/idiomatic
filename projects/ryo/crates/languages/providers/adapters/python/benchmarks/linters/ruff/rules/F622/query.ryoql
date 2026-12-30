@@ -1,0 +1,29 @@
+match assign { targets: c: tuple | list { count(elts: starred) > 1 } };
+emit c suppress comments("F622") from "python/ruff/noqa-directives";
+
+match for | "async-for" | comprehension { target: c: tuple | list { count(elts: starred) > 1 } };
+emit c suppress comments("F622") from "python/ruff/noqa-directives";
+
+match withitem { "optional-vars": c: tuple | list { count(elts: starred) > 1 } };
+emit c suppress comments("F622") from "python/ruff/noqa-directives";
+
+match assign {
+    targets: tuple | list | starred {
+        contains outside(attribute | subscript | call) c: tuple | list { count(elts: starred) > 1 }
+    }
+};
+emit c suppress comments("F622") from "python/ruff/noqa-directives";
+
+match for | "async-for" | comprehension {
+    target: tuple | list | starred {
+        contains outside(attribute | subscript | call) c: tuple | list { count(elts: starred) > 1 }
+    }
+};
+emit c suppress comments("F622") from "python/ruff/noqa-directives";
+
+match withitem {
+    "optional-vars": tuple | list | starred {
+        contains outside(attribute | subscript | call) c: tuple | list { count(elts: starred) > 1 }
+    }
+};
+emit c suppress comments("F622") from "python/ruff/noqa-directives";

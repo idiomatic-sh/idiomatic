@@ -1,0 +1,17 @@
+[[cases]]
+name = "chained-if-in-function"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo x = if x == 1 then 'a' else if x == 2 then 'b' else 'c'\n" }
+expected = [{ rule = "use-guards", file = "Case.hs", start = 18, end = 77 }]
+
+[[cases]]
+name = "guards-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo x | x == 1 = 'a' | x == 2 = 'b' | otherwise = 'c'\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use guards\" #-}\nmodule Case where\nfoo x = if x == 1 then 'a' else if x == 2 then 'b' else 'c'\n" }
+expected = []

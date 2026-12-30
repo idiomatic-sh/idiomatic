@@ -1,0 +1,106 @@
+match b: "bin-op" {
+    left: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" }
+} where b.op = "percent"
+  and s.string_decoded matches "^(?:[^%]|%%|%(?:\([^)]*\))?[#0 +\x2d]*(?:\*|[0-9]+)?(?:\.(?:\*|[0-9]+))?[hlL]?[diouxXeEfFgGcrsa])*%(?:\([^)]*\))?[#0 +\x2d]*(?:\*|[0-9]+)?(?:\.(?:\*|[0-9]+))?[hlL]?[^%#0 +\x2d*0-9.hlLdiouxXeEfFgGcrsa(]";
+emit b suppress comments("PLE1300") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute where f.qualified_name in [
+        "logging.debug", "logging.info", "logging.warning", "logging.warn",
+        "logging.error", "logging.critical", "logging.fatal", "logging.exception", "logging.log"
+    ],
+    contains outside(call) s: constant {
+        contains t: token string where t.excludes = "^(?i)(?:b|rb|br)",
+        parent element "call-arguments"
+    }
+} where s.field_index = 0
+  and s.string_decoded matches "^(?:[^%]|%%|%(?:\([^)]*\))?[#0 +\x2d]*(?:\*|[0-9]+)?(?:\.(?:\*|[0-9]+))?[hlL]?[diouxXeEfFgGcrsa])*%(?:\([^)]*\))?[#0 +\x2d]*(?:\*|[0-9]+)?(?:\.(?:\*|[0-9]+))?[hlL]?[^%#0 +\x2d*0-9.hlLdiouxXeEfFgGcrsa(]";
+emit c suppress comments("PLE1300") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: attribute {
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        attr: a: element identifier where a.text = "format"
+    }
+} where ((s.string_decoded matches "\{[^{}:]*:(?:[^{}][<>=^]|[<>=^])[+\x2d ]?#?0?[\p{Nd}]*[_,]?(?:\.[\p{Nd}]+)?[^bcdeEfFgGnosxX%0-9.<>=^+\x2d #_,{}\p{Nd}][^{}]*\}")
+  or (s.string_decoded matches "\{[^{}:]*:[+\x2d ]?#?0?[\p{Nd}]*[_,]?(?:\.[\p{Nd}]+)?[^bcdeEfFgGnosxX%0-9.<>=^+\x2d #_,{}\p{Nd}](?:[^<>=^}][^{}]*)?\}"));
+emit c suppress comments("PLE1300") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: attribute {
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        attr: a: element identifier where a.text = "format"
+    }
+} where s.string_decoded matches "\{[^{}:]*:(?:(?:[^{}][<>=^]|[<>=^])[+\x2d ]?#?0?[\p{Nd}]*[_,]?(?:\.[\p{Nd}]+)?[^bcdeEfFgGnosxX%0-9.<>=^+\x2d #_,{}\p{Nd}][^{}]*|[+\x2d ]?#?0?[\p{Nd}]*[_,]?(?:\.[\p{Nd}]+)?[^bcdeEfFgGnosxX%0-9.<>=^+\x2d #_,{}\p{Nd}](?:[^<>=^}][^{}]*)?)\}.*\{[^{}:]*:(?:(?:[^{}][<>=^]|[<>=^])[+\x2d ]?#?0?[\p{Nd}]*[_,]?(?:\.[\p{Nd}]+)?[^bcdeEfFgGnosxX%0-9.<>=^+\x2d #_,{}\p{Nd}][^{}]*|[+\x2d ]?#?0?[\p{Nd}]*[_,]?(?:\.[\p{Nd}]+)?[^bcdeEfFgGnosxX%0-9.<>=^+\x2d #_,{}\p{Nd}](?:[^<>=^}][^{}]*)?)\}";
+emit keyed(c, s) suppress comments("PLE1300") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: attribute {
+        first value: s: constant { contains token string },
+        attr: a: element identifier where a.text = "format"
+    },
+    contains arg_call: call {
+        func: cf: name {
+            declaration cls: "class-def" {
+                body: "function-def" { name: fn: element identifier where fn.text = "__format__" }
+            }
+        },
+        parent element "call-arguments" { parent c2: call }
+    }
+} where c2.start = c.start
+  and arg_call.field_index = 0
+  and s.string_decoded matches "\{(?:0)?:"
+  and s.string_decoded excludes "\{(?:0)?![sra]:"
+  and s.string_decoded excludes "\{(?:0)?(?:\.|\[)[^{}:!]*:";
+exclude c;
+
+match c: call {
+    func: attribute {
+        first value: s: constant { contains token string },
+        attr: a: element identifier where a.text = "format"
+    },
+    contains outside(call) keyword {
+        first value: call {
+            func: cf: name {
+                declaration cls: "class-def" {
+                    body: "function-def" { name: fn: element identifier where fn.text = "__format__" }
+                }
+            }
+        }
+    },
+    not exists contains outside(call) a2: _ {
+        parent element "call-arguments",
+        after _
+    }
+} where s.string_decoded excludes "\{[^{}:!]*![sra]:"
+  and s.string_decoded excludes "\{[^{}:!\[]*(?:\.|\[)[^{}:!]*:";
+exclude c;
+
+match c: call {
+    func: attribute {
+        first value: s: constant { contains token string },
+        attr: a: element identifier where a.text = "format"
+    },
+    contains outside(call) arg_var: name {
+        parent element "call-arguments",
+        declaration lhs: name {
+            parent assign {
+                first value: call {
+                    func: cf: name {
+                        declaration cls: "class-def" {
+                            body: "function-def" { name: fn: element identifier where fn.text = "__format__" }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    not exists contains outside(call) a2: except keyword {
+        parent element "call-arguments",
+        after _
+    }
+} where arg_var.binding_writes = 0
+  and arg_var.field_index = 0
+  and s.string_decoded excludes "\{[^{}:!]*![sra]:"
+  and s.string_decoded excludes "\{[^{}:!\[]*(?:\.|\[)[^{}:!]*:";
+exclude c;

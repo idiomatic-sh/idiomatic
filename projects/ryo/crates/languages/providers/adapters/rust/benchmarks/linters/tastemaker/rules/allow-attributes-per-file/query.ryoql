@@ -1,0 +1,4 @@
+match f: "source-file" {
+    count(contains a: attr where a.decoration_target = "allow") > 2
+};
+emit f;

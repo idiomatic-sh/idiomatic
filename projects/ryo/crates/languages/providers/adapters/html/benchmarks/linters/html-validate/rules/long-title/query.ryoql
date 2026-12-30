@@ -1,0 +1,5 @@
+match e: "element" {
+    has t: text
+} where e.qualified_name = "html:title"
+    and len(t.string_decoded) > 70;
+emit e suppress comments("long-title") from "html/html-validate/html-validate-directives";

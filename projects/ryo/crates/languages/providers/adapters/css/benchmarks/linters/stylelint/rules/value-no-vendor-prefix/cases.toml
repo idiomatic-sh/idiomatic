@@ -1,0 +1,29 @@
+[[cases]]
+name = "webkit-flex-value"
+files = { "a.css" = "a { display: -webkit-flex; }\n" }
+expected = [{ file = "a.css", start = 13, end = 25 }]
+
+[[cases]]
+name = "webkit-grab-cursor"
+files = { "a.css" = "a { cursor: -webkit-grab; }\n" }
+expected = [{ file = "a.css", start = 12, end = 24 }]
+
+[[cases]]
+name = "webkit-linear-gradient"
+files = { "a.css" = "a { background: -webkit-linear-gradient(red, blue); }\n" }
+expected = [{ file = "a.css", start = 16, end = 50 }]
+
+[[cases]]
+name = "webkit-box-ignored-by-standard"
+files = { "a.css" = "a { display: -webkit-box; }\n" }
+expected = []
+
+[[cases]]
+name = "standard-flex-ok"
+files = { "a.css" = "a { display: flex; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "a { display: -webkit-flex; } /* stylelint-disable-line value-no-vendor-prefix */\n" }
+expected = []

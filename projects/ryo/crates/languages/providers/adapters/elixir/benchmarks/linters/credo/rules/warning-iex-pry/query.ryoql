@@ -1,0 +1,2 @@
+match c: call where c.static_name = "pry" and c.qualified_name = "IEx.pry";
+emit c suppress comments("Credo.Check.Warning.IExPry") from "elixir/credo/credo-directives";

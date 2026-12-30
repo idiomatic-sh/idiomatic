@@ -1,0 +1,11 @@
+match l: token "link-label" {
+    parent link
+} where l.text matches "^\[\s+.*\S"
+    and l.capture = "^(\[\s+)";
+emit l suppress comments("MD039", "no-space-in-links") from "markdown/markdownlint/directives";
+
+match l: token "link-label" {
+    parent link
+} where l.text matches "\S.*\s+\]$"
+    and l.capture = "(\s+\])$";
+emit l suppress comments("MD039", "no-space-in-links") from "markdown/markdownlint/directives";

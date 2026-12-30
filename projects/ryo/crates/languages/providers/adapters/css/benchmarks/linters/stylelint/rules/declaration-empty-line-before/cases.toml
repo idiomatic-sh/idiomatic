@@ -1,0 +1,44 @@
+[[cases]]
+name = "first-nested-empty-line-rejected"
+files = { "a.css" = "a {\n\n  color: red;\n}\n" }
+expected = [{ file = "a.css", start = 7, end = 17 }]
+
+[[cases]]
+name = "after-declaration-empty-line-rejected"
+files = { "a.css" = "a {\n  color: red;\n\n  top: 0;\n}\n" }
+expected = [{ file = "a.css", start = 21, end = 27 }]
+
+[[cases]]
+name = "after-custom-property-missing-empty-line-rejected"
+files = { "a.css" = "a {\n  --a: 1;\n  color: red;\n}\n" }
+expected = [{ file = "a.css", start = 16, end = 26 }]
+
+[[cases]]
+name = "first-nested-ok"
+files = { "a.css" = "a {\n  color: red;\n}\n" }
+expected = []
+
+[[cases]]
+name = "after-declaration-ok"
+files = { "a.css" = "a {\n  color: red;\n  top: 0;\n}\n" }
+expected = []
+
+[[cases]]
+name = "after-custom-property-with-empty-line-ok"
+files = { "a.css" = "a {\n  --a: 1;\n\n  color: red;\n}\n" }
+expected = []
+
+[[cases]]
+name = "after-comment-ignored"
+files = { "a.css" = "a {\n  --a: 1;\n  /* style */\n  color: red;\n}\n" }
+expected = []
+
+[[cases]]
+name = "single-line-block-ignored"
+files = { "a.css" = "a { --a: 1; color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "a {\n  --a: 1;\n  /* stylelint-disable-next-line declaration-empty-line-before */\n  color: red;\n}\n" }
+expected = []

@@ -1,0 +1,38 @@
+[[cases]]
+name = "unused-return-value-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(xs, kw, m, s, t) do
+    List.flatten(xs)
+    :ok
+  end
+end
+""" }
+expected = [
+  { rule = "warning-unused-list-operation", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "assigned-or-returned-value-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(xs, kw, m, s, t) do
+    _res = List.flatten(xs)
+    List.flatten(xs)
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-with-credo-directive"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(xs, kw, m, s, t) do
+    # credo:disable-for-next-line Credo.Check.Warning.UnusedListOperation
+    List.flatten(xs)
+    :ok
+  end
+end
+""" }
+expected = []

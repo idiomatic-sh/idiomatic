@@ -1,0 +1,21 @@
+step order_item = "order-by-item".operand;
+
+match g: "group-by-clause" {
+    has "number-lit",
+    has "column-ref"
+};
+emit g suppress comments("AM06") from "sql/sqlfluff/sqlfluff-directives";
+
+match o: "order-by-clause" {
+    not exists ancestor "window-spec",
+    has "order-by-item" { operand: "number-lit" },
+    has "order-by-item" { operand: "column-ref" }
+};
+emit o suppress comments("AM06") from "sql/sqlfluff/sqlfluff-directives";
+
+match c: "group-by-clause" | "order-by-clause" {
+    not exists ancestor "window-spec",
+    first has through(order_item)* item: "number-lit" | "column-ref"
+} where first_in_file(count_matches(item.static_name, "^[0-9]+$"))
+        != count_matches(item.static_name, "^[0-9]+$");
+emit c suppress comments("AM06") from "sql/sqlfluff/sqlfluff-directives";

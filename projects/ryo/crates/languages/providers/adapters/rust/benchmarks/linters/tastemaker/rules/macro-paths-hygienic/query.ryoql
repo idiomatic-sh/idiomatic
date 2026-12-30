@@ -1,0 +1,8 @@
+match "macro-rules" {
+    has a: attr where a.decoration_target = "macro_export",
+    contains h: token ident | "crate-kw" | "self-kw" | "super-kw" {
+        next c1: token colon { next c2: token colon },
+        not exists prev token colon | dollar
+    } where h.text not in ["clippy", "rustfmt", "rustdoc", "bool", "char", "str", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize", "f32", "f64"]
+};
+emit h;

@@ -1,0 +1,39 @@
+match d: element decorator {
+    has uf: name | attribute where uf.qualified_name = "pytest.mark.usefixtures",
+    parent "function-def" | "async-function-def" {
+        "decorator-list": element decorator {
+            has fx: name | attribute where fx.qualified_name in ["pytest.fixture", "pytest.yield_fixture"]
+        }
+    }
+};
+emit d suppress comments("PT025") from "python/ruff/noqa-directives";
+
+match d: element decorator {
+    has uf: name | attribute where uf.qualified_name = "pytest.mark.usefixtures",
+    parent "function-def" | "async-function-def" {
+        "decorator-list": element decorator {
+            has call { func: fx: name | attribute where fx.qualified_name in ["pytest.fixture", "pytest.yield_fixture"] }
+        }
+    }
+};
+emit d suppress comments("PT025") from "python/ruff/noqa-directives";
+
+match d: element decorator {
+    has call { func: uf: name | attribute where uf.qualified_name = "pytest.mark.usefixtures" },
+    parent "function-def" | "async-function-def" {
+        "decorator-list": element decorator {
+            has fx: name | attribute where fx.qualified_name in ["pytest.fixture", "pytest.yield_fixture"]
+        }
+    }
+};
+emit d suppress comments("PT025") from "python/ruff/noqa-directives";
+
+match d: element decorator {
+    has call { func: uf: name | attribute where uf.qualified_name = "pytest.mark.usefixtures" },
+    parent "function-def" | "async-function-def" {
+        "decorator-list": element decorator {
+            has call { func: fx: name | attribute where fx.qualified_name in ["pytest.fixture", "pytest.yield_fixture"] }
+        }
+    }
+};
+emit d suppress comments("PT025") from "python/ruff/noqa-directives";

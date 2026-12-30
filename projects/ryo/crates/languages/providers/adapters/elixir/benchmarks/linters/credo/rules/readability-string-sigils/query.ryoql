@@ -1,0 +1,4 @@
+match s: string {
+    has qs: token "double-quote" where qs.text matches "^\x22$"
+} where s.string_decoded matches "(?:[^\x22]*\x22){4}";
+emit s suppress comments("Credo.Check.Readability.StringSigils") from "elixir/credo/credo-directives";

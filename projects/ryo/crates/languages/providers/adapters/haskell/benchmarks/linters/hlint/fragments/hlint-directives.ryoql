@@ -1,0 +1,4 @@
+comments(
+    "(?s)^\s*#\s*(?P<file>HLINT\s+ignore\s+\x22|ANN\s+module\s+\x22HLint:\s*ignore\s+)(?P<list>[^\x22]+)\x22\s*#\s*$",
+    "(?P<name>.+)"
+);

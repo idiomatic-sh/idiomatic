@@ -1,0 +1,55 @@
+match u: "use-tree" {
+    has p: path {
+        has "path-segment" {
+            has "name-ref" { has leaf: token ident where leaf.text in ["Instant", "SystemTime"] }
+        },
+        qualifier: path {
+            has "path-segment" { has "name-ref" { has mid: token ident where mid.text = "time" } },
+            qualifier: path { has "path-segment" { has "name-ref" { has root: token ident where root.text = "std" } } }
+        }
+    }
+} where u.file != "src/collector.rs";
+emit p;
+
+match u: "use-tree" {
+    has p: path {
+        has "path-segment" {
+            has "name-ref" { has leaf: token ident where leaf.text = "SystemTime" }
+        },
+        qualifier: path {
+            has "path-segment" { has "name-ref" { has mid: token ident where mid.text = "time" } },
+            qualifier: path { has "path-segment" { has "name-ref" { has root: token ident where root.text = "std" } } }
+        }
+    }
+} where u.file = "src/collector.rs";
+emit p;
+
+match u: "use-tree" {
+    has p: path {
+        qualifier: path {
+            has "path-segment" { has "name-ref" { has root: token ident where root.text in ["cpu_time", "rayon"] } }
+        }
+    }
+} where u.file != "src/collector.rs";
+emit p;
+
+match u: "use-tree" {
+    has p: path {
+        has "path-segment" {
+            has "name-ref" { has leaf: token ident where leaf.text != "ThreadTime" }
+        },
+        qualifier: path {
+            has "path-segment" { has "name-ref" { has root: token ident where root.text = "cpu_time" } }
+        }
+    }
+} where u.file = "src/collector.rs";
+emit p;
+
+match p: path {
+    not exists parent path,
+    not exists ancestor use
+} where p.file != "src/collector.rs"
+    and (p.qualified_name in ["std::time::Instant", "std::time::SystemTime"]
+        or p.qualified_name starts_with "cpu_time::"
+        or p.qualified_name starts_with "rayon::");
+emit p;

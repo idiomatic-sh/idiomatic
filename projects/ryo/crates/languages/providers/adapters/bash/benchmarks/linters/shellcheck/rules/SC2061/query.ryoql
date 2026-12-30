@@ -1,0 +1,7 @@
+match c: command {
+    argument: pat: word {
+        has tok: token "word-lex" where tok.matches = "[*?]",
+        after flag: word where flag.static_name in ["-name", "-iname", "-path", "-ipath", "-wholename"]
+    }
+} where c.static_name = "find";
+emit pat suppress comments("SC2061") from "bash/shellcheck/shellcheck-directives";

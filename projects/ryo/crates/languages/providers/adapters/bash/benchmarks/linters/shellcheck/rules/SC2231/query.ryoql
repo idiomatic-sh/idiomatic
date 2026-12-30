@@ -1,0 +1,9 @@
+match e: "simple-expansion" | expansion {
+    parent concatenation {
+        parent "for-statement",
+        has w: word {
+            has tok: token "word-lex" where tok.matches = "[*?\[]"
+        }
+    }
+};
+emit e suppress comments("SC2231") from "bash/shellcheck/shellcheck-directives";

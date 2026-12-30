@@ -1,5 +1,0 @@
-let a = select id, file, span from "syntax-tree";
-let b = select id, file, kind from "syntax-tree";
-let j = select a.id as aid, b.id as bid, a.file as file, a.span as span, b.kind as kind from a as a join b as b on a.file = b.file;
-let f = select aid as id, file, span from j where aid = bid and kind = "bin-expr";
-emit f subject file key(span);

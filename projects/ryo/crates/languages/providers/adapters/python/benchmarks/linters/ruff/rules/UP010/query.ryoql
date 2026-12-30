@@ -1,0 +1,11 @@
+match stmt: "import-from" {
+    module: m: element identifier where m.text = "__future__",
+    names: a: alias {
+        not exists asname: element identifier,
+        name: n: element identifier where n.text in [
+            "absolute_import", "division", "generators", "generator_stop",
+            "nested_scopes", "print_function", "unicode_literals", "with_statement"
+        ]
+    }
+} where a.binding_reads = 0;
+emit stmt suppress comments("UP010") from "python/ruff/noqa-directives";

@@ -1,43 +1,26 @@
-//! Contract and fault-injection proofs for [`CacheFake`].
-use super::super::super::errors::CacheError;
-use super::super::super::interface::CacheOutboundPort as _;
-use super::super::super::types::{CacheDirectory, CacheFailure, Kept};
+//! Shared contract proof for `CacheFake`.
+
 use super::CacheFake;
-use std::path::PathBuf;
+use crate::outbound::cache::interface::CacheOutboundPort as _;
+use crate::outbound::cache::types::{
+    CacheDomainBounds, CacheKindLimit, CacheOpenRequest, CacheOpenStatus, CacheProgramDigest,
+    CacheRuleLimit,
+};
 
 #[test]
-fn passes_contract_and_retaining_suite() {
-    crate::outbound::cache::fixtures::contract::check(&CacheFake::new());
-    crate::outbound::cache::fixtures::contract::check_retaining(&CacheFake::new());
-}
-
-#[test]
-fn fault_injection_returns_configured_cache_errors() {
-    let dir = CacheDirectory(PathBuf::from("cache-test-dir"));
-    let unreadable = CacheFake::failing_read(CacheError::Unreadable {
-        directory: dir.clone(),
-        reason: CacheFailure::from("denied"),
-    });
-    assert!(matches!(
-        unreadable.read(),
-        Err(CacheError::Unreadable { .. })
-    ));
-
-    let unwritable = CacheFake::failing_keep(CacheError::Unwritable {
-        directory: dir,
-        reason: CacheFailure::from("disk full"),
-    });
-    assert!(matches!(
-        unwritable.keep(&Kept::default()),
-        Err(CacheError::Unwritable { .. })
-    ));
-    assert_eq!(unwritable.keep_calls(), 1_usize);
-
-    let unidentified = CacheFake::failing_read(CacheError::Unidentified {
-        reason: CacheFailure::from("no exe"),
-    });
-    assert!(matches!(
-        unidentified.read(),
-        Err(CacheError::Unidentified { .. })
-    ));
+fn passes_cache_outbound_contract() {
+    let fake = CacheFake::enabled();
+    crate::outbound::cache::fixtures::contract::check(&fake);
+    let disabled = CacheFake::disabled();
+    let opened = match disabled.open_batch(CacheOpenRequest {
+        fingerprint: CacheProgramDigest([0_u8; 32]),
+        domain: CacheDomainBounds {
+            rule_count: CacheRuleLimit(1_usize),
+            kind_count: CacheKindLimit(1_usize),
+        },
+    }) {
+        Ok(opened) => opened,
+        Err(err) => panic!("disabled cache open failed: {err}"),
+    };
+    assert_eq!(opened.status, CacheOpenStatus::Disabled);
 }

@@ -1,0 +1,34 @@
+[[cases]]
+name = "multi-target-same-line"
+files = { "a.sql" = "SELECT a, b\nFROM t;\n" }
+expected = [{ file = "a.sql", start = 0, end = 18 }]
+
+[[cases]]
+name = "multi-target-same-line-after-newline"
+files = { "a.sql" = "SELECT\n    a, b\nFROM t;\n" }
+expected = [{ file = "a.sql", start = 0, end = 22 }]
+
+[[cases]]
+name = "multi-target-first-on-select-line"
+files = { "a.sql" = "SELECT a,\n    b\nFROM t;\n" }
+expected = [{ file = "a.sql", start = 0, end = 22 }]
+
+[[cases]]
+name = "single-target-new-line"
+files = { "a.sql" = "SELECT\n    a\nFROM t;\n" }
+expected = [{ file = "a.sql", start = 0, end = 19 }]
+
+[[cases]]
+name = "multi-target-new-lines-ok"
+files = { "a.sql" = "SELECT\n    a,\n    b\nFROM t;\n" }
+expected = []
+
+[[cases]]
+name = "single-target-same-line-ok"
+files = { "a.sql" = "SELECT a\nFROM t;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT a, b -- noqa: LT09\nFROM t;\n" }
+expected = []

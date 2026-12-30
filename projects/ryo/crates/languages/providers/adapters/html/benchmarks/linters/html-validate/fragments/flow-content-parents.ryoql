@@ -1,0 +1,5 @@
+const FLOW_CONTENT_PARENTS = [
+    "address", "article", "aside", "audio", "blockquote", "body", "caption", "dd", "details",
+    "dialog", "div", "dt", "fieldset", "figcaption", "figure", "footer", "form", "header", "li",
+    "nav", "object", "section", "td", "th", "video"
+];

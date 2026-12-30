@@ -1,0 +1,40 @@
+match s: constant {
+    not exists after _,
+    not exists before keyword { arg: a: element identifier where a.text = "name" },
+    has element "string-part",
+    parent element "call-arguments" {
+        parent c: call {
+            func: f: name | attribute,
+            parent assign {
+                count(targets: _) = 1,
+                targets: t: name
+            }
+        }
+    }
+} where f.qualified_name in [
+    "typing.TypeVar", "typing_extensions.TypeVar", "_typeshed.TypeVar",
+    "typing.ParamSpec", "typing_extensions.ParamSpec", "_typeshed.ParamSpec",
+    "typing.TypeVarTuple", "typing_extensions.TypeVarTuple", "_typeshed.TypeVarTuple",
+    "typing.NewType", "typing_extensions.NewType", "_typeshed.NewType"
+] and t.static_name != s.string_decoded;
+emit c suppress comments("PLC0132") from "python/ruff/noqa-directives";
+
+match kw: keyword {
+    arg: a: element identifier,
+    first value: s: constant { has element "string-part" },
+    parent element "call-arguments" {
+        parent c: call {
+            func: f: name | attribute,
+            parent assign {
+                count(targets: _) = 1,
+                targets: t: name
+            }
+        }
+    }
+} where f.qualified_name in [
+    "typing.TypeVar", "typing_extensions.TypeVar", "_typeshed.TypeVar",
+    "typing.ParamSpec", "typing_extensions.ParamSpec", "_typeshed.ParamSpec",
+    "typing.TypeVarTuple", "typing_extensions.TypeVarTuple", "_typeshed.TypeVarTuple",
+    "typing.NewType", "typing_extensions.NewType", "_typeshed.NewType"
+] and a.text = "name" and t.static_name != s.string_decoded;
+emit c suppress comments("PLC0132") from "python/ruff/noqa-directives";

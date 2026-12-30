@@ -1,0 +1,29 @@
+[[cases]]
+name = "os-exit-in-helper"
+files = { "a.go" = "package p\n\nimport \"os\"\n\nfunc helper() {\n\tos.Exit(1)\n}\n" }
+expected = [{ file = "a.go", start = 41, end = 51 }]
+
+[[cases]]
+name = "log-fatal-in-helper"
+files = { "a.go" = "package p\n\nimport \"log\"\n\nfunc helper() {\n\tlog.Fatalf(\"boom\")\n}\n" }
+expected = [{ file = "a.go", start = 42, end = 60 }]
+
+[[cases]]
+name = "syscall-exit-in-helper"
+files = { "a.go" = "package p\n\nimport \"syscall\"\n\nfunc helper() {\n\tsyscall.Exit(1)\n}\n" }
+expected = [{ file = "a.go", start = 46, end = 61 }]
+
+[[cases]]
+name = "os-exit-in-main-ok"
+files = { "a.go" = "package main\n\nimport \"os\"\n\nfunc main() {\n\tos.Exit(1)\n}\n" }
+expected = []
+
+[[cases]]
+name = "log-fatal-in-init-ok"
+files = { "a.go" = "package p\n\nimport \"log\"\n\nfunc init() {\n\tlog.Fatal(\"boom\")\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nimport \"os\"\n\nfunc helper() {\n\t//revive:disable-next-line:deep-exit\n\tos.Exit(1)\n}\n" }
+expected = []

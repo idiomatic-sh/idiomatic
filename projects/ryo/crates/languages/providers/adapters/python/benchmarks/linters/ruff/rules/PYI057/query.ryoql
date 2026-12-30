@@ -1,0 +1,14 @@
+match a: attribute where a.qualified_name in ["typing.ByteString", "collections.abc.ByteString"];
+emit a suppress comments("PYI057") from "python/ruff/noqa-directives";
+
+match "import-from" {
+    not exists has token dot,
+    module: m: element identifier where m.text in ["typing", "collections.abc"],
+    names: a: alias { name: n: element identifier where n.text = "ByteString" }
+};
+emit a suppress comments("PYI057") from "python/ruff/noqa-directives";
+
+match import {
+    names: a: alias { name: n: element identifier where n.text in ["typing.ByteString", "collections.abc.ByteString"] }
+};
+emit a suppress comments("PYI057") from "python/ruff/noqa-directives";

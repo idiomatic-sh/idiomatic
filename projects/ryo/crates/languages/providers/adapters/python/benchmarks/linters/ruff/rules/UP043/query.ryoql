@@ -1,0 +1,32 @@
+match s: subscript {
+    first value: v: name | attribute,
+    slice: tuple {
+        count(elts: _) = 2,
+        elts: last: constant {
+            not exists before _
+        }
+    }
+} where v.qualified_name in [
+    "typing.Generator",
+    "typing_extensions.Generator",
+    "collections.abc.Generator",
+    "typing.AsyncGenerator",
+    "typing_extensions.AsyncGenerator",
+    "collections.abc.AsyncGenerator"
+] and last.text = "None";
+emit s suppress comments("UP043") from "python/ruff/noqa-directives";
+
+match s: subscript {
+    first value: v: name | attribute,
+    slice: tuple {
+        count(elts: _) = 3,
+        elts: last: constant {
+            not exists before _
+        }
+    }
+} where v.qualified_name in [
+    "typing.Generator",
+    "typing_extensions.Generator",
+    "collections.abc.Generator"
+] and last.text = "None";
+emit s suppress comments("UP043") from "python/ruff/noqa-directives";

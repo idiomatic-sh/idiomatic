@@ -1,0 +1,45 @@
+[[cases]]
+name = "two-clause-cond-with-true-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(x) do
+    cond do
+      x > 0 -> :pos
+      true -> :nonpos
+    end
+  end
+end
+""" }
+expected = [
+  { rule = "refactor-cond-statements", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "three-clause-cond-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(x) do
+    cond do
+      x > 0 -> :pos
+      x < 0 -> :neg
+      true -> :zero
+    end
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(x) do
+    # credo:disable-for-next-line Credo.Check.Refactor.CondStatements
+    cond do
+      x > 0 -> :pos
+      true -> :nonpos
+    end
+  end
+end
+""" }
+expected = []

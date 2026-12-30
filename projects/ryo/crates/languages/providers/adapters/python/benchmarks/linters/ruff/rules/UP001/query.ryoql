@@ -1,0 +1,6 @@
+match a: assign {
+    count(targets: _) = 1,
+    targets: t: name,
+    first value: v: name
+} where t.static_name = "__metaclass__" and v.static_name = "type";
+emit a suppress comments("UP001") from "python/ruff/noqa-directives";

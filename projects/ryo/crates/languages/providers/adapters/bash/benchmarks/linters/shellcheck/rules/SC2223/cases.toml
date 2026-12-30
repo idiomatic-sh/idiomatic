@@ -1,0 +1,17 @@
+[[cases]]
+name = "unquoted-colon-default-assign"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n: ${x:=default}\necho \"$x\"\n" }
+expected = [{ rule = "SC2223", file = "case.sh", start = 14, end = 27 }]
+
+[[cases]]
+name = "quoted-colon-default-assign-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n: \"${x:=default}\"\necho \"$x\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2223\n: ${x:=default}\necho \"$x\"\n" }
+expected = []

@@ -1,0 +1,38 @@
+[[cases]]
+name = "unused-return-value-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(xs, kw, m, s, t) do
+    Keyword.put(kw, :a, 1)
+    :ok
+  end
+end
+""" }
+expected = [
+  { rule = "warning-unused-keyword-operation", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "assigned-or-returned-value-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(xs, kw, m, s, t) do
+    _res = Keyword.put(kw, :a, 1)
+    Keyword.new()
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-with-credo-directive"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(xs, kw, m, s, t) do
+    # credo:disable-for-next-line Credo.Check.Warning.UnusedKeywordOperation
+    Keyword.put(kw, :a, 1)
+    :ok
+  end
+end
+""" }
+expected = []

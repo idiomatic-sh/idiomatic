@@ -1,0 +1,6 @@
+match c: "class-def" {
+    has a: element "call-arguments" {
+        not exists has _
+    }
+};
+emit a suppress comments("UP039") from "python/ruff/noqa-directives";

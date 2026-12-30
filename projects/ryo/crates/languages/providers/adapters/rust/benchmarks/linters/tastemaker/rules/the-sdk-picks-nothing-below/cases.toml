@@ -1,0 +1,14 @@
+[[cases]]
+name = "constant"
+files = { "src/entry.rs" = "const SIZE: usize = 3;\n" }
+expected = []
+
+[[cases]]
+name = "static-state"
+files = { "src/entry.rs" = "static SIZE: usize = 3;\n" }
+expected = [{ file = "src/entry.rs", start = 0, end = 23 }]
+
+[[cases]]
+name = "thread-local-and-once-lock"
+files = { "src/entry.rs" = "thread_local! { static X: u8 = 0; }\nuse std::sync::OnceLock;\n#[global_allocator]\nstatic A: Alloc = Alloc;\n" }
+expected = [{ file = "src/entry.rs", start = 0, end = 35 }, { file = "src/entry.rs", start = 51, end = 59 }, { file = "src/entry.rs", start = 63, end = 79 }, { file = "src/entry.rs", start = 61, end = 105 }]

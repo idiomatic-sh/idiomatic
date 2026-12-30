@@ -1,0 +1,4 @@
+match r: return {
+    not exists ancestor outside("class-def") "function-def" | "async-function-def" | lambda
+};
+emit r suppress comments("F706") from "python/ruff/noqa-directives";

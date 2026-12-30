@@ -1,0 +1,19 @@
+[[cases]]
+name = "duplicate-table-alias"
+files = { "a.sql" = "SELECT a.id FROM t AS a INNER JOIN u AS a ON a.id = a.id;\n" }
+expected = [{ file = "a.sql", start = 37, end = 41 }]
+
+[[cases]]
+name = "duplicate-comma-from-alias"
+files = { "a.sql" = "SELECT a.id FROM t AS a, u AS a;\n" }
+expected = [{ file = "a.sql", start = 27, end = 31 }]
+
+[[cases]]
+name = "unique-table-aliases-ok"
+files = { "a.sql" = "SELECT a.id FROM t AS a INNER JOIN u AS b ON a.id = b.id;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT a.id FROM t AS a INNER JOIN u AS a ON a.id = a.id; -- noqa: AL04\n" }
+expected = []

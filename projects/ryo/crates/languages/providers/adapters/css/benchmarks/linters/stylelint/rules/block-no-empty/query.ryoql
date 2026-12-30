@@ -1,0 +1,5 @@
+match b: "block" {
+    not exists has _,
+    not exists has token except "whitespace-token" | "{-token" | "}-token"
+};
+emit b suppress comments("block-no-empty") from "css/stylelint/stylelint-directives";

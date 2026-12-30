@@ -1,0 +1,13 @@
+match lc: "list-comprehension" {
+    expression: e: variable,
+    qualifiers: qualifiers {
+        count(qualifier: _) = 1,
+        qualifier: generator {
+            "pattern": apply {
+                function: r: constructor where r.static_name = "Right",
+                argument: p: variable
+            }
+        }
+    }
+} where e.binding_id = p.binding_id;
+emit lc suppress comments("Use rights") from "haskell/hlint/hlint-directives";

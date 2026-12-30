@@ -1,4 +1,4 @@
-//! Test support for the `scheduler` outbound port: its shared contract and in-memory fake.
+//! Test doubles and behavioral contract suite for `SchedulerOutboundPort`.
 
 pub(crate) mod contract;
 pub(crate) mod fake;

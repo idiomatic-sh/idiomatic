@@ -1,0 +1,9 @@
+match h: heading {
+    prior prev: _
+} where h.line - prev.end_line < 2;
+emit h suppress comments("MD022", "blanks-around-headings") from "markdown/markdownlint/directives";
+
+match h: heading {
+    first before nxt: _
+} where nxt.line - h.end_line < 2;
+emit h suppress comments("MD022", "blanks-around-headings") from "markdown/markdownlint/directives";

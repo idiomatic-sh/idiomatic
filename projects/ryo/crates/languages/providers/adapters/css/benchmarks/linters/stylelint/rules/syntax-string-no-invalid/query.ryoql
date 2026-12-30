@@ -1,0 +1,10 @@
+match a: "at-rule" {
+    block: "block" {
+        has d: "declaration" {
+            value: s: token "string-token"
+        }
+    }
+} where lower(a.static_name) = "property"
+    and lower(d.static_name) = "syntax"
+    and s.string_decoded excludes "^\s*(?:\*|(?:<(?:angle|color|custom-ident|image|integer|length|length-percentage|number|percentage|resolution|string|time|url|transform-function)>[+#]?|<transform-list>|(?:--|-?[a-zA-Z_])[a-zA-Z0-9_-]*[+#]?)(?:\s*\|\s*(?:<(?:angle|color|custom-ident|image|integer|length|length-percentage|number|percentage|resolution|string|time|url|transform-function)>[+#]?|<transform-list>|(?:--|-?[a-zA-Z_])[a-zA-Z0-9_-]*[+#]?))*)\s*$";
+emit s suppress comments("syntax-string-no-invalid") from "css/stylelint/stylelint-directives";

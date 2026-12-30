@@ -1,0 +1,10 @@
+match m: "macro-call" {
+    has path {
+        has "path-segment" {
+            has "name-ref" {
+                has id: token ident where id.text in ["todo", "unimplemented", "dbg"]
+            }
+        }
+    }
+};
+emit m;

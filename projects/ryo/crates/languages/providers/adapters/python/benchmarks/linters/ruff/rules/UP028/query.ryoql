@@ -1,0 +1,36 @@
+match lp: for {
+    not exists orelse: _,
+    count(body: _) = 1,
+    target: t: name,
+    body: expr {
+        value: yield {
+            value: v: name
+        }
+    },
+    not exists ancestor outside("function-def") "async-function-def"
+} where t.expression_key = v.expression_key
+  and t.binding_reads = 1
+  and t.binding_writes = 0;
+emit lp suppress comments("UP028") from "python/ruff/noqa-directives";
+
+match lp: for {
+    not exists orelse: _,
+    count(body: _) = 1,
+    target: t: tuple {
+        not exists contains except name | tuple
+    },
+    body: expr {
+        value: yield {
+            value: v: tuple
+        }
+    },
+    not exists ancestor outside("function-def") "async-function-def"
+} where t.expression_key = v.expression_key;
+emit lp suppress comments("UP028") from "python/ruff/noqa-directives";
+
+match lp: for {
+    target: tuple {
+        contains n: name
+    }
+} where ((n.binding_reads > 1) or (n.binding_writes > 0));
+exclude lp;

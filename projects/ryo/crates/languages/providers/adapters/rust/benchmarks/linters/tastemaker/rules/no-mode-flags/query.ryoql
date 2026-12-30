@@ -1,0 +1,15 @@
+match n: token ident {
+    ancestor "param-list" {
+        parent "fn" {
+            parent "assoc-item-list" {
+                parent trait
+            }
+        }
+    }
+} where n.text = "Flag" and n.file glob ["src/**", "**/src/**"];
+emit n;
+
+match b: token ident {
+    ancestor "const-param"
+} where b.text = "bool" and b.file glob ["src/**", "**/src/**"];
+emit b;

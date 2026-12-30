@@ -1,0 +1,6 @@
+match tb: "element" {
+    parent t: "element" where t.qualified_name = "html:table",
+    first has tr: "element" where tr.qualified_name = "html:tr"
+} where tb.qualified_name = "html:tbody"
+    and tb.start = tb.end;
+emit tr suppress comments("prefer-tbody") from "html/html-validate/html-validate-directives";

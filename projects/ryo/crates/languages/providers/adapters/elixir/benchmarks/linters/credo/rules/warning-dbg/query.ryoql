@@ -1,0 +1,11 @@
+match c: call {
+    not exists parent u: "unary-operator" where u.op = "@"
+} where c.static_name = "dbg" and c.qualified_name = "Kernel.dbg";
+emit c suppress comments("Credo.Check.Warning.Dbg") from "elixir/credo/credo-directives";
+
+match u: "unary-operator" {
+    operand: b: "binary-operator" {
+        left: id: identifier where id.static_name = "dbg"
+    } where b.op = "/"
+} where u.op = "&";
+emit u suppress comments("Credo.Check.Warning.Dbg") from "elixir/credo/credo-directives";

@@ -1,0 +1,29 @@
+[[cases]]
+name = "underscored-module-name-flagged"
+files = { "lib/demo.ex" = """
+defmodule My_App.Bad_Mod do
+  def run, do: :ok
+end
+""" }
+expected = [
+  { rule = "readability-module-names", file = "lib/demo.ex", line = 1 },
+]
+
+[[cases]]
+name = "pascal-case-module-name-allowed"
+files = { "lib/demo.ex" = """
+defmodule MyApp.GoodMod do
+  def run, do: :ok
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+# credo:disable-for-next-line Credo.Check.Readability.ModuleNames
+defmodule My_App do
+  def run, do: :ok
+end
+""" }
+expected = []

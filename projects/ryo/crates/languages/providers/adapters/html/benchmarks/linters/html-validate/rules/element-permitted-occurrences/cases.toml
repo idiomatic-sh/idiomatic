@@ -1,0 +1,24 @@
+[[cases]]
+name = "duplicate_legend_and_caption_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><fieldset><legend>A</legend><legend>B</legend></fieldset><table><caption>One</caption><caption>Two</caption></table></body></html>"
+
+[[cases.expected]]
+rule = "element-permitted-occurrences"
+file = "index.html"
+start = 94
+end = 112
+
+[[cases.expected]]
+rule = "element-permitted-occurrences"
+file = "index.html"
+start = 152
+end = 174
+
+[[cases]]
+name = "single_legend_and_caption_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><fieldset><legend>A</legend></fieldset><table><caption>One</caption></table></body></html>"

@@ -1,0 +1,3 @@
+match f: file
+    where f.capture = "(\b(?:MY|YOUR)_[A-Z0-9]+(?:_[A-Z0-9]+)*\b)";
+emit f suppress comments("Google.Placeholders") from "markdown/vale/directives";

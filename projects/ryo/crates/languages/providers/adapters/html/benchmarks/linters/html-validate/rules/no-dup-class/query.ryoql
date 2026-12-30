@@ -1,0 +1,6 @@
+match a: attribute {
+    parent e: "element" where e.qualified_name matches "^html:"
+} where a.static_name = "class"
+    and a.string_decoded matches "\S\s+\S"
+    and distinct_matches(a.string_decoded, "\S+") < count_matches(a.string_decoded, "\S+");
+emit a suppress comments("no-dup-class") from "html/html-validate/html-validate-directives";

@@ -1,0 +1,4 @@
+match a: "column-alias" | "table-alias" {
+    has k: token keyword where k.excludes = "(?i)^as$"
+};
+emit k suppress comments("RF04") from "sql/sqlfluff/sqlfluff-directives";

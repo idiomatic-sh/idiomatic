@@ -1,0 +1,4 @@
+match t: "test-command" {
+    contains b: "binary-expression" where b.static_name in ["-a", "-o"]
+};
+emit t suppress comments("SC2166") from "bash/shellcheck/shellcheck-directives";

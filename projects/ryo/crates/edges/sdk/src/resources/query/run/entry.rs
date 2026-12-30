@@ -1,39 +1,110 @@
-//! Dispatch checked SDK run requests to the selected query workflow.
+//! `query run` SDK entry validating wire inputs before delegating to the injected `QueryUseCase`.
 
 use super::errors::RunError;
-use super::interface::RunEntryServicePort;
+use super::interface::{FileLoaderServicePort, QuerySinkServicePort, RunEntryServicePort};
 use super::schemas;
-use super::types::{RunPoint, RunReport, RunRequest};
-use instrumentation::Instruments;
+use super::types::{
+    CompiledMultiFileQuery, CompiledQuery, MultiFilePackSpec, MultiFileRunReport,
+    MultiFileRunRequest, QueryPackSpec, RunReport, RunRequest, SdkRunPoint, StreamRunReport,
+    StreamRunRequest,
+};
+use instrumentation::{Instruments, PointName};
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
-use ryo_query::inbound::use_cases::query::types::RunRequest as CoreRunRequest;
 
-/// Validates the SDK wire request before contacting the supplied query workflow.
-pub(super) struct RunEntryService<W, I> {
-    /// The operation selected at construction.
-    workflow: W,
-    /// Recorder supplied by the same registration as the workflow.
+/// SDK boundary adapter validating wire inputs before delegating to `QueryUseCase`.
+#[derive(Debug)]
+pub(super) struct RunEntryService<U, I> {
+    /// Injected batch query workflow.
+    operation: U,
+    /// Instrumentation recorder bound at the SDK edge.
     instruments: I,
 }
 
-impl<W: QueryUseCase, I: Instruments> RunEntryService<W, I> {
-    /// Retain the same workflow across all calls.
-    pub(super) const fn new(workflow: W, instruments: I) -> Self {
+impl<U, I> RunEntryService<U, I>
+where
+    U: QueryUseCase,
+    U::Loader: FileLoaderServicePort,
+    U::Sink: QuerySinkServicePort,
+    I: Instruments,
+{
+    /// Bind the caller-selected query workflow and measurement instruments.
+    pub(super) const fn new(operation: U, instruments: I) -> Self {
         Self {
-            workflow,
+            operation,
             instruments,
         }
     }
 }
 
-impl<W: QueryUseCase, I: Instruments> RunEntryServicePort for RunEntryService<W, I> {
+impl<U, I> RunEntryServicePort for RunEntryService<U, I>
+where
+    U: QueryUseCase,
+    U::Loader: FileLoaderServicePort,
+    U::Sink: QuerySinkServicePort,
+    I: Instruments,
+{
+    type Loader = U::Loader;
+    type Sink = U::Sink;
+
+    fn compile(&self, spec: QueryPackSpec) -> Result<CompiledQuery, RunError> {
+        let core_req = schemas::read_compile_pack(spec)?;
+        let pack = self
+            .operation
+            .compile(core_req)
+            .map_err(schemas::map_query_error)?;
+        Ok(schemas::write_compiled_query(pack))
+    }
+
+    fn compile_multi(&self, spec: MultiFilePackSpec) -> Result<CompiledMultiFileQuery, RunError> {
+        let core_req = schemas::read_compile_multi(spec)?;
+        let pack = self
+            .operation
+            .compile_multi(core_req)
+            .map_err(schemas::map_query_error)?;
+        Ok(schemas::write_compiled_multi(pack))
+    }
+
     fn run(&self, request: RunRequest) -> Result<RunReport, RunError> {
-        let checked = schemas::read(request)?;
-        self.instruments.measure(RunPoint::Dispatch.into(), || {
-            self.workflow
-                .rows(CoreRunRequest::from(checked))
-                .map(RunReport::from)
-                .map_err(RunError::from)
-        })
+        self.instruments
+            .measure(PointName::from(SdkRunPoint::Run), || {
+                let core_request = schemas::read(request)?;
+                let report = self
+                    .operation
+                    .query(core_request)
+                    .map_err(schemas::map_query_error)?;
+                tracing::debug!(
+                    files = report.files.len(),
+                    rejected = report.rejected_files.len()
+                );
+                Ok(schemas::write_report(report))
+            })
+    }
+
+    fn run_stream(&self, request: StreamRunRequest) -> Result<StreamRunReport, RunError> {
+        let core_request = schemas::read_stream(request)?;
+        let report = self
+            .operation
+            .query_stream(core_request)
+            .map_err(schemas::map_query_error)?;
+        tracing::debug!(
+            live = report.live_file_indices.len(),
+            replayed = report.replayed_file_indices.len(),
+            rejected = report.stats.files_rejected.0
+        );
+        Ok(schemas::write_stream_report(report))
+    }
+
+    fn run_multi(&self, request: MultiFileRunRequest) -> Result<MultiFileRunReport, RunError> {
+        let core_request = schemas::read_multi_file(request)?;
+        let report = self
+            .operation
+            .query_multi(core_request)
+            .map_err(schemas::map_query_error)?;
+        tracing::debug!(
+            files = report.files.len(),
+            rejected = report.rejected_files.len(),
+            compare_hits = report.compare_hits.len()
+        );
+        Ok(schemas::write_multi_report(report))
     }
 }

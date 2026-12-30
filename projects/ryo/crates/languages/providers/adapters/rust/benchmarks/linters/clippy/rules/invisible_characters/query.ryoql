@@ -1,0 +1,3 @@
+match n: token string | char { not exists ancestor "macro-rules" | "macro-def" | attr }
+where n.matches = "[\u{200B}\u{AD}\u{2060}]";
+emit n suppress attributes("clippy::invisible_characters,clippy::correctness,clippy::all");

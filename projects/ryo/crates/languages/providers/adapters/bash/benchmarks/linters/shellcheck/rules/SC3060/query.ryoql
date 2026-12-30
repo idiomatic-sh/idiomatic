@@ -1,0 +1,7 @@
+import pattern posix_sh from "bash/shellcheck/posix-sh";
+
+match e: expansion {
+    ancestor @posix_sh,
+    has token slash | "double-slash"
+};
+emit e suppress comments("SC3060") from "bash/shellcheck/shellcheck-directives";

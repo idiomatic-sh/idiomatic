@@ -1,0 +1,34 @@
+[[cases]]
+name = "lower-then-upper"
+files = { "a.sql" = "SELECT foo, BAR FROM my_table;\n" }
+expected = [{ file = "a.sql", start = 12, end = 15 }]
+
+[[cases]]
+name = "upper-then-lower"
+files = { "a.sql" = "SELECT FOO, bar FROM MY_TABLE;\n" }
+expected = [{ file = "a.sql", start = 12, end = 15 }]
+
+[[cases]]
+name = "alias-inconsistent"
+files = { "a.sql" = "SELECT foo AS BAR FROM my_table;\n" }
+expected = [{ file = "a.sql", start = 14, end = 17 }]
+
+[[cases]]
+name = "all-lower-ok"
+files = { "a.sql" = "SELECT foo, bar FROM my_table;\n" }
+expected = []
+
+[[cases]]
+name = "all-upper-ok"
+files = { "a.sql" = "SELECT FOO, BAR FROM MY_TABLE;\n" }
+expected = []
+
+[[cases]]
+name = "quoted-ident-ignored"
+files = { "a.sql" = "SELECT foo, \"BAR\" FROM my_table;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT foo, BAR FROM my_table; -- noqa: CP02\n" }
+expected = []

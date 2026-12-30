@@ -1,0 +1,17 @@
+[[cases]]
+name = "mkdir-p-and-m"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nmkdir -p -m 0755 /tmp/a/b\n" }
+expected = [{ rule = "SC2174", file = "case.sh", start = 12, end = 37 }]
+
+[[cases]]
+name = "mkdir-p-only-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nmkdir -p /tmp/a/b\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2174\nmkdir -p -m 0755 /tmp/a/b\n" }
+expected = []

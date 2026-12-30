@@ -1,0 +1,30 @@
+[[cases]]
+name = "unlabeled_input_select_textarea_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><input type=\"text\"><select><option>A</option></select><textarea></textarea></body></html>"
+
+[[cases.expected]]
+rule = "input-missing-label"
+file = "index.html"
+start = 66
+end = 85
+
+[[cases.expected]]
+rule = "input-missing-label"
+file = "index.html"
+start = 85
+end = 120
+
+[[cases.expected]]
+rule = "input-missing-label"
+file = "index.html"
+start = 120
+end = 141
+
+[[cases]]
+name = "labeled_wrapped_aria_and_button_inputs_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><label for=\"u\">User</label><input id=\"u\" type=\"text\"><label>Email <input type=\"email\"></label><input type=\"search\" aria-label=\"Search\"><input type=\"hidden\" name=\"t\"><input type=\"submit\" value=\"Go\"></body></html>"

@@ -1,0 +1,12 @@
+match d: do {
+    statement: b: bind {
+        "pattern": bound: variable
+    },
+    last statement: s: exp {
+        has apply {
+            function: ret: variable where ret.qualified_name = "Prelude.pure",
+            argument: used: variable
+        }
+    }
+} where b.field_index = s.field_index - 1 and bound.binding_id = used.binding_id and bound.binding_reads = 1;
+emit d suppress comments("Redundant pure") from "haskell/hlint/hlint-directives";

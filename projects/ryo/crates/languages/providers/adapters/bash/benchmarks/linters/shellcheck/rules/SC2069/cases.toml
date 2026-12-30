@@ -1,0 +1,17 @@
+[[cases]]
+name = "stderr-dup-before-stdout-redirect"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ncmd 2>&1 >/dev/null\n" }
+expected = [{ rule = "SC2069", file = "case.sh", start = 16, end = 20 }]
+
+[[cases]]
+name = "stdout-redirect-then-stderr-dup-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ncmd >/dev/null 2>&1\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2069\ncmd 2>&1 >/dev/null\n" }
+expected = []

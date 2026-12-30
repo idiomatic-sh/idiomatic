@@ -1,0 +1,39 @@
+[[cases]]
+name = "unknown-media-feature-colon"
+files = { "a.css" = "@media (unknown: 100px) { a { color: red; } }\n" }
+expected = [{ file = "a.css", start = 8, end = 15 }]
+
+[[cases]]
+name = "unknown-media-feature-boolean"
+files = { "a.css" = "@media (unknown) { a { color: red; } }\n" }
+expected = [{ file = "a.css", start = 8, end = 15 }]
+
+[[cases]]
+name = "unknown-media-feature-range"
+files = { "a.css" = "@media (unknown >= 100px) { a { color: red; } }\n" }
+expected = [{ file = "a.css", start = 8, end = 15 }]
+
+[[cases]]
+name = "known-media-feature-ok"
+files = { "a.css" = "@media (min-width: 768px) and (prefers-color-scheme: dark) { a { color: red; } }\n" }
+expected = []
+
+[[cases]]
+name = "known-range-ok"
+files = { "a.css" = "@media (400px <= width <= 800px) { a { color: red; } }\n" }
+expected = []
+
+[[cases]]
+name = "custom-media-ok"
+files = { "a.css" = "@media (--small-viewport) { a { color: red; } }\n" }
+expected = []
+
+[[cases]]
+name = "vendor-prefixed-ok"
+files = { "a.css" = "@media (-webkit-min-device-pixel-ratio: 2) { a { color: red; } }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "/* stylelint-disable-next-line media-feature-name-no-unknown */\n@media (unknown: 100px) { a { color: red; } }\n" }
+expected = []

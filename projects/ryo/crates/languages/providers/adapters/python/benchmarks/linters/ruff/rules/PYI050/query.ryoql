@@ -1,0 +1,13 @@
+match arg {
+    annotation: a: name | attribute
+} where a.file matches "\.pyi$"
+  and a.qualified_name in ["typing.NoReturn", "typing_extensions.NoReturn"];
+emit a suppress comments("PYI050") from "python/ruff/noqa-directives";
+
+match arg {
+    annotation: c: constant {
+        value: inner: name | attribute
+    }
+} where c.file matches "\.pyi$"
+  and inner.qualified_name in ["typing.NoReturn", "typing_extensions.NoReturn"];
+emit c suppress comments("PYI050") from "python/ruff/noqa-directives";

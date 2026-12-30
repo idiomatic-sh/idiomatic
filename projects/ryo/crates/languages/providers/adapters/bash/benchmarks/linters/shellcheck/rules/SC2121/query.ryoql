@@ -1,0 +1,6 @@
+match c: command {
+    argument: w: word {
+        has tok: token "word-lex" where tok.matches = "^[A-Za-z_][A-Za-z0-9_]*="
+    }
+} where c.static_name = "set";
+emit c suppress comments("SC2121") from "bash/shellcheck/shellcheck-directives";

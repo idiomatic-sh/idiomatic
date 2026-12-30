@@ -1,0 +1,23 @@
+[[cases]]
+name = "string-indexing-posix-sh"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\nx=hello\necho \"${x:0:2}\"\n" }
+expected = [{ rule = "SC3057", file = "case.sh", start = 24, end = 32 }]
+
+[[cases]]
+name = "default-expansion-posix-sh-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\nx=hello\necho \"${x:-fallback}\"\n" }
+expected = []
+
+[[cases]]
+name = "string-indexing-bash-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=hello\necho \"${x:0:2}\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\nx=hello\n# shellcheck disable=SC3057\necho \"${x:0:2}\"\n" }
+expected = []

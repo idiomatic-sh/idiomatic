@@ -1,0 +1,14 @@
+match kw1: keyword {
+    arg: a1: element identifier,
+    first value: v1: constant,
+    before kw2: keyword {
+        arg: a2: element identifier,
+        first value: v2: constant
+    },
+    parent element "call-arguments" {
+        parent call { func: f: name | attribute, parent assign }
+    }
+} where f.qualified_name in ["typing.TypeVar", "typing_extensions.TypeVar", "typing.ParamSpec", "typing_extensions.ParamSpec", "_typeshed.TypeVar", "_typeshed.ParamSpec"]
+  and ((a1.text = "covariant" and a2.text = "contravariant") or (a1.text = "contravariant" and a2.text = "covariant"))
+  and v1.text = "True" and v2.text = "True";
+emit f suppress comments("PLC0131") from "python/ruff/noqa-directives";

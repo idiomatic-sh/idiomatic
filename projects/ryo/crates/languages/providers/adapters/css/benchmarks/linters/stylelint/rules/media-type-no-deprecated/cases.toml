@@ -1,0 +1,19 @@
+[[cases]]
+name = "deprecated-speech"
+files = { "a.css" = "@media speech { a { color: red; } }\n" }
+expected = [{ file = "a.css", start = 7, end = 13 }]
+
+[[cases]]
+name = "deprecated-aural"
+files = { "a.css" = "@media aural { a { color: red; } }\n" }
+expected = [{ file = "a.css", start = 7, end = 12 }]
+
+[[cases]]
+name = "screen-and-print-ok"
+files = { "a.css" = "@media screen, print { a { color: red; } }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "/* stylelint-disable-next-line media-type-no-deprecated */\n@media speech { a { color: red; } }\n" }
+expected = []

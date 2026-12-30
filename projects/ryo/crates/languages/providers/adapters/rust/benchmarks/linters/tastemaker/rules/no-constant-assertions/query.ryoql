@@ -1,0 +1,14 @@
+match m: "macro-call" {
+    has path {
+        has "path-segment" {
+            has "name-ref" { has id: token ident where id.text in ["assert", "debug_assert"] }
+        }
+    },
+    has "token-tree" {
+        has b: token "true-kw" | "false-kw" {
+            prev token "l-paren" | "l-brack" | "l-curly",
+            next token "r-paren" | "r-brack" | "r-curly" | comma
+        }
+    }
+};
+emit m;

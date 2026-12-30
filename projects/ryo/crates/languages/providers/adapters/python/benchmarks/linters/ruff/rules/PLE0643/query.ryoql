@@ -1,0 +1,71 @@
+match sub: subscript {
+    value: list | tuple { not exists elts: _ },
+    slice: idx: constant
+} where idx.numeric_float = 0 and idx.text not in ["True", "False"];
+emit idx suppress comments("PLE0643") from "python/ruff/noqa-directives";
+
+match sub: subscript {
+    value: list | tuple { not exists elts: _ },
+    slice: u: "unary-op" { operand: idx: constant }
+} where u.op = "-" and idx.numeric_float = 0 and idx.text not in ["True", "False"];
+emit u suppress comments("PLE0643") from "python/ruff/noqa-directives";
+
+match sub: subscript {
+    value: list | tuple { not exists elts: starred, count(elts: _) = 1 },
+    slice: idx: constant
+} where idx.numeric_float = 0 and idx.text not in ["True", "False"] and idx.numeric_order >= "i100000000000000000000000000000001";
+emit idx suppress comments("PLE0643") from "python/ruff/noqa-directives";
+
+match sub: subscript {
+    value: list | tuple { not exists elts: starred, count(elts: _) = 1 },
+    slice: u: "unary-op" { operand: idx: constant }
+} where u.op = "-" and idx.numeric_float = 0 and idx.text not in ["True", "False"] and idx.numeric_order > "i100000000000000000000000000000001";
+emit u suppress comments("PLE0643") from "python/ruff/noqa-directives";
+
+match sub: subscript {
+    value: list | tuple { not exists elts: starred, count(elts: _) = 2 },
+    slice: idx: constant
+} where idx.numeric_float = 0 and idx.text not in ["True", "False"] and idx.numeric_order >= "i100000000000000000000000000000002";
+emit idx suppress comments("PLE0643") from "python/ruff/noqa-directives";
+
+match sub: subscript {
+    value: list | tuple { not exists elts: starred, count(elts: _) = 2 },
+    slice: u: "unary-op" { operand: idx: constant }
+} where u.op = "-" and idx.numeric_float = 0 and idx.text not in ["True", "False"] and idx.numeric_order > "i100000000000000000000000000000002";
+emit u suppress comments("PLE0643") from "python/ruff/noqa-directives";
+
+match sub: subscript {
+    value: list | tuple { not exists elts: starred, count(elts: _) = 3 },
+    slice: idx: constant
+} where idx.numeric_float = 0 and idx.text not in ["True", "False"] and idx.numeric_order >= "i100000000000000000000000000000003";
+emit idx suppress comments("PLE0643") from "python/ruff/noqa-directives";
+
+match sub: subscript {
+    value: list | tuple { not exists elts: starred, count(elts: _) = 3 },
+    slice: u: "unary-op" { operand: idx: constant }
+} where u.op = "-" and idx.numeric_float = 0 and idx.text not in ["True", "False"] and idx.numeric_order > "i100000000000000000000000000000003";
+emit u suppress comments("PLE0643") from "python/ruff/noqa-directives";
+
+match sub: subscript {
+    value: list | tuple { not exists elts: starred, count(elts: _) = 4 },
+    slice: idx: constant
+} where idx.numeric_float = 0 and idx.text not in ["True", "False"] and idx.numeric_order >= "i100000000000000000000000000000004";
+emit idx suppress comments("PLE0643") from "python/ruff/noqa-directives";
+
+match sub: subscript {
+    value: list | tuple { not exists elts: starred, count(elts: _) = 4 },
+    slice: u: "unary-op" { operand: idx: constant }
+} where u.op = "-" and idx.numeric_float = 0 and idx.text not in ["True", "False"] and idx.numeric_order > "i100000000000000000000000000000004";
+emit u suppress comments("PLE0643") from "python/ruff/noqa-directives";
+
+match sub: subscript {
+    value: list | tuple { not exists elts: starred, count(elts: _) = 5 },
+    slice: idx: constant
+} where idx.numeric_float = 0 and idx.text not in ["True", "False"] and idx.numeric_order >= "i100000000000000000000000000000005";
+emit idx suppress comments("PLE0643") from "python/ruff/noqa-directives";
+
+match sub: subscript {
+    value: list | tuple { not exists elts: starred, count(elts: _) = 5 },
+    slice: u: "unary-op" { operand: idx: constant }
+} where u.op = "-" and idx.numeric_float = 0 and idx.text not in ["True", "False"] and idx.numeric_order > "i100000000000000000000000000000005";
+emit u suppress comments("PLE0643") from "python/ruff/noqa-directives";

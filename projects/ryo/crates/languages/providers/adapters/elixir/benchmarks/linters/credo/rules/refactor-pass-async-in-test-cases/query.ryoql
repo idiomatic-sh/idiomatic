@@ -1,0 +1,8 @@
+match c: call {
+    target: t: identifier where t.static_name = "use",
+    has arguments {
+        has a: alias { not exists prior _ } where a.static_name matches "(?:^|\.)Case$",
+        not exists has keywords { has p: pair where p.static_name = "async" }
+    }
+} where c.file matches "(?:^|/)test/.*_test\.exs$";
+emit c suppress comments("Credo.Check.Refactor.PassAsyncInTestCases") from "elixir/credo/credo-directives";

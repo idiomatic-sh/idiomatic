@@ -1,0 +1,19 @@
+[[cases]]
+name = "mixed-order-by-directions"
+files = { "a.sql" = "SELECT a, b FROM t ORDER BY a, b DESC;\n" }
+expected = [{ file = "a.sql", start = 28, end = 29 }]
+
+[[cases]]
+name = "all-explicit-order-by-ok"
+files = { "a.sql" = "SELECT a, b FROM t ORDER BY a ASC, b DESC;\n" }
+expected = []
+
+[[cases]]
+name = "all-implicit-order-by-ok"
+files = { "a.sql" = "SELECT a, b FROM t ORDER BY a, b;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT a, b FROM t ORDER BY a, b DESC; -- noqa: AM03\n" }
+expected = []

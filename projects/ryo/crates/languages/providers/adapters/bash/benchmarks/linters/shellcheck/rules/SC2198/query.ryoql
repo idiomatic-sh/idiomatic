@@ -1,0 +1,8 @@
+match t: "test-command" {
+    contains e: expansion {
+        has sub: subscript {
+            index: idx: word where idx.static_name = "@"
+        }
+    }
+} where t.static_name = "[";
+emit e suppress comments("SC2198") from "bash/shellcheck/shellcheck-directives";

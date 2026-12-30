@@ -1,0 +1,1 @@
+pattern rightLow = "bin-expr" { lhs: x: _, op: r: token "l-angle" | lteq, rhs: y: literal | "prefix-expr" | "paren-expr" };

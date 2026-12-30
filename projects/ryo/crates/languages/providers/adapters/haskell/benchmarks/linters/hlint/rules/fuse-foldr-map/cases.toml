@@ -1,0 +1,17 @@
+[[cases]]
+name = "foldr-of-map"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo f z g xs = foldr f z (map g xs)\n" }
+expected = [{ rule = "fuse-foldr-map", file = "Case.hs", start = 33, end = 53 }]
+
+[[cases]]
+name = "fused-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo f z g xs = foldr (f . g) z xs\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Fuse foldr/map\" #-}\nmodule Case where\nfoo f z g xs = foldr f z (map g xs)\n" }
+expected = []

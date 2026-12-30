@@ -1,0 +1,34 @@
+[[cases]]
+name = "top-level-declaration"
+files = { "a.css" = "color: red;\n" }
+expected = [{ file = "a.css", start = 0, end = 11 }]
+
+[[cases]]
+name = "declaration-directly-in-media"
+files = { "a.css" = "@media screen { color: red; }\n" }
+expected = [{ file = "a.css", start = 16, end = 26 }]
+
+[[cases]]
+name = "declaration-directly-in-layer"
+files = { "a.css" = "@layer base { color: red; }\n" }
+expected = [{ file = "a.css", start = 14, end = 24 }]
+
+[[cases]]
+name = "declaration-in-nested-media-ok"
+files = { "a.css" = "a { @media screen { color: red; } }\n" }
+expected = []
+
+[[cases]]
+name = "declaration-in-scope-ok"
+files = { "a.css" = "@scope (.card) { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "declaration-in-font-face-ok"
+files = { "a.css" = "@font-face { font-family: a; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "@media screen { color: red; } /* stylelint-disable-line no-invalid-position-declaration */\n" }
+expected = []

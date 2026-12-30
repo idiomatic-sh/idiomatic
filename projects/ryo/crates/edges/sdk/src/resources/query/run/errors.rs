@@ -1,165 +1,62 @@
-//! Errors returned by SDK tabular query runs, worker pool validation, and language registration.
+//! Public SDK-owned failure contract for single-file, streaming, parallel/cached, and multi-file query runs.
 
-use ryo_language::author::errors::FixedNamesError;
-use ryo_language::author::types::FixedWord;
-use ryo_plan::lower::schema::RuleId as CoreRuleId;
-use ryo_query::inbound::use_cases::query::errors::QueryError as CoreQueryError;
-use ryo_query::inbound::use_cases::query::types::{FailedPort, QueryDiagnostic};
-use ryo_relations::description::types::{LanguageName, RelationName};
-use std::path::PathBuf;
-
-/// Failure returned when verifying or initializing a [`super::types::WorkerPool`].
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{reason}")]
-pub struct SchedulerError {
-    /// Diagnostic wording explaining why the worker pool is unavailable.
-    pub reason: QueryDiagnostic,
-}
-
-/// A language registration violated a naming, schema or capacity constraint.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum RegistrationError {
-    /// A provider declared an empty fixed name (word 0 is reserved for empty spelling).
-    #[error("the fixed name at place {} is the empty text", u32::from(*.place))]
-    EmptyFixedName {
-        /// Place of the empty fixed name.
-        place: FixedWord,
-    },
-    /// A provider declared the same fixed name twice.
-    #[error(
-        "the fixed name at place {} is stated before, at place {}",
-        u32::from(*.again),
-        u32::from(*.first)
-    )]
-    DuplicateFixedName {
-        /// First place where the name appeared.
-        first: FixedWord,
-        /// Duplicate place where the name appeared again.
-        again: FixedWord,
-    },
-    /// A language with the same [`LanguageName`] was already registered.
-    #[error("duplicate language registration `{}`", .name.as_ref())]
-    DuplicateLanguage {
-        /// Conflicting language name.
-        name: LanguageName,
-    },
-    /// Two registered languages declared the same named file relation with incompatible columns.
-    #[error(
-        "conflicting named relation `{}` between `{}` and `{}`",
-        .relation.as_ref(),
-        .existing_language.as_ref(),
-        .conflicting_language.as_ref()
-    )]
-    ConflictingNamedRelation {
-        /// Conflicting named relation identifier.
-        relation: RelationName,
-        /// Earlier language that declared the relation.
-        existing_language: LanguageName,
-        /// Newly registered language with an incompatible column schema.
-        conflicting_language: LanguageName,
-    },
-    /// The next zero-based language ordinal exceeds `u32::MAX`.
-    #[error("language registration capacity exceeded")]
-    CapacityExceeded,
-}
-
-impl From<FixedNamesError> for RegistrationError {
-    fn from(error: FixedNamesError) -> Self {
-        match error {
-            FixedNamesError::Empty { place } => Self::EmptyFixedName { place },
-            FixedNamesError::Twice { first, again } => Self::DuplicateFixedName { first, again },
-        }
-    }
-}
-
-/// Why a tabular query run was refused or failed during execution.
-#[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+/// Failure emitted by SDK query compilation, validation, and execution resources.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RunError {
-    /// Execution failed in the engine, cache, or scheduler.
-    #[error("{reason}")]
-    Execution {
-        /// Failure diagnostic text.
-        reason: QueryDiagnostic,
-    },
-    /// An outbound port failed; the port is named.
-    #[error("{what}: {reason}")]
-    Io {
-        /// Port that failed.
-        what: FailedPort,
-        /// Original failure diagnostic.
-        reason: QueryDiagnostic,
-    },
-    /// Language or admission setup refusal reported during tabular row execution.
-    #[error("{reason}")]
-    Language {
-        /// Diagnostic text.
-        reason: QueryDiagnostic,
-    },
-    /// The run outgrew its resident-memory budget.
-    #[error("the run holds {used} bytes and the budget is {budget}")]
-    MemoryBudgetExceeded {
-        /// Measured resident memory in bytes.
-        used: u64,
-        /// Configured budget in bytes.
-        budget: u64,
-        /// Rule identifiers running when exceeded.
-        plans: Vec<CoreRuleId>,
-    },
-    /// A filesystem path is not valid UTF-8 text.
-    #[error("path `{}` is not valid UTF-8 text", path.display())]
-    PathNotText {
-        /// Offending path.
-        path: PathBuf,
-    },
-    /// A query was refused during heading check or rows-mode rule lowering.
-    #[error("{reason}")]
-    Query {
-        /// Diagnostic text.
-        reason: QueryDiagnostic,
-    },
-}
-
-impl From<CoreQueryError> for RunError {
-    fn from(error: CoreQueryError) -> Self {
-        match error {
-            CoreQueryError::Execution { reason } => Self::Execution {
-                reason: QueryDiagnostic::from(reason),
-            },
-            CoreQueryError::Io { what, reason } => Self::Io {
-                what,
-                reason: QueryDiagnostic::from(reason),
-            },
-            CoreQueryError::Language { reason } => Self::Language {
-                reason: QueryDiagnostic::from(reason),
-            },
-            CoreQueryError::MemoryBudgetExceeded {
-                used,
-                budget,
-                plans,
-            } => Self::MemoryBudgetExceeded {
-                used,
-                budget,
-                plans,
-            },
-            CoreQueryError::PathNotText { path } => Self::PathNotText { path },
-            CoreQueryError::Query { reason } | CoreQueryError::Unrunnable { reason, .. } => {
-                Self::Query {
-                    reason: QueryDiagnostic::from(reason),
-                }
-            }
-            other @ (CoreQueryError::MissingParameter { .. } | CoreQueryError::Rule { .. }) => {
-                Self::Query {
-                    reason: QueryDiagnostic::from(other.to_string()),
-                }
-            }
-            other @ (CoreQueryError::DuplicateHostRelation { .. }
-            | CoreQueryError::HostCellKind { .. }
-            | CoreQueryError::HostRowWidth { .. }
-            | CoreQueryError::ObservationBindings { .. }
-            | CoreQueryError::SourceLanguage { .. }) => Self::Language {
-                reason: QueryDiagnostic::from(other.to_string()),
-            },
-        }
-    }
+    /// The caller submitted an empty file batch (or an empty multi-file request with no hosted tables).
+    #[error("query batch must contain at least one source file")]
+    EmptyFiles,
+    /// A file entry in the batch had a blank path.
+    #[error("batch source file path must not be blank")]
+    BlankPath,
+    /// A query specification, rule entry, parameter name, or provider configuration failed validation.
+    #[error("invalid query specification")]
+    InvalidSpec,
+    /// RyoQL query planning, capability validation, or physical compilation rejected the query.
+    #[error("query compilation failed")]
+    Compile,
+    /// A parser, tree, or policy walk failure aborted batch evaluation.
+    #[error("source evaluation failed")]
+    Walk,
+    /// Warm cache loading, payload validation, or atomic persistence failed.
+    #[error("warm cache failed")]
+    Cache,
+    /// An execution worker panicked while evaluating a source file.
+    #[error("execution worker panicked")]
+    WorkerPanicked,
+    /// An extracted or hosted relation attempted to use the reserved built-in name `files`.
+    #[error("relation name `files` is reserved for the built-in files table")]
+    ReservedRelationName,
+    /// Two extracted or hosted relations declared the same name.
+    #[error("duplicate relation name supplied to multi-file comparison")]
+    DuplicateRelationName,
+    /// A hosted relation declared a blank/duplicate column name or mismatched row width.
+    #[error("hosted relation schema or row width is invalid")]
+    InvalidHostedRelation,
+    /// A caller-supplied hosted table disagreed with expected schema, column order, cell type, nullability, or span bounds.
+    #[error(
+        "hosted relation schema, column order, cell type, nullability, or span bounds mismatch"
+    )]
+    HostedSchemaMismatch,
+    /// Stage-2 comparison refused to run under `RejectedFilePolicy::FailComparison` because Stage 1 rejected files.
+    #[error("Stage-2 comparison refused because one or more Stage-1 files were syntax-rejected")]
+    IncompleteStageOne,
+    /// Two entries in the multi-file request declared the same file path identity.
+    #[error("duplicate file path supplied to multi-file comparison")]
+    DuplicateFilePath,
+    /// Stage-2 cross-file comparison evaluation failed.
+    #[error("cross-file comparison failed")]
+    Compare,
+    /// Caller-supplied streaming file loader failed to read a batch file.
+    #[error("streaming file loader failed")]
+    LoaderFailed,
+    /// Caller-supplied streaming findings sink rejected a delivered file outcome.
+    #[error("streaming findings sink failed")]
+    SinkFailed,
+    /// A corpus, cache, or rule-ordinal count overflowed its encoding width.
+    #[error("encoding count or rule ordinal overflowed")]
+    EncodingOverflow,
+    /// A compiled query was executed against an SDK entry bound to a different provider contract.
+    #[error("compiled query provider contract does not match executing SDK entry")]
+    ProviderContractMismatch,
 }

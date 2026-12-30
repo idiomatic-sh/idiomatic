@@ -1,0 +1,10 @@
+match q: query {
+    with: w: "with-clause",
+    body: b: select | "set-operation" | values
+} where b.start_line - w.end_line < 2;
+emit b suppress comments("LT08") from "sql/sqlfluff/sqlfluff-directives";
+
+match c2: cte {
+    last after c1: cte
+} where c2.start_line - c1.end_line < 2;
+emit c2 suppress comments("LT08") from "sql/sqlfluff/sqlfluff-directives";

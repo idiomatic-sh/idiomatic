@@ -1,0 +1,4 @@
+comments(
+    "^\s*shellcheck\s+(?:[^\s#]+\s+)*(?P<next>disable=)(?P<list>[A-Za-z0-9,_-]+)(?:\s+.*)?$",
+    "(?:^|,)\s*(?P<name>[A-Za-z0-9_-]+)\s*"
+);

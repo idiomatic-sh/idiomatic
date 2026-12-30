@@ -1,0 +1,2 @@
+match c: call where c.static_name = "puts" and c.qualified_name = "IO.puts";
+emit c suppress comments("Credo.Check.Refactor.IoPuts") from "elixir/credo/credo-directives";

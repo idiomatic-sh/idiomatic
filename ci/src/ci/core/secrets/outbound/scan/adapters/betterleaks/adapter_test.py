@@ -15,7 +15,7 @@ from ci.core.secrets.outbound.scan.fixtures import contract
 ROOT = Path(__file__).resolve().parents[9]
 MANIFEST = tomllib.loads((ROOT / "asymptote.toml").read_text())
 TOOLS = {tool["id"]: tool for tool in MANIFEST["tools"]}
-RECORD = "projects/ryo/crates/languages/adapters/python/benchmarks/linters/ruff/results/run/summary.json"
+RECORD = "projects/ryo/crates/languages/providers/adapters/python/benchmarks/linters/ruff/results/run/summary.json"
 DIGEST = hashlib.sha256(b"planted").hexdigest()
 TOKEN = "ghp_" + DIGEST[:36]
 

@@ -1,0 +1,17 @@
+[[cases]]
+name = "positive"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh x xs = [x] ++ xs\n" }
+expected = [{ rule = "use-cons", file = "Case.hs", start = 27, end = 36 }]
+
+[[cases]]
+name = "two-elems-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh x y xs = [x, y] ++ xs\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use :\" #-}\nmodule Case where\nh x xs = [x] ++ xs\n" }
+expected = []

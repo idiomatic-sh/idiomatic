@@ -1,0 +1,17 @@
+[[cases]]
+name = "otherwise-only-guard"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo x | otherwise = x + 1\n" }
+expected = [{ rule = "redundant-guard", file = "Case.hs", start = 26, end = 35 }]
+
+[[cases]]
+name = "multi-guard-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo x | x > 0 = 1 | otherwise = 0\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Redundant guard\" #-}\nmodule Case where\nfoo x | otherwise = x + 1\n" }
+expected = []

@@ -1,0 +1,17 @@
+[[cases]]
+name = "foldMap-dot-fmap"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo f g = foldMap f . fmap g\n" }
+expected = [{ rule = "fuse-fold-map-fmap", file = "Case.hs", start = 28, end = 46 }]
+
+[[cases]]
+name = "fused-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo f g = foldMap (f . g)\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Fuse foldMap/fmap\" #-}\nmodule Case where\nfoo f g = foldMap f . fmap g\n" }
+expected = []

@@ -1,0 +1,6 @@
+match c2: command {
+    parent "do-group",
+    argument: a: word where a.static_name in ["..", "-"],
+    after c1: command where c1.static_name = "cd"
+} where c2.static_name = "cd";
+emit c2 suppress comments("SC2103") from "bash/shellcheck/shellcheck-directives";

@@ -1,0 +1,17 @@
+[[cases]]
+name = "tr-bracketed-range"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ntr \"[a-z]\" \"a-z\"\n" }
+expected = [{ rule = "SC2021", file = "case.sh", start = 15, end = 22 }]
+
+[[cases]]
+name = "tr-posix-class-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ntr \"[:lower:]\" \"[:upper:]\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2021\ntr \"[a-z]\" \"a-z\"\n" }
+expected = []

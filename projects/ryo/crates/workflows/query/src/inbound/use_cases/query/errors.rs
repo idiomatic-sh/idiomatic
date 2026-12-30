@@ -1,295 +1,102 @@
-//! Failures returned by [`super::interface::QueryUseCase`].
+//! Public failure enum for batch compilation, single-file, streaming, and multi-file querying.
 
-use super::constants::MISSING_PARAMETER_MESSAGE;
-use super::types::{Boundary, FailedPort, RuleIdList};
-use super::types::{QueryBuildIdentity, QueryBuildTag, QueryCacheKeepOutcome, QueryCacheSnapshot};
-use crate::application::pipeline::errors::PipelineError;
-use crate::domain::decode::types::QueryPlurality;
-use crate::outbound::cache::errors::CacheError;
-use crate::outbound::cache::types::{BuildIdentityLookup, CachePersistence, Kept};
-use crate::outbound::memory::errors::MemoryError;
-use ryo_plan::lower::schema::RuleId;
-use ryo_relations::description::types::{HostColumnName, HostKind, HostRelationName, LanguageName};
-use ryo_ryoql::check::types::RefusedQuery;
-use ryo_table::table::types::Count;
-use std::path::PathBuf;
+use ryo_language::connection::errors::WalkError;
+use ryo_operators::compare::errors::{CompareCompileError, CompareExecError};
+use ryo_operators::direct_match::errors::DirectCompileError;
 
-/// Why a query or tabular rows request was refused or failed during execution.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+/// Failure emitted when compiling or executing a single-file, streaming, or multi-file query.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum QueryError {
-    /// Two host relations share a name.
-    #[error("duplicate host relation `{}`", name.as_ref())]
-    DuplicateHostRelation {
-        /// Duplicated relation name.
-        name: HostRelationName,
-    },
-    /// Execution failed in the engine, cache, or scheduler.
-    #[error("{reason}")]
-    Execution {
-        /// Failure diagnostic text.
-        reason: String,
-    },
-    /// A host cell has the wrong kind.
+    /// The caller supplied an empty file batch.
+    #[error("query batch must contain at least one source file")]
+    EmptyFiles,
+    /// A parser, tree, or policy failure aborted batch execution.
+    #[error("batch walk failed: {0}")]
+    Walk(#[from] WalkError),
+    /// Reading an existing warm cache file failed due to an I/O error.
+    #[error("failed to read warm cache file")]
+    CacheReadIo,
+    /// Creating or atomically renaming the warm cache file failed due to an I/O error.
+    #[error("failed to persist warm cache file")]
+    CacheWriteIo,
+    /// A warm cache payload exceeded configured byte, entry, path, or hit limits.
+    #[error("warm cache payload exceeded configured bounds")]
+    CacheLimitExceeded,
+    /// A warm cache file had invalid framing, fingerprint, checksum, or hit bounds.
+    #[error("warm cache payload is corrupt or incompatible")]
+    CacheCorrupt,
+    /// A warm cache file contained duplicate content keys.
+    #[error("warm cache payload contained a duplicate key")]
+    CacheDuplicateKey,
+    /// Serializing a cache or corpus count overflowed its encoding width.
+    #[error("encoding count or ordinal overflowed")]
+    EncodingOverflow,
+    /// Timed out acquiring the exclusive cross-process cache publication lock.
+    #[error("timed out acquiring exclusive warm cache lock")]
+    CacheLockTimeout,
+    /// An execution worker panicked while evaluating a source file.
+    #[error("execution worker panicked")]
+    WorkerPanicked,
+    /// Caller-supplied file loader failed to read a batch file.
+    #[error("batch file loader failed")]
+    LoaderFailed,
+    /// Caller-supplied streaming findings sink rejected a delivered file outcome.
+    #[error("batch query findings sink failed")]
+    SinkFailed,
+    /// The language provider returned an empty or whitespace-only `provider_identity()`.
+    #[error("provider_identity() must be non-empty for warm-cache isolation")]
+    EmptyProviderIdentity,
+    /// Rule pack contained zero rules.
+    #[error("query pack must contain at least one rule")]
+    EmptyRulePack,
+    /// A rule declared a blank name or blank RyoQL source.
+    #[error("rule name and source must not be blank")]
+    BlankRule,
+    /// Provider vocabulary `node_kinds` exceeded its declared kinds list length.
+    #[error("provider vocabulary node_kinds exceeds kinds length")]
+    InvalidVocabulary,
+    /// Stage-1 RyoQL pattern planning failed.
+    #[error("stage-1 query pattern planning failed")]
+    PatternPlanFailed,
+    /// Multi-stage RyoQL compare planning failed.
+    #[error("multi-stage query planning failed")]
+    ComparePlanFailed,
+    /// Two rules extracted the same relation name with incompatible schemas.
+    #[error("conflicting extracted relation schema across rules")]
+    ConflictingExtractSchema,
+    /// Stage-1 physical direct-match compilation failed.
+    #[error(transparent)]
+    DirectCompile(#[from] DirectCompileError),
+    /// Stage-2 extraction or comparison physical compilation failed.
+    #[error(transparent)]
+    CompareCompile(#[from] CompareCompileError),
+    /// Stage-2 comparison execution failed.
+    #[error("cross-file comparison failed: {0}")]
+    CompareExec(#[from] CompareExecError),
+    /// An extracted or hosted relation used the reserved built-in name `files`.
+    #[error("relation name `files` is reserved for the built-in files table")]
+    ReservedRelationName,
+    /// Two extracted or hosted relations declared the same name.
+    #[error("duplicate relation name supplied to multi-file comparison")]
+    DuplicateRelationName,
+    /// A hosted relation declared a blank/duplicate column name or mismatched row width.
+    #[error("hosted relation schema or row width is invalid")]
+    InvalidHostedRelation,
+    /// A caller-supplied hosted table disagreed with the compiled expected relation schema.
     #[error(
-        "host relation `{}` row {row} column `{}` expects {expected:?}",
-        relation.as_ref(),
-        column.as_ref()
+        "hosted relation schema, column order, cell type, nullability, or span bounds mismatch"
     )]
-    HostCellKind {
-        /// Relation name.
-        relation: HostRelationName,
-        /// Zero-based row ordinal.
-        row: usize,
-        /// Column name.
-        column: HostColumnName,
-        /// Expected host kind.
-        expected: HostKind,
-    },
-    /// A host row has the wrong cell count.
-    #[error(
-        "host relation `{}` row {row} has {} cells, expected {}",
-        relation.as_ref(),
-        usize::from(*given),
-        usize::from(*expected)
-    )]
-    HostRowWidth {
-        /// Relation name.
-        relation: HostRelationName,
-        /// Zero-based row ordinal.
-        row: usize,
-        /// Expected column count.
-        expected: Count,
-        /// Supplied cell count.
-        given: Count,
-    },
-    /// An outbound port failed; the port is named.
-    #[error("{what}: {reason}")]
-    Io {
-        /// Port that failed.
-        what: FailedPort,
-        /// Original failure diagnostic.
-        reason: String,
-    },
-    /// Language or admission setup refusal reported during tabular row execution.
-    #[error("{reason}")]
-    Language {
-        /// Diagnostic text.
-        reason: String,
-    },
-    /// The run outgrew its resident-memory budget.
-    #[error(
-        "the run holds {used} bytes and the budget is {budget}, in the rules {}",
-        RuleIdList(plans)
-    )]
-    MemoryBudgetExceeded {
-        /// Measured resident memory in bytes.
-        used: u64,
-        /// Configured budget in bytes.
-        budget: u64,
-        /// Rule identifiers running when exceeded.
-        plans: Vec<RuleId>,
-    },
-    /// A rule lacks a required parameter.
-    #[error("rule `{id}`: missing parameter")]
-    MissingParameter {
-        /// Rule identifier.
-        id: RuleId,
-    },
-    /// Observation bindings are invalid or incompatible.
-    #[error("{reason}")]
-    ObservationBindings {
-        /// Diagnostic text.
-        reason: String,
-    },
-    /// A filesystem path is not valid UTF-8 text.
-    #[error("path `{}` is not valid UTF-8 text", path.display())]
-    PathNotText {
-        /// Offending path.
-        path: PathBuf,
-    },
-    /// A query was refused during heading check or rows-mode rule lowering.
-    #[error("{reason}")]
-    Query {
-        /// Diagnostic text (prefixed with the rule identifier when several queries were run).
-        reason: String,
-    },
-    /// Refusal attribution supplied a source span for a refused rule query.
-    #[error("rule `{id}`: {}", error.message)]
-    Rule {
-        /// Rule identifier.
-        id: RuleId,
-        /// Spanned refusal.
-        error: RefusedQuery,
-    },
-    /// The named source language is not linked.
-    #[error("unknown source language `{}`", name.as_ref())]
-    SourceLanguage {
-        /// Requested language name.
-        name: LanguageName,
-    },
-    /// A rule cannot run and no span was attributed.
-    #[error("rule `{id}`: {reason}")]
-    Unrunnable {
-        /// Rule identifier.
-        id: RuleId,
-        /// Diagnostic text.
-        reason: String,
-    },
-}
-
-impl From<(PipelineError, QueryPlurality)> for Boundary<QueryError> {
-    fn from((error, plurality): (PipelineError, QueryPlurality)) -> Self {
-        Self(match error {
-            PipelineError::Rule { id, error: refused } => {
-                let reason = match plurality {
-                    QueryPlurality::One => String::from(refused.message),
-                    QueryPlurality::Several => format!("rule `{id}`: {}", refused.message),
-                };
-                QueryError::Query { reason }
-            }
-            PipelineError::MissingParameter { id } => {
-                let reason = match plurality {
-                    QueryPlurality::One => MISSING_PARAMETER_MESSAGE.to_owned(),
-                    QueryPlurality::Several => format!("rule `{id}`: missing parameter"),
-                };
-                QueryError::Query { reason }
-            }
-            PipelineError::Execution { reason } => QueryError::Execution {
-                reason: reason.as_ref().to_owned(),
-            },
-            PipelineError::Io { what, reason } => QueryError::Io {
-                what: Boundary::from(what).0,
-                reason: String::from(reason),
-            },
-            PipelineError::PathNotText { path } => QueryError::PathNotText { path },
-            PipelineError::Unrunnable { id, reason } => QueryError::Unrunnable {
-                id,
-                reason: reason.as_ref().to_owned(),
-            },
-            other @ (PipelineError::DuplicateHostRelation { .. }
-            | PipelineError::HostCellKind { .. }
-            | PipelineError::HostRowWidth { .. }
-            | PipelineError::ObservationBindings { .. }
-            | PipelineError::SourceLanguage { .. }) => QueryError::Language {
-                reason: other.to_string(),
-            },
-        })
-    }
-}
-
-impl From<PipelineError> for Boundary<QueryError> {
-    fn from(error: PipelineError) -> Self {
-        Self(match error {
-            PipelineError::DuplicateHostRelation { name } => {
-                QueryError::DuplicateHostRelation { name }
-            }
-            PipelineError::Execution { reason } => QueryError::Execution {
-                reason: reason.as_ref().to_owned(),
-            },
-            PipelineError::HostCellKind {
-                relation,
-                row,
-                column,
-                expected,
-            } => QueryError::HostCellKind {
-                relation,
-                row: usize::from(row),
-                column,
-                expected,
-            },
-            PipelineError::HostRowWidth {
-                relation,
-                row,
-                expected,
-                given,
-            } => QueryError::HostRowWidth {
-                relation,
-                row: usize::from(row),
-                expected,
-                given,
-            },
-            PipelineError::Io { what, reason } => QueryError::Io {
-                what: Boundary::from(what).0,
-                reason: String::from(reason),
-            },
-            PipelineError::MissingParameter { id } => QueryError::MissingParameter { id },
-            PipelineError::ObservationBindings { reason } => QueryError::ObservationBindings {
-                reason: reason.as_ref().to_owned(),
-            },
-            PipelineError::PathNotText { path } => QueryError::PathNotText { path },
-            PipelineError::Rule { id, error } => QueryError::Rule { id, error },
-            PipelineError::SourceLanguage { name } => QueryError::SourceLanguage { name },
-            PipelineError::Unrunnable { id, reason } => QueryError::Unrunnable {
-                id,
-                reason: reason.as_ref().to_owned(),
-            },
-        })
-    }
-}
-
-impl From<MemoryError> for Boundary<QueryError> {
-    fn from(error: MemoryError) -> Self {
-        Self(QueryError::Io {
-            what: FailedPort::Memory,
-            reason: error.to_string(),
-        })
-    }
-}
-
-impl From<(CachePersistence, Result<Kept, CacheError>)>
-    for Boundary<Result<QueryCacheSnapshot, QueryError>>
-{
-    fn from(input: (CachePersistence, Result<Kept, CacheError>)) -> Self {
-        let (persistence, result) = input;
-        let persistence = Boundary::from(persistence).0;
-        Self(match result {
-            Ok(kept) => {
-                let mut scopes = Vec::with_capacity(kept.scopes.len());
-                for entry in kept.scopes {
-                    scopes.push(Boundary::from(entry).0);
-                }
-                Ok(QueryCacheSnapshot {
-                    scopes,
-                    persistence,
-                })
-            }
-            Err(err) => Err(QueryError::Io {
-                what: FailedPort::Cache,
-                reason: err.to_string(),
-            }),
-        })
-    }
-}
-impl From<(CachePersistence, Result<(), CacheError>)>
-    for Boundary<Result<QueryCacheKeepOutcome, QueryError>>
-{
-    fn from(input: (CachePersistence, Result<(), CacheError>)) -> Self {
-        let (persistence, result) = input;
-        Self(match result {
-            Ok(()) => Ok(match persistence {
-                CachePersistence::Active => QueryCacheKeepOutcome::Kept,
-                CachePersistence::Discard => QueryCacheKeepOutcome::Discarded,
-            }),
-            Err(err) => Err(QueryError::Io {
-                what: FailedPort::Cache,
-                reason: err.to_string(),
-            }),
-        })
-    }
-}
-impl From<Result<BuildIdentityLookup, CacheError>>
-    for Boundary<Result<QueryBuildIdentity, QueryError>>
-{
-    fn from(input: Result<BuildIdentityLookup, CacheError>) -> Self {
-        Self(match input {
-            Ok(BuildIdentityLookup::Present(identity)) => Ok(QueryBuildIdentity::Tagged(
-                QueryBuildTag(identity.as_ref().to_owned()),
-            )),
-            Ok(BuildIdentityLookup::Absent) => Ok(QueryBuildIdentity::Unscoped),
-            Err(err) => Err(QueryError::Io {
-                what: FailedPort::Cache,
-                reason: err.to_string(),
-            }),
-        })
-    }
+    HostedSchemaMismatch,
+    /// Stage-2 comparison refused to run under `FailComparison` because Stage 1 rejected files.
+    #[error("Stage-2 comparison refused because one or more Stage-1 files were syntax-rejected")]
+    IncompleteStageOne,
+    /// Two entries in the batch declared the same file path identity.
+    #[error("duplicate file path supplied to multi-file comparison")]
+    DuplicateFilePath,
+    /// A compiled pack was executed against a workflow bound to a different provider contract.
+    #[error("compiled pack provider contract does not match executing workflow")]
+    ProviderContractMismatch,
+    /// Multi-file rule ordinal map length did not match compiled Stage-1 or Stage-2 plan count.
+    #[error("rule ordinal map length does not match compiled plan count")]
+    RuleOrdinalMismatch,
 }

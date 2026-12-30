@@ -93,7 +93,6 @@ The original audit counted **560 zero-minimum placements and 63 conditional plac
 | [language-crate@0.4.88](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/language-crate) | 2 | 0 | Composition of the owning crate and its shared checks |
 | [manifest-domain@0.1.0](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/manifest-domain) | 1 | 0 | Keep manifest decoding and domain schemas scoped to their owning provider concept |
 | [provider-adapter@0.1.7](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/provider-adapter) | 0 | 0 | Construction, private implementation and proof for every discovered role |
-| [provider-fixtures@0.1.0](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/provider-fixtures) | 0 | 0 | Keep provider fixture registries, shared expectations and contract runners aligned |
 | [provider-implementation@0.1.5](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/provider-implementation) | 4 | 0 | Require the factory, measured operations and shared behavioral test for every selected adapter. |
 | [provider-imports@0.2.1](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/provider-imports) | 0 | 0 | Checks or packaging without independent production construction |
 | [provider-item-units@0.2.1](../../../../projects/ryo/crates/languages/interface/tastemaker/specs/provider-item-units) | 0 | 0 | Independent expectations and executable evidence for selected workloads |

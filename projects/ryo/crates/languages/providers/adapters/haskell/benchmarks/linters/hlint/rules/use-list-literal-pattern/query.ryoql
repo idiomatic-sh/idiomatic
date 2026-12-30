@@ -1,0 +1,5 @@
+match i: infix {
+    ancestor patterns | alternative,
+    "right-operand": list { count(element: _) = 0 }
+} where i.op = ":";
+emit i suppress comments("Use list literal pattern") from "haskell/hlint/hlint-directives";

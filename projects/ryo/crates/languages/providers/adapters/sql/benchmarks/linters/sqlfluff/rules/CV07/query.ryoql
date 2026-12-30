@@ -1,0 +1,8 @@
+match q: query {
+    parent script,
+    body: inner: query {
+        first has token "l-paren",
+        last has token "r-paren"
+    }
+};
+emit inner suppress comments("CV07") from "sql/sqlfluff/sqlfluff-directives";

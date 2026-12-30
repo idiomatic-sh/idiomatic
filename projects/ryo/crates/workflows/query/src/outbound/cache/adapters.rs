@@ -1,5 +1,3 @@
-//! Implementations of the `cache` port.
+//! Concrete adapters implementing `CacheOutboundPort`.
 
-pub(crate) mod discard;
-pub(crate) mod file;
-pub(crate) mod memory;
+pub(crate) mod disk;

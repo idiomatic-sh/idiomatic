@@ -1,0 +1,4 @@
+match e: "else-branch" {
+    result: "null-lit"
+};
+emit e suppress comments("ST01") from "sql/sqlfluff/sqlfluff-directives";

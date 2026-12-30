@@ -1,0 +1,8 @@
+match c: command {
+    first argument: s: string {
+        first has "command-substitution",
+        last has "command-substitution"
+    },
+    last argument: string
+} where c.static_name = "echo";
+emit c suppress comments("SC2005") from "bash/shellcheck/shellcheck-directives";

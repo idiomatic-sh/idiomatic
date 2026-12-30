@@ -1,0 +1,214 @@
+description = "Forbid initializing a local with `Vec::new()` or `String::new()` and growing it via `.push(...)` / `.push_str(...)` inside a loop in the same function without calling `.reserve(...)` / `with_capacity(...)` in production Rust."
+why = "Growing an unreserved `Vec::new()` or `String::new()` inside a loop triggers repeated 2× geometric reallocations and copies, and leaves up to 2× slack capacity sitting unused in RAM. Initialize with `Vec::with_capacity(expected)` / `String::with_capacity(expected)` or call `.reserve(...)` before entering the loop. Skips `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+let refs = replace(from="reference", text="target", pattern="r#", replacement="", output="path");
+let functions = select id from tree where kind = "fn";
+
+let ctor-refs = select occurrence as id, path as ctor, file, span from refs where glob_any(path, "{Vec::new,*::Vec::new,String::new,*::String::new}");
+let ctor-path-exprs = select e.parent as id, r.ctor as ctor, r.file as file, r.span as span from ctor-refs as r join "syntax-child" as e on r.id = e.child where e.field = "path";
+let ctor-calls-raw = select e.parent as id, p.ctor as ctor, p.file as file, p.span as span from ctor-path-exprs as p join "syntax-child" as e on p.id = e.child where e.field = "expr";
+let ctor-calls = select c.id as call_id, c.ctor as ctor, c.file as file, c.span as span from ctor-calls-raw as c join tree as t on c.id = t.id where t.kind = "call-expr";
+
+let let-stmts = select id from tree where kind = "let-stmt";
+let let-inits = select l.id as stmt, e.child as init from let-stmts as l join "syntax-child" as e on l.id = e.parent where e.field = "initializer";
+let new-lets = select i.stmt as stmt, c.call_id as call_id, c.ctor as ctor, c.file as file, c.span as span from let-inits as i join ctor-calls as c on i.init = c.call_id;
+
+let let-pats = select l.stmt as stmt, e.child as id from new-lets as l join "syntax-child" as e on l.stmt = e.parent where e.field = "pat";
+let name-nodes = select id from tree where kind = "name";
+let let-name-nodes = axis(from=let-pats, relation="syntax-child", direction=descendant, domain=name-nodes);
+let let-tokens = select l.stmt as stmt, e.child as tok from let-name-nodes as l join "syntax-child" as e on l.related = e.parent;
+let let-names = select l.stmt as id, t.text as name from let-tokens as l join idents as t on l.tok = t.id;
+let let-with-ctor = select n.id as id, n.name as name, l.call_id as call_id, l.ctor as ctor, l.file as file, l.span as span from let-names as n join new-lets as l on n.id = l.stmt;
+let let-fns = axis(from=let-with-ctor, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let unreserved-locals = select call_id as id, id as decl_stmt, related as fn_id, name, ctor, file, span from let-fns;
+
+let name-edges = select parent, child from "syntax-child" where field = "name-ref";
+let ref-tokens = select e.parent as owner, r.child as token from name-edges as e join "syntax-child" as r on e.child = r.parent;
+let raw-named = select r.owner as owner, t.text as spelling from ref-tokens as r join idents as t on r.token = t.id;
+let named = replace(from=raw-named, text="spelling", pattern="^r#", replacement="", output="method");
+let method-calls = select id from tree where kind = "method-call-expr";
+let all-method-calls = select n.owner as id, n.method as method from named as n join method-calls as m on n.owner = m.id;
+
+let paths = select e.parent as id, r.path as name from refs as r join "syntax-child" as e on r.occurrence = e.child where e.field = "path";
+
+let push-calls = select id from all-method-calls where glob_any(method, "{push,push_str}");
+let bodies = select child as id from "syntax-child" where field = "loop-body";
+let whiles = select id from tree where kind = "while-expr";
+let repeated = union(left=bodies, right=whiles);
+let boundaries = union(left=repeated, right=functions);
+let push-enclosing = axis(from=push-calls, relation="syntax-child", direction=nearest-ancestor, domain=boundaries);
+let loop-pushes = select p.id as id from push-enclosing as p join repeated as r on p.related = r.id;
+let loop-push-recvs = select p.id as id, e.child as recv from loop-pushes as p join "syntax-child" as e on p.id = e.parent where e.field = "receiver";
+let loop-push-idents = select p.id as id, t.name as name from loop-push-recvs as p join paths as t on p.recv = t.id;
+let loops = select id from tree where kind = "for-expr" or kind = "while-expr" or kind = "loop-expr";
+let push-loops-raw = axis(from=loop-push-idents, relation="syntax-child", direction=nearest-ancestor, domain=loops);
+let push-with-loop = select id, name, related as loop_id from push-loops-raw;
+let loop-push-fns = axis(from=push-with-loop, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let pushed-in-loop-raw = select related as fn_id, name, loop_id from loop-push-fns;
+let pushed-in-loop = project(from=pushed-in-loop-raw, columns=["fn_id", "name", "loop_id"]);
+
+let reserve-calls = select id from all-method-calls where glob_any(method, "{reserve,reserve_exact,try_reserve,try_reserve_exact}");
+let reserve-recvs = select r.id as id, e.child as recv from reserve-calls as r join "syntax-child" as e on r.id = e.parent where e.field = "receiver";
+let reserve-idents = select r.id as id, t.name as name from reserve-recvs as r join paths as t on r.recv = t.id;
+let reserve-fns = axis(from=reserve-idents, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let reserve-calls-fn = select id as res_id, related as fn_id, name from reserve-fns;
+
+let stmt-lists = select id from tree where kind = "stmt-list";
+let block-stmts = select b.id as block, e.child as stmt, e.ordinal as pos from stmt-lists as b join "syntax-child" as e on b.id = e.parent;
+let stmt-nodes = select stmt as id from block-stmts;
+
+let grown-loop-ids-raw = project(from=pushed-in-loop, columns=["loop_id"]);
+let grown-loop-ids = select loop_id as id from grown-loop-ids-raw;
+let stmt-loop-desc = axis(from=stmt-nodes, relation="syntax-child", direction=descendant, domain=grown-loop-ids);
+let loop-in-stmt-desc = select b.block as block, b.pos as l_pos, d.related as loop_id from block-stmts as b join stmt-loop-desc as d on b.stmt = d.id;
+let loop-in-stmt-self = select b.block as block, b.pos as l_pos, g.id as loop_id from block-stmts as b join grown-loop-ids as g on b.stmt = g.id;
+let loop-positions = union(left=loop-in-stmt-desc, right=loop-in-stmt-self);
+
+let reserve-ids = project(from=reserve-fns, columns=["id"]);
+let stmt-res-desc = axis(from=stmt-nodes, relation="syntax-child", direction=descendant, domain=reserve-ids);
+let res-in-stmt-desc = select b.block as block, b.pos as r_pos, d.related as res_id from block-stmts as b join stmt-res-desc as d on b.stmt = d.id;
+let res-in-stmt-self = select b.block as block, b.pos as r_pos, r.id as res_id from block-stmts as b join reserve-ids as r on b.stmt = r.id;
+let reserve-positions = union(left=res-in-stmt-desc, right=res-in-stmt-self);
+
+let decl-positions = select b.block as decl_block, b.pos as d_pos, u.id as call_id, u.fn_id as fn_id, u.name as name, u.ctor as ctor, u.file as file, u.span as span from block-stmts as b join unreserved-locals as u on b.stmt = u.decl_stmt;
+
+let local-loop-pairs-raw = select d.call_id as call_id, d.fn_id as fn_id, d.name as name, d.ctor as ctor, d.file as file, d.span as span, d.decl_block as decl_block, d.d_pos as d_pos, p.loop_id as loop_id from decl-positions as d join pushed-in-loop as p on d.fn_id = p.fn_id and d.name = p.name;
+let local-loops-after-decl-raw = select l.call_id as call_id, l.fn_id as fn_id, l.name as name, l.ctor as ctor, l.file as file, l.span as span, l.decl_block as decl_block, l.d_pos as d_pos, l.loop_id as loop_id from local-loop-pairs-raw as l join loop-positions as p on l.loop_id = p.loop_id and l.decl_block = p.block where p.l_pos > l.d_pos;
+let local-loops = project(from=local-loops-after-decl-raw, columns=["call_id", "fn_id", "name", "ctor", "file", "span", "decl_block", "d_pos", "loop_id"]);
+
+let local-reserves-raw = select d.call_id as call_id, d.fn_id as fn_id, d.name as name, d.decl_block as decl_block, d.d_pos as d_pos, r.res_id as res_id from decl-positions as d join reserve-calls-fn as r on d.fn_id = r.fn_id and d.name = r.name;
+let valid-reserves-raw = select r.call_id as call_id, r.res_id as res_id from local-reserves-raw as r join reserve-positions as p on r.res_id = p.res_id and r.decl_block = p.block where p.r_pos > r.d_pos;
+let valid-reserves = project(from=valid-reserves-raw, columns=["call_id", "res_id"]);
+let valid-reserve-pos = select v.call_id as call_id, p.block as block, p.r_pos as r_pos from valid-reserves as v join reserve-positions as p on v.res_id = p.res_id;
+
+let local-loop-pos = select l.call_id as call_id, l.loop_id as loop_id, p.block as block, p.l_pos as l_pos from local-loops as l join loop-positions as p on l.loop_id = p.loop_id;
+let pre-reserved-loops-raw = select l.call_id as call_id, l.loop_id as loop_id from local-loop-pos as l join valid-reserve-pos as r on l.call_id = r.call_id and l.block = r.block where r.r_pos < l.l_pos;
+let pre-reserved-loops = project(from=pre-reserved-loops-raw, columns=["call_id", "loop_id"]);
+
+let unreserved-loops = antijoin(left=local-loops, right=pre-reserved-loops, left-on=["call_id", "loop_id"], right-on=["call_id", "loop_id"]);
+let candidates-raw = select call_id as id, name, ctor, file, span from unreserved-loops;
+let candidates = project(from=candidates-raw, columns=["id", "name", "ctor", "file", "span"]);
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test = axis(from=candidates, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=candidates, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Local `{name}` initialized with `{ctor}()` is grown in a loop without `with_capacity(...)` or `.reserve(...)`"
+help = "Pre-size `{name}` with `Vec::with_capacity(...)` / `String::with_capacity(...)` or call `{name}.reserve(...)` before the loop to avoid repeated 2× reallocations and slack capacity."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "unreserved-vec-and-string-grown-in-loop-rejected"
+scenario = "Initializing `Vec::new()` or `String::new()` and pushing into it inside a loop without `.reserve(...)` before the loop is flagged."
+given.files.'src/lib.rs' = '''
+pub fn collect(items: &[&str]) -> (Vec<usize>, String) {
+    let mut lens = Vec::new();
+    let mut joined = String::new();
+    for &s in items {
+        lens.push(s.len());
+        joined.push_str(s);
+    }
+    (lens, joined)
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 2 },
+  { path = "src/lib.rs", line = 3 },
+]
+
+[[scenarios]]
+id = "reserve-after-or-inside-loop-rejected"
+scenario = "Calling `.reserve(...)` after the growing loop or inside the loop itself does not pre-size the buffer and is flagged."
+given.files.'src/lib.rs' = '''
+pub fn reserve_too_late(items: &[u32]) -> Vec<u32> {
+    let mut out = Vec::new();
+    for &x in items {
+        out.push(x);
+    }
+    out.reserve(items.len());
+    out
+}
+
+pub fn reserve_inside_loop(items: &[u32]) -> Vec<u32> {
+    let mut out = Vec::new();
+    for &x in items {
+        out.reserve(1);
+        out.push(x);
+    }
+    out
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 2 },
+  { path = "src/lib.rs", line = 11 },
+]
+
+[[scenarios]]
+id = "with-capacity-reserve-and-non-loop-push-pass"
+scenario = "Using `with_capacity`, calling `.reserve(...)`, pushing only outside loops, and test scopes pass."
+given.files.'src/lib.rs' = '''
+pub fn collect_good(items: &[&str]) -> (Vec<usize>, String, Vec<u32>) {
+    let mut lens = Vec::with_capacity(items.len());
+    let mut joined = String::new();
+    joined.reserve(items.len() * 8);
+    for &s in items {
+        lens.push(s.len());
+        joined.push_str(s);
+    }
+    let mut small = Vec::new();
+    small.push(1);
+    (lens, joined, small)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_push() {
+        let mut out = Vec::new();
+        for i in 0..4 {
+            out.push(i);
+        }
+        assert_eq!(out.len(), 4);
+    }
+}
+'''

@@ -1,0 +1,30 @@
+pattern math-container = f: "function" where f.static_name matches "(?i)^(?:abs|acos|asin|atan|atan2|calc|calc-size|clamp|cos|exp|hypot|log|max|min|mod|pow|random|rem|round|sign|sin|sqrt|tan)$";
+pattern operand = token "dimension-token" | "number-token" | "percentage-token" | "ident-token" | node "function" | "simple-block";
+
+match op: token "delim-token" {
+    ancestor @math-container,
+    prev @operand
+} where op.text in ["+", "-"];
+emit op suppress comments("function-calc-no-unspaced-operator") from "css/stylelint/stylelint-directives";
+
+match op: token "delim-token" {
+    ancestor @math-container,
+    prior @operand,
+    next @operand
+} where op.text in ["+", "-"];
+emit op suppress comments("function-calc-no-unspaced-operator") from "css/stylelint/stylelint-directives";
+
+match num: token "dimension-token" | "number-token" | "percentage-token" {
+    ancestor @math-container,
+    prior @operand,
+    not exists prev token "delim-token",
+    not exists prev token "comma-token",
+    not exists prev token "whitespace-token" { prev token "delim-token" },
+    not exists prev token "whitespace-token" { prev token "comma-token" }
+} where (num.text starts_with "+" or num.text starts_with "-");
+emit num suppress comments("function-calc-no-unspaced-operator") from "css/stylelint/stylelint-directives";
+
+match dim: token "dimension-token" {
+    ancestor @math-container
+} where dim.numeric_suffix matches "-(?:$|[0-9.])";
+emit dim suppress comments("function-calc-no-unspaced-operator") from "css/stylelint/stylelint-directives";

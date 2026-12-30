@@ -1,0 +1,6 @@
+match s: strong {
+    has d: token "strong-delim",
+    not exists prev prv: text where prv.end = s.start and prv.static_name matches "[A-Za-z0-9_]$",
+    not exists next nxt: text where nxt.start = s.end and nxt.static_name matches "^[A-Za-z0-9_]"
+} where d.text != first_in_file(d.text);
+emit d suppress comments("MD050", "strong-style") from "markdown/markdownlint/directives";

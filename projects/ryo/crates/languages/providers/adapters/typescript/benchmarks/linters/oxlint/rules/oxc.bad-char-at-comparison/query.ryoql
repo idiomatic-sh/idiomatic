@@ -1,0 +1,7 @@
+import pattern quoted from "typescript/oxlint/quoted-strings";
+pattern comparison = cmp: "binary-expression" { not exists has lp: token punctuator where lp.text = "(", has s: @quoted } where cmp.op in ["==", "===", "!=", "!=="];
+match n: "call-expression" { callee: "member-expression" { property: c: identifier where c.text = "charAt" }, count(arguments: _) = 1, parent @comparison } where s.string_decoded matches "^..+";
+emit n suppress comments("bad-char-at-comparison") from "typescript/oxlint/eslint-directives";
+
+match n: "call-expression" { callee: "member-expression" { property: c: literal | "template-literal" }, count(arguments: _) = 1, parent @comparison } where c.string_decoded = "charAt" and s.string_decoded matches "^..+";
+emit n suppress comments("bad-char-at-comparison") from "typescript/oxlint/eslint-directives";

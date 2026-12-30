@@ -1,33 +1,22 @@
-//! Physical and vocabulary metadata for parameter fields.
+//! Public contract proof for the description capability service.
 use instrumentation::Off;
-use ryo_relations::catalog::interface::CatalogServicePort as _;
-use ryo_relations::catalog::{schema::ParameterColumn, types::Column};
 use ryo_relations::description::interface::DescriptionServicePort as _;
-use ryo_relations::description::types::ColumnDescription;
-use ryo_relations::terms::types::{Vocabulary, WordBlock};
-use ryo_table::table::types::{CellKind, ColumnName};
+use ryo_relations::description::types::{
+    FieldCode, FieldMultiplicity, MultiValuedFields, PropertySupport, SyntaxProperty,
+    SyntaxPropertyMask,
+};
 
 #[test]
-fn requested_order_and_duplicate_fields_are_preserved() {
-    let catalog = crate::composition::catalog(Off);
-    let fields = [
-        ParameterColumn::Kind,
-        ParameterColumn::Name,
-        ParameterColumn::Kind,
-    ]
-    .map(|column| catalog.field(Column::Parameter(column)));
-    let kind = ColumnDescription {
-        name: ColumnName::from("kind".to_owned()),
-        kind: CellKind::Symbol,
-        words: Vocabulary::Closed(WordBlock::Parameter),
-    };
-    let name = ColumnDescription {
-        name: ColumnName::from("name".to_owned()),
-        kind: CellKind::Symbol,
-        words: Vocabulary::Open,
-    };
+fn public_contract() {
+    let service = ryo_relations::factory::new(Off);
+    let mask = SyntaxPropertyMask::EMPTY | SyntaxProperty::StaticName;
     assert_eq!(
-        catalog.description().describe(fields.into_iter()).0,
-        [kind.clone(), name, kind]
+        service.property_support(mask, SyntaxProperty::StaticName),
+        PropertySupport::Supported
+    );
+    let fields = MultiValuedFields::EMPTY | FieldCode::from(2_u16);
+    assert_eq!(
+        service.field_multiplicity(fields, FieldCode::from(2_u16)),
+        FieldMultiplicity::Multiple
     );
 }

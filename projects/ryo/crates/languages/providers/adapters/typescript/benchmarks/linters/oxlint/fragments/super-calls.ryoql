@@ -1,0 +1,1 @@
+pattern invokes = "call-expression" { callee: super };

@@ -1,0 +1,20 @@
+match f: name | attribute {
+    parent d: element decorator {
+        parent fn: "function-def" | "async-function-def" {
+            ancestor "class-def",
+            not exists ancestor outside("class-def") "function-def" | "async-function-def" | lambda
+        }
+    }
+} where f.qualified_name = "functools.singledispatch" and fn.static_name != "__new__";
+emit d suppress comments("PLE1519") from "python/ruff/noqa-directives";
+
+match call {
+    func: f: name | attribute,
+    parent d: element decorator {
+        parent fn: "function-def" | "async-function-def" {
+            ancestor "class-def",
+            not exists ancestor outside("class-def") "function-def" | "async-function-def" | lambda
+        }
+    }
+} where f.qualified_name = "functools.singledispatch" and fn.static_name != "__new__";
+emit d suppress comments("PLE1519") from "python/ruff/noqa-directives";

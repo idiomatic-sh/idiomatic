@@ -1,0 +1,19 @@
+[[cases]]
+name = "string-of-int-literal"
+files = { "a.go" = "package p\n\nfunc f() string {\n\treturn string(65)\n}\n" }
+expected = [{ file = "a.go", start = 37, end = 47 }]
+
+[[cases]]
+name = "string-of-int-param"
+files = { "a.go" = "package p\n\nfunc f(n int) string {\n\treturn string(n)\n}\n" }
+expected = [{ file = "a.go", start = 42, end = 51 }]
+
+[[cases]]
+name = "string-of-rune-and-bytes-ok"
+files = { "a.go" = "package p\n\nfunc f(r rune, b []byte) string {\n\t_ = string(r)\n\treturn string(b)\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nfunc f(n int) string {\n\t//revive:disable-next-line:string-of-int\n\treturn string(n)\n}\n" }
+expected = []

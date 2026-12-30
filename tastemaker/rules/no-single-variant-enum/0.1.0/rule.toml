@@ -1,0 +1,128 @@
+description = "Forbid non-`#[repr(...)]` Rust `enum` declarations with exactly one variant in production code."
+why = "An `enum` with a single variant (`enum Stage { Only }` or `enum Need { AnyOf(Box<[T]>) }`) encodes dead polymorphism and premature generalization: every caller must qualify or match a variant that can never vary. Replace a single-variant enum with a `struct` (unit, tuple, or named-field) or remove the wrapper altogether. Skips uninhabited 0-variant enums (`enum Never {}`), multi-variant enums, explicit `#[repr(...)]` discriminant/FFI enums, and `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+
+let enums = select id, file from tree where kind = "enum";
+let e-name-nodes = select e.parent as id, e.child as name_node from "syntax-child" as e join enums as en on e.parent = en.id where e.field = "name";
+let e-name-toks = select n.id as id, e.child as tok from e-name-nodes as n join "syntax-child" as e on n.name_node = e.parent;
+let enum-named = select n.id as id, i.file as file, i.span as span, i.text as name from e-name-toks as n join idents as i on n.tok = i.id;
+
+let variant-lists = select id from tree where kind = "variant-list";
+let variants = select id from tree where kind = "variant";
+let enum-vlists = axis(from=enums, relation="syntax-child", direction=child, domain=variant-lists);
+let vlist-variants = axis(from=variant-lists, relation="syntax-child", direction=child, domain=variants);
+let enum-variants = select l.id as enum_id, v.related as variant_id from enum-vlists as l join vlist-variants as v on l.related = v.id;
+let counts = group-count(from=enum-variants, keys=[enum_id], count=n);
+let single-variant = select enum_id as id from counts where n = 1;
+
+let repr-paths = select id from "attribute-path" where name = "repr";
+let repr-meta = select e.parent as id from repr-paths as p join "syntax-child" as e on p.id = e.child;
+let repr-attrs = select e.parent as id from repr-meta as m join "syntax-child" as e on m.id = e.child;
+let repr-owners = select e.parent as id from repr-attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let non-repr-single = antijoin(left=single-variant, right=repr-owners, left-on=["id"], right-on=["id"]);
+
+let candidates = select e.id as id, e.file as file, e.span as span, e.name as name from enum-named as e join non-repr-single as s on e.id = s.id;
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test-raw = axis(from=candidates, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let in-test = select id from in-test-raw;
+let self-test = select c.id as id from candidates as c join tests as t on c.id = t.id;
+let excluded = union(left=in-test, right=self-test);
+let found = antijoin(left=candidates, right=excluded, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Enum `{name}` has only a single variant"
+help = "Replace `{name}` with a `struct` (unit, tuple, or named-field) or remove the dead single-variant enum wrapper."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "single-variant-enums-rejected"
+scenario = "Unit, tuple, and struct-variant enums with exactly one variant are flagged."
+given.files.'src/types.rs' = '''
+pub enum Stage {
+    Only,
+}
+
+enum Wrapper {
+    Inner(u32),
+}
+
+pub enum Reader {
+    Declared { id: u32 },
+}
+'''
+then.findings = [
+  { path = "src/types.rs", line = 1 },
+  { path = "src/types.rs", line = 5 },
+  { path = "src/types.rs", line = 9 },
+]
+
+[[scenarios]]
+id = "multi-variant-uninhabited-repr-and-test-enums-pass"
+scenario = "Multi-variant enums, 0-variant uninhabited enums, `#[repr(...)]` discriminant enums, structs, and `#[cfg(test)]` enums pass."
+given.files.'src/types.rs' = '''
+pub enum Direction {
+    Left,
+    Right,
+}
+
+pub enum Never {}
+
+#[repr(u16)]
+pub enum Discriminant {
+    Only,
+}
+
+pub struct Marker;
+
+#[cfg(test)]
+enum DirectTestEnum {
+    Only,
+}
+
+#[cfg(test)]
+mod tests {
+    enum ModTestEnum {
+        Only(usize),
+    }
+}
+'''

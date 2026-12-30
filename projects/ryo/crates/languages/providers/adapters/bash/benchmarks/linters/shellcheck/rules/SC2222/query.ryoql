@@ -1,0 +1,8 @@
+match second_item: "case-item" {
+    parent "case-statement",
+    value: p2: _,
+    first after first_item: "case-item" {
+        value: p1: _
+    }
+} where p1.expression_key = p2.expression_key;
+emit p2 suppress comments("SC2222") from "bash/shellcheck/shellcheck-directives";

@@ -1,0 +1,65 @@
+pattern ok_pat = "tuple-struct-pat" | "record-pat" {
+    path: p: path {
+        segment: "path-segment" {
+            "name-ref": ok_nr: "name-ref" where ok_nr.text = "Ok"
+        }
+    }
+};
+
+pattern silent_jump = "continue-expr" | "break-expr" {
+    not exists ancestor "for-expr" | "while-expr" | "loop-expr" | "fn" | "closure-expr" {
+        ancestor "let-else" | "if-expr"
+    }
+};
+
+pattern silent_ret = "return-expr" {
+    not exists has "call-expr" {
+        has pe: "path-expr" where pe.qualified_name in ["Err", "Result::Err", "core::result::Result::Err", "std::result::Result::Err"]
+    }
+};
+
+match m: "method-call-expr" {
+    "name-ref": nr: "name-ref" where nr.text in ["ok", "r#ok"],
+    "arg-list": "arg-list" { not exists args: _ }
+};
+emit m;
+
+match p: path {
+    not exists parent path,
+    segment: "path-segment" {
+        "name-ref": nr: "name-ref" where nr.text in ["ok", "r#ok"]
+    }
+} where (p.qualified_name in ["Result::ok", "core::result::Result::ok", "std::result::Result::ok"]
+    or p.qualified_name ends_with "::Result::ok");
+emit p;
+
+match p: path {
+    not exists parent path,
+    segment: "path-segment" {
+        "name-ref": nr: "name-ref" where nr.text in ["ok", "r#ok"]
+    },
+    qualifier: path {
+        segment: "path-segment" {
+            has "type-anchor" {
+                has pt: "path-type" where pt.qualified_name in ["Result", "core::result::Result", "std::result::Result"]
+            }
+        }
+    }
+};
+emit p;
+
+match "let-stmt" {
+    pat: root_pat: @ok_pat,
+    "let-else": "let-else" {
+        contains @silent_jump
+    }
+};
+emit root_pat;
+
+match "let-stmt" {
+    pat: root_pat: @ok_pat,
+    "let-else": "let-else" {
+        contains @silent_ret
+    }
+};
+emit root_pat;

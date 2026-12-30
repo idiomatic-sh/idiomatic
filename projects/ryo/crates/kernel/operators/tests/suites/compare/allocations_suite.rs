@@ -1,2 +1,3 @@
-//! Native allocations suite.
-mod allocations;
+//! Allocation suite wrapper for `compare`.
+
+pub(crate) mod allocations;

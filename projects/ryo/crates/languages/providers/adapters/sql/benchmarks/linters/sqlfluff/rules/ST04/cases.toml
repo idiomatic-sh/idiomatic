@@ -1,0 +1,14 @@
+[[cases]]
+name = "nested-case-in-else"
+files = { "a.sql" = "SELECT CASE WHEN a = 1 THEN 1 ELSE CASE WHEN a = 2 THEN 2 END END AS x FROM t;\n" }
+expected = [{ file = "a.sql", start = 35, end = 61 }]
+
+[[cases]]
+name = "flattened-case-ok"
+files = { "a.sql" = "SELECT CASE WHEN a = 1 THEN 1 WHEN a = 2 THEN 2 END AS x FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT CASE WHEN a = 1 THEN 1 ELSE CASE WHEN a = 2 THEN 2 END END AS x FROM t; -- noqa: ST04\n" }
+expected = []

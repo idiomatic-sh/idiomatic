@@ -105,18 +105,20 @@ fn self_time_writes_verified_point_rows_and_keeps_stdout() {
     let mut lines = tsv.lines();
     assert_eq!(
         lines.next(),
-        Some("corpus\tcategory\tname\tself_wall_ms\tself_cpu_ms\tcalls\trows_out")
+        Some(
+            "corpus\tcategory\tname\tself_wall_ms\tself_cpu_ms\tcalls\trows_out\tcount_name\tcount_total"
+        )
     );
     let point = lines
         .find(|line| line.contains("\tpoint\ttable.row_lookup.build\t"))
         .expect("profiled captured point");
     let fields: Vec<_> = point.split('\t').collect();
-    assert_eq!(fields.len(), 7);
+    assert_eq!(fields.len(), 9);
     assert_eq!(fields[0], fixture().to_string_lossy());
     for clock in &fields[3..5] {
         assert!(clock.parse::<f64>().is_ok_and(|ms| ms >= 0.0_f64));
     }
-    assert_eq!(&fields[5..], ["1", "1043"]);
+    assert_eq!(&fields[5..7], ["1", "1043"]);
 }
 
 #[cfg(unix)]

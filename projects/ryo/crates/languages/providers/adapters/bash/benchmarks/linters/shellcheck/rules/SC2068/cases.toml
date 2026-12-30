@@ -1,0 +1,23 @@
+[[cases]]
+name = "unquoted-array-expansion"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\narr=(a b)\necho ${arr[@]}\n" }
+expected = [{ rule = "SC2068", file = "case.sh", start = 27, end = 36 }]
+
+[[cases]]
+name = "unquoted-dollar-at"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho $@\n" }
+expected = [{ rule = "SC2068", file = "case.sh", start = 17, end = 19 }]
+
+[[cases]]
+name = "quoted-array-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\narr=(a b)\necho \"${arr[@]}\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\narr=(a b)\n# shellcheck disable=SC2068\necho ${arr[@]}\n" }
+expected = []

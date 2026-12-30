@@ -1,0 +1,19 @@
+[[cases]]
+name = "unnecessary-boolean-case"
+files = { "a.sql" = "SELECT CASE WHEN a > 0 THEN TRUE ELSE FALSE END AS x FROM t;\n" }
+expected = [{ file = "a.sql", start = 7, end = 47 }]
+
+[[cases]]
+name = "multi-when-case-ok"
+files = { "a.sql" = "SELECT CASE WHEN a > 0 THEN TRUE WHEN a < 0 THEN FALSE ELSE TRUE END AS x FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "non-boolean-case-ok"
+files = { "a.sql" = "SELECT CASE WHEN a > 0 THEN 1 ELSE 0 END AS x FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT CASE WHEN a > 0 THEN TRUE ELSE FALSE END AS x FROM t; -- noqa: ST02\n" }
+expected = []

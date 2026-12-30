@@ -1,0 +1,14 @@
+[[cases]]
+name = "bool-param-controls-if"
+files = { "a.go" = "package p\n\nfunc f(flag bool) int {\n\tif flag {\n\t\treturn 1\n\t}\n\treturn 2\n}\n" }
+expected = [{ file = "a.go", start = 18, end = 27 }]
+
+[[cases]]
+name = "bool-param-not-in-if-ok"
+files = { "a.go" = "package p\n\nfunc f(flag bool) bool {\n\treturn !flag\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\n//revive:disable-next-line:flag-parameter\nfunc f(flag bool) int {\n\tif flag {\n\t\treturn 1\n\t}\n\treturn 2\n}\n" }
+expected = []

@@ -1,0 +1,17 @@
+[[cases]]
+name = "test-nonempty-grep-output"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nif [ -n \"$(grep foo file)\" ]; then echo ok; fi\n" }
+expected = [{ rule = "SC2143", file = "case.sh", start = 17, end = 38 }]
+
+[[cases]]
+name = "grep-q-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nif grep -q foo file; then echo ok; fi\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2143\nif [ -n \"$(grep foo file)\" ]; then echo ok; fi\n" }
+expected = []

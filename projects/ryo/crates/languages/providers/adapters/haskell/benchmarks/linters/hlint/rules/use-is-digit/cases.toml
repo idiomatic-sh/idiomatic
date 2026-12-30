@@ -1,0 +1,17 @@
+[[cases]]
+name = "char-range-digit"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo x = x >= '0' && x <= '9'\n" }
+expected = [{ rule = "use-is-digit", file = "Case.hs", start = 26, end = 46 }]
+
+[[cases]]
+name = "is-digit-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nimport Data.Char (isDigit)\nfoo x = isDigit x\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use isDigit\" #-}\nmodule Case where\nfoo x = x >= '0' && x <= '9'\n" }
+expected = []

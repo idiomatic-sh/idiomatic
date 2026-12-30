@@ -1,0 +1,4 @@
+match p: program {
+    not exists has tok: token comment where tok.matches = "^(#!|#\s*shellcheck\s+.*shell=)"
+};
+emit p suppress comments("SC2148") from "bash/shellcheck/shellcheck-directives";

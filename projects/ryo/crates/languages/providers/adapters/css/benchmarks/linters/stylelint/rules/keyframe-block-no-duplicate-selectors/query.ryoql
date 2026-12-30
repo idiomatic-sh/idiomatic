@@ -1,0 +1,11 @@
+match r: "qualified-rule" {
+    parent "block" {
+        parent a: "at-rule"
+    },
+    prelude: p: "prelude",
+    after prev: "qualified-rule" {
+        prelude: pp: "prelude"
+    }
+} where a.static_name matches "(?i)^(?:-[a-z]+-)?keyframes$"
+    and p.expression_key = pp.expression_key;
+emit p suppress comments("keyframe-block-no-duplicate-selectors") from "css/stylelint/stylelint-directives";

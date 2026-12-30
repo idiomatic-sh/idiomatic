@@ -1,0 +1,14 @@
+[[cases]]
+name = "a-worker-handed-back-as-any"
+files = { "src/outbound/inventory/interface.rs" = "//! What the `inventory` port asks of the outside.\n\n/// What a worker of the inventory does.\npub trait InventoryWorker: Send {\n    /// Keeps the sources.\n    fn keep(&mut self, sources: Vec<Source>) -> Result<(), InventoryError>;\n    /// The worker, to be finished.\n    fn into_any(self: Box<Self>) -> Box<dyn std::any::Any + Send>;\n}\n" }
+expected = [{ file = "src/outbound/inventory/interface.rs", start = 273, end = 281 }, { file = "src/outbound/inventory/interface.rs", start = 320, end = 323 }]
+
+[[cases]]
+name = "an-any-held-in-a-port-type"
+files = { "src/outbound/lint_store/types.rs" = "//! The types of the port.\n\n/// What a run read, as the adapter keeps it.\npub struct StoreGeneration(pub std::sync::Arc<dyn std::any::Any + Send + Sync>);\n" }
+expected = [{ file = "src/outbound/lint_store/types.rs", start = 134, end = 137 }]
+
+[[cases]]
+name = "a-typed-worker"
+files = { "src/outbound/rows/interface.rs" = "//! What the `rows` port asks of the outside.\n\n/// What every `rows` adapter implements.\npub trait RowsPort: Send + Sync {\n    /// Starts the answer with its columns.\n    fn begin(&self, columns: &[Heading]);\n    /// One row of the answer.\n    fn row(&self, cells: Cells<'_>);\n}\n" }
+expected = []

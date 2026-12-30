@@ -2,7 +2,7 @@
 //! same time. Rule and operator rows are drill-downs, never additional time.
 use cpu_time::ThreadTime;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::io::{self, Write};
@@ -12,70 +12,86 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use thread_local::ThreadLocal;
 
+thread_local! {
+    static THREAD_ALLOCS: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+}
+
+/// Record one heap allocation of `bytes` on the calling thread for exclusive span attribution.
+///
+/// Intended to be invoked from a global allocator wrapper in benchmark or profiling binaries.
+#[inline]
+pub fn record_thread_alloc(bytes: usize) {
+    let added = u64::try_from(bytes).unwrap_or(u64::MAX);
+    THREAD_ALLOCS.with(|cell| {
+        let (count, total_bytes) = cell.get();
+        cell.set((count.wrapping_add(1), total_bytes.wrapping_add(added)));
+    });
+}
+
+/// Read the cumulative `(alloc_count, alloc_bytes)` recorded on the calling thread.
+#[inline]
+#[must_use]
+pub fn thread_alloc_totals() -> (u64, u64) {
+    THREAD_ALLOCS.with(Cell::get)
+}
+
 /// Disjoint stage names in report order.
-pub const STAGES: [&str; 7] = [
+pub const STAGES: [&str; 11] = [
     "parse_ms",
+    "walk_ms",
     "projection_ms",
     "screen_ms",
     "semantic_ms",
     "bind_ms",
     "publish_ms",
     "other_ms",
+    "compile_ms",
+    "match_ms",
+    "flow_ms",
 ];
 
-/// Assign each point to one stage, including canonical admission and legacy screening.
-#[must_use]
-pub fn classify_stage(point: &str) -> &'static str {
-    if point.contains("publish")
-        || point.contains(".locate")
-        || point.starts_with("report.")
-        || point.contains("::answers::")
-        || point.contains("::report::")
-    {
-        "publish_ms"
-    } else if point.starts_with("screen.")
-        || point.contains("::screen")
-        || point.contains("admission")
-        || point.contains(".screen")
-        || matches!(
-            point,
-            "execute.scan.contents" | "execute.scan.checks" | "execute.scan.demand"
-        )
-    {
-        "screen_ms"
-    } else if point.starts_with("execute.rule.")
-        || point.starts_with("cross_file.evaluate.")
-        || point.starts_with("operators.")
-        || point.starts_with("ryo_operators::")
-        || point.starts_with("ryo_plan::")
-        || point.starts_with("ryo_programs::")
-        || point.starts_with("execute.share.")
-        || point.starts_with("store.tables.")
-        || point.starts_with("table.")
-        || matches!(point, "execute.scan.evaluation" | "execute.carry.gather")
-    {
-        "bind_ms"
-    } else if point.contains("projection")
+/// Helper matching a dotted point suffix cleanly without triggering file-extension lints.
+fn has_point_suffix(point: &str, suffixes: &[&str]) -> bool {
+    point
+        .rsplit_once('.')
+        .is_some_and(|(_, tail)| suffixes.contains(&tail))
+}
+
+/// Classify legacy semantic/projection/parse point names.
+fn classify_legacy_stage(point: &str) -> &'static str {
+    if point.contains("projection")
         || point.contains("syntax_tree")
-        || point.ends_with(".build_arena")
-        || point.ends_with(".attach_leaves")
-        || point.ends_with(".write_tree")
-        || point.ends_with(".write_module")
-        || point.ends_with(".project")
+        || has_point_suffix(
+            point,
+            &[
+                "build_arena",
+                "attach_leaves",
+                "write_tree",
+                "write_module",
+                "project",
+            ],
+        )
         || (point.contains("::outbound::syntax::") && point.contains(".project."))
     {
         "projection_ms"
-    } else if point.ends_with(".read_flow")
-        || point.ends_with(".read_patterns")
-        || point.ends_with(".module_scope")
-        || point.ends_with(".declarations")
-        || point.ends_with(".project_graph")
-        || point.ends_with(".pattern_facts")
-        || point.starts_with("ryo_language::project::")
+    } else if has_point_suffix(
+        point,
+        &[
+            "cfg",
+            "pattern",
+            "comments",
+            "read_flow",
+            "read_patterns",
+            "module_scope",
+            "declarations",
+            "project_graph",
+            "pattern_facts",
+        ],
+    ) || point.starts_with("ryo_language::project::")
         || point.contains(".project.")
         || point.contains("semantic")
         || point.ends_with(".walk.model")
-        || point.starts_with("language.fill.") && point != "language.fill.syntax_tree"
+        || (point.starts_with("language.fill.") && point != "language.fill.syntax_tree")
         || point.starts_with("language.project")
         || point.starts_with("cross_file.population.")
         || matches!(
@@ -109,6 +125,78 @@ pub fn classify_stage(point: &str) -> &'static str {
     }
 }
 
+/// Assign each point to one stage, including direct-walk and direct-match stages.
+#[must_use]
+pub fn classify_stage(point: &str) -> &'static str {
+    if point.contains("::direct_walk::") || point.contains("::walk_runner::") {
+        "walk_ms"
+    } else if point.contains("::direct_match::concepts::compiler::") {
+        "compile_ms"
+    } else if point.contains("::direct_match::concepts::screener::") {
+        "screen_ms"
+    } else if point.contains("::direct_match::concepts::evaluator::") {
+        "publish_ms"
+    } else if point.contains("::direct_match::concepts::flow_reachability::") {
+        "flow_ms"
+    } else if point.contains("::direct_match::") && !point.ends_with(".publish") {
+        "match_ms"
+    } else if point.contains("publish")
+        || point.contains(".locate")
+        || point.starts_with("report.")
+        || point.contains("::answers::")
+        || point.contains("::report::")
+    {
+        "publish_ms"
+    } else if point.starts_with("screen.")
+        || point.contains("::screen")
+        || point.contains("admission")
+        || point.contains(".screen")
+        || matches!(
+            point,
+            "execute.scan.contents" | "execute.scan.checks" | "execute.scan.demand"
+        )
+    {
+        "screen_ms"
+    } else if point.starts_with("execute.rule.")
+        || point.starts_with("cross_file.evaluate.")
+        || point.starts_with("operators.")
+        || point.starts_with("ryo_operators::")
+        || point.starts_with("ryo_plan::")
+        || point.starts_with("ryo_ryoql::")
+        || point.starts_with("ryo_programs::")
+        || point.starts_with("execute.share.")
+        || point.starts_with("store.tables.")
+        || point.starts_with("table.")
+        || matches!(point, "execute.scan.evaluation" | "execute.carry.gather")
+    {
+        "bind_ms"
+    } else if point.contains("::syntax_tree::")
+        && has_point_suffix(
+            point,
+            &[
+                "semantic",
+                "early_errors",
+                "cfg",
+                "flow",
+                "comments",
+                "fact",
+                "tokens",
+            ],
+        )
+    {
+        "semantic_ms"
+    } else if point.contains("::syntax_tree::")
+        && has_point_suffix(
+            point,
+            &["parse", "lex", "build_green", "dialect", "storage"],
+        )
+    {
+        "parse_ms"
+    } else {
+        classify_legacy_stage(point)
+    }
+}
+
 /// Summed observations across completed roots on all participating threads.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Totals {
@@ -116,6 +204,10 @@ pub struct Totals {
     pub self_wall_ns: u128,
     /// Calling thread CPU nanoseconds excluding direct children.
     pub self_cpu_ns: u128,
+    /// Heap allocation count on the calling thread excluding direct children.
+    pub self_alloc_count: u128,
+    /// Heap bytes allocated on the calling thread excluding direct children.
+    pub self_alloc_bytes: u128,
     /// Number of closed spans.
     pub calls: u64,
     /// Sum of reported `rows_out` counters.
@@ -126,6 +218,8 @@ impl Totals {
     fn add(&mut self, other: Self) {
         self.self_wall_ns += other.self_wall_ns;
         self.self_cpu_ns += other.self_cpu_ns;
+        self.self_alloc_count += other.self_alloc_count;
+        self.self_alloc_bytes += other.self_alloc_bytes;
         self.calls += other.calls;
         self.rows_out += other.rows_out;
     }
@@ -134,12 +228,14 @@ impl Totals {
 /// Stable ordered views of a completed profile.
 #[derive(Debug, Default)]
 pub struct Snapshot {
-    /// All seven stages, including empty ones.
+    /// All stages, including empty ones.
     pub stages: BTreeMap<&'static str, Totals>,
     /// Binding dispatch and direct rule work by canonical ordinal.
     pub rules: BTreeMap<u64, Totals>,
     /// Operator measurements keyed by phase and operator.
     pub operators: BTreeMap<&'static str, Totals>,
+    /// Named measurements by original point and counter, including zero totals.
+    pub counts: BTreeMap<(&'static str, &'static str), u128>,
     /// Every original point.
     pub points: BTreeMap<&'static str, Totals>,
 }
@@ -149,12 +245,24 @@ fn millis(ns: u128) -> String {
 }
 
 impl Snapshot {
+    /// Identify likely inner-loop spans after merging all workers.
+    pub fn hot_points(&self) -> impl Iterator<Item = (&'static str, u64)> + '_ {
+        self.points
+            .iter()
+            .filter(|(_, t)| t.calls > 1_000_000)
+            .map(|(&name, t)| (name, t.calls))
+    }
+
     /// Write one corpus as tab-separated rows, optionally starting a new report.
     ///
     /// # Errors
     /// Returns write errors or invalid TSV fields.
     pub fn write_tsv(&self, mut out: impl Write, corpus: &str, header: bool) -> io::Result<()> {
-        if corpus.contains(['\t', '\r', '\n'])
+        if self
+            .counts
+            .keys()
+            .any(|(_, name)| name.contains(['\t', '\r', '\n']))
+            || corpus.contains(['\t', '\r', '\n'])
             || self
                 .points
                 .keys()
@@ -168,13 +276,13 @@ impl Snapshot {
         if header {
             writeln!(
                 out,
-                "corpus\tcategory\tname\tself_wall_ms\tself_cpu_ms\tcalls\trows_out"
+                "corpus\tcategory\tname\tself_wall_ms\tself_cpu_ms\tcalls\trows_out\tcount_name\tcount_total"
             )?;
         }
         let mut row = |category: &str, name: &str, t: &Totals| {
             writeln!(
                 out,
-                "{corpus}\t{category}\t{name}\t{}\t{}\t{}\t{}",
+                "{corpus}\t{category}\t{name}\t{}\t{}\t{}\t{}\t\t",
                 millis(t.self_wall_ns),
                 millis(t.self_cpu_ns),
                 t.calls,
@@ -193,6 +301,36 @@ impl Snapshot {
         for (name, t) in &self.points {
             row("point", name, t)?;
         }
+        for ((point, name), total) in &self.counts {
+            writeln!(out, "{corpus}\tcount\t{point}\t0\t0\t0\t0\t{name}\t{total}")?;
+        }
+        let mut alloc_rows = |category: &str, name: &str, t: &Totals| -> io::Result<()> {
+            if t.self_alloc_count > 0 || t.self_alloc_bytes > 0 {
+                writeln!(
+                    out,
+                    "{corpus}\t{category}\t{name}\t0\t0\t{}\t0\tself_alloc_count\t{}",
+                    t.calls, t.self_alloc_count
+                )?;
+                writeln!(
+                    out,
+                    "{corpus}\t{category}\t{name}\t0\t0\t{}\t0\tself_alloc_bytes\t{}",
+                    t.calls, t.self_alloc_bytes
+                )?;
+            }
+            Ok(())
+        };
+        for (stage, t) in &self.stages {
+            alloc_rows("alloc", stage, t)?;
+        }
+        for (ordinal, t) in &self.rules {
+            alloc_rows("alloc_rule", &ordinal.to_string(), t)?;
+        }
+        for (name, t) in &self.operators {
+            alloc_rows("alloc_operator", name, t)?;
+        }
+        for (point, t) in &self.points {
+            alloc_rows("alloc_point", point, t)?;
+        }
         Ok(())
     }
 }
@@ -201,12 +339,17 @@ impl Snapshot {
 struct Frame {
     child_wall_ns: u128,
     child_cpu_ns: u128,
+    child_alloc_count: u128,
+    child_alloc_bytes: u128,
+    child_overhead_wall_ns: u128,
+    child_overhead_cpu_ns: u128,
     // Only the binding and its rule-owned spans contribute to the rule view.
     rule: Totals,
 }
 
 #[derive(Default)]
 struct ThreadStats {
+    counts: HashMap<(&'static str, &'static str), u128>,
     points: HashMap<&'static str, Totals>,
     rules: HashMap<u64, Totals>,
 }
@@ -216,22 +359,98 @@ struct Local {
     stack: Vec<Frame>,
     pending: ThreadStats,
     published: Arc<Mutex<ThreadStats>>,
+    leaf_depth: usize,
+    leaf_counter: u64,
+    leaf_sampling: bool,
+    leaf_scale: u128,
+}
+
+#[derive(Clone, Copy)]
+struct LeafScale {
+    self_scale: u128,
+    parent_scale: u128,
+    own_overhead_wall: u128,
+    own_overhead_cpu: u128,
+    is_outer_sampled: bool,
+}
+
+#[derive(Clone, Copy)]
+struct SpanMetrics {
+    wall: u128,
+    cpu: u128,
+    alloc_count: u128,
+    alloc_bytes: u128,
 }
 
 impl Local {
+    #[cfg(test)]
     fn finish(&mut self, point: &'static str, wall: u128, cpu: u128, counts: &[MeasurementCount]) {
+        self.finish_with_allocs(
+            point,
+            SpanMetrics {
+                wall,
+                cpu,
+                alloc_count: 0,
+                alloc_bytes: 0,
+            },
+            counts,
+        );
+    }
+
+    fn finish_with_allocs(
+        &mut self,
+        point: &'static str,
+        metrics: SpanMetrics,
+        counts: &[MeasurementCount],
+    ) {
+        self.finish_scaled(
+            point,
+            metrics,
+            counts,
+            LeafScale {
+                self_scale: 1,
+                parent_scale: 1,
+                own_overhead_wall: 0,
+                own_overhead_cpu: 0,
+                is_outer_sampled: false,
+            },
+        );
+    }
+
+    fn finish_scaled(
+        &mut self,
+        point: &'static str,
+        metrics: SpanMetrics,
+        counts: &[MeasurementCount],
+        scale: LeafScale,
+    ) {
         let Some(mut frame) = self.stack.pop() else {
             return;
         };
+        let self_wall_net = metrics
+            .wall
+            .saturating_sub(frame.child_wall_ns)
+            .saturating_sub(scale.own_overhead_wall);
+        let self_cpu_net = metrics
+            .cpu
+            .saturating_sub(frame.child_cpu_ns)
+            .saturating_sub(scale.own_overhead_cpu);
+        let self_alloc_count_net = metrics.alloc_count.saturating_sub(frame.child_alloc_count);
+        let self_alloc_bytes_net = metrics.alloc_bytes.saturating_sub(frame.child_alloc_bytes);
         let mut span = Totals {
-            self_wall_ns: wall.saturating_sub(frame.child_wall_ns),
-            self_cpu_ns: cpu.saturating_sub(frame.child_cpu_ns),
+            self_wall_ns: self_wall_net.saturating_mul(scale.self_scale),
+            self_cpu_ns: self_cpu_net.saturating_mul(scale.self_scale),
+            self_alloc_count: self_alloc_count_net.saturating_mul(scale.self_scale),
+            self_alloc_bytes: self_alloc_bytes_net.saturating_mul(scale.self_scale),
             calls: 1,
             rows_out: 0,
         };
         let mut ordinal = None;
         for count in counts {
-            match <&str>::from(count.name) {
+            let name = <&str>::from(count.name);
+            *self.pending.counts.entry((point, name)).or_default() +=
+                u128::from(u64::from(count.value));
+            match name {
                 "rows_out" => {
                     span.rows_out += u128::from(u64::from(count.value));
                     // A program reports its final output after publication. Its
@@ -257,19 +476,70 @@ impl Local {
             parent.rule.add(span);
             parent.rule.add(frame.rule);
         }
+        let total_overhead_wall = frame
+            .child_overhead_wall_ns
+            .saturating_add(scale.own_overhead_wall);
+        let total_overhead_cpu = frame
+            .child_overhead_cpu_ns
+            .saturating_add(scale.own_overhead_cpu);
         if let Some(parent) = self.stack.last_mut() {
-            parent.child_wall_ns += wall;
-            parent.child_cpu_ns += cpu;
+            if scale.is_outer_sampled {
+                let net_wall = metrics.wall.saturating_sub(total_overhead_wall);
+                let net_cpu = metrics.cpu.saturating_sub(total_overhead_cpu);
+                parent.child_wall_ns += net_wall
+                    .saturating_mul(scale.parent_scale)
+                    .saturating_add(total_overhead_wall);
+                parent.child_cpu_ns += net_cpu
+                    .saturating_mul(scale.parent_scale)
+                    .saturating_add(total_overhead_cpu);
+                parent.child_alloc_count += metrics.alloc_count.saturating_mul(scale.parent_scale);
+                parent.child_alloc_bytes += metrics.alloc_bytes.saturating_mul(scale.parent_scale);
+            } else if scale.parent_scale > 0 {
+                parent.child_wall_ns += metrics.wall.saturating_mul(scale.parent_scale);
+                parent.child_cpu_ns += metrics.cpu.saturating_mul(scale.parent_scale);
+                parent.child_alloc_count += metrics.alloc_count.saturating_mul(scale.parent_scale);
+                parent.child_alloc_bytes += metrics.alloc_bytes.saturating_mul(scale.parent_scale);
+                parent.child_overhead_wall_ns += total_overhead_wall;
+                parent.child_overhead_cpu_ns += total_overhead_cpu;
+            }
         } else {
             let mut shared = self
                 .published
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for (key, total) in self.pending.counts.drain() {
+                *shared.counts.entry(key).or_default() += total;
+            }
             for (name, total) in self.pending.points.drain() {
                 shared.points.entry(name).or_default().add(total);
             }
             for (ordinal, total) in self.pending.rules.drain() {
                 shared.rules.entry(ordinal).or_default().add(total);
+            }
+        }
+    }
+
+    fn record_unsampled_leaf(&mut self, point: &'static str, counts: &[MeasurementCount]) {
+        let entry = self.pending.points.entry(point).or_default();
+        entry.calls += 1;
+        for count in counts {
+            let name = <&str>::from(count.name);
+            *self.pending.counts.entry((point, name)).or_default() +=
+                u128::from(u64::from(count.value));
+            if name == "rows_out" {
+                entry.rows_out += u128::from(u64::from(count.value));
+            }
+        }
+        if self.stack.is_empty() {
+            let mut shared = self
+                .published
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for (key, total) in self.pending.counts.drain() {
+                *shared.counts.entry(key).or_default() += total;
+            }
+            for (name, total) in self.pending.points.drain() {
+                shared.points.entry(name).or_default().add(total);
             }
         }
     }
@@ -298,17 +568,53 @@ impl std::error::Error for ExclusiveError {}
 
 struct Registry {
     owner_id: u64,
+    epoch: Instant,
+    leaf_stride: u64,
+    leaf_overhead_wall_ns: u128,
+    leaf_overhead_cpu_ns: u128,
     open_roots: AtomicUsize,
     abandoned_roots: AtomicUsize,
     locals: ThreadLocal<RefCell<Local>>,
     threads: Mutex<Vec<Arc<Mutex<ThreadStats>>>>,
 }
 
-impl Default for Registry {
-    fn default() -> Self {
+fn calibrate_clock_overhead() -> (u128, u128) {
+    let mut walls = [0_u128; 16];
+    let mut cpus = [0_u128; 16];
+    for i in 0..16 {
+        let mut w_acc = 0_u128;
+        let mut c_acc = 0_u128;
+        for _ in 0..64 {
+            let w0 = Instant::now();
+            let c0 = ThreadTime::now();
+            let c1 = c0.try_elapsed().map_or(0, |d| d.as_nanos());
+            let w1 = w0.elapsed().as_nanos();
+            w_acc += w1;
+            c_acc += c1;
+        }
+        walls[i] = w_acc / 64;
+        cpus[i] = c_acc / 64;
+    }
+    walls.sort_unstable();
+    cpus.sort_unstable();
+    (walls[4], cpus[4])
+}
+
+impl Registry {
+    fn with_leaf_stride(leaf_stride: u64) -> Self {
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+        let stride = leaf_stride.max(1);
+        let (leaf_overhead_wall_ns, leaf_overhead_cpu_ns) = if stride > 1 {
+            calibrate_clock_overhead()
+        } else {
+            (0, 0)
+        };
         Self {
             owner_id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            epoch: Instant::now(),
+            leaf_stride: stride,
+            leaf_overhead_wall_ns,
+            leaf_overhead_cpu_ns,
             open_roots: AtomicUsize::new(0),
             abandoned_roots: AtomicUsize::new(0),
             locals: ThreadLocal::new(),
@@ -317,11 +623,23 @@ impl Default for Registry {
     }
 }
 
+impl Default for Registry {
+    fn default() -> Self {
+        Self::with_leaf_stride(1)
+    }
+}
+
 /// Clones share an invocation. Each thread owns its open stack and pending totals.
 #[derive(Clone, Default)]
 pub struct ExclusiveProfiler(Arc<Registry>);
 
 impl ExclusiveProfiler {
+    /// Construct a profiler that times one out of every `stride` outer `measure_leaf`
+    /// subtrees (scaling its wall/CPU time by `stride`) while counting every call exactly.
+    #[must_use]
+    pub fn with_leaf_stride(stride: u64) -> Self {
+        Self(Arc::new(Registry::with_leaf_stride(stride)))
+    }
     fn local(&self) -> &RefCell<Local> {
         self.0.locals.get_or(|| {
             let local = Local::default();
@@ -358,6 +676,7 @@ impl ExclusiveProfiler {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             stats.points.clear();
+            stats.counts.clear();
             stats.rules.clear();
         }
         Ok(())
@@ -390,6 +709,9 @@ impl ExclusiveProfiler {
             let stats = thread
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for (&key, &amount) in &stats.counts {
+                *report.counts.entry(key).or_default() += amount;
+            }
             for (&point, &total) in &stats.points {
                 report.points.entry(point).or_default().add(total);
                 report
@@ -422,6 +744,8 @@ pub struct Start {
     point: &'static str,
     wall: Instant,
     cpu: ThreadTime,
+    alloc_count: u64,
+    alloc_bytes: u64,
     depth: usize,
 }
 
@@ -439,15 +763,121 @@ impl Drop for Guard<'_> {
     }
 }
 
+struct LeafGuard<'a> {
+    profiler: &'a ExclusiveProfiler,
+    start: Option<Start>,
+    outer_wall: Option<Instant>,
+    outer_cpu: Option<ThreadTime>,
+    counts: &'a [MeasurementCount],
+    self_scale: u128,
+    parent_scale: u128,
+    is_outer_sampled: bool,
+}
+
+impl Drop for LeafGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(start) = self.start.take() {
+            let abandon = || {
+                self.profiler
+                    .0
+                    .abandoned_roots
+                    .fetch_add(1, Ordering::Release);
+            };
+            let cpu = start.cpu.try_elapsed();
+            let wall = start.wall.elapsed().as_nanos();
+            let (end_alloc_count, end_alloc_bytes) = thread_alloc_totals();
+            let alloc_count = u128::from(end_alloc_count.wrapping_sub(start.alloc_count));
+            let alloc_bytes = u128::from(end_alloc_bytes.wrapping_sub(start.alloc_bytes));
+            let nested = self.outer_wall.is_some();
+            if let Ok(mut local) = self.profiler.local().try_borrow_mut() {
+                local.leaf_depth = local.leaf_depth.saturating_sub(1);
+                if local.leaf_depth == 0 {
+                    local.leaf_sampling = false;
+                    local.leaf_scale = 0;
+                }
+                if local.stack.len() == start.depth
+                    && let Ok(cpu) = cpu
+                {
+                    local.finish_scaled(
+                        start.point,
+                        SpanMetrics {
+                            wall,
+                            cpu: cpu.as_nanos(),
+                            alloc_count,
+                            alloc_bytes,
+                        },
+                        self.counts,
+                        LeafScale {
+                            self_scale: self.self_scale,
+                            parent_scale: if nested { 0 } else { self.parent_scale },
+                            own_overhead_wall: self.profiler.0.leaf_overhead_wall_ns,
+                            own_overhead_cpu: self.profiler.0.leaf_overhead_cpu_ns,
+                            is_outer_sampled: self.is_outer_sampled,
+                        },
+                    );
+                    if nested
+                        && let (Some(ow), Some(oc)) = (self.outer_wall, self.outer_cpu)
+                        && let Some(parent) = local.stack.last_mut()
+                    {
+                        let outer_cpu_ns = oc.try_elapsed().map_or(0, |d| d.as_nanos());
+                        let outer_wall_ns = ow.elapsed().as_nanos();
+                        parent.child_wall_ns += outer_wall_ns;
+                        parent.child_cpu_ns += outer_cpu_ns;
+                        parent.child_alloc_count += alloc_count;
+                        parent.child_alloc_bytes += alloc_bytes;
+                    }
+                    if let Some(parent) = local.stack.last_mut() {
+                        let (after_count, after_bytes) = thread_alloc_totals();
+                        parent.child_alloc_count +=
+                            u128::from(after_count.wrapping_sub(end_alloc_count));
+                        parent.child_alloc_bytes +=
+                            u128::from(after_bytes.wrapping_sub(end_alloc_bytes));
+                    }
+                } else {
+                    abandon();
+                    if local.stack.len() >= start.depth {
+                        local.stack.truncate(start.depth - 1);
+                    }
+                    if local.stack.is_empty() {
+                        local.pending = ThreadStats::default();
+                    }
+                }
+                if local.stack.is_empty() {
+                    self.profiler.0.open_roots.fetch_sub(1, Ordering::Release);
+                }
+            } else {
+                abandon();
+            }
+        } else if let Ok(mut local) = self.profiler.local().try_borrow_mut() {
+            local.leaf_depth = local.leaf_depth.saturating_sub(1);
+            if local.leaf_depth == 0 {
+                local.leaf_sampling = false;
+                local.leaf_scale = 0;
+            }
+        }
+    }
+}
+
 impl Instruments for ExclusiveProfiler {
     type Start = Start;
 
     fn enter(&self, point: PointName) -> Start {
+        let (before_count, before_bytes) = thread_alloc_totals();
         let mut local = self.local().borrow_mut();
         if local.stack.is_empty() {
             self.0.open_roots.fetch_add(1, Ordering::AcqRel);
         }
         local.stack.push(Frame::default());
+        let (alloc_count, alloc_bytes) = thread_alloc_totals();
+        if let Some(parent) = local
+            .stack
+            .len()
+            .checked_sub(2)
+            .and_then(|idx| local.stack.get_mut(idx))
+        {
+            parent.child_alloc_count += u128::from(alloc_count.wrapping_sub(before_count));
+            parent.child_alloc_bytes += u128::from(alloc_bytes.wrapping_sub(before_bytes));
+        }
         Start {
             thread_bound: PhantomData,
             owner_id: self.0.owner_id,
@@ -455,6 +885,8 @@ impl Instruments for ExclusiveProfiler {
             depth: local.stack.len(),
             wall: Instant::now(),
             cpu: ThreadTime::now(),
+            alloc_count,
+            alloc_bytes,
         }
     }
 
@@ -468,6 +900,9 @@ impl Instruments for ExclusiveProfiler {
         }
         let cpu = start.cpu.try_elapsed();
         let wall = start.wall.elapsed().as_nanos();
+        let (end_alloc_count, end_alloc_bytes) = thread_alloc_totals();
+        let alloc_count = u128::from(end_alloc_count.wrapping_sub(start.alloc_count));
+        let alloc_bytes = u128::from(end_alloc_bytes.wrapping_sub(start.alloc_bytes));
         let Ok(mut local) = self.local().try_borrow_mut() else {
             abandon();
             return;
@@ -479,7 +914,21 @@ impl Instruments for ExclusiveProfiler {
         if let Ok(cpu) = cpu
             && local.stack.len() == start.depth
         {
-            local.finish(start.point, wall, cpu.as_nanos(), counts);
+            local.finish_with_allocs(
+                start.point,
+                SpanMetrics {
+                    wall,
+                    cpu: cpu.as_nanos(),
+                    alloc_count,
+                    alloc_bytes,
+                },
+                counts,
+            );
+            if let Some(parent) = local.stack.last_mut() {
+                let (after_count, after_bytes) = thread_alloc_totals();
+                parent.child_alloc_count += u128::from(after_count.wrapping_sub(end_alloc_count));
+                parent.child_alloc_bytes += u128::from(after_bytes.wrapping_sub(end_alloc_bytes));
+            }
         } else {
             // A panic can skip manual leaves inside a guarded span. Discard
             // that subtree on unwind and treat out-of-order exits identically.
@@ -509,7 +958,7 @@ impl Instruments for ExclusiveProfiler {
     }
 
     fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
-        self.measure(point, operation)
+        self.measure_leaf_with_counts(point, &[], operation)
     }
 
     fn measure_leaf_with_counts<T>(
@@ -518,10 +967,59 @@ impl Instruments for ExclusiveProfiler {
         counts: &[MeasurementCount],
         operation: impl FnOnce() -> T,
     ) -> T {
-        self.measure_with_counts(point, counts, operation)
+        let stride = self.0.leaf_stride;
+        if stride <= 1 {
+            return self.measure_with_counts(point, counts, operation);
+        }
+        let (sample, self_scale, parent_scale, is_outer, outer_wall, outer_cpu) = {
+            let mut local = self.local().borrow_mut();
+            let is_outer = local.leaf_depth == 0;
+            let (ow, oc) = if !is_outer && local.leaf_sampling {
+                (Some(Instant::now()), Some(ThreadTime::now()))
+            } else {
+                (None, None)
+            };
+            if is_outer {
+                let c = local.leaf_counter;
+                local.leaf_counter = c.wrapping_add(1);
+                let hit = c.is_multiple_of(stride);
+                local.leaf_sampling = hit;
+                local.leaf_scale = if hit { u128::from(stride) } else { 0 };
+            }
+            local.leaf_depth += 1;
+            let s = local.leaf_sampling;
+            let scale = local.leaf_scale;
+            if !s {
+                let (before_count, before_bytes) = thread_alloc_totals();
+                local.record_unsampled_leaf(point.into(), counts);
+                if let Some(parent) = local.stack.last_mut() {
+                    let (after_count, after_bytes) = thread_alloc_totals();
+                    parent.child_alloc_count += u128::from(after_count.wrapping_sub(before_count));
+                    parent.child_alloc_bytes += u128::from(after_bytes.wrapping_sub(before_bytes));
+                }
+            }
+            (s, scale, if is_outer { scale } else { 1 }, is_outer, ow, oc)
+        };
+        let start = sample.then(|| self.enter(point));
+        let _guard = LeafGuard {
+            profiler: self,
+            start,
+            outer_wall,
+            outer_cpu,
+            counts,
+            self_scale,
+            parent_scale,
+            is_outer_sampled: sample && is_outer,
+        };
+        operation()
     }
 
     fn outcome(&self, _: PointName, _: OutcomeName) {}
+
+    #[inline]
+    fn now_ns(&self) -> u64 {
+        u64::try_from(self.0.epoch.elapsed().as_nanos()).unwrap_or(u64::MAX)
+    }
 }
 
 #[cfg(test)]
@@ -621,6 +1119,9 @@ mod tests {
             assert_eq!(classify_stage(&format!("{prefix}{point}")), "projection_ms");
         }
         for point in [
+            "passes::flow.cfg",
+            "passes::context.pattern",
+            "passes::context.comments",
             "passes::flow::FlowOxcReader.project_graph",
             "passes::patterns::PatternsOxcReader.pattern_facts",
         ] {
@@ -689,15 +1190,58 @@ mod tests {
     }
 
     #[test]
+    fn named_counts_merge_across_workers_and_warn_only_above_limit() {
+        let profiler = ExclusiveProfiler::default();
+        let point = "ryo_engine::direct_walk::service.walk";
+        std::thread::scope(|scope| {
+            for amount in [2, 3] {
+                let kit = &profiler;
+                scope.spawn(move || {
+                    kit.leave(
+                        kit.enter(point.into()),
+                        &[
+                            MeasurementCount {
+                                name: "tokens_delivered".into(),
+                                value: amount.into(),
+                            },
+                            MeasurementCount {
+                                name: "subtrees_skipped".into(),
+                                value: 0.into(),
+                            },
+                        ],
+                    );
+                });
+            }
+        });
+        let mut report = profiler.snapshot().unwrap();
+        assert_eq!(report.stages["walk_ms"].calls, 2);
+        assert_eq!(report.stages["parse_ms"].calls, 0);
+        assert_eq!(report.counts[&(point, "tokens_delivered")], 5);
+        let mut tsv = Vec::new();
+        report.write_tsv(&mut tsv, "test", true).unwrap();
+        let text = String::from_utf8(tsv).unwrap();
+        assert!(text.contains("\ttokens_delivered\t5\n"));
+        assert!(text.contains("\tsubtrees_skipped\t0\n"));
+        report.points.get_mut(point).unwrap().calls = 1_000_000;
+        assert_eq!(report.hot_points().count(), 0);
+        report.points.get_mut(point).unwrap().calls += 1;
+        assert_eq!(report.hot_points().next(), Some((point, 1_000_001)));
+    }
+
+    #[test]
     fn stages_partition_both_engine_vocabularies() {
         for (point, stage) in [
             "rust.walk.syntax",
+            "ryo_engine::direct_walk::service",
             "tree.write.present",
             "screen.checks.exact",
             "python.walk.model",
             "operators.kernel.base",
             "cross_file.evaluate.publish",
             "unknown",
+            "ryo_engine::direct_match::concepts::compiler::service",
+            "ryo_engine::direct_match::service",
+            "ryo_engine::direct_match::concepts::flow_reachability::service",
         ]
         .into_iter()
         .zip(STAGES)
@@ -705,7 +1249,24 @@ mod tests {
             assert_eq!(classify_stage(point), stage);
         }
         assert_eq!(classify_stage("engine.admission"), "screen_ms");
+        assert_eq!(
+            classify_stage("ryo_operators::direct_match::concepts::screener::service.literal"),
+            "screen_ms"
+        );
+        assert_eq!(
+            classify_stage("ryo_operators::direct_match::concepts::evaluator::service"),
+            "publish_ms"
+        );
+        assert_eq!(classify_stage("ryo_ryoql::pattern::service"), "bind_ms");
+        assert_eq!(
+            classify_stage("ryo_ryoql::query_tokens::service"),
+            "bind_ms"
+        );
         assert_eq!(classify_stage("bind.run"), "bind_ms");
+        assert_eq!(
+            classify_stage("ryo_engine::shared_flow::service.publish"),
+            "publish_ms"
+        );
     }
 
     #[test]
@@ -790,6 +1351,260 @@ mod tests {
             String::from_utf8(first)
                 .unwrap()
                 .contains("test\trule\t42\t")
+        );
+    }
+
+    #[test]
+    fn exclusive_allocations_subtract_children_and_export_in_tsv() {
+        let profiler = ExclusiveProfiler::default();
+        profiler.measure("ryo_engine::direct_walk::service.root".into(), || {
+            super::record_thread_alloc(64);
+            profiler.measure("rust.walk.syntax".into(), || {
+                super::record_thread_alloc(256);
+                super::record_thread_alloc(512);
+            });
+            super::record_thread_alloc(128);
+        });
+        let report = profiler.snapshot().unwrap();
+        let root = report.points["ryo_engine::direct_walk::service.root"];
+        let child = report.points["rust.walk.syntax"];
+        assert_eq!(root.self_alloc_count, 2);
+        assert_eq!(root.self_alloc_bytes, 192);
+        assert_eq!(child.self_alloc_count, 2);
+        assert_eq!(child.self_alloc_bytes, 768);
+        assert_eq!(report.stages["walk_ms"].self_alloc_bytes, 192);
+        assert_eq!(report.stages["parse_ms"].self_alloc_bytes, 768);
+        let mut tsv = Vec::new();
+        report.write_tsv(&mut tsv, "mem", true).unwrap();
+        let text = String::from_utf8(tsv).unwrap();
+        assert!(text.contains("mem\talloc\tparse_ms\t0\t0\t1\t0\tself_alloc_count\t2\n"));
+        assert!(text.contains("mem\talloc\tparse_ms\t0\t0\t1\t0\tself_alloc_bytes\t768\n"));
+        assert!(
+            text.contains(
+                "mem\talloc_point\trust.walk.syntax\t0\t0\t1\t0\tself_alloc_bytes\t768\n"
+            )
+        );
+    }
+
+    #[test]
+    fn nested_and_sibling_allocations_conserve_exact_totals() {
+        let profiler = ExclusiveProfiler::default();
+        let (before_count, before_bytes) = super::thread_alloc_totals();
+        profiler.measure("ryo_engine::direct_walk::service.root".into(), || {
+            super::record_thread_alloc(10);
+            profiler.measure("rust.walk.syntax".into(), || {
+                super::record_thread_alloc(20);
+                profiler.measure("operators.kernel.base".into(), || {
+                    super::record_thread_alloc(30);
+                    super::record_thread_alloc(40);
+                });
+                super::record_thread_alloc(50);
+            });
+            profiler.measure("tree.write.present".into(), || {
+                super::record_thread_alloc(60);
+            });
+            super::record_thread_alloc(70);
+        });
+        let (after_count, after_bytes) = super::thread_alloc_totals();
+        let expected_count = u128::from(after_count.wrapping_sub(before_count));
+        let expected_bytes = u128::from(after_bytes.wrapping_sub(before_bytes));
+        assert_eq!((expected_count, expected_bytes), (7, 280));
+
+        let report = profiler.snapshot().unwrap();
+        assert_eq!(
+            (
+                report.points["ryo_engine::direct_walk::service.root"].self_alloc_count,
+                report.points["ryo_engine::direct_walk::service.root"].self_alloc_bytes,
+            ),
+            (2, 80)
+        );
+        assert_eq!(
+            (
+                report.points["rust.walk.syntax"].self_alloc_count,
+                report.points["rust.walk.syntax"].self_alloc_bytes,
+            ),
+            (2, 70)
+        );
+        assert_eq!(
+            (
+                report.points["operators.kernel.base"].self_alloc_count,
+                report.points["operators.kernel.base"].self_alloc_bytes,
+            ),
+            (2, 70)
+        );
+        assert_eq!(
+            (
+                report.points["tree.write.present"].self_alloc_count,
+                report.points["tree.write.present"].self_alloc_bytes,
+            ),
+            (1, 60)
+        );
+        assert_eq!(
+            report
+                .points
+                .values()
+                .map(|t| t.self_alloc_count)
+                .sum::<u128>(),
+            expected_count
+        );
+        assert_eq!(
+            report
+                .points
+                .values()
+                .map(|t| t.self_alloc_bytes)
+                .sum::<u128>(),
+            expected_bytes
+        );
+        assert_eq!(
+            report
+                .stages
+                .values()
+                .map(|t| t.self_alloc_count)
+                .sum::<u128>(),
+            expected_count
+        );
+        assert_eq!(
+            report
+                .stages
+                .values()
+                .map(|t| t.self_alloc_bytes)
+                .sum::<u128>(),
+            expected_bytes
+        );
+        assert_eq!(
+            (
+                report.operators["operators.kernel.base"].self_alloc_count,
+                report.operators["operators.kernel.base"].self_alloc_bytes,
+            ),
+            (2, 70)
+        );
+        let mut tsv = Vec::new();
+        report.write_tsv(&mut tsv, "nested", true).unwrap();
+        let text = String::from_utf8(tsv).unwrap();
+        assert!(text.contains(
+            "nested\talloc_operator\toperators.kernel.base\t0\t0\t1\t0\tself_alloc_count\t2\n"
+        ));
+        assert!(text.contains(
+            "nested\talloc_operator\toperators.kernel.base\t0\t0\t1\t0\tself_alloc_bytes\t70\n"
+        ));
+    }
+
+    #[test]
+    fn nested_sampled_leaf_subtracts_child_allocations_from_parent() {
+        let profiler = ExclusiveProfiler::with_leaf_stride(4);
+        profiler.measure("ryo_engine::direct_walk::service.root".into(), || {
+            super::record_thread_alloc(50);
+            for _ in 0..4 {
+                profiler.measure_leaf("ryo_engine::direct_match::service.outer".into(), || {
+                    super::record_thread_alloc(100);
+                    profiler.measure_leaf("rust.walk.syntax".into(), || {
+                        super::record_thread_alloc(200);
+                        super::record_thread_alloc(300);
+                    });
+                });
+            }
+        });
+        let report = profiler.snapshot().unwrap();
+        let root = report.points["ryo_engine::direct_walk::service.root"];
+        let outer = report.points["ryo_engine::direct_match::service.outer"];
+        let inner = report.points["rust.walk.syntax"];
+        assert_eq!((root.self_alloc_count, root.self_alloc_bytes), (1, 50));
+        assert_eq!((outer.self_alloc_count, outer.self_alloc_bytes), (4, 400));
+        assert_eq!((inner.self_alloc_count, inner.self_alloc_bytes), (8, 2000));
+        assert_eq!(
+            report
+                .points
+                .values()
+                .map(|t| t.self_alloc_count)
+                .sum::<u128>(),
+            13
+        );
+        assert_eq!(
+            report
+                .points
+                .values()
+                .map(|t| t.self_alloc_bytes)
+                .sum::<u128>(),
+            2450
+        );
+        assert_eq!(
+            report
+                .stages
+                .values()
+                .map(|t| t.self_alloc_bytes)
+                .sum::<u128>(),
+            2450
+        );
+    }
+
+    #[test]
+    fn worker_threads_isolate_and_merge_exclusive_allocations() {
+        let profiler = ExclusiveProfiler::default();
+        std::thread::scope(|scope| {
+            for (parent_bytes, child_bytes) in [(100_usize, 400_usize), (250_usize, 750_usize)] {
+                let kit = &profiler;
+                scope.spawn(move || {
+                    kit.measure_with_counts(
+                        "execute.rule.binding".into(),
+                        &[MeasurementCount {
+                            name: "rule_ordinal".into(),
+                            value: 7.into(),
+                        }],
+                        || {
+                            super::record_thread_alloc(parent_bytes);
+                            kit.measure("rust.walk.syntax".into(), || {
+                                super::record_thread_alloc(child_bytes);
+                            });
+                        },
+                    );
+                });
+            }
+        });
+        let report = profiler.snapshot().unwrap();
+        assert_eq!(
+            (
+                report.points["execute.rule.binding"].self_alloc_count,
+                report.points["execute.rule.binding"].self_alloc_bytes,
+            ),
+            (2, 350)
+        );
+        assert_eq!(
+            (
+                report.points["rust.walk.syntax"].self_alloc_count,
+                report.points["rust.walk.syntax"].self_alloc_bytes,
+            ),
+            (2, 1150)
+        );
+        assert_eq!(
+            (
+                report.rules[&7].self_alloc_count,
+                report.rules[&7].self_alloc_bytes,
+            ),
+            (2, 350)
+        );
+        assert_eq!(
+            report
+                .stages
+                .values()
+                .map(|t| t.self_alloc_bytes)
+                .sum::<u128>(),
+            1500
+        );
+        let mut tsv = Vec::new();
+        report.write_tsv(&mut tsv, "mt", true).unwrap();
+        let text = String::from_utf8(tsv).unwrap();
+        assert!(text.contains("mt\talloc_rule\t7\t0\t0\t2\t0\tself_alloc_count\t2\n"));
+        assert!(text.contains("mt\talloc_rule\t7\t0\t0\t2\t0\tself_alloc_bytes\t350\n"));
+
+        profiler.reset().unwrap();
+        let cleared = profiler.snapshot().unwrap();
+        assert_eq!(
+            cleared
+                .stages
+                .values()
+                .map(|t| t.self_alloc_bytes)
+                .sum::<u128>(),
+            0
         );
     }
 }

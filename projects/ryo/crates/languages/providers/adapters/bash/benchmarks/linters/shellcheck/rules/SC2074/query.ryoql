@@ -1,0 +1,5 @@
+match tc: "test-command" {
+    has open: token _ where open.text = "[",
+    has b: "binary-expression" where b.static_name = "=~"
+};
+emit b suppress comments("SC2074") from "bash/shellcheck/shellcheck-directives";

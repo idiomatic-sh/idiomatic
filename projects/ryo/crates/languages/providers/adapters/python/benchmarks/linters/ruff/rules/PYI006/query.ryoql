@@ -1,0 +1,31 @@
+match c: compare {
+    count(comparators: _) = 1,
+    left: l: name | attribute,
+    parent if
+} where c.op in ["lessequal", "greater", "eqequal", "notequal", "name-token"]
+  and l.qualified_name = "sys.version_info";
+emit c suppress comments("PYI006") from "python/ruff/noqa-directives";
+
+match c: compare {
+    count(comparators: _) = 1,
+    left: l: name | attribute,
+    parent element "elif-else-clause"
+} where c.op in ["lessequal", "greater", "eqequal", "notequal", "name-token"]
+  and l.qualified_name = "sys.version_info";
+emit c suppress comments("PYI006") from "python/ruff/noqa-directives";
+
+match c: compare {
+    count(comparators: _) = 1,
+    left: l: name | attribute,
+    parent "bool-op" { parent if }
+} where c.op in ["lessequal", "greater", "eqequal", "notequal", "name-token"]
+  and l.qualified_name = "sys.version_info";
+emit c suppress comments("PYI006") from "python/ruff/noqa-directives";
+
+match c: compare {
+    count(comparators: _) = 1,
+    left: l: name | attribute,
+    parent "bool-op" { parent element "elif-else-clause" }
+} where c.op in ["lessequal", "greater", "eqequal", "notequal", "name-token"]
+  and l.qualified_name = "sys.version_info";
+emit c suppress comments("PYI006") from "python/ruff/noqa-directives";

@@ -1,0 +1,35 @@
+[[cases]]
+name = "neq-true"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = x /= True\n" }
+expected = [{ rule = "redundant-neq", file = "Case.hs", start = 24, end = 33 }]
+
+[[cases]]
+name = "true-neq"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = True /= x\n" }
+expected = [{ rule = "redundant-neq", file = "Case.hs", start = 24, end = 33 }]
+
+[[cases]]
+name = "neq-false"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = x /= False\n" }
+expected = [{ rule = "redundant-neq", file = "Case.hs", start = 24, end = 34 }]
+
+[[cases]]
+name = "false-neq"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = False /= x\n" }
+expected = [{ rule = "redundant-neq", file = "Case.hs", start = 24, end = 34 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x y = x /= y\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Redundant /=\" #-}\nmodule Case where\nf x = x /= True\n" }
+expected = []

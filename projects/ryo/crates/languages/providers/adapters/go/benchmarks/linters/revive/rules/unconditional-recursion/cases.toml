@@ -1,0 +1,19 @@
+[[cases]]
+name = "direct-unconditional-recursion"
+files = { "a.go" = "package p\n\nfunc bad(x int) int {\n\treturn bad(x - 1)\n}\n" }
+expected = [{ file = "a.go", start = 41, end = 51 }]
+
+[[cases]]
+name = "method-unconditional-recursion"
+files = { "a.go" = "package p\n\ntype S struct{}\n\nfunc (s S) loop() {\n\ts.loop()\n}\n" }
+expected = [{ file = "a.go", start = 49, end = 57 }]
+
+[[cases]]
+name = "guarded-recursion-ok"
+files = { "a.go" = "package p\n\nfunc good(x int) int {\n\tif x <= 0 {\n\t\treturn 0\n\t}\n\treturn good(x - 1)\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nfunc bad(x int) int {\n\t//revive:disable-next-line:unconditional-recursion\n\treturn bad(x - 1)\n}\n" }
+expected = []

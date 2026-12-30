@@ -1,0 +1,9 @@
+const POSITION_TRY_DESCRIPTORS = [
+    "align-self", "block-size", "bottom", "height", "inline-size", "inset", "inset-block",
+    "inset-block-end", "inset-block-start", "inset-inline", "inset-inline-end",
+    "inset-inline-start", "justify-self", "left", "margin", "margin-block", "margin-block-end",
+    "margin-block-start", "margin-bottom", "margin-inline", "margin-inline-end",
+    "margin-inline-start", "margin-left", "margin-right", "margin-top", "max-block-size",
+    "max-height", "max-inline-size", "max-width", "min-block-size", "min-height",
+    "min-inline-size", "min-width", "right", "top", "width"
+];

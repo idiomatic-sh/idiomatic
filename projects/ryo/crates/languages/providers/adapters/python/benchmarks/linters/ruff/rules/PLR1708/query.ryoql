@@ -1,0 +1,57 @@
+match fn: "function-def" | "async-function-def" {
+    body: except "function-def" | "async-function-def" | "class-def" {
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda | constant) yield | "yield-from"
+    },
+    body: except "function-def" | "async-function-def" {
+        contains outside("function-def" | "async-function-def" | lambda) r: raise {
+            exc: e: name | attribute
+        }
+    }
+} where e.qualified_name = "builtins.StopIteration";
+emit r suppress comments("PLR1708") from "python/ruff/noqa-directives";
+
+match fn: "function-def" | "async-function-def" {
+    body: except "function-def" | "async-function-def" | "class-def" {
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda | constant) yield | "yield-from"
+    },
+    body: r: raise {
+        exc: e: name | attribute
+    }
+} where e.qualified_name = "builtins.StopIteration";
+emit r suppress comments("PLR1708") from "python/ruff/noqa-directives";
+
+match fn: "function-def" | "async-function-def" {
+    body: except "function-def" | "async-function-def" | "class-def" {
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda | constant) yield | "yield-from"
+    },
+    body: except "function-def" | "async-function-def" {
+        contains outside("function-def" | "async-function-def" | lambda) r: raise {
+            exc: call { func: f: name | attribute }
+        }
+    }
+} where f.qualified_name = "builtins.StopIteration";
+emit r suppress comments("PLR1708") from "python/ruff/noqa-directives";
+
+match fn: "function-def" | "async-function-def" {
+    body: except "function-def" | "async-function-def" | "class-def" {
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda | constant) yield | "yield-from"
+    },
+    body: r: raise {
+        exc: call { func: f: name | attribute }
+    }
+} where f.qualified_name = "builtins.StopIteration";
+emit r suppress comments("PLR1708") from "python/ruff/noqa-directives";
+
+match fn: "function-def" | "async-function-def" {
+    contains outside("function-def" | "async-function-def" | lambda) r: raise {
+        exc: attribute { value: root: name }
+    }
+} where root.binding_id >= fn.start and root.binding_id < fn.end;
+exclude r;
+
+match fn: "function-def" | "async-function-def" {
+    contains outside("function-def" | "async-function-def" | lambda) r: raise {
+        exc: call { func: attribute { value: root: name } }
+    }
+} where root.binding_id >= fn.start and root.binding_id < fn.end;
+exclude r;

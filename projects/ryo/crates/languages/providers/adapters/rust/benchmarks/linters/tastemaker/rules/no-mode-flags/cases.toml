@@ -1,0 +1,14 @@
+[[cases]]
+name = "static-adapters-pass"
+files = { "src/interface.rs" = "pub trait WalkObserver {\n    fn on_node(&mut self);\n}\npub trait ExecutorServicePort {\n    fn execute(&mut self);\n    fn execute_profiled(&mut self);\n}\n" }
+expected = []
+
+[[cases]]
+name = "trait-flag-param-rejected"
+files = { "src/interface.rs" = "pub trait ExecutorServicePort {\n    fn execute(&mut self, diagnose: Flag);\n}\n" }
+expected = [{ file = "src/interface.rs", start = 68, end = 72 }]
+
+[[cases]]
+name = "const-bool-generic-rejected"
+files = { "src/service.rs" = "pub struct Runner<const PROFILED: bool>;\n" }
+expected = [{ file = "src/service.rs", start = 34, end = 38 }]

@@ -1,0 +1,21 @@
+match a: apply {
+    function: apply {
+        function: m: variable where m.qualified_name = "Prelude.map",
+        argument: fj: variable where fj.static_name = "fromJust"
+    },
+    argument: parens {
+        expression: apply {
+            function: apply {
+                function: flt: variable where flt.qualified_name = "Prelude.filter",
+                argument: ij: variable where ij.static_name = "isJust"
+            }
+        }
+    }
+};
+emit a suppress comments("Use catMaybes") from "haskell/hlint/hlint-directives";
+
+match a: apply {
+    function: mm: variable where mm.static_name = "mapMaybe",
+    argument: idv: variable where idv.qualified_name = "Prelude.id"
+};
+emit a suppress comments("Use catMaybes") from "haskell/hlint/hlint-directives";

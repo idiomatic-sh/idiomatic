@@ -1,5 +1,0 @@
-let nodes = select id, kind, file, span from "syntax-tree" where kind = "identifier-token";
-let leaves = select id, text from "syntax-tree";
-let classes = subtree-class(from=nodes, relation="syntax-child", labels=nodes, leaves=leaves, label=["kind"], leaf-label=["text"], step=["id"], output="cls", id="id", parent="parent", child="child");
-let pairs = select l.id as id, l.file as file, l.span as span from classes as l join classes as r on l.file = r.file and l.cls = r.cls where l.id != r.id;
-emit pairs subject file key(span);

@@ -1,0 +1,17 @@
+[[cases]]
+name = "positive"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh e = do\n  x <- e\n  pure x\n" }
+expected = [{ rule = "redundant-pure", file = "Case.hs", start = 24, end = 44 }]
+
+[[cases]]
+name = "different-var-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh e y = do\n  x <- e\n  pure y\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Redundant pure\" #-}\nmodule Case where\nh e = do\n  x <- e\n  pure x\n" }
+expected = []

@@ -1,0 +1,2 @@
+match t: token string | "fstring-middle" | "tstring-middle" { not exists ancestor constant { ancestor constant } } where t.capture = "(\x00)";
+emit t suppress comments("PLE2514") from "python/ruff/noqa-directives";

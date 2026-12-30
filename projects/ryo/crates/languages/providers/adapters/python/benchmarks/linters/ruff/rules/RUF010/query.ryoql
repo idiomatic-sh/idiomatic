@@ -1,0 +1,30 @@
+match fv: "formatted-value" {
+    not exists has token exclamation,
+    not exists has token equal,
+    parent element "f-string-part",
+    value: c: call {
+        func: f: name | attribute,
+        contains outside(call) except starred | keyword {
+            not exists after _,
+            not exists before _,
+            parent element "call-arguments"
+        }
+    }
+} where f.qualified_name in ["builtins.str", "builtins.repr", "builtins.ascii"];
+emit c suppress comments("RUF010") from "python/ruff/noqa-directives";
+
+match fv: "formatted-value" {
+    not exists has token exclamation,
+    not exists has token equal,
+    parent element "f-string-part",
+    value: c: call {
+        func: f: name | attribute,
+        contains outside(call) kw: keyword {
+            not exists after _,
+            not exists before _,
+            arg: a: element identifier where a.text = "object",
+            parent element "call-arguments"
+        }
+    }
+} where f.qualified_name = "builtins.str";
+emit c suppress comments("RUF010") from "python/ruff/noqa-directives";

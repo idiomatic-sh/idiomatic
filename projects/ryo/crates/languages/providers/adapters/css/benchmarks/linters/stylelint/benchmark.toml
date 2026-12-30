@@ -1,0 +1,192 @@
+project-context-mode = "isolated"
+tool = "stylelint"
+version = "18.3.0"
+
+# All 86 rules enabled by stylelint-config-standard (40 rules) + stylelint-config-recommended (46 rules).
+defaults = [
+  "alpha-value-notation",
+  "annotation-no-unknown",
+  "at-charset-rule-no-invalid",
+  "at-rule-descriptor-no-unknown",
+  "at-rule-descriptor-value-no-unknown",
+  "at-rule-empty-line-before",
+  "at-rule-no-deprecated",
+  "at-rule-no-unknown",
+  "at-rule-no-vendor-prefix",
+  "at-rule-prelude-no-invalid",
+  "block-no-empty",
+  "block-no-redundant-nested-style-rules",
+  "color-function-alias-notation",
+  "color-function-notation",
+  "color-hex-length",
+  "comment-empty-line-before",
+  "comment-no-empty",
+  "comment-whitespace-inside",
+  "container-name-pattern",
+  "custom-media-pattern",
+  "custom-property-empty-line-before",
+  "custom-property-no-missing-var-function",
+  "custom-property-pattern",
+  "declaration-block-no-duplicate-custom-properties",
+  "declaration-block-no-duplicate-properties",
+  "declaration-block-no-redundant-longhand-properties",
+  "declaration-block-no-shorthand-property-overrides",
+  "declaration-empty-line-before",
+  "declaration-property-value-keyword-no-deprecated",
+  "declaration-property-value-no-unknown",
+  "font-family-name-quotes",
+  "font-family-no-duplicate-names",
+  "font-family-no-missing-generic-family-keyword",
+  "function-calc-no-unspaced-operator",
+  "function-name-case",
+  "function-url-quotes",
+  "hue-degree-notation",
+  "import-notation",
+  "keyframe-block-no-duplicate-selectors",
+  "keyframe-declaration-no-important",
+  "keyframe-selector-notation",
+  "keyframes-name-pattern",
+  "layer-name-pattern",
+  "length-zero-no-unit",
+  "lightness-notation",
+  "media-feature-name-no-unknown",
+  "media-feature-name-no-vendor-prefix",
+  "media-feature-name-value-no-unknown",
+  "media-feature-range-notation",
+  "media-query-no-invalid",
+  "media-type-no-deprecated",
+  "named-grid-areas-no-invalid",
+  "nesting-selector-no-missing-scoping-root",
+  "no-descending-specificity",
+  "no-duplicate-at-import-rules",
+  "no-duplicate-selectors",
+  "no-empty-source",
+  "no-invalid-double-slash-comments",
+  "no-invalid-position-at-import-rule",
+  "no-invalid-position-declaration",
+  "no-irregular-whitespace",
+  "number-max-precision",
+  "property-no-deprecated",
+  "property-no-unknown",
+  "property-no-vendor-prefix",
+  "rule-empty-line-before",
+  "selector-anb-no-unmatchable",
+  "selector-attribute-quotes",
+  "selector-class-pattern",
+  "selector-id-pattern",
+  "selector-no-deprecated",
+  "selector-no-invalid",
+  "selector-no-unmatchable",
+  "selector-no-vendor-prefix",
+  "selector-not-notation",
+  "selector-pseudo-class-no-unknown",
+  "selector-pseudo-element-colon-notation",
+  "selector-pseudo-element-no-unknown",
+  "selector-type-case",
+  "selector-type-no-unknown",
+  "shorthand-property-no-redundant-values",
+  "string-no-newline",
+  "syntax-string-no-invalid",
+  "value-keyword-case",
+  "value-no-invalid",
+  "value-no-vendor-prefix",
+]
+
+[query-modules]
+"css/stylelint/animation-shorthand-keywords" = "fragments/animation-shorthand-keywords.ryoql"
+"css/stylelint/border-longhands" = "fragments/border-longhands.ryoql"
+"css/stylelint/font-family-keywords" = "fragments/font-family-keywords.ryoql"
+"css/stylelint/font-longhands" = "fragments/font-longhands.ryoql"
+"css/stylelint/font-shorthand-keywords" = "fragments/font-shorthand-keywords.ryoql"
+"css/stylelint/known-css-properties" = "fragments/known-css-properties.ryoql"
+"css/stylelint/known-html-mathml-tags" = "fragments/known-html-mathml-tags.ryoql"
+"css/stylelint/known-svg-tags" = "fragments/known-svg-tags.ryoql"
+"css/stylelint/length-units" = "fragments/length-units.ryoql"
+"css/stylelint/list-style-type-keywords" = "fragments/list-style-type-keywords.ryoql"
+"css/stylelint/math-functions" = "fragments/math-functions.ryoql"
+"css/stylelint/page-descriptors" = "fragments/page-descriptors.ryoql"
+"css/stylelint/page-margin-descriptors" = "fragments/page-margin-descriptors.ryoql"
+"css/stylelint/position-try-descriptors" = "fragments/position-try-descriptors.ryoql"
+"css/stylelint/prefixed-system-fonts" = "fragments/prefixed-system-fonts.ryoql"
+"css/stylelint/stylelint-directives" = "fragments/stylelint-directives.ryoql"
+"css/stylelint/system-colors" = "fragments/system-colors.ryoql"
+
+[rule-applicability]
+"alpha-value-notation" = "accepted-syntax"
+"annotation-no-unknown" = "accepted-syntax"
+"at-charset-rule-no-invalid" = "accepted-syntax"
+"at-rule-descriptor-no-unknown" = "accepted-syntax"
+"at-rule-empty-line-before" = "accepted-syntax"
+"at-rule-no-deprecated" = "accepted-syntax"
+"at-rule-no-unknown" = "accepted-syntax"
+"at-rule-no-vendor-prefix" = "accepted-syntax"
+"block-no-empty" = "accepted-syntax"
+"block-no-redundant-nested-style-rules" = "accepted-syntax"
+"color-function-alias-notation" = "accepted-syntax"
+"color-function-notation" = "accepted-syntax"
+"color-hex-length" = "accepted-syntax"
+"comment-empty-line-before" = "accepted-syntax"
+"comment-no-empty" = "accepted-syntax"
+"comment-whitespace-inside" = "accepted-syntax"
+"container-name-pattern" = "accepted-syntax"
+"custom-media-pattern" = "accepted-syntax"
+"custom-property-empty-line-before" = "accepted-syntax"
+"custom-property-pattern" = "accepted-syntax"
+"declaration-block-no-duplicate-custom-properties" = "accepted-syntax"
+"declaration-block-no-duplicate-properties" = "accepted-syntax"
+"declaration-block-no-redundant-longhand-properties" = "accepted-syntax"
+"declaration-block-no-shorthand-property-overrides" = "accepted-syntax"
+"declaration-empty-line-before" = "accepted-syntax"
+"declaration-property-value-keyword-no-deprecated" = "accepted-syntax"
+"font-family-name-quotes" = "accepted-syntax"
+"font-family-no-duplicate-names" = "accepted-syntax"
+"font-family-no-missing-generic-family-keyword" = "accepted-syntax"
+"function-calc-no-unspaced-operator" = "accepted-syntax"
+"function-name-case" = "accepted-syntax"
+"function-url-quotes" = "accepted-syntax"
+"hue-degree-notation" = "accepted-syntax"
+"import-notation" = "accepted-syntax"
+"keyframe-block-no-duplicate-selectors" = "accepted-syntax"
+"keyframe-declaration-no-important" = "accepted-syntax"
+"keyframe-selector-notation" = "accepted-syntax"
+"keyframes-name-pattern" = "accepted-syntax"
+"layer-name-pattern" = "accepted-syntax"
+"length-zero-no-unit" = "accepted-syntax"
+"lightness-notation" = "accepted-syntax"
+"media-feature-name-no-unknown" = "accepted-syntax"
+"media-feature-name-no-vendor-prefix" = "accepted-syntax"
+"media-feature-name-value-no-unknown" = "accepted-syntax"
+"media-feature-range-notation" = "accepted-syntax"
+"media-query-no-invalid" = "accepted-syntax"
+"media-type-no-deprecated" = "accepted-syntax"
+"nesting-selector-no-missing-scoping-root" = "accepted-syntax"
+"no-duplicate-at-import-rules" = "accepted-syntax"
+"no-duplicate-selectors" = "accepted-syntax"
+"no-empty-source" = "accepted-syntax"
+"no-invalid-double-slash-comments" = "accepted-syntax"
+"no-invalid-position-at-import-rule" = "accepted-syntax"
+"no-invalid-position-declaration" = "accepted-syntax"
+"no-irregular-whitespace" = "accepted-syntax"
+"number-max-precision" = "accepted-syntax"
+"property-no-deprecated" = "accepted-syntax"
+"property-no-unknown" = "accepted-syntax"
+"property-no-vendor-prefix" = "accepted-syntax"
+"rule-empty-line-before" = "accepted-syntax"
+"selector-anb-no-unmatchable" = "accepted-syntax"
+"selector-attribute-quotes" = "accepted-syntax"
+"selector-class-pattern" = "accepted-syntax"
+"selector-id-pattern" = "accepted-syntax"
+"selector-no-deprecated" = "accepted-syntax"
+"selector-no-unmatchable" = "accepted-syntax"
+"selector-no-vendor-prefix" = "accepted-syntax"
+"selector-not-notation" = "accepted-syntax"
+"selector-pseudo-class-no-unknown" = "accepted-syntax"
+"selector-pseudo-element-colon-notation" = "accepted-syntax"
+"selector-pseudo-element-no-unknown" = "accepted-syntax"
+"selector-type-case" = "accepted-syntax"
+"selector-type-no-unknown" = "accepted-syntax"
+"shorthand-property-no-redundant-values" = "accepted-syntax"
+"string-no-newline" = "accepted-syntax"
+"syntax-string-no-invalid" = "accepted-syntax"
+"value-keyword-case" = "accepted-syntax"
+"value-no-vendor-prefix" = "accepted-syntax"

@@ -1,0 +1,4 @@
+match d: link-definition
+    where d.binding_reads = 0
+    and d.static_name != "//";
+emit d suppress comments("MD053", "link-image-reference-definitions") from "markdown/markdownlint/directives";

@@ -1,0 +1,2 @@
+match f: file where f.text matches "^\s*$";
+emit f suppress comments("no-empty-source") from "css/stylelint/stylelint-directives";

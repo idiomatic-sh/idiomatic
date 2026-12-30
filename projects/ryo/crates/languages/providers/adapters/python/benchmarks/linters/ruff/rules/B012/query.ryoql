@@ -1,0 +1,21 @@
+match try { finalbody: j: break | continue | return };
+emit j suppress comments("B012") from "python/ruff/noqa-directives";
+
+match try {
+    finalbody: except "function-def" | "async-function-def" | "class-def" | for | "async-for" | while {
+        contains outside("function-def" | "async-function-def" | "class-def" | for | "async-for" | while | "except-handler") j: break | continue
+    }
+};
+emit j suppress comments("B012") from "python/ruff/noqa-directives";
+
+match try {
+    finalbody: except "function-def" | "async-function-def" | "class-def" {
+        contains outside("function-def" | "async-function-def" | "class-def" | "except-handler") j: return
+    }
+};
+emit j suppress comments("B012") from "python/ruff/noqa-directives";
+
+match j: break | continue | return {
+    ancestor outside(try) el: element "elif-else-clause" where el.text starts_with "else"
+};
+exclude j;

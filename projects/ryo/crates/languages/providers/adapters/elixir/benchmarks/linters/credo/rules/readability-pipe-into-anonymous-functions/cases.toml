@@ -1,0 +1,33 @@
+[[cases]]
+name = "pipe-into-anon-fn-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(x) do
+    x |> (fn y -> y + 1 end).()
+  end
+end
+""" }
+expected = [
+  { rule = "readability-pipe-into-anonymous-functions", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "then-pipe-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(x), do: x |> then(fn y -> y + 1 end)
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(x) do
+    # credo:disable-for-next-line Credo.Check.Readability.PipeIntoAnonymousFunctions
+    x |> (fn y -> y + 1 end).()
+  end
+end
+""" }
+expected = []

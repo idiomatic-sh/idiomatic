@@ -1,0 +1,13 @@
+match c: command {
+    not exists leading tok: token comment where tok.matches = "^#\s*shellcheck\s+.*source=",
+    first argument: a: "simple-expansion" | expansion | "command-substitution"
+} where c.static_name in ["source", "."];
+emit a suppress comments("SC1090") from "bash/shellcheck/shellcheck-directives";
+
+match c: command {
+    not exists leading tok: token comment where tok.matches = "^#\s*shellcheck\s+.*source=",
+    first argument: s: string | concatenation {
+        has "simple-expansion" | expansion | "command-substitution"
+    }
+} where c.static_name in ["source", "."];
+emit s suppress comments("SC1090") from "bash/shellcheck/shellcheck-directives";

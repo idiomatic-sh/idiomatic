@@ -1,0 +1,23 @@
+match r: "qualified-rule" {
+    prior prev: "qualified-rule" | "at-rule" | "declaration",
+    not exists leading token "comment"
+} where r.end_line > r.line
+    and r.line - prev.end_line < 2;
+emit r suppress comments("rule-empty-line-before") from "css/stylelint/stylelint-directives";
+
+match r: "qualified-rule" {
+    prior token "semicolon-token" {
+        prior prev: "declaration"
+    },
+    not exists leading token "comment"
+} where r.end_line > r.line
+    and r.line - prev.end_line < 2;
+emit r suppress comments("rule-empty-line-before") from "css/stylelint/stylelint-directives";
+
+match r: "qualified-rule" {
+    parent b: "block",
+    prior token "{-token",
+    not exists leading token "comment"
+} where r.end_line > r.line
+    and r.line - b.line >= 2;
+emit r suppress comments("rule-empty-line-before") from "css/stylelint/stylelint-directives";

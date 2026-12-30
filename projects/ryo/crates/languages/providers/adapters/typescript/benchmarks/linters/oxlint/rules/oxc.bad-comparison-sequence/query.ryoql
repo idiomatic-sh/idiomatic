@@ -1,0 +1,5 @@
+match outer: "binary-expression" { left: n: "binary-expression" where n.op in ["==", "===", "!=", "!=="], not exists has p: token punctuator where p.text = "(", not exists ancestor p_outer: "binary-expression" { not exists contains "arrow-function-expression" | "function-expression", not exists has pOuter: token punctuator where pOuter.text = "(" } where p_outer.op in ["==", "===", "!=", "!=="] } where outer.op in ["==", "===", "!=", "!=="];
+emit n suppress comments("bad-comparison-sequence") from "typescript/oxlint/eslint-directives";
+
+match outer: "binary-expression" { left: n: "binary-expression" where n.op in ["<", "<=", ">", ">="], not exists has p: token punctuator where p.text = "(", not exists ancestor p_outer: "binary-expression" { not exists contains "arrow-function-expression" | "function-expression", not exists has pOuter: token punctuator where pOuter.text = "(" } where p_outer.op in ["<", "<=", ">", ">="] } where outer.op in ["<", "<=", ">", ">="];
+emit n suppress comments("bad-comparison-sequence") from "typescript/oxlint/eslint-directives";

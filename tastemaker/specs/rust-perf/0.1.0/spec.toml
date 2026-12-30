@@ -1,0 +1,306 @@
+description = "General Rust performance, static-dispatch, and memory safety rules forbidding quadratic loops/combinators, cross-function worklist/heavy-helper loops, per-iteration allocations/joins/slice copies, unreserved loop-grown buffers, double-buffered transforms, nested map-of-collection structs, silent `.get().unwrap_or*()` sentinels, recursive types with implicit `Clone`/`Drop`, whole-collection clones, intermediate collects, std SipHash maps/sets, stable allocating sorts, in-loop locks, unbounded batch retention, allocating case folding, O(N) `.chars()` rescans, `format!` outside diagnostics, unbounded reusable buffers, runtime automaton compiles, duplicate parser passes, uncapped file reads, stack-overflowing self-recursion, and dynamic dispatch (`dyn`) in production code."
+why = "Every major latency cliff, stack-overflow risk, and RSS spike in Rust data/analysis engines stems from the same compact set of statically recognizable patterns: O(N²) nested loops, worklist-calling-worklist traversals, loop-calling-heavy-helper bypasses, or closure-hidden/in-loop linear scans, shifts, sorts, child-indexing, tree-walks, and O(N) `.chars()` rescans; per-iteration heap allocations (`format!`, `serde_json::to_*`, `String`/collection construction, `.join(...)`, `.clone()`, `.to_vec()`/`.into_boxed_slice()`), unreserved loop-grown `Vec`/`String` buffers, double-buffered `Vec` transforms, nested `Map<K, Collection>` struct fields, silent `.get().unwrap_or*()` sentinels, whole-collection clones, intermediate `.collect()` chains, allocating `.sort*()` and case-folding, SipHash-1-3 `std::collections::{HashMap, HashSet}`, in-loop lock acquisitions, unbounded batch retention, runtime regex/Aho-Corasick recompilation, duplicate lexer/parser passes, uncapped `fs::read`, reusable `self` buffers cleared/truncated/retained without a capacity cap, direct self-recursion, recursive types with implicit `Clone`/`Drop`, and `dyn Trait` dynamic dispatch. Bundling all 36 pure perf & memory rules into one default-on production spec lets any Rust workspace enforce them uniformly without crate- or directory-specific paths."
+closed = false
+
+variables.non-production = [
+  "**/*_test.rs",
+  "**/*_test/**",
+  "**/test.rs",
+  "**/tests.rs",
+  "**/tests/**",
+  "**/cases.rs",
+  "**/benches/**",
+  "**/benchmarks/provider/**",
+  "**/fixtures/**",
+  "**/fixtures.rs",
+  "**/acceptance.rs",
+]
+
+rules = [
+  { rule = "idiomatic.arch/no-nested-loops@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid nested `for`/`while`/`loop` expressions in production Rust." },
+  { rule = "idiomatic.arch/no-linear-scan-in-loop@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid linear-scan lookup methods (`.find`, `.position`, `.rposition`, `.any`, `.all`, `.retain`, and non-set/range `.contains`) inside loops." },
+  { rule = "idiomatic.arch/no-vec-shift-or-sort-in-loop@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid O(N) vector shifts (`.remove(idx)`, `.insert(0, ..)`) and repeated `.sort*()` inside loops." },
+  { rule = "idiomatic.arch/no-indexed-child-in-loop@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid indexed `.child(idx)` / `.named_child(idx)` with a non-literal argument inside loops." },
+  { rule = "idiomatic.arch/no-tree-traversal-in-loop@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid `.parent()` walks inside `while`/`loop` and `.children`/`.field_children`/`.tokens`/`.comments` inside loops." },
+  { rule = "idiomatic.arch/no-runtime-automaton-compile@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid compiling `Regex`/`RegexSet`/`RegexBuilder`/`AhoCorasick`/`AhoCorasickBuilder` inside loops or `self` methods." },
+  { rule = "idiomatic.arch/no-loop-heap-serialization@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid per-iteration `format!` and `serde_json::to_vec`/`to_string` inside loops." },
+  { rule = "idiomatic.arch/no-string-alloc-in-loop@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid per-iteration heap string allocations (`.to_string()`, `.to_owned()`, `String::from`/`new`/`with_capacity`) inside loops." },
+  { rule = "idiomatic.arch/no-collection-alloc-in-loop@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid constructing fresh `Vec`/`HashMap`/`HashSet`/`BTreeMap`/`BTreeSet`/`FxHashMap`/`FxHashSet` inside loops." },
+  { rule = "idiomatic.arch/bounded-buffer-clear@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Require a companion `.shrink_to(..)` or `.shrink_to_fit()` in the same function whenever calling `.clear()` on a `self.<field>` buffer." },
+  { rule = "idiomatic.arch/no-duplicate-lexer-parser-pass@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid constructing `Lexer::new` or `Parser::new` more than once in the same function." },
+  { rule = "idiomatic.arch/no-clone-in-loop@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid `.clone()` and `Clone::clone(..)` inside loops." },
+  { rule = "idiomatic.arch/no-uncapped-file-read@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid `fs::read` / `fs::read_to_string` without a size check (`metadata`/`.len()`/`.take(..)`) in the same function." },
+  { rule = "idiomatic.arch/no-self-recursion@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid direct self-recursive function and method calls in production Rust." },
+  { rule = "idiomatic.arch/no-dynamic-dispatch@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid dynamic dispatch (`dyn Trait`) in production Rust." },
+  { rule = "idiomatic.arch/no-nested-iterator-closure-scan@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid closure-hidden O(N*M) linear scans inside iterator combinators in production Rust." },
+  { rule = "idiomatic.arch/no-std-hasher@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid `std::collections::{HashMap, HashSet}` imports and type paths (SipHash-1-3 overhead) in production Rust." },
+  { rule = "idiomatic.arch/no-sort-without-unstable@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid allocating stable `.sort()`, `.sort_by(...)`, and `.sort_by_key(...)` calls in production Rust." },
+  { rule = "idiomatic.arch/no-prefix-slice-copy-in-loop@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid `.to_vec()` and `.into_boxed_slice()` inside loops or iterator closures in production Rust." },
+  { rule = "idiomatic.arch/no-whole-collection-clone@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid `.clone()` and `Clone::clone(..)` on heap-allocated collections, strings, and boxed slices in production Rust." },
+  { rule = "idiomatic.arch/no-intermediate-collect@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid intermediate `.collect()` immediately followed by `.into_iter()`, `.iter()`, `.iter_mut()`, or `.drain(..)` in production Rust." },
+  { rule = "idiomatic.arch/no-mutex-lock-in-loop@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid `.lock()`, `.read()`, `.write()`, `.try_lock()`, `.try_read()`, `.try_write()`, and associated `Mutex`/`RwLock` calls inside loops in production Rust." },
+  { rule = "idiomatic.arch/no-unbounded-batch-retain@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid batch, cache, result, and summary structs from retaining raw source buffers or per-file ASTs, and forbid nested batch buffer collections in production Rust." },
+  { rule = "idiomatic.arch/no-allocating-case-fold@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid heap-allocating `.to_lowercase()`, `.to_uppercase()`, `.to_ascii_lowercase()`, and `.to_ascii_uppercase()` on strings and byte slices in production Rust." },
+  { rule = "idiomatic.arch/no-chars-nth-or-count@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid O(N) UTF-8 rescanning via `.chars().nth(...)`, `.chars().count()`, `.chars().last()`, and `.chars().skip(...)` in production Rust." },
+  { rule = "idiomatic.arch/no-format-outside-diagnostics@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid `format!(...)` outside `Display`/`Debug`/`Error` implementations and diagnostic formatting helpers in production Rust." },
+  { rule = "idiomatic.arch/no-collect-to-count-or-check@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid materializing `.collect()` only to call `.len()`, `.is_empty()`, `.first()`, `.last()`, or `.get(...)` in production Rust." },
+  { rule = "idiomatic.arch/no-worklist-calling-worklist@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid `while`/`loop` expressions from calling (directly or transitively within the same file) a function/method containing a `while`/`loop` traversal." },
+  { rule = "idiomatic.arch/no-loop-calling-heavy-helper@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid loops from calling (directly or transitively within the same file) helpers that sort, linearly scan, allocate `Vec`/`String`/`format!`, `.to_vec()`, or `.clone()`." },
+  { rule = "idiomatic.arch/no-recursive-type-implicit-clone-or-drop@0.1.0", include = ["**/*.rs", "**/Cargo.toml"], exclude = [{ variable = "non-production" }], description = "Forbid recursive `struct`/`enum` types from deriving `Clone` or lacking an explicit iterative `impl Drop` in their defining crate." },
+  { rule = "idiomatic.arch/no-string-join-in-loop@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid `.join(...)` string concatenation calls inside loops or iterator combinator closures in production Rust." },
+  { rule = "idiomatic.arch/no-unwrap-or-on-get@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid `.get(...).unwrap_or(...)`, `.get(...).unwrap_or_else(...)`, and `.get(...).unwrap_or_default()` chains in production Rust." },
+  { rule = "idiomatic.arch/no-map-of-collection-in-struct@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid struct fields nesting `Vec`/`*Set*`/`*Map*` inside a `*Map*` value (`Map<K, Collection<...>>`) in production Rust." },
+  { rule = "idiomatic.arch/bounded-buffer-truncate-or-retain@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Require a companion `.shrink_to(..)` or `.shrink_to_fit()` on the same `self.<field>` receiver whenever calling `.truncate(...)`, `.retain(...)`, or `.retain_mut(...)`." },
+  { rule = "idiomatic.arch/no-unreserved-vec-grow-loop@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid `Vec::new()`/`String::new()` locals grown via `.push`/`.push_str` inside loops without `with_capacity` or `.reserve`." },
+  { rule = "idiomatic.arch/no-double-buffered-transform@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid `for` loops draining or iterating an owned/`&mut` `Vec` while `.push`-ing into a fresh local `Vec`." },
+  { rule = "idiomatic.arch/no-lossy-try-from-fallback@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid silent lossy `.unwrap_or*`/`.map_or*` fallbacks on `try_from`/`try_into` in production Rust." },
+]
+
+[given]
+at = "."
+files.'Cargo.toml' = '''
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2024"
+'''
+
+[[scenarios]]
+id = "clean-production-and-excluded-tests-pass"
+scenario = "Idiomatic single-pass production Rust passes all 27 perf & memory rules, and tests/benches/fixtures are excluded."
+given.files.'src/lib.rs' = '''
+use std::collections::BTreeSet;
+use std::fmt::Write;
+use std::fs;
+use std::path::Path;
+
+const RETAIN_CAP: usize = 4096;
+const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
+pub struct Worker {
+    buf: String,
+    seen: BTreeSet<u32>,
+}
+
+impl Worker {
+    pub fn reset(&mut self) {
+        self.buf.clear();
+        if self.buf.capacity() > RETAIN_CAP {
+            self.buf.shrink_to(RETAIN_CAP);
+        }
+    }
+
+    pub fn process(&mut self, items: &[u32]) -> usize {
+        let mut hits = 0;
+        for &item in items {
+            if self.seen.contains(&item) {
+                self.buf.clear();
+                drop(write!(&mut self.buf, "{item}"));
+                hits += self.buf.len();
+            }
+        }
+        if self.buf.capacity() > RETAIN_CAP {
+            self.buf.shrink_to(RETAIN_CAP);
+        }
+        hits
+    }
+}
+
+pub fn load_checked(path: &Path) -> std::io::Result<Vec<u8>> {
+    if fs::metadata(path)?.len() > MAX_FILE_BYTES {
+        return Err(std::io::Error::other("too large"));
+    }
+    fs::read(path)
+}
+'''
+given.files.'src/lib_test.rs' = '''
+pub fn test_helper(xs: &[String]) {
+    for a in xs {
+        for b in xs {
+            let _ = format!("{a}:{b}");
+            let _ = a.clone();
+        }
+    }
+}
+'''
+given.files.'tests/integration.rs' = '''
+pub fn test_load(p: &std::path::Path) {
+    let _ = std::fs::read(p);
+}
+'''
+given.files.'benches/perf.rs' = '''
+pub fn bench_loop(xs: &[u32]) {
+    for a in xs {
+        for b in xs {
+            let _ = a + b;
+        }
+    }
+}
+'''
+given.files.'src/fixtures/sample.rs' = '''
+pub fn fixture_recurse(n: usize) -> usize {
+    if n == 0 { 0 } else { fixture_recurse(n - 1) }
+}
+'''
+
+[[scenarios]]
+id = "production-violations-flagged"
+scenario = "Violations across production Rust files are caught by the bundled perf, static-dispatch, and memory rules."
+given.files.'src/hot.rs' = '''
+use std::fs;
+use std::path::Path;
+
+pub trait StorePort { fn count(&self) -> usize; }
+
+pub struct Worker {
+    buf: Vec<u8>,
+}
+
+impl Worker {
+    pub fn clear_unbounded(&mut self) {
+        self.buf.clear();
+    }
+}
+
+pub fn slow(items: &[String], path: &Path, store: &dyn StorePort) -> usize {
+    drop(fs::read(path));
+    let mut total = store.count();
+    for item in items {
+        let copy = item.clone();
+        let formatted = format!("{copy}");
+        let mut scratch = Vec::<u8>::new();
+        scratch.extend_from_slice(formatted.as_bytes());
+        total += scratch.len();
+    }
+    total
+}
+
+pub fn recurse(n: usize) -> usize {
+    if n == 0 { 0 } else { recurse(n - 1) }
+}
+'''
+then.findings = [
+  { rule = "idiomatic.arch/bounded-buffer-clear", path = "src/hot.rs", line = 12 },
+  { rule = "idiomatic.arch/no-dynamic-dispatch", path = "src/hot.rs", line = 16 },
+  { rule = "idiomatic.arch/no-uncapped-file-read", path = "src/hot.rs", line = 17 },
+  { rule = "idiomatic.arch/no-clone-in-loop", path = "src/hot.rs", line = 20 },
+  { rule = "idiomatic.arch/no-loop-heap-serialization", path = "src/hot.rs", line = 21 },
+  { rule = "idiomatic.arch/no-format-outside-diagnostics", path = "src/hot.rs", line = 21 },
+  { rule = "idiomatic.arch/no-collection-alloc-in-loop", path = "src/hot.rs", line = 22 },
+  { rule = "idiomatic.arch/no-self-recursion", path = "src/hot.rs", line = 30 },
+]
+
+[[scenarios]]
+id = "extended-perf-and-memory-violations-flagged"
+scenario = "Violations across the 12 newly added perf and memory rules are caught in production Rust."
+given.files.'src/extra.rs' = '''
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+pub struct BatchOutput {
+    pub findings: Vec<u32>,
+    pub source: Vec<u8>,
+}
+
+pub fn audit(xs: &mut Vec<u32>, ys: &[u32], text: &str, shared: &Mutex<u32>) -> usize {
+    let _map: HashMap<u32, u32> = HashMap::new();
+    let _copy = xs.clone();
+    xs.sort();
+    let _overlap = xs.iter().any(|x| ys.contains(x));
+    let _sum: u32 = xs.iter().copied().collect::<Vec<_>>().into_iter().sum();
+    let _n = xs.iter().collect::<Vec<_>>().len();
+    let _lower = text.to_lowercase();
+    let _ch = text.chars().nth(2);
+    for &x in xs.iter() {
+        *shared.lock().unwrap() += x;
+        let _prefix = ys.to_vec();
+    }
+    _n + _sum as usize + usize::from(_overlap) + _lower.len() + usize::from(_ch.is_some())
+}
+'''
+then.findings = [
+  { rule = "idiomatic.arch/no-std-hasher", path = "src/extra.rs", line = 1 },
+  { rule = "idiomatic.arch/no-unbounded-batch-retain", path = "src/extra.rs", line = 6 },
+  { rule = "idiomatic.arch/no-whole-collection-clone", path = "src/extra.rs", line = 11 },
+  { rule = "idiomatic.arch/no-sort-without-unstable", path = "src/extra.rs", line = 12 },
+  { rule = "idiomatic.arch/no-nested-iterator-closure-scan", path = "src/extra.rs", line = 13 },
+  { rule = "idiomatic.arch/no-intermediate-collect", path = "src/extra.rs", line = 14 },
+  { rule = "idiomatic.arch/no-collect-to-count-or-check", path = "src/extra.rs", line = 15 },
+  { rule = "idiomatic.arch/no-allocating-case-fold", path = "src/extra.rs", line = 16 },
+  { rule = "idiomatic.arch/no-chars-nth-or-count", path = "src/extra.rs", line = 17 },
+  { rule = "idiomatic.arch/no-mutex-lock-in-loop", path = "src/extra.rs", line = 19 },
+  { rule = "idiomatic.arch/no-prefix-slice-copy-in-loop", path = "src/extra.rs", line = 20 },
+]
+
+[[scenarios]]
+id = "interprocedural-and-buffer-discipline-violations-flagged"
+scenario = "Violations across the 9 newly added interprocedural, recursive-type, map-nesting, buffer-sizing, and lookup rules are caught in production Rust."
+given.files.'src/deep.rs' = '''
+use std::collections::BTreeMap;
+
+#[derive(Clone)]
+pub enum Node {
+    Leaf(u32),
+    Wrap(Box<Node>),
+}
+
+pub struct NestedIndex {
+    pub groups: BTreeMap<u32, Vec<u32>>,
+    pub scratch: Vec<u32>,
+}
+
+impl NestedIndex {
+    pub fn trim_unbounded(&mut self) {
+        self.scratch.truncate(0);
+    }
+}
+
+pub fn run_all(items: &[&str], buf: &mut Vec<u32>, nums: &[u32]) -> (Vec<u32>, Vec<String>, u32) {
+    let mut joined = Vec::new();
+    for &s in items {
+        joined.push([s, s].join("::"));
+    }
+    let mut doubled = Vec::with_capacity(buf.len());
+    for x in buf.drain(..) {
+        doubled.push(x * 2);
+    }
+    let mut i = 0usize;
+    let mut acc = 0u32;
+    while i < nums.len() {
+        acc += walk_inner(nums, i);
+        acc += helper_alloc(nums[i]);
+        i += 1;
+    }
+    let fallback = nums.get(0).copied().unwrap_or(0);
+    let sat = u32::try_from(nums.len()).unwrap_or(u32::MAX);
+    (doubled, joined, acc + fallback + sat)
+}
+
+fn walk_inner(nums: &[u32], mut k: usize) -> u32 {
+    let mut s = 0u32;
+    while k > 0 {
+        s += nums[k - 1];
+        k -= 1;
+    }
+    s
+}
+
+fn helper_alloc(v: u32) -> u32 {
+    let mut tmp = Vec::with_capacity(1);
+    tmp.push(v);
+    tmp[0]
+}
+'''
+then.findings = [
+  { rule = "idiomatic.arch/no-recursive-type-implicit-clone-or-drop", path = "src/deep.rs", line = 3 },
+  { rule = "idiomatic.arch/no-recursive-type-implicit-clone-or-drop", path = "src/deep.rs", line = 4 },
+  { rule = "idiomatic.arch/no-map-of-collection-in-struct", path = "src/deep.rs", line = 10 },
+  { rule = "idiomatic.arch/bounded-buffer-truncate-or-retain", path = "src/deep.rs", line = 16 },
+  { rule = "idiomatic.arch/no-unreserved-vec-grow-loop", path = "src/deep.rs", line = 21 },
+  { rule = "idiomatic.arch/no-string-join-in-loop", path = "src/deep.rs", line = 23 },
+  { rule = "idiomatic.arch/no-double-buffered-transform", path = "src/deep.rs", line = 26 },
+  { rule = "idiomatic.arch/no-worklist-calling-worklist", path = "src/deep.rs", line = 32 },
+  { rule = "idiomatic.arch/no-loop-calling-heavy-helper", path = "src/deep.rs", line = 33 },
+  { rule = "idiomatic.arch/no-unwrap-or-on-get", path = "src/deep.rs", line = 36 },
+  { rule = "idiomatic.arch/no-lossy-try-from-fallback", path = "src/deep.rs", line = 37 },
+]

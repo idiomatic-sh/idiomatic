@@ -1,0 +1,19 @@
+[[cases]]
+name = "duplicate-from-keyframe"
+files = { "a.css" = "@keyframes fade {\n  from { opacity: 0; }\n  from { opacity: 1; }\n}\n" }
+expected = [{ file = "a.css", start = 43, end = 47 }]
+
+[[cases]]
+name = "duplicate-percent-keyframe"
+files = { "a.css" = "@keyframes fade {\n  0% { opacity: 0; }\n  0% { opacity: 1; }\n}\n" }
+expected = [{ file = "a.css", start = 41, end = 43 }]
+
+[[cases]]
+name = "distinct-keyframes-ok"
+files = { "a.css" = "@keyframes fade {\n  from { opacity: 0; }\n  to { opacity: 1; }\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "@keyframes fade {\n  from { opacity: 0; }\n  /* stylelint-disable-next-line keyframe-block-no-duplicate-selectors */\n  from { opacity: 1; }\n}\n" }
+expected = []

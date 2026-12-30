@@ -1,4 +1,4 @@
-//! The `cache` port.
+//! Outbound content-addressed warm-cache port and adapters.
 
 pub(crate) mod adapters;
 pub(crate) mod constants;

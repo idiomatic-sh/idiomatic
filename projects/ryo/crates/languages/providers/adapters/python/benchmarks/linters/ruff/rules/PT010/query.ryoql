@@ -1,0 +1,9 @@
+match c: call {
+    func: f: name | attribute,
+    not exists contains outside(call) except keyword { parent element "call-arguments" },
+    not exists contains outside(call) kw: keyword {
+        parent element "call-arguments",
+        arg: element identifier
+    } where kw.static_name in ["expected_exception", "match", "check"]
+} where f.qualified_name = "pytest.raises";
+emit f suppress comments("PT010") from "python/ruff/noqa-directives";

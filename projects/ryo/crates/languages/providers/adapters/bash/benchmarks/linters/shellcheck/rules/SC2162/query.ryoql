@@ -1,0 +1,6 @@
+match c: command {
+    not exists argument: fl: word {
+        has tok: token "word-lex" where tok.matches = "^-[A-Za-z]*r"
+    }
+} where c.static_name = "read";
+emit c suppress comments("SC2162") from "bash/shellcheck/shellcheck-directives";

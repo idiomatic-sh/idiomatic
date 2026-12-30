@@ -1,0 +1,24 @@
+[[cases]]
+name = "deprecated_aria_dropeffect_and_grabbed_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div aria-dropeffect=\"copy\"></div><button type=\"button\" aria-grabbed=\"true\">Drag</button></body></html>"
+
+[[cases.expected]]
+rule = "no-deprecated-aria-attr"
+file = "index.html"
+start = 71
+end = 93
+
+[[cases.expected]]
+rule = "no-deprecated-aria-attr"
+file = "index.html"
+start = 122
+end = 141
+
+[[cases]]
+name = "modern_aria_attributes_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><button type=\"button\" aria-expanded=\"false\" aria-label=\"Menu\">Menu</button></body></html>"

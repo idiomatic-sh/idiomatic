@@ -1,0 +1,23 @@
+match c: call {
+    has arguments {
+        count(has _) = 2,
+        has first_arg: call { not exists prior _ } where first_arg.static_name = "utc_now" and first_arg.qualified_name in [
+            "DateTime.utc_now",
+            "NaiveDateTime.utc_now",
+            "Time.utc_now"
+        ]
+    }
+} where c.static_name = "truncate" and c.qualified_name in ["DateTime.truncate", "NaiveDateTime.truncate", "Time.truncate"];
+emit c suppress comments("Credo.Check.Refactor.UtcNowTruncate") from "elixir/credo/credo-directives";
+
+match p: "binary-operator" {
+    left: l: call where l.static_name = "utc_now" and l.qualified_name in [
+        "DateTime.utc_now",
+        "NaiveDateTime.utc_now",
+        "Time.utc_now"
+    ],
+    right: r: call {
+        has arguments { count(has _) = 1 }
+    } where r.static_name = "truncate" and r.qualified_name in ["DateTime.truncate", "NaiveDateTime.truncate", "Time.truncate"]
+} where p.op = "|>";
+emit r suppress comments("Credo.Check.Refactor.UtcNowTruncate") from "elixir/credo/credo-directives";

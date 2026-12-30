@@ -1,28 +1,16 @@
-//! Stable measuring-point, outcome, and count names for the `scheduler` port.
+//! LPT scheduling thresholds, worker stack sizing, and debug labels.
 
-/// Measuring point covering `SchedulerOutboundPort::spread`.
-pub(crate) const POINT_SCHEDULER_SPREAD: &[u8] = b"scheduler.spread";
+/// Minimum estimated file byte length routed to 1-file LPT chunks instead of multi-file chunks.
+pub(crate) const LARGE_FILE_BYTES: u64 = 16_384_u64;
 
-/// Measuring point covering one executed job inside `SchedulerOutboundPort::spread`.
-pub(crate) const POINT_SCHEDULER_JOB: &[u8] = b"scheduler.job";
+/// Number of small files claimed per atomic work-stealing step below `LARGE_FILE_BYTES`.
+pub(crate) const SMALL_CHUNK_FILES: usize = 32_usize;
 
-/// Measuring point covering a job executed off the invoking thread.
-pub(crate) const POINT_SCHEDULER_OFF_OWNER_JOB: &[u8] = b"scheduler.off_owner_job";
+/// Soft ceiling on concurrent in-flight source bytes across parallel workers (`256 MiB`).
+pub(crate) const MAX_INFLIGHT_BYTES: u64 = 256_u64 * 1024_u64 * 1024_u64;
 
-/// Measuring point covering `SchedulerOutboundPort::on_owner`.
-pub(crate) const POINT_SCHEDULER_ON_OWNER: &[u8] = b"scheduler.on_owner";
+/// Dedicated OS stack size for scoped worker threads (`8 MiB`) to survive deeply nested ASTs.
+pub(crate) const WORKER_STACK_BYTES: usize = 8_usize * 1024_usize * 1024_usize;
 
-/// Count name for submitted jobs entering `spread`.
-pub(crate) const COUNT_JOBS_IN: &[u8] = b"jobs_in";
-
-/// Count name for worker slots activated during `spread`.
-pub(crate) const COUNT_WORKERS_OUT: &[u8] = b"workers_out";
-
-/// Outcome name when work completed cleanly.
-pub(crate) const OUTCOME_RAN: &[u8] = b"ran";
-
-/// Outcome name when no worker was available to execute work.
-pub(crate) const OUTCOME_NO_WORKERS: &[u8] = b"no_workers";
-
-/// Outcome name when the underlying pool was unavailable.
-pub(crate) const OUTCOME_UNAVAILABLE: &[u8] = b"unavailable";
+/// Debug struct label for opaque callback wrappers on `SchedulerScopedThreadsAdapter`.
+pub(crate) const CALLBACK_DEBUG_LABEL: &str = "Callback";

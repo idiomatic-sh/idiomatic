@@ -1,0 +1,21 @@
+pattern expr = call | "binary-operator" | "unary-operator" | identifier | alias | atom | integer | float | string | list | tuple | map | bitstring | boolean | nil | char | charlist | sigil | "quoted-atom" | "anonymous-function" | "access-call" | dot | block;
+
+pattern def-ancestor = call {
+    target: dt: identifier where dt.static_name in ["def", "defp", "defmacro"]
+};
+
+match c: call {
+    target: d: dot where d.static_name in ["delete", "delete_first", "drop", "equal?", "fetch", "fetch!", "filter", "from_keys", "get", "get_and_update", "get_and_update!", "get_lazy", "get_values", "has_key?", "keys", "keyword?", "merge", "new", "pop", "pop!", "pop_first", "pop_lazy", "pop_values", "put", "put_new", "put_new_lazy", "reject", "replace", "replace!", "replace_lazy", "split", "split_with", "take", "to_list", "update", "update!", "validate", "values"] and d.qualified_name in ["Keyword.delete", "Keyword.delete_first", "Keyword.drop", "Keyword.equal?", "Keyword.fetch", "Keyword.fetch!", "Keyword.filter", "Keyword.from_keys", "Keyword.get", "Keyword.get_and_update", "Keyword.get_and_update!", "Keyword.get_lazy", "Keyword.get_values", "Keyword.has_key?", "Keyword.keys", "Keyword.keyword?", "Keyword.merge", "Keyword.new", "Keyword.pop", "Keyword.pop!", "Keyword.pop_first", "Keyword.pop_lazy", "Keyword.pop_values", "Keyword.put", "Keyword.put_new", "Keyword.put_new_lazy", "Keyword.reject", "Keyword.replace", "Keyword.replace!", "Keyword.replace_lazy", "Keyword.split", "Keyword.split_with", "Keyword.take", "Keyword.to_list", "Keyword.update", "Keyword.update!", "Keyword.validate", "Keyword.values"],
+    parent "do-block" | "else-block" | "rescue-block" | "catch-block" | "after-block" | body | block,
+    first before @expr,
+    ancestor @def-ancestor
+};
+emit c suppress comments("Credo.Check.Warning.UnusedKeywordOperation") from "elixir/credo/credo-directives";
+
+match p: "binary-operator" {
+    right: c: call { target: d: dot where d.static_name in ["delete", "delete_first", "drop", "equal?", "fetch", "fetch!", "filter", "from_keys", "get", "get_and_update", "get_and_update!", "get_lazy", "get_values", "has_key?", "keys", "keyword?", "merge", "new", "pop", "pop!", "pop_first", "pop_lazy", "pop_values", "put", "put_new", "put_new_lazy", "reject", "replace", "replace!", "replace_lazy", "split", "split_with", "take", "to_list", "update", "update!", "validate", "values"] and d.qualified_name in ["Keyword.delete", "Keyword.delete_first", "Keyword.drop", "Keyword.equal?", "Keyword.fetch", "Keyword.fetch!", "Keyword.filter", "Keyword.from_keys", "Keyword.get", "Keyword.get_and_update", "Keyword.get_and_update!", "Keyword.get_lazy", "Keyword.get_values", "Keyword.has_key?", "Keyword.keys", "Keyword.keyword?", "Keyword.merge", "Keyword.new", "Keyword.pop", "Keyword.pop!", "Keyword.pop_first", "Keyword.pop_lazy", "Keyword.pop_values", "Keyword.put", "Keyword.put_new", "Keyword.put_new_lazy", "Keyword.reject", "Keyword.replace", "Keyword.replace!", "Keyword.replace_lazy", "Keyword.split", "Keyword.split_with", "Keyword.take", "Keyword.to_list", "Keyword.update", "Keyword.update!", "Keyword.validate", "Keyword.values"] },
+    parent "do-block" | "else-block" | "rescue-block" | "catch-block" | "after-block" | body | block,
+    first before @expr,
+    ancestor @def-ancestor
+} where p.op = "|>";
+emit c suppress comments("Credo.Check.Warning.UnusedKeywordOperation") from "elixir/credo/credo-directives";

@@ -1,0 +1,31 @@
+match "class-def" {
+    body: s: assign {
+        targets: n: name,
+        value: constant { has element "string-part" }
+    }
+} where n.static_name = "__slots__";
+emit s suppress comments("PLC0205") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: s: assign {
+        targets: n: name,
+        value: "joined-str"
+    }
+} where n.static_name = "__slots__";
+emit s suppress comments("PLC0205") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: s: "ann-assign" {
+        target: n: name,
+        value: constant { has element "string-part" }
+    }
+} where n.static_name = "__slots__";
+emit s suppress comments("PLC0205") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: s: "ann-assign" {
+        target: n: name,
+        value: "joined-str"
+    }
+} where n.static_name = "__slots__";
+emit s suppress comments("PLC0205") from "python/ruff/noqa-directives";

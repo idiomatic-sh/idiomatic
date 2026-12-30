@@ -1,0 +1,23 @@
+[[cases]]
+name = "double-not"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = not (not x)\n" }
+expected = [{ rule = "redundant-not", file = "Case.hs", start = 24, end = 35 }]
+
+[[cases]]
+name = "single-not-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf x = not x\n" }
+expected = []
+
+[[cases]]
+name = "other-fn-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf g x = g (g x)\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Redundant not\" #-}\nmodule Case where\nf x = not (not x)\n" }
+expected = []

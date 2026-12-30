@@ -1,0 +1,17 @@
+[[cases]]
+name = "export-expanded-var"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=\"FOO\"\nexport \"$x\"\n" }
+expected = [{ rule = "SC2163", file = "case.sh", start = 20, end = 31 }]
+
+[[cases]]
+name = "export-name-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=\"FOO\"\nexport x\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=\"FOO\"\n# shellcheck disable=SC2163\nexport \"$x\"\n" }
+expected = []

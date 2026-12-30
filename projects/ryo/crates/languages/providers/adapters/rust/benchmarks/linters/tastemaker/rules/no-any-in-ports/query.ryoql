@@ -1,0 +1,4 @@
+match n: token ident
+where n.text in ["Any", "into_any"]
+    and n.file glob ["src/outbound/*/interface.rs", "src/outbound/*/types.rs", "**/outbound/*/interface.rs", "**/outbound/*/types.rs"];
+emit n;

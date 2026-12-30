@@ -1,2 +1,0 @@
-let pair = join(left="syntax-tree", right="comment", left-on=["file"], right-on=["file"], output={id:["left", "id"], file:["left", "file"], span:["right", "span"]});
-emit pair subject file key(span);

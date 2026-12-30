@@ -1,0 +1,18 @@
+match nr: "name-ref" {
+    has id: token ident where id.text = "factory"
+} where nr.file not glob ["src/commands/**/composition.rs", "**/commands/**/composition.rs", "**/*_test.rs", "tests/**", "**/tests/**", "benches/**", "**/benches/**", "**/connections.rs", "connections.rs"];
+emit nr;
+
+match nr: "name-ref" {
+    has id: token ident where id.text = "factory",
+    not exists parent "path-segment" {
+        parent path {
+            parent path {
+                has "path-segment" {
+                    has "name-ref" { has next_id: token ident where next_id.text ends_with "Connection" }
+                }
+            }
+        }
+    }
+} where nr.file glob ["**/connections.rs", "connections.rs"];
+emit nr;

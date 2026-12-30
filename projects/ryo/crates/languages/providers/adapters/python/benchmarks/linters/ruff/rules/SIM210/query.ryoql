@@ -1,0 +1,5 @@
+match e: "if-exp" {
+    body: b: constant where b.text = "True",
+    orelse: o: constant where o.text = "False"
+};
+emit e suppress comments("SIM210") from "python/ruff/noqa-directives";

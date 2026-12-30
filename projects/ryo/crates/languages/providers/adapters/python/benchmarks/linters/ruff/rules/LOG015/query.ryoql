@@ -1,0 +1,5 @@
+match c: call { func: f: name | attribute } where f.qualified_name in [
+    "logging.debug", "logging.info", "logging.warn", "logging.warning",
+    "logging.error", "logging.critical", "logging.log", "logging.exception"
+];
+emit c suppress comments("LOG015") from "python/ruff/noqa-directives";

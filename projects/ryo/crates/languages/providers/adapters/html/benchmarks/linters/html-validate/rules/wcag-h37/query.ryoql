@@ -1,0 +1,9 @@
+match e: "element" {
+    not exists attribute: alt: attribute where alt.static_name = "alt",
+    not exists attribute: hidden: attribute where hidden.static_name = "aria-hidden" and hidden.string_decoded = "true",
+    not exists attribute: role: attribute where role.static_name = "role" and role.string_decoded in ["presentation", "none"],
+    not exists ancestor ah: "element" {
+        attribute: aha: attribute where aha.static_name = "aria-hidden" and aha.string_decoded = "true"
+    }
+} where e.qualified_name = "html:img";
+emit e suppress comments("wcag/h37") from "html/html-validate/html-validate-directives";

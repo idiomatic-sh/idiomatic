@@ -1,0 +1,31 @@
+[[cases]]
+name = "alias-with-as-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  alias MyApp.Accounts.User, as: U
+  def run, do: U
+end
+""" }
+expected = [
+  { rule = "readability-alias-as", file = "lib/demo.ex", line = 2 },
+]
+
+[[cases]]
+name = "plain-alias-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  alias MyApp.Accounts.User
+  def run, do: User
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  # credo:disable-for-next-line Credo.Check.Readability.AliasAs
+  alias MyApp.Accounts.User, as: U
+end
+""" }
+expected = []

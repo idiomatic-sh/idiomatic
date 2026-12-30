@@ -1,0 +1,14 @@
+match va: "variable-assignment" {
+    parent command {
+        name: _
+    },
+    not exists value: _
+};
+emit va suppress comments("SC1007") from "bash/shellcheck/shellcheck-directives";
+
+match va: "variable-assignment" {
+    parent "declaration-command",
+    not exists value: _,
+    before _
+};
+emit va suppress comments("SC1007") from "bash/shellcheck/shellcheck-directives";

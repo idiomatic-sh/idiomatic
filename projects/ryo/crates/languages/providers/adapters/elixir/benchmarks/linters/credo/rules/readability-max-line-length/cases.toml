@@ -1,0 +1,72 @@
+[[cases]]
+name = "line-over-120-chars-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(first_value, second_value, third_value, fourth_value, fifth_value, sixth_value, seventh_value, eighth_value) do
+    first_value + second_value + third_value + fourth_value + fifth_value + sixth_value + seventh_value + eighth_value + 12345
+  end
+end
+""" }
+expected = [
+  { rule = "readability-max-line-length", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "short-line-and-long-def-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def very_long_function_definition_name(param_one, param_two, param_three, param_four, param_five, param_six, param_seven) do
+    param_one
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(first_value, second_value, third_value, fourth_value, fifth_value, sixth_value, seventh_value, eighth_value) do
+    # credo:disable-for-next-line Credo.Check.Readability.MaxLineLength
+    first_value + second_value + third_value + fourth_value + fifth_value + sixth_value + seventh_value + eighth_value + 12345
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "ignores-long-lines-inside-heredoc-and-sigil"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def docs do
+    \"\"\"
+    aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    \"\"\"
+  end
+
+  def sigil do
+    ~s\"\"\"
+    bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    \"\"\"
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-previous-line-and-disable-for-lines"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(first_value, second_value, third_value, fourth_value, fifth_value, sixth_value, seventh_value, eighth_value) do
+    first_value + second_value + third_value + fourth_value + fifth_value + sixth_value + seventh_value + eighth_value + 11111
+    # credo:disable-for-previous-line Credo.Check.Readability.MaxLineLength
+    # credo:disable-for-lines:2 Credo.Check.Readability.MaxLineLength
+    first_value + second_value + third_value + fourth_value + fifth_value + sixth_value + seventh_value + eighth_value + 22222
+    first_value + second_value + third_value + fourth_value + fifth_value + sixth_value + seventh_value + eighth_value + 33333
+    first_value + second_value + third_value + fourth_value + fifth_value + sixth_value + seventh_value + eighth_value + 44444
+  end
+end
+""" }
+expected = [
+  { rule = "readability-max-line-length", file = "lib/demo.ex", line = 8 },
+]

@@ -1,0 +1,243 @@
+const MODULE_DUNDERS = [
+    "__name__", "__doc__", "__package__", "__loader__", "__spec__",
+    "__build_class__", "__import__", "__file__", "__cached__", "__builtins__",
+    "__annotations__", "__debug__"
+];
+
+const CLASS_DUNDERS = [
+    "__module__", "__qualname__", "__firstlineno__", "__static_attributes__",
+    "__type_params__", "__dict__", "__slots__", "__weakref__"
+];
+
+const BUILTIN_NAMES = [
+    "type", "object", "int", "str", "float", "bool", "bytes", "list", "dict", "set", "tuple",
+    "frozenset", "complex", "bytearray", "memoryview", "range", "slice", "super", "property",
+    "classmethod", "staticmethod", "Exception", "BaseException", "ValueError", "TypeError",
+    "NameError", "RuntimeError", "KeyError", "IndexError", "AttributeError", "OSError",
+    "print", "len", "open", "id", "hash", "repr", "isinstance", "issubclass", "getattr",
+    "setattr", "delattr", "hasattr", "callable", "iter", "next", "enumerate", "zip", "map",
+    "filter", "sorted", "reversed", "sum", "min", "max", "any", "all", "abs", "round", "pow"
+];
+
+match n: name {
+    not exists ancestor module {
+        body: "import-from" {
+            names: alias { name: star: element identifier where star.text = "*" }
+        }
+    }
+} where n.binding_state = "unbound"
+  and n.binding_access in ["read", "read-write"]
+  and n.static_name not in @MODULE_DUNDERS;
+emit n suppress comments("F821") from "python/ruff/noqa-directives";
+
+match n: name {
+    not exists ancestor module {
+        body: "import-from" {
+            names: alias { name: star: element identifier where star.text = "*" }
+        }
+    }
+} where n.binding_kind = "global"
+  and n.binding_access in ["read", "read-write"]
+  and n.static_name not in @MODULE_DUNDERS;
+emit n suppress comments("F821") from "python/ruff/noqa-directives";
+
+match s: "function-def" | "async-function-def" | "class-def" | module | if | for | "async-for" | while | with | "async-with" | try | "except-handler" | "match-case" {
+    body: d1: delete { targets: n1: name },
+    body: d2: delete { targets: n2: name },
+    not exists contains outside("function-def" | "async-function-def" | "class-def" | lambda) w: name where w.static_name = n2.static_name and w.binding_access in ["declaration", "write"] and w.start > d1.end and w.start < d2.start,
+    not exists contains outside("function-def" | "async-function-def" | "class-def" | lambda) a: alias where a.static_name = n2.static_name and a.start > d1.end and a.start < d2.start,
+    not exists contains outside("function-def" | "async-function-def" | "class-def" | lambda) df: "function-def" | "async-function-def" | "class-def" where df.static_name = n2.static_name and df.start > d1.end and df.start < d2.start
+} where n1.static_name = n2.static_name
+  and d1.start < d2.start
+  and n2.static_name not in @MODULE_DUNDERS;
+emit n2 suppress comments("F821") from "python/ruff/noqa-directives";
+
+match s: "function-def" | "async-function-def" | "class-def" | module | if | for | "async-for" | while | with | "async-with" | try | "except-handler" | "match-case" {
+    body: t1: try { handlers: "except-handler" { name: en: element identifier } },
+    body: d2: delete { targets: n2: name },
+    not exists contains outside("function-def" | "async-function-def" | "class-def" | lambda) w: name where w.static_name = n2.static_name and w.binding_access in ["declaration", "write"] and w.start > t1.end and w.start < d2.start,
+    not exists contains outside("function-def" | "async-function-def" | "class-def" | lambda) a: alias where a.static_name = n2.static_name and a.start > t1.end and a.start < d2.start,
+    not exists contains outside("function-def" | "async-function-def" | "class-def" | lambda) df: "function-def" | "async-function-def" | "class-def" where df.static_name = n2.static_name and df.start > t1.end and df.start < d2.start
+} where en.text = n2.text
+  and t1.start < d2.start
+  and n2.static_name not in @MODULE_DUNDERS;
+emit n2 suppress comments("F821") from "python/ruff/noqa-directives";
+
+match s: "function-def" | "async-function-def" | "class-def" | module | if | for | "async-for" | while | with | "async-with" | try | "except-handler" | "match-case" {
+    body: t1: try {
+        body: delete { targets: n1: name },
+        handlers: "except-handler" { type: ex: name | attribute where ex.qualified_name = "builtins.NameError" }
+    },
+    body: d2: delete { targets: n2: name },
+    not exists contains outside("function-def" | "async-function-def" | "class-def" | lambda) w: name where w.static_name = n2.static_name and w.binding_access in ["declaration", "write"] and w.start > t1.end and w.start < d2.start,
+    not exists contains outside("function-def" | "async-function-def" | "class-def" | lambda) a: alias where a.static_name = n2.static_name and a.start > t1.end and a.start < d2.start,
+    not exists contains outside("function-def" | "async-function-def" | "class-def" | lambda) df: "function-def" | "async-function-def" | "class-def" where df.static_name = n2.static_name and df.start > t1.end and df.start < d2.start
+} where n1.static_name = n2.static_name
+  and t1.start < d2.start
+  and n2.static_name not in @MODULE_DUNDERS;
+emit n2 suppress comments("F821") from "python/ruff/noqa-directives";
+
+match s: "function-def" | "async-function-def" | "class-def" | module | if | for | "async-for" | while | with | "async-with" | try | "except-handler" | "match-case" {
+    body: aa: "ann-assign" { target: an: name, not exists value: _ },
+    body: d2: delete { targets: n2: name },
+    not exists contains outside("function-def" | "async-function-def" | "class-def" | lambda) w: name where w.static_name = n2.static_name and w.binding_access in ["declaration", "write"] and w.start < d2.start and w.start != an.start
+} where an.static_name = n2.static_name
+  and aa.start < d2.start
+  and n2.static_name not in @MODULE_DUNDERS
+  and n2.static_name not in @BUILTIN_NAMES;
+emit n2 suppress comments("F821") from "python/ruff/noqa-directives";
+
+match fn: "function-def" | "async-function-def" {
+    body: d: delete { targets: n: name },
+    body: g: global { names: gn: element identifier }
+} where n.text = gn.text and d.start < g.start;
+emit n suppress comments("F821") from "python/ruff/noqa-directives";
+
+match fn: "function-def" | "async-function-def" | "class-def" {
+    body: d: delete { targets: n: name },
+    not exists body: global { names: gn: element identifier where gn.text = n.static_name },
+    not exists body: nonlocal { names: nn: element identifier where nn.text = n.static_name },
+    not exists contains outside("function-def" | "async-function-def" | "class-def" | lambda) w: name where w.static_name = n.static_name and w.binding_access in ["declaration", "write"] and w.start < d.start,
+    not exists contains outside("function-def" | "async-function-def" | "class-def" | lambda) a: alias where a.static_name = n.static_name and a.start < d.start,
+    not exists contains outside("function-def" | "async-function-def" | "class-def" | lambda) p: arg where p.static_name = n.static_name
+} where n.static_name not in @MODULE_DUNDERS;
+emit n suppress comments("F821") from "python/ruff/noqa-directives";
+
+match fn: "function-def" | "async-function-def" {
+    args: arguments { has element "parameter-with-default" { has n: name } },
+    "type-params": element "type-params" { has "type-var" { name: tvn: element identifier where tvn.text = n.static_name } }
+};
+emit n suppress comments("F821") from "python/ruff/noqa-directives";
+
+match n: name {
+    nearest outside("class-def" | lambda) fn: "function-def" | "async-function-def" {
+        body: assign { targets: t: name },
+        not exists contains outside("function-def" | "async-function-def" | "class-def" | lambda) w: name where w.binding_id = t.binding_id and w.binding_access in ["declaration", "write"] and w.start < n.start,
+        not exists contains outside("function-def" | "async-function-def" | "class-def" | lambda) a: alias where a.binding_id = t.binding_id and a.start < n.start,
+        not exists args: arguments { contains p: arg where p.static_name = t.static_name }
+    }
+} where n.binding_id > n.start
+  and n.binding_depth > 0
+  and n.binding_kind = "variable"
+  and n.binding_access in ["read", "read-write"]
+  and n.binding_id = t.binding_id
+  and n.start < t.start
+  and n.static_name not in @MODULE_DUNDERS;
+emit n suppress comments("F821") from "python/ruff/noqa-directives";
+
+match fn: "function-def" | "async-function-def" {
+    first body: "import-from" { module: fm: element identifier where fm.text = "__future__" },
+    body: inner: "function-def" | "async-function-def" { returns: contains_self n: name },
+    exists body: later: "class-def" | "function-def" | "async-function-def" { name: lnm: element identifier where lnm.text = n.text } where later.start > inner.start
+};
+emit n suppress comments("F821") from "python/ruff/noqa-directives";
+
+match m: module {
+    body: g: global { names: gn: element identifier },
+    body: iff: if { body: delete { targets: dn: name } },
+    body: d2: delete { targets: n2: name },
+    not exists body: import | "import-from" { names: a: alias where a.static_name = n2.static_name },
+    not exists body: assign { targets: an: name where an.static_name = n2.static_name },
+    not exists body: df: "function-def" | "async-function-def" | "class-def" where df.static_name = n2.static_name
+} where gn.text = dn.text
+  and dn.static_name = n2.static_name
+  and iff.start < d2.start;
+emit n2 suppress comments("F821") from "python/ruff/noqa-directives";
+
+match s: "function-def" | "async-function-def" | "class-def" | module {
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) n: name,
+    exists body: iff: if { body: delete { targets: dn: name where dn.static_name = n.static_name } } where iff.end <= n.start,
+    not exists body: g: global { names: gn: element identifier where gn.text = n.static_name },
+    not exists body: ud: delete { targets: un: name where un.static_name = n.static_name and un.start < n.start }
+} where n.binding_access in ["read", "read-write"];
+exclude n;
+
+match s: "function-def" | "async-function-def" | "class-def" {
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) n: name,
+    exists body: g: global { names: gn: element identifier where gn.text = n.static_name },
+    exists body: iff: if { body: delete { targets: dn: name where dn.static_name = n.static_name } } where iff.end <= n.start,
+    not exists body: ud: delete { targets: un: name where un.static_name = n.static_name and un.start < n.start }
+} where n.binding_access in ["read", "read-write"];
+exclude n;
+
+match m: module {
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) n: name,
+    exists body: g: global { names: gn: element identifier where gn.text = n.static_name },
+    exists body: iff: if { body: delete { targets: dn: name where dn.static_name = n.static_name } } where iff.end <= n.start,
+    exists body: import | "import-from" { names: a: alias where a.static_name = n.static_name },
+    not exists body: ud: delete { targets: un: name where un.static_name = n.static_name and un.start < n.start }
+} where n.binding_access in ["read", "read-write"];
+exclude n;
+
+match m: module {
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) n: name,
+    exists body: g: global { names: gn: element identifier where gn.text = n.static_name },
+    exists body: iff: if { body: delete { targets: dn: name where dn.static_name = n.static_name } } where iff.end <= n.start,
+    exists body: assign { targets: an: name where an.static_name = n.static_name },
+    not exists body: ud: delete { targets: un: name where un.static_name = n.static_name and un.start < n.start }
+} where n.binding_access in ["read", "read-write"];
+exclude n;
+
+match m: module {
+    body: "class-def" { has element "call-arguments" { contains n: name } },
+    exists body: dcls: "class-def" | "function-def" | "async-function-def" { name: dnm: element identifier where dnm.text = n.text } where dcls.start > n.start
+} where m.file ends_with ".pyi";
+exclude n;
+
+match m: module {
+    contains call {
+        func: tvf: name | attribute where tvf.qualified_name in ["typing.TypeVar", "typing_extensions.TypeVar"],
+        has element "call-arguments" { contains n: name }
+    },
+    exists body: dcls: "class-def" | "function-def" | "async-function-def" { name: dnm: element identifier where dnm.text = n.static_name } where dcls.start > n.start
+} where m.file ends_with ".pyi";
+exclude n;
+
+match m: module {
+    body: "function-def" | "async-function-def" {
+        body: delete { targets: dn: name },
+        exists body: global { names: gn: element identifier where gn.text = dn.text }
+    },
+    exists body: d2: delete { targets: n2: name where n2.static_name = dn.static_name }
+};
+exclude dn;
+
+match m: module {
+    body: d2: delete { targets: n2: name },
+    exists body: iff: if { body: delete { targets: dn: name where dn.static_name = n2.static_name } } where iff.end <= d2.start
+} where n2.static_name in @BUILTIN_NAMES;
+exclude n2;
+
+match eh: "except-handler" {
+    name: en: element identifier,
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) n: name,
+    exists body: delete { targets: dn: name where dn.static_name = en.text and dn.end <= n.start }
+} where n.static_name = en.text;
+exclude n;
+
+match n: name where n.static_name = "__path__" and n.file matches "(?:^|/)__init__\.py$";
+exclude n;
+
+match n: name {
+    nearest outside("function-def" | "async-function-def" | lambda) "class-def"
+} where n.static_name in @CLASS_DUNDERS;
+exclude n;
+
+match n: name {
+    nearest "function-def" | "async-function-def" | lambda {
+        nearest outside("function-def" | "async-function-def" | lambda) "class-def"
+    }
+} where n.static_name in ["__class__", "__classcell__"];
+exclude n;
+
+match try | "try-star" {
+    body: except "function-def" | "async-function-def" { contains outside("function-def" | "async-function-def" | lambda) n: name },
+    handlers: "except-handler" { type: e: name | attribute where e.qualified_name = "builtins.NameError" }
+};
+exclude n;
+
+match try | "try-star" {
+    body: except "function-def" | "async-function-def" { contains outside("function-def" | "async-function-def" | lambda) n: name },
+    handlers: "except-handler" { type: tuple { contains e: name | attribute where e.qualified_name = "builtins.NameError" } }
+};
+exclude n;

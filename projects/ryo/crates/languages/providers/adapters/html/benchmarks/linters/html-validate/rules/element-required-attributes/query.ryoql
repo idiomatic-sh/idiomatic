@@ -1,0 +1,24 @@
+match e: "element" {
+    not exists attribute: a: attribute where a.static_name = "lang"
+} where e.qualified_name = "html:html" and e.end > e.start;
+emit e suppress comments("element-required-attributes") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    not exists attribute: a: attribute where a.static_name = "src"
+} where e.qualified_name in ["html:img", "html:track", "html:embed"];
+emit e suppress comments("element-required-attributes") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    not exists attribute: a: attribute where a.static_name = "title"
+} where e.qualified_name in ["html:iframe", "html:frame"];
+emit e suppress comments("element-required-attributes") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    not exists attribute: a: attribute where a.static_name = "name"
+} where e.qualified_name = "html:map";
+emit e suppress comments("element-required-attributes") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    not exists attribute: a: attribute where a.static_name = "data"
+} where e.qualified_name = "html:object";
+emit e suppress comments("element-required-attributes") from "html/html-validate/html-validate-directives";

@@ -1,0 +1,11 @@
+match "if-statement" | "while-statement" | "do-while-statement" { test: "assignment-expression" { operator: n: token punctuator }, count(has p: token punctuator where p.text = "(") = 1 };
+emit n suppress comments("no-cond-assign") from "typescript/oxlint/eslint-directives";
+
+match "for-statement" { test: "assignment-expression" { operator: n: token punctuator }, count(has p: token punctuator where p.text = "(") = 1 };
+emit n suppress comments("no-cond-assign") from "typescript/oxlint/eslint-directives";
+
+match "conditional-expression" { test: "assignment-expression" { operator: n: token punctuator } };
+emit n suppress comments("no-cond-assign") from "typescript/oxlint/eslint-directives";
+
+match "conditional-expression" { test: "ts-as-expression" | "ts-non-null-expression" { expression: "assignment-expression" { operator: n: token punctuator } } };
+emit n suppress comments("no-cond-assign") from "typescript/oxlint/eslint-directives";

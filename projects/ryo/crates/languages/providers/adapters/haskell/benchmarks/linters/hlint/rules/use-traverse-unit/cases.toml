@@ -1,0 +1,23 @@
+[[cases]]
+name = "seqa-unit-map"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f x = sequenceA_ (map f x)\n" }
+expected = [{ rule = "use-traverse-unit", file = "Case.hs", start = 26, end = 46 }]
+
+[[cases]]
+name = "seqa-unit-fmap"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f x = sequenceA_ (f <$> x)\n" }
+expected = [{ rule = "use-traverse-unit", file = "Case.hs", start = 26, end = 46 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh x = sequenceA_ x\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use traverse_\" #-}\nmodule Case where\nh f x = sequenceA_ (map f x)\n" }
+expected = []

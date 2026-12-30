@@ -1,0 +1,5 @@
+match n: integer
+    where n.numeric_radix = 10
+      and n.numeric_value > 9999
+      and n.numeric_digits excludes "^[0-9]{1,3}(?:_[0-9]{3})+$";
+emit n suppress comments("Credo.Check.Readability.LargeNumbers") from "elixir/credo/credo-directives";

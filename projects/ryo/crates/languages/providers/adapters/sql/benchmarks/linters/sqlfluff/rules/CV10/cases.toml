@@ -1,0 +1,14 @@
+[[cases]]
+name = "mixed-raw-double-quote"
+files = { "a.sql" = "SELECT 'a', r\"b\" FROM t;\n" }
+expected = [{ file = "a.sql", start = 12, end = 16 }]
+
+[[cases]]
+name = "consistent-single-ok"
+files = { "a.sql" = "SELECT 'a', 'b' FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT 'a', r\"b\" FROM t; -- noqa: CV10\n" }
+expected = []

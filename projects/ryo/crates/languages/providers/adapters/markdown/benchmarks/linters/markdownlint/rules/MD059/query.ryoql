@@ -1,0 +1,3 @@
+match l: link
+    where l.string_decoded matches "(?i)^\s*(?:click here|here|link|more)\s*$";
+emit l suppress comments("MD059", "descriptive-link-text") from "markdown/markdownlint/directives";

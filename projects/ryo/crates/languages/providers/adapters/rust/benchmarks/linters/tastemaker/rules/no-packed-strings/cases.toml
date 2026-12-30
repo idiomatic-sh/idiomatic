@@ -1,0 +1,14 @@
+[[cases]]
+name = "place-packed"
+files = { "src/lib.rs" = "pub struct LeftSchema { pub at: String }\npub enum Place { File, Line(u32), At(u32, u32) }\npub fn left(path: &str, place: &Place) -> LeftSchema {\n    LeftSchema {\n        at: match place {\n            Place::File => path.to_owned(),\n            Place::Line(line) => format!(\"{}:{}\", path, line),\n            Place::At(line, column) => format!(\"{}:{}:{}\", path, line, column),\n        },\n    }\n}\n" }
+expected = [{ file = "src/lib.rs", start = 273, end = 280 }, { file = "src/lib.rs", start = 342, end = 352 }]
+
+[[cases]]
+name = "stamp-and-check-packed"
+files = { "src/lib.rs" = "pub struct FileStamp(pub Box<str>);\npub struct RuleId(pub Box<str>);\npub fn stamp(length: u64, modified: u128) -> FileStamp {\n    FileStamp(format!(\"{}:{modified}\", length).into())\n}\npub fn check_id(identity: &str, check: &str) -> RuleId {\n    RuleId(format!(\"{identity}#{check}\").into())\n}\n" }
+expected = [{ file = "src/lib.rs", start = 148, end = 163 }, { file = "src/lib.rs", start = 259, end = 279 }]
+
+[[cases]]
+name = "typed-fields-and-printed-text"
+files = { "src/lib.rs" = "pub struct FindingSchema { pub path: String, pub line: Option<u32> }\npub fn print(found: &FindingSchema) -> String {\n    let place = format!(\"{}:{:?}\", found.path, found.line);\n    place\n}\npub struct Refusal { pub message: String }\npub fn refuse(key: &str, value: &str) -> Refusal {\n    Refusal { message: format!(\"{key}: {value}\") }\n}\n" }
+expected = []

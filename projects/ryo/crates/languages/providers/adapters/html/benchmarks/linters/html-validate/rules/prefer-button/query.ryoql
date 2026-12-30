@@ -1,0 +1,5 @@
+match a: attribute {
+    parent e: "element" where e.qualified_name = "html:input"
+} where a.static_name = "type"
+    and a.string_decoded in ["button", "submit", "reset", "image"];
+emit a suppress comments("prefer-button") from "html/html-validate/html-validate-directives";

@@ -1,0 +1,5 @@
+match h: heading {
+    not exists ancestor blockquote,
+    not exists ancestor list-item
+} where h.column > 1;
+emit h suppress comments("MD023", "heading-start-left") from "markdown/markdownlint/directives";

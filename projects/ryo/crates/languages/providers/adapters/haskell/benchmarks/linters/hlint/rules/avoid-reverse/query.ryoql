@@ -1,0 +1,19 @@
+match i: infix {
+    "left-operand": r: variable where r.qualified_name = "Prelude.reverse",
+    "right-operand": apply {
+        function: s: variable where s.static_name = "sortOn"
+    }
+} where i.op in [".", "$"];
+emit i suppress comments("Avoid reverse") from "haskell/hlint/hlint-directives";
+
+match a: apply {
+    function: r: variable where r.qualified_name = "Prelude.reverse",
+    argument: parens {
+        expression: apply {
+            function: apply {
+                function: s: variable where s.static_name = "sortOn"
+            }
+        }
+    }
+};
+emit a suppress comments("Avoid reverse") from "haskell/hlint/hlint-directives";

@@ -1,3 +1,0 @@
-let nodes = select id as token, kind as syntax_kind, file, span from "syntax-tree";
-let hits = select n.token as id, n.file as file, n.span as span from nodes as n where n.syntax_kind = "bin-expr";
-emit hits subject file key(span);

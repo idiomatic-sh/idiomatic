@@ -1,0 +1,18 @@
+match pair: "block-mapping-pair" | "flow-pair" {
+    parent "block-mapping" | "flow-mapping" {
+        parent "block-node" | "flow-node" {
+            parent info_p: "block-mapping-pair" | "flow-pair" {
+                parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } }
+            } where info_p.static_name = "info"
+        }
+    },
+    key: k: "flow-node" | "block-node",
+    value: "block-node" | "flow-node" {
+        has "block-mapping" | "flow-mapping" {
+            not exists has u: "block-mapping-pair" | "flow-pair" {
+                value: v: "flow-node" | "block-node" where v.string_decoded != ""
+            } where u.static_name in ["url", "identifier"]
+        }
+    }
+} where pair.static_name = "license";
+emit k;

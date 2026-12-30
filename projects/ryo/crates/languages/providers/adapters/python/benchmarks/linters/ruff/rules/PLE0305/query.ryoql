@@ -1,0 +1,119 @@
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        name: mn: element identifier where mn.text = "__index__",
+        body: r: return { not exists value: _ }
+    }
+};
+emit r suppress comments("PLE0305") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        name: mn: element identifier where mn.text = "__index__",
+        body: except "function-def" | "async-function-def" | "class-def" {
+            contains outside("function-def" | "async-function-def" | "class-def") r: return { not exists value: _ }
+        }
+    }
+};
+emit r suppress comments("PLE0305") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        name: mn: element identifier where mn.text = "__index__",
+        not exists body: return,
+        not exists body: raise,
+        not exists body: pass,
+        not exists body: expr { value: constant },
+        not exists body: except "function-def" | "async-function-def" | "class-def" {
+            contains outside("function-def" | "async-function-def" | "class-def") return
+        }
+    }
+};
+emit mn suppress comments("PLE0305") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        name: mn: element identifier where mn.text = "__index__",
+        body: return { value: r: "if-exp" { body: constant { contains token string } } }
+    }
+};
+emit r suppress comments("PLE0305") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        name: mn: element identifier where mn.text = "__index__",
+        body: return { value: r: "if-exp" { orelse: constant { contains token string } } }
+    }
+};
+emit r suppress comments("PLE0305") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        name: mn: element identifier where mn.text = "__index__",
+        body: return { value: r: "if-exp" { body: v: constant } }
+    }
+} where ((v.numeric_float = 1) or (v.text in ["None", "..."]) or (v.text ends_with "j") or (v.text ends_with "J"));
+emit r suppress comments("PLE0305") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        name: mn: element identifier where mn.text = "__index__",
+        body: return { value: r: "if-exp" { orelse: v: constant } }
+    }
+} where ((v.numeric_float = 1) or (v.text in ["None", "..."]) or (v.text ends_with "j") or (v.text ends_with "J"));
+emit r suppress comments("PLE0305") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        name: mn: element identifier where mn.text = "__index__",
+        body: return { value: v: list | tuple | set | dict | "joined-str" | "list-comp" | "set-comp" | "dict-comp" | "generator-exp" | lambda }
+    }
+};
+emit v suppress comments("PLE0305") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        name: mn: element identifier where mn.text = "__index__",
+        body: except "function-def" | "async-function-def" | "class-def" {
+            contains outside("function-def" | "async-function-def" | "class-def") return {
+                value: v: list | tuple | set | dict | "joined-str" | "list-comp" | "set-comp" | "dict-comp" | "generator-exp" | lambda
+            }
+        }
+    }
+};
+emit v suppress comments("PLE0305") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        name: mn: element identifier where mn.text = "__index__",
+        body: return { value: v: constant { contains token string } }
+    }
+};
+emit v suppress comments("PLE0305") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        name: mn: element identifier where mn.text = "__index__",
+        body: return { value: v: constant }
+    }
+} where ((v.numeric_float = 1) or (v.text in ["None", "..."]) or (v.text ends_with "j") or (v.text ends_with "J"));
+emit v suppress comments("PLE0305") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        name: mn: element identifier where mn.text = "__index__",
+        body: except "function-def" | "async-function-def" | "class-def" {
+            contains outside("function-def" | "async-function-def" | "class-def") return { value: v: constant { contains token string } }
+        }
+    }
+};
+emit v suppress comments("PLE0305") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        name: mn: element identifier where mn.text = "__index__",
+        body: except "function-def" | "async-function-def" | "class-def" {
+            contains outside("function-def" | "async-function-def" | "class-def") return { value: v: constant }
+        }
+    }
+} where ((v.numeric_float = 1) or (v.text in ["None", "..."]) or (v.text ends_with "j") or (v.text ends_with "J"));
+emit v suppress comments("PLE0305") from "python/ruff/noqa-directives";

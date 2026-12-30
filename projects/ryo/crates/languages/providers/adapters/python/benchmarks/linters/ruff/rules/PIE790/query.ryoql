@@ -1,0 +1,125 @@
+match module | "function-def" | "async-function-def" | "class-def" | if | for | "async-for" | while | with | "async-with" | try | "try-star" | "except-handler" | "match-case" {
+    count(body: _) > 1,
+    body: p: pass
+};
+emit p suppress comments("PIE790") from "python/ruff/noqa-directives";
+
+match module | "function-def" | "async-function-def" | "class-def" | if | for | "async-for" | while | with | "async-with" | try | "try-star" | "except-handler" | "match-case" {
+    count(body: _) > 1,
+    body: p: expr { first value: c: constant where c.text = "..." }
+};
+emit p suppress comments("PIE790") from "python/ruff/noqa-directives";
+
+match for | "async-for" | while | try | "try-star" {
+    count(orelse: _) > 1,
+    orelse: p: pass
+};
+emit p suppress comments("PIE790") from "python/ruff/noqa-directives";
+
+match for | "async-for" | while | try | "try-star" {
+    count(orelse: _) > 1,
+    orelse: p: expr { first value: c: constant where c.text = "..." }
+};
+emit p suppress comments("PIE790") from "python/ruff/noqa-directives";
+
+match try | "try-star" {
+    count(finalbody: _) > 1,
+    finalbody: p: pass
+};
+emit p suppress comments("PIE790") from "python/ruff/noqa-directives";
+
+match try | "try-star" {
+    count(finalbody: _) > 1,
+    finalbody: p: expr { first value: c: constant where c.text = "..." }
+};
+emit p suppress comments("PIE790") from "python/ruff/noqa-directives";
+
+match p: pass | expr {
+    parent element "elif-else-clause",
+    exists after _
+} where p.text in ["pass", "..."];
+emit p suppress comments("PIE790") from "python/ruff/noqa-directives";
+
+match p: pass | expr {
+    parent element "elif-else-clause",
+    exists before _
+} where p.text in ["pass", "..."];
+emit p suppress comments("PIE790") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    contains b: name | attribute { parent element "call-arguments" } where b.qualified_name in ["typing.Protocol", "typing_extensions.Protocol"] and b.binding_writes = 0,
+    body: p: expr { first value: c: constant where c.text = "..." }
+};
+exclude p;
+
+match "class-def" {
+    contains b: name | attribute { parent element "call-arguments" } where b.qualified_name in ["typing.Protocol", "typing_extensions.Protocol"] and b.binding_writes = 0,
+    body: p: pass { after expr { first value: c: constant where c.text = "..." } }
+};
+exclude p;
+
+match "class-def" {
+    first has element "call-arguments" { has b: name | attribute where b.qualified_name in ["typing.Protocol", "typing_extensions.Protocol"] and b.binding_writes = 0 },
+    contains p: expr { first value: c: constant where c.text = "..." }
+};
+exclude p;
+
+match "class-def" {
+    first has element "call-arguments" { has b: name | attribute where b.qualified_name in ["typing.Protocol", "typing_extensions.Protocol"] and b.binding_writes = 0 },
+    contains p: pass { after expr { first value: c: constant where c.text = "..." } }
+};
+exclude p;
+
+match "class-def" {
+    first has element "call-arguments" { has subscript { first value: b: name | attribute where b.qualified_name in ["typing.Protocol", "typing_extensions.Protocol"] and b.binding_writes = 0 } },
+    contains p: expr { first value: c: constant where c.text = "..." }
+};
+exclude p;
+
+match "class-def" {
+    first has element "call-arguments" { has subscript { first value: b: name | attribute where b.qualified_name in ["typing.Protocol", "typing_extensions.Protocol"] and b.binding_writes = 0 } },
+    contains p: pass { after expr { first value: c: constant where c.text = "..." } }
+};
+exclude p;
+
+match d: name | attribute {
+    parent element decorator {
+        parent "function-def" | "async-function-def" {
+            contains p: expr { first value: c: constant where c.text = "..." }
+        }
+    }
+} where d.qualified_name in ["abc.abstractmethod", "abc.abstractclassmethod", "abc.abstractstaticmethod", "abc.abstractproperty"];
+exclude p;
+
+match d: name | attribute {
+    parent element decorator {
+        parent "function-def" | "async-function-def" {
+            contains p: pass { after expr { first value: c: constant where c.text = "..." } }
+        }
+    }
+} where d.qualified_name in ["abc.abstractmethod", "abc.abstractclassmethod", "abc.abstractstaticmethod", "abc.abstractproperty"];
+exclude p;
+
+match if {
+    test: t: name | attribute,
+    body: p: expr { first value: c: constant where c.text = "..." }
+} where (t.static_name = "TYPE_CHECKING" or t.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"]);
+exclude p;
+
+match if {
+    test: t: name | attribute,
+    body: p: pass { after expr { first value: c: constant where c.text = "..." } }
+} where (t.static_name = "TYPE_CHECKING" or t.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"]);
+exclude p;
+
+match if {
+    test: t: name | attribute,
+    body: _ { contains p: expr { first value: c: constant where c.text = "..." } }
+} where (t.static_name = "TYPE_CHECKING" or t.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"]);
+exclude p;
+
+match if {
+    test: t: name | attribute,
+    body: _ { contains p: pass { after expr { first value: c: constant where c.text = "..." } } }
+} where (t.static_name = "TYPE_CHECKING" or t.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"]);
+exclude p;

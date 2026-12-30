@@ -1,0 +1,66 @@
+//! Lazy SQL raw comment extraction from `sqlparser` lexical tokens.
+
+use super::super::constants::{
+    BLOCK_COMMENT_DELIM_LEN, DASH_COMMENT_PREFIX, DASH_COMMENT_PREFIX_LEN,
+};
+use super::super::schemas;
+use super::super::types::{SqlLexeme, SqlSource};
+use crate::domain::extras::types::Extra;
+use crate::domain::syntax::types::{self as syntax_types, Kind};
+use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
+use ryo_language::{ByteSpan, Offset};
+
+/// Materialize all SQL single-line (`--`, `#`) and block (`/* ... */`) comments in byte order.
+pub(in super::super) fn collect_comments(
+    lexemes: &[SqlLexeme],
+    source: SqlSource<'_>,
+    bom: Offset,
+) -> Box<[RawComment]> {
+    let line_kind = syntax_types::kind_bits(Kind::Extra(Extra::LineComment));
+    let block_kind = syntax_types::kind_bits(Kind::Extra(Extra::BlockComment));
+    let bom_usize = schemas::u32_to_usize(u32::from(bom));
+    let mut out = Vec::with_capacity(8_usize);
+
+    for lex in lexemes {
+        if lex.kind != line_kind && lex.kind != block_kind {
+            continue;
+        }
+        let start = schemas::u32_to_usize(u32::from(lex.span.start)).saturating_sub(bom_usize);
+        let end = schemas::u32_to_usize(u32::from(lex.span.end)).saturating_sub(bom_usize);
+        let Some(raw) = source.0.get(start..end) else {
+            continue;
+        };
+
+        if lex.kind == line_kind {
+            let trimmed_end = raw.trim_end_matches(['\r', '\n']).len();
+            let prefix_len = if raw.starts_with(DASH_COMMENT_PREFIX) {
+                DASH_COMMENT_PREFIX_LEN
+            } else {
+                usize::from(raw.starts_with('#'))
+            };
+            let body_end = start.saturating_add(trimmed_end);
+            let body_start = start.saturating_add(prefix_len).min(body_end);
+            out.push(RawComment {
+                span: ByteSpan {
+                    start: lex.span.start,
+                    end: schemas::to_offset(body_end, bom),
+                },
+                body: ByteSpan {
+                    start: schemas::to_offset(body_start, bom),
+                    end: schemas::to_offset(body_end, bom),
+                },
+            });
+        } else {
+            let body_start = start.saturating_add(BLOCK_COMMENT_DELIM_LEN).min(end);
+            let body_end = end.saturating_sub(BLOCK_COMMENT_DELIM_LEN).max(body_start);
+            out.push(RawComment {
+                span: lex.span,
+                body: ByteSpan {
+                    start: schemas::to_offset(body_start, bom),
+                    end: schemas::to_offset(body_end, bom),
+                },
+            });
+        }
+    }
+    out.into_boxed_slice()
+}

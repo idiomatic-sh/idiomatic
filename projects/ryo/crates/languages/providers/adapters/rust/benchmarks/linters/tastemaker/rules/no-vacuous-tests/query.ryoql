@@ -1,0 +1,27 @@
+match m: "macro-call" {
+    has path {
+        has "path-segment" {
+            has "name-ref" { has id: token ident where id.text in ["todo", "unimplemented"] }
+        }
+    }
+};
+emit m;
+
+match c: const | static {
+    name: n: name where n.text = "CASES",
+    has "ref-expr" {
+        has "array-expr" { not exists has _ }
+    }
+};
+emit c;
+
+match m: "method-call-expr" {
+    "name-ref": nr: "name-ref" where nr.text = "unwrap_or_default",
+    contains "name-ref" { has r: token ident where r.text in ["read", "read_to_string", "read_to_end", "read_dir"] }
+};
+emit m;
+
+match d: token ident
+where d.text = "discriminant"
+    and d.file glob ["**/cases.rs", "cases.rs"];
+emit d;

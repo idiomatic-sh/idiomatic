@@ -1,0 +1,23 @@
+match s: "import-spec" {
+    name: "blank-identifier",
+    not exists leading token comment,
+    not exists next token comment,
+    not exists next ws: token whitespace {
+        next token comment
+    } where ws.excludes = "\n",
+    not exists parent "import-declaration" {
+        next token comment
+    },
+    not exists parent "import-declaration" {
+        next ws2: token whitespace {
+            next token comment
+        } where ws2.excludes = "\n"
+    },
+    not exists ancestor "source-file" {
+        has "package-clause" {
+            has p: "package-identifier" where p.text = "main"
+        }
+    }
+}
+where s.file not glob ["*_test.go", "**/*_test.go"];
+emit s suppress comments("blank-imports") from "go/revive/revive-directives";

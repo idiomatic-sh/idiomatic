@@ -1,0 +1,19 @@
+[[cases]]
+name = "implicit-cross-join"
+files = { "a.sql" = "SELECT a.id FROM t AS a INNER JOIN u AS b;\n" }
+expected = [{ file = "a.sql", start = 24, end = 41 }]
+
+[[cases]]
+name = "explicit-cross-join-ok"
+files = { "a.sql" = "SELECT a.id FROM t AS a CROSS JOIN u AS b;\n" }
+expected = []
+
+[[cases]]
+name = "qualified-join-on-ok"
+files = { "a.sql" = "SELECT a.id FROM t AS a INNER JOIN u AS b ON a.id = b.id;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT a.id FROM t AS a INNER JOIN u AS b; -- noqa: AM08\n" }
+expected = []

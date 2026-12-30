@@ -1,0 +1,2 @@
+match t: token "end-tag" where t.text matches "^</(?i)(?:area|base|basefont|bgsound|br|col|embed|frame|hr|img|input|keygen|link|meta|param|source|track|wbr)(?:\s|>)";
+emit t suppress comments("void-content") from "html/html-validate/html-validate-directives";

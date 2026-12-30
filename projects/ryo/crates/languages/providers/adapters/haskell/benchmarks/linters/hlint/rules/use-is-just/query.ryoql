@@ -1,0 +1,14 @@
+match i: infix {
+    "right-operand": n: constructor where n.static_name = "Nothing"
+} where i.op = "/=";
+emit i suppress comments("Use isJust") from "haskell/hlint/hlint-directives";
+
+match i: infix {
+    "left-operand": n: constructor where n.static_name = "Nothing"
+} where i.op = "/=";
+emit i suppress comments("Use isJust") from "haskell/hlint/hlint-directives";
+
+match rs: "right-section" {
+    "right-operand": n: constructor where n.static_name = "Nothing"
+} where rs.op = "/=";
+emit rs suppress comments("Use isJust") from "haskell/hlint/hlint-directives";

@@ -1,0 +1,9 @@
+name = "yamllint"
+tool = "yamllint"
+version = "1.37.1"
+language = "yaml"
+ruleset = "all"
+description = "yamllint 1.37.1 canonical YAML linter ruleset"
+
+[query-modules]
+"yaml/yamllint/yamllint-directives" = "fragments/yamllint-directives.ryoql"

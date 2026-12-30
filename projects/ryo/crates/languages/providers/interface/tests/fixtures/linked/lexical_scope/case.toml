@@ -1,0 +1,84 @@
+format = 1
+corpus = "One nested lexical scope with shadowing"
+corpus_revision = "ae48ec9c5eeb5b126cecf40c586c9ba2f91816ba"
+engine_revision = "ae48ec9c5eeb5b126cecf40c586c9ba2f91816ba"
+workload = "Exercise lexical scope, decoded float/property reader, kind index collector, and vocabulary projection."
+producer = "Handwritten language-interface fixture covering all four core services."
+
+[components]
+"language.connection" = "src/connection/service.rs"
+"language.walk.lexical_scope" = "src/walk/concepts/lexical_scope/service.rs"
+"language.walk.token_collector" = "src/walk/concepts/token_collector/service.rs"
+"language.author.decoded" = "src/author/concepts/decoded/service.rs"
+"language.author.kind_index" = "src/author/concepts/kind_index/service.rs"
+"language.connection.vocabulary" = "src/connection/concepts/vocabulary/service.rs"
+
+[entry_clocks]
+"language.connection" = "ryo_language::connection::service::ConnectionService.validate_source"
+"language.walk.lexical_scope" = "ryo_language::walk::concepts::lexical_scope::service::LexicalScopeService.query"
+"language.walk.token_collector" = "ryo_language::walk::concepts::token_collector::service::TokenCollectorService.collect_span_tokens"
+"language.author.decoded" = "ryo_language::author::concepts::decoded::service::Binary64Writer.binary64_text"
+"language.author.kind_index" = "ryo_language::author::concepts::kind_index::service::KindIndexService.collect_names"
+"language.connection.vocabulary" = "ryo_language::connection::concepts::vocabulary::service::VocabularyExport.project"
+
+[operations]
+"language.connection" = 1
+"language.walk.lexical_scope" = 1
+"language.walk.token_collector" = 1
+"language.author.decoded" = 1
+"language.author.kind_index" = 1
+"language.connection.vocabulary" = 1
+
+[expected_outputs]
+"language.connection" = ["validated-ok"]
+"language.walk.lexical_scope" = ["scope-count"]
+"language.walk.token_collector" = ["token-count"]
+"language.author.decoded" = ["decoded-ok"]
+"language.author.kind_index" = ["kind-count"]
+"language.connection.vocabulary" = ["projected-count"]
+
+[[points]]
+operation = "language.connection"
+point = "ryo_language::connection::service::ConnectionService.validate_source"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.walk.lexical_scope"
+point = "ryo_language::walk::concepts::lexical_scope::service::LexicalScopeService.query"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.walk.token_collector"
+point = "ryo_language::walk::concepts::token_collector::service::TokenCollectorService.collect_span_tokens"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.author.decoded"
+point = "ryo_language::author::concepts::decoded::service::Binary64Writer.binary64_text"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.author.kind_index"
+point = "ryo_language::author::concepts::kind_index::service::KindIndexService.collect_names"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.connection.vocabulary"
+point = "ryo_language::connection::concepts::vocabulary::service::VocabularyExport.project"
+calls = 1
+counts = {}
+
+[[files]]
+path = "input.txt"
+roles = ["input"]
+sha256 = "dd4034215dcc7fb19c8cc9436b754da1b72279f823a7e6dc352b231d876093dd"
+
+[[files]]
+path = "answer.txt"
+roles = ["expected"]
+sha256 = "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"

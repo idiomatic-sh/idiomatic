@@ -1,0 +1,17 @@
+[[cases]]
+name = "flag-as-command-name"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n--foo bar\n" }
+expected = [{ rule = "SC2215", file = "case.sh", start = 12, end = 17 }]
+
+[[cases]]
+name = "normal-command-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho --foo bar\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2215\n--foo bar\n" }
+expected = []

@@ -1,0 +1,24 @@
+[[cases]]
+name = "missing-empty-line-before-media"
+files = { "a.css" = "a { color: red; }\n@media screen { b { color: blue; } }\n" }
+expected = [{ file = "a.css", start = 18, end = 54 }]
+
+[[cases]]
+name = "empty-line-before-media-ok"
+files = { "a.css" = "a { color: red; }\n\n@media screen { b { color: blue; } }\n" }
+expected = []
+
+[[cases]]
+name = "consecutive-same-name-blockless-ok"
+files = { "a.css" = "@import \"a.css\";\n@import \"b.css\";\n" }
+expected = []
+
+[[cases]]
+name = "first-nested-exempt"
+files = { "a.css" = "@layer base {\n  @media screen { a { color: red; } }\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "a { color: red; }\n/* stylelint-disable-next-line at-rule-empty-line-before */\n@media screen { b { color: blue; } }\n" }
+expected = []

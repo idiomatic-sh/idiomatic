@@ -1,0 +1,12 @@
+match p: member {
+    parent object {
+        parent member | array
+    },
+    value: object {
+        has m: member {
+            name: k: string
+        } where m.static_name != ""
+          and m.static_name excludes "^[a-z][a-z0-9]*(?:[A-Z][a-z0-9]+)*[A-Z]?$"
+    }
+} where p.static_name = "properties";
+emit k;

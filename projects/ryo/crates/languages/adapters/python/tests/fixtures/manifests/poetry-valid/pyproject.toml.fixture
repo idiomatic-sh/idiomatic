@@ -1,4 +1,0 @@
-[tool.poetry]
-name="demo"
-[tool.poetry.dependencies]
-requests="^2.31"

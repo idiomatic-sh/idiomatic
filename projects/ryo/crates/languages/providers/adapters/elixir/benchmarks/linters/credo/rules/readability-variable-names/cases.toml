@@ -1,0 +1,39 @@
+[[cases]]
+name = "camel-case-variable-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(myArg, other) do
+    badVar = myArg + other
+    badVar
+  end
+end
+""" }
+expected = [
+  { rule = "readability-variable-names", file = "lib/demo.ex", line = 2 },
+  { rule = "readability-variable-names", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "snake-case-variable-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(my_arg, other) do
+    good_var = my_arg + other
+    good_var
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    # credo:disable-for-next-line Credo.Check.Readability.VariableNames
+    badVar = 1
+    badVar
+  end
+end
+""" }
+expected = []

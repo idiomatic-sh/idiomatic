@@ -1,0 +1,3 @@
+match t: token "text-span"
+    where t.capture = "(\s[—–]\s)";
+emit t suppress comments("Google.EmDash") from "markdown/vale/directives";

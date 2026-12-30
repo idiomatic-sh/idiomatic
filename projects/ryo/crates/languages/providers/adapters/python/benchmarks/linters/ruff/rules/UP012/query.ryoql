@@ -1,0 +1,76 @@
+match c: call {
+    func: a: attribute { value: r: constant { has element "string-part" } },
+    not exists contains outside(call) _ { after _, parent element "call-arguments" },
+    not exists contains outside(call) except constant | keyword { parent element "call-arguments" },
+    not exists contains outside(call) constant { not exists has element "string-part", parent element "call-arguments" },
+    not exists contains outside(call) keyword { not exists arg: element _, parent element "call-arguments" },
+    not exists contains outside(call) keyword { arg: k: element identifier where k.text != "encoding", parent element "call-arguments" },
+    not exists contains outside(call) keyword { arg: element identifier, value: except constant, parent element "call-arguments" },
+    not exists contains outside(call) keyword { arg: element identifier, value: constant { not exists has element "string-part" }, parent element "call-arguments" }
+} where a.static_name = "encode" and r.string_decoded matches "^[[:ascii:]]*$";
+emit c suppress comments("UP012") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: a: attribute,
+    contains outside(call) s: constant {
+        has element "string-part",
+        parent element "call-arguments"
+    }
+} where a.static_name = "encode" and s.string_decoded excludes "(?i)^(?:utf-8|utf8|utf_8|u8|utf|cp65001)$";
+exclude c;
+
+match c: call {
+    func: a: attribute,
+    contains outside(call) kw: keyword {
+        arg: element identifier,
+        value: s: constant { has element "string-part" },
+        parent element "call-arguments"
+    }
+} where a.static_name = "encode" and s.string_decoded excludes "(?i)^(?:utf-8|utf8|utf_8|u8|utf|cp65001)$";
+exclude c;
+
+match c: call {
+    func: a: attribute { value: constant { has element "string-part" } },
+    contains outside(call) s: constant {
+        not exists after _,
+        not exists before _,
+        has element "string-part",
+        parent element "call-arguments"
+    }
+} where a.static_name = "encode" and s.string_decoded matches "(?i)^(?:utf-8|utf8|utf_8|u8|utf|cp65001)$";
+emit c suppress comments("UP012") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: a: attribute { value: "joined-str" },
+    contains outside(call) s: constant {
+        not exists after _,
+        not exists before _,
+        has element "string-part",
+        parent element "call-arguments"
+    }
+} where a.static_name = "encode" and s.string_decoded matches "(?i)^(?:utf-8|utf8|utf_8|u8|utf|cp65001)$";
+emit c suppress comments("UP012") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: a: attribute { value: constant { has element "string-part" } },
+    contains outside(call) kw: keyword {
+        not exists after _,
+        not exists before _,
+        arg: k: element identifier where k.text = "encoding",
+        value: s: constant { has element "string-part" },
+        parent element "call-arguments"
+    }
+} where a.static_name = "encode" and s.string_decoded matches "(?i)^(?:utf-8|utf8|utf_8|u8|utf|cp65001)$";
+emit c suppress comments("UP012") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: a: attribute { value: "joined-str" },
+    contains outside(call) kw: keyword {
+        not exists after _,
+        not exists before _,
+        arg: k: element identifier where k.text = "encoding",
+        value: s: constant { has element "string-part" },
+        parent element "call-arguments"
+    }
+} where a.static_name = "encode" and s.string_decoded matches "(?i)^(?:utf-8|utf8|utf_8|u8|utf|cp65001)$";
+emit c suppress comments("UP012") from "python/ruff/noqa-directives";

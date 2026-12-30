@@ -1,0 +1,13 @@
+match a: apply {
+    ancestor patterns | alternative,
+    not exists parent apply,
+    function: apply {
+        function: apply {
+            function: constructor,
+            argument: wildcard
+        },
+        argument: wildcard
+    },
+    argument: wildcard
+};
+emit a suppress comments("Use record patterns") from "haskell/hlint/hlint-directives";

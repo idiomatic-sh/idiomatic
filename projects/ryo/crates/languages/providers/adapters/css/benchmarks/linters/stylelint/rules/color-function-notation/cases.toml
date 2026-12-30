@@ -1,0 +1,19 @@
+[[cases]]
+name = "legacy-rgb-commas"
+files = { "a.css" = "a { color: rgb(0, 0, 0); }\n" }
+expected = [{ file = "a.css", start = 11, end = 23 }]
+
+[[cases]]
+name = "legacy-hsl-commas"
+files = { "a.css" = "a { color: hsl(120deg, 100%, 50%); }\n" }
+expected = [{ file = "a.css", start = 11, end = 33 }]
+
+[[cases]]
+name = "modern-rgb-spaces-ok"
+files = { "a.css" = "a { color: rgb(0 0 0 / 50%); }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "a {\n  /* stylelint-disable-next-line color-function-notation */\n  color: rgb(0, 0, 0);\n}\n" }
+expected = []

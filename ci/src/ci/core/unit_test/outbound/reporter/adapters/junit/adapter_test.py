@@ -28,7 +28,6 @@ def test_dry_run_against_real_ryo_workspace_wave_b1_skips_language_adapters(monk
             "--dry-run",
             "--files",
             "projects/ryo/crates/kernel/plan/src/lib.rs",
-            "projects/ryo/crates/kernel/programs/src/lib.rs",
             "projects/ryo/crates/engine/src/lib.rs",
             "projects/ryo/crates/workflows/query/src/lib.rs",
         ],

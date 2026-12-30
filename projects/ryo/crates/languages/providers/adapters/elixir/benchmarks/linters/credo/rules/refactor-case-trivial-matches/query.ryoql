@@ -1,0 +1,9 @@
+match c: call {
+    target: t: identifier where t.static_name = "case",
+    has "do-block" {
+        count(has "stab-clause") = 2,
+        has "stab-clause" { left: arguments { has b1: boolean where b1.static_name = "true" } },
+        has "stab-clause" { left: arguments { has b2: boolean where b2.static_name = "false" } }
+    }
+};
+emit c suppress comments("Credo.Check.Refactor.CaseTrivialMatches") from "elixir/credo/credo-directives";

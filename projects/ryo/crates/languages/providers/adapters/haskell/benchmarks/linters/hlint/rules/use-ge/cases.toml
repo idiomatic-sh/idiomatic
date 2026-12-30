@@ -1,0 +1,17 @@
+[[cases]]
+name = "positive"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf a b = not (a < b)\n" }
+expected = [{ rule = "use-ge", file = "Case.hs", start = 26, end = 37 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf a b = a >= b\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use >=\" #-}\nmodule Case where\nf a b = not (a < b)\n" }
+expected = []

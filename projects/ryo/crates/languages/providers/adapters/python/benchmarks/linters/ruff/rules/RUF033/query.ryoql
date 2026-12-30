@@ -1,0 +1,32 @@
+match cls: "class-def" {
+    contains outside("class-def" | "function-def" | "async-function-def") d: name | attribute {
+        parent element decorator
+    } where d.qualified_name = "dataclasses.dataclass",
+    body: fn: "function-def" | "async-function-def" {
+        args: arguments {
+            contains defval: _ {
+                after arg,
+                not exists before _,
+                parent element "parameter-with-default"
+            }
+        }
+    }
+} where fn.static_name = "__post_init__";
+emit defval suppress comments("RUF033") from "python/ruff/noqa-directives";
+
+match cls: "class-def" {
+    contains outside("class-def" | "function-def" | "async-function-def") call {
+        func: d: name | attribute where d.qualified_name = "dataclasses.dataclass",
+        parent element decorator
+    },
+    body: fn: "function-def" | "async-function-def" {
+        args: arguments {
+            contains defval: _ {
+                after arg,
+                not exists before _,
+                parent element "parameter-with-default"
+            }
+        }
+    }
+} where fn.static_name = "__post_init__";
+emit defval suppress comments("RUF033") from "python/ruff/noqa-directives";

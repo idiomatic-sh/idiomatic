@@ -1,0 +1,19 @@
+[[cases]]
+name = "time-param-equality"
+files = { "a.go" = "package p\n\nimport \"time\"\n\nfunc f(a, b time.Time) bool {\n\treturn a == b\n}\n" }
+expected = [{ file = "a.go", start = 64, end = 70 }]
+
+[[cases]]
+name = "time-now-inequality"
+files = { "a.go" = "package p\n\nimport \"time\"\n\nfunc f(a time.Time) bool {\n\treturn a != time.Now()\n}\n" }
+expected = [{ file = "a.go", start = 61, end = 76 }]
+
+[[cases]]
+name = "time-equal-method-ok"
+files = { "a.go" = "package p\n\nimport \"time\"\n\nfunc f(a, b time.Time) bool {\n\treturn a.Equal(b)\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nimport \"time\"\n\nfunc f(a, b time.Time) bool {\n\t//revive:disable-next-line:time-equal\n\treturn a == b\n}\n" }
+expected = []

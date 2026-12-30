@@ -1,0 +1,54 @@
+match fn: "function-def" | "async-function-def" {
+    name: n: element identifier,
+    returns: r: name | attribute,
+    args: arguments {
+        not exists kwonlyargs: element _,
+        not exists kwonlyargs: _
+    },
+    ancestor "class-def"
+} where fn.file matches "\.pyi$"
+  and n.text in ["__str__", "__repr__"]
+  and r.qualified_name = "builtins.str";
+emit n suppress comments("PYI029") from "python/ruff/noqa-directives";
+
+match fn: "function-def" | "async-function-def" {
+    name: n: element identifier,
+    args: arguments { count(args: _) > 1 }
+} where fn.file matches "\.pyi$" and n.text in ["__str__", "__repr__"];
+exclude n;
+
+match fn: "function-def" | "async-function-def" {
+    name: n: element identifier,
+    args: arguments { count(posonlyargs: _) > 1 }
+} where fn.file matches "\.pyi$" and n.text in ["__str__", "__repr__"];
+exclude n;
+
+match fn: "function-def" | "async-function-def" {
+    name: n: element identifier,
+    args: arguments {
+        posonlyargs: _,
+        args: _
+    }
+} where fn.file matches "\.pyi$" and n.text in ["__str__", "__repr__"];
+exclude n;
+
+match p: element "parameter-with-default" {
+    exists after element "parameter-with-default",
+    parent arguments { parent fn: "function-def" | "async-function-def" { name: n: element identifier } }
+} where fn.file matches "\.pyi$" and n.text in ["__str__", "__repr__"];
+exclude n;
+
+match p: element "parameter-with-default" {
+    exists after arg,
+    parent arguments { parent fn: "function-def" | "async-function-def" { name: n: element identifier } }
+} where fn.file matches "\.pyi$" and n.text in ["__str__", "__repr__"];
+exclude n;
+
+match d: name | attribute {
+    parent element decorator {
+        parent fn: "function-def" | "async-function-def" { name: n: element identifier }
+    }
+} where fn.file matches "\.pyi$"
+  and n.text in ["__str__", "__repr__"]
+  and d.qualified_name in ["abc.abstractmethod", "typing.abstractmethod", "typing_extensions.abstractmethod"];
+exclude n;

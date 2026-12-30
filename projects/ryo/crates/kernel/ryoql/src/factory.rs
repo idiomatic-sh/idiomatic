@@ -1,14 +1,17 @@
-//! Compose batch parsing with the syntax reader and recorder selected by the caller.
-use crate::parse::interface::ParseServicePort;
-use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
+//! Compose the structural RyoQL parser with caller-selected tokens and instruments.
+use crate::pattern::interface::PatternServicePort;
+use crate::pattern::types::PatternLibrary;
+use crate::query_tokens::interface::QueryTokensServicePort;
+use crate::query_tokens::schema::QueryCursor;
+use crate::query_tokens::types::GrammarFault;
 use instrumentation::Instruments;
 
-/// Read modules and rule batches with the same syntax reader.
-///
-#[must_use = "Use the parser to admit a catalog or a rule batch."]
-pub fn new(
-    syntax: impl RyoQlSyntaxServicePort,
-    instruments: impl Instruments,
-) -> impl ParseServicePort {
-    crate::parse::factory::new(syntax, instruments)
+/// Construct a structural RyoQL parser over the caller-selected token reader.
+#[must_use = "Use the parser to read structural RyoQL rules."]
+pub fn new<T, I>(tokens: T, library: PatternLibrary, instruments: I) -> impl PatternServicePort
+where
+    T: for<'i> QueryTokensServicePort<'i, QueryCursor<'i>, GrammarFault>,
+    I: Instruments,
+{
+    crate::pattern::factory::new(tokens, library, instruments)
 }

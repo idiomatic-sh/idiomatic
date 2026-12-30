@@ -1,0 +1,21 @@
+match c: call {
+    target: t: identifier where t.static_name = "cond",
+    has "do-block" {
+        count(has "stab-clause") = 2,
+        has "stab-clause" {
+            left: arguments { has b: boolean where b.static_name = "true" }
+        }
+    }
+};
+emit c suppress comments("Credo.Check.Refactor.CondStatements") from "elixir/credo/credo-directives";
+
+match c: call {
+    target: t: identifier where t.static_name = "cond",
+    has "do-block" {
+        count(has "stab-clause") = 1,
+        has "stab-clause" {
+            left: arguments { has b: boolean where b.static_name = "true" }
+        }
+    }
+};
+emit c suppress comments("Credo.Check.Refactor.CondStatements") from "elixir/credo/credo-directives";

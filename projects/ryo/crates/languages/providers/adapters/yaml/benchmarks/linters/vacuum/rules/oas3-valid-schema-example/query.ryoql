@@ -1,0 +1,107 @@
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+
+match ep: @pair {
+    value: "flow-node" {
+        has "plain-scalar" { has ev: "string-scalar" }
+    },
+    nearest @mapping {
+        has tp: @pair { value: tv: "flow-node" | "block-node" where tv.string_decoded in ["integer", "number", "boolean", "array", "object"] } where tp.static_name = "type"
+    },
+    ancestor "document" { has "block-node" | "flow-node" { has root_map: @mapping { has oa: @pair where oa.static_name = "openapi" } } }
+} where ep.static_name = "example";
+emit ev;
+
+match ep: @pair {
+    value: "flow-node" {
+        has ev: "single-quote-scalar" | "double-quote-scalar"
+    },
+    nearest @mapping {
+        has tp: @pair { value: tv: "flow-node" | "block-node" where tv.string_decoded in ["integer", "number", "boolean", "array", "object"] } where tp.static_name = "type"
+    },
+    ancestor "document" { has "block-node" | "flow-node" { has root_map: @mapping { has oa: @pair where oa.static_name = "openapi" } } }
+} where ep.static_name = "example";
+emit ev;
+
+match ep: @pair {
+    value: "flow-node" {
+        has "plain-scalar" { has ev: "integer-scalar" }
+    },
+    nearest @mapping {
+        has tp: @pair { value: tv: "flow-node" | "block-node" where tv.string_decoded in ["string", "boolean", "array", "object"] } where tp.static_name = "type"
+    },
+    ancestor "document" { has "block-node" | "flow-node" { has root_map: @mapping { has oa: @pair where oa.static_name = "openapi" } } }
+} where ep.static_name = "example";
+emit ev;
+
+match ep: @pair {
+    value: "flow-node" {
+        has "plain-scalar" { has ev: "float-scalar" }
+    },
+    nearest @mapping {
+        has tp: @pair { value: tv: "flow-node" | "block-node" where tv.string_decoded in ["string", "integer", "boolean", "array", "object"] } where tp.static_name = "type"
+    },
+    ancestor "document" { has "block-node" | "flow-node" { has root_map: @mapping { has oa: @pair where oa.static_name = "openapi" } } }
+} where ep.static_name = "example";
+emit ev;
+
+match ep: @pair {
+    value: "flow-node" {
+        has "plain-scalar" { has ev: "boolean-scalar" }
+    },
+    nearest @mapping {
+        has tp: @pair { value: tv: "flow-node" | "block-node" where tv.string_decoded in ["string", "integer", "number", "array", "object"] } where tp.static_name = "type"
+    },
+    ancestor "document" { has "block-node" | "flow-node" { has root_map: @mapping { has oa: @pair where oa.static_name = "openapi" } } }
+} where ep.static_name = "example";
+emit ev;
+
+match ep: @pair {
+    value: "block-node" | "flow-node" {
+        has ev: "block-sequence" | "flow-sequence"
+    },
+    nearest @mapping {
+        has tp: @pair { value: tv: "flow-node" | "block-node" where tv.string_decoded in ["string", "integer", "number", "boolean", "object"] } where tp.static_name = "type"
+    },
+    ancestor "document" { has "block-node" | "flow-node" { has root_map: @mapping { has oa: @pair where oa.static_name = "openapi" } } }
+} where ep.static_name = "example";
+emit ev;
+
+match ep: @pair {
+    value: "block-node" | "flow-node" {
+        has ev: "block-mapping" | "flow-mapping"
+    },
+    nearest @mapping {
+        has tp: @pair { value: tv: "flow-node" | "block-node" where tv.string_decoded in ["string", "integer", "number", "boolean", "array"] } where tp.static_name = "type"
+    },
+    ancestor "document" { has "block-node" | "flow-node" { has root_map: @mapping { has oa: @pair where oa.static_name = "openapi" } } }
+} where ep.static_name = "example";
+emit ev;
+
+match en: @pair {
+    parent @mapping {
+        has ep: @pair { value: ev: "flow-node" | "block-node" where ev.string_decoded != "" } where ep.static_name = "example"
+    },
+    value: "block-node" {
+        has "block-sequence" {
+            not exists has "block-sequence-item" {
+                has item: "flow-node" | "block-node" where item.string_decoded = ev.string_decoded
+            }
+        }
+    },
+    ancestor "document" { has "block-node" | "flow-node" { has root_map: @mapping { has oa: @pair where oa.static_name = "openapi" } } }
+} where en.static_name = "enum";
+emit ev;
+
+match en: @pair {
+    parent @mapping {
+        has ep: @pair { value: ev: "flow-node" | "block-node" where ev.string_decoded != "" } where ep.static_name = "example"
+    },
+    value: "flow-node" {
+        has "flow-sequence" {
+            not exists has item: "flow-node" | "block-node" where item.string_decoded = ev.string_decoded
+        }
+    },
+    ancestor "document" { has "block-node" | "flow-node" { has root_map: @mapping { has oa: @pair where oa.static_name = "openapi" } } }
+} where en.static_name = "enum";
+emit ev;

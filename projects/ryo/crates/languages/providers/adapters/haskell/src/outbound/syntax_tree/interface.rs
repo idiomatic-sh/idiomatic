@@ -1,0 +1,28 @@
+//! Outbound contract for borrowing a parsed Haskell syntax tree without a shadow copy.
+
+use super::types::HsSessionState;
+use ryo_language::NameText;
+use ryo_language::ProviderCapabilities;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
+
+/// Parser-backed native syntax-tree provider for Haskell files.
+pub(crate) trait SyntaxTreeOutboundPort: Send + Sync + 'static {
+    /// Worker-local reusable parse scratch retained across files.
+    type Storage: Send + 'static;
+
+    /// Bound session lending one parsed native tree to `C` per file.
+    type Session<'a, C: TreeConsumerServicePort + 'a>: SyntaxTreeSessionServicePort
+        + From<(&'a Self, HsSessionState<'a, C, Self::Storage>)>
+    where
+        Self: 'a;
+
+    /// Allocate worker-local scratch once per worker thread.
+    fn storage(&self) -> Self::Storage;
+
+    /// Immutable provider capability contract validated at pack compilation time.
+    fn capabilities(&self) -> ProviderCapabilities;
+
+    /// Behavioral identity digest encoding parser dialect/settings for warm-cache isolation.
+    fn provider_identity(&self) -> NameText<'static>;
+}

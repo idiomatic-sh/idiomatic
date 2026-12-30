@@ -1,0 +1,4 @@
+match t: token "text-span"
+    where t.capture = "((?:\b(?:Note|Caution|Warning|Success))?:\s[A-Z]\w+)"
+    and t.text excludes "^(?:Note|Caution|Warning|Success):";
+emit t suppress comments("Google.Colons") from "markdown/vale/directives";

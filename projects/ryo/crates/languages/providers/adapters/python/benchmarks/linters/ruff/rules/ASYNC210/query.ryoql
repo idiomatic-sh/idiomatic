@@ -1,0 +1,12 @@
+match c: call {
+    func: f: name | attribute,
+    nearest "async-function-def" | "function-def" | "class-def" | lambda { has kw: token "name-token" where kw.text = "async" }
+} where f.qualified_name in [
+    "urllib.request.urlopen",
+    "urllib3.request",
+    "httpx.request", "httpx.get", "httpx.post", "httpx.delete", "httpx.patch",
+    "httpx.put", "httpx.head", "httpx.connect", "httpx.options", "httpx.trace",
+    "requests.request", "requests.get", "requests.post", "requests.delete", "requests.patch",
+    "requests.put", "requests.head", "requests.connect", "requests.options", "requests.trace"
+];
+emit f suppress comments("ASYNC210") from "python/ruff/noqa-directives";

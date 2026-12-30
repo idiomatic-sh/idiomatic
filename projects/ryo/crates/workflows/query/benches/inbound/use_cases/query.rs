@@ -1,538 +1,696 @@
-//! Replay the unified `query` inbound use case (`query` + `rows`) across all four corpora and
-//! measure paired N/4N growth.
-use crate::fixtures;
-use crate::fixtures::ReplayProgramsLoad;
-use crate::outbound::corpus::memory;
-use crate::outbound::corpus::memory::{CorpusFixture, InnerOff};
-use crate::query_fixture::QueryScenario;
-use divan::Bencher;
+//! Replay workload exercising every method of `QueryUseCase`, `FileLoaderServicePort`, and `QuerySinkServicePort`.
+
 use instrumentation::Instruments;
-use ryo_language::author::types::{FilePath, RootPath};
-use ryo_plan::lower::errors::WrittenText;
-use ryo_plan::lower::schema::RuleId;
+use ryo_language::author::types::{ByteSlice, FixedNames};
+use ryo_language::connection::concepts::vocabulary::types::{
+    FieldNames, WalkKinds, WalkVocabulary,
+};
+use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
+};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
+    NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
+    SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
+    TokenSelection,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::types::{
+    ProviderIdentity, TreeSessionContext,
+};
+use ryo_language::walk::concepts::tree_consumer::interface::{
+    TreeConsumerServicePort, TreeWalkServicePort as _,
+};
+use ryo_language::{
+    BindingRootSupport, BindingTargetSource, ByteSpan, Count, DirectiveSupport, EscapeIntroducers,
+    FieldCode, Flag, KindBits, MultiValuedFields, NameText, Offset, ProviderCapabilities,
+    RawNameNormalization, StringDecodedSource, SyntaxAcceptance, SyntaxProperty,
+    SyntaxPropertyMask,
+};
+use ryo_plan::compare_plan::types::{ComparePlan, ExtractPlan, QueryPlan, StageOneMatch};
 use ryo_query::inbound::use_cases::query::errors::QueryError;
-use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
-use ryo_query::inbound::use_cases::query::types::BatchQueryRequests;
+use ryo_query::inbound::use_cases::query::interface::{
+    FileLoaderServicePort, QuerySinkServicePort, QueryUseCase,
+};
 use ryo_query::inbound::use_cases::query::types::{
-    CacheSelection, CorpusSelection, ExecutableMode, InlineSource, MaxRows, MemorySelection,
-    QueryBasisPoints, QueryBuildTag, QueryConfig, QueryCorpus, QueryLanguage, QueryReport,
-    QuerySourceBody, RunRequest, SchedulerSelection, SessionReportSelection,
+    AdapterIdentifier, BatchBytes, BatchCache, BatchPath, ByteLength, CompileMultiRequest,
+    CompilePackRequest, CompiledMultiPack, CompiledPack, ExecutionWorkers, FileContextMeta,
+    FileDelivery, FileHitChunk, FileIndex, FileModulePath, LoadedSourceFile, MultiFileReport,
+    MultiFileRequest, ProfileRecording, QueryReport, QueryRequest, QuerySettings,
+    RejectedFilePolicy, RuleName, RuleSourceEntry, RuleSourceText, ScreeningPolicy, SourceFile,
+    StreamFileEntry, StreamQueryReport, StreamQueryRequest,
 };
-use ryo_relations::description::types::LanguageName;
-use ryo_replay::{
-    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError,
-};
-use ryo_table::table::types::ColumnName;
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use std::path::PathBuf;
+use std::str;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use tempfile::TempDir;
 
-/// Base input count for paired Divan growth benchmarks; large size is `4 * BASE_INPUTS`.
-pub(crate) const BASE_INPUTS: u16 = 64;
+/// Node count emitted by the multi-chunk streaming replay provider (`> 16_384` flush threshold).
+pub(crate) const STREAM_REPLAY_NODE_COUNT: usize = 17_000_usize;
 
-/// Prepared state for [`QueryReplay`].
-pub(crate) struct QueryState<U> {
-    /// Decoded corpus fixture.
-    fixture: CorpusFixture,
-    /// Materialized repository directory.
-    repo_dir: TempDir,
-    /// Keep both observations on one on-disk cache for the entire sample.
-    _cache_dir: TempDir,
-    /// Scenario selected once from the capture mode.
-    scenario: QueryScenario<QueryPass<U>, QueryPair<U>>,
+/// Opaque node handle for [`ReplayTree`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct ReplayNode(usize);
+
+/// Configurable AST tree emitting `count` `item` leaf nodes for replay workloads.
+struct ReplayTree {
+    /// Number of `item` leaf nodes emitted during preorder walk.
+    count: usize,
+    /// Total source byte length.
+    len: u32,
 }
 
-/// Independent callers sharing the repository and cache directory.
-struct QueryPair<U> {
-    /// First request and its independent scan count.
-    first: QueryPass<U>,
-    /// Fresh caller over the same files for cache reuse and invalidation.
-    second: QueryPass<U>,
+/// Preorder walker emitting `count` `item` leaf nodes.
+struct ReplayWalk<'a, V>(&'a ReplayTree, &'a mut V);
+
+impl<'a, V> From<(&'a ReplayTree, &'a mut V)> for ReplayWalk<'a, V> {
+    fn from((tree, visitor): (&'a ReplayTree, &'a mut V)) -> Self {
+        Self(tree, visitor)
+    }
 }
 
-/// Replay case for `QueryUseCase::query` across all four corpora.
+impl<V: PreorderVisitorServicePort<ReplayNode>> PreorderWalkServicePort for ReplayWalk<'_, V> {
+    fn run(self) -> Result<(), WalkError> {
+        for idx in 0_usize..self.0.count {
+            let node = ReplayNode(idx);
+            let facts = self.0.node(node);
+            match self.1.interest(facts.kind) {
+                NodeInterest::Visit => self.1.visit_leaf(node, facts)?,
+                NodeInterest::SkipSubtree
+                | NodeInterest::DescendOnly
+                | NodeInterest::AncestorsOnly => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+impl SyntaxTreeServicePort for ReplayTree {
+    type Node = ReplayNode;
+    type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
+        = ReplayWalk<'a, V>
+    where
+        Self: 'a;
+
+    fn root(&self) -> Self::Node {
+        ReplayNode(0_usize)
+    }
+    fn is_leaf(&self, _: Self::Node) -> Flag {
+        Flag::Raised
+    }
+    fn sibling_edges(&self, _: Self::Node) -> SiblingEdges {
+        SiblingEdges::Both
+    }
+    fn field_child(&self, _: Self::Node, _: FieldCode) -> FieldChild<Self::Node> {
+        FieldChild::Absent
+    }
+    fn node(&self, node: Self::Node) -> NodeFacts {
+        let (start, end) = if self.count == 1_usize {
+            (0_u32, self.len)
+        } else {
+            let start = u32::try_from(node.0.saturating_mul(2_usize)).unwrap_or(0_u32);
+            (start, start.saturating_add(1_u32))
+        };
+        NodeFacts {
+            kind: KindBits::from(0_u16),
+            field: FieldCode::from(0_u16),
+            tag: OperatorTag::Absent,
+            span: ByteSpan {
+                start: Offset::from(start),
+                end: Offset::from(end),
+            },
+        }
+    }
+    fn operator(&self, _: Self::Node) -> NodeOperator {
+        NodeOperator::Absent
+    }
+    fn children(&self, _: Self::Node, _: &mut NodeList<Self::Node>) {}
+    fn field_children(&self, _: Self::Node, _: FieldCode, _: &mut NodeList<Self::Node>) {}
+    fn tokens(&self, _: Self::Node, _: TokenSelection, _: &mut SyntaxTokenList) {}
+    fn fact(&self, _: Self::Node, _: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
+        Err(WalkError::Unsupported)
+    }
+    fn fact_bytes(
+        &self,
+        _: Self::Node,
+        _: SyntaxProperty,
+    ) -> Result<SyntaxFactBytes<'_>, WalkError> {
+        Err(WalkError::Unsupported)
+    }
+    fn comments(&self) -> &[RawComment] {
+        &[]
+    }
+    fn logical_line_end(&self, offset: Offset) -> Offset {
+        offset
+    }
+    fn node_kind(&self, node: Self::Node) -> KindBits {
+        self.node(node).kind
+    }
+    fn span_tokens(&self, _: Self::Node, _: ByteSpan, _: TokenSelection, _: &mut SyntaxTokenList) {}
+    fn file_tokens(&self, _: TokenSelection, _: &mut SyntaxTokenList) {}
+    fn absent_node_mask(&self) -> AbsentNodeMask {
+        AbsentNodeMask::Unsupported
+    }
+    fn token_kind_masks(&self) -> TokenKindMasks {
+        TokenKindMasks::UNSUPPORTED
+    }
+    fn semantic_edge(&self, _: Self::Node, _: SemanticEdge) -> NodeLookup<Self::Node> {
+        NodeLookup::Absent
+    }
+    fn semantic_edge_with_ancestors(
+        &self,
+        _: Self::Node,
+        _: SemanticEdge,
+        _: &mut NodeList<Self::Node>,
+    ) -> NodeLookup<Self::Node> {
+        NodeLookup::Absent
+    }
+    fn has_semantic_edge(&self, _: Self::Node, _: SemanticEdge) -> Flag {
+        Flag::Lowered
+    }
+    fn scoped_directives(&self, _: &mut ScopedDirectiveList) {}
+    fn semantic_summary(&self) -> FileSemanticSummary {
+        FileSemanticSummary::Unsupported
+    }
+    fn binding_nodes(&self, _: BindingNodeFilter, _: &mut NodeList<Self::Node>) {}
+    fn token_fact(
+        &self,
+        _: Self::Node,
+        _: SyntaxToken,
+        _: SyntaxProperty,
+    ) -> Result<SyntaxValue, WalkError> {
+        Err(WalkError::Unsupported)
+    }
+    fn semantic_diagnostics(&self, _: &mut DiagnosticSpanList) {}
+    fn has_token_kind(&self, _: KindBits) -> Flag {
+        Flag::Lowered
+    }
+    fn flow_region(&self, _: Self::Node) -> Result<FlowRegion, WalkError> {
+        Err(WalkError::Unsupported)
+    }
+}
+
+/// Deterministic provider used by query replay workloads.
+pub(crate) struct ReplayProvider;
+
+/// Static provider instance lending `&'static ReplayProvider` to replay runs.
+static REPLAY_PROVIDER: ReplayProvider = ReplayProvider;
+
+/// Session lending [`ReplayTree`] to one consumer.
+pub(crate) struct ReplaySession<'a, C>(&'a mut C);
+
+impl<'a, C> From<(&'a ReplayProvider, TreeSessionContext<'a, C, ()>)> for ReplaySession<'a, C> {
+    fn from((_, ctx): (&'a ReplayProvider, TreeSessionContext<'a, C, ()>)) -> Self {
+        Self(ctx.consumer)
+    }
+}
+
+impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for ReplaySession<'_, C> {
+    fn open_tree(
+        &mut self,
+        _: NameText<'_>,
+        source: ByteSlice<'_>,
+    ) -> Result<SyntaxAcceptance, WalkError> {
+        let raw: &[u8] = source.into();
+        if raw.is_empty() {
+            return Ok(SyntaxAcceptance::Rejected);
+        }
+        let tree = ReplayTree {
+            count: 1_usize,
+            len: u32::try_from(raw.len()).unwrap_or(u32::MAX),
+        };
+        C::Walk::from((&mut *self.0, &tree)).run()?;
+        Ok(SyntaxAcceptance::Accepted)
+    }
+}
+
+/// Multi-chunk streaming provider emitting one `item` node per two input bytes.
+pub(crate) struct MultiChunkReplayProvider;
+
+/// Static multi-chunk provider lending `&'static MultiChunkReplayProvider` to stream-sink replays.
+static MULTI_CHUNK_REPLAY_PROVIDER: MultiChunkReplayProvider = MultiChunkReplayProvider;
+
+/// Session lending a multi-node [`ReplayTree`] derived from source byte length.
+pub(crate) struct MultiChunkReplaySession<'a, C>(&'a mut C);
+
+impl<'a, C> From<(&'a MultiChunkReplayProvider, TreeSessionContext<'a, C, ()>)>
+    for MultiChunkReplaySession<'a, C>
+{
+    fn from((_, ctx): (&'a MultiChunkReplayProvider, TreeSessionContext<'a, C, ()>)) -> Self {
+        Self(ctx.consumer)
+    }
+}
+
+impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for MultiChunkReplaySession<'_, C> {
+    fn open_tree(
+        &mut self,
+        _: NameText<'_>,
+        source: ByteSlice<'_>,
+    ) -> Result<SyntaxAcceptance, WalkError> {
+        let raw: &[u8] = source.into();
+        if raw.is_empty() {
+            return Ok(SyntaxAcceptance::Rejected);
+        }
+        let tree = ReplayTree {
+            count: raw.len() / 2_usize,
+            len: u32::try_from(raw.len()).unwrap_or(u32::MAX),
+        };
+        C::Walk::from((&mut *self.0, &tree)).run()?;
+        Ok(SyntaxAcceptance::Accepted)
+    }
+}
+
+impl SyntaxTreeProviderServicePort for MultiChunkReplayProvider {
+    type Storage = ();
+    type Session<'a, C: TreeConsumerServicePort + 'a>
+        = MultiChunkReplaySession<'a, C>
+    where
+        Self: 'a;
+
+    fn storage(&self) -> Self::Storage {}
+
+    fn grammar(&self) -> WalkVocabulary {
+        REPLAY_PROVIDER.grammar()
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        REPLAY_PROVIDER.capabilities()
+    }
+
+    fn provider_identity(&self) -> ProviderIdentity {
+        ProviderIdentity(Box::from("query-bench:replay-stream"))
+    }
+}
+
+impl SyntaxTreeProviderServicePort for ReplayProvider {
+    type Storage = ();
+    type Session<'a, C: TreeConsumerServicePort + 'a>
+        = ReplaySession<'a, C>
+    where
+        Self: 'a;
+
+    fn storage(&self) -> Self::Storage {}
+
+    fn grammar(&self) -> WalkVocabulary {
+        WalkVocabulary {
+            grammar: Vec::new(),
+            roots: vec![NameText("item")],
+            node_kinds: Count(1_usize),
+            kinds: WalkKinds(vec![NameText("item")]),
+            fields: FieldNames(vec![NameText("")]),
+            fixed: FixedNames(Vec::new()),
+        }
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities {
+            supported_properties: SyntaxPropertyMask::EMPTY,
+            token_properties: SyntaxPropertyMask::EMPTY,
+            static_name_raw_bytes: RawNameNormalization::Normalized,
+            string_decoded_source: StringDecodedSource::LocalSpan,
+            escape_introducers: EscapeIntroducers::Backslash,
+            binding_target_source: BindingTargetSource::Verbatim,
+            scoped_directives: DirectiveSupport::Unsupported,
+            binding_root_axis: BindingRootSupport::Unsupported,
+            multi_valued_fields: MultiValuedFields::EMPTY,
+        }
+    }
+
+    fn provider_identity(&self) -> ProviderIdentity {
+        ProviderIdentity(Box::from("query-bench:replay"))
+    }
+}
+
+/// Replay streaming loader double.
+pub(crate) struct ReplayLoader;
+
+impl FileLoaderServicePort for ReplayLoader {
+    fn load_file(&self, _: FileIndex, _: &BatchPath) -> Result<LoadedSourceFile, QueryError> {
+        Ok(LoadedSourceFile {
+            source: BatchBytes(b"body".to_vec()),
+            meta: FileContextMeta {
+                executable: Flag::Lowered,
+                readable: Flag::Raised,
+                module: FileModulePath(Box::from("")),
+            },
+        })
+    }
+}
+
+/// Replay streaming loader double for multi-chunk streaming workloads.
+pub(crate) struct MultiChunkReplayLoader;
+
+impl FileLoaderServicePort for MultiChunkReplayLoader {
+    fn load_file(&self, _: FileIndex, _: &BatchPath) -> Result<LoadedSourceFile, QueryError> {
+        Ok(LoadedSourceFile {
+            source: BatchBytes(vec![b'a'; STREAM_REPLAY_NODE_COUNT.saturating_mul(2_usize)]),
+            meta: FileContextMeta {
+                executable: Flag::Lowered,
+                readable: Flag::Raised,
+                module: FileModulePath(Box::from("")),
+            },
+        })
+    }
+}
+
+/// Independent mid-file chunk and terminal delivery counters for [`ReplaySink`].
+pub(crate) struct ReplaySinkCounters {
+    /// Total findings delivered via mid-file `on_file_chunk` callbacks.
+    chunk_hits: AtomicUsize,
+    /// Total invocations of mid-file `on_file_chunk` callbacks.
+    chunk_calls: AtomicUsize,
+    /// Largest single chunk delivered to `on_file_chunk`.
+    max_chunk_len: AtomicUsize,
+    /// Total findings delivered via terminal `on_file` callbacks.
+    tail_hits: AtomicUsize,
+}
+
+impl ReplaySinkCounters {
+    /// Construct zero-initialized independent streaming sink counters.
+    fn new() -> Self {
+        Self {
+            chunk_hits: AtomicUsize::new(0_usize),
+            chunk_calls: AtomicUsize::new(0_usize),
+            max_chunk_len: AtomicUsize::new(0_usize),
+            tail_hits: AtomicUsize::new(0_usize),
+        }
+    }
+}
+
+/// Snapshot of independent mid-file chunk and terminal delivery counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ReplayDeliverySnapshot {
+    /// Total findings delivered via mid-file `on_file_chunk` callbacks.
+    pub(crate) chunk_hits: usize,
+    /// Total invocations of mid-file `on_file_chunk` callbacks.
+    pub(crate) chunk_calls: usize,
+    /// Largest single chunk delivered to `on_file_chunk`.
+    pub(crate) max_chunk_len: usize,
+    /// Total findings delivered via terminal `on_file` callbacks.
+    pub(crate) tail_hits: usize,
+}
+
+/// Replay streaming sink tracking mid-file chunk and terminal deliveries independently.
+pub(crate) struct ReplaySink {
+    /// Shared independent counters updated by `on_file_chunk` and `on_file`.
+    counters: Arc<ReplaySinkCounters>,
+}
+
+impl QuerySinkServicePort for ReplaySink {
+    fn on_file_chunk(&self, _: FileIndex, hits: FileHitChunk<'_>) -> Result<(), QueryError> {
+        let prev_calls = self
+            .counters
+            .chunk_calls
+            .fetch_add(1_usize, Ordering::Relaxed);
+        let prev_hits = self
+            .counters
+            .chunk_hits
+            .fetch_add(hits.0.len(), Ordering::Relaxed);
+        let prev_max = self
+            .counters
+            .max_chunk_len
+            .fetch_max(hits.0.len(), Ordering::Relaxed);
+        if prev_calls == usize::MAX || prev_hits == usize::MAX || prev_max == usize::MAX {
+            return Err(QueryError::SinkFailed);
+        }
+        Ok(())
+    }
+
+    fn on_file(&self, delivery: FileDelivery) -> Result<(), QueryError> {
+        let prev_tail = self
+            .counters
+            .tail_hits
+            .fetch_add(delivery.hits.len(), Ordering::Relaxed);
+        if prev_tail == usize::MAX {
+            return Err(QueryError::SinkFailed);
+        }
+        Ok(())
+    }
+}
+
+/// Replay workflow wrapper exposing independent streaming sink delivery observations.
+pub(crate) struct ObservedWorkflow<W> {
+    /// Underlying canonical `QueryUseCase` workflow.
+    workflow: W,
+    /// Shared independent counters incremented by the wired [`ReplaySink`].
+    counters: Arc<ReplaySinkCounters>,
+}
+
+impl<W> ObservedWorkflow<W> {
+    /// Reset all wired streaming sink delivery counters before a run.
+    pub(crate) fn reset_delivered(&self) {
+        self.counters.chunk_hits.store(0_usize, Ordering::Relaxed);
+        self.counters.chunk_calls.store(0_usize, Ordering::Relaxed);
+        self.counters
+            .max_chunk_len
+            .store(0_usize, Ordering::Relaxed);
+        self.counters.tail_hits.store(0_usize, Ordering::Relaxed);
+    }
+
+    /// Read independent mid-file chunk and terminal delivery counts.
+    pub(crate) fn delivery_snapshot(&self) -> ReplayDeliverySnapshot {
+        ReplayDeliverySnapshot {
+            chunk_hits: self.counters.chunk_hits.load(Ordering::Relaxed),
+            chunk_calls: self.counters.chunk_calls.load(Ordering::Relaxed),
+            max_chunk_len: self.counters.max_chunk_len.load(Ordering::Relaxed),
+            tail_hits: self.counters.tail_hits.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Read the total count of findings delivered across chunk and terminal callbacks.
+    pub(crate) fn delivered_hits(&self) -> usize {
+        let snap = self.delivery_snapshot();
+        snap.chunk_hits.saturating_add(snap.tail_hits)
+    }
+}
+
+impl<W: QueryUseCase> QueryUseCase for ObservedWorkflow<W> {
+    type Loader = W::Loader;
+    type Sink = W::Sink;
+
+    fn compile(&self, request: CompilePackRequest) -> Result<CompiledPack, QueryError> {
+        self.workflow.compile(request)
+    }
+
+    fn compile_multi(&self, request: CompileMultiRequest) -> Result<CompiledMultiPack, QueryError> {
+        self.workflow.compile_multi(request)
+    }
+
+    fn query(&self, request: QueryRequest) -> Result<QueryReport, QueryError> {
+        self.workflow.query(request)
+    }
+
+    fn query_stream(&self, request: StreamQueryRequest) -> Result<StreamQueryReport, QueryError> {
+        self.workflow.query_stream(request)
+    }
+
+    fn query_multi(&self, request: MultiFileRequest) -> Result<MultiFileReport, QueryError> {
+        self.workflow.query_multi(request)
+    }
+}
+
+/// Build the replay `QueryUseCase` instance bound to `kit` with warm caching disabled.
+pub(crate) fn replay_workflow<I>(
+    kit: I,
+) -> ObservedWorkflow<impl QueryUseCase<Loader = ReplayLoader, Sink = ReplaySink>>
+where
+    I: Instruments + Send + Sync + 'static,
+{
+    let settings = QuerySettings {
+        adapter_id: AdapterIdentifier(String::from("replay")),
+        workers: ExecutionWorkers::Single,
+        cache: BatchCache::Off,
+        screening: ScreeningPolicy::Screened,
+        modules: Vec::new(),
+    };
+    let counters = Arc::new(ReplaySinkCounters::new());
+    let sink = ReplaySink {
+        counters: Arc::clone(&counters),
+    };
+    let workflow = ryo_query::factory::new(settings, &REPLAY_PROVIDER, ReplayLoader, sink, kit);
+    ObservedWorkflow { workflow, counters }
+}
+
+/// Build the multi-chunk streaming replay `QueryUseCase` instance bound to `kit`.
+pub(crate) fn replay_workflow_streaming<I>(
+    kit: I,
+) -> ObservedWorkflow<impl QueryUseCase<Loader = MultiChunkReplayLoader, Sink = ReplaySink>>
+where
+    I: Instruments + Send + Sync + 'static,
+{
+    let settings = QuerySettings {
+        adapter_id: AdapterIdentifier(String::from("replay-stream")),
+        workers: ExecutionWorkers::Single,
+        cache: BatchCache::Off,
+        screening: ScreeningPolicy::Screened,
+        modules: Vec::new(),
+    };
+    let counters = Arc::new(ReplaySinkCounters::new());
+    let sink = ReplaySink {
+        counters: Arc::clone(&counters),
+    };
+    let workflow = ryo_query::factory::new(
+        settings,
+        &MULTI_CHUNK_REPLAY_PROVIDER,
+        MultiChunkReplayLoader,
+        sink,
+        kit,
+    );
+    ObservedWorkflow { workflow, counters }
+}
+
+/// Build the replay `QueryUseCase` instance bound to `kit` and a warm-cache directory.
+pub(crate) fn replay_workflow_cached<I>(
+    cache_dir: PathBuf,
+    kit: I,
+) -> ObservedWorkflow<impl QueryUseCase<Loader = ReplayLoader, Sink = ReplaySink>>
+where
+    I: Instruments + Send + Sync + 'static,
+{
+    let settings = QuerySettings {
+        adapter_id: AdapterIdentifier(String::from("replay")),
+        workers: ExecutionWorkers::Single,
+        cache: BatchCache::Directory(cache_dir),
+        screening: ScreeningPolicy::Screened,
+        modules: Vec::new(),
+    };
+    let counters = Arc::new(ReplaySinkCounters::new());
+    let sink = ReplaySink {
+        counters: Arc::clone(&counters),
+    };
+    let workflow = ryo_query::factory::new(settings, &REPLAY_PROVIDER, ReplayLoader, sink, kit);
+    ObservedWorkflow { workflow, counters }
+}
+
+/// Replay case exercising every public method of `QueryUseCase` and its handles.
 pub(crate) struct QueryReplay;
 
-/// An independently bound use case and the counter of its scan adapter.
-pub(crate) struct QueryPass<U> {
-    /// Typed query use case with its prepared operator graph.
-    service: U,
-    /// Count only scans made by this pass.
-    calls: Arc<AtomicUsize>,
+/// Prepared state for `QueryReplay`.
+pub(crate) struct PreparedQuery<W> {
+    /// Query workflow under replay.
+    pub(crate) worker: W,
+    /// Compiled Stage-1 pack.
+    pub(crate) pack: CompiledPack,
+    /// Input bytes loaded from fixture.
+    pub(crate) input_bytes: Vec<u8>,
 }
 
-/// Bind a complete [`QueryUseCase`] for findings execution via `ryo_query::factory::new`.
-pub(crate) fn bind_query(
-    repo_dir: &TempDir,
-    cache_dir: &TempDir,
-    kit: RecordingKit,
-    build_id: &'static str,
-) -> QueryPass<impl QueryUseCase + use<>> {
-    let root_str = repo_dir.path().to_string_lossy().into_owned();
-    let config = QueryConfig {
-        cache: CacheSelection::FileExplicit {
-            directory: cache_dir.path().to_path_buf(),
-            build: QueryBuildTag(build_id.to_owned()),
-        },
-        corpus: CorpusSelection::Disk {
-            root: RootPath::from(root_str),
-            beside: Vec::new(),
-            skipped_directories: Vec::new(),
-        },
-        scheduler: SchedulerSelection::Sequential,
-        session_report: SessionReportSelection::CheckSessionLine,
-        ..QueryConfig::default()
-    };
-    let (service, calls) =
-        fixtures::build_replay_use_case(ReplayProgramsLoad::new(), config, None, kit);
-    QueryPass { service, calls }
-}
-
-/// Bind a complete [`QueryUseCase`] for tabular row execution via `ryo_query::factory::new`.
-pub(crate) fn bind_rows<I>(root: &Path, cache_dir: &Path, kit: I) -> impl QueryUseCase + use<I>
-where
-    I: Instruments + 'static,
-{
-    let root_str = root.to_string_lossy().into_owned();
-    let config = QueryConfig {
-        cache: CacheSelection::FileExplicit {
-            directory: cache_dir.to_path_buf(),
-            build: QueryBuildTag("replay-rows".to_owned()),
-        },
-        corpus: CorpusSelection::Disk {
-            root: RootPath::from(root_str),
-            beside: Vec::new(),
-            skipped_directories: Vec::new(),
-        },
-        memory: MemorySelection::SysinfoFractionBps(QueryBasisPoints(9999_u16)),
-        scheduler: SchedulerSelection::Sequential,
-        session_report: SessionReportSelection::CheckSessionLine,
-        ..QueryConfig::default()
-    };
-    let (service, _calls) =
-        fixtures::build_replay_use_case(ReplayProgramsLoad::new(), config, None, kit);
-    service
-}
-
-/// Converts a single-request query result into a [`ReplayError`] on failure.
-fn single_report(result: Result<QueryReport, QueryError>) -> Result<QueryReport, ReplayError> {
-    result.map_err(|err| ReplayError::new(err.to_string()))
-}
-
-/// Classifies one batch slot result into its deterministic refusal oracle line.
-fn classify(ix: usize, res: Result<QueryReport, QueryError>) -> Result<String, ReplayError> {
-    match res {
-        Ok(report) => memory::format_report("query.query", &format!("slot{ix}"), &report),
-        Err(QueryError::Unrunnable { id, reason }) => Ok(format!(
-            "query.query\tslot{ix}=err:unrunnable:{id}:{reason}"
-        )),
-        Err(QueryError::SourceLanguage { name }) => Ok(format!(
-            "query.query\tslot{ix}=err:unknown_language:{}",
-            name.as_ref()
-        )),
-        Err(other) => Ok(format!("query.query\tslot{ix}=err:{other}")),
-    }
-}
-
-impl<U: QueryUseCase> QueryPair<U> {
-    /// Runs the `warm_cache` replay scenario (cold + warm hit skipping scans).
-    fn warm_cache(&self, fixture: &CorpusFixture, root: &Path) -> Result<Vec<String>, ReplayError> {
-        let mut out = Vec::new();
-
-        let req = memory::build_request(fixture, root, QueryLanguage::Recognized)?;
-        let cold_report = single_report(self.first.service.query(req.clone()))?;
-        out.push(memory::format_report("query.query", "cold", &cold_report)?);
-        out.push(format!(
-            "query.query\tcold_scans={}",
-            self.first.calls.load(Ordering::Relaxed)
-        ));
-
-        let warm_report = single_report(self.second.service.query(req))?;
-        out.push(memory::format_report("query.query", "warm", &warm_report)?);
-        out.push(format!(
-            "query.query\twarm_scans={}",
-            self.second.calls.load(Ordering::Relaxed)
-        ));
-        Ok(out)
-    }
-
-    /// Runs the `edit_invalidation` replay scenario (cold + file edit + re-query).
-    fn edit_invalidation(
-        &self,
-        fixture: &CorpusFixture,
-        root: &Path,
-    ) -> Result<Vec<String>, ReplayError> {
-        let mut out = Vec::new();
-
-        let req = memory::build_request(fixture, root, QueryLanguage::Recognized)?;
-        let cold_report = single_report(self.first.service.query(req.clone()))?;
-        out.push(memory::format_report(
-            "query.query",
-            "before_edit",
-            &cold_report,
-        )?);
-        out.push(format!(
-            "query.query\tbefore_scans={}",
-            self.first.calls.load(Ordering::Relaxed)
-        ));
-
-        if let Some((edit_path, new_lines)) = &fixture.edit {
-            let full = root.join(edit_path);
-            let updated = "edited_line\n".repeat(*new_lines);
-            std::fs::write(&full, updated).map_err(|err| ReplayError::new(err.to_string()))?;
-        }
-
-        let after_report = single_report(self.second.service.query(req))?;
-        out.push(memory::format_report(
-            "query.query",
-            "after_edit",
-            &after_report,
-        )?);
-        out.push(format!(
-            "query.query\tafter_scans={}",
-            self.second.calls.load(Ordering::Relaxed)
-        ));
-        Ok(out)
-    }
-}
-
-impl<U: QueryUseCase> QueryPass<U> {
-    /// Runs the `refusal` replay scenario (unrunnable rule + unknown language).
-    fn refusal(&self, fixture: &CorpusFixture, root: &Path) -> Result<Vec<String>, ReplayError> {
-        let req_broken = memory::build_request(fixture, root, QueryLanguage::Recognized)?;
-        let req_unknown = memory::build_request(
-            fixture,
-            root,
-            QueryLanguage::Named(LanguageName::from("unknown_lang".to_owned())),
-        )?;
-        let batch = self
-            .service
-            .query_batch_with_tally(BatchQueryRequests(vec![req_broken, req_unknown]));
-        if batch.round_tally.failed_calls.0 != 2_i64 || batch.round_tally.reasons.is_empty() {
-            return Err(ReplayError::new(format!(
-                "expected 2 failed calls with refusal reasons in round_tally, observed {:?}",
-                batch.round_tally
-            )));
-        }
-        batch
-            .results
-            .into_iter()
-            .enumerate()
-            .map(|(ix, res)| classify(ix, res))
-            .collect()
-    }
-
-    /// Runs the `cross_file_globs` replay scenario.
-    fn cross_file_globs(
-        &self,
-        fixture: &CorpusFixture,
-        root: &Path,
-    ) -> Result<Vec<String>, ReplayError> {
-        let req = memory::build_request(fixture, root, QueryLanguage::Recognized)?;
-        let report = single_report(self.service.query(req))?;
-        Ok(vec![
-            memory::format_report("query.query", "run", &report)?,
-            format!("query.query\tscans={}", self.calls.load(Ordering::Relaxed)),
-        ])
-    }
-}
-
-impl<U, Bind> ReplayCase<RecordingKit, (RecordingKit, Bind)> for QueryReplay
-where
-    U: QueryUseCase + 'static,
-    Bind: Fn(&TempDir, &TempDir, RecordingKit, &'static str) -> QueryPass<U>,
-{
-    const OPERATION: OperationId = OperationId::new("query.query");
-    type Prepared = QueryState<U>;
-    type Expected = Vec<String>;
-    type Output<'a>
-        = Result<Vec<String>, ReplayError>
-    where
-        Self::Prepared: 'a;
+impl<I: Instruments, W: QueryUseCase + 'static> ReplayCase<I, ObservedWorkflow<W>> for QueryReplay {
+    const OPERATION: OperationId = OperationId::new("query");
+    type Prepared = PreparedQuery<ObservedWorkflow<W>>;
+    type Expected = usize;
+    type Output<'a> = usize;
 
     fn prepare(
         capture: &Capture,
-        (kit, bind): (RecordingKit, Bind),
+        kit: ObservedWorkflow<W>,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = memory::load_corpus(capture)?;
-        let expected = memory::expected_lines(capture, "query.query\t")?;
-        let repo_dir = memory::materialize_corpus(&fixture)?;
-        let cache_dir = TempDir::new().map_err(|err| ReplayError::new(err.to_string()))?;
-        let pass = |build| bind(&repo_dir, &cache_dir, kit.clone(), build);
-        let pair = |build| QueryPair {
-            first: pass(build),
-            second: pass(build),
-        };
-        let scenario = QueryScenario::prepare(&fixture.mode, pass, pair)?;
-        Ok(Preparation {
-            prepared: QueryState {
-                fixture,
-                repo_dir,
-                _cache_dir: cache_dir,
-                scenario,
-            },
-            expected,
-        })
-    }
-
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let fixture = &state.fixture;
-        let root = state.repo_dir.path();
-        match &state.scenario {
-            QueryScenario::WarmCache(pair) => pair.warm_cache(fixture, root),
-            QueryScenario::EditInvalidation(pair) => pair.edit_invalidation(fixture, root),
-            QueryScenario::Refusal(pass) => pass.refusal(fixture, root),
-            QueryScenario::CrossFileGlobs(pass) => pass.cross_file_globs(fixture, root),
-        }
-    }
-
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        match actual {
-            Ok(rows) => memory::matches_rows(checks, "query.query rows", expected, &rows),
-            Err(err) => checks.check("query.query rows", Err(err)),
-        }
-    }
-}
-
-/// Projects owned `ColumnName` headings into string slices for oracle formatting.
-struct RowsColumnsView<'a>(&'a [ColumnName]);
-
-impl<'a> RowsColumnsView<'a> {
-    /// Returns the projected column heading names in display order.
-    fn columns(&self) -> Vec<&'a str> {
-        self.0.iter().map(AsRef::as_ref).collect()
-    }
-}
-
-/// Prepared state for [`RowsReplay`].
-pub(crate) struct RowsState<U> {
-    /// Decoded corpus fixture.
-    fixture: CorpusFixture,
-    /// Materialized repository directory.
-    repo_dir: TempDir,
-    /// Keep the backing cache alive as long as its row reader.
-    _cache_dir: TempDir,
-    /// Unified query use case with the selected instrumented graph.
-    service: U,
-}
-
-/// Replay case for `QueryUseCase::rows` across all four corpora.
-pub(crate) struct RowsReplay;
-
-impl<I, U, Bind> ReplayCase<RecordingKit, (I, Bind)> for RowsReplay
-where
-    I: Instruments,
-    U: QueryUseCase + 'static,
-    Bind: FnOnce(&Path, &Path, I) -> U,
-{
-    const OPERATION: OperationId = OperationId::new("query.rows");
-    type Prepared = RowsState<U>;
-    type Expected = Vec<String>;
-    type Output<'a>
-        = Result<Vec<String>, ReplayError>
-    where
-        Self::Prepared: 'a;
-
-    fn prepare(
-        capture: &Capture,
-        (kit, bind): (I, Bind),
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = memory::load_corpus(capture)?;
-        let expected = memory::expected_lines(capture, "query.rows\t")?;
-        let repo_dir = memory::materialize_corpus(&fixture)?;
-        let cache_dir = TempDir::new().map_err(|err| ReplayError::new(err.to_string()))?;
-        let service = bind(repo_dir.path(), cache_dir.path(), kit);
-        Ok(Preparation {
-            prepared: RowsState {
-                fixture,
-                repo_dir,
-                _cache_dir: cache_dir,
-                service,
-            },
-            expected,
-        })
-    }
-
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let queries = state
-            .fixture
-            .rules
-            .iter()
-            .filter(|spec| !spec.query.contains("???"))
-            .map(|spec| memory::make_query(&spec.query))
-            .collect::<Result<Vec<_>, _>>()?;
-        let report = state
-            .service
-            .rows(RunRequest {
-                root: state.repo_dir.path().to_path_buf(),
-                queries,
-                limit: MaxRows::from(2_usize),
+        let input_bytes = capture.file("sample.txt")?.to_vec();
+        let expected_bytes = capture.file("answer.txt")?;
+        let expected_text = str::from_utf8(expected_bytes)
+            .map_err(|err| ReplayError::new(format!("non-UTF-8 expected finding count: {err}")))?;
+        let expected: usize = expected_text
+            .trim()
+            .parse()
+            .map_err(|err| ReplayError::new(format!("invalid expected finding count: {err}")))?;
+        let pack = kit
+            .compile(CompilePackRequest::FromSources {
+                rules: vec![RuleSourceEntry {
+                    name: RuleName(Box::from("r0")),
+                    source: RuleSourceText(Box::from("match x: item; emit x;")),
+                }],
+                settings: Vec::new(),
             })
-            .map_err(|err| ReplayError::new(err.to_string()))?;
-        let columns = RowsColumnsView(&report.columns).columns();
-        let cells = report
-            .rows
-            .iter()
-            .map(|row| format!("{:?}", row.cells))
-            .collect::<Vec<_>>();
-        Ok(vec![format!(
-            "query.rows\tcolumns={columns:?}\ttotal={}\tshown={}\tunread={}\tcells={}",
-            usize::from(report.total),
-            usize::from(report.shown),
-            report.unread.len(),
-            cells.join("|")
-        )])
+            .map_err(|err| ReplayError::new(format!("replay compile failed: {err}")))?;
+        let multi_pack = kit
+            .compile_multi(CompileMultiRequest::FromQueryPlan {
+                query_plan: QueryPlan {
+                    match_plan: StageOneMatch::Absent,
+                    extract_plan: ExtractPlan::empty(),
+                    compare_plan: ComparePlan {
+                        clauses: Vec::new(),
+                    },
+                },
+                expected_hosted_schemas: Vec::new(),
+            })
+            .map_err(|err| ReplayError::new(format!("replay compile_multi failed: {err}")))?;
+        kit.reset_delivered();
+        if kit
+            .query_stream(StreamQueryRequest {
+                stream_program: pack.clone(),
+                entries: vec![StreamFileEntry {
+                    path: BatchPath(String::from("sample.txt")),
+                    estimated_bytes: ByteLength(u64::try_from(input_bytes.len()).unwrap_or(0_u64)),
+                }],
+                stream_recording: ProfileRecording::Off,
+            })
+            .is_err()
+        {
+            return Err(ReplayError::new("replay query_stream failed"));
+        }
+        if kit.delivered_hits() == 0_usize {
+            return Err(ReplayError::new(
+                "replay streaming sink observed zero delivered findings",
+            ));
+        }
+        if kit
+            .query_multi(MultiFileRequest {
+                program: multi_pack,
+                files: vec![SourceFile {
+                    path: BatchPath(String::from("sample.txt")),
+                    source: BatchBytes(input_bytes.clone()),
+                }],
+                additional_files: Vec::new(),
+                hosted_tables: Vec::new(),
+                recording: ProfileRecording::Off,
+                rejected_policy: RejectedFilePolicy::ExcludeFromComparison,
+            })
+            .is_err()
+        {
+            return Err(ReplayError::new("replay query_multi failed"));
+        }
+        Ok(Preparation {
+            prepared: PreparedQuery {
+                worker: kit,
+                pack,
+                input_bytes,
+            },
+            expected,
+        })
     }
 
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        match actual {
-            Ok(rows) => memory::matches_rows(checks, "query.rows summary", expected, &rows),
-            Err(err) => checks.check("query.rows summary", Err(err)),
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        match state.worker.query(QueryRequest {
+            program: state.pack.clone(),
+            files: vec![SourceFile {
+                path: BatchPath(String::from("sample.txt")),
+                source: BatchBytes(state.input_bytes.clone()),
+            }],
+            recording: ProfileRecording::On,
+        }) {
+            Ok(report) => report.files.iter().map(|file| file.hits.len()).sum(),
+            Err(_) => 0_usize,
         }
     }
-}
-
-/// One production call of `query.rows.request`.
-pub(crate) struct RowsRequestReplay;
-
-impl<Bind> ReplayCase<RecordingKit, (RecordingKit, Bind)> for RowsRequestReplay
-where
-    RowsReplay: ReplayCase<RecordingKit, (ComponentKit, Bind), Expected = Vec<String>>,
-{
-    const OPERATION: OperationId = OperationId::new("query.rows.request");
-    type Prepared = <RowsReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::Prepared;
-    type Expected = Vec<String>;
-    type Output<'a>
-        = <RowsReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::Output<'a>
-    where
-        Self::Prepared: 'a;
-
-    fn prepare(
-        capture: &Capture,
-        (kit, bind): (RecordingKit, Bind),
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        RowsReplay::prepare(capture, (kit.at_point("query.rows.request"), bind))
-    }
-
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        <RowsReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::run(state)
-    }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        <RowsReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::verify(
-            expected, actual, checks,
+        checks.check(
+            "findings",
+            if actual == *expected {
+                Ok(())
+            } else {
+                Err(ReplayError::new(format!(
+                    "expected {expected}, got {actual}"
+                )))
+            },
         );
     }
-}
-
-/// One production call of `query.rows.report`.
-pub(crate) struct RowsReportReplay;
-
-impl<Bind> ReplayCase<RecordingKit, (RecordingKit, Bind)> for RowsReportReplay
-where
-    RowsReplay: ReplayCase<RecordingKit, (ComponentKit, Bind), Expected = Vec<String>>,
-{
-    const OPERATION: OperationId = OperationId::new("query.rows.report");
-    type Prepared = <RowsReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::Prepared;
-    type Expected = Vec<String>;
-    type Output<'a>
-        = <RowsReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::Output<'a>
-    where
-        Self::Prepared: 'a;
-
-    fn prepare(
-        capture: &Capture,
-        (kit, bind): (RecordingKit, Bind),
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        RowsReplay::prepare(capture, (kit.at_point("query.rows.report"), bind))
-    }
-
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        <RowsReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::run(state)
-    }
-
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        <RowsReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::verify(
-            expected, actual, checks,
-        );
-    }
-}
-
-/// Measure `QueryUseCase::query` cold execution growth at `size` in-memory corpus files.
-pub(crate) fn query_growth(bencher: Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
-    let given: Vec<InlineSource> = (0..usize::from(size))
-        .map(|ix| InlineSource {
-            permission: ExecutableMode::PosixNotExecutable,
-            path: FilePath::from(format!("src/mod_{ix:04}.txt")),
-            source: QuerySourceBody(format!("line_a_{ix}\nline_b_{ix}\n")),
-        })
-        .collect();
-    let mut rules = BTreeMap::new();
-    let id = RuleId::try_from(WrittenText::from("growth_rule".to_owned()))
-        .map_err(|err| ReplayError::new(format!("{err:?}")))?;
-    let _prev = rules.insert(id, memory::make_query_rule("filesystem.line-count")?);
-    let mut request = memory::walked_request(PathBuf::from("growth"), rules);
-    request.corpus = QueryCorpus::Given(given);
-    let config = QueryConfig {
-        cache: CacheSelection::Discard,
-        scheduler: SchedulerSelection::Sequential,
-        session_report: SessionReportSelection::Off,
-        ..QueryConfig::default()
-    };
-    let (uc, _calls) =
-        fixtures::build_replay_use_case(ReplayProgramsLoad::new(), config, None, InnerOff);
-    bencher
-        .with_inputs(|| request.clone())
-        .bench_local_values(|req| usize::from(uc.query(req).is_ok()));
-    Ok(())
-}
-
-/// Measure `QueryUseCase::rows` cold execution growth at `size` files on disk (using
-/// `CacheSelection::Discard` so every benchmark iteration executes the full pipeline).
-pub(crate) fn rows_growth(bencher: Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
-    let dir = TempDir::new().map_err(|err| ReplayError::new(err.to_string()))?;
-    for ix in 0..usize::from(size) {
-        let path = dir.path().join(format!("mod_{ix:04}.txt"));
-        std::fs::write(path, format!("line_a_{ix}\nline_b_{ix}\n"))
-            .map_err(|err| ReplayError::new(err.to_string()))?;
-    }
-    let root_str = dir.path().to_string_lossy().into_owned();
-    let config = QueryConfig {
-        cache: CacheSelection::Discard,
-        corpus: CorpusSelection::Disk {
-            root: RootPath::from(root_str),
-            beside: Vec::new(),
-            skipped_directories: Vec::new(),
-        },
-        memory: MemorySelection::SysinfoFractionBps(QueryBasisPoints(9999_u16)),
-        scheduler: SchedulerSelection::Sequential,
-        session_report: SessionReportSelection::CheckSessionLine,
-        ..QueryConfig::default()
-    };
-    let (uc, _calls) =
-        fixtures::build_replay_use_case(ReplayProgramsLoad::new(), config, None, InnerOff);
-    let request = RunRequest {
-        root: dir.path().to_path_buf(),
-        queries: vec![memory::make_query("filesystem.line-count")?],
-        limit: MaxRows::from(usize::from(size)),
-    };
-    bencher
-        .with_inputs(|| request.clone())
-        .bench_local_values(|req| uc.rows(req).map_or(0_usize, |report| report.rows.len()));
-    Ok(())
 }

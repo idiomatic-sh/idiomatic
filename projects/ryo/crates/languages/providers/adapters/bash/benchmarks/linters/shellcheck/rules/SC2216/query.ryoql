@@ -1,0 +1,11 @@
+const NO_STDIN_CMDS = ["echo", "true", "false", "cd", "rm", "mv", "cp", "mkdir", "rmdir", "chmod", "chown", "touch", "sleep", "kill", "ls", "pwd", "basename", "dirname", "printf"];
+
+match p: pipeline {
+    has c: command {
+        name: "command-name" {
+            has w: word where w.static_name in @NO_STDIN_CMDS
+        },
+        after _: _
+    }
+};
+emit c suppress comments("SC2216") from "bash/shellcheck/shellcheck-directives";

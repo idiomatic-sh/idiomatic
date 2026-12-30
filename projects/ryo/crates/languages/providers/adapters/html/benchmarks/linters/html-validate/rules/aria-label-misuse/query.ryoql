@@ -1,0 +1,39 @@
+import const KNOWN_HTML_ELEMENTS from "html/html-validate/html-elements";
+import const ARIA_LABEL_ALLOWED_ELEMENTS from "html/html-validate/aria-label-elements";
+
+match e: "element" {
+    attribute: a: attribute where a.static_name in ["aria-label", "aria-labelledby"],
+    not exists attribute: r: attribute where r.static_name in ["role", "tabindex"]
+} where e.qualified_name starts_with "html:"
+    and e.static_name in @KNOWN_HTML_ELEMENTS
+    and e.static_name not in @ARIA_LABEL_ALLOWED_ELEMENTS
+    and e.static_name not in ["a", "audio", "video", "object"];
+emit a suppress comments("aria-label-misuse") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    attribute: a: attribute where a.static_name in ["aria-label", "aria-labelledby"],
+    not exists attribute: r: attribute where r.static_name in ["role", "tabindex"],
+    not exists attribute: href: attribute where href.static_name = "href"
+} where e.qualified_name = "html:a";
+emit a suppress comments("aria-label-misuse") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    attribute: a: attribute where a.static_name in ["aria-label", "aria-labelledby"],
+    not exists attribute: r: attribute where r.static_name in ["role", "tabindex"],
+    not exists attribute: ctrl: attribute where ctrl.static_name = "controls"
+} where e.qualified_name in ["html:audio", "html:video"];
+emit a suppress comments("aria-label-misuse") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    attribute: a: attribute where a.static_name in ["aria-label", "aria-labelledby"],
+    not exists attribute: r: attribute where r.static_name in ["role", "tabindex"],
+    not exists attribute: um: attribute where um.static_name = "usemap"
+} where e.qualified_name = "html:object";
+emit a suppress comments("aria-label-misuse") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    attribute: a: attribute where a.static_name in ["aria-label", "aria-labelledby"],
+    attribute: t: attribute where t.static_name = "type" and t.string_decoded matches "(?i)^hidden$",
+    not exists attribute: r: attribute where r.static_name in ["role", "tabindex"]
+} where e.qualified_name = "html:input";
+emit a suppress comments("aria-label-misuse") from "html/html-validate/html-validate-directives";

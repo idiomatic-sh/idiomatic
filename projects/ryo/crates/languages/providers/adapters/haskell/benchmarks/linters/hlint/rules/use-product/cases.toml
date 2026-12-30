@@ -1,0 +1,23 @@
+[[cases]]
+name = "foldr-mul-1"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf = foldr (*) 1\n" }
+expected = [{ rule = "use-product", file = "Case.hs", start = 22, end = 33 }]
+
+[[cases]]
+name = "foldl-mul-1"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf = foldl (*) 1\n" }
+expected = [{ rule = "use-product", file = "Case.hs", start = 22, end = 33 }]
+
+[[cases]]
+name = "zero-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf = foldr (*) 0\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use product\" #-}\nmodule Case where\nf = foldr (*) 1\n" }
+expected = []

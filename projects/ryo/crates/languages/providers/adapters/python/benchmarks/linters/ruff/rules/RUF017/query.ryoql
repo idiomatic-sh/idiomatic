@@ -1,0 +1,84 @@
+match list {
+    count(elts: _) = 0,
+    count(after _) = 1,
+    not exists after starred,
+    not exists after keyword,
+    not exists before keyword { arg: a: element identifier where a.text = "start" },
+    parent element "call-arguments" {
+        parent c: call { func: f: name | attribute }
+    }
+} where f.qualified_name = "builtins.sum";
+emit c suppress comments("RUF017") from "python/ruff/noqa-directives";
+
+match call {
+    func: lf: name | attribute,
+    count(after _) = 1,
+    not exists after starred,
+    not exists after keyword,
+    not exists before keyword { arg: a: element identifier where a.text = "start" },
+    parent element "call-arguments" {
+        parent c: call { func: f: name | attribute }
+    }
+} where f.qualified_name = "builtins.sum" and lf.qualified_name = "builtins.list";
+emit c suppress comments("RUF017") from "python/ruff/noqa-directives";
+
+match kw: keyword {
+    arg: a: element identifier,
+    value: list { count(elts: _) = 0 },
+    exists after except keyword,
+    parent element "call-arguments" {
+        parent c: call { func: f: name | attribute }
+    }
+} where f.qualified_name = "builtins.sum" and a.text = "start";
+emit c suppress comments("RUF017") from "python/ruff/noqa-directives";
+
+match kw: keyword {
+    arg: a: element identifier,
+    value: list { count(elts: _) = 0 },
+    exists before except keyword,
+    parent element "call-arguments" {
+        parent c: call { func: f: name | attribute }
+    }
+} where f.qualified_name = "builtins.sum" and a.text = "start";
+emit c suppress comments("RUF017") from "python/ruff/noqa-directives";
+
+match kw: keyword {
+    arg: a: element identifier,
+    value: call { func: lf: name | attribute },
+    exists after except keyword,
+    parent element "call-arguments" {
+        parent c: call { func: f: name | attribute }
+    }
+} where f.qualified_name = "builtins.sum" and lf.qualified_name = "builtins.list" and a.text = "start";
+emit c suppress comments("RUF017") from "python/ruff/noqa-directives";
+
+match kw: keyword {
+    arg: a: element identifier,
+    value: call { func: lf: name | attribute },
+    exists before except keyword,
+    parent element "call-arguments" {
+        parent c: call { func: f: name | attribute }
+    }
+} where f.qualified_name = "builtins.sum" and lf.qualified_name = "builtins.list" and a.text = "start";
+emit c suppress comments("RUF017") from "python/ruff/noqa-directives";
+
+match call {
+    func: lf: name | attribute,
+    contains outside(call) _ { parent element "call-arguments" },
+    parent element "call-arguments" {
+        parent c: call { func: f: name | attribute }
+    }
+} where f.qualified_name = "builtins.sum" and lf.qualified_name = "builtins.list";
+exclude c;
+
+match call {
+    func: lf: name | attribute,
+    contains outside(call) _ { parent element "call-arguments" },
+    parent keyword {
+        arg: a: element identifier,
+        parent element "call-arguments" {
+            parent c: call { func: f: name | attribute }
+        }
+    }
+} where f.qualified_name = "builtins.sum" and lf.qualified_name = "builtins.list" and a.text = "start";
+exclude c;

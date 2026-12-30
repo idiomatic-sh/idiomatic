@@ -1,0 +1,23 @@
+[[cases]]
+name = "bind-id"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh x = x >>= id\n" }
+expected = [{ rule = "use-join", file = "Case.hs", start = 24, end = 32 }]
+
+[[cases]]
+name = "id-bind-flipped"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh x = id =<< x\n" }
+expected = [{ rule = "use-join", file = "Case.hs", start = 24, end = 32 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh x f = x >>= f\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use join\" #-}\nmodule Case where\nh x = x >>= id\n" }
+expected = []

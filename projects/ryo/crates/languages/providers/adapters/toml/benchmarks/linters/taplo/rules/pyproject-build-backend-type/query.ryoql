@@ -1,0 +1,10 @@
+match p: pair {
+    value: v: integer | float | boolean | datetime | array | inline-table
+} where p.file matches "(?:^|/)pyproject\.toml$"
+  and p.qualified_name = "build-system.build-backend";
+emit v;
+match p: pair {
+    value: s: string where s.string_decoded = ""
+} where p.file matches "(?:^|/)pyproject\.toml$"
+  and p.qualified_name = "build-system.build-backend";
+emit s;

@@ -1,0 +1,23 @@
+[[cases]]
+name = "first-second"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f g x = first f (second g x)\n" }
+expected = [{ rule = "use-bimap", file = "Case.hs", start = 28, end = 48 }]
+
+[[cases]]
+name = "second-first"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f g x = second g (first f x)\n" }
+expected = [{ rule = "use-bimap", file = "Case.hs", start = 28, end = 48 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f g x = bimap f g x\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use bimap\" #-}\nmodule Case where\nh f g x = first f (second g x)\n" }
+expected = []

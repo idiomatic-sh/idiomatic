@@ -1,0 +1,324 @@
+match lp: for | "async-for" {
+    target: tuple {
+        count(elts: _) = 2,
+        first elts: idx: name,
+        last elts: val: name
+    },
+    iter: c: call {
+        func: ef: name | attribute,
+        first has element "call-arguments" {
+            first has seq: name
+        }
+    },
+    body: _ {
+        contains outside(constant) sub: subscript {
+            first value: rs: name,
+            slice: ri: name
+        }
+    }
+} where idx.field_index = 0 and val.field_index = 1
+  and idx.static_name != "_" and val.static_name != "_"
+  and ef.qualified_name = "builtins.enumerate"
+  and seq.field_index = 0
+  and rs.static_name = seq.static_name
+  and ri.static_name = idx.static_name;
+emit keyed(sub, lp) suppress comments("PLR1736") from "python/ruff/noqa-directives";
+
+match lp: for | "async-for" {
+    target: tuple {
+        count(elts: _) = 2,
+        first elts: idx: name,
+        last elts: val: name
+    },
+    iter: c: call {
+        func: ef: name | attribute,
+        first has element "call-arguments" {
+            first has seq: name
+        }
+    },
+    orelse: _ {
+        contains sub: subscript {
+            first value: rs: name,
+            slice: ri: name
+        }
+    }
+} where idx.field_index = 0 and val.field_index = 1
+  and idx.static_name != "_" and val.static_name != "_"
+  and ef.qualified_name = "builtins.enumerate"
+  and seq.field_index = 0
+  and rs.static_name = seq.static_name
+  and ri.static_name = idx.static_name;
+emit keyed(sub, lp) suppress comments("PLR1736") from "python/ruff/noqa-directives";
+
+match lp: for | "async-for" {
+    iter: c: call {
+        first has element "call-arguments" {
+            first has sv: except constant | keyword | starred { after _ }
+        },
+        not exists contains outside(call) kw: keyword { arg: a: element identifier where a.text = "start" }
+    },
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) sub: subscript
+} where sv.field_index = 1;
+exclude keyed(sub, lp);
+
+match lp: for | "async-for" {
+    iter: c: call {
+        first has element "call-arguments" {
+            first has sv: constant { after _ }
+        },
+        not exists contains outside(call) kw: keyword { arg: a: element identifier where a.text = "start" }
+    },
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) sub: subscript
+} where sv.field_index = 1
+  and ((sv.numeric_value != 0) or (sv.text in ["True", "False"]));
+exclude keyed(sub, lp);
+
+match lp: for | "async-for" {
+    iter: c: call {
+        contains outside(call) kw: keyword {
+            arg: a: element identifier where a.text = "start",
+            first value: sv: except constant
+        }
+    },
+    body: _ { contains sub: subscript }
+};
+exclude keyed(sub, lp);
+
+match lp: for | "async-for" {
+    iter: c: call {
+        contains outside(call) kw: keyword {
+            arg: a: element identifier where a.text = "start",
+            first value: sv: constant where sv.numeric_value != 0
+        }
+    },
+    body: _ { contains sub: subscript }
+};
+exclude keyed(sub, lp);
+
+match lp: for | "async-for" {
+    contains assign { targets: sub: subscript }
+};
+exclude keyed(sub, lp);
+
+match lp: for | "async-for" {
+    contains assign { targets: tuple | list { contains sub: subscript } }
+};
+exclude keyed(sub, lp);
+
+match lp: for | "async-for" {
+    contains "aug-assign" | "ann-assign" { target: sub: subscript }
+};
+exclude keyed(sub, lp);
+
+match lp: for | "async-for" {
+    contains delete { targets: sub: subscript }
+};
+exclude keyed(sub, lp);
+
+match lp: for | "async-for" {
+    contains delete { targets: subscript { slice: sub: subscript } }
+};
+exclude keyed(sub, lp);
+
+match lp: for | "async-for" {
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) "ann-assign" { annotation: sub: subscript }
+};
+exclude keyed(sub, lp);
+
+match lp: for | "async-for" {
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) "ann-assign" { annotation: _ { contains sub: subscript } }
+};
+exclude keyed(sub, lp);
+
+match sub: subscript {
+    first value: rs: name,
+    slice: ri: name,
+    ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) lp: for | "async-for" {
+        target: tuple {
+            count(elts: _) = 2,
+            first elts: idx: name,
+            last elts: val: name
+        },
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: assign | delete {
+            targets: t: name
+        }
+    }
+} where idx.field_index = 0 and val.field_index = 1
+  and mut.start < sub.start
+  and ((t.static_name = idx.static_name) or (t.static_name = val.static_name) or (t.static_name = rs.static_name));
+exclude keyed(sub, lp);
+
+match sub: subscript {
+    ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) lp: for | "async-for" {
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: assign | delete {
+            targets: t: subscript
+        }
+    }
+} where mut.start < sub.start and t.expression_key = sub.expression_key;
+exclude keyed(sub, lp);
+
+match sub: subscript {
+    ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) lp: for | "async-for" {
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: "ann-assign" {
+            exists value: _,
+            target: t: subscript
+        }
+    }
+} where mut.start < sub.start and t.expression_key = sub.expression_key;
+exclude keyed(sub, lp);
+
+match t: name {
+    parent assign {
+        ancestor mut: "function-def" | "async-function-def" | "class-def" {
+            ancestor lp: for | "async-for" {
+                target: tuple {
+                    count(elts: _) = 2,
+                    first elts: idx: name,
+                    last elts: val: name
+                },
+                contains outside(constant) sub: subscript {
+                    first value: rs: name,
+                    slice: ri: name
+                }
+            }
+        }
+    }
+} where idx.field_index = 0 and val.field_index = 1
+  and mut.start < sub.start
+  and ((t.static_name = idx.static_name) or (t.static_name = val.static_name) or (t.static_name = rs.static_name));
+exclude keyed(sub, lp);
+
+match sub: subscript {
+    first value: rs: name,
+    slice: ri: name,
+    ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) lp: for | "async-for" {
+        target: tuple {
+            count(elts: _) = 2,
+            first elts: idx: name,
+            last elts: val: name
+        },
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: "aug-assign" {
+            target: t: name | subscript
+        }
+    }
+} where idx.field_index = 0 and val.field_index = 1
+  and mut.start < sub.start
+  and ((t.static_name = idx.static_name) or (t.static_name = val.static_name) or (t.static_name = rs.static_name) or (t.expression_key = sub.expression_key));
+exclude keyed(sub, lp);
+
+match sub: subscript {
+    first value: rs: name,
+    slice: ri: name,
+    ancestor outside("function-def" | "async-function-def" | "class-def" | lambda) lp: for | "async-for" {
+        target: tuple {
+            count(elts: _) = 2,
+            first elts: idx: name,
+            last elts: val: name
+        },
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: "ann-assign" {
+            exists value: _,
+            target: t: name | subscript
+        }
+    }
+} where idx.field_index = 0 and val.field_index = 1
+  and mut.start < sub.start
+  and ((t.static_name = idx.static_name) or (t.static_name = val.static_name) or (t.static_name = rs.static_name) or (t.expression_key = sub.expression_key));
+exclude keyed(sub, lp);
+
+match lp: for | "async-for" {
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: "aug-assign" {
+        target: sub: subscript
+    }
+};
+exclude keyed(sub, lp);
+
+match lp: for | "async-for" {
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) mut: "aug-assign" {
+        target: t: subscript,
+        first value: sub: subscript
+    }
+} where t.expression_key = sub.expression_key;
+exclude keyed(sub, lp);
+
+match comp: "list-comp" | "set-comp" | "generator-exp" {
+    first generators: gen: comprehension {
+        target: tuple {
+            count(elts: _) = 2,
+            first elts: idx: name,
+            last elts: val: name
+        },
+        iter: c: call {
+            func: ef: name | attribute,
+            first has element "call-arguments" {
+                first has seq: name
+            }
+        }
+    },
+    elt: sub: subscript {
+        first value: rs: name,
+        slice: ri: name
+    }
+} where gen.field_index = 0
+  and idx.field_index = 0 and val.field_index = 1
+  and idx.static_name != "_" and val.static_name != "_"
+  and ef.qualified_name = "builtins.enumerate"
+  and seq.field_index = 0
+  and rs.static_name = seq.static_name
+  and ri.static_name = idx.static_name;
+emit keyed(sub, gen) suppress comments("PLR1736") from "python/ruff/noqa-directives";
+
+match comp: "dict-comp" {
+    first generators: gen: comprehension {
+        target: tuple {
+            count(elts: _) = 2,
+            first elts: idx: name,
+            last elts: val: name
+        },
+        iter: c: call {
+            func: ef: name | attribute,
+            first has element "call-arguments" {
+                first has seq: name
+            }
+        }
+    },
+    first value: sub: subscript {
+        first value: rs: name,
+        slice: ri: name
+    }
+} where gen.field_index = 0
+  and idx.field_index = 0 and val.field_index = 1
+  and idx.static_name != "_" and val.static_name != "_"
+  and ef.qualified_name = "builtins.enumerate"
+  and seq.field_index = 0
+  and rs.static_name = seq.static_name
+  and ri.static_name = idx.static_name;
+emit keyed(sub, gen) suppress comments("PLR1736") from "python/ruff/noqa-directives";
+
+match comp: "list-comp" | "set-comp" | "generator-exp" {
+    first generators: gen: comprehension {
+        target: tuple {
+            count(elts: _) = 2,
+            first elts: idx: name,
+            last elts: val: name
+        },
+        iter: c: call {
+            func: ef: name | attribute,
+            first has element "call-arguments" {
+                first has seq: name
+            }
+        }
+    },
+    elt: _ {
+        contains sub: subscript {
+            first value: rs: name,
+            slice: ri: name
+        }
+    }
+} where gen.field_index = 0
+  and idx.field_index = 0 and val.field_index = 1
+  and idx.static_name != "_" and val.static_name != "_"
+  and ef.qualified_name = "builtins.enumerate"
+  and seq.field_index = 0
+  and rs.static_name = seq.static_name
+  and ri.static_name = idx.static_name;
+emit keyed(sub, gen) suppress comments("PLR1736") from "python/ruff/noqa-directives";

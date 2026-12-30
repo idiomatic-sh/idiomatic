@@ -1,0 +1,5 @@
+const FONT_FAMILY_KEYWORDS = [
+    "cursive", "emoji", "fangsong", "fantasy", "inherit", "initial", "math", "monospace", "revert",
+    "revert-layer", "sans-serif", "serif", "system-ui", "ui-monospace", "ui-rounded",
+    "ui-sans-serif", "ui-serif", "unset"
+];

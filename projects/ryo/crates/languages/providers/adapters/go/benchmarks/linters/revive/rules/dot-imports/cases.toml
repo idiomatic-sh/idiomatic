@@ -1,0 +1,39 @@
+[[cases]]
+name = "single-dot-import"
+files = { "case.go" = "package p\n\nimport . \"fmt\"\n\nvar _ = Println\n" }
+expected = [{ file = "case.go", start = 18, end = 25 }]
+
+[[cases]]
+name = "grouped-dot-import"
+files = { "case.go" = "package p\n\nimport (\n\t. \"fmt\"\n\t\"os\"\n)\n\nvar _ = Println\nvar _ = os.Args\n" }
+expected = [{ file = "case.go", start = 21, end = 28 }]
+
+[[cases]]
+name = "dot-import-in-test-file"
+files = { "case_test.go" = "package p\n\nimport . \"fmt\"\n\nvar _ = Println\n" }
+expected = [{ file = "case_test.go", start = 18, end = 25 }]
+
+[[cases]]
+name = "regular-import-ok"
+files = { "case.go" = "package p\n\nimport \"fmt\"\n\nvar _ = fmt.Println\n" }
+expected = []
+
+[[cases]]
+name = "aliased-import-ok"
+files = { "case.go" = "package p\n\nimport f \"fmt\"\n\nvar _ = f.Println\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "case.go" = "package p\n\n//revive:disable-next-line:dot-imports\nimport . \"fmt\"\n\nvar _ = Println\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "case.go" = "package p\n\nimport . \"fmt\" //revive:disable-line:dot-imports reason\n\nvar _ = Println\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-block-disable-enable"
+files = { "case.go" = "package p\n\n//revive:disable:dot-imports\nimport . \"fmt\"\n//revive:enable:dot-imports\nimport . \"os\"\n\nvar _ = Println\nvar _ = Args\n" }
+expected = [{ file = "case.go", start = 90, end = 96 }]

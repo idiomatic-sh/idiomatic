@@ -1,0 +1,37 @@
+match f: "source-file" {
+    contains impl {
+        has token "for-kw",
+        trait: "path-type" {
+            contains p: token ident where p.text ends_with "ServicePort"
+        }
+    },
+    not exists contains "field-expr" {
+        has "name-ref" { has inst: token ident where inst.text = "instruments" }
+    }
+} where f.file glob ["src/**/service.rs", "**/src/**/service.rs", "src/service.rs", "**/src/service.rs"];
+emit f;
+
+match u: token ident where u.text = "_instruments"
+    and u.file glob ["src/**/*.rs", "**/src/**/*.rs"];
+emit u;
+
+match p: path {
+    not exists parent path
+} where p.file glob "crates/**"
+    and (p.qualified_name in ["std::time::Instant", "std::time::SystemTime"]
+        or p.qualified_name starts_with "std::time::Instant::"
+        or p.qualified_name starts_with "std::time::SystemTime::");
+emit p;
+
+match u: "use-tree" {
+    has p: path {
+        has "path-segment" {
+            has "name-ref" { has leaf: token ident where leaf.text in ["Instant", "SystemTime"] }
+        },
+        qualifier: path {
+            has "path-segment" { has "name-ref" { has mid: token ident where mid.text = "time" } },
+            qualifier: path { has "path-segment" { has "name-ref" { has root: token ident where root.text = "std" } } }
+        }
+    }
+} where u.file glob "crates/**";
+emit p;

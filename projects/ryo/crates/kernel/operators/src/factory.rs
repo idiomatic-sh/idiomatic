@@ -1,22 +1,21 @@
-//! Forward the caller-selected components to the worker.
-use crate::prefix::interface::PrefixServicePort;
-use crate::snapshot::interface::SnapshotServicePort;
-use crate::worker::interface::WorkerServicePort;
-use instrumentation::Instruments;
+//! Bind the caller-selected provider, walk runner, and recorder into the direct-match executor.
 
-/// Forward both lazy constructors. The worker passes its recorder to the selected constructor.
-///
-/// ```compile_fail,E0061
-/// let _ = ryo_operators::factory::new(instrumentation::Off);
-/// ```
-#[must_use = "select the worker operation"]
-pub fn new<I, C, P, S, F>(recorder: I, codec: C, prefix: P) -> impl WorkerServicePort
+use crate::direct_match::interface::DirectMatchServicePort;
+use crate::walk_runner::interface::WalkRunnerServicePort;
+use instrumentation::Instruments;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
+
+/// Construct the canonical direct-match executor from edge-selected ports.
+#[must_use = "use the direct-match service to execute compiled programs"]
+pub fn new<'a, P, R, I>(
+    provider: &'a P,
+    runner: R,
+    instruments: I,
+) -> impl DirectMatchServicePort + 'a
 where
-    I: Instruments,
-    C: FnOnce(I) -> S,
-    P: FnOnce(I) -> F,
-    S: SnapshotServicePort + Clone + Send + Sync,
-    F: PrefixServicePort,
+    P: SyntaxTreeProviderServicePort,
+    R: WalkRunnerServicePort + 'a,
+    I: Instruments + 'a,
 {
-    crate::worker::factory::new(recorder, codec, prefix)
+    crate::direct_match::factory::new(provider, runner, instruments)
 }

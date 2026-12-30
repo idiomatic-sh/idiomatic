@@ -1,0 +1,5 @@
+match dict {
+    keys: k1: name,
+    keys: k2: name
+} where k1.static_name = k2.static_name and k1.start < k2.start;
+emit k2 suppress comments("F602") from "python/ruff/noqa-directives";

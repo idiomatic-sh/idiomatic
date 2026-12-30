@@ -1,0 +1,59 @@
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+
+match cp: @pair {
+    parent "block-mapping" | "flow-mapping" {
+        parent "block-node" | "flow-node" {
+            parent info_p: "block-mapping-pair" | "flow-pair" {
+                parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } }
+            } where info_p.static_name = "info"
+        }
+    },
+    key: k: "flow-node" | "block-node",
+    value: "block-node" | "flow-node" {
+        has @mapping {
+            not exists has p: @pair {
+                value: v: "flow-node" | "block-node" where v.string_decoded != ""
+            } where p.static_name = "name"
+        }
+    }
+} where cp.static_name = "contact";
+emit k;
+
+match cp: @pair {
+    parent "block-mapping" | "flow-mapping" {
+        parent "block-node" | "flow-node" {
+            parent info_p: "block-mapping-pair" | "flow-pair" {
+                parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } }
+            } where info_p.static_name = "info"
+        }
+    },
+    key: k: "flow-node" | "block-node",
+    value: "block-node" | "flow-node" {
+        has @mapping {
+            not exists has p: @pair {
+                value: v: "flow-node" | "block-node" where v.string_decoded != ""
+            } where p.static_name = "url"
+        }
+    }
+} where cp.static_name = "contact";
+emit k;
+
+match cp: @pair {
+    parent "block-mapping" | "flow-mapping" {
+        parent "block-node" | "flow-node" {
+            parent info_p: "block-mapping-pair" | "flow-pair" {
+                parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } }
+            } where info_p.static_name = "info"
+        }
+    },
+    key: k: "flow-node" | "block-node",
+    value: "block-node" | "flow-node" {
+        has @mapping {
+            not exists has p: @pair {
+                value: v: "flow-node" | "block-node" where v.string_decoded != ""
+            } where p.static_name = "email"
+        }
+    }
+} where cp.static_name = "contact";
+emit k;

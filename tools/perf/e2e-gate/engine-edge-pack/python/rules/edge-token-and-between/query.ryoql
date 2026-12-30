@@ -1,0 +1,5 @@
+match t: tuple {
+    first has lp: token lpar,
+    last has rp: token rpar
+} where between(lp, rp) matches "^\s*$";
+emit t;

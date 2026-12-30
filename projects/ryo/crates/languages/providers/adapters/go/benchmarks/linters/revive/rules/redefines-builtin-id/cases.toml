@@ -1,0 +1,34 @@
+[[cases]]
+name = "var-redefines-len"
+files = { "a.go" = "package p\n\nvar len = 1\n" }
+expected = [{ file = "a.go", start = 15, end = 18 }]
+
+[[cases]]
+name = "param-redefines-true"
+files = { "a.go" = "package p\n\nfunc f(true int) int { return true }\n" }
+expected = [{ file = "a.go", start = 18, end = 22 }]
+
+[[cases]]
+name = "short-var-redefines-string"
+files = { "a.go" = "package p\n\nfunc f() int {\n\tstring := 1\n\treturn string\n}\n" }
+expected = [{ file = "a.go", start = 27, end = 33 }]
+
+[[cases]]
+name = "method-named-len-allowed"
+files = { "a.go" = "package p\n\ntype T struct{}\n\nfunc (T) len() int { return 0 }\n" }
+expected = []
+
+[[cases]]
+name = "normal-identifiers"
+files = { "a.go" = "package p\n\nvar count = 1\n\nfunc f(x int) int { return x + count }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\n//revive:disable-next-line:redefines-builtin-id\nvar cap = 1\n" }
+expected = []
+
+[[cases]]
+name = "type-param-redefines-int"
+files = { "a.go" = "package p\n\nfunc f[int any](x int) int { return x }\n" }
+expected = [{ file = "a.go", start = 18, end = 21 }]

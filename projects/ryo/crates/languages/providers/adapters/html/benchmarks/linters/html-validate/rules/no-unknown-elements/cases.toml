@@ -1,0 +1,24 @@
+[[cases]]
+name = "unknown_and_unregistered_custom_elements_flagged"
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><foobar></foobar><my-widget></my-widget></body></html>"
+
+[[cases.expected]]
+rule = "no-unknown-elements"
+file = "index.html"
+start = 66
+end = 83
+
+[[cases.expected]]
+rule = "no-unknown-elements"
+file = "index.html"
+start = 83
+end = 106
+
+[[cases]]
+name = "standard_html_svg_and_mathml_elements_allowed"
+expected = []
+
+[cases.files]
+"index.html" = "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><div><svg><rect width=\"10\" height=\"10\"></rect></svg><math><mrow><mi>x</mi></mrow></math></div></body></html>"

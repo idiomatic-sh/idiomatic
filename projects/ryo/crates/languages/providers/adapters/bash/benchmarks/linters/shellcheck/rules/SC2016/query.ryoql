@@ -1,0 +1,5 @@
+match s: "raw-string" {
+    has tok: token "raw-string-lex" where tok.matches = "(\$[A-Za-z_@*#?!0-9{(]|`[^`]+`)",
+    not exists ancestor c: command where c.static_name in ["awk", "gawk", "mawk", "nawk", "sed", "perl", "jq", "envsubst", "sh", "bash", "dash", "ksh", "zsh", "eval", "trap", "alias", "su", "ssh", "find", "xargs", "watch", "git", "grep", "egrep", "fgrep", "rg", "sqlite3", "psql", "mysql", "python", "python3", "ruby", "node"]
+};
+emit s suppress comments("SC2016") from "bash/shellcheck/shellcheck-directives";

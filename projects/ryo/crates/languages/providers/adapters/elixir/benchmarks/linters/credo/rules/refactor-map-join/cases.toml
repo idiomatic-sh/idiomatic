@@ -1,0 +1,36 @@
+[[cases]]
+name = "piped-and-nested-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(xs) do
+    a = Enum.map(xs, &to_string/1) |> Enum.join(",")
+    b = Enum.join(Enum.map(xs, &to_string/1), ",")
+    {a, b}
+  end
+end
+""" }
+expected = [
+  { rule = "refactor-map-join", file = "lib/demo.ex", line = 3 },
+  { rule = "refactor-map-join", file = "lib/demo.ex", line = 4 },
+]
+
+[[cases]]
+name = "fused-call-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(xs), do: Enum.map_join(xs, ",", &to_string/1)
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(xs) do
+    # credo:disable-for-next-line Credo.Check.Refactor.MapJoin
+    Enum.map(xs, &to_string/1) |> Enum.join(",")
+  end
+end
+""" }
+expected = []

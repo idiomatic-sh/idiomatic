@@ -1,0 +1,29 @@
+[[cases]]
+name = "empty-media-parens"
+files = { "a.css" = "@media () { a { color: red; } }\n" }
+expected = [{ file = "a.css", start = 7, end = 9 }]
+
+[[cases]]
+name = "min-prefix-in-range"
+files = { "a.css" = "@media (min-width >= 600px) { a { color: red; } }\n" }
+expected = [{ file = "a.css", start = 7, end = 27 }]
+
+[[cases]]
+name = "min-prefix-in-boolean"
+files = { "a.css" = "@media (min-width) { a { color: red; } }\n" }
+expected = [{ file = "a.css", start = 7, end = 18 }]
+
+[[cases]]
+name = "discrete-feature-in-range"
+files = { "a.css" = "@media (orientation > portrait) { a { color: red; } }\n" }
+expected = [{ file = "a.css", start = 7, end = 31 }]
+
+[[cases]]
+name = "valid-media-queries"
+files = { "a.css" = "@media screen and (width >= 600px) and (color) { a { color: red; } }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "/* stylelint-disable-next-line media-query-no-invalid */\n@media (min-width >= 600px) { a { color: red; } }\n" }
+expected = []

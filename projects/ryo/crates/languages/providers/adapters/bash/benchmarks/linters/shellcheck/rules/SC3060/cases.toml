@@ -1,0 +1,17 @@
+[[cases]]
+name = "string-replacement-posix-sh"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\nx=abc\necho \"${x/a/b}\"\n" }
+expected = [{ rule = "SC3060", file = "case.sh", start = 22, end = 30 }]
+
+[[cases]]
+name = "string-replacement-bash-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=abc\necho \"${x/a/b}\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\nx=abc\n# shellcheck disable=SC3060\necho \"${x/a/b}\"\n" }
+expected = []

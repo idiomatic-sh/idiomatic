@@ -1,0 +1,62 @@
+import pattern constant from "typescript/oxlint/constant-values";
+import pattern condition from "typescript/oxlint/control-flow";
+import pattern unaryConstant from "typescript/oxlint/constness";
+match "if-statement" | "while-statement" | "do-while-statement" | "for-statement" { test: @constant, has a: token punctuator { after open: token punctuator where open.text = "(" } where a.text = "(", first has b: token punctuator where b.text = ")" };
+emit span(a,b) suppress comments("no-constant-condition") from "typescript/oxlint/eslint-directives";
+
+match "if-statement" | "conditional-expression" | "do-while-statement" | "for-statement" { test: n: @constant, not exists contains "yield-expression", not exists has a: token punctuator { after start: token punctuator where start.text = "(" } where a.text = "(" };
+emit n suppress comments("no-constant-condition") from "typescript/oxlint/eslint-directives";
+
+match "while-statement" { test: n: @constant, not exists contains "yield-expression", count(has a: token punctuator where a.text = "(") = 1 } where n.text != "true";
+emit n suppress comments("no-constant-condition") from "typescript/oxlint/eslint-directives";
+
+match @condition { test: n: @unaryConstant };
+emit n suppress comments("no-constant-condition") from "typescript/oxlint/eslint-directives";
+
+match @condition { test: n: identifier where n.text = "undefined" } where n.binding_state = "builtin";
+emit n suppress comments("no-constant-condition") from "typescript/oxlint/eslint-directives";
+
+match @condition { test: n: "unary-expression" { argument: literal } };
+emit n suppress comments("no-constant-condition") from "typescript/oxlint/eslint-directives";
+
+match @condition { test: n: "unary-expression" where n.op = "typeof" };
+emit n suppress comments("no-constant-condition") from "typescript/oxlint/eslint-directives";
+
+match @condition { test: n: "unary-expression" { argument: @constant } where n.op = "!" };
+emit n suppress comments("no-constant-condition") from "typescript/oxlint/eslint-directives";
+
+match @condition { test: n: "unary-expression" { argument: "array-expression" { not exists elements: except literal } } };
+emit n suppress comments("no-constant-condition") from "typescript/oxlint/eslint-directives";
+
+match @condition { test: n: "binary-expression" { left: literal, right: literal } };
+emit n suppress comments("no-constant-condition") from "typescript/oxlint/eslint-directives";
+
+match @condition { test: n: "template-literal" { not exists expressions: except literal } };
+emit n suppress comments("no-constant-condition") from "typescript/oxlint/eslint-directives";
+
+match @condition { test: n: "template-literal" { contains part: token template where part.matches = "^\x60.+\$[{]" } };
+emit n suppress comments("no-constant-condition") from "typescript/oxlint/eslint-directives";
+
+match @condition { test: n: "new-expression" };
+emit n suppress comments("no-constant-condition") from "typescript/oxlint/eslint-directives";
+
+match @condition { test: n: "call-expression" { callee: bool: identifier where bool.text = "Boolean", not exists arguments: except literal } } where bool.binding_state = "builtin";
+emit n suppress comments("no-constant-condition") from "typescript/oxlint/eslint-directives";
+
+match @condition { test: n: "assignment-expression" { right: @constant } where n.op = "=" };
+emit n suppress comments("no-constant-condition") from "typescript/oxlint/eslint-directives";
+
+match @condition { test: n: "assignment-expression" { right: v: literal where v.text = "true" } where n.op = "||=" };
+emit n suppress comments("no-constant-condition") from "typescript/oxlint/eslint-directives";
+
+match @condition { test: n: "logical-expression" { has literal { has value: token boolean | numeric where value.matches = "^(true|[1-9]|0[.][0-9]*[1-9])" } } where n.op = "||" };
+emit n suppress comments("no-constant-condition") from "typescript/oxlint/eslint-directives";
+
+match @condition { test: n: "logical-expression" { has literal { has value: token boolean | numeric | null | string where value.matches = "^(false|null|0[xXoObB]?0*n?|''|\x22\x22)$" } } where n.op = "&&" };
+emit n suppress comments("no-constant-condition") from "typescript/oxlint/eslint-directives";
+
+match @condition { test: n: "logical-expression" { left: @constant, right: @constant } };
+emit n suppress comments("no-constant-condition") from "typescript/oxlint/eslint-directives";
+
+match "if-statement" { test: "sequence-expression" { expressions: @constant { after _ } }, has a: token punctuator { after open: token punctuator where open.text = "(" } where a.text = "(", first has b: token punctuator where b.text = ")" };
+emit span(a,b) suppress comments("no-constant-condition") from "typescript/oxlint/eslint-directives";

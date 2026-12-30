@@ -1,0 +1,38 @@
+match tag: token "ident-token" {
+    parent "prelude" {
+        parent "qualified-rule"
+    },
+    not exists prev d: token "delim-token" where d.text in [".", "|"],
+    not exists prev token "colon-token"
+} where tag.static_name matches "(?i)^(?:acronym|applet|basefont|bgsound|big|blink|center|content|dir|font|frame|frameset|isindex|keygen|listing|marquee|menuitem|multicol|nextid|nobr|noembed|noframes|param|plaintext|popup|rb|rtc|selectmenu|shadow|spacer|strike|tt|xmp|altGlyph|altGlyphDef|altGlyphItem|animateColor|color-profile|cursor|font-face|font-face-format|font-face-name|font-face-src|font-face-uri|glyph|glyphRef|hatchPath|hkern|missing-glyph|tref|vkern)$";
+emit tag suppress comments("selector-no-deprecated") from "css/stylelint/stylelint-directives";
+
+match pc: token "ident-token" {
+    prev c: token "colon-token" {
+        not exists prev token "colon-token"
+    },
+    ancestor "prelude" {
+        parent "qualified-rule"
+    }
+} where pc.static_name matches "(?i)^(?:-moz-any|-webkit-any|contains|drop|focus-ring|fullscreen-ancestor|matches|popup-open|top-layer|user-error)$";
+emit span(c, pc) suppress comments("selector-no-deprecated") from "css/stylelint/stylelint-directives";
+
+match f: "function" {
+    prev c: token "colon-token" {
+        not exists prev token "colon-token"
+    },
+    ancestor "prelude" {
+        parent "qualified-rule"
+    }
+} where f.static_name matches "(?i)^(?:-moz-any|-webkit-any|contains|drop|matches)$";
+emit span(c, f) suppress comments("selector-no-deprecated") from "css/stylelint/stylelint-directives";
+
+match pe: token "ident-token" {
+    prev token "colon-token" {
+        prev c1: token "colon-token"
+    },
+    ancestor "prelude" {
+        parent "qualified-rule"
+    }
+} where pe.static_name matches "(?i)^(?:content|shadow)$";
+emit span(c1, pe) suppress comments("selector-no-deprecated") from "css/stylelint/stylelint-directives";

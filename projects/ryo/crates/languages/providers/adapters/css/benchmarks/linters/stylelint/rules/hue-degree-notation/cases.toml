@@ -1,0 +1,29 @@
+[[cases]]
+name = "unitless-hsl-hue"
+files = { "a.css" = "a { color: hsl(120 100% 50%); }\n" }
+expected = [{ file = "a.css", start = 15, end = 18 }]
+
+[[cases]]
+name = "unitless-hwb-hue"
+files = { "a.css" = "a { color: hwb(194 0% 0%); }\n" }
+expected = [{ file = "a.css", start = 15, end = 18 }]
+
+[[cases]]
+name = "unitless-oklch-hue"
+files = { "a.css" = "a { color: oklch(60% 0.15 50); }\n" }
+expected = [{ file = "a.css", start = 26, end = 28 }]
+
+[[cases]]
+name = "angle-hsl-hue-ok"
+files = { "a.css" = "a { color: hsl(120deg 100% 50%); }\n" }
+expected = []
+
+[[cases]]
+name = "angle-oklch-hue-ok"
+files = { "a.css" = "a { color: oklch(60% 0.15 50deg); }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "a { color: hsl(120 100% 50%); } /* stylelint-disable-line hue-degree-notation */\n" }
+expected = []

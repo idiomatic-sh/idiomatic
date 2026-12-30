@@ -1,0 +1,16 @@
+language = "css"
+
+[[projects]]
+name = "WordPress"
+repository = "https://github.com/WordPress/WordPress.git"
+revision = "b7e337ca54a67efe05fe4e10e583633911c83090"
+
+[[projects]]
+name = "bootstrap"
+repository = "https://github.com/twbs/bootstrap.git"
+revision = "1ad03a13b2e7d34cee40289282ddbfe941108d06"
+
+[[projects]]
+name = "open-props"
+repository = "https://github.com/argyleink/open-props.git"
+revision = "f39ab7c377a0e047f930982e3611bbc95254a260"

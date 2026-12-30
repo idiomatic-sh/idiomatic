@@ -1,0 +1,34 @@
+[[cases]]
+name = "camel-case-custom-property"
+files = { "a.css" = ":root { --fooBar: 1px; }\n" }
+expected = [{ file = "a.css", start = 8, end = 21 }]
+
+[[cases]]
+name = "underscore-custom-property"
+files = { "a.css" = ":root { --foo_bar: 1px; }\n" }
+expected = [{ file = "a.css", start = 8, end = 22 }]
+
+[[cases]]
+name = "var-usage-camel-case"
+files = { "a.css" = "a { color: var(--fooBar); }\n" }
+expected = [{ file = "a.css", start = 15, end = 23 }]
+
+[[cases]]
+name = "at-property-camel-case"
+files = { "a.css" = "@property --fooBar { syntax: \"*\"; inherits: false; }\n" }
+expected = [{ file = "a.css", start = 10, end = 18 }]
+
+[[cases]]
+name = "kebab-case-custom-property-ok"
+files = { "a.css" = ":root { --foo-bar: 1px; }\n" }
+expected = []
+
+[[cases]]
+name = "regular-property-ignored"
+files = { "a.css" = "a { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = ":root { --fooBar: 1px; } /* stylelint-disable-line custom-property-pattern */\n" }
+expected = []

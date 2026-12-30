@@ -1,0 +1,5 @@
+match t: token "text-span" {
+    not exists ancestor link
+} where t.text matches "(?:^|[^\\])\([^()\n]+\)\[[^\]^\n][^\]\n]*\](?:$|[^(])"
+    and t.capture = "(\([^()\n]+\)\[[^\]^\n][^\]\n]*\])";
+emit t suppress comments("MD011", "no-reversed-links") from "markdown/markdownlint/directives";

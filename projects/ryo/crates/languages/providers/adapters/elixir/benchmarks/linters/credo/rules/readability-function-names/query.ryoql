@@ -1,0 +1,21 @@
+match d: call {
+    target: t: identifier where t.static_name in ["def", "defp", "defmacro", "defmacrop"],
+    has arguments {
+        has head: call {
+            not exists prior _,
+            target: fn_id: identifier where fn_id.static_name matches "[A-Z]"
+              and fn_id.static_name excludes "^sigil_[A-Z]$"
+        }
+    }
+};
+emit fn_id suppress comments("Credo.Check.Readability.FunctionNames") from "elixir/credo/credo-directives";
+
+match d: call {
+    target: t: identifier where t.static_name in ["def", "defp", "defmacro", "defmacrop"],
+    has arguments {
+        has fn_id: identifier { not exists prior _ }
+            where fn_id.static_name matches "[A-Z]"
+              and fn_id.static_name excludes "^sigil_[A-Z]$"
+    }
+};
+emit fn_id suppress comments("Credo.Check.Readability.FunctionNames") from "elixir/credo/credo-directives";

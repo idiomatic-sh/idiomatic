@@ -1,0 +1,14 @@
+[[cases]]
+name = "distinct-with-parens"
+files = { "a.sql" = "SELECT DISTINCT(a) FROM t;\n" }
+expected = [{ file = "a.sql", start = 15, end = 18 }]
+
+[[cases]]
+name = "distinct-without-parens-ok"
+files = { "a.sql" = "SELECT DISTINCT a FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT DISTINCT(a) FROM t; -- noqa: ST08\n" }
+expected = []

@@ -1,0 +1,17 @@
+match "field-declaration" {
+    parent fdl: "field-declaration-list",
+    name: n1: "field-identifier"
+} where prior_count_in_file((fdl.start, lower(n1.text))) > prior_count_in_file((fdl.start, n1.text));
+emit n1 suppress comments("confusing-naming") from "go/revive/revive-directives";
+
+match m: "method-declaration" {
+    receiver: "parameter-list" { first has "parameter-declaration" { first type: t1: "type-identifier" } },
+    first name: n1: "field-identifier"
+} where prior_count_in_file((t1.text, lower(n1.text))) > prior_count_in_file((t1.text, n1.text));
+emit n1 suppress comments("confusing-naming") from "go/revive/revive-directives";
+
+match m: "method-declaration" {
+    receiver: "parameter-list" { first has "parameter-declaration" { first type: "pointer-type" { first has t1: "type-identifier" } } },
+    first name: n1: "field-identifier"
+} where prior_count_in_file((t1.text, lower(n1.text))) > prior_count_in_file((t1.text, n1.text));
+emit n1 suppress comments("confusing-naming") from "go/revive/revive-directives";

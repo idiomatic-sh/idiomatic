@@ -1,0 +1,10 @@
+match kw: keyword {
+    arg: a: element identifier,
+    value: except constant | list | dict | set | tuple | slice | "list-comp" | "set-comp" | "dict-comp" | "generator-exp" | "joined-str" | "template-str",
+    not exists after except keyword,
+    not exists before except keyword,
+    parent element "call-arguments" {
+        parent c: call { func: f: name | attribute }
+    }
+} where f.qualified_name = "collections.defaultdict" and a.static_name = "default_factory";
+emit c suppress comments("RUF026") from "python/ruff/noqa-directives";

@@ -1,0 +1,12 @@
+match p: pair {
+    value: s: string
+} where p.file matches "(?:^|/)Cargo\.toml$"
+  and p.qualified_name matches "^profile\.[^.]+\.opt-level$"
+  and s.string_decoded excludes "^(?:0|1|2|3|s|z)$";
+emit s;
+match p: pair {
+    value: n: integer
+} where p.file matches "(?:^|/)Cargo\.toml$"
+  and p.qualified_name matches "^profile\.[^.]+\.opt-level$"
+  and (n.numeric_value < 0 or n.numeric_value > 3);
+emit n;

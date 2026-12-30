@@ -1,2 +1,0 @@
-refused [("Pipfile", "unclosed table, expected `]`")]
-partials ["Pipfile: unclosed table, expected `]` Any"]

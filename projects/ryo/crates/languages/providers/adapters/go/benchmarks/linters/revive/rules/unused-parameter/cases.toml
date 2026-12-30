@@ -1,0 +1,34 @@
+[[cases]]
+name = "unused-param"
+files = { "a.go" = "package p\n\nfunc f(x int, y int) int {\n\treturn x\n}\n" }
+expected = [{ file = "a.go", start = 25, end = 26 }]
+
+[[cases]]
+name = "blank-param-allowed"
+files = { "a.go" = "package p\n\nfunc f(x int, _ int) int {\n\treturn x\n}\n" }
+expected = []
+
+[[cases]]
+name = "written-param-used"
+files = { "a.go" = "package p\n\nfunc f(x int) {\n\tx = 1\n}\n" }
+expected = []
+
+[[cases]]
+name = "closure-unused-param"
+files = { "a.go" = "package p\n\nfunc f() func(int) int {\n\treturn func(a int) int {\n\t\treturn 1\n\t}\n}\n" }
+expected = [{ file = "a.go", start = 49, end = 50 }]
+
+[[cases]]
+name = "interface-method-allowed"
+files = { "a.go" = "package p\n\ntype I interface {\n\tF(x int)\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\n//revive:disable-next-line:unused-parameter\nfunc f(x int) {}\n" }
+expected = []
+
+[[cases]]
+name = "bodyless-declaration-allowed"
+files = { "a.go" = "package p\n\nfunc stub(x int)\n" }
+expected = []

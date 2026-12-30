@@ -1,0 +1,37 @@
+match c: token comment
+where c.file glob "crates/**"
+    and (c.file not glob "**/languages/**" or c.file glob "**/src/**/languages/**")
+    and c.excludes = "^/+[ \t]*tastemaker-ignore\\[[^\]\s]+\\]:"
+    and c.matches = "(?:(?i:(?:^|[^a-zA-Z0-9])(?:python|rust)(?:$|[^a-zA-Z0-9]))|(?:^|[^a-zA-Z0-9])Go(?:$|[^a-zA-Z0-9])|JavaScript)";
+emit c;
+
+match s: token string
+where s.file glob "crates/**"
+    and (s.file not glob "**/languages/**" or s.file glob "**/src/**/languages/**")
+    and s.matches = "(?:(?i:(?:^|[^a-zA-Z0-9])(?:python|rust|go)(?:$|[^a-zA-Z0-9]))|JavaScript)";
+emit s;
+
+match l: literal {
+    has s: token string
+} where l.file glob ["**/src/domain/**", "**/src/application/**", "**/src/inbound/**", "src/domain/**", "src/application/**", "src/inbound/**"]
+    and (l.file not glob "**/languages/**" or l.file glob "**/src/**/languages/**")
+    and l.string_decoded != ".git"
+    and l.string_decoded matches "^\.[a-z][a-z0-9]{1,3}$";
+emit s;
+
+match l: literal {
+    has s: token string,
+    not exists ancestor "source-file" {
+        has attr {
+            has token bang,
+            has "cfg-meta" {
+                has a: "cfg-atom" { not exists has token eq, has t: token ident where t.text = "test" }
+            }
+        }
+    }
+} where l.file glob ["src/**", "**/src/**"]
+    and l.file not glob ["**/*_test.*", "**/tests/**", "**/fixtures/**", "**/fixtures.*", "**/benches/**"]
+    and (l.file not glob "**/languages/**" or l.file glob "**/src/**/languages/**")
+    and l.string_decoded excludes "^[^/]+_test\.[^/]+$"
+    and l.string_decoded matches "(?:\.(?:rs|py|tsx?|js|go)(?:$|[^a-zA-Z0-9_])|Cargo\.(?:toml|lock)|crate::|go\.(?:mod|sum)(?:$|[^a-zA-Z0-9_])|package\.json|pyproject\.toml)";
+emit s;

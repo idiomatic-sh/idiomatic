@@ -1,0 +1,4 @@
+match c: command {
+    first argument: w: word where w.static_name = "="
+};
+emit w suppress comments("SC2283") from "bash/shellcheck/shellcheck-directives";

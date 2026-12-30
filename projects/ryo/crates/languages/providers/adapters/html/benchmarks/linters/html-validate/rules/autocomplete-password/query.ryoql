@@ -1,0 +1,13 @@
+match e: "element" {
+    attribute: t: attribute where t.static_name = "type" and t.string_decoded = "password",
+    not exists attribute: a: attribute where a.static_name = "autocomplete"
+} where e.static_name = "input";
+emit e suppress comments("autocomplete-password") from "html/html-validate/html-validate-directives";
+
+match a: attribute {
+    parent e: "element" {
+        attribute: t: attribute where t.static_name = "type" and t.string_decoded = "password"
+    } where e.static_name = "input"
+} where a.static_name = "autocomplete"
+    and a.string_decoded matches "^(?i)off$";
+emit a suppress comments("autocomplete-password") from "html/html-validate/html-validate-directives";

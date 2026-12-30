@@ -1,0 +1,263 @@
+const DC_DECS = [
+    "dataclasses.dataclass", "attr.define", "attr.frozen", "attr.mutable",
+    "attrs.define", "attrs.frozen", "attrs.mutable", "attr.s", "attr.attributes", "attr.attrs"
+];
+
+match cls: "class-def" {
+    "decorator-list": element decorator,
+    contains outside("function-def" | "async-function-def" | "class-def" | assign | "ann-assign" | "aug-assign" | expr | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") d: name | attribute { parent element decorator } where d.qualified_name in @DC_DECS,
+    body: "ann-assign" {
+        first value: v: list | dict | set | "list-comp" | "dict-comp" | "set-comp"
+    }
+};
+emit v suppress comments("RUF008") from "python/ruff/noqa-directives";
+
+match cls: "class-def" {
+    "decorator-list": element decorator,
+    contains outside("function-def" | "async-function-def" | "class-def" | assign | "ann-assign" | "aug-assign" | expr | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") call {
+        func: d: name | attribute where d.qualified_name in @DC_DECS,
+        parent element decorator
+    },
+    body: "ann-assign" {
+        first value: v: list | dict | set | "list-comp" | "dict-comp" | "set-comp"
+    }
+};
+emit v suppress comments("RUF008") from "python/ruff/noqa-directives";
+
+match cls: "class-def" {
+    "decorator-list": element decorator,
+    contains outside("function-def" | "async-function-def" | "class-def" | assign | "ann-assign" | "aug-assign" | expr | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") d: name | attribute { parent element decorator } where d.qualified_name in @DC_DECS,
+    body: "ann-assign" {
+        first value: v: call { func: f: name | attribute }
+    }
+} where f.qualified_name in [
+    "builtins.list", "builtins.dict", "builtins.set",
+    "collections.Counter", "collections.OrderedDict", "collections.defaultdict", "collections.deque"
+];
+emit v suppress comments("RUF008") from "python/ruff/noqa-directives";
+
+match cls: "class-def" {
+    "decorator-list": element decorator,
+    contains outside("function-def" | "async-function-def" | "class-def" | assign | "ann-assign" | "aug-assign" | expr | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") call {
+        func: d: name | attribute where d.qualified_name in @DC_DECS,
+        parent element decorator
+    },
+    body: "ann-assign" {
+        first value: v: call { func: f: name | attribute }
+    }
+} where f.qualified_name in [
+    "builtins.list", "builtins.dict", "builtins.set",
+    "collections.Counter", "collections.OrderedDict", "collections.defaultdict", "collections.deque"
+];
+emit v suppress comments("RUF008") from "python/ruff/noqa-directives";
+
+match cls: "class-def" {
+    "decorator-list": element decorator,
+    contains outside("function-def" | "async-function-def" | "class-def" | assign | "ann-assign" | "aug-assign" | expr | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") d: name | attribute { parent element decorator } where d.qualified_name in @DC_DECS,
+    body: "ann-assign" {
+        first value: v: call { func: subscript { first value: f: name | attribute } }
+    }
+} where f.qualified_name in [
+    "builtins.list", "builtins.dict", "builtins.set",
+    "collections.Counter", "collections.OrderedDict", "collections.defaultdict", "collections.deque"
+];
+emit v suppress comments("RUF008") from "python/ruff/noqa-directives";
+
+match cls: "class-def" {
+    "decorator-list": element decorator,
+    contains outside("function-def" | "async-function-def" | "class-def" | assign | "ann-assign" | "aug-assign" | expr | if | for | "async-for" | while | with | "async-with" | try | "try-star" | match | raise | assert | delete | import | "import-from") call {
+        func: d: name | attribute where d.qualified_name in @DC_DECS,
+        parent element decorator
+    },
+    body: "ann-assign" {
+        first value: v: call { func: subscript { first value: f: name | attribute } }
+    }
+} where f.qualified_name in [
+    "builtins.list", "builtins.dict", "builtins.set",
+    "collections.Counter", "collections.OrderedDict", "collections.defaultdict", "collections.deque"
+];
+emit v suppress comments("RUF008") from "python/ruff/noqa-directives";
+
+match "ann-assign" {
+    annotation: a: constant where a.text = "None",
+    first value: v: _
+};
+exclude v;
+
+match "ann-assign" {
+    annotation: subscript {
+        first value: u: name | attribute where u.qualified_name in ["typing.Union", "typing_extensions.Union"],
+        slice: tuple { not exists elts: _ }
+    },
+    first value: v: _
+};
+exclude v;
+
+match "ann-assign" {
+    annotation: a: name,
+    first value: v: _
+} where a.binding_state = "builtin" and a.qualified_name in [
+    "builtins.bool", "builtins.bytes", "builtins.complex", "builtins.float",
+    "builtins.int", "builtins.object", "builtins.range", "builtins.str"
+];
+exclude v;
+
+match "ann-assign" {
+    annotation: a: name | attribute,
+    first value: v: _
+} where a.qualified_name in [
+    "builtins.frozenset", "builtins.tuple", "builtins.frozendict",
+    "typing.ClassVar", "typing_extensions.ClassVar",
+    "collections.abc.Sized", "typing.LiteralString", "typing.Sized",
+    "collections.abc.ByteString", "collections.abc.Collection", "collections.abc.Container",
+    "collections.abc.Iterable", "collections.abc.Mapping", "collections.abc.Reversible",
+    "collections.abc.Sequence", "collections.abc.Set", "typing.AbstractSet",
+    "typing.ByteString", "typing.Callable", "typing.Collection", "typing.Container",
+    "typing.FrozenSet", "typing.Iterable", "typing.Literal", "typing.Mapping",
+    "typing.Never", "typing.NoReturn", "typing.Reversible", "typing.Sequence", "typing.Tuple"
+];
+exclude v;
+
+match "ann-assign" {
+    annotation: subscript { first value: a: name | attribute },
+    first value: v: _
+} where a.qualified_name in [
+    "builtins.frozenset", "builtins.tuple", "builtins.frozendict",
+    "typing.ClassVar", "typing_extensions.ClassVar",
+    "collections.abc.ByteString", "collections.abc.Collection", "collections.abc.Container",
+    "collections.abc.Iterable", "collections.abc.Mapping", "collections.abc.Reversible",
+    "collections.abc.Sequence", "collections.abc.Set", "typing.AbstractSet",
+    "typing.ByteString", "typing.Callable", "typing.Collection", "typing.Container",
+    "typing.FrozenSet", "typing.Iterable", "typing.Literal", "typing.Mapping",
+    "typing.Never", "typing.NoReturn", "typing.Reversible", "typing.Sequence", "typing.Tuple"
+];
+exclude v;
+
+match "ann-assign" {
+    annotation: b: "bin-op" {
+        left: l: constant | name | attribute,
+        right: r: constant | name | attribute
+    } where b.op = "vbar",
+    first value: v: _
+} where (l.text = "None" or l.qualified_name in [
+    "collections.abc.Sized", "typing.LiteralString", "typing.Sized",
+    "builtins.bool", "builtins.bytes", "builtins.complex", "builtins.float",
+    "builtins.int", "builtins.object", "builtins.range", "builtins.str",
+    "builtins.frozenset", "builtins.tuple", "builtins.frozendict",
+    "collections.abc.ByteString", "collections.abc.Collection", "collections.abc.Container",
+    "collections.abc.Iterable", "collections.abc.Mapping", "collections.abc.Reversible",
+    "collections.abc.Sequence", "collections.abc.Set", "typing.AbstractSet",
+    "typing.ByteString", "typing.Callable", "typing.Collection", "typing.Container",
+    "typing.FrozenSet", "typing.Iterable", "typing.Literal", "typing.Mapping",
+    "typing.Never", "typing.NoReturn", "typing.Reversible", "typing.Sequence", "typing.Tuple"
+]) and (r.text = "None" or r.qualified_name in [
+    "collections.abc.Sized", "typing.LiteralString", "typing.Sized",
+    "builtins.bool", "builtins.bytes", "builtins.complex", "builtins.float",
+    "builtins.int", "builtins.object", "builtins.range", "builtins.str",
+    "builtins.frozenset", "builtins.tuple", "builtins.frozendict",
+    "collections.abc.ByteString", "collections.abc.Collection", "collections.abc.Container",
+    "collections.abc.Iterable", "collections.abc.Mapping", "collections.abc.Reversible",
+    "collections.abc.Sequence", "collections.abc.Set", "typing.AbstractSet",
+    "typing.ByteString", "typing.Callable", "typing.Collection", "typing.Container",
+    "typing.FrozenSet", "typing.Iterable", "typing.Literal", "typing.Mapping",
+    "typing.Never", "typing.NoReturn", "typing.Reversible", "typing.Sequence", "typing.Tuple"
+]);
+exclude v;
+
+match "ann-assign" {
+    annotation: subscript {
+        first value: o: name | attribute,
+        slice: e0: constant | name | attribute
+    },
+    first value: v: _
+} where o.qualified_name in ["typing.Optional", "typing_extensions.Optional"]
+  and (e0.text = "None" or e0.qualified_name in [
+    "collections.abc.Sized", "typing.LiteralString", "typing.Sized",
+    "builtins.bool", "builtins.bytes", "builtins.complex", "builtins.float",
+    "builtins.int", "builtins.object", "builtins.range", "builtins.str",
+    "builtins.frozenset", "builtins.tuple", "builtins.frozendict",
+    "collections.abc.ByteString", "collections.abc.Collection", "collections.abc.Container",
+    "collections.abc.Iterable", "collections.abc.Mapping", "collections.abc.Reversible",
+    "collections.abc.Sequence", "collections.abc.Set", "typing.AbstractSet",
+    "typing.ByteString", "typing.Callable", "typing.Collection", "typing.Container",
+    "typing.FrozenSet", "typing.Iterable", "typing.Literal", "typing.Mapping",
+    "typing.Never", "typing.NoReturn", "typing.Reversible", "typing.Sequence", "typing.Tuple"
+  ]);
+exclude v;
+
+match "ann-assign" {
+    annotation: subscript {
+        first value: o: name | attribute,
+        slice: subscript { first value: e0: name | attribute }
+    },
+    first value: v: _
+} where o.qualified_name in ["typing.Optional", "typing_extensions.Optional"]
+  and e0.qualified_name in [
+    "builtins.frozenset", "builtins.tuple", "builtins.frozendict",
+    "collections.abc.ByteString", "collections.abc.Collection", "collections.abc.Container",
+    "collections.abc.Iterable", "collections.abc.Mapping", "collections.abc.Reversible",
+    "collections.abc.Sequence", "collections.abc.Set", "typing.AbstractSet",
+    "typing.ByteString", "typing.Callable", "typing.Collection", "typing.Container",
+    "typing.FrozenSet", "typing.Iterable", "typing.Literal", "typing.Mapping",
+    "typing.Never", "typing.NoReturn", "typing.Reversible", "typing.Sequence", "typing.Tuple"
+  ];
+exclude v;
+
+match "ann-assign" {
+    annotation: subscript {
+        first value: u: name | attribute,
+        slice: tuple {
+            count(elts: _) = 2,
+            first elts: e0: constant | name | attribute,
+            last elts: e1: constant | name | attribute
+        }
+    },
+    first value: v: _
+} where u.qualified_name in ["typing.Union", "typing_extensions.Union"]
+  and e0.field_index = 0 and e1.field_index = 1
+  and (e0.text = "None" or e0.qualified_name in [
+    "collections.abc.Sized", "typing.LiteralString", "typing.Sized",
+    "builtins.bool", "builtins.bytes", "builtins.complex", "builtins.float",
+    "builtins.int", "builtins.object", "builtins.range", "builtins.str",
+    "builtins.frozenset", "builtins.tuple", "builtins.frozendict",
+    "collections.abc.ByteString", "collections.abc.Collection", "collections.abc.Container",
+    "collections.abc.Iterable", "collections.abc.Mapping", "collections.abc.Reversible",
+    "collections.abc.Sequence", "collections.abc.Set", "typing.AbstractSet",
+    "typing.ByteString", "typing.Callable", "typing.Collection", "typing.Container",
+    "typing.FrozenSet", "typing.Iterable", "typing.Literal", "typing.Mapping",
+    "typing.Never", "typing.NoReturn", "typing.Reversible", "typing.Sequence", "typing.Tuple"
+  ]) and (e1.text = "None" or e1.qualified_name in [
+    "collections.abc.Sized", "typing.LiteralString", "typing.Sized",
+    "builtins.bool", "builtins.bytes", "builtins.complex", "builtins.float",
+    "builtins.int", "builtins.object", "builtins.range", "builtins.str",
+    "builtins.frozenset", "builtins.tuple", "builtins.frozendict",
+    "collections.abc.ByteString", "collections.abc.Collection", "collections.abc.Container",
+    "collections.abc.Iterable", "collections.abc.Mapping", "collections.abc.Reversible",
+    "collections.abc.Sequence", "collections.abc.Set", "typing.AbstractSet",
+    "typing.ByteString", "typing.Callable", "typing.Collection", "typing.Container",
+    "typing.FrozenSet", "typing.Iterable", "typing.Literal", "typing.Mapping",
+    "typing.Never", "typing.NoReturn", "typing.Reversible", "typing.Sequence", "typing.Tuple"
+  ]);
+exclude v;
+
+match "ann-assign" {
+    annotation: subscript {
+        first value: ann: name | attribute,
+        slice: tuple { elts: e0: constant | name | attribute }
+    },
+    first value: v: _
+} where ann.qualified_name in ["typing.Annotated", "typing_extensions.Annotated"]
+  and e0.field_index = 0
+  and (e0.text = "None" or e0.qualified_name in [
+    "collections.abc.Sized", "typing.LiteralString", "typing.Sized",
+    "builtins.bool", "builtins.bytes", "builtins.complex", "builtins.float",
+    "builtins.int", "builtins.object", "builtins.range", "builtins.str",
+    "builtins.frozenset", "builtins.tuple", "builtins.frozendict",
+    "collections.abc.ByteString", "collections.abc.Collection", "collections.abc.Container",
+    "collections.abc.Iterable", "collections.abc.Mapping", "collections.abc.Reversible",
+    "collections.abc.Sequence", "collections.abc.Set", "typing.AbstractSet",
+    "typing.ByteString", "typing.Callable", "typing.Collection", "typing.Container",
+    "typing.FrozenSet", "typing.Iterable", "typing.Literal", "typing.Mapping",
+    "typing.Never", "typing.NoReturn", "typing.Reversible", "typing.Sequence", "typing.Tuple"
+  ]);
+exclude v;

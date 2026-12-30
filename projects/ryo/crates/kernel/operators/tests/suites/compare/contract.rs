@@ -1,148 +1,87 @@
-//! The selected predicate policy must reach real literal and alternative binding.
+//! External contract tests for Stage-2 `compare` compilation and execution.
+
+use crate::composition::FixtureProvider;
 use instrumentation::Off;
-use ryo_operators::compare::concepts::{
-    glob_matching,
-    glob_matching::interface::GlobMatchingServicePort,
-    glob_pattern,
-    glob_pattern::interface::GlobPatternServicePort,
-    glob_pattern::types::{GlobText, OwnedGlobText, TextGlobProgram},
+use ryo_language::Flag;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort as _;
+use ryo_operators::compare::concepts::{compare_compiler, compare_executor};
+use ryo_operators::compare::factory as compare_factory;
+use ryo_operators::compare::interface::CompareServicePort as _;
+use ryo_operators::compare::schema::{CompareCell, CompareRow, ExtractedRow, RelationSet};
+use ryo_operators::direct_match::concepts::compiler;
+use ryo_plan::compare_plan::types::{
+    CompareBindingPlan, CompareCellType, CompareClause, CompareColumnRef, CompareEmitAnchor,
+    ComparePlan, ComparePredicate, ExtractPlan,
 };
-use ryo_operators::scalar_selection;
-use ryo_operators::{
-    compare::interface::CompareServicePort, compare::types::Function,
-    compare::types::PredicateOutcome, scalar_selection::interface::ScalarSelectionServicePort,
-};
-
-/// Use the suffix implementation when an authored query asks for a prefix.
-#[derive(Clone)]
-struct Suffix;
-impl ScalarSelectionServicePort for Suffix {
-    fn select(&self, function: Function) -> Function {
-        if function == Function::StartsWith {
-            Function::EndsWith
-        } else {
-            function
-        }
-    }
-}
+use ryo_ryoql::query_tokens::types::WordText;
+use ryo_table::table::types::Count;
 
 #[test]
-fn independent_workers_keep_their_selection_across_failed_binding() {
-    let prefix = ryo_operators::compare::factory::new(
-        crate::run_factory::evaluation(scalar_selection::factory::new(Off), &Off),
-        Off,
-    );
-    let suffix =
-        ryo_operators::compare::factory::new(crate::run_factory::evaluation(Suffix, &Off), Off);
-    check(&prefix, PredicateOutcome::Holds, PredicateOutcome::Fails);
-    check(&suffix, PredicateOutcome::Fails, PredicateOutcome::Holds);
-    check(&prefix, PredicateOutcome::Holds, PredicateOutcome::Fails);
-}
-
-fn check(service: &impl CompareServicePort, first: PredicateOutcome, last: PredicateOutcome) {
-    let predicate = service
-        .bind(Function::StartsWith, b"ab".as_slice().into())
-        .expect("valid affix");
-    assert!(matches!(
-        service.bind(Function::Matches, b"[".as_slice().into()),
-        Err(ryo_operators::operator_catalog::errors::OperatorFault::InvalidPattern(_))
-    ));
-    assert_eq!(service.holds(&predicate, b"abc".as_slice().into()), first);
-    assert_eq!(service.holds(&predicate, b"cab".as_slice().into()), last);
-    let rebound = service
-        .bind(Function::StartsWith, b"cd".as_slice().into())
-        .expect("rebind the selected affix after the refused pattern");
-    assert_eq!(service.holds(&rebound, b"cde".as_slice().into()), first);
-    assert_eq!(service.holds(&rebound, b"ecd".as_slice().into()), last);
-    let globs = service
-        .bind_globs(&["src/*.rs".to_owned().into(), "case[1-3]".to_owned().into()])
-        .expect("valid alternatives");
-    assert_eq!(
-        service.holds(&globs, b"src/file.rs".as_slice().into()),
-        PredicateOutcome::Holds
-    );
-    assert_eq!(
-        service.holds(&globs, b"case1".as_slice().into()),
-        PredicateOutcome::Holds
-    );
-    assert_eq!(
-        service.holds(&globs, b"case4".as_slice().into()),
-        PredicateOutcome::Fails
-    );
-}
-
-/// Resolve the project alias before compiling the remaining alternatives.
-#[derive(Clone)]
-struct Aliases<M>(M);
-
-impl<M: GlobMatchingServicePort> GlobMatchingServicePort for Aliases<M> {
-    fn compile_globs<'a>(
-        &self,
-        patterns: impl IntoIterator<Item = GlobText<'a>>,
-    ) -> TextGlobProgram {
-        self.0
-            .compile_globs(patterns.into_iter().map(|pattern| match pattern.0 {
-                "project" => GlobText("src/?"),
-                _ => pattern,
-            }))
-    }
-}
-
-/// Use a fixture-specific interpretation of a single-character path.
-#[derive(Clone)]
-struct Paths<P>(P);
-
-impl<P: GlobPatternServicePort> GlobPatternServicePort for Paths<P> {
-    fn prepare_pattern(&self, pattern: GlobText<'_>) -> OwnedGlobText {
-        self.0.prepare_pattern(match pattern.0 {
-            "src/?" => GlobText("src/[ab]"),
-            _ => pattern,
-        })
-    }
-}
-
-#[test]
-fn single_and_list_bindings_use_both_selected_glob_services() {
-    let paths = Paths(glob_pattern::factory::new(Off));
-    let aliases = Aliases(glob_matching::factory::new(Off, paths));
-    let worker = ryo_operators::compare::factory::new(
-        ryo_operators::compare::concepts::evaluation_binding::factory::new(
-            ryo_operators::compare::concepts::scalar_vm::factory::new(
+fn compare_compiles_and_executes_single_relation_clause() {
+    let file_name = include_str!("../../fixtures/compare/join/input.txt").trim();
+    let expected: usize = include_str!("../../fixtures/compare/join/expected.txt")
+        .trim()
+        .parse()
+        .expect("numeric hit count");
+    let svc = compare_factory::new(
+        compiler::factory::new(Off),
+        compare_compiler::factory::new(
+            ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(
+                ryo_plan::pattern_lower::factory::new(
+                    ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
+                    Off,
+                ),
                 Off,
-                scalar_selection::factory::new(Off),
             ),
-            aliases,
             Off,
         ),
+        compare_executor::factory::new(Off),
         Off,
     );
-    let single = worker
-        .bind(Function::GlobAny, b"project".as_slice().into())
-        .expect("alias");
-    let list = worker
-        .clone()
-        .bind_globs(&["project".to_owned().into(), "tests/*".to_owned().into()])
-        .expect("alternatives");
-    for bound in [&single, &list] {
-        assert_eq!(
-            worker.holds(bound, b"src/a".as_slice().into()),
-            PredicateOutcome::Holds
-        );
-        assert_eq!(
-            worker.holds(bound, b"src/c".as_slice().into()),
-            PredicateOutcome::Fails
-        );
-        assert_eq!(
-            worker.holds(bound, b"project".as_slice().into()),
-            PredicateOutcome::Fails
-        );
-    }
-    assert_eq!(
-        worker.holds(&list, b"tests/example".as_slice().into()),
-        PredicateOutcome::Holds
-    );
-    assert_eq!(
-        worker.holds(&single, b"tests/example".as_slice().into()),
-        PredicateOutcome::Fails
-    );
+    let plan = ComparePlan {
+        clauses: vec![CompareClause {
+            bindings: vec![CompareBindingPlan {
+                alias: WordText::from("r0"),
+                relation: WordText::from("items"),
+            }],
+            predicate: ComparePredicate::True,
+            anchor: CompareEmitAnchor::FileColumn(CompareColumnRef {
+                binding: Count(0),
+                column: Count(0),
+                cell_type: CompareCellType::File,
+            }),
+            fields: Vec::new(),
+        }],
+    };
+    let program = svc.compile(&[plan]).expect("compare plan compiles");
+    assert_eq!(svc.clause_count(&program), Count(1));
+    let relation = RelationSet {
+        name: Box::from("items"),
+        columns: Box::new([Box::from("file")]),
+        rows: vec![CompareRow {
+            cells: Box::new([CompareCell::File(Box::from(file_name))]),
+        }],
+    };
+    let hits = svc
+        .execute(&program, &[relation])
+        .expect("compare executes");
+    assert_eq!(hits.0.len(), expected);
+
+    let empty_extract = svc
+        .compile_extract_with_capabilities(
+            &[],
+            FixtureProvider::for_source(b"").capabilities(),
+            &ExtractPlan {
+                schemas: Vec::new(),
+                clauses: Vec::new(),
+            },
+        )
+        .expect("empty extract compiles");
+    assert_eq!(svc.extract_is_empty(&empty_extract), Flag::Raised);
+    assert!(svc.extract_relations(&empty_extract).is_empty());
+    let empty_rows: &[ExtractedRow] = &[];
+    let built = svc
+        .build_relation_sets(&empty_extract, empty_rows)
+        .expect("empty extract builds");
+    assert!(built.0.is_empty());
 }

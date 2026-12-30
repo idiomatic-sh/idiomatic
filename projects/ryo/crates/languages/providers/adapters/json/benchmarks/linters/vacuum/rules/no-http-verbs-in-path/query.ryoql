@@ -1,0 +1,12 @@
+match "json-text" {
+    has object {
+        has pm: member {
+            value: object {
+                has m: member {
+                    name: k: string
+                } where m.static_name matches "(?i)/(get|put|post|delete|options|head|patch|trace)(/|$)"
+            }
+        } where pm.static_name = "paths"
+    }
+};
+emit k;

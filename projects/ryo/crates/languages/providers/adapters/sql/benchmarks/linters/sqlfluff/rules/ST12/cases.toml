@@ -1,0 +1,14 @@
+[[cases]]
+name = "consecutive-semicolons"
+files = { "a.sql" = "SELECT a FROM t;;\n" }
+expected = [{ file = "a.sql", start = 16, end = 17 }]
+
+[[cases]]
+name = "single-semicolon-ok"
+files = { "a.sql" = "SELECT a FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT a FROM t;; -- noqa: ST12\n" }
+expected = []

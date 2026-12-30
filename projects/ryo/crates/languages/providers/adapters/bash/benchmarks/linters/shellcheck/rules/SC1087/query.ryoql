@@ -1,0 +1,15 @@
+match e: "simple-expansion" {
+    parent concatenation,
+    next w: word {
+        has tok: token "word-lex" where tok.text starts_with "["
+    }
+};
+emit e suppress comments("SC1087") from "bash/shellcheck/shellcheck-directives";
+
+match e: "simple-expansion" {
+    parent string,
+    next sc: "string-content" {
+        has tok: token "string-content-lex" where tok.text starts_with "["
+    }
+};
+emit e suppress comments("SC1087") from "bash/shellcheck/shellcheck-directives";

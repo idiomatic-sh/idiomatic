@@ -1,0 +1,39 @@
+[[cases]]
+name = "struct-literal-in-spec-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  defstruct [:name]
+
+  @spec run(%Demo{}) :: :ok
+  def run(_), do: :ok
+end
+""" }
+expected = [
+  { rule = "warning-spec-with-struct", file = "lib/demo.ex", line = 4 },
+]
+
+[[cases]]
+name = "type-t-in-spec-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  defstruct [:name]
+  @type t :: %__MODULE__{}
+
+  @spec run(t()) :: :ok
+  def run(_), do: :ok
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  defstruct [:name]
+
+  # credo:disable-for-next-line Credo.Check.Warning.SpecWithStruct
+  @spec run(%Demo{}) :: :ok
+  def run(_), do: :ok
+end
+""" }
+expected = []

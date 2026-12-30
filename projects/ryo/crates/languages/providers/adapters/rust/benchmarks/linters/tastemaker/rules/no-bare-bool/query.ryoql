@@ -1,0 +1,20 @@
+pattern fixed_trait_fn = "fn" { parent "assoc-item-list" { parent impl { has token "for-kw" } } };
+
+match pt: "path-type" {
+    has path { has "path-segment" { has nr: "name-ref" } },
+    nearest "record-field" | "tuple-field" | "param-list" | "ret-type" | "type-alias" | "block-expr" {
+        not exists nearest @fixed_trait_fn
+    },
+    not exists nearest "block-expr" {
+        not exists nearest "record-field" | "tuple-field" | "param-list" | "ret-type" | "type-alias"
+    }
+} where pt.file glob ["src/**", "**/src/**"]
+    and (pt.qualified_name = "bool" or pt.qualified_name ends_with "::bool");
+emit nr;
+
+match pt: "path-type" {
+    has path { has "path-segment" { has nr: "name-ref" } },
+    nearest const { parent "assoc-item-list" { parent trait } }
+} where pt.file glob ["src/**", "**/src/**"]
+    and (pt.qualified_name = "bool" or pt.qualified_name ends_with "::bool");
+emit nr;

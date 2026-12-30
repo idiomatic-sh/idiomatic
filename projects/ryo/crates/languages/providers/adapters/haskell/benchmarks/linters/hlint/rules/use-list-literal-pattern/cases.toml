@@ -1,0 +1,17 @@
+[[cases]]
+name = "cons-empty-pattern"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo (x : y : []) = (x, y)\n" }
+expected = [{ rule = "use-list-literal-pattern", file = "Case.hs", start = 27, end = 33 }]
+
+[[cases]]
+name = "list-pattern-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo [x, y] = (x, y)\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use list literal pattern\" #-}\nmodule Case where\nfoo (x : y : []) = (x, y)\n" }
+expected = []

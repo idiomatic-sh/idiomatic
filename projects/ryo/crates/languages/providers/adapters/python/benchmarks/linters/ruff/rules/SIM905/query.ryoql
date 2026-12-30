@@ -1,0 +1,96 @@
+match c: call {
+    func: f: attribute {
+        value: s: constant
+    },
+    not exists contains outside(call) starred { parent element "call-arguments" },
+    not exists contains outside(call) kw: keyword { parent element "call-arguments" } where kw.static_name not in ["sep", "maxsplit"],
+    not exists contains outside(call) keyword { not exists arg: element identifier, parent element "call-arguments" },
+    not exists contains outside(call) except keyword { count(after except keyword) > 1, parent element "call-arguments" },
+    not exists contains outside(call) except keyword | constant { not exists after except keyword, parent element "call-arguments" },
+    not exists contains outside(call) v1: constant { not exists after except keyword, parent element "call-arguments" } where v1.text in ["True", "False", "..."],
+    not exists contains outside(call) kw1: keyword { value: except constant, parent element "call-arguments" } where kw1.static_name = "sep",
+    not exists contains outside(call) kw2: keyword { value: v2: constant where v2.text in ["True", "False", "..."], parent element "call-arguments" } where kw2.static_name = "sep",
+    not exists contains outside(call) except keyword | constant | "unary-op" {
+        count(after except keyword) = 1,
+        not exists before keyword { arg: a1: element identifier where a1.text = "maxsplit" },
+        parent element "call-arguments"
+    },
+    not exists contains outside(call) v3: constant {
+        count(after except keyword) = 1,
+        not exists before keyword { arg: a2: element identifier where a2.text = "maxsplit" },
+        parent element "call-arguments"
+    } where v3.numeric_value > 2147483647,
+    not exists contains outside(call) v4: constant {
+        count(after except keyword) = 1,
+        not exists before keyword { arg: a3: element identifier where a3.text = "maxsplit" },
+        parent element "call-arguments"
+    } where v4.text in ["True", "False", "None", "..."],
+    not exists contains outside(call) v5: constant {
+        count(after except keyword) = 1,
+        not exists before keyword { arg: a4: element identifier where a4.text = "maxsplit" },
+        parent element "call-arguments"
+    } where v5.numeric_float = 1,
+    not exists contains outside(call) u1: "unary-op" {
+        count(after except keyword) = 1,
+        not exists before keyword { arg: a5: element identifier where a5.text = "maxsplit" },
+        parent element "call-arguments"
+    } where u1.op != "-",
+    not exists contains outside(call) "unary-op" {
+        operand: except constant,
+        count(after except keyword) = 1,
+        not exists before keyword { arg: a6: element identifier where a6.text = "maxsplit" },
+        parent element "call-arguments"
+    },
+    not exists contains outside(call) "unary-op" {
+        operand: v6: constant where v6.numeric_value > 2147483647,
+        count(after except keyword) = 1,
+        not exists before keyword { arg: a7: element identifier where a7.text = "maxsplit" },
+        parent element "call-arguments"
+    },
+    not exists contains outside(call) kw3: keyword { value: except constant | "unary-op", parent element "call-arguments" } where kw3.static_name = "maxsplit",
+    not exists contains outside(call) kw4: keyword { value: v7: constant where v7.numeric_value > 2147483647, parent element "call-arguments" } where kw4.static_name = "maxsplit",
+    not exists contains outside(call) kw5: keyword { value: v8: constant where v8.text in ["True", "False", "None", "..."], parent element "call-arguments" } where kw5.static_name = "maxsplit",
+    not exists contains outside(call) kw6: keyword { value: v9: constant where v9.numeric_float = 1, parent element "call-arguments" } where kw6.static_name = "maxsplit",
+    not exists contains outside(call) kw7: keyword { value: u2: "unary-op" where u2.op != "-", parent element "call-arguments" } where kw7.static_name = "maxsplit",
+    not exists contains outside(call) kw8: keyword { value: "unary-op" { operand: except constant }, parent element "call-arguments" } where kw8.static_name = "maxsplit",
+    not exists contains outside(call) kw9: keyword { value: "unary-op" { operand: v10: constant where v10.numeric_value > 2147483647 }, parent element "call-arguments" } where kw9.static_name = "maxsplit"
+} where f.static_name in ["split", "rsplit"]
+  and s.string_decoded = s.string_decoded;
+emit c suppress comments("SIM905") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: attribute { value: constant },
+    contains outside(call) v: constant {
+        not exists after except keyword,
+        parent element "call-arguments"
+    }
+} where f.static_name in ["split", "rsplit"] and v.numeric_digits matches ".";
+exclude c;
+
+match c: call {
+    func: f: attribute { value: constant },
+    contains outside(call) kw: keyword {
+        value: v: constant,
+        parent element "call-arguments"
+    }
+} where f.static_name in ["split", "rsplit"] and kw.static_name = "sep" and v.numeric_digits matches ".";
+exclude c;
+
+match c: call {
+    func: f: attribute { value: constant },
+    contains outside(call) v: constant {
+        count(after except keyword) = 1,
+        not exists before keyword { arg: a: element identifier where a.text = "maxsplit" },
+        parent element "call-arguments"
+    }
+} where f.static_name in ["split", "rsplit"] and v.string_decoded = v.string_decoded;
+exclude c;
+
+match c: call {
+    func: f: attribute { value: constant },
+    contains outside(call) kw: keyword {
+        value: v: constant,
+        parent element "call-arguments"
+    }
+} where f.static_name in ["split", "rsplit"] and kw.static_name = "maxsplit" and v.string_decoded = v.string_decoded;
+exclude c;

@@ -1,0 +1,29 @@
+[[cases]]
+name = "webkit-transform"
+files = { "a.css" = "a { -webkit-transform: scale(1); }\n" }
+expected = [{ file = "a.css", start = 4, end = 31 }]
+
+[[cases]]
+name = "webkit-background-clip"
+files = { "a.css" = "a { -webkit-background-clip: text; }\n" }
+expected = [{ file = "a.css", start = 4, end = 33 }]
+
+[[cases]]
+name = "moz-user-select"
+files = { "a.css" = "a { -moz-user-select: none; }\n" }
+expected = [{ file = "a.css", start = 4, end = 26 }]
+
+[[cases]]
+name = "standard-transform-ok"
+files = { "a.css" = "a { transform: scale(1); }\n" }
+expected = []
+
+[[cases]]
+name = "non-standard-webkit-line-clamp-ok"
+files = { "a.css" = "a { -webkit-line-clamp: 2; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "a { -webkit-transform: scale(1); } /* stylelint-disable-line property-no-vendor-prefix */\n" }
+expected = []

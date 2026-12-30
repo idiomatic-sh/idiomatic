@@ -1,0 +1,17 @@
+[[cases]]
+name = "legacy-expr"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=$(expr 1 + 2)\necho \"$x\"\n" }
+expected = [{ rule = "SC2003", file = "case.sh", start = 16, end = 26 }]
+
+[[cases]]
+name = "arithmetic-expansion-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=$((1 + 2))\necho \"$x\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2003\nx=$(expr 1 + 2)\necho \"$x\"\n" }
+expected = []

@@ -1,0 +1,273 @@
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+
+pattern root_map_node = @mapping {
+    parent "block-node" | "flow-node" { parent "document" }
+};
+
+pattern path_item_map = @mapping {
+    parent "block-node" | "flow-node" {
+        parent @pair {
+            parent @mapping {
+                parent "block-node" | "flow-node" {
+                    parent paths_p: @pair { parent @root_map_node } where paths_p.static_name = "paths"
+                }
+            }
+        }
+    }
+};
+
+pattern op_map = @mapping {
+    parent "block-node" | "flow-node" {
+        parent op_p: @pair { parent @path_item_map } where op_p.static_name in ["get", "put", "post", "delete", "options", "head", "patch", "trace"]
+    }
+};
+
+match sp: @pair {
+    parent @root_map_node,
+    value: "block-node" {
+        has "block-sequence" {
+            has "block-sequence-item" {
+                has "block-node" | "flow-node" {
+                    has @mapping {
+                        has vp: @pair {
+                            value: "block-node" | "flow-node" {
+                                has @mapping {
+                                    has @pair {
+                                        value: "block-node" | "flow-node" {
+                                            has vm: @mapping {
+                                                has dp: @pair { value: dv: "flow-node" | "block-node" } where dp.static_name = "default",
+                                                has ep: @pair where ep.static_name = "enum"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } where vp.static_name = "variables"
+                    }
+                }
+            }
+        }
+    },
+    ancestor "document" { has "block-node" | "flow-node" { has @mapping {
+        has oa: @pair { value: ver: "flow-node" | "block-node" where ver.string_decoded matches "^3\.[1-9]" } where oa.static_name = "openapi"
+    } } }
+} where sp.static_name = "servers";
+emit dv;
+
+match sp: @pair {
+    parent @root_map_node,
+    value: "flow-node" {
+        has "flow-sequence" {
+            has "flow-node" {
+                has @mapping {
+                    has vp: @pair {
+                        value: "block-node" | "flow-node" {
+                            has @mapping {
+                                has @pair {
+                                    value: "block-node" | "flow-node" {
+                                        has vm: @mapping {
+                                            has dp: @pair { value: dv: "flow-node" | "block-node" } where dp.static_name = "default",
+                                            has ep: @pair where ep.static_name = "enum"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } where vp.static_name = "variables"
+                }
+            }
+        }
+    },
+    ancestor "document" { has "block-node" | "flow-node" { has @mapping {
+        has oa: @pair { value: ver: "flow-node" | "block-node" where ver.string_decoded matches "^3\.[1-9]" } where oa.static_name = "openapi"
+    } } }
+} where sp.static_name = "servers";
+emit dv;
+
+match sp: @pair {
+    parent @path_item_map,
+    value: "block-node" {
+        has "block-sequence" {
+            has "block-sequence-item" {
+                has "block-node" | "flow-node" {
+                    has @mapping {
+                        has vp: @pair {
+                            value: "block-node" | "flow-node" {
+                                has @mapping {
+                                    has @pair {
+                                        value: "block-node" | "flow-node" {
+                                            has vm: @mapping {
+                                                has dp: @pair { value: dv: "flow-node" | "block-node" } where dp.static_name = "default",
+                                                has ep: @pair where ep.static_name = "enum"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } where vp.static_name = "variables"
+                    }
+                }
+            }
+        }
+    },
+    ancestor "document" { has "block-node" | "flow-node" { has @mapping {
+        has oa: @pair { value: ver: "flow-node" | "block-node" where ver.string_decoded matches "^3\.[1-9]" } where oa.static_name = "openapi"
+    } } }
+} where sp.static_name = "servers";
+emit dv;
+
+match sp: @pair {
+    parent @path_item_map,
+    value: "flow-node" {
+        has "flow-sequence" {
+            has "flow-node" {
+                has @mapping {
+                    has vp: @pair {
+                        value: "block-node" | "flow-node" {
+                            has @mapping {
+                                has @pair {
+                                    value: "block-node" | "flow-node" {
+                                        has vm: @mapping {
+                                            has dp: @pair { value: dv: "flow-node" | "block-node" } where dp.static_name = "default",
+                                            has ep: @pair where ep.static_name = "enum"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } where vp.static_name = "variables"
+                }
+            }
+        }
+    },
+    ancestor "document" { has "block-node" | "flow-node" { has @mapping {
+        has oa: @pair { value: ver: "flow-node" | "block-node" where ver.string_decoded matches "^3\.[1-9]" } where oa.static_name = "openapi"
+    } } }
+} where sp.static_name = "servers";
+emit dv;
+
+match sp: @pair {
+    parent @op_map,
+    value: "block-node" {
+        has "block-sequence" {
+            has "block-sequence-item" {
+                has "block-node" | "flow-node" {
+                    has @mapping {
+                        has vp: @pair {
+                            value: "block-node" | "flow-node" {
+                                has @mapping {
+                                    has @pair {
+                                        value: "block-node" | "flow-node" {
+                                            has vm: @mapping {
+                                                has dp: @pair { value: dv: "flow-node" | "block-node" } where dp.static_name = "default",
+                                                has ep: @pair where ep.static_name = "enum"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } where vp.static_name = "variables"
+                    }
+                }
+            }
+        }
+    },
+    ancestor "document" { has "block-node" | "flow-node" { has @mapping {
+        has oa: @pair { value: ver: "flow-node" | "block-node" where ver.string_decoded matches "^3\.[1-9]" } where oa.static_name = "openapi"
+    } } }
+} where sp.static_name = "servers";
+emit dv;
+
+match sp: @pair {
+    parent @op_map,
+    value: "flow-node" {
+        has "flow-sequence" {
+            has "flow-node" {
+                has @mapping {
+                    has vp: @pair {
+                        value: "block-node" | "flow-node" {
+                            has @mapping {
+                                has @pair {
+                                    value: "block-node" | "flow-node" {
+                                        has vm: @mapping {
+                                            has dp: @pair { value: dv: "flow-node" | "block-node" } where dp.static_name = "default",
+                                            has ep: @pair where ep.static_name = "enum"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } where vp.static_name = "variables"
+                }
+            }
+        }
+    },
+    ancestor "document" { has "block-node" | "flow-node" { has @mapping {
+        has oa: @pair { value: ver: "flow-node" | "block-node" where ver.string_decoded matches "^3\.[1-9]" } where oa.static_name = "openapi"
+    } } }
+} where sp.static_name = "servers";
+emit dv;
+
+match dp: @pair {
+    value: dv: "flow-node" | "block-node",
+    parent vm: @mapping {
+        has ep: @pair {
+            value: "block-node" {
+                has "block-sequence" {
+                    has "block-sequence-item" {
+                        has ev: "flow-node" | "block-node"
+                    }
+                }
+            }
+        } where ep.static_name = "enum"
+    }
+} where dp.static_name = "default"
+  and ev.string_decoded = dv.string_decoded;
+exclude dv;
+
+match dp: @pair {
+    value: dv: "flow-node" | "block-node",
+    parent vm: @mapping {
+        has ep: @pair {
+            value: "flow-node" {
+                has "flow-sequence" {
+                    has ev: "flow-node"
+                }
+            }
+        } where ep.static_name = "enum"
+    }
+} where dp.static_name = "default"
+  and ev.string_decoded = dv.string_decoded;
+exclude dv;
+
+match "document" {
+    has "block-node" | "flow-node" { has @mapping {
+        has oa: @pair where oa.static_name = "openapi",
+        contains lp: @pair {
+            value: lv: "flow-node" | "block-node" where lv.string_decoded != "",
+            parent @mapping { parent "block-node" | "flow-node" { parent @pair {
+                parent @mapping { parent "block-node" | "flow-node" {
+                    parent lks: @pair where lks.static_name = "links"
+                } }
+            } } }
+        } where lp.static_name = "operationId",
+        not exists has paths_p: @pair {
+            value: "block-node" | "flow-node" { has @mapping {
+                contains outside("block-mapping" | "flow-mapping") path_item: @pair {
+                    parent @mapping,
+                    value: "block-node" | "flow-node" { has @mapping {
+                        has op_p: @pair {
+                            value: "block-node" | "flow-node" { has @mapping {
+                                has oid: @pair {
+                                    value: ov: "flow-node" | "block-node" where ov.string_decoded = lv.string_decoded
+                                } where oid.static_name = "operationId"
+                            } }
+                        }
+                    } }
+                }
+            } }
+        } where paths_p.static_name = "paths"
+    } }
+};
+emit lv;

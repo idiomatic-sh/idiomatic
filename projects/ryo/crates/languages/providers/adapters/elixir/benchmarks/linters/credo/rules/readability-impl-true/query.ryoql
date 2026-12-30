@@ -1,0 +1,10 @@
+match u: "unary-operator" {
+    operand: call {
+        target: t: identifier where t.static_name = "impl",
+        has arguments {
+            count(has _) = 1,
+            has b: boolean where b.static_name = "true"
+        }
+    }
+} where u.op = "@";
+emit u suppress comments("Credo.Check.Readability.ImplTrue") from "elixir/credo/credo-directives";

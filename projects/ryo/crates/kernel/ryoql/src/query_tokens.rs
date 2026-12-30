@@ -1,6 +1,4 @@
 //! Written tokens and locations.
-pub mod types;
-
 pub mod factory;
 pub mod interface;
 pub mod schema;
@@ -9,5 +7,6 @@ mod schema_test;
 mod service;
 #[cfg(test)]
 mod service_test;
+pub mod types;
 #[cfg(test)]
 mod types_test;

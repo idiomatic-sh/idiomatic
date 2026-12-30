@@ -1,0 +1,42 @@
+match "json-text" {
+    has object {
+        exists has sw: member where sw.static_name = "swagger",
+        has defs: member {
+            value: object {
+                has member {
+                    value: object {
+                        has dm: member {
+                            name: k: string,
+                            value: number | boolean | null | array | object
+                        } where dm.static_name = "discriminator"
+                    }
+                }
+            }
+        } where defs.static_name = "definitions"
+    }
+};
+emit k;
+
+match "json-text" {
+    has object {
+        exists has sw: member where sw.static_name = "swagger",
+        has defs: member {
+            value: object {
+                has member {
+                    value: object {
+                        has dm: member {
+                            name: k: string,
+                            value: dv: string where dv.static_name != ""
+                        } where dm.static_name = "discriminator",
+                        not exists has rm: member {
+                            value: array {
+                                has req: string where req.static_name = dv.static_name
+                            }
+                        } where rm.static_name = "required"
+                    }
+                }
+            }
+        } where defs.static_name = "definitions"
+    }
+};
+emit k;

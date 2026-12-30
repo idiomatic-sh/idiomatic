@@ -1,0 +1,52 @@
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+pattern node = "block-node" | "flow-node";
+
+step item = "block-sequence-item"._;
+const METHODS = ["get", "put", "post", "delete", "options", "head", "patch", "trace"];
+
+match @mapping {
+    parent @node { parent "document" },
+    has paths: @pair {
+        has @node { has @mapping { has @pair {
+            has @node { has @mapping {
+                has op: @pair {
+                    has @node { has @mapping {
+                        has tp: @pair {
+                            value: @node { has "block-sequence" | "flow-sequence" { has through(item)* tv: @node } }
+                        } where tp.static_name = "tags"
+                    } }
+                } where op.static_name in @METHODS
+            } }
+        } } }
+    } where paths.static_name = "paths",
+    not exists has gt: @pair {
+        value: "block-node" {
+            has "block-sequence" {
+                contains outside("block-sequence") "block-sequence-item" {
+                    parent "block-sequence",
+                    has @node { has @mapping {
+                        has np: @pair {
+                            value: nv: @node where nv.string_decoded = tv.string_decoded
+                        } where np.static_name = "name"
+                    } }
+                }
+            }
+        }
+    } where gt.static_name = "tags",
+    not exists has gt2: @pair {
+        value: "flow-node" {
+            has "flow-sequence" {
+                contains outside("flow-sequence") "flow-node" {
+                    parent "flow-sequence",
+                    has @mapping {
+                        has np2: @pair {
+                            value: nv2: @node where nv2.string_decoded = tv.string_decoded
+                        } where np2.static_name = "name"
+                    }
+                }
+            }
+        }
+    } where gt2.static_name = "tags"
+};
+emit tv;

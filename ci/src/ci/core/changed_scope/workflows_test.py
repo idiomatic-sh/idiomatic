@@ -1034,7 +1034,7 @@ def test_product_scoped_pr_selection() -> None:
     all_ryo = tuple(ChangesCrateTarget("ryo", short) for short, _ in manifest.crates("ryo"))
     all_tm = tuple(ChangesCrateTarget("tastemaker", short) for short, _ in manifest.crates("tastemaker"))
     all_asy = tuple(ChangesCrateTarget("asymptote", short) for short, _ in manifest.crates("asymptote"))
-    assert len(all_ryo) == 28
+    assert len(all_ryo) == 32
     assert [c.crate for c in all_tm] == ["values", "core", "cli"]
     assert [c.crate for c in all_asy] == ["values", "core", "cli"]
     # Only the SDK changes. CHANGELOG.md is documentation.
@@ -1048,11 +1048,13 @@ def test_product_scoped_pr_selection() -> None:
     # Product README edits fail closed so executable README tests (`tests/readme.rs`, `schemas_test.rs`) always run.
     assert changed("projects/ryo/README.md").crates == all_ryo
     assert changed("projects/asymptote/README.md").crates == all_asy
-    # Ryo engine PR closes over engine -> query -> sdk.
-    ryo_engine = changed("projects/ryo/crates/engine/src/lib.rs")
-    assert [c.crate for c in ryo_engine.crates] == ["engine", "query", "sdk"]
+    # Ryo operators PR closes over operators -> engine -> query -> sdk, and query closes over query -> sdk.
+    ryo_operators = changed("projects/ryo/crates/kernel/operators/src/lib.rs")
+    assert [c.crate for c in ryo_operators.crates] == ["operators", "engine", "query", "sdk"]
+    ryo_query = changed("projects/ryo/crates/workflows/query/src/lib.rs")
+    assert [c.crate for c in ryo_query.crates] == ["query", "sdk"]
     # SDK callers choose their providers.
-    ryo_css = changed("projects/ryo/crates/languages/adapters/css/src/lib.rs")
+    ryo_css = changed("projects/ryo/crates/languages/providers/adapters/css/src/lib.rs")
     assert [c.crate for c in ryo_css.crates] == ["css"]
     gate = changes_composition.build_changes()
     assert gate.workspace_rows(ryo_css)[0]["packages"] == "idiomatic-sh-ryo-css"
@@ -1112,9 +1114,9 @@ def test_product_scoped_pr_selection() -> None:
         assert plan.lint_products == plan.architecture_products == PRODUCTS
         assert plan.affected_crates == plan.products == ()
         assert plan.skips == ("coverage", "gates", "tests", "msrv", "performance")
-    mixed = changed("ci/uv.lock", "projects/ryo/crates/engine/src/lib.rs")
-    assert mixed.affected_crates == ryo_engine.crates
-    assert mixed.crates == (*ryo_engine.crates, all_ryo[0], all_tm[0], all_asy[0])
+    mixed = changed("ci/uv.lock", "projects/ryo/crates/kernel/operators/src/lib.rs")
+    assert mixed.affected_crates == ryo_operators.crates
+    assert mixed.crates == (*ryo_operators.crates, all_ryo[0], all_tm[0], all_asy[0])
     for event in ("push", "workflow_dispatch"):
         assert changed(event=event) == ChangesPlan(PRODUCTS, all_crates, PERF_PRODUCTS, ())
     for shared_path in (
@@ -1581,8 +1583,11 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
     ]
     assert "target" not in by_id["check-e2e-gate"]
     assert {"pr", "pr-perf", "pr-perf-main", "check"} <= set(by_id["check-e2e-gate"]["groups"])
-    # Every single one of the 28 workspace members in projects/ryo/Cargo.toml gets pure-Rust colocated per-crate tools
-    # (`<crate>/clippy`, `<crate>/test`, `<crate>/doc`), and all 24 `crates/*` packages also get `<crate>/replay`.
+    assert {"pr", "pr-perf", "pr-perf-main", "benchmarks"} <= set(by_id["torture-and-edge-gate"]["groups"])
+    assert {"pr", "pr-perf", "pr-perf-main", "benchmarks"} <= set(by_id["e2e-bmf-ratchet"]["groups"])
+    assert by_id["e2e-bmf-ratchet"]["output"] == "bmf"
+    # Every single one of the 32 workspace members in projects/ryo/Cargo.toml gets pure-Rust colocated per-crate tools
+    # (`<crate>/clippy`, `<crate>/test`, `<crate>/doc`), and all 21 replay-enabled `crates/*` packages also get `<crate>/replay`.
     # Zero bucketing (`test-core`, `test-cli`, `test-language/*`) and zero Python wrappers (`test-main`, `test-affected`).
     retired_buckets = (
         "test-core",
@@ -1611,8 +1616,34 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         ws_members[pkg_name] = (rel, member_dir.is_relative_to((ryo_root / "crates").resolve()))
 
     declared_ryo_crates = manifest_factory.new(ROOT).crates("ryo")
-    assert len(declared_ryo_crates) == len(ws_members) == 28
+    assert len(declared_ryo_crates) == len(ws_members) == 32
     assert {pkg for _, pkg in declared_ryo_crates} == set(ws_members)
+    # Direct-tree language provider adapters are verified by per-crate unit/doc tests plus e2e-gate/torture/bmf-ratchet
+    # rather than standalone `benches/performance.rs` replay targets; core kernel/engine/query/sdk crates keep `<crate>/replay`.
+    no_replay_product_crates = {
+        "idiomatic-sh-ryo-table",
+        "idiomatic-sh-ryo-relations",
+        "idiomatic-sh-ryo-parser",
+        "idiomatic-sh-ryo-parser-elixir",
+        "idiomatic-sh-ryo-parser-go",
+        "idiomatic-sh-ryo-parser-haskell",
+        "idiomatic-sh-ryo-parser-json",
+        "idiomatic-sh-ryo-parser-yaml",
+        "idiomatic-sh-ryo-bash",
+        "idiomatic-sh-ryo-css",
+        "idiomatic-sh-ryo-elixir",
+        "idiomatic-sh-ryo-go",
+        "idiomatic-sh-ryo-haskell",
+        "idiomatic-sh-ryo-html",
+        "idiomatic-sh-ryo-json",
+        "idiomatic-sh-ryo-markdown",
+        "idiomatic-sh-ryo-python",
+        "idiomatic-sh-ryo-rust",
+        "idiomatic-sh-ryo-sql",
+        "idiomatic-sh-ryo-toml",
+        "idiomatic-sh-ryo-typescript",
+        "idiomatic-sh-ryo-yaml",
+    }
     replay_count = 0
     for short, pkg in declared_ryo_crates:
         rel, is_product_crate = ws_members[pkg]
@@ -1647,7 +1678,7 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         assert doc_tool["run"] == ["cargo", "test", "--locked", "--all-features", "--doc", "-p", pkg]
         assert doc_tool["target"] == expected_target
         assert {f"crate/{short}", "crate-doc", "check", "pr", "pr-test"} <= set(doc_tool["groups"])
-        if is_product_crate:
+        if is_product_crate and pkg not in no_replay_product_crates:
             replay_count += 1
             replay_tool = by_id[f"{short}/replay"]
             assert replay_tool["run"] == [
@@ -1667,7 +1698,7 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
             assert {f"crate/{short}", "crate-replay", "check", "pr"} <= set(replay_tool["groups"])
         else:
             assert f"{short}/replay" not in by_id
-    assert replay_count == 24
+    assert replay_count == 7
 
     # Operator baseline lives in `crate/operators`; engine DHAT keeps its lockfile id `memory-allocation` in `crate/engine`.
     assert by_id["operator-baseline"]["run"] == [
@@ -2022,7 +2053,7 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
             seen |= bucket
         expected = members("lint", "check", "clippy", "memory", "python-release")
         expected |= members("dylint", "coverage", "msrv", "clippy-all", "hack", "resolution", "workspace-tests")
-        assert len(expected) == (101 if product == "ryo" else 21)
+        assert len(expected) == (92 if product == "ryo" else 21)
         assert seen & members("cross-os") == {"test-bdd"}
         # Default-feature Nextest compiles all targets on each platform in one pass.
         assert seen | members("cross-os") == (expected - {"check-all-targets"}) | members(perf, "crate-clippy"), product

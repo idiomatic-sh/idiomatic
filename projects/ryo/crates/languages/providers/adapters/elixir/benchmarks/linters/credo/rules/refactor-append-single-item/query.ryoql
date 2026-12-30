@@ -1,0 +1,8 @@
+match b: "binary-operator" {
+    not exists left: list { count(has _) = 1 },
+    right: list {
+        count(has _) = 1,
+        not exists has keywords
+    }
+} where b.op = "++";
+emit b suppress comments("Credo.Check.Refactor.AppendSingleItem") from "elixir/credo/credo-directives";

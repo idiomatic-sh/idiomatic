@@ -1,0 +1,4 @@
+match a: array {
+    has cs: "command-substitution"
+};
+emit cs suppress comments("SC2207") from "bash/shellcheck/shellcheck-directives";

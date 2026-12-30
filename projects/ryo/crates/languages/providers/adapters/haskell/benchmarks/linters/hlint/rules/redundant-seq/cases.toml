@@ -1,0 +1,17 @@
+[[cases]]
+name = "positive"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh x = seq x x\n" }
+expected = [{ rule = "redundant-seq", file = "Case.hs", start = 24, end = 31 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh x y = seq x y\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Redundant seq\" #-}\nmodule Case where\nh x = seq x x\n" }
+expected = []

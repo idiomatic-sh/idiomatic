@@ -1,0 +1,17 @@
+[[cases]]
+name = "unquoted-dollar-star"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho $*\n" }
+expected = [{ rule = "SC2048", file = "case.sh", start = 17, end = 19 }]
+
+[[cases]]
+name = "quoted-dollar-at-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho \"$@\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2048\necho $*\n" }
+expected = []

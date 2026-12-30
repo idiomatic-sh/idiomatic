@@ -1,0 +1,17 @@
+[[cases]]
+name = "unquoted-between-strings"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=1\necho \"foo\"$x\"bar\"\n" }
+expected = [{ rule = "SC2027", file = "case.sh", start = 26, end = 28 }]
+
+[[cases]]
+name = "inside-double-quotes-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=1\necho \"foo${x}bar\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=1\n# shellcheck disable=SC2027\necho \"foo\"$x\"bar\"\n" }
+expected = []

@@ -1,0 +1,2 @@
+match t: token "end-tag" where t.text matches "^</[^\s>]+\s+[^\s>]";
+emit t suppress comments("close-attr") from "html/html-validate/html-validate-directives";

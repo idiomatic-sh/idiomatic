@@ -1,0 +1,21 @@
+pattern expr = call | "binary-operator" | "unary-operator" | identifier | alias | atom | integer | float | string | list | tuple | map | bitstring | boolean | nil | char | charlist | sigil | "quoted-atom" | "anonymous-function" | "access-call" | dot | block;
+
+pattern def-ancestor = call {
+    target: dt: identifier where dt.static_name in ["def", "defp", "defmacro"]
+};
+
+match c: call {
+    target: dot { left: m: alias where m.qualified_name = "Regex" },
+    parent "do-block" | "else-block" | "rescue-block" | "catch-block" | "after-block" | body | block,
+    first before @expr,
+    ancestor @def-ancestor
+};
+emit c suppress comments("Credo.Check.Warning.UnusedRegexOperation") from "elixir/credo/credo-directives";
+
+match p: "binary-operator" {
+    right: c: call { target: dot { left: m: alias where m.qualified_name = "Regex" } },
+    parent "do-block" | "else-block" | "rescue-block" | "catch-block" | "after-block" | body | block,
+    first before @expr,
+    ancestor @def-ancestor
+} where p.op = "|>";
+emit c suppress comments("Credo.Check.Warning.UnusedRegexOperation") from "elixir/credo/credo-directives";

@@ -1,0 +1,12 @@
+match "json-text" {
+    has object {
+        has pm: member {
+            value: object {
+                has m: member {
+                    name: k: string where k.static_name matches "\?" and k.string_decoded matches "\?"
+                }
+            }
+        } where pm.static_name = "paths"
+    }
+};
+emit k;

@@ -1,0 +1,25 @@
+match c: call {
+    target: t: identifier where t.static_name = "defstruct",
+    has arguments {
+        has list { count(has _) > 31 }
+    }
+};
+emit c suppress comments("Credo.Check.Warning.StructFieldAmount") from "elixir/credo/credo-directives";
+
+match c: call {
+    target: t: identifier where t.static_name = "defstruct",
+    has arguments {
+        has list {
+            has keywords { count(has pair) > 31 }
+        }
+    }
+};
+emit c suppress comments("Credo.Check.Warning.StructFieldAmount") from "elixir/credo/credo-directives";
+
+match c: call {
+    target: t: identifier where t.static_name = "defstruct",
+    has arguments {
+        has keywords { count(has pair) > 31 }
+    }
+};
+emit c suppress comments("Credo.Check.Warning.StructFieldAmount") from "elixir/credo/credo-directives";

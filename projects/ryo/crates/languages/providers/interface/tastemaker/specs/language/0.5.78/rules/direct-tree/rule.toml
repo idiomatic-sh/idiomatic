@@ -1,0 +1,24 @@
+description = "Detect whether a language provider implements the canonical DirectTree `syntax_tree` outbound port."
+why = "Canonical DirectTree providers expose `src/outbound/syntax_tree/interface.rs` instead of legacy tree-sitter/relations tables and legacy integration test harnesses."
+query = '''
+let found = select path as file from "filesystem.file" where glob_any(path, "{src/outbound/syntax_tree/interface.rs,**/src/outbound/syntax_tree/interface.rs}");
+emit found subject "file" key("file");
+'''
+[diagnostic]
+primary = "file"
+message = "This language provider uses the canonical DirectTree syntax-tree boundary."
+help = "Apply canonical DirectTree provider layout and contract rules."
+
+[given]
+include = ["src/outbound/syntax_tree/interface.rs"]
+
+[[scenarios]]
+id = "direct-tree-present"
+scenario = "Presence of src/outbound/syntax_tree/interface.rs activates DirectTree mode."
+given.files.'src/outbound/syntax_tree/interface.rs' = 'pub(crate) trait SyntaxTreeOutboundPort {}'
+then.findings = [{ path = "src/outbound/syntax_tree/interface.rs" }]
+
+[[scenarios]]
+id = "legacy-absent"
+scenario = "Absence of src/outbound/syntax_tree/interface.rs keeps legacy mode."
+given.files.'src/outbound/syntax/interface.rs' = ''

@@ -1,0 +1,17 @@
+[[cases]]
+name = "fmap-op-then-bind"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo g h x = (g <$> x) >>= h\n" }
+expected = [{ rule = "redundant-fmap-op", file = "Case.hs", start = 30, end = 45 }]
+
+[[cases]]
+name = "bind-compose-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo g h x = x >>= h . g\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Redundant <$>\" #-}\nmodule Case where\nfoo g h x = (g <$> x) >>= h\n" }
+expected = []

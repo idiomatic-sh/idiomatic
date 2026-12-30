@@ -1,0 +1,47 @@
+match "method-call-expr" {
+    "name-ref": nr: "name-ref" where nr.text = "unwrap_or_default",
+    "arg-list": "arg-list" { not exists args: _ },
+    not exists receiver: "field-expr",
+    not exists receiver: "method-call-expr" {
+        "name-ref": a0: "name-ref" where a0.text in [
+            "get", "get_mut", "remove", "pop", "pop_front", "pop_back",
+            "first", "last", "front", "back", "next", "next_back", "nth",
+            "min", "max", "min_by", "max_by", "min_by_key", "max_by_key",
+            "find", "rfind", "position", "rposition", "take", "peek",
+            "strip_prefix", "strip_suffix", "split_once", "rsplit_once",
+            "split_at_checked", "checked_add", "checked_sub", "checked_mul",
+            "checked_div", "checked_rem", "parent", "file_name", "file_stem", "extension"
+        ]
+    },
+    not exists receiver: "method-call-expr" {
+        "name-ref": c1: "name-ref" where c1.text in ["copied", "cloned", "as_deref", "as_ref", "map", "filter"],
+        receiver: "field-expr"
+    },
+    not exists receiver: "method-call-expr" {
+        "name-ref": c2: "name-ref" where c2.text in ["copied", "cloned", "as_deref", "as_ref", "map", "filter"],
+        receiver: "method-call-expr" {
+            "name-ref": a1: "name-ref" where a1.text in [
+                "get", "get_mut", "remove", "pop", "pop_front", "pop_back",
+                "first", "last", "front", "back", "next", "next_back", "nth",
+                "min", "max", "min_by", "max_by", "min_by_key", "max_by_key",
+                "find", "rfind", "position", "rposition", "take", "peek",
+                "strip_prefix", "strip_suffix", "split_once", "rsplit_once",
+                "split_at_checked", "checked_add", "checked_sub", "checked_mul",
+                "checked_div", "checked_rem", "parent", "file_name", "file_stem", "extension"
+            ]
+        }
+    }
+};
+emit nr;
+
+match path {
+    segment: "path-segment" {
+        "name-ref": nr: "name-ref" where nr.text = "unwrap_or_default"
+    },
+    qualifier: path {
+        segment: "path-segment" {
+            "name-ref": q: "name-ref" where q.text = "Result"
+        }
+    }
+};
+emit nr;

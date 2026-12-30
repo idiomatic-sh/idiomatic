@@ -1,0 +1,12 @@
+match cs: "command-substitution" {
+    has p: pipeline {
+        first has c1: command {
+            argument: s: string {
+                first has "simple-expansion",
+                last has "simple-expansion"
+            }
+        } where c1.static_name = "echo",
+        last has c2: command where c2.static_name = "sed"
+    }
+};
+emit cs suppress comments("SC2001") from "bash/shellcheck/shellcheck-directives";

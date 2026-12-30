@@ -1,0 +1,31 @@
+match m: module {
+    body: i1: import {
+        names: a1: alias { name: n1: element identifier },
+        first before imm: _,
+        first before i2: import { names: a2: alias { name: n2: element identifier } }
+    }
+} where i2.start = imm.start
+  and a1.field_index = 0 and a2.field_index = 0
+  and n1.text > n2.text;
+emit span(i1, i2) suppress comments("I001") from "python/ruff/noqa-directives";
+
+match m: module {
+    body: i1: "import-from" {
+        module: m1: element identifier,
+        first before imm: _,
+        first before i2: "import-from" { module: m2: element identifier }
+    }
+} where i2.start = imm.start
+  and m1.text != "__future__" and m2.text != "__future__"
+  and m1.text > m2.text;
+emit span(i1, i2) suppress comments("I001") from "python/ruff/noqa-directives";
+
+match m: module {
+    body: i1: "import-from" {
+        names: a1: alias {
+            name: n1: element identifier,
+            first before a2: alias { name: n2: element identifier }
+        }
+    }
+} where n1.text > n2.text;
+emit i1 suppress comments("I001") from "python/ruff/noqa-directives";

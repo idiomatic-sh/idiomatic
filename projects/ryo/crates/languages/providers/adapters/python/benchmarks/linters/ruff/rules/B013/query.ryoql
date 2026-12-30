@@ -1,0 +1,7 @@
+match "except-handler" {
+    type: t: tuple {
+        count(elts: _) = 1,
+        not exists elts: starred
+    }
+};
+emit t suppress comments("B013") from "python/ruff/noqa-directives";

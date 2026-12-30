@@ -71,7 +71,7 @@ A whole fill on either recorder fails the check.
 ## Challenge the verifier
 
 Run `cargo run --locked --manifest-path projects/ryo/Cargo.toml -p idiomatic-sh-ryo-replay --bin ryo-replay -- audit` from the repository root. Use
-`--package idiomatic-sh-ryo-ryoql --case ryoql.check` for a focused run.
+`--package idiomatic-sh-ryo-ryoql --case ryoql.pattern` for a focused run.
 
 Each operation and capture must first pass every declared comparison and point check.
 The runner then restores the inputs, runs production code again and changes one decoded

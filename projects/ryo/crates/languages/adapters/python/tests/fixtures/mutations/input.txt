@@ -1,3 +1,0 @@
-while True:
-    value
-    value = 1

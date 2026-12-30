@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Logical table operations, row keys and column indexes for Ryo"
+description = "Primitive counts, byte offsets, spans, positions, and borrowed names for Ryo"
 keywords = ["static-analysis", "query", "ryo"]
 categories = ["development-tools"]
 autobenches = false
@@ -15,18 +15,12 @@ autotests = false
 name = "ryo_table"
 
 [dependencies]
-strum.workspace = true
-thiserror.workspace = true
-instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
-rustc-hash.workspace = true
-zerocopy = { version = "=0.8.63", features = ["derive"] }
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../../tools/perf/instrumentation/interface", version = "0.1.1" }
 
 [dev-dependencies]
-ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay", features = ["paired-inputs"] }
-serde.workspace = true
-serde_json.workspace = true
 dhat.workspace = true
-divan.workspace = true
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../../tools/perf/instrumentation/interface", version = "0.1.1", features = ["recording"] }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
 
 [[bench]]
 name = "performance"

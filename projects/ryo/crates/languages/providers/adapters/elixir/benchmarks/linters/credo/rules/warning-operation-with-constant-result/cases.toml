@@ -1,0 +1,36 @@
+[[cases]]
+name = "multiply-by-zero-or-one-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(x) do
+    a = x * 0
+    b = x * 1
+    {a, b}
+  end
+end
+""" }
+expected = [
+  { rule = "warning-operation-with-constant-result", file = "lib/demo.ex", line = 3 },
+  { rule = "warning-operation-with-constant-result", file = "lib/demo.ex", line = 4 },
+]
+
+[[cases]]
+name = "multiply-by-two-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(x), do: x * 2
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(x) do
+    # credo:disable-for-next-line Credo.Check.Warning.OperationWithConstantResult
+    x * 1
+  end
+end
+""" }
+expected = []

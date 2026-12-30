@@ -1,0 +1,9 @@
+match b: bind {
+    name: variable,
+    "match": "match" {
+        not exists guards: _,
+        expression: lambda
+    },
+    not exists binds: _
+};
+emit b suppress comments("Redundant lambda") from "haskell/hlint/hlint-directives";

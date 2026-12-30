@@ -1,0 +1,17 @@
+[[cases]]
+name = "map-of-comprehension"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo f xs = map f [x | Just x <- xs]\n" }
+expected = [{ rule = "move-map-inside-list-comprehension", file = "Case.hs", start = 29, end = 53 }]
+
+[[cases]]
+name = "inside-comprehension-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo f xs = [f x | Just x <- xs]\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Move map inside list comprehension\" #-}\nmodule Case where\nfoo f xs = map f [x | Just x <- xs]\n" }
+expected = []

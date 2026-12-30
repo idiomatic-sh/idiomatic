@@ -1,0 +1,13 @@
+match c: call {
+    func: attribute {
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        attr: a: element identifier where a.text = "format"
+    },
+    not exists contains outside(call) keyword { not exists arg: _ },
+    contains outside(call) kw: keyword {
+        arg: ka: element identifier,
+        parent element "call-arguments"
+    }
+} where s.string_decoded excludes "\.\."
+  and count_distinct(ka.text) > count_matches(s.string_decoded, "\{[a-zA-Z_][a-zA-Z0-9_]*(?:[:!}.\[]|\})");
+emit c suppress comments("F522") from "python/ruff/noqa-directives";

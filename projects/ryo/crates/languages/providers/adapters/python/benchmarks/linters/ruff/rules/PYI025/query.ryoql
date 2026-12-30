@@ -1,0 +1,19 @@
+match "import-from" {
+    not exists has token dot,
+    module: m: element identifier where m.text = "collections.abc",
+    names: a: alias {
+        name: n: element identifier where n.text = "Set",
+        not exists asname: element identifier
+    }
+};
+emit a suppress comments("PYI025") from "python/ruff/noqa-directives";
+
+match "import-from" {
+    not exists has token dot,
+    module: m: element identifier where m.text = "collections.abc",
+    names: alias {
+        name: n: element identifier where n.text = "Set",
+        asname: b: element identifier
+    }
+} where b.text != "AbstractSet";
+emit b suppress comments("PYI025") from "python/ruff/noqa-directives";

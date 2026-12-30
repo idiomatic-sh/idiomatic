@@ -1,0 +1,21 @@
+const HTTP_METHODS = ["get", "put", "post", "delete", "options", "head", "patch", "trace"];
+
+match "json-text" {
+    has object {
+        has pm: member {
+            value: object {
+                has member {
+                    value: object {
+                        has op: member {
+                            name: k: string,
+                            value: object {
+                                exists has r: member where r.static_name = "$ref"
+                            }
+                        } where op.static_name in @HTTP_METHODS
+                    }
+                }
+            }
+        } where pm.static_name = "paths"
+    }
+};
+emit k;

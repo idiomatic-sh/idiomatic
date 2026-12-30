@@ -1,2 +1,0 @@
-//! Group and deduplicate the rows of one bound projection.
-pub mod interface;

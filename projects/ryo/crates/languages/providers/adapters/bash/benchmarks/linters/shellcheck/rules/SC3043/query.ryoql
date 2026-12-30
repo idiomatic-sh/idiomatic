@@ -1,0 +1,6 @@
+import pattern posix_sh from "bash/shellcheck/posix-sh";
+
+match d: "declaration-command" {
+    ancestor @posix_sh
+} where d.static_name = "local";
+emit d suppress comments("SC3043") from "bash/shellcheck/shellcheck-directives";

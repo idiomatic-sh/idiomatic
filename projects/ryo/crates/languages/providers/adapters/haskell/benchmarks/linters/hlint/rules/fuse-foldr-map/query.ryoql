@@ -1,0 +1,15 @@
+match a: apply {
+    function: apply {
+        function: apply {
+            function: f: variable where f.qualified_name = "Prelude.foldr"
+        }
+    },
+    argument: parens {
+        expression: apply {
+            function: apply {
+                function: m: variable where m.qualified_name = "Prelude.map"
+            }
+        }
+    }
+};
+emit a suppress comments("Fuse foldr/map") from "haskell/hlint/hlint-directives";

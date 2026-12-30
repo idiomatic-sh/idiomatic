@@ -1,0 +1,23 @@
+[[cases]]
+name = "unbound-lowercase-var"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho \"$undef_var\"\n" }
+expected = [{ rule = "SC2154", file = "case.sh", start = 19, end = 28 }]
+
+[[cases]]
+name = "assigned-var-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nmy_var=1\necho \"$my_var\"\n" }
+expected = []
+
+[[cases]]
+name = "builtin-var-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho \"$HOME\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2154\necho \"$undef_var\"\n" }
+expected = []

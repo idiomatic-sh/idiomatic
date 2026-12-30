@@ -1,0 +1,19 @@
+[[cases]]
+name = "cte-close-paren-same-line"
+files = { "a.sql" = "WITH cte AS (\n    SELECT a FROM t)\n\nSELECT a FROM cte;\n" }
+expected = [{ file = "a.sql", start = 33, end = 34 }]
+
+[[cases]]
+name = "cte-close-paren-new-line-ok"
+files = { "a.sql" = "WITH cte AS (\n    SELECT a FROM t\n)\n\nSELECT a FROM cte;\n" }
+expected = []
+
+[[cases]]
+name = "single-line-cte-ok"
+files = { "a.sql" = "WITH cte AS (SELECT a FROM t)\n\nSELECT a FROM cte;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "WITH cte AS (\n    SELECT a FROM t) -- noqa: LT07\n\nSELECT a FROM cte;\n" }
+expected = []

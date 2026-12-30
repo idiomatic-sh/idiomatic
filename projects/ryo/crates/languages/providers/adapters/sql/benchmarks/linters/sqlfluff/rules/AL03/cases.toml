@@ -1,0 +1,24 @@
+[[cases]]
+name = "unaliased-expr-multi-select"
+files = { "a.sql" = "SELECT a, b + 1 FROM t;\n" }
+expected = [{ file = "a.sql", start = 10, end = 15 }]
+
+[[cases]]
+name = "unaliased-func-multi-select"
+files = { "a.sql" = "SELECT a, COUNT(*) FROM t GROUP BY a;\n" }
+expected = [{ file = "a.sql", start = 10, end = 18 }]
+
+[[cases]]
+name = "aliased-expr-ok"
+files = { "a.sql" = "SELECT a, b + 1 AS total FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "single-scalar-exempt"
+files = { "a.sql" = "SELECT a + 1 FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT a, b + 1 FROM t; -- noqa: AL03\n" }
+expected = []

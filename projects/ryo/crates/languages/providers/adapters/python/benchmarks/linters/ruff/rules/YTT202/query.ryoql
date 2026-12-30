@@ -1,0 +1,11 @@
+match f: attribute {
+    attr: t: element identifier where t.text = "PY3"
+} where f.qualified_name = "six.PY3";
+emit f suppress comments("YTT202") from "python/ruff/noqa-directives";
+
+match f: name {
+    declaration alias {
+        name: t: element identifier where t.text = "PY3"
+    }
+} where f.qualified_name = "six.PY3";
+emit f suppress comments("YTT202") from "python/ruff/noqa-directives";

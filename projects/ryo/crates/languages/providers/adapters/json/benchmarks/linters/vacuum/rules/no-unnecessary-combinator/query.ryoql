@@ -1,0 +1,28 @@
+match m: member {
+    name: k: string,
+    value: array {
+        count(has _) = 1
+    }
+} where m.static_name in ["anyOf", "oneOf"];
+emit k;
+
+match m: member {
+    name: k: string,
+    value: array {
+        count(has _) = 1,
+        not exists has object {
+            has r: member where r.static_name = "$ref"
+        }
+    }
+} where m.static_name = "allOf";
+emit k;
+
+match m: member {
+    name: k: string,
+    not exists before _,
+    not exists after _,
+    value: array {
+        count(has _) = 1
+    }
+} where m.static_name = "allOf";
+emit k;

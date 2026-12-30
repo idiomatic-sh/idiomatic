@@ -1,0 +1,29 @@
+match fn: "function-declaration" {
+    first name: n: "identifier",
+    body: "block" {
+        has "statement-list" {
+            not exists has "if-statement" | "expression-switch-statement" | "type-switch-statement" | "select-statement" | "for-statement",
+            contains outside("if-statement" | "expression-switch-statement" | "type-switch-statement" | "select-statement" | "for-statement" | "func-literal") c: "call-expression" {
+                function: callee: "identifier"
+            }
+        }
+    }
+} where n.text = callee.text;
+emit c suppress comments("unconditional-recursion") from "go/revive/revive-directives";
+
+match m: "method-declaration" {
+    receiver: "parameter-list" { first has "parameter-declaration" { first name: r: "identifier" } },
+    first name: n: "field-identifier",
+    body: "block" {
+        has "statement-list" {
+            not exists has "if-statement" | "expression-switch-statement" | "type-switch-statement" | "select-statement" | "for-statement",
+            contains outside("if-statement" | "expression-switch-statement" | "type-switch-statement" | "select-statement" | "for-statement" | "func-literal") c: "call-expression" {
+                function: "selector-expression" {
+                    operand: recv: "identifier",
+                    field: meth: "field-identifier"
+                }
+            }
+        }
+    }
+} where n.text = meth.text and r.text = recv.text;
+emit c suppress comments("unconditional-recursion") from "go/revive/revive-directives";

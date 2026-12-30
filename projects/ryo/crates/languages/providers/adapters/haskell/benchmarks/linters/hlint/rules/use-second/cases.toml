@@ -1,0 +1,23 @@
+[[cases]]
+name = "id-arrow-star"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh g = id *** g\n" }
+expected = [{ rule = "use-second", file = "Case.hs", start = 24, end = 32 }]
+
+[[cases]]
+name = "bimap-id"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh g = bimap id g\n" }
+expected = [{ rule = "use-second", file = "Case.hs", start = 24, end = 34 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f g = bimap f g\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use second\" #-}\nmodule Case where\nh g = id *** g\n" }
+expected = []

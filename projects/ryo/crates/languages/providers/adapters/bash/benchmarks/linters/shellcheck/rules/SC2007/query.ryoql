@@ -1,0 +1,2 @@
+match a: "arithmetic-expansion" where a.static_name = "$[";
+emit a suppress comments("SC2007") from "bash/shellcheck/shellcheck-directives";

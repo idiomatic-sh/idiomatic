@@ -1,0 +1,23 @@
+[[cases]]
+name = "atomic-var"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f x = f $ x\n" }
+expected = [{ rule = "redundant-dollar", file = "Case.hs", start = 28, end = 29 }]
+
+[[cases]]
+name = "atomic-lit"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f = f $ 42\n" }
+expected = [{ rule = "redundant-dollar", file = "Case.hs", start = 26, end = 27 }]
+
+[[cases]]
+name = "apply-rhs-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f g x = f $ g x\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Redundant $\" #-}\nmodule Case where\nh f x = f $ x\n" }
+expected = []

@@ -1,0 +1,9 @@
+match "if-statement" {
+    consequence: "block" {
+        has "statement-list" {
+            last has "return-statement"
+        }
+    },
+    alternative: alt: "block"
+};
+emit alt suppress comments("indent-error-flow") from "go/revive/revive-directives";

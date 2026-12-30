@@ -1,0 +1,3 @@
+match l: link
+    where l.string_decoded matches "(?i)^\s*(?:click here|here|this (?:article|document|page)|read more)[.!]?\s*$";
+emit l suppress comments("Google.LinkText") from "markdown/vale/directives";

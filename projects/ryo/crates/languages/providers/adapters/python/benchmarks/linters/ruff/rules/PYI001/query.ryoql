@@ -1,0 +1,36 @@
+match assign {
+    not exists ancestor "function-def" | "async-function-def",
+    count(targets: _) = 1,
+    targets: t: name,
+    first value: c: call {
+        func: f: name | attribute
+    }
+} where c.file matches "\.pyi$"
+  and t.static_name excludes "^_"
+  and f.qualified_name in [
+      "typing.TypeVar",
+      "typing.ParamSpec",
+      "typing.TypeVarTuple",
+      "typing_extensions.TypeVar",
+      "typing_extensions.ParamSpec",
+      "typing_extensions.TypeVarTuple"
+  ];
+emit c suppress comments("PYI001") from "python/ruff/noqa-directives";
+
+match assign {
+    not exists ancestor "function-def" | "async-function-def",
+    count(targets: _) = 1,
+    targets: except name,
+    first value: c: call {
+        func: f: name | attribute
+    }
+} where c.file matches "\.pyi$"
+  and f.qualified_name in [
+      "typing.TypeVar",
+      "typing.ParamSpec",
+      "typing.TypeVarTuple",
+      "typing_extensions.TypeVar",
+      "typing_extensions.ParamSpec",
+      "typing_extensions.TypeVarTuple"
+  ];
+emit c suppress comments("PYI001") from "python/ruff/noqa-directives";

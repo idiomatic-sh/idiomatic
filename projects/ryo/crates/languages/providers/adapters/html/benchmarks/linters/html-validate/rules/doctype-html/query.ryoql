@@ -1,0 +1,5 @@
+match d: "document-type" where d.static_name != "html";
+emit d suppress comments("doctype-html") from "html/html-validate/html-validate-directives";
+
+match d: "document-type" where d.qualified_name matches ".";
+emit d suppress comments("doctype-html") from "html/html-validate/html-validate-directives";

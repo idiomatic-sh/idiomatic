@@ -1,0 +1,159 @@
+description = "Forbid calling `validate_*`, `verify_*`, or `check_invariant*` functions/methods inside `debug_assert!`, `debug_assert_eq!`, or `debug_assert_ne!` in production Rust."
+why = "`debug_assert!`, `debug_assert_eq!`, and `debug_assert_ne!` are stripped completely from `--release` builds. Calling a structural validator (`validate_*`, `verify_*`, or `check_invariant*`) only inside `debug_assert*!` hides invariant violations in production releases while giving false confidence during debug runs. Promote invariants that matter to release-checked validation (`Result` or `assert!`) or move expensive self-checks into unit/contract tests. Skips `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+
+let macro-calls = select id, file, span from tree where kind = "macro-call";
+let mc-paths = select m.id as mc_id, e.child as path_id from macro-calls as m join "syntax-child" as e on m.id = e.parent where e.field = "path";
+let mc-segs = select p.mc_id as mc_id, e.child as seg_id from mc-paths as p join "syntax-child" as e on p.path_id = e.parent where e.field = "segment";
+let mc-nrefs = select s.mc_id as mc_id, e.child as nref_id from mc-segs as s join "syntax-child" as e on s.seg_id = e.parent where e.field = "name-ref";
+let mc-toks = select n.mc_id as mc_id, e.child as tok_id from mc-nrefs as n join "syntax-child" as e on n.nref_id = e.parent;
+let debug-asserts = select t.mc_id as id, i.text as macro_name from mc-toks as t join idents as i on t.tok_id = i.id where glob_any(i.text, "{debug_assert,debug_assert_eq,debug_assert_ne}");
+
+let token-trees = select id from tree where kind = "token-tree";
+let da-children = select d.id as mc_id, d.macro_name as macro_name, e.child as child from debug-asserts as d join "syntax-child" as e on d.id = e.parent;
+let da-trees = select c.macro_name as macro_name, tt.id as id from da-children as c join token-trees as tt on c.child = tt.id;
+
+let val-idents = select id, text as fn_name, file, span from idents where starts_with(text, "validate_") or starts_with(text, "verify_") or starts_with(text, "check_invariant");
+let hits = axis(from=da-trees, relation="syntax-child", direction=descendant, domain=val-idents);
+let hit-macros = select h.related as id, d.macro_name as macro_name from hits as h join da-trees as d on h.id = d.id;
+let hit-named = select h.id as id, h.macro_name as macro_name, v.fn_name as fn_name, v.file as file, v.span as span from hit-macros as h join val-idents as v on h.id = v.id;
+
+let s1-edges = axis(from=hit-named, relation="syntax-child", direction=next-sibling, domain=tree);
+let s1 = select e.id as id, r.id as next_id, r.kind as next_kind from s1-edges as e join tree as r on e.related = r.id;
+let s1-trivia = select id as orig_id, next_id as id from s1 where next_kind = "whitespace" or next_kind = "comment";
+let s1-trivia-ids = select id from s1-trivia;
+let s2-edges = axis(from=s1-trivia-ids, relation="syntax-child", direction=next-sibling, domain=tree);
+let s2-joined = select t.orig_id as id, e.related as next_id from s1-trivia as t join s2-edges as e on t.id = e.id;
+let s2 = select j.id as id, r.id as next_id, r.kind as next_kind from s2-joined as j join tree as r on j.next_id = r.id;
+
+let after-1 = select id, next_id, next_kind from s1 where next_kind != "whitespace" and next_kind != "comment";
+let after-2 = select id, next_id, next_kind from s2 where next_kind != "whitespace" and next_kind != "comment";
+let after-ident = union(left=after-1, right=after-2);
+
+let first-edges = select parent, child from "syntax-child" where ordinal = 0;
+let l-parens = select id from tree where kind = "l-paren";
+let paren-tt-edges = select e.parent as tt_id from first-edges as e join l-parens as l on e.child = l.id;
+let paren-tts = select t.id as id from token-trees as t join paren-tt-edges as p on t.id = p.tt_id;
+let direct-calls = select a.id as id from after-ident as a join paren-tts as p on a.next_id = p.id;
+
+let colons = select id from tree where kind = "colon";
+let l-angles = select id from tree where kind = "l-angle";
+let colon-after = select a.id as orig_id, a.next_id as c1 from after-ident as a where a.next_kind = "colon";
+let c1-ids = select c1 as id from colon-after;
+let c2-edges = axis(from=c1-ids, relation="syntax-child", direction=next-sibling, domain=colons);
+let c2-ids = select related as id from c2-edges;
+let turbo-edges = axis(from=c2-ids, relation="syntax-child", direction=next-sibling, domain=l-angles);
+let turbo-c1 = select e.id as c1 from c2-edges as e join turbo-edges as t on e.related = t.id;
+let turbo-calls = select c.orig_id as id from colon-after as c join turbo-c1 as t on c.c1 = t.c1;
+
+let call-ids-raw = union(left=direct-calls, right=turbo-calls);
+let call-ids = project(from=call-ids-raw, columns=["id"]);
+let candidates = select h.id as id, h.file as file, h.span as span, h.macro_name as macro_name, h.fn_name as fn_name from hit-named as h join call-ids as c on h.id = c.id;
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test = axis(from=candidates, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=candidates, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Validation call `{fn_name}(...)` is gated inside `{macro_name}!` and silently skipped in release builds"
+help = "Run `{fn_name}(...)` unconditionally as release-checked validation (`Result` or `assert!`) if the invariant matters in production, or move the self-check into a unit/contract test."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "debug-only-validation-calls-rejected"
+scenario = "Calling `validate_*`, `verify_*`, or `check_invariant*` (bare, qualified, method, or turbofish) inside `debug_assert!`, `debug_assert_eq!`, or `debug_assert_ne!` is flagged."
+given.files.'src/lib.rs' = '''
+pub struct State;
+
+impl State {
+    pub fn validate_state(&self) -> bool { true }
+}
+
+pub fn validate_tree(_x: u32) -> Result<(), ()> { Ok(()) }
+pub fn verify_order(_x: u32) -> bool { true }
+pub fn check_invariants(_s: &State) -> bool { true }
+pub fn validate_typed<T>(_x: T) -> bool { true }
+
+pub fn run(s: &State, x: u32) {
+    debug_assert!(validate_tree(x).is_ok());
+    std::debug_assert_eq!(verify_order(x), true);
+    core::debug_assert_ne!(check_invariants(s), false);
+    debug_assert!(s.validate_state());
+    debug_assert!(validate_typed::<u32>(x));
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 13 },
+  { path = "src/lib.rs", line = 14 },
+  { path = "src/lib.rs", line = 15 },
+  { path = "src/lib.rs", line = 16 },
+  { path = "src/lib.rs", line = 17 },
+]
+
+[[scenarios]]
+id = "release-assertions-variables-messages-and-tests-pass"
+scenario = "Release `assert!`, non-call variables/constants, format messages mentioning `validate_*`, ordinary `debug_assert!`, and `#[cfg(test)]`/`#[test]` scopes pass."
+given.files.'src/lib.rs' = '''
+pub mod validate_mod {
+    pub const OK: bool = true;
+}
+
+pub fn validate_tree(_x: u32) -> Result<(), ()> { Ok(()) }
+
+pub fn run(x: u32, validate_ok: bool) {
+    assert!(validate_tree(x).is_ok());
+    debug_assert!(validate_ok);
+    debug_assert!(validate_mod::OK);
+    debug_assert!(x > 0, "validate_tree must succeed");
+    debug_assert_eq!(x, x);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checks_debug_in_test() {
+        debug_assert!(validate_tree(1).is_ok());
+    }
+}
+'''

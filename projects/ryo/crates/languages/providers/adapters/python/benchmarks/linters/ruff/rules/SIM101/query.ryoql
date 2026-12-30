@@ -1,0 +1,51 @@
+match b: "bool-op" {
+    has op: token "name-token" where op.text = "or",
+    values: c1: call {
+        func: f1: name | attribute,
+        first has element "call-arguments" {
+            first has x1: except keyword {
+                not exists after _,
+                count(before except keyword) = 1,
+                not exists before keyword
+            }
+        },
+        first before c2: call {
+            func: f2: _,
+            first has element "call-arguments" {
+                count(has except keyword) = 2,
+                not exists has keyword,
+                first has x2: except keyword
+            }
+        }
+    }
+} where c2.field_index = c1.field_index + 1
+  and f1.qualified_name = "builtins.isinstance"
+  and f2.qualified_name = "builtins.isinstance"
+  and x1.expression_key = x2.expression_key;
+emit keyed(b, c1) suppress comments("SIM101") from "python/ruff/noqa-directives";
+
+match b: "bool-op" {
+    has op: token "name-token" where op.text = "or",
+    values: c0: call {
+        func: f0: name | attribute,
+        first has element "call-arguments" {
+            first has x0: except keyword {
+                not exists after _,
+                count(before except keyword) = 1,
+                not exists before keyword
+            }
+        },
+        first before c1: call {
+            func: f1: _,
+            first has element "call-arguments" {
+                count(has except keyword) = 2,
+                not exists has keyword,
+                first has x1: except keyword
+            }
+        }
+    }
+} where c1.field_index = c0.field_index + 1
+  and f0.qualified_name = "builtins.isinstance"
+  and f1.qualified_name = "builtins.isinstance"
+  and x0.expression_key = x1.expression_key;
+exclude keyed(b, c1);

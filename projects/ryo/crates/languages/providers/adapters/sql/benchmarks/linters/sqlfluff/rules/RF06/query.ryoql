@@ -1,0 +1,11 @@
+match q: token "quoted-ident"
+    where q.string_decoded matches "^[A-Z_][A-Z0-9_]*$"
+      and q.string_decoded not in [
+          "SELECT", "FROM", "WHERE", "GROUP", "ORDER", "BY", "HAVING", "LIMIT",
+          "OFFSET", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "ON",
+          "USING", "AS", "AND", "OR", "NOT", "IN", "IS", "NULL", "TRUE", "FALSE",
+          "CASE", "WHEN", "THEN", "ELSE", "END", "UNION", "ALL", "DISTINCT",
+          "WITH", "TABLE", "VIEW", "CREATE", "DROP", "ALTER", "INSERT", "INTO",
+          "UPDATE", "SET", "DELETE", "VALUES", "USER", "DEFAULT", "PRIMARY", "KEY"
+      ];
+emit q suppress comments("RF06") from "sql/sqlfluff/sqlfluff-directives";

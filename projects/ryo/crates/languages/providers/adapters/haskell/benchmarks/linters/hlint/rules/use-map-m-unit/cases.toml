@@ -1,0 +1,23 @@
+[[cases]]
+name = "seq-unit-map"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f x = sequence_ (map f x)\n" }
+expected = [{ rule = "use-map-m-unit", file = "Case.hs", start = 26, end = 45 }]
+
+[[cases]]
+name = "seq-unit-fmap"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f x = sequence_ (f <$> x)\n" }
+expected = [{ rule = "use-map-m-unit", file = "Case.hs", start = 26, end = 45 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh x = sequence_ x\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use mapM_\" #-}\nmodule Case where\nh f x = sequence_ (map f x)\n" }
+expected = []

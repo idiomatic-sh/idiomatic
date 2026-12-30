@@ -1,0 +1,20 @@
+match c: case {
+    alternatives: alternatives {
+        count(alternative: _) = 2,
+        alternative: alternative {
+            "pattern": n: constructor where n.static_name = "Nothing",
+            "match": "match" { not exists guards: _ }
+        },
+        alternative: alternative {
+            "pattern": apply {
+                function: j: constructor where j.static_name = "Just",
+                argument: p: variable
+            },
+            "match": "match" {
+                not exists guards: _,
+                expression: e: variable
+            }
+        }
+    }
+} where p.binding_id = e.binding_id;
+emit c suppress comments("Replace case with fromMaybe") from "haskell/hlint/hlint-directives";

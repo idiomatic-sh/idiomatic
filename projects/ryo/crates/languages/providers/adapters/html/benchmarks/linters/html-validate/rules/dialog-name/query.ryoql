@@ -1,0 +1,13 @@
+match e: "element" {
+    not exists attribute: a: attribute where a.static_name in ["aria-label", "aria-labelledby"]
+        and a.string_decoded != ""
+} where e.qualified_name = "html:dialog";
+emit e suppress comments("dialog-name") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    attribute: r: attribute where r.static_name = "role"
+        and r.string_decoded in ["dialog", "alertdialog"],
+    not exists attribute: a: attribute where a.static_name in ["aria-label", "aria-labelledby"]
+        and a.string_decoded != ""
+} where e.qualified_name != "html:dialog";
+emit e suppress comments("dialog-name") from "html/html-validate/html-validate-directives";

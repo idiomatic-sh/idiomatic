@@ -1,0 +1,5 @@
+match p: pair {
+    value: s: string where s.string_decoded = "*"
+} where p.file matches "(?:^|/)Cargo\.toml$"
+  and p.qualified_name matches "^(?:(?:dev-|build-)?dependencies\.[^.]+|(?:dev-|build-)?dependencies\.[^.]+\.version)$";
+emit s;

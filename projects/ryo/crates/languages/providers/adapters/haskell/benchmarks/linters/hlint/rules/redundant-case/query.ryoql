@@ -1,0 +1,10 @@
+match c: case {
+    alternatives: alternatives {
+        count(alternative: _) = 1,
+        alternative: alternative {
+            "pattern": wildcard,
+            "match": "match" { not exists guards: _ }
+        }
+    }
+};
+emit c suppress comments("Redundant case") from "haskell/hlint/hlint-directives";

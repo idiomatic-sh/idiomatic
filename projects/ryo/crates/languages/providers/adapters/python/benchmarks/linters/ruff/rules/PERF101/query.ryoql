@@ -1,0 +1,184 @@
+match lp: for | "async-for" {
+    iter: c: call {
+        func: f: name | attribute,
+        contains outside(call) arg: list | tuple | set {
+            not exists after except keyword,
+            parent element "call-arguments"
+        }
+    }
+} where f.qualified_name = "builtins.list" and arg.field_index = 0;
+emit c suppress comments("PERF101") from "python/ruff/noqa-directives";
+
+match lp: for | "async-for" {
+    iter: c: call {
+        func: f: name | attribute where f.qualified_name = "builtins.list",
+        contains outside(call) arg: name {
+            not exists after except keyword,
+            parent element "call-arguments",
+            declaration lhs: name {
+                parent a: assign {
+                    value: list | tuple | set
+                }
+            }
+        }
+    }
+} where arg.field_index = 0
+  and lhs.start < lp.start;
+emit c suppress comments("PERF101") from "python/ruff/noqa-directives";
+
+match lp: for | "async-for" {
+    iter: c: call {
+        func: f: name | attribute where f.qualified_name = "builtins.list",
+        contains outside(call) arg: name {
+            not exists after except keyword,
+            parent element "call-arguments",
+            declaration lhs: name {
+                parent a: "ann-assign" {
+                    value: list | tuple | set
+                }
+            }
+        }
+    }
+} where arg.field_index = 0
+  and lhs.start < lp.start;
+emit c suppress comments("PERF101") from "python/ruff/noqa-directives";
+
+match lp: for | "async-for" {
+    iter: c: call {
+        func: f: name | attribute where f.qualified_name = "builtins.list",
+        contains outside(call) arg: name { parent element "call-arguments" }
+    },
+    body: _ {
+        contains expr {
+            value: call {
+                func: attribute {
+                    value: recv: name where recv.static_name = arg.static_name,
+                    attr: m: element identifier where m.text in [
+                        "append", "insert", "extend", "remove", "pop", "clear", "reverse", "sort"
+                    ]
+                }
+            }
+        }
+    }
+} where arg.field_index = 0;
+exclude c;
+
+match lp: for | "async-for" {
+    iter: c: call {
+        func: f: name | attribute where f.qualified_name = "builtins.list",
+        contains outside(call) arg: name { parent element "call-arguments" }
+    },
+    body: expr {
+        value: call {
+            func: attribute {
+                value: recv: name where recv.static_name = arg.static_name,
+                attr: m: element identifier where m.text in [
+                    "append", "insert", "extend", "remove", "pop", "clear", "reverse", "sort"
+                ]
+            }
+        }
+    }
+} where arg.field_index = 0;
+exclude c;
+
+match lp: for | "async-for" {
+    iter: c: call {
+        func: f: name | attribute where f.qualified_name = "builtins.list",
+        contains outside(call) arg: name { parent element "call-arguments" }
+    },
+    body: _ {
+        contains "aug-assign" { target: recv: name where recv.static_name = arg.static_name }
+    }
+} where arg.field_index = 0;
+exclude c;
+
+match lp: for | "async-for" {
+    iter: c: call {
+        func: f: name | attribute where f.qualified_name = "builtins.list",
+        contains outside(call) arg: name { parent element "call-arguments" }
+    },
+    body: "aug-assign" { target: recv: name where recv.static_name = arg.static_name }
+} where arg.field_index = 0;
+exclude c;
+
+match lp: for | "async-for" {
+    iter: c: call {
+        func: f: name | attribute where f.qualified_name = "builtins.list",
+        contains outside(call) arg: name {
+            not exists after except keyword,
+            parent element "call-arguments",
+            declaration lhs: name {
+                parent "named-expr" {
+                    value: list | tuple | set
+                }
+            }
+        }
+    }
+} where arg.field_index = 0
+  and lhs.start < lp.start;
+emit c suppress comments("PERF101") from "python/ruff/noqa-directives";
+
+match lp: for | "async-for" {
+    iter: c: call {
+        func: f: name | attribute where f.qualified_name = "builtins.list",
+        contains outside(call) arg: name {
+            not exists after except keyword,
+            parent element "call-arguments",
+            declaration lhs: name {
+                parent tuple | list {
+                    parent a: assign {
+                        value: tuple | list | set { elts: lv: list | tuple | set }
+                    }
+                }
+            }
+        }
+    }
+} where arg.field_index = 0
+  and lhs.field_index = lv.field_index
+  and lhs.start < lp.start;
+emit c suppress comments("PERF101") from "python/ruff/noqa-directives";
+
+match lp: for | "async-for" {
+    iter: c: call {
+        func: f: name | attribute where f.qualified_name = "builtins.list",
+        contains outside(call) arg: name {
+            not exists after except keyword,
+            parent element "call-arguments",
+            declaration lhs: name {
+                parent inner_t: tuple | list {
+                    parent tuple | list {
+                        parent a: assign {
+                            value: tuple | list { elts: inner_v: tuple | list { elts: lv: list | tuple | set } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+} where arg.field_index = 0
+  and inner_t.field_index = inner_v.field_index
+  and lhs.field_index = lv.field_index
+  and lhs.start < lp.start;
+emit c suppress comments("PERF101") from "python/ruff/noqa-directives";
+
+match lp: for | "async-for" {
+    iter: c: call {
+        func: f: name | attribute where f.qualified_name = "builtins.list",
+        contains outside(call) arg: name { parent element "call-arguments" }
+    },
+    contains assign | delete {
+        targets: subscript { value: recv: name where recv.static_name = arg.static_name }
+    }
+} where arg.field_index = 0;
+exclude c;
+
+match lp: for | "async-for" {
+    iter: c: call {
+        func: f: name | attribute where f.qualified_name = "builtins.list",
+        contains outside(call) arg: name { parent element "call-arguments" }
+    },
+    contains "ann-assign" {
+        target: subscript { value: recv: name where recv.static_name = arg.static_name }
+    }
+} where arg.field_index = 0;
+exclude c;

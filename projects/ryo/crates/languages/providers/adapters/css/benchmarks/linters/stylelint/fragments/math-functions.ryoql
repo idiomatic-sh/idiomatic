@@ -1,0 +1,4 @@
+const MATH_FUNCTIONS = [
+    "abs", "acos", "asin", "atan", "atan2", "calc", "calc-size", "clamp", "cos", "exp", "hypot",
+    "log", "max", "min", "mod", "pow", "random", "rem", "round", "sign", "sin", "sqrt", "tan"
+];

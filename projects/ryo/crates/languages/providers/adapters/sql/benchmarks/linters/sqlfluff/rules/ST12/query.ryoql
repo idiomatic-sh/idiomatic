@@ -1,0 +1,4 @@
+match s: token "semi-colon" {
+    prev token "semi-colon"
+};
+emit s suppress comments("ST12") from "sql/sqlfluff/sqlfluff-directives";

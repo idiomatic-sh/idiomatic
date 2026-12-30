@@ -1,0 +1,17 @@
+[[cases]]
+name = "unquoted-expansion-in-param-op"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\na=\"$1\"; b=\"$2\"\necho \"${a#$b}\"\n" }
+expected = [{ rule = "SC2295", file = "case.sh", start = 37, end = 39 }]
+
+[[cases]]
+name = "quoted-expansion-in-param-op-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\na=\"$1\"; b=\"$2\"\necho \"${a#\"$b\"}\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\na=\"$1\"; b=\"$2\"\n# shellcheck disable=SC2295\necho \"${a#$b}\"\n" }
+expected = []

@@ -1,0 +1,13 @@
+match "json-text" {
+    has object {
+        has pm: member {
+            value: object {
+                has m: member {
+                    name: k: string,
+                    after member by static_name
+                }
+            }
+        } where pm.static_name = "paths"
+    }
+};
+emit k;

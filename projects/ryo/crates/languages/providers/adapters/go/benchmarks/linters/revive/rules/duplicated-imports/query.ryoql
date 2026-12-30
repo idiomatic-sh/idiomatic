@@ -1,0 +1,6 @@
+pattern import-path = "interpreted-string-literal" | "raw-string-literal";
+
+match s: "import-spec" {
+    path: p: @import-path
+} where prior_count_in_file(p.string_decoded) > 0;
+emit s suppress comments("duplicated-imports") from "go/revive/revive-directives";

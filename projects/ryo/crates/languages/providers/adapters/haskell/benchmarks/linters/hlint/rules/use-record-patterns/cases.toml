@@ -1,0 +1,17 @@
+[[cases]]
+name = "three-wildcards"
+comparison = "full"
+files = { "Case.hs" = "module Case where\ndata Foo = Foo Int Int Int\nbar (Foo _ _ _) = 1\n" }
+expected = [{ rule = "use-record-patterns", file = "Case.hs", start = 50, end = 59 }]
+
+[[cases]]
+name = "record-pattern-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\ndata Foo = Foo Int Int Int\nbar Foo{} = 1\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use record patterns\" #-}\nmodule Case where\ndata Foo = Foo Int Int Int\nbar (Foo _ _ _) = 1\n" }
+expected = []

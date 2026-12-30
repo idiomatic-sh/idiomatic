@@ -1,0 +1,2 @@
+match img: image where img.string_decoded matches "^\s*$";
+emit img suppress comments("MD045", "no-alt-text") from "markdown/markdownlint/directives";

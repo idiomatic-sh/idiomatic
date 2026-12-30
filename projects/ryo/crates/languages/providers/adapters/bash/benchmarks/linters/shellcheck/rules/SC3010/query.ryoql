@@ -1,0 +1,6 @@
+import pattern posix_sh from "bash/shellcheck/posix-sh";
+
+match t: "test-command" {
+    ancestor @posix_sh
+} where t.static_name = "[[";
+emit t suppress comments("SC3010") from "bash/shellcheck/shellcheck-directives";

@@ -1,0 +1,7 @@
+match i: infix {
+    "right-operand": apply {
+        function: f: variable where f.qualified_name in ["Prelude.pure", "Prelude.return"],
+        argument: unit
+    }
+} where i.op = ">>";
+emit i suppress comments("Use void") from "haskell/hlint/hlint-directives";

@@ -1,0 +1,4 @@
+match t: token "text-span"
+    where t.text matches "(?:^|\s)(?:\*\*[ \t]+[^\*\n]+?\*\*|\*\*[^\*\n]+?[ \t]+\*\*|__[ \t]+[^_\n]+?__|__[^_\n]+?[ \t]+__|\*[ \t]+[^\*\n]+?\*|\*[^\*\n]+?[ \t]+\*|_[ \t]+[^_\n]+?_|_[^_\n]+?[ \t]+_)(?:$|\s|[.,;:!?])"
+    and t.capture = "(\*\*[ \t]+[^\*\n]+?\*\*|\*\*[^\*\n]+?[ \t]+\*\*|__[ \t]+[^_\n]+?__|__[^_\n]+?[ \t]+__|\*[ \t]+[^\*\n]+?\*|\*[^\*\n]+?[ \t]+\*|_[ \t]+[^_\n]+?_|_[^_\n]+?[ \t]+_)";
+emit t suppress comments("MD037", "no-space-in-emphasis") from "markdown/markdownlint/directives";

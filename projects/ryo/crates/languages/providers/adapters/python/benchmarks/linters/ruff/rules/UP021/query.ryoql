@@ -1,0 +1,7 @@
+match kw: keyword {
+    arg: a: element identifier,
+    parent element "call-arguments" {
+        parent call { func: f: name | attribute }
+    }
+} where f.qualified_name = "subprocess.run" and kw.static_name = "universal_newlines";
+emit a suppress comments("UP021") from "python/ruff/noqa-directives";

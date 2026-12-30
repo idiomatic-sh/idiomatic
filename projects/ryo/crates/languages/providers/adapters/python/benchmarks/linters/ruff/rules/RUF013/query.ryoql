@@ -1,0 +1,173 @@
+match element "parameter-with-default" {
+    last has def_val: constant where def_val.text = "None",
+    first has p: arg {
+        annotation: ann: name | attribute
+    }
+} where p.end < def_val.start
+  and ann.qualified_name matches "^(?:builtins|typing|typing_extensions|collections|pathlib|datetime|re|os|sys|io|decimal|fractions|uuid|enum|functools|itertools|json|logging|math|random|socket|subprocess|threading|time|types|urllib)[.]"
+  and ann.qualified_name not in [
+      "typing.Optional", "typing_extensions.Optional",
+      "typing.Any", "typing_extensions.Any",
+      "builtins.object", "typing.Hashable", "typing_extensions.Hashable",
+      "collections.abc.Hashable"
+  ];
+emit ann suppress comments("RUF013") from "python/ruff/noqa-directives";
+
+match element "parameter-with-default" {
+    last has def_val: constant where def_val.text = "None",
+    first has p: arg {
+        annotation: ann: subscript {
+            first value: base: name | attribute,
+            not exists contains nc: constant where nc.text = "None"
+        }
+    }
+} where p.end < def_val.start
+  and base.qualified_name matches "^(?:builtins|typing|typing_extensions|collections|pathlib|datetime|re|os|sys|io|decimal|fractions|uuid|enum|functools|itertools|json|logging|math|random|socket|subprocess|threading|time|types|urllib)[.]"
+  and base.qualified_name not in [
+      "typing.Optional", "typing_extensions.Optional",
+      "typing.Annotated", "typing_extensions.Annotated"
+  ];
+emit ann suppress comments("RUF013") from "python/ruff/noqa-directives";
+
+match element "parameter-with-default" {
+    last has def_val: constant where def_val.text = "None",
+    first has p: arg {
+        annotation: subscript {
+            first value: base: name | attribute,
+            slice: tuple { elts: ann: name | attribute }
+        }
+    }
+} where p.end < def_val.start
+  and base.qualified_name in ["typing.Annotated", "typing_extensions.Annotated"]
+  and ann.field_index = 0
+  and ann.qualified_name matches "^(?:builtins|typing|typing_extensions|collections|pathlib|datetime|re|os|sys|io|decimal|fractions|uuid|enum|functools|itertools|json|logging|math|random|socket|subprocess|threading|time|types|urllib)[.]"
+  and ann.qualified_name not in [
+      "typing.Optional", "typing_extensions.Optional",
+      "typing.Any", "typing_extensions.Any",
+      "builtins.object", "typing.Hashable", "typing_extensions.Hashable",
+      "collections.abc.Hashable"
+  ];
+emit ann suppress comments("RUF013") from "python/ruff/noqa-directives";
+
+match element "parameter-with-default" {
+    last has def_val: constant where def_val.text = "None",
+    first has p: arg {
+        annotation: subscript {
+            first value: base: name | attribute,
+            slice: tuple {
+                elts: subscript {
+                    first value: base2: name | attribute,
+                    slice: tuple { elts: ann: "bin-op" }
+                }
+            }
+        }
+    }
+} where p.end < def_val.start
+  and base.qualified_name in ["typing.Annotated", "typing_extensions.Annotated"]
+  and base2.qualified_name in ["typing.Annotated", "typing_extensions.Annotated"]
+  and ann.field_index = 0
+  and ann.op = "|";
+emit ann suppress comments("RUF013") from "python/ruff/noqa-directives";
+
+match element "parameter-with-default" {
+    last has def_val: constant where def_val.text = "None",
+    first has p: arg {
+        annotation: subscript {
+            first value: base: name | attribute,
+            slice: tuple { elts: ann: "bin-op" }
+        }
+    }
+} where p.end < def_val.start
+  and base.qualified_name in ["typing.Annotated", "typing_extensions.Annotated"]
+  and ann.field_index = 0
+  and ann.op = "|";
+emit ann suppress comments("RUF013") from "python/ruff/noqa-directives";
+
+match element "parameter-with-default" {
+    last has def_val: constant where def_val.text = "None",
+    first has p: arg {
+        annotation: ann: "bin-op" {
+            not exists contains nc: constant where nc.text = "None"
+        }
+    }
+} where p.end < def_val.start and ann.op = "|";
+emit ann suppress comments("RUF013") from "python/ruff/noqa-directives";
+
+match element "parameter-with-default" {
+    last has def_val: constant where def_val.text = "None",
+    first has p: arg {
+        annotation: constant {
+            has ann: name | attribute
+        }
+    }
+} where p.end < def_val.start
+  and ann.qualified_name matches "^(?:builtins|typing|typing_extensions|collections|pathlib|datetime|re|os|sys|io|decimal|fractions|uuid|enum|functools|itertools|json|logging|math|random|socket|subprocess|threading|time|types|urllib)[.]"
+  and ann.qualified_name not in [
+      "typing.Optional", "typing_extensions.Optional",
+      "typing.Any", "typing_extensions.Any",
+      "builtins.object", "typing.Hashable", "typing_extensions.Hashable",
+      "collections.abc.Hashable"
+  ];
+emit ann suppress comments("RUF013") from "python/ruff/noqa-directives";
+
+match element "parameter-with-default" {
+    last has def_val: constant where def_val.text = "None",
+    first has p: arg {
+        annotation: constant {
+            has ann: subscript {
+                first value: base: name | attribute,
+                not exists contains nc: constant where nc.text = "None"
+            }
+        }
+    }
+} where p.end < def_val.start
+  and base.qualified_name matches "^(?:builtins|typing|typing_extensions|collections|pathlib|datetime|re|os|sys|io|decimal|fractions|uuid|enum|functools|itertools|json|logging|math|random|socket|subprocess|threading|time|types|urllib)[.]"
+  and base.qualified_name not in [
+      "typing.Optional", "typing_extensions.Optional",
+      "typing.Annotated", "typing_extensions.Annotated"
+  ];
+emit ann suppress comments("RUF013") from "python/ruff/noqa-directives";
+
+match element "parameter-with-default" {
+    last has def_val: constant where def_val.text = "None",
+    first has p: arg {
+        annotation: constant {
+            has ann: "bin-op" {
+                not exists contains nc: constant where nc.text = "None"
+            }
+        }
+    }
+} where p.end < def_val.start and ann.op = "|";
+emit ann suppress comments("RUF013") from "python/ruff/noqa-directives";
+
+match ann: subscript | "bin-op" {
+    contains c: constant where c.text = "None"
+};
+exclude ann;
+
+match ann: subscript | "bin-op" {
+    contains s: constant { contains token string }
+} where ((s.string_decoded = "None") or (s.string_decoded excludes "^[ \t]*[a-zA-Z_]"));
+exclude ann;
+
+match ann: subscript {
+    first value: uv: name | attribute,
+    slice: tuple { elts: t: name }
+} where uv.qualified_name in ["typing.Union", "typing_extensions.Union"]
+  and t.binding_kind in ["variable", "type-alias"];
+exclude ann;
+
+match ann: "bin-op" {
+    contains t: name
+} where ann.op = "|" and t.binding_kind in ["variable", "type-alias"];
+exclude ann;
+
+match ann: subscript | "bin-op" {
+    contains n: name | attribute
+} where n.qualified_name in [
+    "typing.Optional", "typing_extensions.Optional",
+    "typing.Any", "typing_extensions.Any",
+    "builtins.object", "typing.Hashable", "typing_extensions.Hashable",
+    "collections.abc.Hashable"
+];
+exclude ann;

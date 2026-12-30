@@ -1,0 +1,24 @@
+[[cases]]
+name = "unqualified-col-in-join"
+files = { "a.sql" = "SELECT id FROM t AS a INNER JOIN u AS b ON a.id = b.id;\n" }
+expected = [{ file = "a.sql", start = 7, end = 9 }]
+
+[[cases]]
+name = "unqualified-col-in-comma-from"
+files = { "a.sql" = "SELECT id FROM t AS a, u AS b;\n" }
+expected = [{ file = "a.sql", start = 7, end = 9 }]
+
+[[cases]]
+name = "qualified-col-in-join-ok"
+files = { "a.sql" = "SELECT a.id FROM t AS a INNER JOIN u AS b ON a.id = b.id;\n" }
+expected = []
+
+[[cases]]
+name = "unqualified-single-table-ok"
+files = { "a.sql" = "SELECT id FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT id FROM t AS a INNER JOIN u AS b ON a.id = b.id; -- noqa: RF02\n" }
+expected = []

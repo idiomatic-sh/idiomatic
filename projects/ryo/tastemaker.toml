@@ -1,4 +1,13 @@
 tastemaker = "0.3.1"
+rules = [
+  { rule = "idiomatic.ryo.kernel/plan-port-exposes-explain", include = ["crates/kernel/plan/src"], description = "The structural planner interface must expose an `explain` contract returning `PlanProfile` so every lowered RyoQL query can be statically cost-profiled." },
+  { rule = "idiomatic.ryo.engine/direct-match-profiling-contract", include = ["crates/kernel/operators/src/direct_match"], description = "The direct_match contract must expose high-level and granular profiling (`ProgramProfile`, `ExecutionProfile`, `WalkBreakdown`, `MatcherBreakdown`, `execute_profiled`) and forbid dynamic dispatch (`dyn`)." },
+  { rule = "idiomatic.arch/no-mode-flags", include = ["**/*.rs"], exclude = ["**/*_test.rs", "**/*_test/**", "**/test.rs", "**/tests.rs", "**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/fixtures/**", "**/fixtures.rs", "**/acceptance.rs"], description = "Runtime mode/demand/flag toggle parameters and `const ...: bool` mode generics are forbidden across all production Rust; compose static trait adapters or pull-based lazy methods instead." },
+  { rule = "idiomatic.arch/no-underscore-discard", include = ["**/*.rs"], exclude = ["**/*_test.rs", "**/*_test/**", "**/test.rs", "**/tests.rs", "**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/fixtures/**", "**/fixtures.rs", "**/acceptance.rs"], description = "Unused `_ident` bindings/parameters and `let _ = ...` value discards are forbidden across all production Rust." },
+  { rule = "idiomatic.arch/profiling-implementation-required", include = ["**/*.rs"], exclude = ["**/*_test.rs", "**/*_test/**", "**/test.rs", "**/tests.rs", "**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/fixtures/**", "**/fixtures.rs", "**/acceptance.rs"], description = "Every `*ServicePort` service implementation across the workspace must actively record profiling via `self.instruments` and never leave `_instruments` unused." },
+  { rule = "idiomatic.arch/no-default-trait-methods", include = ["**/*.rs"], exclude = ["**/*_test.rs", "**/*_test/**", "**/test.rs", "**/tests.rs", "**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/fixtures/**", "**/fixtures.rs", "**/acceptance.rs"], description = "Default method bodies on traits are forbidden across all production Rust; make trait methods required so every implementation and adapter provides explicit behavior." },
+  { rule = "idiomatic.arch/no-default-impl", include = ["**/*.rs"], exclude = ["**/*_test.rs", "**/*_test/**", "**/test.rs", "**/tests.rs", "**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/fixtures/**", "**/fixtures.rs", "**/acceptance.rs"], description = "`Default` implementations, `#[derive(Default)]`, `#[default]`, and `Default::default()` calls are forbidden across all production Rust; use explicit named constructors and exhaustive struct literals instead." },
+]
 
 [workspace]
 name = "ryo"
@@ -9,29 +18,39 @@ members = [
   "crates/engine",
   "crates/workflows/*",
   "crates/edges/sdk",
-  "crates/languages/interface",
-  "crates/languages/adapters/*",
-  "crates/languages/adapters/*/src",
-  "tools/provider-fixtures",
+  "crates/languages/providers/interface",
+  "crates/languages/providers/adapters/*",
+  "crates/languages/providers/adapters/*/src",
+  "crates/languages/parsers/interface",
+  "crates/languages/parsers/grammars/*",
 ]
 dependencies = [
   { package = "idiomatic.arch", path = "../../tastemaker" },
   { package = "idiomatic.ryo", path = "tastemaker" },
   { package = "idiomatic.ryo.kernel", path = "crates/kernel/tastemaker" },
   { package = "idiomatic.ryo.engine", path = "crates/engine/tastemaker" },
-  { package = "idiomatic.ryo.language", path = "crates/languages/interface/tastemaker" },
+  { package = "idiomatic.ryo.language", path = "crates/languages/providers/interface/tastemaker" },
+  { package = "idiomatic.ryo.parser", path = "crates/languages/parsers/interface/tastemaker" },
 ]
 # Parser fixtures include deliberately malformed source and manifests.
 rules-exclude = [
-  "crates/languages/adapters/*/tests/fixtures/relations/*/input.*",
-  "crates/languages/adapters/*/tests/fixtures/suite/**",
-  "crates/languages/adapters/*/tests/fixtures/corpus/**",
-  "crates/languages/adapters/*/tests/fixtures/spelled/**",
-  "crates/languages/adapters/*/tests/fixtures/standard/**",
-  "crates/languages/adapters/*/tests/fixtures/manifests/packages/**",
-  "crates/languages/adapters/go/tests/fixtures/manifests/workspace/skip/**",
-  "crates/languages/adapters/*/tests/fixtures/manifests/invalid-*/**",
+  "crates/languages/providers/adapters/*/tests/fixtures/relations/*/input.*",
+  "crates/languages/providers/adapters/*/tests/fixtures/suite/**",
+  "crates/languages/providers/adapters/*/tests/fixtures/corpus/**",
+  "crates/languages/providers/adapters/*/tests/fixtures/spelled/**",
+  "crates/languages/providers/adapters/*/tests/fixtures/standard/**",
+  "crates/languages/providers/adapters/*/tests/fixtures/manifests/packages/**",
+  "crates/languages/providers/adapters/go/tests/fixtures/manifests/workspace/skip/**",
+  "crates/languages/providers/adapters/*/tests/fixtures/manifests/invalid-*/**",
 ]
+
+[[specs]]
+spec = "idiomatic.arch/rust-perf"
+include = ["."]
+
+[[specs]]
+spec = "idiomatic.arch/module-simplicity"
+include = ["."]
 
 [[specs]]
 spec = "idiomatic.ryo/workspace"
@@ -47,11 +66,15 @@ include = ["crates"]
 
 [[specs]]
 spec = "idiomatic.ryo.language/language-contract"
-include = ["crates/languages/interface"]
+include = ["crates/languages/providers/interface"]
 
 [[specs]]
 spec = "idiomatic.ryo.language/language-crate"
-include = ["crates/languages/adapters/{lang}"]
+include = ["crates/languages/providers/adapters/{lang}"]
+
+[[specs]]
+spec = "idiomatic.ryo.parser/parser-adapter"
+include = ["crates/languages/parsers/grammars/{lang}"]
 
 [[specs]]
 spec = "idiomatic.ryo.language/linked-providers"
@@ -60,7 +83,3 @@ include = ["crates/edges/sdk"]
 [[specs]]
 spec = "idiomatic.arch/sdk-crate"
 include = ["crates/edges/sdk"]
-
-[[specs]]
-spec = "idiomatic.ryo.language/provider-fixtures"
-include = ["tools/provider-fixtures"]

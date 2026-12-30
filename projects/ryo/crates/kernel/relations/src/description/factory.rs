@@ -1,9 +1,10 @@
-//! Bind the description reader to the caller's recorder.
+//! Bind the description capability service to caller-selected instrumentation.
+
 use super::interface::DescriptionServicePort;
 use super::service::DescriptionService;
 use instrumentation::Instruments;
 
-/// Construct the measured description reader.
-pub fn new(instruments: impl Instruments) -> impl DescriptionServicePort + Clone + Send + Sync {
+/// Construct the description capability service.
+pub(crate) fn new(instruments: impl Instruments) -> impl DescriptionServicePort {
     DescriptionService::new(instruments)
 }

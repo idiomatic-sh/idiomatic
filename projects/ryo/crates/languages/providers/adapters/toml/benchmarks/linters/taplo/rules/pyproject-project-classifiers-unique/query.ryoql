@@ -1,0 +1,5 @@
+match s: string {
+    parent a: array where a.qualified_name = "project.classifiers",
+    after string by expression_key
+} where s.file matches "(?:^|/)pyproject\.toml$";
+emit s;

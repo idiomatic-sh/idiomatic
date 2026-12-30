@@ -1,0 +1,5 @@
+match s: "import-spec" {
+    name: alias: "package-identifier",
+    path: p: "interpreted-string-literal" | "raw-string-literal"
+} where (p.string_decoded = alias.static_name or p.string_decoded ends_with concat("/", alias.static_name));
+emit s suppress comments("redundant-import-alias") from "go/revive/revive-directives";

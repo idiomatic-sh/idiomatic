@@ -1,0 +1,9 @@
+match a: alias;
+emit a suppress comments("anchors") from "yaml/yamllint/yamllint-directives";
+
+match a: alias {
+    ancestor document {
+        contains anc: anchor
+    }
+} where anc.static_name = a.static_name and anc.start < a.start;
+exclude a;

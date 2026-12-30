@@ -1,0 +1,21 @@
+match s: select {
+    count(has "select-item") > 1,
+    has sel: token keyword where sel.matches = "(?i)^select$",
+    first has item: "select-item"
+} where item.start_line = sel.start_line;
+emit s suppress comments("LT09") from "sql/sqlfluff/sqlfluff-directives";
+
+match s: select {
+    count(has "select-item") > 1,
+    has i2: "select-item" {
+        last after i1: "select-item"
+    }
+} where i2.start_line = i1.end_line;
+emit s suppress comments("LT09") from "sql/sqlfluff/sqlfluff-directives";
+
+match s: select {
+    count(has "select-item") = 1,
+    has sel: token keyword where sel.matches = "(?i)^select$",
+    first has item: "select-item"
+} where item.start_line != sel.start_line;
+emit s suppress comments("LT09") from "sql/sqlfluff/sqlfluff-directives";

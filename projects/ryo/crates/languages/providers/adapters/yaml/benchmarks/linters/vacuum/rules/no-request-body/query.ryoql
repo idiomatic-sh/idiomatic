@@ -1,0 +1,22 @@
+match pair: "block-mapping-pair" | "flow-pair" {
+    parent "block-mapping" | "flow-mapping" {
+        parent "block-node" | "flow-node" {
+            parent "block-mapping-pair" | "flow-pair" {
+                parent "block-mapping" | "flow-mapping" {
+                    parent "block-node" | "flow-node" {
+                        parent paths_p: "block-mapping-pair" | "flow-pair" {
+                            parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } }
+                        } where paths_p.static_name = "paths"
+                    }
+                }
+            }
+        }
+    },
+    key: k: "flow-node" | "block-node",
+    value: "block-node" | "flow-node" {
+        has "block-mapping" | "flow-mapping" {
+            has rb: "block-mapping-pair" | "flow-pair" where rb.static_name = "requestBody"
+        }
+    }
+} where pair.static_name in ["get", "delete"];
+emit k;

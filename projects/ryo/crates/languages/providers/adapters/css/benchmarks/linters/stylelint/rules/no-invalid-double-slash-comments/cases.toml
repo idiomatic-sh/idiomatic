@@ -1,0 +1,29 @@
+[[cases]]
+name = "double-slash-before-rule"
+files = { "a.css" = "// comment\na { color: red; }\n" }
+expected = [{ file = "a.css", start = 0, end = 2 }]
+
+[[cases]]
+name = "double-slash-after-selector-comma"
+files = { "a.css" = "a, // b\nc { color: red; }\n" }
+expected = [{ file = "a.css", start = 3, end = 5 }]
+
+[[cases]]
+name = "double-slash-before-declaration-prop"
+files = { "a.css" = "a {\n  //color: red;\n}\n" }
+expected = [{ file = "a.css", start = 6, end = 8 }]
+
+[[cases]]
+name = "url-with-double-slash-ok"
+files = { "a.css" = "a { background: url(https://example.com); }\n" }
+expected = []
+
+[[cases]]
+name = "standard-block-comment-ok"
+files = { "a.css" = "/* comment */\na { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "a {\n  //color: red; /* stylelint-disable-line no-invalid-double-slash-comments */\n}\n" }
+expected = []

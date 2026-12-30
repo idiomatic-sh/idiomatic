@@ -1,0 +1,14 @@
+[[cases]]
+name = "value-waitgroup-param"
+files = { "a.go" = "package p\n\nimport \"sync\"\n\nfunc f(wg sync.WaitGroup) { _ = wg }\n" }
+expected = [{ file = "a.go", start = 33, end = 50 }]
+
+[[cases]]
+name = "pointer-waitgroup-param-ok"
+files = { "a.go" = "package p\n\nimport \"sync\"\n\nfunc f(wg *sync.WaitGroup) { wg.Done() }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nimport \"sync\"\n\n//revive:disable-next-line:waitgroup-by-value\nfunc f(wg sync.WaitGroup) { _ = wg }\n" }
+expected = []

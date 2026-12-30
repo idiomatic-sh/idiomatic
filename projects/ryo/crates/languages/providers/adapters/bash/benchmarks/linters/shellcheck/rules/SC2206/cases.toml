@@ -1,0 +1,17 @@
+[[cases]]
+name = "unquoted-var-in-array"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=\"$1\"\narr=( $x )\necho \"${arr[0]}\"\n" }
+expected = [{ rule = "SC2206", file = "case.sh", start = 25, end = 27 }]
+
+[[cases]]
+name = "quoted-var-in-array-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=\"$1\"\narr=( \"$x\" )\necho \"${arr[0]}\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=\"$1\"\n# shellcheck disable=SC2206\narr=( $x )\necho \"${arr[0]}\"\n" }
+expected = []

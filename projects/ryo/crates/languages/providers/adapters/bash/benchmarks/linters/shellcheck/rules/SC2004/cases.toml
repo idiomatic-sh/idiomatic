@@ -1,0 +1,23 @@
+[[cases]]
+name = "dollar-in-arithmetic"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\na=1\necho $(( $a + 1 ))\n" }
+expected = [{ rule = "SC2004", file = "case.sh", start = 25, end = 27 }]
+
+[[cases]]
+name = "bare-var-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\na=1\necho $(( a + 1 ))\n" }
+expected = []
+
+[[cases]]
+name = "positional-param-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho $(( $1 + 1 ))\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\na=1\n# shellcheck disable=SC2004\necho $(( $a + 1 ))\n" }
+expected = []

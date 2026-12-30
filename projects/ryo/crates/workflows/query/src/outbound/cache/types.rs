@@ -1,358 +1,199 @@
-//! Plain data types crossing the `cache` port boundary.
-use super::constants::{
-    CACHE_CORRUPT_OUTCOME, CACHE_EMPTY_OUTCOME, CACHE_KEEP_ENCODE_POINT, CACHE_KEEP_IO_POINT,
-    CACHE_KEEP_POINT, CACHE_LOADED_OUTCOME, CACHE_READ_DECODE_POINT, CACHE_READ_IO_POINT,
-    CACHE_READ_POINT, CACHE_REFUSED_OUTCOME, CACHE_SCOPES_COUNT, CACHE_UNCHANGED_OUTCOME,
-    CACHE_UNREADABLE_OUTCOME, CACHE_WRITTEN_OUTCOME, KEPT_KEY_BYTES,
-};
-use instrumentation::{CountName, OutcomeName, PointName};
-use std::fmt::{Display, Formatter, Result as FmtResult};
-use std::path::{Path, PathBuf};
+//! Plain data types exchanged across the warm-cache outbound port.
 
-/// A 16-byte digest key identifying a cached scope or file record.
-#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct KeptKey(pub [u8; KEPT_KEY_BYTES]);
+use ryo_language::{ByteSpan, Flag, SyntaxAcceptance};
+use ryo_operators::direct_match::schema::DirectHit;
+use std::path::PathBuf;
+use std::sync::Arc;
 
-impl From<[u8; KEPT_KEY_BYTES]> for KeptKey {
-    fn from(bytes: [u8; KEPT_KEY_BYTES]) -> Self {
-        Self(bytes)
-    }
+/// Domain-separated 32-byte fingerprint identifying one sealed program's warm cache file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct CacheProgramDigest(pub(crate) [u8; 32]);
+
+/// Count of compiled rules enforced during cache hit validation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct CacheRuleLimit(pub(crate) usize);
+
+/// Count of vocabulary syntax kinds enforced during cache hit validation (`0` when unbounded).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct CacheKindLimit(pub(crate) usize);
+
+/// Validated hit-identity domain enforced when decoding or inserting warm-cache outcomes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct CacheDomainBounds {
+    /// Number of compiled rules (`DirectHit::rule.0 < rule_count.0`).
+    pub(crate) rule_count: CacheRuleLimit,
+    /// Number of vocabulary syntax kinds (`DirectHit::id.kind < kind_count.0`, or `0` when unbounded).
+    pub(crate) kind_count: CacheKindLimit,
 }
 
-impl From<KeptKey> for [u8; KEPT_KEY_BYTES] {
-    fn from(key: KeptKey) -> Self {
-        key.0
-    }
-}
+/// Byte count capacity or estimate used across warm-cache boundaries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct CacheByteCount(pub(crate) u64);
 
-impl AsRef<[u8]> for KeptKey {
-    fn as_ref(&self) -> &[u8] {
-        &self.0
-    }
-}
+/// Maximum byte size cap for a packed cache file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct CacheFileByteCap(pub(crate) usize);
 
-/// Opaque framed bytes kept for a whole request or a single file.
-#[derive(Clone, Debug, Default, Hash, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct KeptRecord(pub Box<[u8]>);
+/// Maximum entry count cap for a packed cache table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct CacheEntryCap(pub(crate) usize);
 
-impl From<Vec<u8>> for KeptRecord {
-    fn from(bytes: Vec<u8>) -> Self {
-        Self(bytes.into_boxed_slice())
-    }
-}
+/// Maximum hit or diagnostic count cap for a single cached file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct CacheFileHitCap(pub(crate) usize);
 
-impl From<Box<[u8]>> for KeptRecord {
-    fn from(bytes: Box<[u8]>) -> Self {
-        Self(bytes)
-    }
-}
+/// Maximum UTF-8 byte length cap for cached file paths or module names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct CachePathByteCap(pub(crate) usize);
 
-impl AsRef<[u8]> for KeptRecord {
-    fn as_ref(&self) -> &[u8] {
-        &self.0
-    }
-}
-
-/// One borrowed byte slice framed inside a record.
+/// Hard resource and retention limits enforced during cache decoding, merging, and encoding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct RecordBytes<'a>(pub &'a [u8]);
-
-impl<'a> From<&'a [u8]> for RecordBytes<'a> {
-    fn from(bytes: &'a [u8]) -> Self {
-        Self(bytes)
-    }
+pub(crate) struct CacheLimits {
+    /// Maximum serialized cache file size in bytes.
+    pub(crate) file_bytes: CacheFileByteCap,
+    /// Maximum retained entries stored in one cache table.
+    pub(crate) entries: CacheEntryCap,
+    /// Maximum hits or diagnostics permitted for a single cached file.
+    pub(crate) hits_per_file: CacheFileHitCap,
+    /// Maximum UTF-8 path or module length in bytes.
+    pub(crate) path_bytes: CachePathByteCap,
 }
 
-impl AsRef<[u8]> for RecordBytes<'_> {
-    fn as_ref(&self) -> &[u8] {
-        self.0
-    }
-}
-
-/// Accumulator buffer for length-prefixed record fields.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct RecordWriter(pub Vec<u8>);
-
-impl From<Vec<u8>> for RecordWriter {
-    fn from(bytes: Vec<u8>) -> Self {
-        Self(bytes)
-    }
-}
-
-impl AsRef<[u8]> for RecordWriter {
-    fn as_ref(&self) -> &[u8] {
-        &self.0
-    }
-}
-
-/// Findings kept for one request scope.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct KeptScope {
-    /// Whole-request record covering per-file and cross-file answers.
-    pub whole: KeptRecord,
-}
-
-/// One keyed request scope entry within a [`Kept`] snapshot.
+/// Backing directory configuration for warm-cache persistence.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct KeptEntry {
-    /// Scope key identifying the request configuration and inventory.
-    pub key: KeptKey,
-    /// Whole-request record retained under `key`.
-    pub scope: KeptScope,
+pub(crate) enum CacheStorage {
+    /// Warm caching is disabled.
+    Disabled,
+    /// Persist one packed cache file per program digest inside this directory.
+    Directory(PathBuf),
 }
 
-/// Whether a [`super::interface::CacheOutboundPort`] retains and serves entries or discards all writes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CachePersistence {
-    /// Store reads and keeps findings entries.
-    Active,
-    /// No-op discard store (`cache::off()`): skips content hashing and scope-key derivation.
-    Discard,
-}
-
-/// Whole cache snapshot as a plain value: retained scopes ordered least recent first.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Kept {
-    /// Retained scopes ordered from oldest to newest.
-    pub scopes: Vec<KeptEntry>,
-}
-
-/// Result of looking up a scope key in a [`Kept`] snapshot.
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ScopeLookup<'k> {
-    /// Matching retained scope.
-    Found(&'k KeptScope),
-    /// No scope retained under the requested key.
-    Missing,
-}
-
-/// Root directory containing the `.ryo_cache/findings.bin` file store.
-#[derive(Clone, Debug, Hash, PartialEq, Eq)]
-pub(crate) struct CacheDirectory(pub PathBuf);
-
-impl From<PathBuf> for CacheDirectory {
-    fn from(path: PathBuf) -> Self {
-        Self(path)
-    }
-}
-
-impl AsRef<Path> for CacheDirectory {
-    fn as_ref(&self) -> &Path {
-        &self.0
-    }
-}
-
-/// Human-readable diagnostic text describing a cache I/O or identity failure.
-#[derive(Clone, Debug, Hash, PartialEq, Eq)]
-pub(crate) struct CacheFailure(pub Box<str>);
-
-impl From<String> for CacheFailure {
-    fn from(message: String) -> Self {
-        Self(message.into_boxed_str())
-    }
-}
-
-impl From<&str> for CacheFailure {
-    fn from(message: &str) -> Self {
-        Self(Box::from(message))
-    }
-}
-
-impl AsRef<str> for CacheFailure {
-    fn as_ref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl Display for CacheFailure {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.write_str(&self.0)
-    }
-}
-
-/// Build identity string scoping on-disk cache entries to one compiled binary.
-#[derive(Clone, Debug, Hash, PartialEq, Eq)]
-pub(crate) struct BuildIdentity(pub Box<str>);
-
-impl From<String> for BuildIdentity {
-    fn from(identity: String) -> Self {
-        Self(identity.into_boxed_str())
-    }
-}
-
-impl From<&str> for BuildIdentity {
-    fn from(identity: &str) -> Self {
-        Self(Box::from(identity))
-    }
-}
-
-impl AsRef<str> for BuildIdentity {
-    fn as_ref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl Display for BuildIdentity {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.write_str(&self.0)
-    }
-}
-
-/// Optional binary build identity scoping a cache store.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) enum BuildIdentityLookup {
-    /// Store is scoped by a resolved binary build identity.
-    Present(BuildIdentity),
-    /// Store is unscoped (e.g. in-memory or discard cache).
-    #[default]
-    Absent,
-}
-
-impl From<Option<BuildIdentity>> for BuildIdentityLookup {
-    fn from(value: Option<BuildIdentity>) -> Self {
-        match value {
-            Some(identity) => Self::Present(identity),
-            None => Self::Absent,
-        }
-    }
-}
-
-impl From<BuildIdentityLookup> for Option<BuildIdentity> {
-    fn from(value: BuildIdentityLookup) -> Self {
-        match value {
-            BuildIdentityLookup::Present(identity) => Some(identity),
-            BuildIdentityLookup::Absent => None,
-        }
-    }
-}
-
-/// How the file cache adapter obtains its binary build identity.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum CacheBuild {
-    /// Identify the running executable once via `object` build-id or binary digest.
-    Running,
-    /// Use an explicit build identity provided by the caller or edge.
-    Explicit(BuildIdentity),
-    /// Report a pre-recorded build identification failure on every store call.
-    Unavailable(CacheFailure),
-}
-
-/// Configuration specifying where the file cache lives and which build owns it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct CacheLocation {
-    /// Directory hosting `findings.bin`.
-    pub directory: CacheDirectory,
-    /// Build identity policy gating reuse across binaries.
-    pub build: CacheBuild,
-}
-
-/// Positional index identifying a request slot within a runnable batch.
-#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct ScopeIndex(pub usize);
-
-impl From<usize> for ScopeIndex {
-    fn from(index: usize) -> Self {
-        Self(index)
-    }
-}
-
-impl From<ScopeIndex> for usize {
-    fn from(index: ScopeIndex) -> Self {
-        index.0
-    }
-}
-
-/// Measuring points recorded by `cache` port adapters.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CachePoint {
-    /// One [`super::interface::CacheOutboundPort::read`] invocation.
-    Read,
-    /// Reading raw bytes from `.ryo_cache/findings.bin`.
-    ReadIo,
-    /// Decoding on-disk bytes into [`Kept`].
-    ReadDecode,
-    /// One [`super::interface::CacheOutboundPort::keep`] invocation.
-    Keep,
-    /// Encoding merged scopes into on-disk bytes.
-    KeepEncode,
-    /// Writing, syncing, and atomically persisting the temporary file.
-    KeepIo,
-}
-
-impl From<CachePoint> for PointName {
-    fn from(point: CachePoint) -> Self {
-        match point {
-            CachePoint::Read => const { instrumentation::point_literal(CACHE_READ_POINT) },
-            CachePoint::ReadIo => const { instrumentation::point_literal(CACHE_READ_IO_POINT) },
-            CachePoint::ReadDecode => {
-                const { instrumentation::point_literal(CACHE_READ_DECODE_POINT) }
-            }
-            CachePoint::Keep => const { instrumentation::point_literal(CACHE_KEEP_POINT) },
-            CachePoint::KeepEncode => {
-                const { instrumentation::point_literal(CACHE_KEEP_ENCODE_POINT) }
-            }
-            CachePoint::KeepIo => const { instrumentation::point_literal(CACHE_KEEP_IO_POINT) },
-        }
-    }
-}
-
-/// Count names recorded by `cache` port adapters.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CacheCount {
-    /// Number of scopes read or written.
-    Scopes,
-}
-
-impl From<CacheCount> for CountName {
-    fn from(count: CacheCount) -> Self {
-        match count {
-            CacheCount::Scopes => const { instrumentation::count_literal(CACHE_SCOPES_COUNT) },
-        }
-    }
-}
-
-/// Outcomes recorded by `cache` port adapters.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CacheOutcome {
-    /// A nonempty snapshot was read.
+/// Result of opening the warm cache for one batch run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum CacheOpenStatus {
+    /// Warm caching was disabled.
+    Disabled,
+    /// Warm caching was enabled and no prior cache file existed on disk.
+    Created,
+    /// Warm caching loaded and verified an existing cache file from disk.
     Loaded,
-    /// An empty snapshot was returned.
-    Empty,
-    /// Reading `findings.bin` failed and degraded to an empty snapshot.
-    Unreadable,
-    /// Decoding `findings.bin` failed and degraded to an empty snapshot.
-    Corrupt,
-    /// Changed bytes were persisted.
-    Written,
-    /// Encoded bytes matched existing content so no write occurred.
-    Unchanged,
-    /// The operation failed with [`super::errors::CacheError`].
-    Refused,
 }
 
-impl From<CacheOutcome> for OutcomeName {
-    fn from(outcome: CacheOutcome) -> Self {
-        match outcome {
-            CacheOutcome::Loaded => {
-                const { instrumentation::outcome_literal(CACHE_LOADED_OUTCOME) }
-            }
-            CacheOutcome::Empty => const { instrumentation::outcome_literal(CACHE_EMPTY_OUTCOME) },
-            CacheOutcome::Unreadable => {
-                const { instrumentation::outcome_literal(CACHE_UNREADABLE_OUTCOME) }
-            }
-            CacheOutcome::Corrupt => {
-                const { instrumentation::outcome_literal(CACHE_CORRUPT_OUTCOME) }
-            }
-            CacheOutcome::Written => {
-                const { instrumentation::outcome_literal(CACHE_WRITTEN_OUTCOME) }
-            }
-            CacheOutcome::Unchanged => {
-                const { instrumentation::outcome_literal(CACHE_UNCHANGED_OUTCOME) }
-            }
-            CacheOutcome::Refused => {
-                const { instrumentation::outcome_literal(CACHE_REFUSED_OUTCOME) }
-            }
-        }
-    }
+/// Repository-relative UTF-8 path stored in a cache key.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct CacheEntryPath(pub(crate) Arc<str>);
+
+/// Logical module identifier stored in a cache key.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct CacheModuleId(pub(crate) Arc<str>);
+
+/// Exact SHA-256 digest of a source file's bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct SourceSha256(pub(crate) [u8; 32]);
+
+/// Content-addressed lookup key for one repository file including file-context metadata.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct CacheKey {
+    /// Repository-relative UTF-8 path.
+    pub(crate) path: CacheEntryPath,
+    /// Exact byte length of the source buffer.
+    pub(crate) source_len: CacheByteCount,
+    /// Exact SHA-256 digest of the source bytes.
+    pub(crate) source_sha256: SourceSha256,
+    /// Whether the file carried executable permission bits.
+    pub(crate) executable: Flag,
+    /// Whether the file was readable on disk.
+    pub(crate) readable: Flag,
+    /// Canonical module identifier when applicable.
+    pub(crate) module: CacheModuleId,
+}
+
+/// Cached Stage-1 outcome for one source file preserving both hits and syntax diagnostics.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CachedOutcome {
+    /// File was rejected by the language parser, retaining any lexical hits and syntax diagnostics.
+    Rejected {
+        /// Deduplicated lexical hits emitted independently of syntax rejection.
+        hits: Arc<[DirectHit]>,
+        /// Parser syntax diagnostic spans collected during rejection.
+        diagnostics: Arc<[ByteSpan]>,
+    },
+    /// File was accepted and emitted these deduplicated hits and diagnostics.
+    Accepted {
+        /// Deduplicated structural findings emitted for this file.
+        hits: Arc<[DirectHit]>,
+        /// Any non-fatal diagnostics collected during parsing.
+        diagnostics: Arc<[ByteSpan]>,
+    },
+}
+
+/// Lightweight probe result allowing callers to reserve memory budget before decoding large hits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CacheProbe {
+    /// Exact key hit with estimated decoded payload size in bytes.
+    Hit {
+        /// Estimated RAM bytes required to decode this entry's hits and diagnostics.
+        estimated_decode_bytes: CacheByteCount,
+    },
+    /// No cached entry matched this key.
+    Miss,
+}
+
+/// One decoded chunk or completion returned while streaming an entry out of the warm cache.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CacheReplayStep {
+    /// Intermediate chunk of hits (`<= REPLAY_STREAM_CHUNK_HITS` elements).
+    Chunk(Vec<DirectHit>),
+    /// Final completion with acceptance, remaining tail hits, and diagnostics.
+    Complete {
+        /// Honest syntax acceptance stored in the cache entry.
+        acceptance: SyntaxAcceptance,
+        /// Remaining tail hits completing this file's replay.
+        tail_hits: Vec<DirectHit>,
+        /// Decoded diagnostic spans.
+        diagnostics: Vec<ByteSpan>,
+    },
+}
+
+/// Request opening a warm-cache session for one sealed program digest and identity domain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CacheOpenRequest {
+    /// Domain-separated SHA-256 fingerprint of the sealed program.
+    pub(crate) fingerprint: CacheProgramDigest,
+    /// Validated hit-identity domain enforced on read and write.
+    pub(crate) domain: CacheDomainBounds,
+}
+
+/// Opaque handle identifying one open warm-cache batch session inside an adapter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct BatchToken(pub(crate) u64);
+
+/// Opaque handle identifying one active chunked replay reader inside a batch session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct ReplayToken(pub(crate) u64);
+
+/// Opaque handle identifying one active per-file hit-spill writer inside a batch session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct SpillToken(pub(crate) u64);
+
+/// Opened warm-cache batch metadata returned by `CacheOutboundPort::open_batch`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct CacheBatchOpened {
+    /// Opaque token passed to subsequent probe, replay, spill, record, and flush operations.
+    pub(crate) token: BatchToken,
+    /// Whether the warm cache was disabled, newly created cold, or loaded from disk.
+    pub(crate) status: CacheOpenStatus,
+    /// Whether warm-cache lookups and writes are active for this batch.
+    pub(crate) active: Flag,
+}
+
+/// Final completion metadata when committing a streamed mega-hit spill into the cache session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StreamSpillCommit {
+    /// Content-addressed key of the completed file.
+    pub(crate) key: CacheKey,
+    /// Honest syntax acceptance verdict for the file.
+    pub(crate) acceptance: SyntaxAcceptance,
+    /// Collected syntax or semantic diagnostics for the file.
+    pub(crate) diagnostics: Vec<ByteSpan>,
 }

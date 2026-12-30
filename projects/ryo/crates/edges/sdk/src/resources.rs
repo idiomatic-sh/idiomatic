@@ -1,3 +1,3 @@
-//! What a user of the product calls: `<resource>::<entry>`, one module per resource.
+//! Top-level SDK resource modules.
 
 pub mod query;

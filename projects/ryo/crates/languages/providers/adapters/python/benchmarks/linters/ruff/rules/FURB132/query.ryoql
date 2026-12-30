@@ -1,0 +1,175 @@
+const SET_TYPES = [
+    "builtins.set", "typing.Set", "typing_extensions.Set", "_typeshed.Set",
+    "typing.MutableSet", "typing_extensions.MutableSet",
+    "collections.abc.MutableSet", "_typeshed.MutableSet"
+];
+
+const PURE_EMPTY_CONSTRUCTORS = [
+    "builtins.list", "builtins.tuple", "builtins.set", "builtins.dict", "builtins.frozenset"
+];
+
+pattern set_val = set {}
+                | "set-comp" {}
+                | call { func: sf: name | attribute where sf.qualified_name = "builtins.set" }
+                | "if-exp" { body: set | "set-comp", orelse: set | "set-comp" };
+
+pattern set_ann = sf: name | attribute where sf.qualified_name in @SET_TYPES
+                | subscript { first value: sf: name | attribute where sf.qualified_name in @SET_TYPES };
+
+pattern set_decl_var = sb: name { parent assign { value: @set_val } }
+                     | sb: name { parent "named-expr" { value: @set_val } }
+                     | sb: name { parent "ann-assign" { annotation: @set_ann } };
+
+pattern remove_if_base = c: call {
+    func: attribute {
+        attr: a: element identifier where a.text = "remove"
+    },
+    not exists contains outside(call) keyword,
+    first contains outside(call) k2: except keyword {
+        not exists before except keyword,
+        parent element "call-arguments"
+    },
+    parent expr {
+        parent stmt: if {
+            not exists orelse: _,
+            not exists orelse: element "elif-else-clause",
+            count(body: _) = 1,
+            test: cmp: compare {
+                count(comparators: _) = 1,
+                has in_tok: token "name-token" where in_tok.text = "in",
+                not exists has not_tok: token "name-token" where not_tok.text = "not",
+                left: k1: _,
+                first comparators: s1: name
+            }
+        }
+    }
+};
+
+pattern remove_if_empty_ctor = c: call {
+    func: attribute {
+        attr: a: element identifier where a.text = "remove"
+    },
+    not exists contains outside(call) keyword,
+    first contains k2: call {
+        func: cf2: name,
+        not exists contains outside(call) _ { parent element "call-arguments" },
+        not exists before except keyword,
+        parent element "call-arguments" { parent c2: call }
+    },
+    parent expr {
+        parent stmt: if {
+            not exists orelse: _,
+            not exists orelse: element "elif-else-clause",
+            count(body: _) = 1,
+            test: cmp: compare {
+                count(comparators: _) = 1,
+                has in_tok: token "name-token" where in_tok.text = "in",
+                not exists has not_tok: token "name-token" where not_tok.text = "not",
+                left: k1: call {
+                    func: cf1: name,
+                    not exists contains _ { parent element "call-arguments" }
+                },
+                first comparators: s1: name
+            }
+        }
+    }
+};
+
+match @remove_if_base {
+    func: attribute { value: s2: name { declaration @set_decl_var } }
+} where s1.binding_id = s2.binding_id
+  and s1.binding_state = "unique-declaration"
+  and s1.binding_writes = 0
+  and k2.field_index = 0
+  and k1.expression_pure = 1
+  and k1.expression_key = k2.expression_key;
+emit stmt suppress comments("FURB132") from "python/ruff/noqa-directives";
+
+match @remove_if_base {
+    func: attribute { value: s2: name { declaration p: arg { annotation: @set_ann } } }
+} where s1.binding_id = s2.binding_id
+  and k2.field_index = 0
+  and k1.expression_pure = 1
+  and k1.expression_key = k2.expression_key;
+emit stmt suppress comments("FURB132") from "python/ruff/noqa-directives";
+
+match @remove_if_base {
+    func: attribute {
+        first value: s2: name {
+            declaration sb: name {
+                parent tuple | list {
+                    parent assign { first value: tuple | list | set { elts: sv: set | "set-comp" } }
+                }
+            }
+        }
+    }
+} where sb.field_index = sv.field_index
+  and s1.binding_id = s2.binding_id
+  and s1.binding_state = "unique-declaration"
+  and s1.binding_writes = 0
+  and k2.field_index = 0
+  and k1.expression_pure = 1
+  and k1.expression_key = k2.expression_key;
+emit stmt suppress comments("FURB132") from "python/ruff/noqa-directives";
+
+match @remove_if_base {
+    func: attribute {
+        first value: s2: name {
+            declaration sb: name {
+                parent inner_t: tuple | list {
+                    parent tuple | list {
+                        parent assign { first value: tuple | list { elts: inner_v: tuple | list { elts: sv: set | "set-comp" } } }
+                    }
+                }
+            }
+        }
+    }
+} where inner_t.field_index = inner_v.field_index
+  and sb.field_index = sv.field_index
+  and s1.binding_id = s2.binding_id
+  and s1.binding_state = "unique-declaration"
+  and s1.binding_writes = 0
+  and k2.field_index = 0
+  and k1.expression_pure = 1
+  and k1.expression_key = k2.expression_key;
+emit stmt suppress comments("FURB132") from "python/ruff/noqa-directives";
+
+match @remove_if_empty_ctor {
+    func: attribute { value: s2: name { declaration sb: name { parent assign { value: @set_val } } } }
+} where s1.binding_id = s2.binding_id
+  and s1.binding_state = "unique-declaration"
+  and s1.binding_writes = 0
+  and k2.field_index = 0
+  and c2.start = c.start
+  and cf1.qualified_name in @PURE_EMPTY_CONSTRUCTORS
+  and cf1.binding_state = "builtin"
+  and cf1.qualified_name = cf2.qualified_name;
+emit stmt suppress comments("FURB132") from "python/ruff/noqa-directives";
+
+match stmt: if {
+    test: compare {
+        comparators: s1: name {
+            declaration t2: name {
+                parent asg: assign {
+                    before ann: "ann-assign" { not exists value: _, target: t1: name }
+                }
+            }
+        }
+    }
+} where t1.static_name = t2.static_name and ann.scope_id = asg.scope_id;
+exclude stmt;
+
+match stmt: if { test: compare { left: subscript | "list-comp" | "set-comp" | "dict-comp" | "generator-exp" } };
+exclude stmt;
+
+match stmt: if { test: compare { left: "bin-op" { left: except constant } } };
+exclude stmt;
+
+match stmt: if { test: compare { left: "bin-op" { right: except constant } } };
+exclude stmt;
+
+match stmt: if { test: compare { left: except lambda { contains outside(lambda) subscript | "list-comp" | "set-comp" | "dict-comp" | "generator-exp" } } };
+exclude stmt;
+
+match stmt: if { test: compare { left: lambda { args: arguments { contains subscript | "list-comp" | "set-comp" | "dict-comp" | "generator-exp" } } } };
+exclude stmt;

@@ -1,0 +1,24 @@
+[[cases]]
+name = "uppercase-div-selector"
+files = { "a.css" = "DIV { color: red; }\n" }
+expected = [{ file = "a.css", start = 0, end = 3 }]
+
+[[cases]]
+name = "lowercase-div-selector-ok"
+files = { "a.css" = "div { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "uppercase-class-ignored"
+files = { "a.css" = ".DIV { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "uppercase-attr-ignored"
+files = { "a.css" = "a[href=\"DIV\"] { color: red; }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "DIV { color: red; } /* stylelint-disable-line selector-type-case */\n" }
+expected = []

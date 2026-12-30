@@ -1,0 +1,4 @@
+match i: "import" {
+    before "import" by static_name
+};
+emit i suppress comments("Use fewer imports") from "haskell/hlint/hlint-directives";

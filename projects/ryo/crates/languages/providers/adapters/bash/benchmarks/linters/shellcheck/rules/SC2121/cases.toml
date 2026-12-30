@@ -1,0 +1,17 @@
+[[cases]]
+name = "set-assignment"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nset var=value\n" }
+expected = [{ rule = "SC2121", file = "case.sh", start = 12, end = 25 }]
+
+[[cases]]
+name = "set-options-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nset -euo pipefail\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2121\nset var=value\n" }
+expected = []

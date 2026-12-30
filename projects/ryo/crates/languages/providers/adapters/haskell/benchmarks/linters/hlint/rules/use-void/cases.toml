@@ -1,0 +1,23 @@
+[[cases]]
+name = "seq-pure-unit"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh a = a >> pure ()\n" }
+expected = [{ rule = "use-void", file = "Case.hs", start = 24, end = 36 }]
+
+[[cases]]
+name = "seq-return-unit"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh a = a >> return ()\n" }
+expected = [{ rule = "use-void", file = "Case.hs", start = 24, end = 38 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh a b = a >> b\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use void\" #-}\nmodule Case where\nh a = a >> pure ()\n" }
+expected = []

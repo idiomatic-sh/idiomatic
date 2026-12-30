@@ -1,798 +1,777 @@
-//! Bind caller-selected engine, language, and loader collaborators together with workflow
-//! configuration and instrumentation to construct the unified [`QueryUseCase`].
+//! Composition root wiring RyoQL planners, compilers, direct-match, warm cache, and scheduler.
 
-use crate::application::budget::factory as budget_factory;
-use crate::application::budget::types::BudgetLimit;
-use crate::application::pipeline::concepts::slot_observer::factory as slot_observer_factory;
-use crate::application::pipeline::factory as pipeline_factory;
-use crate::application::pipeline::types::SchedulerVerification;
-use crate::application::pipeline::types::{
-    CorePipelineParts, Engines, Inventory, Loading, PipelineAdmission, PipelineAnswers,
-    PipelineDomain, PipelineRouting, Planning, Reporting, RuleSelection, ScopeKeys, SelectedCache,
-    SelectedCorpus, SelectedRefusal, SelectedRuntime, SelectedSessionReport, SelectedStorage,
-    UnclaimedPolicy,
+use crate::application::batch::errors::BatchError;
+use crate::application::batch::types::{
+    BatchFileBytes, BatchFileIndex, BatchFilePath, CacheSessionHandle, MultiWorkBatch,
+    MultiWorkerRecord, MultiWorkerSummary, ProfileCapture, RetainedSinglePayload,
+    ScreeningStrategy, SingleWorkBatch, SingleWorkSource, SingleWorkerRecord, SingleWorkerSummary,
+    WorkerCacheOrigin, WorkerErrorSlot, WorkerProfileState,
 };
-use crate::application::spread::factory as spread_factory;
-use crate::application::spread::types::ShardCap;
-use crate::domain::admit::factory as admit_factory;
-use crate::domain::admit::interface::AdmitServicePort;
-use crate::domain::answer_codec::concepts::key_inputs::factory as key_inputs_factory;
-use crate::domain::answer_codec::concepts::key_inputs::interface::KeyInputsServicePort;
-use crate::domain::answer_codec::factory as answer_codec_factory;
-use crate::domain::answer_codec::interface::AnswerCodecServicePort;
-use crate::domain::decode::concepts::batch_decode::factory as batch_decode_factory;
-use crate::domain::decode::concepts::batch_decode::interface::BatchDecodeServicePort;
-use crate::domain::decode::factory as decode_factory;
-use crate::domain::pack_cache::concepts::frame_codec::interface::FrameCodecServicePort;
-use crate::domain::pack_cache::concepts::pack_key::interface::PackKeyServicePort;
-use crate::domain::pack_cache::concepts::{
-    call_args_codec, call_codec, frame_codec, operator_codec, pack_key, pack_wire, prefix_codec,
-    prefix_pattern_codec, prepared_codec, program_codec, step_codec,
+use crate::application::compile::interface::CompileServicePort;
+use crate::application::compile::types::{
+    BuiltinFilesSchemaNames, CompileAdapterId, CompileHostedColumnName, CompileHostedRelationName,
+    CompileProviderId, CompileSetting, CompileSettingKey, CompileSettingValue, ProviderCompileMeta,
 };
-use crate::domain::pack_cache::types::{
-    CachedPackRule, EncodedPack, PackBuildIdentity, PackBundle, PackGroup, PackGroupKey,
-    PackVersion,
+use crate::application::stream_sink::errors::StreamSinkError;
+use crate::application::stream_sink::interface::StreamSinkServicePort;
+use crate::application::stream_sink::types::{
+    StreamCacheSession, StreamCommitInput, StreamCommitKey, StreamFileIndex,
 };
-use crate::domain::route::concepts::engine_plan::factory as engine_plan_factory;
-use crate::domain::route::concepts::engine_plan::interface::EnginePlanServicePort;
-use crate::domain::route::factory as route_factory;
-use crate::domain::route::interface::RouteServicePort;
-use crate::inbound::use_cases::query::errors::QueryError;
-use crate::inbound::use_cases::query::factory as query_use_case_factory;
-use crate::inbound::use_cases::query::interface::QueryUseCase;
-use crate::inbound::use_cases::query::types::{
-    Boundary, QueryBuildIdentity, QueryCacheKeepOutcome, QueryCacheSnapshot, QueryKeptScopes,
-    QueryLookup, QueryStore,
+use crate::inbound::use_cases::query::constants::{
+    BUILTIN_FILES_RELATION, EMPTY_MODULE_TEXT, FILES_COL_BYTES, FILES_COL_LINES, FILES_COL_PATH,
+    STREAM_CHUNK_HITS,
+};
+use crate::inbound::use_cases::query::interface::{
+    FileLoaderServicePort, QuerySinkServicePort, QueryUseCase,
 };
 use crate::inbound::use_cases::query::types::{
-    CachePolicy, CacheSelection, CorpusSelection, MemoryPolicy, MemorySelection, QueryConfig,
-    QueryCrossFileWiring, QueryDiagnostic, QueryEvaluateWiring, QueryEvaluation, QueryFiles,
-    QueryHeadingsSelection, QueryLanguages, QueryLocations, QueryPacks, QueryPrograms,
-    QueryProjects, QueryReaders, QuerySources, QueryTransfer, QueryWiring, QueryWorkersSetup,
-    RefusalAttribution, RefusalSelection, SchedulerSelection, SelectedHeadings,
-    SessionReportSelection,
+    AnchorDispatchCount, BatchCache, BatchPath, ByteLength, CacheDisposition, DurationNanos,
+    ExecutionWorkers, FileContextMeta, FileDelivery, FileHitChunk, FileIndex, FileModulePath,
+    QueryModuleSource, QuerySettings, StructuralHitCount, VisitedNodeCount,
 };
-use crate::outbound::cache::adapters::{
-    discard::factory as discard_cache, file::factory as file_cache, memory::factory as memory_cache,
+use crate::outbound::cache::constants::{
+    DEFAULT_MAX_ENTRIES, DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_HITS_PER_FILE, DEFAULT_MAX_PATH_BYTES,
 };
 use crate::outbound::cache::interface::CacheOutboundPort;
-use crate::outbound::cache::types::Kept;
-use crate::outbound::corpus::adapters::{
-    ignore::factory as ignore_corpus, memory::factory as memory_corpus,
+use crate::outbound::cache::types::{
+    BatchToken, CacheByteCount, CacheEntryCap, CacheEntryPath, CacheFileByteCap, CacheFileHitCap,
+    CacheKey, CacheLimits, CacheModuleId, CachePathByteCap, CacheProbe, CacheReplayStep,
+    CacheStorage, CachedOutcome, SourceSha256,
 };
-use crate::outbound::corpus::interface::CorpusOutboundPort;
-use crate::outbound::corpus::types::{CorpusFile, SkippedDirectories};
-use crate::outbound::load::adapters::programs::factory as programs_load;
-use crate::outbound::load::interface::LoadOutboundPort;
-use crate::outbound::load::types::{
-    LoadBuildIdentity, LoadGroup, LoadGroupKey, LoadPackBytes, LoadPackFault, PackCachePolicy,
-    PackKeyBytes,
-};
-use crate::outbound::memory::adapters::sysinfo::factory as sysinfo_memory;
-use crate::outbound::memory::interface::MemoryOutboundPort;
-use crate::outbound::memory::types::SelectedMemory;
-use crate::outbound::path_globs::adapters::globset::factory as globset_globs;
-use crate::outbound::query_headings::adapters::empty::factory as empty_headings;
-use crate::outbound::refusal::adapters::unspanned::factory as unspanned_refusal;
-use crate::outbound::refusal::interface::RefusalOutboundPort;
-use crate::outbound::refusal::types::Refusal;
-use crate::outbound::scheduler::adapters::{
-    rayon_over::factory as rayon_scheduler, sequential::factory as sequential_scheduler,
-};
+use crate::outbound::scheduler::constants::MAX_INFLIGHT_BYTES;
 use crate::outbound::scheduler::interface::SchedulerOutboundPort;
-use crate::outbound::scheduler::types::{SchedulerFailure, SelectedScheduler, WorkersAsked};
-use crate::outbound::session_report::adapters::{
-    check_session_line::factory as check_session_line_report,
-    node_counters_event::factory as node_counters_event_report, off::factory as off_session_report,
+use crate::outbound::scheduler::types::{
+    BudgetLimitBytes, ItemIndex, OpenWorkerState, StepVerdict, WorkerCount, WorkerPolicy,
 };
-use crate::outbound::session_report::interface::SessionReportOutboundPort;
-use core::ops::Deref;
 use instrumentation::Instruments;
-use ryo_engine::answers::interface::AnswersServicePort;
-use ryo_engine::completeness::interface::CompletenessServicePort;
-use ryo_engine::completeness::types::CompletenessParts;
-use ryo_engine::cross_file::concepts::carry::interface::CarryServicePort;
-use ryo_engine::cross_file::concepts::evaluate::factory as evaluate_factory;
-use ryo_engine::cross_file::concepts::evaluate::types::EvaluationServices;
-use ryo_engine::cross_file::concepts::framing::interface::FramingServicePort;
-use ryo_engine::cross_file::concepts::last_reader::interface::LastReaderServicePort;
-use ryo_engine::cross_file::concepts::population::interface::PopulationServicePort;
-use ryo_engine::cross_file::concepts::project_collect::interface::ProjectCollectServicePort;
-use ryo_engine::cross_file::concepts::readiness::interface::ReadinessServicePort;
-use ryo_engine::cross_file::concepts::repeats::interface::RepeatsServicePort;
-use ryo_engine::cross_file::types::CrossFileWorkers;
-
-use ryo_engine::file_lend::interface::FileLendServicePort;
-use ryo_engine::file_visit::interface::FileVisitServicePort;
-use ryo_engine::scan::concepts::catalog_snapshot::interface::CatalogSnapshotServicePort as _;
-use ryo_engine::whole_file_openers::interface::WholeFileOpenersServicePort;
-use ryo_language::author::types::RootPath;
-use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
-use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
-use ryo_operators::run::interface::RunServicePort;
-use ryo_programs::load::interface::LoadServicePort;
-use ryo_programs::load::types::{LoadRequest, LoadedRules, Programs};
-use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort;
-use ryo_programs::program_snapshot::types::{ProgramsRestoreFault, ProgramsSnapshot};
-use ryo_relations::catalog::interface::CatalogServicePort;
-use ryo_relations::description::types::HostedRelation;
-use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
-use ryo_symbols::intern::interface::InternServicePort;
-use ryo_table::table::types::ColumnName;
-use ryo_table::tables::interface::TablesServicePort;
-use ryo_tree::locate::interface::LocateServicePort;
-use ryo_tree::trees::interface::TreesServicePort;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
+use ryo_language::{Flag, NameText, SyntaxAcceptance};
+use ryo_operators::compare::concepts::{compare_compiler, compare_executor};
+use ryo_operators::compare::interface::CompareServicePort;
+use ryo_operators::compare::schema::ExtractedRow;
+use ryo_operators::direct_match::concepts::{
+    compiler as dm_compiler, decision_dag, evaluator, flow_reachability, matcher, screener,
+    token_roots,
+};
+use ryo_operators::direct_match::interface::{
+    DirectHitSinkServicePort, DirectMatchServicePort, DirectMatchStreamServicePort as _,
+};
+use ryo_operators::direct_match::schema::{DirectHit, ExecutionProfile, FileContext};
+use ryo_operators::direct_match::types::{
+    DirectExtractPlan, DirectMatchStreamBind, ProfiledStreamExecutionRequest,
+    StreamExecutionRequest,
+};
+use ryo_operators::walk_runner;
+use ryo_plan::compare_plan::concepts::compare_lowerer;
+use ryo_plan::pattern_lower;
+use ryo_plan::pattern_plan::concepts::pattern_lowerer;
+use ryo_ryoql::pattern::types::PatternLibrary;
+use sha2::{Digest as _, Sha256};
 use std::sync::Arc;
-use std::sync::OnceLock;
 
-/// Build the unified query workflow bound to caller-selected engine, language, and loader
-/// services, pure-data adapter selections, optional refusal/heading callbacks, and instruments.
-///
-/// The implementation and its constructor are private.
-///
-/// ```compile_fail,E0603
-/// use ryo_query::inbound::use_cases::query::use_case::QueryUseCaseImpl;
-/// ```
-#[must_use = "invoke the constructed QueryUseCase"]
-pub fn new<
-    A,
-    Stores,
-    Visit,
-    Lend,
-    Openers,
-    Population,
-    Transfer,
-    Collect,
-    Frame,
-    EvalFrame,
-    Validation,
-    Reuse,
-    Answers,
-    R,
-    W,
-    Policy,
-    Op,
-    OpRef,
-    Locate,
-    Trees,
-    Readers,
-    Dictionaries,
-    Language,
-    Load,
-    Snapshots,
-    Rf,
-    Hd,
-    I,
->(
-    wiring: Inputs<Visit, Lend, Openers, Population, Dictionaries, Language, Load, Snapshots>,
-    cross_wiring: TransferInputs<A, Transfer, Collect, Frame, Readers>,
-    evaluate: EvaluatorInputs<
-        Stores,
-        EvalFrame,
-        Validation,
-        Reuse,
-        Answers,
-        R,
-        Policy,
-        OpRef,
-        Locate,
-        Trees,
-    >,
-    config: QueryConfig,
-    refusal: RefusalSelection<Rf>,
-    headings: QueryHeadingsSelection<Hd>,
-    kit: I,
-) -> impl QueryUseCase
-where
-    I: Instruments,
-    A: Deref<Target = Stores> + Send + Sync,
-    Stores: TablesServicePort + Send + Sync,
-    Population: PopulationServicePort<Instruments = I> + Send + Sync,
-    Population::Population: 'static,
-    Transfer: CarryServicePort<Dictionaries>,
-    Collect: ProjectCollectServicePort,
-    Frame: FramingServicePort<I>,
-    EvalFrame: FramingServicePort<I>,
-    Validation: ReadinessServicePort,
-    Reuse: RepeatsServicePort,
-    Answers: AnswersServicePort + Send + Sync,
-    R: Fn(Stores::Store) -> W + Send + Sync,
-    W: RunServicePort<Stores::Store>,
-    Policy: CompletenessServicePort + Send + Sync,
-    Op: OperatorCatalogServicePort,
-    OpRef: Deref<Target = Op> + Send + Sync,
-    Locate: LocateServicePort + Clone + Send + Sync,
-    Trees: TreesServicePort,
-    Readers: LastReaderServicePort,
-    Dictionaries: InternServicePort<Instruments = I> + Clone,
-    Visit: FileVisitServicePort<Stores>,
-    Visit::Locate: Clone + Send + Sync,
-    Lend: FileLendServicePort<Stores::Store, I>,
-    Openers: WholeFileOpenersServicePort<Instruments = I> + Send + Sync,
-    Language: LanguagePortServicePort<Instruments = I>,
-    Load: LoadServicePort + Send + Sync,
-    Snapshots: ProgramSnapshotServicePort<Instruments = I> + Clone + Send + Sync,
-    Rf: Fn(&RyoQlQuery, &[HostedRelation]) -> RefusalAttribution + Send + Sync,
-    Hd: Fn(&RyoQlQuery) -> Result<Vec<ColumnName>, QueryDiagnostic> + Send + Sync,
-{
-    let memory_probe = build_memory_probe(config.memory, kit.clone());
-    let budget = budget_factory::new(memory_probe.memory, memory_probe.limit, kit.clone());
-    let evaluate = evaluate_factory::new(
-        evaluate.engine.services,
-        evaluate.engine.completeness,
-        evaluate.source.locate,
-        budget.clone(),
-        kit.clone(),
-        wiring.programs.languages.dictionaries.clone(),
-        evaluate.source.trees,
-    );
-    let cross_file_workers = CrossFileWorkers {
-        stores: cross_wiring.transfer.stores,
-        carry: cross_wiring.transfer.carry,
-        project_collect: cross_wiring.projects.project_collect,
-        framing: cross_wiring.projects.readers.framing,
-        evaluate,
-        last_reader: cross_wiring.projects.readers.last_reader,
+struct WorkerLane<DM, H, R> {
+    matcher: DM,
+    hit_sink: H,
+    profile: WorkerProfileState,
+    records: Vec<R>,
+    error: WorkerErrorSlot,
+}
+
+#[derive(Clone, Copy)]
+struct ProfileSnapshot {
+    wall_ns: DurationNanos,
+    nodes: VisitedNodeCount,
+    dispatches: AnchorDispatchCount,
+    hits: StructuralHitCount,
+}
+
+impl ProfileSnapshot {
+    const ZERO: Self = Self {
+        wall_ns: DurationNanos(0_u64),
+        nodes: VisitedNodeCount(0_usize),
+        dispatches: AnchorDispatchCount(0_usize),
+        hits: StructuralHitCount(0_usize),
     };
-    let scheduler = build_scheduler(config.scheduler, kit.clone());
-    let spread = spread_factory::new(
-        scheduler.clone(),
-        ShardCap::from(config.closed_workers),
-        kit.clone(),
-    );
-    let cross_file = ryo_engine::cross_file::factory::new(
-        wiring.files.sources.population,
-        cross_file_workers,
-        wiring.programs.languages.dictionaries,
-        spread,
-        kit.clone(),
-    );
-    let route = route_factory::new::<Stores, Population::Population, Visit::Locate, Openers, I>(
-        wiring.files.sources.openers,
-        kit.clone(),
-    );
-    let scan = ryo_engine::factory::new(
-        ryo_engine::demand::factory::new(kit.clone()),
-        wiring.files.workers.visit,
-        wiring.files.workers.lend,
-        route.scan_family(),
-        kit.clone(),
-    );
-    let load = build_load_adapter(
-        wiring.programs.packs.load,
-        wiring.programs.packs.snapshots,
-        PackCachePolicy::from(config.pack_cache),
-        kit.clone(),
-    );
-    let refusal = select_refusal(refusal, kit.clone());
-    let headings = match headings {
-        QueryHeadingsSelection::Empty => SelectedHeadings::Port(empty_headings::new(kit.clone())),
-        QueryHeadingsSelection::Custom(resolve_headings) => {
-            SelectedHeadings::Custom(resolve_headings)
-        }
-    };
-    let domain = build_pipeline_domain(route, kit.clone());
-    let core = CorePipelineParts {
-        engines: Engines { scan, cross_file },
-        rules: RuleSelection {
-            language: wiring.programs.languages.language,
-            loading: Loading {
-                load,
-                path_globs: globset_globs::new(kit.clone()),
-            },
-        },
-    };
-    let corpus = Arc::new(build_corpus(config.corpus, kit.clone()));
-    let observer_host = slot_observer_factory::new(
-        Arc::clone(&corpus),
-        Arc::clone(&domain.admission.keys.answer_codec),
-        kit.clone(),
-    );
-    let storage = SelectedStorage {
-        inventory: Inventory {
-            corpus,
-            observer_host,
-        },
-        cache: build_cache(config.cache, kit.clone()),
-    };
-    let runtime = SelectedRuntime {
-        reporting: Reporting {
-            session_report: build_session_report(config.session_report, kit.clone()),
-            refusal,
-        },
-        scheduler,
-    };
-    let pipeline = pipeline_factory::new(
-        core,
-        storage,
-        runtime,
-        domain,
-        config.row_keeping,
-        UnclaimedPolicy::from(config.unclaimed),
-        kit.clone(),
-    );
-    let decode = decode_factory::new(ryo_engine::answers::factory::new(kit.clone()), kit.clone());
-    query_use_case_factory::new(pipeline, headings, decode, budget, kit)
-}
 
-/// Single memory probe and effective cap shared across the entire query session.
-struct ConfiguredMemory<M> {
-    /// Memory probe or deterministic fixed readings wrapped once inside `BudgetService`.
-    memory: SelectedMemory<M>,
-    /// Fixed or probe-resolved resident-memory cap.
-    limit: BudgetLimit,
-}
-
-/// Builds the selected scheduler adapter bundle.
-fn build_scheduler(
-    selection: SchedulerSelection,
-    kit: impl Instruments,
-) -> SelectedScheduler<Arc<impl SchedulerOutboundPort>, Arc<impl SchedulerOutboundPort>> {
-    match selection {
-        SchedulerSelection::Sequential => {
-            SelectedScheduler::Sequential(Arc::new(sequential_scheduler::new(kit)))
-        }
-        SchedulerSelection::Rayon(workers) => SelectedScheduler::Rayon(Arc::new(
-            rayon_scheduler::new(WorkersAsked::from(workers.0), kit),
-        )),
-        SchedulerSelection::Unavailable(reason) => {
-            SelectedScheduler::Unavailable(SchedulerFailure::from(reason.0))
-        }
-    }
-}
-
-/// Builds the selected corpus adapter bundle.
-fn build_corpus(
-    selection: CorpusSelection,
-    kit: impl Instruments,
-) -> SelectedCorpus<impl CorpusOutboundPort, impl CorpusOutboundPort> {
-    match selection {
-        CorpusSelection::Disk {
-            root,
-            beside,
-            skipped_directories,
-        } => SelectedCorpus::Disk(
-            ignore_corpus::new(
-                root.clone(),
-                beside.into_iter().map(CorpusFile::from).collect(),
-                SkippedDirectories(skipped_directories),
-                kit,
-            ),
-            root,
-        ),
-        CorpusSelection::DynamicDisk {
-            beside,
-            skipped_directories,
-        } => SelectedCorpus::DynamicDisk(ignore_corpus::new(
-            RootPath::from(String::new()),
-            beside.into_iter().map(CorpusFile::from).collect(),
-            SkippedDirectories(skipped_directories),
-            kit,
-        )),
-        CorpusSelection::Memory { files, inventory } => SelectedCorpus::Memory(memory_corpus::new(
-            files.into_iter().map(CorpusFile::from).collect(),
-            inventory,
-            kit,
-        )),
-    }
-}
-
-/// Builds the selected cache adapter bundle.
-fn build_cache(
-    selection: CacheSelection,
-    kit: impl Instruments,
-) -> SelectedCache<impl CacheOutboundPort, impl CacheOutboundPort, impl CacheOutboundPort> {
-    match CachePolicy::from(selection) {
-        CachePolicy::Discard => SelectedCache::Discard(discard_cache::new(kit)),
-        CachePolicy::Memory => SelectedCache::Memory(memory_cache::new(kit)),
-        CachePolicy::File(location) => SelectedCache::File(file_cache::new(location, kit)),
-    }
-}
-
-/// Builds the selected session-report adapter bundle.
-fn build_session_report(
-    selection: SessionReportSelection,
-    kit: impl Instruments,
-) -> SelectedSessionReport<
-    impl SessionReportOutboundPort,
-    impl SessionReportOutboundPort,
-    impl SessionReportOutboundPort,
-> {
-    match selection {
-        SessionReportSelection::Off => SelectedSessionReport::Off(off_session_report::new(kit)),
-        SessionReportSelection::CheckSessionLine => {
-            SelectedSessionReport::CheckSessionLine(check_session_line_report::new(kit))
-        }
-        SessionReportSelection::NodeCountersEvent => {
-            SelectedSessionReport::NodeCountersEvent(node_counters_event_report::new(kit))
-        }
-    }
-}
-
-/// Builds the single memory probe and effective limit shared across all query operations.
-fn build_memory_probe(
-    selection: MemorySelection,
-    kit: impl Instruments,
-) -> ConfiguredMemory<impl MemoryOutboundPort> {
-    let policy = MemoryPolicy::from(selection);
-    let memory = match policy.memory {
-        SelectedMemory::Port(budget) => SelectedMemory::Port(sysinfo_memory::new(budget, kit)),
-        SelectedMemory::Fixed { budget, resident } => SelectedMemory::Fixed { budget, resident },
-    };
-    ConfiguredMemory {
-        memory,
-        limit: policy.limit,
-    }
-}
-
-/// Assembles the domain services bundle shared by one query pipeline session.
-fn build_pipeline_domain<Rt, I>(
-    route: Rt,
-    kit: I,
-) -> PipelineDomain<
-    PipelineAdmission<
-        impl AdmitServicePort,
-        ScopeKeys<Arc<impl AnswerCodecServicePort>, impl KeyInputsServicePort>,
-    >,
-    QueryPlanning<
-        Rt,
-        impl EnginePlanServicePort,
-        impl CatalogServicePort + Send + Sync,
-        impl BatchDecodeServicePort<Kit = I>,
-    >,
->
-where
-    Rt: RouteServicePort + Clone,
-    I: Instruments,
-{
-    let cat = build_catalog(kit.clone());
-    let admit = admit_factory::new(kit.clone());
-    let answer_codec = Arc::new(answer_codec_factory::new(kit.clone()));
-    let key_inputs = key_inputs_factory::new(answer_codec_factory::new(kit.clone()), kit.clone());
-    let batch_decode = batch_decode_factory::new(
-        decode_factory::new(ryo_engine::answers::factory::new(kit.clone()), kit.clone()),
-        kit.clone(),
-    );
-    let engine_plan = engine_plan_factory::new(
-        build_catalog(kit.clone()),
-        ryo_relations::description::factory::new(kit.clone()),
-        admit_factory::new(kit.clone()),
-        route.clone(),
-        kit.clone(),
-    );
-    let catalog_snapshot =
-        ryo_engine::scan::concepts::catalog_snapshot::factory::new(build_catalog(kit.clone()), kit)
-            .capture();
-    PipelineDomain {
-        admission: PipelineAdmission {
-            admit,
-            keys: ScopeKeys {
-                answer_codec,
-                key_inputs,
-            },
-        },
-        planning: Planning {
-            routing: PipelineRouting { route, engine_plan },
-            answers: PipelineAnswers {
-                catalog: cat,
-                batch_decode,
-                catalog_snapshot,
-            },
-        },
-    }
-}
-
-/// Builds the static relation catalog bound to `kit`.
-fn build_catalog(kit: impl Instruments) -> impl CatalogServicePort + Send + Sync {
-    let desc = ryo_relations::description::factory::new(kit.clone());
-    let vocab = ryo_relations::terms::factory::new(
-        kit.clone(),
-        ryo_relations::terms::collections::vocabularies::declaration_kind::factory::new(
-            kit.clone(),
-        ),
-        ryo_relations::terms::collections::vocabularies::parameter_kind::factory::new(kit.clone()),
-        ryo_relations::terms::collections::vocabularies::value_kind::factory::new(kit.clone()),
-        ryo_relations::terms::collections::vocabularies::mapping_kind::factory::new(kit.clone()),
-        ryo_relations::terms::collections::vocabularies::dependency_kind::factory::new(kit.clone()),
-        ryo_relations::terms::collections::vocabularies::dependency_origin::factory::new(
-            kit.clone(),
-        ),
-    );
-    let cells = ryo_relations::cells::factory::new(kit.clone());
-    let writer = ryo_relations::row_writer::factory::new(kit.clone());
-    let form = ryo_relations::form::factory::new(cells.clone(), writer.clone(), kit.clone());
-    ryo_relations::factory::new(desc, vocab, cells, writer, form, kit)
-}
-
-/// Wires the programs load adapter together with the domain `.ryopack` key and frame codecs.
-fn build_load_adapter<Load, Snap, I>(
-    loader: Load,
-    snapshots: Snap,
-    policy: PackCachePolicy,
-    kit: I,
-) -> impl LoadOutboundPort
-where
-    Load: LoadServicePort + Send + Sync,
-    Snap: ProgramSnapshotServicePort<Instruments = I> + Clone + Send + Sync,
-    I: Instruments,
-{
-    let pack_version = pack_frame_version(&snapshots, &kit);
-    programs_load::new(
-        wrap_programs_loader(loader),
-        policy,
-        build_pack_key_fn(pack_version, kit.clone()),
-        build_pack_encode_fn(snapshots.clone(), kit.clone()),
-        build_pack_decode_fn(snapshots, kit.clone()),
-        kit,
-    )
-}
-
-/// Builds the `.ryopack` key closure locally so its mangled type carries only `<I>`.
-fn build_pack_key_fn(
-    pack_version: PackVersion,
-    kit: impl Instruments,
-) -> impl Fn(&LoadBuildIdentity, &LoadGroup<'_>) -> PackKeyBytes + Send + Sync {
-    let pack_keys =
-        pack_key::factory::new(build_catalog(kit.clone()), build_catalog(kit.clone()), kit);
-    move |build, group| compute_outbound_group_key(&pack_keys, pack_version, build, group)
-}
-
-/// Builds the `.ryopack` encoder closure locally so its mangled type carries only `<Snap, I>`.
-fn build_pack_encode_fn<Snap, I>(
-    snapshots: Snap,
-    kit: I,
-) -> impl Fn(&LoadBuildIdentity, LoadGroupKey, &Programs) -> Result<LoadPackBytes, LoadPackFault>
-+ Send
-+ Sync
-where
-    Snap: ProgramSnapshotServicePort<Instruments = I> + Clone + Send + Sync,
-    I: Instruments,
-{
-    let encoder = build_pack_frame_codec(snapshots, kit);
-    move |build, key, programs| match encoder.encode_pack(
-        &PackBuildIdentity(build.0.clone()),
-        PackGroupKey(key.0),
-        programs,
-    ) {
-        Ok(pack) => Ok(LoadPackBytes(pack.0)),
-        Err(fault) => Err(LoadPackFault::from(fault)),
-    }
-}
-
-/// Builds the `.ryopack` decoder closure locally so its mangled type carries only `<Snap, I>`.
-fn build_pack_decode_fn<Snap, I>(
-    snapshots: Snap,
-    kit: I,
-) -> impl Fn(LoadPackBytes, &LoadBuildIdentity, LoadGroupKey) -> Result<Programs, LoadPackFault>
-+ Send
-+ Sync
-where
-    Snap: ProgramSnapshotServicePort<Instruments = I> + Clone + Send + Sync,
-    I: Instruments,
-{
-    let decoder = build_pack_frame_codec(snapshots, kit);
-    move |bytes, build, key| match decoder.decode_pack(
-        EncodedPack(bytes.0),
-        &PackBuildIdentity(build.0.clone()),
-        PackGroupKey(key.0),
-    ) {
-        Ok(loaded) => Ok(loaded),
-        Err(fault) => Err(LoadPackFault::from(fault)),
-    }
-}
-
-/// Resolves the active `.ryopack` schema version without expanding `FrameCodecService` into callers.
-fn pack_frame_version<Snap, I>(snapshots: &Snap, kit: &I) -> PackVersion
-where
-    Snap: ProgramSnapshotServicePort<Instruments = I> + Clone + Send + Sync,
-    I: Instruments,
-{
-    let codec = build_pack_frame_codec(snapshots.clone(), kit.clone());
-    frame_codec_version(&codec)
-}
-
-/// Bind the refusal policy before constructing the batch.
-fn select_refusal<Rf>(
-    refusal: RefusalSelection<Rf>,
-    kit: impl Instruments,
-) -> SelectedRefusal<
-    impl RefusalOutboundPort,
-    impl Fn(&RyoQlQuery, &[HostedRelation]) -> Refusal + Send + Sync,
->
-where
-    Rf: Fn(&RyoQlQuery, &[HostedRelation]) -> RefusalAttribution + Send + Sync,
-{
-    match refusal {
-        RefusalSelection::Unspanned => SelectedRefusal::Port(unspanned_refusal::new(kit)),
-        RefusalSelection::Custom(explain) => {
-            SelectedRefusal::Custom(move |query: &RyoQlQuery, hosted: &[HostedRelation]| {
-                Refusal::from(explain(query, hosted))
-            })
-        }
-    }
-}
-/// Wraps a `LoadServicePort` into a 1-generic closure so `LoadProgramsAdapter` stays compact.
-fn wrap_programs_loader<Load>(loader: Load) -> impl Fn(LoadRequest<'_>) -> LoadedRules + Send + Sync
-where
-    Load: LoadServicePort + Send + Sync,
-{
-    move |req| loader.load(req)
-}
-
-/// Wraps a `ProgramSnapshotServicePort` into a minimal-generic snapshot restorer.
-fn wrap_restore_programs<Snap, I>(
-    snapshots: Snap,
-) -> impl Fn(ProgramsSnapshot) -> Result<Programs, ProgramsRestoreFault> + Send + Sync
-where
-    Snap: ProgramSnapshotServicePort<Instruments = I> + Send + Sync,
-    I: Instruments,
-{
-    move |snapshot| snapshots.restore_programs(snapshot)
-}
-
-/// Assembles the full domain `.ryopack` frame codec wired to program snapshots.
-fn build_pack_frame_codec<Snap, I>(
-    snapshots: Snap,
-    instruments: I,
-) -> impl FrameCodecServicePort<Instruments = I>
-where
-    Snap: ProgramSnapshotServicePort<Instruments = I> + Clone + Send + Sync,
-    I: Instruments,
-{
-    let catalog = build_catalog(instruments.clone());
-    let wire = pack_wire::factory::new(instruments.clone());
-    let ops = operator_codec::factory::new(wire.clone(), catalog, instruments.clone());
-    let args = call_args_codec::factory::new(wire.clone(), ops.clone(), instruments.clone());
-    let calls = call_codec::factory::new(wire.clone(), ops.clone(), args, instruments.clone());
-    let steps = step_codec::factory::new(wire.clone(), ops.clone(), instruments.clone());
-    let patterns =
-        prefix_pattern_codec::factory::new(wire.clone(), ops.clone(), instruments.clone());
-    let prefixes =
-        prefix_codec::factory::new(wire.clone(), ops.clone(), patterns, instruments.clone());
-    let plans = prepared_codec::factory::new(
-        wire.clone(),
-        ops.clone(),
-        calls.clone(),
-        steps,
-        prefixes,
-        instruments.clone(),
-    );
-    let payload = program_codec::factory::new(
-        wire,
-        ops,
-        calls,
-        plans,
-        snapshots.clone(),
-        instruments.clone(),
-    );
-    frame_codec::factory::new(payload, wrap_restore_programs(snapshots), instruments)
-}
-
-/// Computes the outbound `.ryopack` canonical key bytes for one [`LoadGroup`].
-fn compute_outbound_group_key<K>(
-    keys: &K,
-    version: PackVersion,
-    build: &LoadBuildIdentity,
-    group: &LoadGroup<'_>,
-) -> PackKeyBytes
-where
-    K: PackKeyServicePort,
-{
-    let domain_build = PackBuildIdentity(build.0.clone());
-    let rule_vecs: Vec<Vec<CachedPackRule<'_>>> = group
-        .packs
-        .iter()
-        .map(|pack| {
-            pack.rules
-                .iter()
-                .map(|rule| CachedPackRule {
-                    rule: rule.rule,
-                    role: rule.role,
-                    text: rule.text,
-                    parameters: rule.parameters,
-                    observes: rule.observes,
-                    ordinal: rule.ordinal,
-                    tables: rule.tables,
-                })
-                .collect()
-        })
-        .collect();
-    let bundles: Vec<PackBundle<'_>> = group
-        .packs
-        .iter()
-        .zip(&rule_vecs)
-        .map(|(pack, rules)| PackBundle {
-            modules: pack.modules,
-            rules: rules.as_slice(),
-        })
-        .collect();
-    let domain_group = PackGroup {
-        packs: bundles.as_slice(),
-        hosted: group.hosted,
-        languages: group.languages,
-    };
-    PackKeyBytes(
-        keys.compute_group_key(version, &domain_build, &domain_group)
-            .0,
-    )
-}
-
-/// Reads the associated `VERSION` constant from a concrete [`FrameCodecServicePort`] value.
-const fn frame_codec_version<F>(_codec: &F) -> PackVersion
-where
-    F: FrameCodecServicePort,
-{
-    F::VERSION
-}
-
-impl SchedulerSelection {
-    /// Probe the configured owner and workers.
-    ///
-    /// # Errors
-    /// Returns the selected scheduler's initialization or dispatch error.
-    pub fn verify_scheduler(self, kit: impl Instruments) -> Result<(), QueryError> {
-        SchedulerVerification::from(&build_scheduler(self, kit))
-            .0
-            .map_err(|error| Boundary::from(error).0)
-    }
-}
-
-impl CacheSelection {
-    /// Open the findings store on first use, independently of query execution.
-    #[must_use = "retain the store across requests"]
-    pub fn open(
-        self,
-        kit: impl Instruments,
-    ) -> QueryCacheStore<
-        impl Fn() -> QueryStoreResult<QueryCacheSnapshot> + Send + Sync,
-        impl Fn() -> QueryStoreResult<QueryBuildIdentity> + Send + Sync,
-        impl Fn(QueryKeptScopes) -> QueryStoreResult<QueryCacheKeepOutcome> + Send + Sync,
-    > {
-        let store = Arc::new(OnceLock::new());
-        let get = move || {
-            Arc::clone(store.get_or_init(|| Arc::new(build_cache(self.clone(), kit.clone()))))
+    fn from_state(state: &WorkerProfileState) -> Self {
+        let WorkerProfileState::Detailed(e) = state else {
+            return Self::ZERO;
         };
-        let read = get.clone();
-        let identify = get.clone();
-        QueryStore {
-            lookup: QueryLookup {
-                read: move || {
-                    let cache = read();
-                    Boundary::from((cache.persistence(), cache.read())).0
-                },
-                identity: move || Boundary::from(identify().build_identity()).0,
-            },
-            keep: move |scopes: QueryKeptScopes| {
-                let cache = get();
-                Boundary::from((cache.persistence(), cache.keep(&Kept::from(scopes.0)))).0
-            },
+        Self {
+            wall_ns: DurationNanos(e.walk.total_walk_ns),
+            nodes: VisitedNodeCount(e.nodes_visited.0),
+            dispatches: AnchorDispatchCount(e.anchor_dispatches.0),
+            hits: StructuralHitCount(e.structural_hits.0),
+        }
+    }
+
+    fn delta_since(self, base: Self) -> Self {
+        Self {
+            wall_ns: DurationNanos(self.wall_ns.0.saturating_sub(base.wall_ns.0)),
+            nodes: VisitedNodeCount(self.nodes.0.saturating_sub(base.nodes.0)),
+            dispatches: AnchorDispatchCount(self.dispatches.0.saturating_sub(base.dispatches.0)),
+            hits: StructuralHitCount(self.hits.0.saturating_sub(base.hits.0)),
         }
     }
 }
 
-/// Routing, catalog, and answer services shared across a session.
-type QueryPlanning<R, E, C, D> = Planning<PipelineRouting<R, E>, PipelineAnswers<C, D>>;
+enum PreparedBytes<'a> {
+    Borrowed(ByteSlice<'a>),
+    Owned(BatchFileBytes),
+}
 
-/// Fallible response from the selected store.
-type QueryStoreResult<T> = Result<T, QueryError>;
+struct SinglePreparedFile<'a> {
+    path: &'a BatchFilePath,
+    bytes: PreparedBytes<'a>,
+    byte_count: ByteLength,
+    meta: FileContextMeta,
+    cache_key: StreamCommitKey,
+}
 
-/// Typed operations over a single lazily opened findings store.
-type QueryCacheStore<R, B, W> = QueryStore<QueryLookup<R, B>, W>;
+struct PreparedModules {
+    library: PatternLibrary,
+    settings: Vec<CompileSetting>,
+}
 
-/// Caller-selected services used by the query factory.
-type Inputs<V, L, O, P, D, G, C, S> = QueryWiring<
-    QueryFiles<QueryWorkersSetup<V, L>, QuerySources<O, P>>,
-    QueryPrograms<QueryLanguages<D, G>, QueryPacks<C, S>>,
->;
+fn prepare_single_entry<'a, L: FileLoaderServicePort>(
+    source: &'a SingleWorkSource,
+    loader: &L,
+    cache_session: CacheSessionHandle,
+    idx: ItemIndex,
+) -> Result<SinglePreparedFile<'a>, BatchError> {
+    let (path, bytes, meta) = match source {
+        SingleWorkSource::InMemory(entries) => {
+            let entry = entries.get(idx.0).ok_or(BatchError::LoaderFailed)?;
+            (
+                &entry.entry_path,
+                PreparedBytes::Borrowed(ByteSlice::from(entry.entry_bytes.0.as_slice())),
+                FileContextMeta {
+                    executable: Flag::Lowered,
+                    readable: Flag::Raised,
+                    module: FileModulePath(Box::from(EMPTY_MODULE_TEXT)),
+                },
+            )
+        }
+        SingleWorkSource::Stream(paths) => {
+            let path = paths.get(idx.0).ok_or(BatchError::LoaderFailed)?;
+            let loaded = loader
+                .load_file(FileIndex(idx.0), &BatchPath(path.0.clone()))
+                .map_err(|_| BatchError::LoaderFailed)?;
+            (
+                path,
+                PreparedBytes::Owned(BatchFileBytes(loaded.source.0)),
+                loaded.meta,
+            )
+        }
+    };
+    let raw: &[u8] = match &bytes {
+        PreparedBytes::Borrowed(slice) => <&[u8]>::from(*slice),
+        PreparedBytes::Owned(buf) => buf.0.as_slice(),
+    };
+    let byte_len = u64::try_from(raw.len()).map_err(|_| BatchError::EncodingOverflow)?;
+    let cache_key = match cache_session {
+        CacheSessionHandle::Disabled => StreamCommitKey::Disabled,
+        CacheSessionHandle::Active(_) => StreamCommitKey::Enabled(CacheKey {
+            path: CacheEntryPath(Arc::from(path.0.as_str())),
+            source_len: CacheByteCount(byte_len),
+            source_sha256: SourceSha256(Sha256::digest(raw).into()),
+            executable: meta.executable,
+            readable: meta.readable,
+            module: CacheModuleId(Arc::from(meta.module.0.as_ref())),
+        }),
+    };
+    Ok(SinglePreparedFile {
+        path,
+        bytes,
+        byte_count: ByteLength(byte_len),
+        meta,
+        cache_key,
+    })
+}
 
-/// Caller-selected services used by the query factory.
-type TransferInputs<A, Transfer, Collect, Frame, Readers> = QueryCrossFileWiring<
-    QueryTransfer<A, Transfer>,
-    QueryProjects<Collect, QueryReaders<Frame, Readers>>,
->;
+fn build_compare_service<I: Instruments + Send + Sync>(instruments: I) -> impl CompareServicePort {
+    let i = &instruments;
+    let pat = pattern_lower::factory::new(pattern_lowerer::factory::new(i.clone()), i.clone());
+    let cmp = compare_lowerer::factory::new(pat, i.clone());
+    ryo_operators::compare::factory::new(
+        dm_compiler::factory::new(i.clone()),
+        compare_compiler::factory::new(cmp, i.clone()),
+        compare_executor::factory::new(i.clone()),
+        instruments,
+    )
+}
 
-/// Caller-selected services used by the query factory.
-type EvaluatorInputs<S, F, V, U, A, R, P, O, L, T> = QueryEvaluateWiring<
-    QueryEvaluation<EvaluationServices<S, F, V, U, A>, CompletenessParts<R, P, O>>,
-    QueryLocations<L, T>,
->;
+fn build_compile_service<P, I>(
+    settings: &QuerySettings,
+    provider: &P,
+    instruments: I,
+) -> impl CompileServicePort + use<P, I>
+where
+    P: SyntaxTreeProviderServicePort + Send + Sync,
+    I: Instruments + Send + Sync,
+{
+    let prepared_pat = build_module_library(&settings.modules);
+    let prepared_cmp = build_module_library(&settings.modules);
+    let compile_meta = ProviderCompileMeta {
+        adapter_id: CompileAdapterId(Box::from(settings.adapter_id.0.as_str())),
+        provider_identity: CompileProviderId(provider.provider_identity().0),
+        vocab: provider.grammar(),
+        capabilities: provider.capabilities(),
+        module_settings: prepared_pat.settings,
+        builtin_files: BuiltinFilesSchemaNames {
+            relation_name: CompileHostedRelationName(Box::from(BUILTIN_FILES_RELATION)),
+            path_col: CompileHostedColumnName(Box::from(FILES_COL_PATH)),
+            lines_col: CompileHostedColumnName(Box::from(FILES_COL_LINES)),
+            bytes_col: CompileHostedColumnName(Box::from(FILES_COL_BYTES)),
+        },
+    };
+    let i = &instruments;
+    let pattern_planner = ryo_plan::factory::new(
+        ryo_ryoql::factory::new(
+            ryo_ryoql::query_tokens::factory::new(i.clone()),
+            prepared_pat.library,
+            i.clone(),
+        ),
+        pattern_lower::factory::new(pattern_lowerer::factory::new(i.clone()), i.clone()),
+        i.clone(),
+    );
+    let compare_planner = ryo_plan::compare_plan::factory::new(
+        ryo_ryoql::factory::new(
+            ryo_ryoql::query_tokens::factory::new(i.clone()),
+            prepared_cmp.library,
+            i.clone(),
+        ),
+        compare_lowerer::factory::new(
+            pattern_lower::factory::new(pattern_lowerer::factory::new(i.clone()), i.clone()),
+            i.clone(),
+        ),
+        i.clone(),
+    );
+    crate::application::compile::factory::new(
+        compile_meta,
+        pattern_planner,
+        compare_planner,
+        dm_compiler::factory::new(i.clone()),
+        build_compare_service(i.clone()),
+        instruments,
+    )
+}
+
+fn build_direct_match<'a, P, I>(provider: &'a P, instruments: I) -> impl DirectMatchServicePort + 'a
+where
+    P: SyntaxTreeProviderServicePort + Send + Sync,
+    I: Instruments + Send + Sync + 'a,
+{
+    let i = &instruments;
+    let pass = walk_runner::concepts::walk_pass::factory::new(
+        screener::factory::new(
+            evaluator::factory::new(flow_reachability::factory::new(i.clone()), i.clone()),
+            i.clone(),
+        ),
+        token_roots::factory::new(i.clone()),
+        i.clone(),
+    );
+    let runner = walk_runner::factory::new(
+        pass,
+        matcher::factory::new(i.clone()),
+        decision_dag::factory::new(i.clone()),
+        evaluator::factory::new(flow_reachability::factory::new(i.clone()), i.clone()),
+        i.clone(),
+    );
+    ryo_operators::factory::new(provider, runner, instruments)
+}
+
+fn build_module_library(modules: &[QueryModuleSource]) -> PreparedModules {
+    let mut library = PatternLibrary::empty();
+    let mut sorted: Vec<&QueryModuleSource> = modules.iter().collect();
+    sorted.sort_unstable_by(|lhs, rhs| lhs.name.0.cmp(&rhs.name.0));
+    let mut settings = Vec::with_capacity(sorted.len());
+    for module in sorted {
+        let name = module.name.0.as_str();
+        if !name.trim().is_empty() {
+            drop(
+                library
+                    .0
+                    .insert(name.into(), module.source.0.as_str().into()),
+            );
+            settings.push(CompileSetting {
+                setting_key: CompileSettingKey(Box::from(name)),
+                setting_value: CompileSettingValue(Box::from(module.source.0.as_str())),
+            });
+        }
+    }
+    PreparedModules { library, settings }
+}
+
+fn replay_cached_entry<C: CacheOutboundPort, S: QuerySinkServicePort>(
+    cache: &C,
+    sink: &S,
+    token: BatchToken,
+    batch: &SingleWorkBatch,
+    file_index: BatchFileIndex,
+    prepared: &SinglePreparedFile<'_>,
+    cache_key: &CacheKey,
+) -> Result<SingleWorkerRecord, BatchError> {
+    let replay = cache.open_replay(token, cache_key)?;
+    let is_stream = matches!(batch.source, SingleWorkSource::Stream(_));
+    let mut collected_hits = Vec::new();
+    let (acceptance, mut tail_hits, diagnostics) = loop {
+        match cache.next_replay_step(token, replay)? {
+            CacheReplayStep::Chunk(chunk) => {
+                if is_stream {
+                    chunk.chunks(STREAM_CHUNK_HITS).try_for_each(|slice| {
+                        sink.on_file_chunk(FileIndex(file_index.0), FileHitChunk(slice))
+                            .map_err(|_| BatchError::SinkFailed)
+                    })?;
+                } else {
+                    collected_hits.extend(chunk);
+                }
+            }
+            CacheReplayStep::Complete {
+                acceptance,
+                tail_hits,
+                diagnostics,
+            } => break (acceptance, tail_hits, diagnostics),
+        }
+    };
+    let payload = if is_stream {
+        if tail_hits.len() > STREAM_CHUNK_HITS {
+            tail_hits.chunks(STREAM_CHUNK_HITS).try_for_each(|slice| {
+                sink.on_file_chunk(FileIndex(file_index.0), FileHitChunk(slice))
+                    .map_err(|_| BatchError::SinkFailed)
+            })?;
+            tail_hits.clear();
+        }
+        sink.on_file(FileDelivery {
+            file_index: FileIndex(file_index.0),
+            path: BatchPath(prepared.path.0.clone()),
+            acceptance,
+            hits: tail_hits,
+            diagnostics,
+            cache_disposition: CacheDisposition::Replayed,
+            source_bytes: prepared.byte_count,
+            wall_ns: ProfileSnapshot::ZERO.wall_ns,
+            nodes_visited: ProfileSnapshot::ZERO.nodes,
+            anchor_dispatches: ProfileSnapshot::ZERO.dispatches,
+            structural_hits: ProfileSnapshot::ZERO.hits,
+        })
+        .map_err(|_| BatchError::SinkFailed)?;
+        RetainedSinglePayload::Streamed
+    } else {
+        collected_hits.extend(tail_hits);
+        RetainedSinglePayload::Collected {
+            hits: collected_hits,
+            diagnostics,
+        }
+    };
+    Ok(SingleWorkerRecord {
+        index: file_index,
+        path: prepared.path.clone(),
+        acceptance,
+        origin: WorkerCacheOrigin::Replayed,
+        payload,
+    })
+}
+
+fn build_single_scheduler<'a, DM, H, O, C, L, S, I>(
+    worker_policy: WorkerPolicy,
+    budget: BudgetLimitBytes,
+    open: O,
+    cache: C,
+    loader: L,
+    sink: Arc<S>,
+    instruments: I,
+) -> impl SchedulerOutboundPort<SingleWorkBatch, Output = SingleWorkerSummary> + 'a
+where
+    DM: DirectMatchServicePort + 'a,
+    H: StreamSinkServicePort + 'a,
+    O: Fn(&SingleWorkBatch) -> OpenWorkerState<WorkerLane<DM, H, SingleWorkerRecord>>
+        + Send
+        + Sync
+        + 'a,
+    C: CacheOutboundPort + Clone + Send + Sync + 'a,
+    L: FileLoaderServicePort + 'a,
+    S: QuerySinkServicePort + 'a,
+    I: Instruments + Send + Sync + 'a,
+{
+    crate::outbound::scheduler::adapters::scoped_threads::factory::new(
+        worker_policy,
+        budget,
+        open,
+        move |b, local, idx| {
+            let fi = BatchFileIndex(idx.0);
+            let res = prepare_single_entry(&b.source, &loader, b.cache_session, idx).and_then(
+                |prep| {
+                    if let (CacheSessionHandle::Active(token), StreamCommitKey::Enabled(cache_key)) =
+                        (b.cache_session, &prep.cache_key)
+                        && matches!(cache.probe(token, cache_key)?, CacheProbe::Hit { .. })
+                    {
+                        return replay_cached_entry(&cache, &*sink, token, b, fi, &prep, cache_key);
+                    }
+                    let base = ProfileSnapshot::from_state(&local.profile);
+                    let ctx = FileContext {
+                        path: NameText::from(prep.path.0.as_str()),
+                        executable: prep.meta.executable,
+                        module: NameText::from(prep.meta.module.0.as_ref()),
+                        readable: prep.meta.readable,
+                    };
+                    let raw = match &prep.bytes {
+                        PreparedBytes::Borrowed(slice) => *slice,
+                        PreparedBytes::Owned(buf) => ByteSlice::from(buf.0.as_slice()),
+                    };
+                    let extract = DirectExtractPlan::None;
+                    if matches!(b.source, SingleWorkSource::Stream(_)) {
+                        let stream_session = match b.cache_session {
+                            CacheSessionHandle::Disabled => StreamCacheSession::Disabled,
+                            CacheSessionHandle::Active(token) => StreamCacheSession::Active(token),
+                        };
+                        local.hit_sink.begin_file(
+                            StreamFileIndex(fi.0),
+                            CacheByteCount(prep.byte_count.0),
+                            stream_session,
+                        );
+                        let stream_res = {
+                            let mut session = DM::StreamSession::from(DirectMatchStreamBind {
+                                service: &mut local.matcher,
+                                sink: &mut local.hit_sink,
+                            });
+                            match &mut local.profile {
+                                WorkerProfileState::Quiet => {
+                                    let req = StreamExecutionRequest {
+                                        program: &b.program, extract, file: ctx, source: raw,
+                                    };
+                                    match b.screening {
+                                        ScreeningStrategy::Screened => session.execute_and_extract_streaming(req),
+                                        ScreeningStrategy::Diagnosed => session.execute_and_extract_diagnosed_streaming(req),
+                                    }
+                                }
+                                WorkerProfileState::Detailed(p) => {
+                                    let req = ProfiledStreamExecutionRequest {
+                                        program: &b.program, extract, file: ctx, source: raw, profile: p.as_mut(),
+                                    };
+                                    match b.screening {
+                                        ScreeningStrategy::Screened => session.execute_and_extract_profiled_streaming(req),
+                                        ScreeningStrategy::Diagnosed => session.execute_and_extract_diagnosed_profiled_streaming(req),
+                                    }
+                                }
+                            }
+                        };
+                        let mut out = match stream_res {
+                            Ok(outcome) => outcome,
+                            Err(walk_err) => {
+                                return match local.hit_sink.abort_file() {
+                                    Ok(()) => Err(BatchError::Walk(walk_err)),
+                                    Err(StreamSinkError::Cache(err)) => Err(BatchError::Cache(err)),
+                                    Err(StreamSinkError::SinkFailed) => Err(BatchError::SinkFailed),
+                                };
+                            }
+                        };
+                        if out.hits.len() > STREAM_CHUNK_HITS {
+                            for chunk in out.hits.chunks(STREAM_CHUNK_HITS) {
+                                if DirectHitSinkServicePort::on_hits(&mut local.hit_sink, chunk)
+                                    .is_err()
+                                {
+                                    break;
+                                }
+                            }
+                            out.hits.clear();
+                        }
+                        local
+                            .hit_sink
+                            .finish_file(StreamCommitInput {
+                                key: prep.cache_key,
+                                acceptance: out.acceptance,
+                                tail_hits: &out.hits,
+                                diagnostics: &out.diagnostics,
+                            })
+                            .map_err(|err| match err {
+                                StreamSinkError::Cache(cache_err) => BatchError::Cache(cache_err),
+                                StreamSinkError::SinkFailed => BatchError::SinkFailed,
+                            })?;
+                        let delta = ProfileSnapshot::from_state(&local.profile).delta_since(base);
+                        sink.on_file(FileDelivery {
+                            file_index: FileIndex(fi.0),
+                            path: BatchPath(prep.path.0.clone()),
+                            acceptance: out.acceptance,
+                            hits: out.hits,
+                            diagnostics: out.diagnostics,
+                            cache_disposition: CacheDisposition::Live,
+                            source_bytes: prep.byte_count,
+                            wall_ns: delta.wall_ns,
+                            nodes_visited: delta.nodes,
+                            anchor_dispatches: delta.dispatches,
+                            structural_hits: delta.hits,
+                        })
+                        .map_err(|_| BatchError::SinkFailed)?;
+                        Ok(SingleWorkerRecord {
+                            index: fi,
+                            path: prep.path.clone(),
+                            acceptance: out.acceptance,
+                            origin: WorkerCacheOrigin::Live,
+                            payload: RetainedSinglePayload::Streamed,
+                        })
+                    } else {
+                        let out = match (b.screening, &mut local.profile) {
+                            (ScreeningStrategy::Screened, WorkerProfileState::Quiet) => local.matcher.execute_and_extract(&b.program, extract, ctx, raw),
+                            (ScreeningStrategy::Diagnosed, WorkerProfileState::Quiet) => local.matcher.execute_and_extract_diagnosed(&b.program, extract, ctx, raw),
+                            (ScreeningStrategy::Screened, WorkerProfileState::Detailed(p)) => local.matcher.execute_and_extract_profiled(&b.program, extract, ctx, raw, p),
+                            (ScreeningStrategy::Diagnosed, WorkerProfileState::Detailed(p)) => local.matcher.execute_and_extract_diagnosed_profiled(&b.program, extract, ctx, raw, p),
+                        }?;
+                        if let (CacheSessionHandle::Active(token), StreamCommitKey::Enabled(key)) =
+                            (b.cache_session, prep.cache_key)
+                        {
+                            let (hits, diagnostics) = (Arc::from(out.hits.as_slice()), Arc::from(out.diagnostics.as_slice()));
+                            let cached = match out.acceptance {
+                                SyntaxAcceptance::Accepted => CachedOutcome::Accepted { hits, diagnostics },
+                                SyntaxAcceptance::Rejected | SyntaxAcceptance::Undetermined => CachedOutcome::Rejected { hits, diagnostics },
+                            };
+                            cache.record_outcome(token, key, &cached)?;
+                        }
+                        Ok(SingleWorkerRecord {
+                            index: fi,
+                            path: prep.path.clone(),
+                            acceptance: out.acceptance,
+                            origin: WorkerCacheOrigin::Live,
+                            payload: RetainedSinglePayload::Collected {
+                                hits: out.hits,
+                                diagnostics: out.diagnostics,
+                            },
+                        })
+                    }
+                },
+            );
+            match res {
+                Ok(record) => {
+                    local.records.push(record);
+                    StepVerdict::Continue
+                }
+                Err(error) => {
+                    if !matches!(&local.error, WorkerErrorSlot::Failed { index: prev, .. } if fi.0 >= prev.0)
+                    {
+                        local.error = WorkerErrorSlot::Failed { index: fi, error };
+                    }
+                    StepVerdict::Failed
+                }
+            }
+        },
+        |l| SingleWorkerSummary {
+            single_records: l.records,
+            single_profile: l.profile,
+            single_error: l.error,
+            single_panicked: Flag::Lowered,
+        },
+        || SingleWorkerSummary {
+            single_records: Vec::new(),
+            single_profile: WorkerProfileState::Quiet,
+            single_error: WorkerErrorSlot::Clear,
+            single_panicked: Flag::Raised,
+        },
+        instruments,
+    )
+}
+
+fn build_multi_scheduler<'a, DM, O, I>(
+    worker_policy: WorkerPolicy,
+    budget: BudgetLimitBytes,
+    open: O,
+    instruments: I,
+) -> impl SchedulerOutboundPort<MultiWorkBatch, Output = MultiWorkerSummary> + 'a
+where
+    DM: DirectMatchServicePort + 'a,
+    O: Fn(&MultiWorkBatch) -> OpenWorkerState<WorkerLane<DM, (), MultiWorkerRecord>>
+        + Send
+        + Sync
+        + 'a,
+    I: Instruments + Send + Sync + 'a,
+{
+    crate::outbound::scheduler::adapters::scoped_threads::factory::new(
+        worker_policy,
+        budget,
+        open,
+        move |b, local, idx| {
+            let fi = BatchFileIndex(idx.0);
+            let res =
+                b.multi_entries
+                    .get(idx.0)
+                    .ok_or(BatchError::LoaderFailed)
+                    .and_then(|entry| {
+                        let mut rows: Vec<ExtractedRow> = Vec::new();
+                        let extract = if b.has_extract == Flag::Raised {
+                            DirectExtractPlan::Extract {
+                                program: &b.extract,
+                                rows: &mut rows,
+                            }
+                        } else {
+                            DirectExtractPlan::None
+                        };
+                        let ctx = FileContext::from(entry.entry_path.0.as_str());
+                        let raw = ByteSlice::from(entry.entry_bytes.0.as_slice());
+                        let mut out = match &mut local.profile {
+                            WorkerProfileState::Quiet => local
+                                .matcher
+                                .execute_and_extract_diagnosed(&b.match_program, extract, ctx, raw),
+                            WorkerProfileState::Detailed(p) => {
+                                local.matcher.execute_and_extract_diagnosed_profiled(
+                                    &b.match_program,
+                                    extract,
+                                    ctx,
+                                    raw,
+                                    p,
+                                )
+                            }
+                        }
+                        .map_err(BatchError::Walk)?;
+                        if b.has_match_program == Flag::Lowered {
+                            out.hits.clear();
+                        }
+                        if out.acceptance == SyntaxAcceptance::Rejected {
+                            rows.clear();
+                        }
+                        Ok(MultiWorkerRecord {
+                            index: fi,
+                            path: entry.entry_path.clone(),
+                            acceptance: out.acceptance,
+                            hits: out.hits,
+                            diagnostics: out.diagnostics,
+                            extracted_rows: rows,
+                        })
+                    });
+            match res {
+                Ok(record) => {
+                    local.records.push(record);
+                    StepVerdict::Continue
+                }
+                Err(error) => {
+                    if !matches!(&local.error, WorkerErrorSlot::Failed { index: prev, .. } if fi.0 >= prev.0)
+                    {
+                        local.error = WorkerErrorSlot::Failed { index: fi, error };
+                    }
+                    StepVerdict::Failed
+                }
+            }
+        },
+        |l| MultiWorkerSummary {
+            multi_records: l.records,
+            multi_profile: l.profile,
+            multi_error: l.error,
+            multi_panicked: Flag::Lowered,
+        },
+        || MultiWorkerSummary {
+            multi_records: Vec::new(),
+            multi_profile: WorkerProfileState::Quiet,
+            multi_error: WorkerErrorSlot::Clear,
+            multi_panicked: Flag::Raised,
+        },
+        instruments,
+    )
+}
+
+/// Construct the canonical query workflow bound to `settings`, `provider`, `loader`, `sink`, and `instruments`.
+#[must_use = "use the query workflow to compile and evaluate single-file, streaming, and multi-file batches"]
+pub fn new<'a, P, L, S, I>(
+    settings: QuerySettings,
+    provider: &'a P,
+    loader: L,
+    sink: S,
+    instruments: I,
+) -> impl QueryUseCase<Loader = L, Sink = S> + 'a
+where
+    P: SyntaxTreeProviderServicePort + Send + Sync,
+    L: FileLoaderServicePort + 'a,
+    S: QuerySinkServicePort + 'a,
+    I: Instruments + Send + Sync + 'a,
+{
+    let compile_svc = build_compile_service(&settings, provider, instruments.clone());
+    let cache = crate::outbound::cache::adapters::disk::factory::new(
+        match settings.cache {
+            BatchCache::Off => CacheStorage::Disabled,
+            BatchCache::Directory(dir) => CacheStorage::Directory(dir),
+        },
+        CacheLimits {
+            file_bytes: CacheFileByteCap(DEFAULT_MAX_FILE_BYTES),
+            entries: CacheEntryCap(DEFAULT_MAX_ENTRIES),
+            hits_per_file: CacheFileHitCap(DEFAULT_MAX_HITS_PER_FILE),
+            path_bytes: CachePathByteCap(DEFAULT_MAX_PATH_BYTES),
+        },
+        instruments.clone(),
+    );
+    let sink_shared = Arc::new(sink);
+    let worker_policy = match settings.workers {
+        ExecutionWorkers::Single => WorkerPolicy::Single,
+        ExecutionWorkers::Parallel(count) => WorkerPolicy::Parallel(WorkerCount(count)),
+    };
+    let budget = BudgetLimitBytes(MAX_INFLIGHT_BYTES);
+    let (i_single, i_sink, i_multi) = (
+        instruments.clone(),
+        instruments.clone(),
+        instruments.clone(),
+    );
+    let (worker_cache, worker_sink) = (cache.clone(), Arc::clone(&sink_shared));
+    let single_sched = build_single_scheduler(
+        worker_policy,
+        budget,
+        move |b: &SingleWorkBatch| {
+            let chunk_sink = Arc::clone(&worker_sink);
+            OpenWorkerState::Ready(WorkerLane {
+                matcher: build_direct_match(provider, i_single.clone()),
+                hit_sink: crate::application::stream_sink::factory::new(
+                    worker_cache.clone(),
+                    move |file_index: StreamFileIndex, chunk: &[DirectHit]| {
+                        for sub_chunk in chunk.chunks(STREAM_CHUNK_HITS) {
+                            chunk_sink
+                                .on_file_chunk(FileIndex(file_index.0), FileHitChunk(sub_chunk))
+                                .map_err(|_| StreamSinkError::SinkFailed)?;
+                        }
+                        Ok(())
+                    },
+                    i_sink.clone(),
+                ),
+                profile: match b.capture {
+                    ProfileCapture::Quiet => WorkerProfileState::Quiet,
+                    ProfileCapture::Detailed => {
+                        WorkerProfileState::Detailed(Box::new(ExecutionProfile::from(&b.program)))
+                    }
+                },
+                records: Vec::new(),
+                error: WorkerErrorSlot::Clear,
+            })
+        },
+        cache.clone(),
+        loader,
+        sink_shared,
+        instruments.clone(),
+    );
+    let multi_sched = build_multi_scheduler(
+        worker_policy,
+        budget,
+        move |b: &MultiWorkBatch| {
+            OpenWorkerState::Ready(WorkerLane {
+                matcher: build_direct_match(provider, i_multi.clone()),
+                hit_sink: (),
+                profile: match b.multi_capture {
+                    ProfileCapture::Quiet => WorkerProfileState::Quiet,
+                    ProfileCapture::Detailed => WorkerProfileState::Detailed(Box::new(
+                        ExecutionProfile::from(&b.match_program),
+                    )),
+                },
+                records: Vec::new(),
+                error: WorkerErrorSlot::Clear,
+            })
+        },
+        instruments.clone(),
+    );
+    let batch_svc = crate::application::batch::factory::new(
+        cache,
+        single_sched,
+        multi_sched,
+        build_compare_service(instruments.clone()),
+        instruments.clone(),
+    );
+    crate::inbound::use_cases::query::factory::new(
+        compile_svc,
+        batch_svc,
+        settings.screening,
+        instruments,
+    )
+}

@@ -1,0 +1,15 @@
+match d: struct | enum | union | "type-alias" | "fn" | const | static | trait {
+    parent "source-file" | "item-list",
+    has v: visibility {
+        not exists has "visibility-inner" {
+            has path {
+                not exists has path,
+                has "path-segment" {
+                    has "name-ref" { has kw: token "self-kw" | "super-kw" }
+                }
+            }
+        }
+    },
+    name: n: name where n.text not ends_with "SchemaError"
+} where d.file glob ["**/schemas.rs", "schemas.rs"];
+emit d;

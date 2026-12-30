@@ -1,0 +1,29 @@
+[[cases]]
+name = "unknown-property-descriptor"
+files = { "a.css" = "@property --foo { unknown: 1; }\n" }
+expected = [{ file = "a.css", start = 18, end = 25 }]
+
+[[cases]]
+name = "unknown-font-face-descriptor"
+files = { "a.css" = "@font-face { color: red; }\n" }
+expected = [{ file = "a.css", start = 13, end = 18 }]
+
+[[cases]]
+name = "unknown-counter-style-descriptor"
+files = { "a.css" = "@counter-style foo { unknown: bar; }\n" }
+expected = [{ file = "a.css", start = 21, end = 28 }]
+
+[[cases]]
+name = "valid-font-face-and-property"
+files = { "a.css" = "@font-face { font-family: MyFont; src: url(\"a.woff2\"); }\n@property --x { syntax: \"<color>\"; inherits: false; initial-value: red; }\n" }
+expected = []
+
+[[cases]]
+name = "valid-page-and-margin"
+files = { "a.css" = "@page { size: A4; margin: 1cm; @top-left { content: \"Hi\"; } }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "@font-face {\n  /* stylelint-disable-next-line at-rule-descriptor-no-unknown */\n  color: red;\n}\n" }
+expected = []

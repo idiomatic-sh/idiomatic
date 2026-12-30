@@ -1,0 +1,17 @@
+[[cases]]
+name = "find-pipe-xargs"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nfind . -type f | xargs rm\n" }
+expected = [{ rule = "SC2038", file = "case.sh", start = 12, end = 26 }]
+
+[[cases]]
+name = "find-print0-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nfind . -type f -print0 | xargs -0 rm\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2038\nfind . -type f | xargs rm\n" }
+expected = []

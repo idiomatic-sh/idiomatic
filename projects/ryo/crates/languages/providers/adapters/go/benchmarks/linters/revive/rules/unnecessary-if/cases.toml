@@ -1,0 +1,19 @@
+[[cases]]
+name = "if-else-return-bool"
+files = { "a.go" = "package p\n\nfunc f(a bool) bool {\n\tif a {\n\t\treturn true\n\t} else {\n\t\treturn false\n\t}\n}\n" }
+expected = [{ file = "a.go", start = 34, end = 82 }]
+
+[[cases]]
+name = "if-else-return-inverted-bool"
+files = { "a.go" = "package p\n\nfunc f(a bool) bool {\n\tif a {\n\t\treturn false\n\t} else {\n\t\treturn true\n\t}\n}\n" }
+expected = [{ file = "a.go", start = 34, end = 82 }]
+
+[[cases]]
+name = "direct-return-ok"
+files = { "a.go" = "package p\n\nfunc f(a bool) bool {\n\treturn a\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nfunc f(a bool) bool {\n\t//revive:disable-next-line:unnecessary-if\n\tif a {\n\t\treturn true\n\t} else {\n\t\treturn false\n\t}\n}\n" }
+expected = []

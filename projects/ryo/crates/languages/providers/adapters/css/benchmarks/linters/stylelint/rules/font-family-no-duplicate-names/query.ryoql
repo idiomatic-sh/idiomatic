@@ -1,0 +1,46 @@
+import const FONT_FAMILY_KEYWORDS from "css/stylelint/font-family-keywords";
+import const FONT_SHORTHAND_KEYWORDS from "css/stylelint/font-shorthand-keywords";
+
+match d: "declaration" {
+    value: t: token "ident-token" {
+        after prev: token "ident-token"
+    }
+} where lower(d.static_name) in ["font-family", "font"]
+    and lower(t.static_name) in @FONT_FAMILY_KEYWORDS
+    and lower(t.static_name) = lower(prev.static_name);
+emit t suppress comments("font-family-no-duplicate-names") from "css/stylelint/stylelint-directives";
+
+match d: "declaration" {
+    value: s: token "string-token" {
+        after prev: token "string-token"
+    }
+} where lower(d.static_name) in ["font-family", "font"]
+    and s.string_decoded = prev.string_decoded;
+emit s suppress comments("font-family-no-duplicate-names") from "css/stylelint/stylelint-directives";
+
+match d: "declaration" {
+    value: t: token "ident-token" {
+        after prev: token "ident-token",
+        not exists prev token "ident-token",
+        not exists next token "ident-token"
+    }
+} where lower(d.static_name) in ["font-family", "font"]
+    and lower(t.static_name) not in @FONT_SHORTHAND_KEYWORDS
+    and t.static_name = prev.static_name;
+emit t suppress comments("font-family-no-duplicate-names") from "css/stylelint/stylelint-directives";
+
+match d: "declaration" {
+    value: s: token "string-token" {
+        after prev: token "ident-token"
+    }
+} where lower(d.static_name) in ["font-family", "font"]
+    and s.string_decoded = prev.static_name;
+emit s suppress comments("font-family-no-duplicate-names") from "css/stylelint/stylelint-directives";
+
+match d: "declaration" {
+    value: t: token "ident-token" {
+        after prev: token "string-token"
+    }
+} where lower(d.static_name) in ["font-family", "font"]
+    and t.static_name = prev.string_decoded;
+emit t suppress comments("font-family-no-duplicate-names") from "css/stylelint/stylelint-directives";

@@ -1,0 +1,39 @@
+[[cases]]
+name = "mixed-group-by-refs"
+files = { "a.sql" = "SELECT a, b FROM t GROUP BY a, 2;\n" }
+expected = [{ file = "a.sql", start = 19, end = 32 }]
+
+[[cases]]
+name = "mixed-order-by-refs"
+files = { "a.sql" = "SELECT a, b FROM t ORDER BY a, 2;\n" }
+expected = [{ file = "a.sql", start = 19, end = 32 }]
+
+[[cases]]
+name = "cross-clause-implicit-then-explicit"
+files = { "a.sql" = "SELECT a, b FROM t GROUP BY 1 ORDER BY a;\n" }
+expected = [{ file = "a.sql", start = 30, end = 40 }]
+
+[[cases]]
+name = "cross-clause-explicit-then-implicit"
+files = { "a.sql" = "SELECT a, b FROM t GROUP BY a ORDER BY 1;\n" }
+expected = [{ file = "a.sql", start = 30, end = 40 }]
+
+[[cases]]
+name = "window-order-by-ignored"
+files = { "a.sql" = "SELECT a, ROW_NUMBER() OVER (ORDER BY a) FROM t GROUP BY 1;\n" }
+expected = []
+
+[[cases]]
+name = "consistent-explicit-group-by-ok"
+files = { "a.sql" = "SELECT a, b FROM t GROUP BY a, b;\n" }
+expected = []
+
+[[cases]]
+name = "consistent-implicit-group-by-ok"
+files = { "a.sql" = "SELECT a, b FROM t GROUP BY 1, 2;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT a, b FROM t GROUP BY a, 2; -- noqa: AM06\n" }
+expected = []

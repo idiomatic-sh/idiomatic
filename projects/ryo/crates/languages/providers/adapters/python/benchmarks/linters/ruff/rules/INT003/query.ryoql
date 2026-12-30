@@ -1,0 +1,13 @@
+match a: "bin-op" {
+    not exists after _,
+    left: constant { has element "string-part" },
+    parent element "call-arguments" { parent call { func: f: name } }
+} where a.op = "percent" and f.static_name in ["_", "gettext", "ngettext"];
+emit a suppress comments("INT003") from "python/ruff/noqa-directives";
+
+match a: "bin-op" {
+    not exists after _,
+    left: constant { has element "string-part" },
+    parent element "call-arguments" { parent call { func: f: name | attribute } }
+} where a.op = "percent" and f.qualified_name in ["gettext.gettext", "gettext.ngettext", "builtins._", "builtins.gettext", "builtins.ngettext"];
+emit a suppress comments("INT003") from "python/ruff/noqa-directives";

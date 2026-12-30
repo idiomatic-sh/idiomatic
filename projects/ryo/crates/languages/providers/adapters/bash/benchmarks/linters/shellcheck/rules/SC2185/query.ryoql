@@ -1,0 +1,8 @@
+match c: command {
+    name: "command-name" {
+        has w: word where w.static_name = "find"
+    },
+    first argument: a: word
+} where a.static_name matches "^-[a-zA-Z]"
+  and a.static_name not in ["-H", "-L", "-P", "-D", "-O"];
+emit c suppress comments("SC2185") from "bash/shellcheck/shellcheck-directives";

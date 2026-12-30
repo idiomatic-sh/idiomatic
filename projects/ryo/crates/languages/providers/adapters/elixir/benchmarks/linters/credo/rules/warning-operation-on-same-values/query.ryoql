@@ -1,0 +1,6 @@
+match b: "binary-operator" {
+    left: l: _,
+    right: r: _
+} where b.op in ["==", ">=", "<=", "!=", ">", "<", "/", "-"]
+  and l.expression_key = r.expression_key;
+emit b suppress comments("Credo.Check.Warning.OperationOnSameValues") from "elixir/credo/credo-directives";

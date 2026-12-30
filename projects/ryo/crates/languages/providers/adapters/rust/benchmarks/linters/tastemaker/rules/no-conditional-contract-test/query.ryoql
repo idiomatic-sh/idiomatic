@@ -1,0 +1,39 @@
+pattern one_armed = "if-expr" {
+    not exists "else-branch": "if-expr",
+    not exists "else-branch": "block-expr" { has "stmt-list" { has _ } },
+    "then-branch": "block-expr" {
+        has "stmt-list" {
+            not exists has "return-expr" | "continue-expr" | "break-expr",
+            not exists has "expr-stmt" { has "return-expr" | "continue-expr" | "break-expr" }
+        }
+    }
+};
+
+match i: @one_armed {
+    "then-branch": "block-expr" { contains "try-expr" }
+} where i.file glob ["**/fixtures/contract.rs", "**/fixtures/contract/**/*.rs"];
+emit i;
+
+match i: @one_armed {
+    "then-branch": "block-expr" {
+        contains "macro-call" {
+            has path {
+                has "path-segment" {
+                    has "name-ref" {
+                        has id: token ident where id.text in ["assert", "assert_eq", "assert_ne", "assert_matches", "debug_assert", "debug_assert_eq", "debug_assert_ne"]
+                    }
+                }
+            }
+        }
+    }
+} where i.file glob ["**/fixtures/contract.rs", "**/fixtures/contract/**/*.rs"];
+emit i;
+
+match i: @one_armed {
+    "then-branch": "block-expr" {
+        contains "method-call-expr" {
+            "name-ref": nr: "name-ref" where nr.text in ["expect", "unwrap", "unwrap_err", "expect_err"]
+        }
+    }
+} where i.file glob ["**/fixtures/contract.rs", "**/fixtures/contract/**/*.rs"];
+emit i;

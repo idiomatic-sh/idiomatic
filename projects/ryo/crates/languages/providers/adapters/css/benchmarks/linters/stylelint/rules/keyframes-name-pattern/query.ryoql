@@ -1,0 +1,7 @@
+match id: token "ident-token" {
+    parent "prelude" {
+        parent r: "at-rule"
+    }
+} where r.static_name matches "(?i)^(?:-[a-z]+-)?keyframes$"
+    and id.static_name excludes "^([a-z][a-z0-9]*)(-[a-z0-9]+)*$";
+emit id suppress comments("keyframes-name-pattern") from "css/stylelint/stylelint-directives";

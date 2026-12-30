@@ -1,0 +1,62 @@
+const HTTP_METHODS = ["get", "put", "post", "delete", "options", "head", "patch", "trace"];
+
+pattern undescribed_param = param: object {
+    not exists has ref_m: member where ref_m.static_name = "$ref",
+    not exists has d: member {
+        value: s: string where s.static_name != ""
+    } where d.static_name = "description"
+};
+
+match "json-text" {
+    has object {
+        exists has oa: member where oa.static_name = "openapi",
+        has paths: member {
+            value: object {
+                has member {
+                    value: object {
+                        has params: member {
+                            value: array { has @undescribed_param }
+                        } where params.static_name = "parameters"
+                    }
+                }
+            }
+        } where paths.static_name = "paths"
+    }
+};
+emit param;
+
+match "json-text" {
+    has object {
+        exists has oa: member where oa.static_name = "openapi",
+        has paths: member {
+            value: object {
+                has member {
+                    value: object {
+                        has op: member {
+                            value: object {
+                                has params: member {
+                                    value: array { has @undescribed_param }
+                                } where params.static_name = "parameters"
+                            }
+                        } where op.static_name in @HTTP_METHODS
+                    }
+                }
+            }
+        } where paths.static_name = "paths"
+    }
+};
+emit param;
+
+match "json-text" {
+    has object {
+        exists has oa: member where oa.static_name = "openapi",
+        has comps: member {
+            value: object {
+                has params: member {
+                    value: object { has member { value: @undescribed_param } }
+                } where params.static_name = "parameters"
+            }
+        } where comps.static_name = "components"
+    }
+};
+emit param;

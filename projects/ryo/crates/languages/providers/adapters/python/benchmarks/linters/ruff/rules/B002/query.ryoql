@@ -1,0 +1,24 @@
+match u: "unary-op" { operand: i: "unary-op" where i.op = "plus" } where u.op = "plus";
+emit u suppress comments("B002") from "python/ruff/noqa-directives";
+
+match u: "unary-op" { operand: i: "unary-op" where i.op = "minus" } where u.op = "minus";
+emit u suppress comments("B002") from "python/ruff/noqa-directives";
+
+match "ann-assign" {
+    annotation: ann: name | attribute where ann.qualified_name in ["typing.TypeAlias", "typing_extensions.TypeAlias"],
+    value: constant { contains t: token string where t.excludes = "^(?i)[a-z]*b" and t.capture = "((?:\+\+|--)[A-Za-z_][A-Za-z0-9_]*)" }
+};
+emit t suppress comments("B002") from "python/ruff/noqa-directives";
+
+match call {
+    not exists func: f: name | attribute where f.qualified_name in [
+        "typing.cast", "typing_extensions.cast",
+        "typing.TypeVar", "typing_extensions.TypeVar",
+        "typing.NewType", "typing_extensions.NewType",
+        "typing.NamedTuple", "typing_extensions.NamedTuple",
+        "typing.TypedDict", "typing_extensions.TypedDict",
+        "typing.TypeAliasType", "typing_extensions.TypeAliasType"
+    ],
+    contains constant { contains u: "unary-op" { operand: "unary-op" } }
+};
+exclude u;

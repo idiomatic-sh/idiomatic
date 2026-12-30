@@ -1,0 +1,11 @@
+match i: infix {
+    "left-operand": parens {
+        expression: m: infix where m.op = "<$>"
+    }
+} where i.op = ">>=";
+emit i suppress comments("Redundant <$>") from "haskell/hlint/hlint-directives";
+
+match i: infix {
+    "left-operand": m: infix where m.op = "<$>"
+} where i.op = ">>=";
+emit i suppress comments("Redundant <$>") from "haskell/hlint/hlint-directives";

@@ -1,0 +1,4 @@
+match t: token "text-span" {
+    not exists ancestor image
+} where t.capture = "(;)";
+emit t suppress comments("Google.Semicolons") from "markdown/vale/directives";

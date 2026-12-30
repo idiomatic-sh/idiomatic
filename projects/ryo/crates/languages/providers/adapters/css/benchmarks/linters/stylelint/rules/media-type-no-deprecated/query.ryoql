@@ -1,0 +1,7 @@
+match id: token "ident-token" {
+    parent "prelude" {
+        parent r: "at-rule"
+    }
+} where r.static_name matches "(?i)^media$"
+    and id.static_name matches "(?i)^(?:aural|braille|embossed|handheld|projection|speech|tty|tv)$";
+emit id suppress comments("media-type-no-deprecated") from "css/stylelint/stylelint-directives";

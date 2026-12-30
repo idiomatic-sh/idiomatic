@@ -1,0 +1,11 @@
+match m: call {
+    target: t: identifier where t.static_name = "defmodule",
+    has arguments {
+        has name: alias { not exists prior _ }
+            where name.static_name excludes "(?:\.\w+Controller|\.Endpoint|\.\w+Live(?:\.\w+)?|\.Repo|\.Router|\.\w+Socket|\.Telemetry|\.\w+View|\.\w+HTML|\.\w+JSON|\.MixProject)$"
+    },
+    has "do-block" {
+        not exists has u: "unary-operator" where u.op = "@" and u.static_name = "moduledoc"
+    }
+} where m.file excludes "\.exs$";
+emit m suppress comments("Credo.Check.Readability.ModuleDoc") from "elixir/credo/credo-directives";

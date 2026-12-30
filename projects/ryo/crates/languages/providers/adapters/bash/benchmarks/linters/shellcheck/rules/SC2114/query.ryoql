@@ -1,0 +1,10 @@
+const SYSTEM_DIRS = ["/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64", "/mnt", "/opt", "/proc", "/root", "/run", "/sbin", "/srv", "/sys", "/tmp", "/usr", "/var"];
+
+match c: command {
+    name: "command-name" {
+        has w: word where w.static_name = "rm"
+    },
+    argument: flag: word where flag.static_name matches "^-[A-Za-z]*[rR]",
+    argument: dir: word where dir.static_name in @SYSTEM_DIRS
+};
+emit dir suppress comments("SC2114") from "bash/shellcheck/shellcheck-directives";

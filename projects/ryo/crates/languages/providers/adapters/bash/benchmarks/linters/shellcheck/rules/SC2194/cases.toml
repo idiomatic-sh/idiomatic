@@ -1,0 +1,17 @@
+[[cases]]
+name = "constant-case-word"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ncase \"foo\" in foo) echo ok ;; esac\n" }
+expected = [{ rule = "SC2194", file = "case.sh", start = 17, end = 22 }]
+
+[[cases]]
+name = "variable-case-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=\"$1\"\ncase \"$x\" in foo) echo ok ;; esac\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2194\ncase \"foo\" in foo) echo ok ;; esac\n" }
+expected = []

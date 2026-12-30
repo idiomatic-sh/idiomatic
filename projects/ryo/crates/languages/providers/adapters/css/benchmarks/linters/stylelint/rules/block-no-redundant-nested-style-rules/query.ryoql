@@ -1,0 +1,10 @@
+match r: "qualified-rule" {
+    parent "block",
+    prelude: "prelude" {
+        not exists has _,
+        count(has t: token "delim-token" where t.text = "&") = 1,
+        count(has token "delim-token") = 1,
+        not exists has token except "delim-token" | "whitespace-token" | "comment"
+    }
+};
+emit r suppress comments("block-no-redundant-nested-style-rules") from "css/stylelint/stylelint-directives";

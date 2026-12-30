@@ -1,6 +1,0 @@
-DECODE	selected=2,1	from=3	path=file	pattern=identifier-token	captures=word,line	separator=/	consumed=Absent	error=capture.path
-DECODE	kind=identifier-token	labels=b,a	width=8	output=match	base=Unwritten	separator=Unwritten
-DECODE	direction=Ancestor	bound=AtOrBefore	hit=Right.span	edges=5:parent->child	keys=file,scope
-DECODE	group=2:file,id:line	by=path:NaturalFolded:Descending,line:Number:Ascending
-DECODE	cells=identifier-token,first|other,second	extend=kind=identifier-token	capture=group=matched
-DECODE	project=1:span,file	bounds=1:span:lo,hi	remaining=0

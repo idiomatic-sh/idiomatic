@@ -1,0 +1,13 @@
+match "if-expr" { "then-branch": a: _, has e: token "else-kw", "else-branch": b: "block-expr" }
+where between(a,e) matches "^\s*$" and between(e,b) matches "^\s*\n\s*$"
+    and e.line - a.end_line != 1;
+emit gap(a,b) suppress attributes("clippy::suspicious_else_formatting,clippy::suspicious,clippy::all");
+
+match "if-expr" { "then-branch": a: _, has e: token "else-kw", "else-branch": b: "if-expr" }
+where between(a,e) matches "^\s*$" and between(e,b) matches "^\s*\n\s*$";
+emit gap(a,b) suppress attributes("clippy::suspicious_else_formatting,clippy::suspicious,clippy::all");
+
+match "if-expr" { "then-branch": a: _, has e: token "else-kw", "else-branch": b: "block-expr" }
+where between(a,e) matches "^\s*$" and between(e,b) matches "^\s*\n\s*$"
+    and b.line - e.line > 1;
+emit gap(a,b) suppress attributes("clippy::suspicious_else_formatting,clippy::suspicious,clippy::all");

@@ -1,0 +1,113 @@
+match b: "bool-op" {
+    has op_tok: token "name-token" where op_tok.text = "or",
+    values: c1: call {
+        func: f1: attribute {
+            value: r1: name,
+            attr: a1: element identifier where a1.text in ["startswith", "endswith"]
+        },
+        not exists contains outside(call) keyword,
+        contains outside(call) arg1: except keyword {
+            not exists before except keyword,
+            not exists after except keyword,
+            parent element "call-arguments"
+        }
+    },
+    values: c2: call {
+        func: f2: attribute {
+            value: r2: name,
+            attr: a2: element identifier where a2.text in ["startswith", "endswith"]
+        },
+        not exists contains outside(call) keyword,
+        contains outside(call) arg2: except keyword {
+            not exists before except keyword,
+            not exists after except keyword,
+            parent element "call-arguments"
+        }
+    }
+} where c1.start < c2.start
+  and r1.static_name = r2.static_name
+  and a1.text = a2.text;
+emit keyed(b, c1) suppress comments("PIE810") from "python/ruff/noqa-directives";
+
+match b: "bool-op" {
+    has op_tok: token "name-token" where op_tok.text = "or",
+    values: c0: call {
+        func: attribute {
+            value: r0: name,
+            attr: a0: element identifier where a0.text in ["startswith", "endswith"]
+        },
+        not exists contains outside(call) keyword,
+        contains outside(call) arg0: except keyword {
+            not exists after except keyword,
+            parent element "call-arguments"
+        }
+    },
+    values: c1: call {
+        func: attribute {
+            value: r1: name,
+            attr: a1: element identifier where a1.text in ["startswith", "endswith"]
+        }
+    }
+} where c0.start < c1.start
+  and r0.static_name = r1.static_name
+  and a0.text = a1.text;
+exclude keyed(b, c1);
+
+match b: "bool-op" {
+    values: c1: call {
+        contains outside(call) extra: except keyword { parent element "call-arguments" }
+    }
+} where extra.field_index = 1;
+exclude keyed(b, c1);
+
+match b: "bool-op" {
+    values: c1: call {
+        contains outside(call) arg: name {
+            parent element "call-arguments",
+            declaration t: name {
+                parent assign { value: tuple }
+            }
+        }
+    }
+} where arg.field_index = 0;
+exclude keyed(b, c1);
+
+match b: "bool-op" {
+    values: c1: call {
+        contains outside(call) arg: name {
+            parent element "call-arguments",
+            declaration t: name {
+                parent assign {
+                    value: call { func: tf: name | attribute where tf.qualified_name = "builtins.tuple" }
+                }
+            }
+        }
+    }
+} where arg.field_index = 0;
+exclude keyed(b, c1);
+
+match b: "bool-op" {
+    values: c1: call {
+        contains outside(call) arg: name {
+            parent element "call-arguments",
+            declaration t: name {
+                parent "ann-assign" {
+                    annotation: subscript { value: tf: name | attribute where tf.qualified_name in ["builtins.tuple", "typing.Tuple"] }
+                }
+            }
+        }
+    }
+} where arg.field_index = 0;
+exclude keyed(b, c1);
+
+match b: "bool-op" {
+    values: c1: call {
+        contains outside(call) arg: name {
+            parent element "call-arguments",
+            declaration p: arg {
+                parent arguments { vararg: p2: arg }
+            }
+        }
+    }
+} where arg.field_index = 0 and p.start = p2.start;
+exclude keyed(b, c1);

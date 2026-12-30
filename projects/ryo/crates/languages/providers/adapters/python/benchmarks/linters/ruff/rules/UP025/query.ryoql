@@ -1,0 +1,2 @@
+match t: token string where t.matches = "^[uU][\x22']";
+emit t suppress comments("UP025") from "python/ruff/noqa-directives";

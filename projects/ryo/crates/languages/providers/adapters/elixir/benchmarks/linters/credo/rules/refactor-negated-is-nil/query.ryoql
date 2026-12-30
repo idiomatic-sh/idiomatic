@@ -1,0 +1,5 @@
+match u: "unary-operator" {
+    operand: c: call where c.static_name = "is_nil" and c.qualified_name = "Kernel.is_nil",
+    ancestor g: "binary-operator" where g.op = "when"
+} where u.op in ["!", "not"];
+emit u suppress comments("Credo.Check.Refactor.NegatedIsNil") from "elixir/credo/credo-directives";

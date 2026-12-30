@@ -1,0 +1,21 @@
+match b: token "blank-line" {
+    prev blockquote,
+    next blockquote
+};
+emit b suppress comments("MD028", "no-blanks-blockquote") from "markdown/markdownlint/directives";
+
+match b: token "blank-line" {
+    prev blockquote,
+    next token "blank-line" {
+        next blockquote
+    }
+};
+emit b suppress comments("MD028", "no-blanks-blockquote") from "markdown/markdownlint/directives";
+
+match b: token "blank-line" {
+    prev token "blank-line" {
+        prev blockquote
+    },
+    next blockquote
+};
+emit b suppress comments("MD028", "no-blanks-blockquote") from "markdown/markdownlint/directives";

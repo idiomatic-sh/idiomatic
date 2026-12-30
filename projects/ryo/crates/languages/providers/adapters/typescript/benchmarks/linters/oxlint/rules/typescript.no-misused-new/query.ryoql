@@ -1,0 +1,8 @@
+match "ts-interface-declaration" { id: i: identifier, body: "ts-interface-body" { body: "ts-construct-signature-declaration" { first has n: token keyword where n.text = "new", contains "ts-type-reference" { "type-name": r: identifier } } } } where i.text = r.text;
+emit n suppress comments("no-misused-new") from "typescript/oxlint/eslint-directives";
+
+match "ts-method-signature" { key: n: identifier where n.text = "constructor" };
+emit n suppress comments("no-misused-new") from "typescript/oxlint/eslint-directives";
+
+match "method-definition" { key: n: identifier where n.text = "new", value: "ts-empty-body-function-expression" };
+emit n suppress comments("no-misused-new") from "typescript/oxlint/eslint-directives";

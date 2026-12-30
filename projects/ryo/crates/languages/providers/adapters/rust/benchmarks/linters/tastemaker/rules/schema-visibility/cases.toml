@@ -1,0 +1,29 @@
+[[cases]]
+name = "crate-visible-struct"
+files = { "schemas.rs" = "pub(crate) struct LeakSchema;\n" }
+expected = [{ file = "schemas.rs", start = 0, end = 29 }]
+
+[[cases]]
+name = "public-struct"
+files = { "schemas.rs" = "pub struct OpenSchema;\n" }
+expected = [{ file = "schemas.rs", start = 0, end = 22 }]
+
+[[cases]]
+name = "struct-visible-ancestor-wider-than-adapter"
+files = { "schemas.rs" = "pub(in crate::names) struct WiderSchema;\n" }
+expected = [{ file = "schemas.rs", start = 0, end = 40 }]
+
+[[cases]]
+name = "crate-visible-type-alias"
+files = { "schemas.rs" = "pub(super) struct RecordSchema;\npub(crate) type RecordAlias = RecordSchema;\n" }
+expected = [{ file = "schemas.rs", start = 32, end = 75 }]
+
+[[cases]]
+name = "private-pub-self-pub-super"
+files = { "schemas.rs" = "pub(super) struct RecordSchema {\n    pub limit: Option<u32>,\n}\nstruct PrivateSchema;\npub(self) struct OwnSchema;\npub(in super) struct ParentSchema;\npub(super) enum KindSchema { Plain }\npub(super) fn helper() {}\npub(super) const LIMIT: u8 = 1;\nmod nested {\n    pub(super) struct InnerSchema;\n}\nimpl RecordSchema {\n    pub fn limit(&self) -> Option<u32> { self.limit }\n}\n" }
+expected = []
+
+[[cases]]
+name = "public-error"
+files = { "schemas.rs" = "pub enum NameSchemaError { Empty }\n" }
+expected = []

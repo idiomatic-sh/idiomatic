@@ -1,0 +1,4 @@
+match id: identifier
+    where id.static_name matches "[A-Z]"
+      and id.binding_access = "declaration";
+emit id suppress comments("Credo.Check.Readability.VariableNames") from "elixir/credo/credo-directives";

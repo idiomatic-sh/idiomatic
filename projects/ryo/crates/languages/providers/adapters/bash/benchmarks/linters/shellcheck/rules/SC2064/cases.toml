@@ -1,0 +1,17 @@
+[[cases]]
+name = "double-quoted-trap-expansion"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ntmp=\"$1\"\ntrap \"rm -f $tmp\" EXIT\n" }
+expected = [{ rule = "SC2064", file = "case.sh", start = 26, end = 38 }]
+
+[[cases]]
+name = "single-quoted-trap-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ntmp=\"$1\"\ntrap 'rm -f \"$tmp\"' EXIT\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ntmp=\"$1\"\n# shellcheck disable=SC2064\ntrap \"rm -f $tmp\" EXIT\n" }
+expected = []

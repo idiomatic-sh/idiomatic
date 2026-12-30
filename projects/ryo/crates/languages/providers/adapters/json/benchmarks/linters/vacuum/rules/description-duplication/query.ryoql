@@ -1,0 +1,10 @@
+match dp: member {
+    value: v: string where v.static_name != "",
+    exists ancestor "json-text" {
+        has object {
+            exists has oa: member where oa.static_name in ["openapi", "swagger"]
+        }
+    }
+} where dp.static_name in ["description", "summary"]
+  and prior_count_in_file(v.static_name) > 0;
+emit v;

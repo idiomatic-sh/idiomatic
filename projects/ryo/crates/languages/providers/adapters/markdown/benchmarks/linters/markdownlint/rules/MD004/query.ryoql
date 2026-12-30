@@ -1,0 +1,4 @@
+match li: list-item
+    where li.static_name in ["-", "*", "+"]
+    and li.static_name != first_in_file(li.static_name);
+emit li suppress comments("MD004", "ul-style") from "markdown/markdownlint/directives";

@@ -1,0 +1,17 @@
+[[cases]]
+name = "positive"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh x = case x of\n  Nothing -> 0\n  Just y -> y\n" }
+expected = [{ rule = "replace-case-with-from-maybe", file = "Case.hs", start = 24, end = 62 }]
+
+[[cases]]
+name = "transformed-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh x f = case x of\n  Nothing -> 0\n  Just y -> f y\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Replace case with fromMaybe\" #-}\nmodule Case where\nh x = case x of\n  Nothing -> 0\n  Just y -> y\n" }
+expected = []

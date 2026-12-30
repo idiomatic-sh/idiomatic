@@ -1,0 +1,4 @@
+match module | "function-def" | "async-function-def" | "class-def" {
+    body: s: expr { value: "joined-str" }
+} where s.field_index = 0;
+emit s suppress comments("B021") from "python/ruff/noqa-directives";

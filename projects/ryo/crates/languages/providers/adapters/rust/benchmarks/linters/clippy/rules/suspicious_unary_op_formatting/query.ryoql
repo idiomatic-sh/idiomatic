@@ -1,0 +1,7 @@
+import pattern prefix from "rust/clippy/prefix";
+match "bin-expr" {
+    lhs: a: _,
+    op: op: token plus | minus | star | slash | percent | amp | pipe | caret | shl | shr | "l-angle" | "r-angle" | amp2 | pipe2 | eq2 | neq | lteq | gteq,
+    rhs: b: @prefix { expr: x: _ }
+} where op.end = b.start and between(a,x) matches " $";
+emit gap(a,x) suppress attributes("clippy::suspicious_unary_op_formatting,clippy::suspicious,clippy::all");

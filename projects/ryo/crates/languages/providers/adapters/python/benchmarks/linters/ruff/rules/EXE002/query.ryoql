@@ -1,0 +1,5 @@
+match n: file {
+    not exists has c: token comment where c.matches = "^#!",
+    not exists contains _ { has c2: token comment where c2.matches = "^#!" }
+} where n.capture = "^()" and n.file_executable = 1;
+emit n suppress comments("EXE002") from "python/ruff/noqa-directives";

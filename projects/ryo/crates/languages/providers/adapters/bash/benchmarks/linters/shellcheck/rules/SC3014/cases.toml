@@ -1,0 +1,23 @@
+[[cases]]
+name = "double-equals-in-single-bracket-posix-sh"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\nif [ \"$1\" == \"a\" ]; then echo hi; fi\n" }
+expected = [{ rule = "SC3014", file = "case.sh", start = 15, end = 26 }]
+
+[[cases]]
+name = "single-equals-posix-sh-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\nif [ \"$1\" = \"a\" ]; then echo hi; fi\n" }
+expected = []
+
+[[cases]]
+name = "double-equals-bash-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nif [ \"$1\" == \"a\" ]; then echo hi; fi\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\n# shellcheck disable=SC3014\nif [ \"$1\" == \"a\" ]; then echo hi; fi\n" }
+expected = []

@@ -1,0 +1,21 @@
+pattern expr = call | "binary-operator" | "unary-operator" | identifier | alias | atom | integer | float | string | list | tuple | map | bitstring | boolean | nil | char | charlist | sigil | "quoted-atom" | "anonymous-function" | "access-call" | dot | block;
+
+pattern def-ancestor = call {
+    target: dt: identifier where dt.static_name in ["def", "defp", "defmacro"]
+};
+
+match c: call {
+    target: d: dot where d.static_name in ["all?", "any?", "at", "chunk", "chunk_by", "concat", "count", "dedup", "dedup_by", "drop", "drop_while", "empty?", "fetch", "fetch!", "filter", "filter_map", "find", "find_index", "find_value", "flat_map", "flat_map_reduce", "group_by", "intersperse", "into", "join", "map", "map_join", "map_reduce", "max", "max_by", "member?", "min", "min_by", "min_max", "min_max_by", "partition", "random", "reduce", "reduce_while", "reject", "reverse", "reverse_slice", "scan", "shuffle", "slice", "sort", "sort_by", "split", "split_while", "sum", "take", "take_every", "take_random", "take_while", "to_list", "uniq", "uniq_by", "unzip", "with_index", "zip"] and d.qualified_name in ["Enum.all?", "Enum.any?", "Enum.at", "Enum.chunk", "Enum.chunk_by", "Enum.concat", "Enum.count", "Enum.dedup", "Enum.dedup_by", "Enum.drop", "Enum.drop_while", "Enum.empty?", "Enum.fetch", "Enum.fetch!", "Enum.filter", "Enum.filter_map", "Enum.find", "Enum.find_index", "Enum.find_value", "Enum.flat_map", "Enum.flat_map_reduce", "Enum.group_by", "Enum.intersperse", "Enum.into", "Enum.join", "Enum.map", "Enum.map_join", "Enum.map_reduce", "Enum.max", "Enum.max_by", "Enum.member?", "Enum.min", "Enum.min_by", "Enum.min_max", "Enum.min_max_by", "Enum.partition", "Enum.random", "Enum.reduce", "Enum.reduce_while", "Enum.reject", "Enum.reverse", "Enum.reverse_slice", "Enum.scan", "Enum.shuffle", "Enum.slice", "Enum.sort", "Enum.sort_by", "Enum.split", "Enum.split_while", "Enum.sum", "Enum.take", "Enum.take_every", "Enum.take_random", "Enum.take_while", "Enum.to_list", "Enum.uniq", "Enum.uniq_by", "Enum.unzip", "Enum.with_index", "Enum.zip"],
+    parent "do-block" | "else-block" | "rescue-block" | "catch-block" | "after-block" | body | block,
+    first before @expr,
+    ancestor @def-ancestor
+};
+emit c suppress comments("Credo.Check.Warning.UnusedEnumOperation") from "elixir/credo/credo-directives";
+
+match p: "binary-operator" {
+    right: c: call { target: d: dot where d.static_name in ["all?", "any?", "at", "chunk", "chunk_by", "concat", "count", "dedup", "dedup_by", "drop", "drop_while", "empty?", "fetch", "fetch!", "filter", "filter_map", "find", "find_index", "find_value", "flat_map", "flat_map_reduce", "group_by", "intersperse", "into", "join", "map", "map_join", "map_reduce", "max", "max_by", "member?", "min", "min_by", "min_max", "min_max_by", "partition", "random", "reduce", "reduce_while", "reject", "reverse", "reverse_slice", "scan", "shuffle", "slice", "sort", "sort_by", "split", "split_while", "sum", "take", "take_every", "take_random", "take_while", "to_list", "uniq", "uniq_by", "unzip", "with_index", "zip"] and d.qualified_name in ["Enum.all?", "Enum.any?", "Enum.at", "Enum.chunk", "Enum.chunk_by", "Enum.concat", "Enum.count", "Enum.dedup", "Enum.dedup_by", "Enum.drop", "Enum.drop_while", "Enum.empty?", "Enum.fetch", "Enum.fetch!", "Enum.filter", "Enum.filter_map", "Enum.find", "Enum.find_index", "Enum.find_value", "Enum.flat_map", "Enum.flat_map_reduce", "Enum.group_by", "Enum.intersperse", "Enum.into", "Enum.join", "Enum.map", "Enum.map_join", "Enum.map_reduce", "Enum.max", "Enum.max_by", "Enum.member?", "Enum.min", "Enum.min_by", "Enum.min_max", "Enum.min_max_by", "Enum.partition", "Enum.random", "Enum.reduce", "Enum.reduce_while", "Enum.reject", "Enum.reverse", "Enum.reverse_slice", "Enum.scan", "Enum.shuffle", "Enum.slice", "Enum.sort", "Enum.sort_by", "Enum.split", "Enum.split_while", "Enum.sum", "Enum.take", "Enum.take_every", "Enum.take_random", "Enum.take_while", "Enum.to_list", "Enum.uniq", "Enum.uniq_by", "Enum.unzip", "Enum.with_index", "Enum.zip"] },
+    parent "do-block" | "else-block" | "rescue-block" | "catch-block" | "after-block" | body | block,
+    first before @expr,
+    ancestor @def-ancestor
+} where p.op = "|>";
+emit c suppress comments("Credo.Check.Warning.UnusedEnumOperation") from "elixir/credo/credo-directives";

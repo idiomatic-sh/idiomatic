@@ -1,0 +1,54 @@
+match kw1: keyword {
+    arg: element identifier,
+    first value: v1: name | attribute,
+    before kw2: keyword {
+        arg: element identifier,
+        first value: v2: name | attribute
+    },
+    parent element "call-arguments" {
+        parent c: call { func: f: name | attribute }
+    }
+} where f.qualified_name = "subprocess.run"
+  and kw1.static_name = "stdout" and kw2.static_name = "stderr"
+  and v1.qualified_name = "subprocess.PIPE" and v2.qualified_name = "subprocess.PIPE";
+emit c suppress comments("UP022") from "python/ruff/noqa-directives";
+
+match kw1: keyword {
+    arg: element identifier,
+    first value: v1: name | attribute,
+    before kw2: keyword {
+        arg: element identifier,
+        first value: v2: name | attribute
+    },
+    parent element "call-arguments" {
+        parent c: call { func: f: name | attribute }
+    }
+} where f.qualified_name = "subprocess.run"
+  and kw1.static_name = "stderr" and kw2.static_name = "stdout"
+  and v1.qualified_name = "subprocess.PIPE" and v2.qualified_name = "subprocess.PIPE";
+emit c suppress comments("UP022") from "python/ruff/noqa-directives";
+
+match kw1: keyword {
+    arg: element identifier,
+    first value: except name | attribute,
+    before kw2: keyword { arg: element identifier },
+    parent element "call-arguments" {
+        parent c: call { func: f: name | attribute }
+    }
+} where f.qualified_name = "subprocess.run"
+  and kw1.static_name in ["stdout", "stderr"]
+  and kw1.static_name = kw2.static_name;
+exclude c;
+
+match kw1: keyword {
+    arg: element identifier,
+    first value: v1: name | attribute,
+    before kw2: keyword { arg: element identifier },
+    parent element "call-arguments" {
+        parent c: call { func: f: name | attribute }
+    }
+} where f.qualified_name = "subprocess.run"
+  and kw1.static_name in ["stdout", "stderr"]
+  and kw1.static_name = kw2.static_name
+  and v1.qualified_name != "subprocess.PIPE";
+exclude c;

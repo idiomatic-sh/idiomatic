@@ -1,0 +1,11 @@
+match d: call {
+    target: t: identifier where t.static_name in ["def", "defp", "defmacro", "defmacrop"],
+    has arguments {
+        has head: call {
+            not exists prior _,
+            target: fn_id: identifier where fn_id.static_name != "unquote",
+            has arguments { count(has _) = 0 }
+        }
+    }
+};
+emit head suppress comments("Credo.Check.Readability.ParenthesesOnZeroArityDefs") from "elixir/credo/credo-directives";

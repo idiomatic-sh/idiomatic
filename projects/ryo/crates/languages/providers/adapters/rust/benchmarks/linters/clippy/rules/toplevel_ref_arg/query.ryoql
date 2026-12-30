@@ -1,0 +1,13 @@
+match "fn" {
+    has "param-list" {
+        params: param { pat: n: "ident-pat" { has token "ref-kw" } }
+    },
+    body: "block-expr"
+};
+emit n suppress attributes("clippy::toplevel_ref_arg,clippy::style,clippy::all");
+
+match "let-stmt" {
+    pat: n: "ident-pat" { has token "ref-kw", not exists has token at },
+    initializer: _
+};
+emit n suppress attributes("clippy::toplevel_ref_arg,clippy::style,clippy::all");

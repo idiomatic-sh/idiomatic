@@ -1,0 +1,5 @@
+match n: "bin-expr" {
+    op: bit: token shl | shr | amp | pipe | caret,
+    has "bin-expr" { op: token plus | minus | star | slash | percent }
+};
+emit n suppress attributes("clippy::precedence,clippy::complexity,clippy::all");

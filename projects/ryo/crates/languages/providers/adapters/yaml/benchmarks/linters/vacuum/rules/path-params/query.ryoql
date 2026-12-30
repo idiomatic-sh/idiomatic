@@ -1,0 +1,93 @@
+pattern pair = "block-mapping-pair" | "flow-pair";
+pattern mapping = "block-mapping" | "flow-mapping";
+
+match inp: @pair {
+    value: inv: "flow-node" | "block-node" where inv.string_decoded = "path",
+    parent param: @mapping {
+        not exists has rp: @pair {
+            value: "flow-node" | "block-node" {
+                has "plain-scalar" { has rv: "boolean-scalar" where rv.text = "true" }
+            }
+        } where rp.static_name = "required"
+    },
+    ancestor "document" { has "block-node" | "flow-node" { has root_map: @mapping { has oa: @pair where oa.static_name in ["openapi", "swagger"] } } }
+} where inp.static_name = "in";
+emit param;
+
+match pp: @pair {
+    value: "block-node" {
+        has "block-sequence" {
+            has b: "block-sequence-item" {
+                has "block-node" | "flow-node" {
+                    has p2: @mapping {
+                        has in2: @pair { value: v2: "flow-node" | "block-node" where v2.string_decoded = "path" } where in2.static_name = "in",
+                        has n2: @pair { value: nv2: "flow-node" | "block-node" } where n2.static_name = "name"
+                    }
+                },
+                after a: "block-sequence-item" {
+                    has "block-node" | "flow-node" {
+                        has p1: @mapping {
+                            has in1: @pair { value: v1: "flow-node" | "block-node" where v1.string_decoded = "path" } where in1.static_name = "in",
+                            has n1: @pair { value: nv1: "flow-node" | "block-node" } where n1.static_name = "name"
+                        }
+                    }
+                }
+            }
+        }
+    },
+    ancestor "document" { has "block-node" | "flow-node" { has root_map: @mapping { has oa: @pair where oa.static_name in ["openapi", "swagger"] } } }
+} where pp.static_name = "parameters"
+  and nv2.string_decoded = nv1.string_decoded;
+emit keyed(nv2, p2);
+
+match pp: @pair {
+    value: "flow-node" {
+        has "flow-sequence" {
+            has b: "flow-node" {
+                has p2: @mapping {
+                    has in2: @pair { value: v2: "flow-node" | "block-node" where v2.string_decoded = "path" } where in2.static_name = "in",
+                    has n2: @pair { value: nv2: "flow-node" | "block-node" } where n2.static_name = "name"
+                },
+                after a: "flow-node" {
+                    has p1: @mapping {
+                        has in1: @pair { value: v1: "flow-node" | "block-node" where v1.string_decoded = "path" } where in1.static_name = "in",
+                        has n1: @pair { value: nv1: "flow-node" | "block-node" } where n1.static_name = "name"
+                    }
+                }
+            }
+        }
+    },
+    ancestor "document" { has "block-node" | "flow-node" { has root_map: @mapping { has oa: @pair where oa.static_name in ["openapi", "swagger"] } } }
+} where pp.static_name = "parameters"
+  and nv2.string_decoded = nv1.string_decoded;
+emit keyed(nv2, p2);
+
+match "document" {
+    has "block-node" | "flow-node" {
+        has root_map: @mapping {
+            has oa: @pair where oa.static_name in ["openapi", "swagger"],
+            has paths_p: @pair {
+                value: "block-node" | "flow-node" {
+                    has @mapping {
+                        has path_p: @pair {
+                            key: k: _,
+                            value: "block-node" | "flow-node" {
+                                has item_m: @mapping {
+                                    has op_p: @pair {
+                                        value: "block-node" | "flow-node" {
+                                            has op_m: @mapping {
+                                                not exists has op_params: @pair where op_params.static_name = "parameters"
+                                            }
+                                        }
+                                    } where op_p.static_name in ["get", "put", "post", "delete", "options", "head", "patch", "trace"],
+                                    not exists has item_params: @pair where item_params.static_name = "parameters"
+                                }
+                            }
+                        } where path_p.static_name matches "\{[^}]+\}"
+                    }
+                }
+            } where paths_p.static_name = "paths"
+        }
+    }
+};
+emit keyed(k, path_p);

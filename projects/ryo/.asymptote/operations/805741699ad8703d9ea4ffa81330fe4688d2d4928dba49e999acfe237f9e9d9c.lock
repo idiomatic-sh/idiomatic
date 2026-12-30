@@ -1,0 +1,35 @@
+version = 1
+parents = ["e875a67950c2cfd2694ed4c6cfb174e1ac86339e1ff4cd8ef26dd82bdb4a4f20"]
+
+[[perf]]
+reasons = ["seed initial e2e-bmf-ratchet baseline for ryo 0.5.0"]
+records = [
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/json-vacuum", measure = "alloc_bytes", best = 515095.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/json-vacuum", measure = "alloc_bytes_per_source_byte", best = 25.748312921769557 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/json-vacuum", measure = "alloc_count", best = 415.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/json-vacuum", measure = "allocs_per_kb", best = 21.24268932766808 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/json-vacuum", measure = "anchor_dispatches", best = 359.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/json-vacuum", measure = "dispatches_per_1k_nodes", best = 131.839882482556 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/json-vacuum", measure = "nodes_visited", best = 2723.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/python", measure = "alloc_bytes", best = 2904187.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/python", measure = "alloc_bytes_per_source_byte", best = 153.20674192867693 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/python", measure = "alloc_count", best = 7601.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/python", measure = "allocs_per_kb", best = 410.60476893859465 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/python", measure = "anchor_dispatches", best = 225.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/python", measure = "dispatches_per_1k_nodes", best = 25.40650406504065 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/python", measure = "nodes_visited", best = 8856.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/typescript", measure = "alloc_bytes", best = 849909.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/typescript", measure = "alloc_bytes_per_source_byte", best = 58.169119156799674 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/typescript", measure = "alloc_count", best = 227.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/typescript", measure = "allocs_per_kb", best = 15.909109574977755 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/typescript", measure = "anchor_dispatches", best = 979.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/typescript", measure = "dispatches_per_1k_nodes", best = 311.6841770136899 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/typescript", measure = "nodes_visited", best = 3141.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/yaml-vacuum", measure = "alloc_bytes", best = 440837.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/yaml-vacuum", measure = "alloc_bytes_per_source_byte", best = 34.253069153069156 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/yaml-vacuum", measure = "alloc_count", best = 372.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/yaml-vacuum", measure = "allocs_per_kb", best = 29.5981351981352 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/yaml-vacuum", measure = "anchor_dispatches", best = 230.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/yaml-vacuum", measure = "dispatches_per_1k_nodes", best = 28.41611069928342 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/yaml-vacuum", measure = "nodes_visited", best = 8094.0 },
+]

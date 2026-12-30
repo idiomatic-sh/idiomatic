@@ -1,0 +1,25 @@
+match x: name | attribute where x.qualified_name in [
+    "typing.Dict",
+    "typing.FrozenSet",
+    "typing.List",
+    "typing.Tuple",
+    "typing.Type",
+    "typing_extensions.Type",
+    "typing.Deque",
+    "typing_extensions.Deque",
+    "typing.DefaultDict",
+    "typing_extensions.DefaultDict"
+];
+emit x suppress comments("UP006") from "python/ruff/noqa-directives";
+
+match x: attribute {
+    value: m: name where m.qualified_name = "typing"
+} where x.qualified_name = "typing.Set";
+emit x suppress comments("UP006") from "python/ruff/noqa-directives";
+
+match x: name {
+    declaration alias {
+        parent "import-from" { module: m: element identifier where m.text = "typing" }
+    }
+} where x.qualified_name = "typing.Set";
+emit x suppress comments("UP006") from "python/ruff/noqa-directives";

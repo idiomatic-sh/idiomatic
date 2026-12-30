@@ -1,0 +1,8 @@
+const PHRASING_HTML_ELEMENTS = [
+    "a", "abbr", "area", "audio", "b", "bdi", "bdo", "br", "button", "canvas", "cite", "code",
+    "data", "datalist", "del", "dfn", "em", "embed", "i", "iframe", "img", "input", "ins", "kbd",
+    "keygen", "label", "link", "map", "mark", "meta", "meter", "noscript", "object", "output",
+    "picture", "progress", "q", "ruby", "s", "samp", "script", "select", "selectedcontent", "slot",
+    "small", "span", "strong", "sub", "sup", "template", "textarea", "time", "u", "var", "video",
+    "wbr"
+];

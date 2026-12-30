@@ -1,0 +1,24 @@
+[[cases]]
+name = "prefix-min-width"
+files = { "a.css" = "@media (min-width: 600px) { a { color: red; } }\n" }
+expected = [{ file = "a.css", start = 8, end = 17 }]
+
+[[cases]]
+name = "prefix-max-height"
+files = { "a.css" = "@media (max-height: 800px) { a { color: red; } }\n" }
+expected = [{ file = "a.css", start = 8, end = 18 }]
+
+[[cases]]
+name = "context-range-ok"
+files = { "a.css" = "@media (width >= 600px) { a { color: red; } }\n" }
+expected = []
+
+[[cases]]
+name = "discrete-media-feature-ok"
+files = { "a.css" = "@media (prefers-color-scheme: dark) { a { color: red; } }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "a.css" = "/* stylelint-disable-next-line media-feature-range-notation */\n@media (min-width: 600px) { a { color: red; } }\n" }
+expected = []

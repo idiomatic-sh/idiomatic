@@ -1,0 +1,7 @@
+match title_attr: attribute {
+    parent e: "element" {
+        attribute: alt: attribute where alt.static_name = "alt" and alt.string_decoded = ""
+    } where e.qualified_name = "html:img"
+} where title_attr.static_name = "title"
+    and title_attr.string_decoded matches ".";
+emit title_attr suppress comments("wcag/h67") from "html/html-validate/html-validate-directives";

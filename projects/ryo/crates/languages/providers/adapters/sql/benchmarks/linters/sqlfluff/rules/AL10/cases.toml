@@ -1,0 +1,14 @@
+[[cases]]
+name = "derived-table-missing-alias"
+files = { "a.sql" = "SELECT x FROM (SELECT 1 AS x);\n" }
+expected = [{ file = "a.sql", start = 14, end = 29 }]
+
+[[cases]]
+name = "derived-table-aliased-ok"
+files = { "a.sql" = "SELECT sub.x FROM (SELECT 1 AS x) AS sub;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT x FROM (SELECT 1 AS x); -- noqa: AL10\n" }
+expected = []

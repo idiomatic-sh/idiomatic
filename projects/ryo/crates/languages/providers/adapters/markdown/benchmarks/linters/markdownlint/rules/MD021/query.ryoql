@@ -1,0 +1,11 @@
+match w: token "whitespace" {
+    parent h: heading where h.op = "atx-close",
+    prev token "atx-open"
+} where len(w.text) > 1;
+emit w suppress comments("MD021", "no-multiple-space-closed-atx") from "markdown/markdownlint/directives";
+
+match w: token "whitespace" {
+    parent h: heading where h.op = "atx-close",
+    next token "atx-close"
+} where len(w.text) > 1;
+emit w suppress comments("MD021", "no-multiple-space-closed-atx") from "markdown/markdownlint/directives";

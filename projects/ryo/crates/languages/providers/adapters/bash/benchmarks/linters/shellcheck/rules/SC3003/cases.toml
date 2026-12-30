@@ -1,0 +1,17 @@
+[[cases]]
+name = "ansi-c-string-posix-sh"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\nIFS=$'\\n'\necho \"$IFS\"\n" }
+expected = [{ rule = "SC3003", file = "case.sh", start = 14, end = 19 }]
+
+[[cases]]
+name = "ansi-c-string-bash-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nIFS=$'\\n'\necho \"$IFS\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/sh\n# shellcheck disable=SC3003\nIFS=$'\\n'\necho \"$IFS\"\n" }
+expected = []

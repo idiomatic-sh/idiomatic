@@ -692,6 +692,8 @@ WRAPPERS = {
     "sdk-api": {"cargo", "git", "cargo-public-api", "cargo-semver-checks"},
     "memory-allocation": {"cargo", "python3"},
     "check-e2e-gate": {"cargo"},
+    "torture-and-edge-gate": {"cargo"},
+    "e2e-bmf-ratchet": {"cargo"},
     "component-timings": {"git", "cargo"},
     "check-all-targets": {"cargo"},
     "test-default": {"cargo", "cargo-nextest"},

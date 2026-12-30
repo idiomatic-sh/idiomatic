@@ -1,0 +1,17 @@
+[[cases]]
+name = "useless-echo-cmd-sub"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho \"$(date)\"\n" }
+expected = [{ rule = "SC2005", file = "case.sh", start = 12, end = 26 }]
+
+[[cases]]
+name = "direct-cmd-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ndate\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2005\necho \"$(date)\"\n" }
+expected = []

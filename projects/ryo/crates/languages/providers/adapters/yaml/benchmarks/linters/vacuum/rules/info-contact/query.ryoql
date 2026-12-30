@@ -1,0 +1,14 @@
+match pair: "block-mapping-pair" | "flow-pair" {
+    parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } },
+    key: k: "flow-node" | "block-node",
+    value: "block-node" | "flow-node" {
+        has "block-mapping" | "flow-mapping" {
+            not exists has c: "block-mapping-pair" | "flow-pair" {
+                value: "block-node" | "flow-node" {
+                    has "block-mapping" | "flow-mapping"
+                }
+            } where c.static_name = "contact"
+        }
+    }
+} where pair.static_name = "info";
+emit k;

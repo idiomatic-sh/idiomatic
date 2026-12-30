@@ -1,0 +1,4 @@
+match f: "function-def" {
+    contains outside("function-def" | "class-def") r: name where r.static_name = "rare_var_xyz"
+};
+emit f;

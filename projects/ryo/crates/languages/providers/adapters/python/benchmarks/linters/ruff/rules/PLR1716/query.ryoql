@@ -1,0 +1,27 @@
+match b: "bool-op" {
+    has t: token "name-token" where t.text = "and",
+    not exists values: except compare,
+    values: c1: compare {
+        not exists has token greater | greaterequal | eqequal | notequal | "name-token",
+        comparators: n1: name { not exists before _ },
+        first before c2: compare {
+            not exists has token greater | greaterequal | eqequal | notequal | "name-token",
+            left: n2: name
+        } where c2.op in ["less", "lessequal"]
+    } where c1.op in ["less", "lessequal"]
+} where c2.field_index = c1.field_index + 1 and n1.static_name = n2.static_name;
+emit span(c1, c2) suppress comments("PLR1716") from "python/ruff/noqa-directives";
+
+match b: "bool-op" {
+    has t: token "name-token" where t.text = "and",
+    not exists values: except compare,
+    values: c1: compare {
+        not exists has token less | lessequal | eqequal | notequal | "name-token",
+        comparators: n1: name { not exists before _ },
+        first before c2: compare {
+            not exists has token less | lessequal | eqequal | notequal | "name-token",
+            left: n2: name
+        } where c2.op in ["greater", "greaterequal"]
+    } where c1.op in ["greater", "greaterequal"]
+} where c2.field_index = c1.field_index + 1 and n1.static_name = n2.static_name;
+emit span(c1, c2) suppress comments("PLR1716") from "python/ruff/noqa-directives";

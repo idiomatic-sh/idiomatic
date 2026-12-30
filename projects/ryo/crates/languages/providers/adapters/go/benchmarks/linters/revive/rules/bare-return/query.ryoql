@@ -1,0 +1,9 @@
+match r: "return-statement" {
+    not exists has _,
+    nearest "function-declaration" | "method-declaration" | "func-literal" {
+        result: "parameter-list" {
+            has "parameter-declaration" { name: _ }
+        }
+    }
+};
+emit r suppress comments("bare-return") from "go/revive/revive-directives";

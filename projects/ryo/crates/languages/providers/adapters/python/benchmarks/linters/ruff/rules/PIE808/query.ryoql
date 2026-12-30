@@ -1,0 +1,9 @@
+match call {
+    func: f: name | attribute,
+    has element "call-arguments" {
+        count(has _) = 2,
+        not exists has keyword,
+        first has z: constant where z.numeric_float = 0 and z.numeric_value = 0
+    }
+} where f.qualified_name = "builtins.range";
+emit z suppress comments("PIE808") from "python/ruff/noqa-directives";

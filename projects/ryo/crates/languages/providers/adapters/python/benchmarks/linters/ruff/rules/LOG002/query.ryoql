@@ -1,0 +1,35 @@
+match c: call {
+    func: f: name | attribute,
+    contains outside(call) arg: name { parent element "call-arguments" }
+} where arg.field_index = 0
+  and f.qualified_name = "logging.getLogger"
+  and arg.static_name in ["__file__", "__cached__"]
+  and ((arg.binding_state in ["builtin", "unbound"]) or (arg.binding_id > arg.start));
+emit arg suppress comments("LOG002") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: f: name | attribute,
+    contains outside(call) keyword {
+        arg: k: element identifier where k.text = "name",
+        first value: arg: name,
+        parent element "call-arguments"
+    }
+} where f.qualified_name = "logging.getLogger"
+  and arg.static_name in ["__file__", "__cached__"]
+  and ((arg.binding_state in ["builtin", "unbound"]) or (arg.binding_id > arg.start));
+emit arg suppress comments("LOG002") from "python/ruff/noqa-directives";
+
+match d: name {
+    parent del: delete {
+        parent m: module {
+            contains c: call {
+                func: f: name | attribute,
+                contains outside(call) arg: name { parent element "call-arguments" }
+            }
+        }
+    }
+} where f.qualified_name = "logging.getLogger"
+  and arg.static_name in ["__file__", "__cached__"]
+  and d.static_name = arg.static_name
+  and d.start < arg.start;
+exclude arg;

@@ -1,0 +1,14 @@
+match c: case {
+    alternatives: alternatives {
+        count(alternative: _) = 2,
+        alternative: a1: alternative {
+            "pattern": p1: constructor where p1.static_name = "True",
+            "match": "match" { not exists guards: _ }
+        },
+        alternative: a2: alternative {
+            "pattern": p2: constructor where p2.static_name = "False",
+            "match": "match" { not exists guards: _ }
+        }
+    }
+};
+emit c suppress comments("Use if") from "haskell/hlint/hlint-directives";

@@ -1,0 +1,21 @@
+match pe: token "ident-token" {
+    prev token "colon-token" {
+        prev c1: token "colon-token"
+    },
+    ancestor "prelude" {
+        parent "qualified-rule"
+    }
+} where pe.static_name not starts_with "-"
+    and pe.static_name excludes "(?i)^(?:after|backdrop|before|checkmark|clear-icon|color-swatch|content|cue|details-content|field-component|field-separator|field-text|file-selector-button|first-letter|first-line|grammar-error|highlight|marker|part|picker|picker-icon|placeholder|scroll-button|scroll-marker|scroll-marker-group|search-text|selection|shadow|slider-fill|slider-thumb|slider-track|slotted|spelling-error|step-control|step-down|step-up|target-text|view-transition|view-transition-group|view-transition-image-pair|view-transition-new|view-transition-old)$";
+emit span(c1, pe) suppress comments("selector-pseudo-element-no-unknown") from "css/stylelint/stylelint-directives";
+
+match f: "function" {
+    prev token "colon-token" {
+        prev c1: token "colon-token"
+    },
+    ancestor "prelude" {
+        parent "qualified-rule"
+    }
+} where f.static_name not starts_with "-"
+    and f.static_name excludes "(?i)^(?:cue|highlight|part|picker|scroll-button|slotted|view-transition-group|view-transition-image-pair|view-transition-new|view-transition-old)$";
+emit span(c1, f) suppress comments("selector-pseudo-element-no-unknown") from "css/stylelint/stylelint-directives";

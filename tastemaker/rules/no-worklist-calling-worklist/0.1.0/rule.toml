@@ -1,0 +1,241 @@
+description = "Forbid `while` or `loop` expressions from calling (directly or transitively within the same file) a function or method that itself contains a `while` or `loop` traversal in production Rust."
+why = "Extracting an inner `while`/`loop` worklist or tree walk into a helper function hides O(D²) or O(D³) re-traversal from single-function nested-loop checks. Precompute per-node facts in a single bottom-up or top-down pass (or merge the state into one worklist) so each node is visited O(1) times. Skips `#[cfg(test)]`/`#[test]`/`#[bench]` scopes and direct self-recursive edges."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+
+let all-fns = select id from tree where kind = "fn";
+let fns-in-test-raw = axis(from=all-fns, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let fns-in-test = select id from fns-in-test-raw;
+let fns-self-test = select f.id as id from all-fns as f join tests as t on f.id = t.id;
+let test-fns = union(left=fns-in-test, right=fns-self-test);
+let functions = antijoin(left=all-fns, right=test-fns, left-on=["id"], right-on=["id"]);
+
+let fn-name-nodes = select f.id as fn, e.child as name-node from functions as f join "syntax-child" as e on f.id = e.parent where e.field = "name";
+let fn-name-tokens = select n.fn as fn, e.child as tok from fn-name-nodes as n join "syntax-child" as e on n.name-node = e.parent;
+let fn-named = select n.fn as id, t.text as name from fn-name-tokens as n join idents as t on n.tok = t.id;
+
+let worklist-loops = select id from tree where kind = "while-expr" or kind = "loop-expr";
+let loop-in-fn = axis(from=worklist-loops, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let worklist-fn-raw = select related as id from loop-in-fn;
+let worklist-fns = project(from=worklist-fn-raw, columns=["id"]);
+
+let mod-scopes = select id from tree where kind = "source-file" or kind = "module";
+let fn-in-mod = axis(from=fn-named, relation="syntax-child", direction=nearest-ancestor, domain=mod-scopes);
+let fn-mods = select id, name, related as mod_id from fn-in-mod;
+
+let impls = select id from tree where kind = "impl";
+let impl-in-mod = axis(from=impls, relation="syntax-child", direction=nearest-ancestor, domain=mod-scopes);
+let impl-self-tys = select i.id as impl_id, i.related as mod_id, e.child as ty from impl-in-mod as i join "syntax-child" as e on i.id = e.parent where e.field = "self-ty";
+let path-types = select id from tree where kind = "path-type";
+let impl-self-ptys = select s.impl_id as impl_id, s.mod_id as mod_id, p.id as pty from impl-self-tys as s join path-types as p on s.ty = p.id;
+let impl-self-paths = select s.impl_id as impl_id, s.mod_id as mod_id, e.child as path from impl-self-ptys as s join "syntax-child" as e on s.pty = e.parent where e.field = "path";
+let impl-self-segs = select s.impl_id as impl_id, s.mod_id as mod_id, e.child as seg from impl-self-paths as s join "syntax-child" as e on s.path = e.parent where e.field = "segment";
+let impl-self-nrs = select s.impl_id as impl_id, s.mod_id as mod_id, e.child as nr from impl-self-segs as s join "syntax-child" as e on s.seg = e.parent where e.field = "name-ref";
+let impl-self-toks = select s.impl_id as impl_id, s.mod_id as mod_id, e.child as tok from impl-self-nrs as s join "syntax-child" as e on s.nr = e.parent;
+let impl-types = select s.impl_id as impl_id, s.mod_id as mod_id, t.text as ty_name from impl-self-toks as s join idents as t on s.tok = t.id;
+
+let fn-in-impl = axis(from=fn-named, relation="syntax-child", direction=nearest-ancestor, domain=impls);
+let impl-fns = select f.id as id, f.name as name, i.mod_id as mod_id, i.ty_name as ty_name from fn-in-impl as f join impl-types as i on f.related = i.impl_id;
+
+let containers = select id from tree where glob_any(kind, "{impl,trait,fn}");
+let self-methods = select owner as id from "parameter" where kind = "receiver";
+let non-self-fns = antijoin(left=fn-named, right=self-methods, left-on=["id"], right-on=["id"]);
+let nested-fns = axis(from=non-self-fns, relation="syntax-child", direction=nearest-ancestor, domain=containers);
+let top-free-fns = antijoin(left=non-self-fns, right=nested-fns, left-on=["id"], right-on=["id"]);
+let free-in-mod = axis(from=top-free-fns, relation="syntax-child", direction=nearest-ancestor, domain=mod-scopes);
+let free-fns = select id, name, related as mod_id from free-in-mod;
+
+let name-edges = select parent, child from "syntax-child" where field = "name-ref";
+let ref-tokens = select e.parent as owner, r.child as token from name-edges as e join "syntax-child" as r on e.child = r.parent;
+let method-named = select r.owner as owner, t.file as file, t.span as span, t.text as name from ref-tokens as r join idents as t on r.token = t.id;
+let method-calls = select id from tree where kind = "method-call-expr";
+let all-method-calls = select n.owner as id, n.file as file, n.span as span, n.name as name from method-named as n join method-calls as m on n.owner = m.id;
+
+let paths = select e.parent as id, r.target as target from "reference" as r join "syntax-child" as e on r.occurrence = e.child where e.field = "path";
+let self-paths = select id from paths where target = "self";
+let method-recvs = select c.id as id, c.file as file, c.span as span, c.name as name, e.child as recv from all-method-calls as c join "syntax-child" as e on c.id = e.parent where e.field = "receiver";
+let self-method-calls = select m.id as id, m.file as file, m.span as span, m.name as name from method-recvs as m join self-paths as s on m.recv = s.id;
+let self-method-enclosing = axis(from=self-method-calls, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+
+let method-calls-typed = select c.id as call_id, c.file as file, c.span as span, c.name as callee_name, c.related as src, caller.mod_id as mod_id, caller.ty_name as ty_name from self-method-enclosing as c join impl-fns as caller on c.related = caller.id;
+let method-edges = select m.call_id as id, m.file as file, m.span as span, callee.name as callee, m.src as src, callee.id as dst from method-calls-typed as m join impl-fns as callee on m.mod_id = callee.mod_id and m.ty_name = callee.ty_name and m.callee_name = callee.name where m.src != callee.id;
+
+let refs = replace(from="reference", text="target", pattern="r#", replacement="", output="path");
+let call-exprs = select id from tree where kind = "call-expr";
+let callee-exprs = select c.id as call, e.child as expr from call-exprs as c join "syntax-child" as e on c.id = e.parent where e.field = "expr";
+let callee-paths = select c.call as id, e.child as occ from callee-exprs as c join "syntax-child" as e on c.expr = e.parent where e.field = "path";
+let direct-calls = select c.id as id, r.path as target, r.file as file, r.span as span from callee-paths as c join refs as r on c.occ = r.occurrence;
+let direct-enclosing = axis(from=direct-calls, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+
+let assoc-calls-typed = select c.id as call_id, c.file as file, c.span as span, c.target as target, c.related as src, caller.mod_id as mod_id, caller.ty_name as ty_name from direct-enclosing as c join impl-fns as caller on c.related = caller.id;
+let self-assoc-edges = select a.call_id as id, a.file as file, a.span as span, callee.name as callee, a.src as src, callee.id as dst from assoc-calls-typed as a join impl-fns as callee on a.mod_id = callee.mod_id and a.ty_name = callee.ty_name where a.target = concat("Self::", callee.name) and a.src != callee.id;
+
+let mod-calls = select c.id as call_id, c.file as file, c.span as span, c.target as target, c.related as src, caller.mod_id as mod_id from direct-enclosing as c join fn-mods as caller on c.related = caller.id;
+let type-assoc-edges = select a.call_id as id, a.file as file, a.span as span, callee.name as callee, a.src as src, callee.id as dst from mod-calls as a join impl-fns as callee on a.mod_id = callee.mod_id where a.target = concat(callee.ty_name, concat("::", callee.name)) and a.src != callee.id;
+let free-edges = select a.call_id as id, a.file as file, a.span as span, callee.name as callee, a.src as src, callee.id as dst from mod-calls as a join free-fns as callee on a.mod_id = callee.mod_id where (a.target = callee.name or a.target = concat("self::", callee.name)) and a.src != callee.id;
+
+let edges-a = union(left=method-edges, right=self-assoc-edges);
+let edges-b = union(left=edges-a, right=type-assoc-edges);
+let all-edges = union(left=edges-b, right=free-edges);
+
+let call-graph = project(from=all-edges, columns=["src", "dst"]);
+let call-reach = closure(edges=call-graph, source="src", destination="dst");
+let indirect-worklist = select r.src as id from call-reach as r join worklist-fns as w on r.dst = w.id;
+let reaches-worklist = union(left=worklist-fns, right=indirect-worklist);
+
+let boundaries = union(left=worklist-loops, right=functions);
+let calls-with-enclosing = axis(from=all-edges, relation="syntax-child", direction=nearest-ancestor, domain=boundaries);
+let calls-in-worklist = select c.id as id, c.file as file, c.span as span, c.callee as callee, c.dst as dst from calls-with-enclosing as c join worklist-loops as w on c.related = w.id;
+let bad-calls = select c.id as id, c.file as file, c.span as span, c.callee as callee from calls-in-worklist as c join reaches-worklist as r on c.dst = r.id;
+
+let in-test = axis(from=bad-calls, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=bad-calls, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Call to `{callee}` inside a `while`/`loop` traversal invokes another `while`/`loop` traversal (hidden O(D²) re-walk)"
+help = "Precompute per-node summaries in a single bottom-up or top-down pass (or merge both walks into one explicit worklist) so each node is visited O(1) times."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "worklist-calling-direct-and-transitive-worklist-rejected"
+scenario = "A `while` or `loop` calling a helper or method that directly or transitively runs a `while`/`loop` is flagged."
+given.files.'src/lib.rs' = '''
+pub fn walk_tree(nodes: &[usize]) -> usize {
+    let mut stack = vec![0usize];
+    let mut acc = 0;
+    while let Some(id) = stack.pop() {
+        acc += scan_subtree(nodes, id);
+        acc += indirect_check(nodes, id);
+    }
+    acc
+}
+
+fn indirect_check(nodes: &[usize], start: usize) -> usize {
+    scan_subtree(nodes, start)
+}
+
+fn scan_subtree(nodes: &[usize], mut cur: usize) -> usize {
+    let mut steps = 0;
+    while cur < nodes.len() {
+        steps += 1;
+        cur = nodes[cur];
+        if cur == 0 {
+            break;
+        }
+    }
+    steps
+}
+
+pub struct Analyzer;
+impl Analyzer {
+    pub fn run(&self, mut n: usize) -> usize {
+        let mut total = 0;
+        loop {
+            if n == 0 { break; }
+            total += self.walk_inner(n);
+            n -= 1;
+        }
+        total
+    }
+
+    fn walk_inner(&self, mut k: usize) -> usize {
+        let mut s = 0;
+        while k > 0 {
+            s += k;
+            k -= 1;
+        }
+        s
+    }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 5 },
+  { path = "src/lib.rs", line = 6 },
+  { path = "src/lib.rs", line = 33 },
+]
+
+[[scenarios]]
+id = "worklist-calling-o1-helper-and-sequential-passes-pass"
+scenario = "Calling an O(1) helper from a `while`/`loop`, calling a worklist helper outside a loop, and test scopes pass."
+given.files.'src/lib.rs' = '''
+pub fn run(nodes: &[usize]) -> usize {
+    let summary = precompute(nodes);
+    let mut stack = vec![0usize];
+    let mut acc = 0;
+    while let Some(id) = stack.pop() {
+        acc += lookup(&summary, id);
+    }
+    acc
+}
+
+fn precompute(nodes: &[usize]) -> Vec<usize> {
+    let mut out = Vec::with_capacity(nodes.len());
+    let mut i = 0;
+    while i < nodes.len() {
+        out.push(nodes[i]);
+        i += 1;
+    }
+    out
+}
+
+fn lookup(summary: &[usize], id: usize) -> usize {
+    summary.get(id).copied().unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    fn inner(mut k: usize) -> usize {
+        while k > 0 { k -= 1; }
+        k
+    }
+
+    #[test]
+    fn test_walk() {
+        let mut n = 3usize;
+        while n > 0 {
+            assert_eq!(inner(n), 0);
+            n -= 1;
+        }
+    }
+}
+'''

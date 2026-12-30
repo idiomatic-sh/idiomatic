@@ -1,0 +1,16 @@
+match d: "declaration" {
+    after prev: "declaration" by static_name
+} where d.static_name not starts_with "--"
+    and d.static_name = prev.static_name
+    and d.expression_key = prev.expression_key;
+emit d suppress comments("declaration-block-no-duplicate-properties") from "css/stylelint/stylelint-directives";
+
+match d: "declaration" {
+    after prev: "declaration" by static_name,
+    prior semi: token "semicolon-token" {
+        prior p: "declaration"
+    }
+} where d.static_name not starts_with "--"
+    and d.static_name = prev.static_name
+    and p.static_name != d.static_name;
+emit d suppress comments("declaration-block-no-duplicate-properties") from "css/stylelint/stylelint-directives";

@@ -1,0 +1,44 @@
+match kw: keyword {
+    parent element "call-arguments" { parent call },
+    not exists arg: _,
+    value: dict {
+        not exists has token doublestar,
+        not exists keys: except constant,
+        not exists keys: constant { not exists has element "string-part" }
+    }
+};
+emit kw suppress comments("PIE804") from "python/ruff/noqa-directives";
+
+match kw: keyword {
+    parent element "call-arguments" { parent call },
+    not exists arg: _,
+    value: dict {
+        keys: k: constant { has element "string-part" }
+    }
+} where k.string_decoded excludes "^[_\p{XID_Start}][_\p{XID_Continue}]*$";
+exclude kw;
+
+match kw: keyword {
+    parent element "call-arguments" { parent call },
+    not exists arg: _,
+    value: dict {
+        keys: k: constant { has element "string-part" }
+    }
+} where k.string_decoded in [
+    "False", "None", "True", "and", "as", "assert", "async", "await",
+    "break", "class", "continue", "def", "del", "elif", "else", "except",
+    "finally", "for", "from", "global", "if", "import", "in", "is",
+    "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try",
+    "while", "with", "yield"
+];
+exclude kw;
+
+match kw: keyword {
+    parent element "call-arguments" { parent call },
+    not exists arg: _,
+    value: dict {
+        not exists keys: _,
+        count(values: _) = 1
+    }
+};
+emit kw suppress comments("PIE804") from "python/ruff/noqa-directives";

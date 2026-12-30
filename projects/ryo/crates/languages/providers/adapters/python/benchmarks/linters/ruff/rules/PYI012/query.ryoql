@@ -1,0 +1,5 @@
+match "class-def" {
+    count(body: _) > 1,
+    body: p: pass
+} where p.file matches "\.pyi$";
+emit p suppress comments("PYI012") from "python/ruff/noqa-directives";

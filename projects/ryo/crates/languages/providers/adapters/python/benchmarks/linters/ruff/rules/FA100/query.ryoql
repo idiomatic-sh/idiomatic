@@ -1,0 +1,73 @@
+match sub: subscript {
+    first value: r: name | attribute where r.qualified_name in [
+        "typing.Dict", "typing.FrozenSet", "typing.List", "typing.Optional",
+        "typing.Set", "typing.Tuple", "typing.Type", "typing.Union"
+    ],
+    not exists slice: constant { contains token string },
+    not exists slice: starred,
+    not exists slice: tuple { contains starred },
+    not exists ancestor module {
+        body: "import-from" {
+            module: fm: element identifier where fm.text = "__future__",
+            names: alias { name: fn: element identifier where fn.text = "annotations" }
+        }
+    },
+    ancestor fdef: "function-def" | "async-function-def" { returns: ret: _ }
+} where sub.file excludes "\.pyi$" and sub.start >= ret.start and sub.end <= ret.end;
+emit r suppress comments("FA100") from "python/ruff/noqa-directives";
+
+match sub: subscript {
+    first value: r: name | attribute where r.qualified_name in [
+        "typing.Dict", "typing.FrozenSet", "typing.List", "typing.Optional",
+        "typing.Set", "typing.Tuple", "typing.Type", "typing.Union"
+    ],
+    not exists slice: constant { contains token string },
+    not exists slice: starred,
+    not exists slice: tuple { contains starred },
+    not exists ancestor module {
+        body: "import-from" {
+            module: fm: element identifier where fm.text = "__future__",
+            names: alias { name: fn: element identifier where fn.text = "annotations" }
+        }
+    },
+    ancestor p: arg { annotation: ann: _ }
+} where sub.file excludes "\.pyi$" and sub.start >= ann.start and sub.end <= ann.end;
+emit r suppress comments("FA100") from "python/ruff/noqa-directives";
+
+match sub: subscript {
+    first value: r: name | attribute where r.qualified_name in [
+        "typing.Dict", "typing.FrozenSet", "typing.List", "typing.Optional",
+        "typing.Set", "typing.Tuple", "typing.Type", "typing.Union"
+    ],
+    not exists slice: starred,
+    not exists slice: tuple { contains starred },
+    not exists ancestor module {
+        body: "import-from" {
+            module: fm: element identifier where fm.text = "__future__",
+            names: alias { name: fn: element identifier where fn.text = "annotations" }
+        }
+    },
+    parent a: "ann-assign" {
+        ancestor "function-def" | "async-function-def",
+        annotation: ann: _
+    }
+} where sub.file excludes "\.pyi$" and sub.start = ann.start and sub.end = ann.end;
+emit r suppress comments("FA100") from "python/ruff/noqa-directives";
+
+match sub: subscript {
+    first value: r: name | attribute where r.qualified_name in [
+        "typing.Dict", "typing.FrozenSet", "typing.List", "typing.Optional",
+        "typing.Set", "typing.Tuple", "typing.Type", "typing.Union"
+    ],
+    not exists slice: constant { contains token string },
+    not exists slice: starred,
+    not exists slice: tuple { contains starred },
+    not exists ancestor module {
+        body: "import-from" {
+            module: fm: element identifier where fm.text = "__future__",
+            names: alias { name: fn: element identifier where fn.text = "annotations" }
+        }
+    },
+    ancestor a: "ann-assign" { annotation: ann: _ }
+} where sub.file excludes "\.pyi$" and sub.start >= ann.start and sub.end <= ann.end;
+emit r suppress comments("FA100") from "python/ruff/noqa-directives";

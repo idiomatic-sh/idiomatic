@@ -1,0 +1,17 @@
+[[cases]]
+name = "bind-return-dot"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo x f = x >>= return . f\n" }
+expected = [{ rule = "use-flipped-fmap", file = "Case.hs", start = 28, end = 44 }]
+
+[[cases]]
+name = "flipped-fmap-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nimport Data.Functor ((<&>))\nfoo x f = x <&> f\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use <&>\" #-}\nmodule Case where\nfoo x f = x >>= return . f\n" }
+expected = []

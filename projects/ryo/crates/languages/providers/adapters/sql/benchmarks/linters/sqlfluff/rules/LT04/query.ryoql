@@ -1,0 +1,4 @@
+match c: token comma
+where leading_gap(c) matches "\n"
+  and trailing_gap(c) excludes "\n";
+emit c suppress comments("LT04") from "sql/sqlfluff/sqlfluff-directives";

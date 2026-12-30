@@ -1,0 +1,57 @@
+match b: "bin-op" {
+    left: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+    right: tup: tuple {
+        not exists elts: starred,
+        count(elts: _) = 0
+    }
+} where b.op = "percent"
+  and s.string_decoded excludes "%\([^)]*\)"
+  and count_matches(s.string_decoded, "%[#0 +\x2d]*(?:\*|[0-9]+)?(?:\.(?:\*|[0-9]+))?[hlL]?[diouxXeEfFgGcrsa]") + count_matches(s.string_decoded, "%[#0 +\x2d]*\*") + count_matches(s.string_decoded, "%[#0 +\x2d]*(?:\*|[0-9]+)?\.\*") != 0;
+emit b suppress comments("F507") from "python/ruff/noqa-directives";
+
+match b: "bin-op" {
+    left: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+    right: tup: tuple {
+        not exists elts: starred,
+        elts: last: _ { not exists before _ }
+    }
+} where b.op = "percent"
+  and s.string_decoded excludes "%\([^)]*\)"
+  and s.string_decoded matches "^(?:[^%]|%%|%[#0 +\x2d]*(?:\*|[0-9]+)?(?:\.(?:\*|[0-9]+))?[hlL]?[diouxXeEfFgGcrsa])*$"
+  and count_matches(s.string_decoded, "%[#0 +\x2d]*(?:\*|[0-9]+)?(?:\.(?:\*|[0-9]+))?[hlL]?[diouxXeEfFgGcrsa]") + count_matches(s.string_decoded, "%[#0 +\x2d]*\*") + count_matches(s.string_decoded, "%[#0 +\x2d]*(?:\*|[0-9]+)?\.\*") != last.field_index + 1;
+emit b suppress comments("F507") from "python/ruff/noqa-directives";
+
+match b: "bin-op" {
+    left: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+    right: constant | list | set | dict | "dict-comp" | "list-comp" | "set-comp" | "generator-exp" | lambda | "joined-str" | "unary-op" | "bool-op" | compare
+} where b.op = "percent"
+  and s.string_decoded excludes "%\([^)]*\)"
+  and s.string_decoded matches "^(?:[^%]|%%|%[#0 +\x2d]*(?:\*|[0-9]+)?(?:\.(?:\*|[0-9]+))?[hlL]?[diouxXeEfFgGcrsa])*$"
+  and count_matches(s.string_decoded, "%[#0 +\x2d]*(?:\*|[0-9]+)?(?:\.(?:\*|[0-9]+))?[hlL]?[diouxXeEfFgGcrsa]") + count_matches(s.string_decoded, "%[#0 +\x2d]*\*") + count_matches(s.string_decoded, "%[#0 +\x2d]*(?:\*|[0-9]+)?\.\*") != 1;
+emit b suppress comments("F507") from "python/ruff/noqa-directives";
+
+match b: "bin-op" {
+    left: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+    right: "if-exp" { body: constant, orelse: constant }
+} where b.op = "percent"
+  and s.string_decoded excludes "%\([^)]*\)"
+  and s.string_decoded matches "^(?:[^%]|%%|%[#0 +\x2d]*(?:\*|[0-9]+)?(?:\.(?:\*|[0-9]+))?[hlL]?[diouxXeEfFgGcrsa])*$"
+  and count_matches(s.string_decoded, "%[#0 +\x2d]*(?:\*|[0-9]+)?(?:\.(?:\*|[0-9]+))?[hlL]?[diouxXeEfFgGcrsa]") + count_matches(s.string_decoded, "%[#0 +\x2d]*\*") + count_matches(s.string_decoded, "%[#0 +\x2d]*(?:\*|[0-9]+)?\.\*") != 1;
+emit b suppress comments("F507") from "python/ruff/noqa-directives";
+
+match b: "bin-op" {
+    left: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+    right: "bin-op" { left: constant, right: constant }
+} where b.op = "percent"
+  and s.string_decoded excludes "%\([^)]*\)"
+  and s.string_decoded matches "^(?:[^%]|%%|%[#0 +\x2d]*(?:\*|[0-9]+)?(?:\.(?:\*|[0-9]+))?[hlL]?[diouxXeEfFgGcrsa])*$"
+  and count_matches(s.string_decoded, "%[#0 +\x2d]*(?:\*|[0-9]+)?(?:\.(?:\*|[0-9]+))?[hlL]?[diouxXeEfFgGcrsa]") + count_matches(s.string_decoded, "%[#0 +\x2d]*\*") + count_matches(s.string_decoded, "%[#0 +\x2d]*(?:\*|[0-9]+)?\.\*") != 1;
+emit b suppress comments("F507") from "python/ruff/noqa-directives";
+
+match b: "bin-op" {
+    left: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+    right: except tuple
+} where b.op = "percent"
+  and s.string_decoded excludes "%\([^)]*\)"
+  and s.string_decoded matches "^(?:[^%]|%%)*$";
+emit b suppress comments("F507") from "python/ruff/noqa-directives";

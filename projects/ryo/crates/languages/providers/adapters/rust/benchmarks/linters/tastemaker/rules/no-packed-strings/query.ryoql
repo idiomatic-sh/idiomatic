@@ -1,0 +1,33 @@
+pattern pack_macro = "macro-call" {
+    has path {
+        has "path-segment" {
+            has "name-ref" { has id: token ident where id.text in ["format", "write", "writeln", "format_args"] }
+        }
+    },
+    has "token-tree" {
+        has s: token string where s.excludes = " "
+            and s.matches = "^r?#*\x22\{[^}]*\}(?:[:;#=|,]|\\t)\{[^}]*\}"
+    }
+};
+
+match m: @pack_macro {
+    nearest h: "record-expr-field" | "let-stmt" {
+        not exists has token "let-kw"
+    }
+};
+emit s;
+
+match m: @pack_macro {
+    nearest c: "call-expr" | "let-stmt" {
+        has "path-expr" {
+            has path {
+                has "path-segment" {
+                    has "name-ref" {
+                        has cname: token ident where cname.matches = "^[A-Z]" and cname.text not in ["Some", "Ok", "Err"]
+                    }
+                }
+            }
+        }
+    }
+};
+emit s;

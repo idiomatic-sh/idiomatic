@@ -1,0 +1,23 @@
+match b: "binary-operator" {
+    left: sz: call where sz.static_name in ["count", "length"] and sz.qualified_name in ["Enum.count", "Kernel.length"],
+    right: z: integer where z.numeric_value = 0
+} where b.op in ["==", "!=", "===", "!==", ">", "<", ">=", "<="];
+emit b suppress comments("Credo.Check.Warning.ExpensiveEmptyEnumCheck") from "elixir/credo/credo-directives";
+
+match b: "binary-operator" {
+    left: z: integer where z.numeric_value = 0,
+    right: sz: call where sz.static_name in ["count", "length"] and sz.qualified_name in ["Enum.count", "Kernel.length"]
+} where b.op in ["==", "!=", "===", "!==", ">", "<", ">=", "<="];
+emit b suppress comments("Credo.Check.Warning.ExpensiveEmptyEnumCheck") from "elixir/credo/credo-directives";
+
+match b: "binary-operator" {
+    left: sz: call where sz.static_name in ["count", "length"] and sz.qualified_name in ["Enum.count", "Kernel.length"],
+    right: one: integer where one.numeric_value = 1
+} where b.op in [">=", "<"];
+emit b suppress comments("Credo.Check.Warning.ExpensiveEmptyEnumCheck") from "elixir/credo/credo-directives";
+
+match b: "binary-operator" {
+    left: one: integer where one.numeric_value = 1,
+    right: sz: call where sz.static_name in ["count", "length"] and sz.qualified_name in ["Enum.count", "Kernel.length"]
+} where b.op in ["<=", ">"];
+emit b suppress comments("Credo.Check.Warning.ExpensiveEmptyEnumCheck") from "elixir/credo/credo-directives";

@@ -1,0 +1,15 @@
+match n: "cfg-composite" {
+    has op: token ident where op.matches = "^(?:any|all)$",
+    count(has "cfg-atom" | "cfg-composite") = 1,
+    not exists ancestor "cfg-composite" { has neg: token ident where neg.text = not },
+    not exists ancestor "cfg-attr-meta"
+};
+emit n suppress attributes("clippy::non_minimal_cfg,clippy::style,clippy::all");
+
+match n: "cfg-composite" {
+    has op: token ident where op.text = all,
+    count(has "cfg-atom" | "cfg-composite") = 0,
+    not exists ancestor "cfg-composite" { has neg: token ident where neg.text = not },
+    not exists ancestor "cfg-attr-meta"
+};
+emit n suppress attributes("clippy::non_minimal_cfg,clippy::style,clippy::all");

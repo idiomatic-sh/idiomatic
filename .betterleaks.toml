@@ -6,7 +6,7 @@ prefilter = 'attributes["path"] matches `(^|/)(\.git|\.venv)(/|$)`'
 filter = '''
 (attributes["path"] matches `(^|/)\.github/workflows/(benchmarks|check)\.yml$`
  && finding["line"] matches `^\s*shared-key: ubuntu-26\.04-bench-ryo\s*$`)
-|| (attributes["path"] matches `(^|/)(projects/ryo/crates/languages/adapters|crates/ryo/languages)/python/(benchmarks/linters/ruff/(results|profiles)/|tests/fixtures/compiler-features/provenance\.json$)`
+|| (attributes["path"] matches `(^|/)(projects/ryo/crates/languages/providers/adapters|crates/ryo/languages)/python/(benchmarks/linters/ruff/(results|profiles)/|tests/fixtures/compiler-features/provenance\.json$)`
  && finding["secret"] matches `^[0-9a-f]{64}$`
  && (finding["line"] matches `^\s*"/?([\w.@+-]+/)*[\w.@+-]+\.(py|rs|ryoql|toml)":\s*"[0-9a-f]{64}",?\s*$`
      || finding["line"] matches `^\s*"python/ruff/sequence-index-accesses":\s*"[0-9a-f]{64}",?\s*$`

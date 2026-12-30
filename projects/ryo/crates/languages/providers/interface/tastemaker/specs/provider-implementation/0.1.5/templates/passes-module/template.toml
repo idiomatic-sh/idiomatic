@@ -1,0 +1,21 @@
+description = "Declare private traversal or lowering passes alongside an outbound adapter."
+why = "A multi-pass adapter can group private pass modules beside adapter.rs behind the same adapter boundary."
+content = '''
+{% if scaffold | default(false) -%}
+compile_error!("TM: declare the private adapter passes");
+pub(super) mod traversal;
+{% endif -%}
+'''
+
+[given]
+file = "passes.rs"
+
+[[scenarios]]
+id = "present"
+scenario = "The adapter declares a private pass module."
+given.files.'passes.rs' = 'pub(super) mod traversal;'
+
+[[scenarios]]
+id = "absent"
+scenario = "Missing passes module reports count."
+then.findings = [{ rule = "passes-module#count", path = "." }]

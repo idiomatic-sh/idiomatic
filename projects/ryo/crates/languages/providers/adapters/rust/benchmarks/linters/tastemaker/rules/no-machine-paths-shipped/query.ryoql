@@ -1,0 +1,3 @@
+match t: token except string | "byte-string"
+where t.matches = "(?:^|[ \t`(=\x22'])(?:/workspaces|/tmp/|/home/|/Users/)";
+emit t;

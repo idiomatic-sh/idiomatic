@@ -1,0 +1,21 @@
+match c: "cfg-composite" {
+    has n: token ident where n.text = "not",
+    contains "cfg-atom" { has f: token ident where f.text = "feature" }
+} where c.file glob ["src/**/*.rs", "**/src/**/*.rs"];
+emit c;
+
+match n: token ident {
+    ancestor "token-tree" {
+        parent "macro-call" {
+            has path {
+                has "path-segment" {
+                    has "name-ref" { has c: token ident where c.text = "cfg" }
+                }
+            }
+        }
+    },
+    next "token-tree" {
+        contains f: token ident where f.text = "feature"
+    }
+} where n.text = "not" and n.file glob ["src/**/*.rs", "**/src/**/*.rs"];
+emit n;

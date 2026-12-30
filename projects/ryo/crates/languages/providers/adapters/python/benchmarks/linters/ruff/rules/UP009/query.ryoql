@@ -1,0 +1,27 @@
+match m: module {
+    has c: token comment where c.matches = "coding[:=][ \t]*utf-?8(?:$|[^-_.a-zA-Z0-9])"
+};
+emit c suppress comments("UP009") from "python/ruff/noqa-directives";
+
+match m: module {
+    first contains t: token except comment | whitespace | newline | nl | indent | dedent | endmarker,
+    has c: token comment where c.matches = "coding[:=][ \t]*utf-?8(?:$|[^-_.a-zA-Z0-9])"
+} where t.start < c.start;
+exclude c;
+
+match c: token comment {
+    count(after token nl) > 1
+} where c.matches = "coding[:=][ \t]*utf-?8(?:$|[^-_.a-zA-Z0-9])";
+exclude c;
+
+match m: module {
+    first has c1: token comment where c1.matches = "coding[:=][ \t]*[-_.a-zA-Z0-9]",
+    has c2: token comment where c2.matches = "coding[:=][ \t]*utf-?8(?:$|[^-_.a-zA-Z0-9])"
+} where c1.start < c2.start;
+exclude c2;
+
+match c1: token comment {
+    before c2: token comment where c2.matches = "coding[:=][ \t]*[-_.a-zA-Z0-9]" and c2.excludes = "coding[:=][ \t]*utf-?8(?:$|[^-_.a-zA-Z0-9])"
+} where c1.matches = "coding[:=][ \t]*utf-?8(?:$|[^-_.a-zA-Z0-9])"
+  and between(c1, c2) matches "^(?:[ \t\r\n]*#[^\r\n]*)?[ \t\r\n]*$";
+exclude c1;

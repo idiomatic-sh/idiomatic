@@ -1,0 +1,14 @@
+match f: "source-file" {
+    exists contains r: token ident where r.text = "FactRequest",
+    contains s: token ident where s.text in ["sort", "sort_by", "sort_by_key", "sort_unstable", "sort_unstable_by", "sort_unstable_by_key", "sort_by_cached_key"]
+} where f.file glob ["src/**", "**/src/**"];
+emit s;
+
+match f: "source-file" {
+    exists contains r: token ident where r.text = "FactRequest",
+    contains seg: "path-segment" {
+        has "name-ref" { has m: token ident where m.text ends_with "Map" },
+        has "generic-arg-list" { contains bs: token ident where bs.text = "ByteSpan" }
+    }
+} where f.file glob ["src/**", "**/src/**"];
+emit m;

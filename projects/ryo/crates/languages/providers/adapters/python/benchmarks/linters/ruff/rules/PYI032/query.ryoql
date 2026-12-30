@@ -1,0 +1,50 @@
+match p2: arg {
+    count(after arg) = 1,
+    not exists after element "parameter-with-default",
+    not exists before arg,
+    not exists before element "parameter-with-default",
+    annotation: a: name | attribute,
+    parent arguments {
+        parent fn: "function-def" | "async-function-def" {
+            ancestor "class-def"
+        }
+    }
+} where fn.static_name in ["__eq__", "__ne__"]
+  and a.qualified_name in ["typing.Any", "typing_extensions.Any"];
+emit a suppress comments("PYI032") from "python/ruff/noqa-directives";
+
+match a: name | attribute {
+    parent arg {
+        parent element "parameter-with-default" {
+            count(after arg) = 1,
+            not exists after element "parameter-with-default",
+            not exists before arg,
+            not exists before element "parameter-with-default",
+            parent arguments {
+                parent fn: "function-def" | "async-function-def" {
+                    ancestor "class-def"
+                }
+            }
+        }
+    }
+} where fn.static_name in ["__eq__", "__ne__"]
+  and a.qualified_name in ["typing.Any", "typing_extensions.Any"];
+emit a suppress comments("PYI032") from "python/ruff/noqa-directives";
+
+match a: name | attribute {
+    parent arg {
+        parent element "parameter-with-default" {
+            count(after element "parameter-with-default") = 1,
+            not exists after arg,
+            not exists before arg,
+            not exists before element "parameter-with-default",
+            parent arguments {
+                parent fn: "function-def" | "async-function-def" {
+                    ancestor "class-def"
+                }
+            }
+        }
+    }
+} where fn.static_name in ["__eq__", "__ne__"]
+  and a.qualified_name in ["typing.Any", "typing_extensions.Any"];
+emit a suppress comments("PYI032") from "python/ruff/noqa-directives";

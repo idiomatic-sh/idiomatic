@@ -1,0 +1,2 @@
+match call { func: f: name | attribute } where f.qualified_name = "logging.Logger";
+emit f suppress comments("LOG001") from "python/ruff/noqa-directives";

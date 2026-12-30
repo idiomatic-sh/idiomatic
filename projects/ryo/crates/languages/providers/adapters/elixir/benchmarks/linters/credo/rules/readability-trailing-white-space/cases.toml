@@ -1,0 +1,28 @@
+[[cases]]
+name = "trailing-spaces-flagged"
+files = { "lib/demo.ex" = "defmodule Demo do\n  def ok, do: :ok   \nend\n" }
+expected = [
+  { rule = "readability-trailing-white-space", file = "lib/demo.ex", line = 2 },
+]
+
+[[cases]]
+name = "clean-lines-allowed"
+files = { "lib/demo.ex" = "defmodule Demo do\n  def ok, do: :ok\nend\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = "defmodule Demo do\n  # credo:disable-for-next-line Credo.Check.Readability.TrailingWhiteSpace\n  def ok, do: :ok   \nend\n" }
+expected = []
+
+[[cases]]
+name = "ignores-trailing-spaces-inside-heredoc-and-sigil"
+files = { "lib/demo.ex" = "defmodule Demo do\n  def docs do\n    \"\"\"\n    trailing   \n    \"\"\"\n  end\n\n  def sigil do\n    ~s\"\"\"\n    trailing   \n    \"\"\"\n  end\nend\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-previous-line-and-disable-for-lines"
+files = { "lib/demo.ex" = "defmodule Demo do\n  def run do\n    x = 1   \n    # credo:disable-for-previous-line Credo.Check.Readability.TrailingWhiteSpace\n    # credo:disable-for-lines:2 Credo.Check.Readability.TrailingWhiteSpace\n    y = 2   \n    z = 3   \n    w = 4   \n    {x, y, z, w}\n  end\nend\n" }
+expected = [
+  { rule = "readability-trailing-white-space", file = "lib/demo.ex", line = 8 },
+]

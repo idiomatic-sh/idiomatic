@@ -8,31 +8,24 @@ publish = false
 resolver = "3"
 
 [dependencies]
-ra_ap_parser = "=0.0.347"
-ruff_python_parser = "=0.0.18"
-ruff_python_ast = "=0.0.18"
-ruff_text_size = "=0.0.18"
-oxc_allocator = "=0.142.0"
-oxc_ast = "=0.142.0"
-oxc_ast_visit = "=0.142.0"
-oxc_parser = "=0.142.0"
-oxc_span = "=0.142.0"
 exclusive = { package = "idiomatic-instrumentation-exclusive", path = "../../instrumentation/adapters/exclusive" }
-ryo = { package = "idiomatic-sh-ryo-sdk", path = "../../../../projects/ryo/crates/edges/sdk" }
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../../../projects/ryo/crates/languages/interface" }
-ryo_css = { package = "idiomatic-sh-ryo-css", path = "../../../../projects/ryo/crates/languages/adapters/css" }
-ryo_go = { package = "idiomatic-sh-ryo-go", path = "../../../../projects/ryo/crates/languages/adapters/go" }
-ryo_html = { package = "idiomatic-sh-ryo-html", path = "../../../../projects/ryo/crates/languages/adapters/html" }
-ryo_json = { package = "idiomatic-sh-ryo-json", path = "../../../../projects/ryo/crates/languages/adapters/json" }
-ryo_markdown = { package = "idiomatic-sh-ryo-markdown", path = "../../../../projects/ryo/crates/languages/adapters/markdown" }
-ryo_python = { package = "idiomatic-sh-ryo-python", path = "../../../../projects/ryo/crates/languages/adapters/python" }
-ryo_rust = { package = "idiomatic-sh-ryo-rust", path = "../../../../projects/ryo/crates/languages/adapters/rust" }
-ryo_toml = { package = "idiomatic-sh-ryo-toml", path = "../../../../projects/ryo/crates/languages/adapters/toml" }
-ryo_typescript = { package = "idiomatic-sh-ryo-typescript", path = "../../../../projects/ryo/crates/languages/adapters/typescript" }
-ryo_ryoql = { package = "idiomatic-sh-ryo-ryoql", path = "../../../../projects/ryo/crates/kernel/ryoql" }
-ryo_query = { package = "idiomatic-sh-ryo-query", path = "../../../../projects/ryo/crates/workflows/query" }
+ryo_sdk = { package = "idiomatic-sh-ryo-sdk", path = "../../../../projects/ryo/crates/edges/sdk" }
+ryo_bash = { package = "idiomatic-sh-ryo-bash", path = "../../../../projects/ryo/crates/languages/providers/adapters/bash" }
+ryo_css = { package = "idiomatic-sh-ryo-css", path = "../../../../projects/ryo/crates/languages/providers/adapters/css" }
+ryo_elixir = { package = "idiomatic-sh-ryo-elixir", path = "../../../../projects/ryo/crates/languages/providers/adapters/elixir" }
+ryo_go = { package = "idiomatic-sh-ryo-go", path = "../../../../projects/ryo/crates/languages/providers/adapters/go" }
+ryo_haskell = { package = "idiomatic-sh-ryo-haskell", path = "../../../../projects/ryo/crates/languages/providers/adapters/haskell" }
+ryo_html = { package = "idiomatic-sh-ryo-html", path = "../../../../projects/ryo/crates/languages/providers/adapters/html" }
+ryo_json = { package = "idiomatic-sh-ryo-json", path = "../../../../projects/ryo/crates/languages/providers/adapters/json" }
+ryo_markdown = { package = "idiomatic-sh-ryo-markdown", path = "../../../../projects/ryo/crates/languages/providers/adapters/markdown" }
+ryo_python = { package = "idiomatic-sh-ryo-python", path = "../../../../projects/ryo/crates/languages/providers/adapters/python" }
+ryo_rust = { package = "idiomatic-sh-ryo-rust", path = "../../../../projects/ryo/crates/languages/providers/adapters/rust" }
+ryo_sql = { package = "idiomatic-sh-ryo-sql", path = "../../../../projects/ryo/crates/languages/providers/adapters/sql" }
+ryo_toml = { package = "idiomatic-sh-ryo-toml", path = "../../../../projects/ryo/crates/languages/providers/adapters/toml" }
+ryo_typescript = { package = "idiomatic-sh-ryo-typescript", path = "../../../../projects/ryo/crates/languages/providers/adapters/typescript" }
+ryo_yaml = { package = "idiomatic-sh-ryo-yaml", path = "../../../../projects/ryo/crates/languages/providers/adapters/yaml" }
 instrumentation = { package = "idiomatic-instrumentation", path = "../../instrumentation/interface" }
-tikv-jemallocator = { version = "=0.6.1", default-features = false, features = ["background_threads_runtime_support"], optional = true }
+tikv-jemallocator = { version = "=0.6.1", default-features = false, features = ["background_threads_runtime_support", "unprefixed_malloc_on_supported_platforms"], optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 toml = "1"
@@ -40,8 +33,8 @@ sha2 = "0.10"
 cpu-time = "1"
 tempfile = "=3.27.0"
 
-[dev-dependencies]
-instrumentation = { package = "idiomatic-instrumentation", path = "../../instrumentation/interface", features = ["recording"] }
+[target.'cfg(all(target_arch = "aarch64", not(target_os = "windows")))'.dependencies]
+sha2 = { version = "0.10", features = ["asm"] }
 
 [features]
 jemalloc = ["dep:tikv-jemallocator"]
@@ -54,8 +47,6 @@ path = "src/main.rs"
 lto = "fat"
 codegen-units = 1
 
-# The nine-language runner can exceed the linker's 4 GiB
-# .debug_str limit even with line tables. Tests inherit this dev profile.
 [profile.dev.package.e2e-shootout]
 debug = false
 

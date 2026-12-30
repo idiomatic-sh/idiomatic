@@ -1,0 +1,231 @@
+match v: list | dict | set | "list-comp" | "dict-comp" | "set-comp" {
+    parent element "parameter-with-default" {
+        parent arguments {
+            parent "function-def" | "async-function-def"
+        }
+    }
+} where v.file excludes "\.pyi$";
+emit v suppress comments("B006") from "python/ruff/noqa-directives";
+
+match v: call {
+    parent element "parameter-with-default" {
+        parent arguments {
+            parent "function-def" | "async-function-def"
+        }
+    },
+    func: f: name | attribute
+} where v.file excludes "\.pyi$"
+  and f.qualified_name in [
+      "builtins.list",
+      "builtins.set",
+      "builtins.dict",
+      "collections.Counter",
+      "collections.OrderedDict",
+      "collections.defaultdict",
+      "collections.deque"
+  ];
+emit v suppress comments("B006") from "python/ruff/noqa-directives";
+
+match v: list | dict | set | "list-comp" | "dict-comp" | "set-comp" | call {
+    parent element "parameter-with-default",
+    after arg {
+        annotation: a: name | attribute
+    }
+} where a.qualified_name in [
+    "collections.abc.Sized",
+    "typing.LiteralString",
+    "typing.Sized",
+    "builtins.bool",
+    "builtins.bytes",
+    "builtins.complex",
+    "builtins.float",
+    "builtins.int",
+    "builtins.object",
+    "builtins.range",
+    "builtins.str",
+    "builtins.frozenset",
+    "builtins.tuple",
+    "builtins.frozendict",
+    "collections.abc.ByteString",
+    "collections.abc.Collection",
+    "collections.abc.Container",
+    "collections.abc.Iterable",
+    "collections.abc.Mapping",
+    "collections.abc.Reversible",
+    "collections.abc.Sequence",
+    "collections.abc.Set",
+    "typing.AbstractSet",
+    "typing.ByteString",
+    "typing.Callable",
+    "typing.Collection",
+    "typing.Container",
+    "typing.FrozenSet",
+    "typing.Iterable",
+    "typing.Literal",
+    "typing.Mapping",
+    "typing.Never",
+    "typing.NoReturn",
+    "typing.Reversible",
+    "typing.Sequence",
+    "typing.Tuple"
+];
+exclude v;
+
+match v: list | dict | set | "list-comp" | "dict-comp" | "set-comp" | call {
+    parent element "parameter-with-default",
+    after arg {
+        annotation: subscript { first value: a: name | attribute }
+    }
+} where a.qualified_name in [
+    "builtins.frozenset",
+    "builtins.tuple",
+    "builtins.frozendict",
+    "collections.abc.ByteString",
+    "collections.abc.Collection",
+    "collections.abc.Container",
+    "collections.abc.Iterable",
+    "collections.abc.Mapping",
+    "collections.abc.Reversible",
+    "collections.abc.Sequence",
+    "collections.abc.Set",
+    "typing.AbstractSet",
+    "typing.ByteString",
+    "typing.Callable",
+    "typing.Collection",
+    "typing.Container",
+    "typing.FrozenSet",
+    "typing.Iterable",
+    "typing.Literal",
+    "typing.Mapping",
+    "typing.Never",
+    "typing.NoReturn",
+    "typing.Reversible",
+    "typing.Sequence",
+    "typing.Tuple"
+];
+exclude v;
+
+match v: list | dict | set | "list-comp" | "dict-comp" | "set-comp" | call {
+    parent element "parameter-with-default",
+    after arg {
+        annotation: b: "bin-op" {
+            left: l: constant | name | attribute,
+            right: r: constant | name | attribute
+        } where b.op = "vbar"
+    }
+} where (l.text = "None" or l.qualified_name in [
+    "collections.abc.Sized", "typing.LiteralString", "typing.Sized",
+    "builtins.bool", "builtins.bytes", "builtins.complex", "builtins.float",
+    "builtins.int", "builtins.object", "builtins.range", "builtins.str",
+    "builtins.frozenset", "builtins.tuple", "builtins.frozendict",
+    "collections.abc.ByteString", "collections.abc.Collection", "collections.abc.Container",
+    "collections.abc.Iterable", "collections.abc.Mapping", "collections.abc.Reversible",
+    "collections.abc.Sequence", "collections.abc.Set", "typing.AbstractSet",
+    "typing.ByteString", "typing.Callable", "typing.Collection", "typing.Container",
+    "typing.FrozenSet", "typing.Iterable", "typing.Literal", "typing.Mapping",
+    "typing.Never", "typing.NoReturn", "typing.Reversible", "typing.Sequence", "typing.Tuple"
+]) and (r.text = "None" or r.qualified_name in [
+    "collections.abc.Sized", "typing.LiteralString", "typing.Sized",
+    "builtins.bool", "builtins.bytes", "builtins.complex", "builtins.float",
+    "builtins.int", "builtins.object", "builtins.range", "builtins.str",
+    "builtins.frozenset", "builtins.tuple", "builtins.frozendict",
+    "collections.abc.ByteString", "collections.abc.Collection", "collections.abc.Container",
+    "collections.abc.Iterable", "collections.abc.Mapping", "collections.abc.Reversible",
+    "collections.abc.Sequence", "collections.abc.Set", "typing.AbstractSet",
+    "typing.ByteString", "typing.Callable", "typing.Collection", "typing.Container",
+    "typing.FrozenSet", "typing.Iterable", "typing.Literal", "typing.Mapping",
+    "typing.Never", "typing.NoReturn", "typing.Reversible", "typing.Sequence", "typing.Tuple"
+]);
+exclude v;
+
+match v: list | dict | set | "list-comp" | "dict-comp" | "set-comp" | call {
+    parent element "parameter-with-default",
+    after arg {
+        annotation: subscript {
+            first value: u: name | attribute,
+            slice: tuple {
+                count(elts: _) = 2,
+                first elts: e0: constant | name | attribute,
+                last elts: e1: constant | name | attribute
+            }
+        }
+    }
+} where u.qualified_name = "typing.Union"
+  and e0.field_index = 0 and e1.field_index = 1
+  and (e0.text = "None" or e0.qualified_name in [
+    "collections.abc.Sized", "typing.LiteralString", "typing.Sized",
+    "builtins.bool", "builtins.bytes", "builtins.complex", "builtins.float",
+    "builtins.int", "builtins.object", "builtins.range", "builtins.str",
+    "builtins.frozenset", "builtins.tuple", "builtins.frozendict",
+    "collections.abc.ByteString", "collections.abc.Collection", "collections.abc.Container",
+    "collections.abc.Iterable", "collections.abc.Mapping", "collections.abc.Reversible",
+    "collections.abc.Sequence", "collections.abc.Set", "typing.AbstractSet",
+    "typing.ByteString", "typing.Callable", "typing.Collection", "typing.Container",
+    "typing.FrozenSet", "typing.Iterable", "typing.Literal", "typing.Mapping",
+    "typing.Never", "typing.NoReturn", "typing.Reversible", "typing.Sequence", "typing.Tuple"
+  ]) and (e1.text = "None" or e1.qualified_name in [
+    "collections.abc.Sized", "typing.LiteralString", "typing.Sized",
+    "builtins.bool", "builtins.bytes", "builtins.complex", "builtins.float",
+    "builtins.int", "builtins.object", "builtins.range", "builtins.str",
+    "builtins.frozenset", "builtins.tuple", "builtins.frozendict",
+    "collections.abc.ByteString", "collections.abc.Collection", "collections.abc.Container",
+    "collections.abc.Iterable", "collections.abc.Mapping", "collections.abc.Reversible",
+    "collections.abc.Sequence", "collections.abc.Set", "typing.AbstractSet",
+    "typing.ByteString", "typing.Callable", "typing.Collection", "typing.Container",
+    "typing.FrozenSet", "typing.Iterable", "typing.Literal", "typing.Mapping",
+    "typing.Never", "typing.NoReturn", "typing.Reversible", "typing.Sequence", "typing.Tuple"
+  ]);
+exclude v;
+
+match v: list | dict | set | "list-comp" | "dict-comp" | "set-comp" | call {
+    parent element "parameter-with-default",
+    after arg {
+        annotation: subscript {
+            first value: o: name | attribute,
+            slice: subscript {
+                first value: ann: name | attribute,
+                slice: tuple {
+                    elts: e0: constant | name | attribute
+                }
+            }
+        }
+    }
+} where o.qualified_name = "typing.Optional"
+  and ann.qualified_name in ["typing.Annotated", "typing_extensions.Annotated"]
+  and e0.field_index = 0
+  and (e0.text = "None" or e0.qualified_name in [
+    "collections.abc.Sized", "typing.LiteralString", "typing.Sized",
+    "builtins.bool", "builtins.bytes", "builtins.complex", "builtins.float",
+    "builtins.int", "builtins.object", "builtins.range", "builtins.str",
+    "builtins.frozenset", "builtins.tuple", "builtins.frozendict",
+    "collections.abc.ByteString", "collections.abc.Collection", "collections.abc.Container",
+    "collections.abc.Iterable", "collections.abc.Mapping", "collections.abc.Reversible",
+    "collections.abc.Sequence", "collections.abc.Set", "typing.AbstractSet",
+    "typing.ByteString", "typing.Callable", "typing.Collection", "typing.Container",
+    "typing.FrozenSet", "typing.Iterable", "typing.Literal", "typing.Mapping",
+    "typing.Never", "typing.NoReturn", "typing.Reversible", "typing.Sequence", "typing.Tuple"
+  ]);
+exclude v;
+
+match v: list | dict | set | "list-comp" | "dict-comp" | "set-comp" | call {
+    parent element "parameter-with-default",
+    after arg {
+        annotation: subscript {
+            first value: o: name | attribute,
+            slice: e0: constant | name | attribute
+        }
+    }
+} where o.qualified_name = "typing.Optional"
+  and (e0.text = "None" or e0.qualified_name in [
+    "collections.abc.Sized", "typing.LiteralString", "typing.Sized",
+    "builtins.bool", "builtins.bytes", "builtins.complex", "builtins.float",
+    "builtins.int", "builtins.object", "builtins.range", "builtins.str",
+    "builtins.frozenset", "builtins.tuple", "builtins.frozendict",
+    "collections.abc.ByteString", "collections.abc.Collection", "collections.abc.Container",
+    "collections.abc.Iterable", "collections.abc.Mapping", "collections.abc.Reversible",
+    "collections.abc.Sequence", "collections.abc.Set", "typing.AbstractSet",
+    "typing.ByteString", "typing.Callable", "typing.Collection", "typing.Container",
+    "typing.FrozenSet", "typing.Iterable", "typing.Literal", "typing.Mapping",
+    "typing.Never", "typing.NoReturn", "typing.Reversible", "typing.Sequence", "typing.Tuple"
+  ]);
+exclude v;

@@ -1,0 +1,119 @@
+description = "Forbid silent lossy fallbacks on `TryFrom::try_from(...)` and `.try_into()` via `.unwrap_or(...)`, `.unwrap_or_else(...)`, `.unwrap_or_default()`, `.map_or(...)`, or `.map_or_else(...)` in production Rust."
+why = "Answering a failed `try_from(...)` or `.try_into()` conversion with `.unwrap_or(u32::MAX)`, `.unwrap_or_default()`, `.unwrap_or_else(...)`, `.map_or(...)`, or `.map_or_else(...)` silently saturates or fabricates a corrupt sentinel index/length on overflow instead of propagating the error. Propagate conversion failure explicitly with `?` / `.map_err(...)` or handle `Ok`/`Err` explicitly. Skips `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+let name-edges = select parent, child from "syntax-child" where field = "name-ref";
+let ref-tokens = select e.parent as owner, r.child as token from name-edges as e join "syntax-child" as r on e.child = r.parent;
+let raw-named = select r.owner as owner, t.file as file, t.span as span, t.text as spelling from ref-tokens as r join idents as t on r.token = t.id;
+let named = replace(from=raw-named, text="spelling", pattern="^r#", replacement="", output="method");
+let method-calls = select id from tree where kind = "method-call-expr";
+let all-calls = select n.owner as id, n.file as file, n.span as span, n.method as method from named as n join method-calls as m on n.owner = m.id;
+
+let refs = replace(from="reference", text="target", pattern="r#", replacement="", output="path");
+let try-from-refs = select occurrence as id from refs where matches(path, "(^|::)try_from$");
+let try-from-path-exprs = select e.parent as id from try-from-refs as r join "syntax-child" as e on r.id = e.child where e.field = "path";
+let try-from-calls-raw = select e.parent as id from try-from-path-exprs as p join "syntax-child" as e on p.id = e.child where e.field = "expr";
+let try-from-calls = select c.id as id from try-from-calls-raw as c join tree as t on c.id = t.id where t.kind = "call-expr";
+
+let try-into-calls = select id from all-calls where method = "try_into";
+let fallible-convs = union(left=try-from-calls, right=try-into-calls);
+
+let fallbacks = select id, file, span, method from all-calls where glob_any(method, "{unwrap_or,unwrap_or_else,unwrap_or_default,map_or,map_or_else}");
+let receiver-edges = select parent, child from "syntax-child" where field = "receiver";
+let combinators = select id from all-calls where glob_any(method, "{ok,map,map_err,copied,cloned,as_ref,as_deref}");
+let comb-recv = select c.id as id, r.child as next from combinators as c join receiver-edges as r on c.id = r.parent;
+let comb-chain = closure(edges=comb-recv, source="id", destination="next");
+
+let step0 = select f.id as id, f.file as file, f.span as span, f.method as method, r.child as recv from fallbacks as f join receiver-edges as r on f.id = r.parent;
+let via-comb = select s.id as id, s.file as file, s.span as span, s.method as method, c.next as recv from step0 as s join comb-chain as c on s.recv = c.id;
+let all-recvs = union(left=step0, right=via-comb);
+
+let candidates-raw = select r.id as id, r.file as file, r.span as span, r.method as method from all-recvs as r join fallible-convs as f on r.recv = f.id;
+let candidates = project(from=candidates-raw, columns=["id", "file", "span", "method"]);
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test = axis(from=candidates, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=candidates, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Lossy fallback `.{method}(...)` on `try_from`/`try_into` silently saturates or fabricates a sentinel on overflow"
+help = "Propagate conversion failure explicitly with `?` / `.map_err(...)` or handle `Ok`/`Err` directly instead of silently substituting a fallback sentinel."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "lossy-try-from-and-try-into-fallbacks-rejected"
+scenario = "Chaining `try_from(...)` or `.try_into()` into `.unwrap_or`, `.unwrap_or_else`, `.unwrap_or_default`, `.map_or`, or `.map_or_else` (including through `.ok()`) is flagged."
+given.files.'src/lib.rs' = '''
+pub fn convert(idx: usize) -> (u32, u32, u32, u32, u16) {
+    let a = u32::try_from(idx).unwrap_or(u32::MAX);
+    let b = u32::try_from(idx).unwrap_or_default();
+    let c = u32::try_from(idx).ok().unwrap_or_else(|| 0);
+    let d = u32::try_from(idx).map_or(0, |v| v);
+    let e: u16 = idx.try_into().unwrap_or(u16::MAX);
+    (a, b, c, d, e)
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 2 },
+  { path = "src/lib.rs", line = 3 },
+  { path = "src/lib.rs", line = 4 },
+  { path = "src/lib.rs", line = 5 },
+  { path = "src/lib.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "checked-try-from-and-tests-pass"
+scenario = "Propagating `try_from`/`try_into` errors with `?` or `map_err`, explicit `match`, and `#[cfg(test)]` scopes pass."
+given.files.'src/lib.rs' = '''
+pub fn checked(idx: usize) -> Result<u32, &'static str> {
+    let a = u32::try_from(idx).map_err(|_| "overflow")?;
+    let b: u16 = idx.try_into().map_err(|_| "overflow")?;
+    Ok(a + u32::from(b))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_conv() {
+        assert_eq!(u32::try_from(4usize).unwrap_or(0), 4);
+    }
+}
+'''

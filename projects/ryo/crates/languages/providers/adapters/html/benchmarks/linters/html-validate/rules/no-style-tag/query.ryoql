@@ -1,0 +1,2 @@
+match e: "element" where e.qualified_name = "html:style";
+emit e suppress comments("no-style-tag") from "html/html-validate/html-validate-directives";

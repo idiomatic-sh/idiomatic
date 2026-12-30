@@ -1,0 +1,5 @@
+match m: member {
+    name: k: string,
+    last after p: member
+} where m.static_name < p.static_name;
+emit k suppress comments("sort-keys") from "json/eslint-json/eslint-directives";

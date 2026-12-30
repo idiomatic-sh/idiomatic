@@ -1,0 +1,2 @@
+match s: constant where s.string_decoded != "" and prior_count_in_file(s.string_decoded) > 0;
+emit s;

@@ -1,0 +1,1 @@
+pattern leftHighReverse = "bin-expr" { rhs: a: _, op: l: token "l-angle" | lteq, lhs: b: literal | "prefix-expr" | "paren-expr" };

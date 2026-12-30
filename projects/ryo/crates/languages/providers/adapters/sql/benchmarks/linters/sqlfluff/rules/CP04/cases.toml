@@ -1,0 +1,29 @@
+[[cases]]
+name = "upper-then-lower"
+files = { "a.sql" = "SELECT TRUE, false, NULL FROM t;\n" }
+expected = [{ file = "a.sql", start = 13, end = 18 }]
+
+[[cases]]
+name = "lower-then-upper"
+files = { "a.sql" = "SELECT null, TRUE, false FROM t;\n" }
+expected = [{ file = "a.sql", start = 13, end = 17 }]
+
+[[cases]]
+name = "is-null-inconsistent"
+files = { "a.sql" = "SELECT TRUE FROM t WHERE a IS null;\n" }
+expected = [{ file = "a.sql", start = 30, end = 34 }]
+
+[[cases]]
+name = "all-upper-ok"
+files = { "a.sql" = "SELECT TRUE, FALSE, NULL FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "all-lower-ok"
+files = { "a.sql" = "SELECT true, false, null FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT TRUE, false FROM t; -- noqa: CP04\n" }
+expected = []

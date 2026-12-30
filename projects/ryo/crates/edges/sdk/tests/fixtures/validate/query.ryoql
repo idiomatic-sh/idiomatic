@@ -1,2 +1,0 @@
-let files = select path from "filesystem.file";
-emit files subject "path" key("path");

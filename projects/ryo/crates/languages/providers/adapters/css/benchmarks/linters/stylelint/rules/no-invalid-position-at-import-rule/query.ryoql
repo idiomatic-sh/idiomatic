@@ -1,0 +1,18 @@
+match r: "at-rule" {
+    after "qualified-rule"
+} where r.static_name matches "(?i)^import$";
+emit r suppress comments("no-invalid-position-at-import-rule") from "css/stylelint/stylelint-directives";
+
+match r: "at-rule" {
+    after prev: "at-rule"
+} where r.static_name matches "(?i)^import$"
+    and prev.static_name excludes "(?i)^(?:charset|import|layer)$";
+emit r suppress comments("no-invalid-position-at-import-rule") from "css/stylelint/stylelint-directives";
+
+match r: "at-rule" {
+    after prev: "at-rule" {
+        block: "block"
+    }
+} where r.static_name matches "(?i)^import$"
+    and prev.static_name matches "(?i)^layer$";
+emit r suppress comments("no-invalid-position-at-import-rule") from "css/stylelint/stylelint-directives";

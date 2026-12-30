@@ -1,0 +1,18 @@
+match e: "simple-expansion" {
+    has v: "variable-name" {
+        declaration a: "variable-assignment" {
+            value: array
+        }
+    } where v.binding_access = "read"
+};
+emit e suppress comments("SC2128") from "bash/shellcheck/shellcheck-directives";
+
+match e: expansion {
+    has v: "variable-name" {
+        declaration a: "variable-assignment" {
+            value: array
+        }
+    } where v.binding_access = "read",
+    not exists has subscript
+};
+emit e suppress comments("SC2128") from "bash/shellcheck/shellcheck-directives";

@@ -1,0 +1,9 @@
+import pattern posix_sh from "bash/shellcheck/posix-sh";
+
+match c: command {
+    ancestor @posix_sh,
+    first argument: w: word {
+        has tok: token "word-lex" where tok.matches = "^-[neE]+$"
+    }
+} where c.static_name = "echo";
+emit w suppress comments("SC3037") from "bash/shellcheck/shellcheck-directives";

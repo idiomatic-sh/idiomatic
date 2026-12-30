@@ -1,0 +1,376 @@
+match cls: "class-def" {
+    name: cn: element identifier,
+    body: fn: "function-def" {
+        name: mn: element identifier where mn.text in [
+            "__enter__", "__new__", "__iadd__", "__isub__", "__imul__",
+            "__imatmul__", "__itruediv__", "__ifloordiv__", "__imod__",
+            "__ipow__", "__ilshift__", "__irshift__", "__iand__", "__ixor__", "__ior__"
+        ],
+        args: arguments {
+            exists has element "parameter-with-default" {
+                not exists after token star
+            }
+        },
+        returns: ret: name
+    }
+} where ret.static_name = cn.text;
+emit mn suppress comments("PYI034") from "python/ruff/noqa-directives";
+
+match cls: "class-def" {
+    name: cn: element identifier,
+    body: fn: "function-def" {
+        name: mn: element identifier where mn.text in [
+            "__enter__", "__new__", "__iadd__", "__isub__", "__imul__",
+            "__imatmul__", "__itruediv__", "__ifloordiv__", "__imod__",
+            "__ipow__", "__ilshift__", "__irshift__", "__iand__", "__ixor__", "__ior__"
+        ],
+        args: arguments {
+            exists has element "parameter-with-default" {
+                not exists after token star
+            }
+        },
+        returns: ret: constant { has element "string-part" }
+    }
+} where ret.string_decoded = cn.text;
+emit mn suppress comments("PYI034") from "python/ruff/noqa-directives";
+
+match cls: "class-def" {
+    name: cn: element identifier,
+    body: fn: "async-function-def" {
+        name: mn: element identifier where mn.text = "__aenter__",
+        args: arguments {
+            exists has element "parameter-with-default" {
+                not exists after token star
+            }
+        },
+        returns: ret: name
+    }
+} where ret.static_name = cn.text;
+emit mn suppress comments("PYI034") from "python/ruff/noqa-directives";
+
+match cls: "class-def" {
+    name: cn: element identifier,
+    body: fn: "async-function-def" {
+        name: mn: element identifier where mn.text = "__aenter__",
+        args: arguments {
+            exists has element "parameter-with-default" {
+                not exists after token star
+            }
+        },
+        returns: ret: constant { has element "string-part" }
+    }
+} where ret.string_decoded = cn.text;
+emit mn suppress comments("PYI034") from "python/ruff/noqa-directives";
+
+match cls: "class-def" {
+    name: cn: element identifier,
+    body: fn: "function-def" {
+        name: mn: element identifier where mn.text = "__iter__",
+        first args: arguments {
+            exists has element "parameter-with-default" {
+                not exists after token star
+            }
+        },
+        returns: ret: name
+    },
+    contains outside("function-def" | "async-function-def" | "class-def") base: name | attribute { parent element "call-arguments" } where base.qualified_name in ["typing.Iterator", "collections.abc.Iterator"]
+} where ret.static_name = cn.text;
+emit mn suppress comments("PYI034") from "python/ruff/noqa-directives";
+
+match cls: "class-def" {
+    name: cn: element identifier,
+    body: fn: "function-def" {
+        name: mn: element identifier where mn.text = "__iter__",
+        first args: arguments {
+            exists has element "parameter-with-default" {
+                not exists after token star
+            }
+        },
+        returns: ret: name
+    },
+    contains outside("function-def" | "async-function-def" | "class-def") subscript { first value: base: name | attribute where base.qualified_name in ["typing.Iterator", "collections.abc.Iterator"], parent element "call-arguments" }
+} where ret.static_name = cn.text;
+emit mn suppress comments("PYI034") from "python/ruff/noqa-directives";
+
+match cls: "class-def" {
+    name: cn: element identifier,
+    body: fn: "function-def" {
+        name: mn: element identifier where mn.text = "__iter__",
+        first args: arguments {
+            exists has element "parameter-with-default" {
+                not exists after token star
+            }
+        },
+        returns: subscript { first value: rv: name | attribute where rv.qualified_name in ["typing.Iterator", "collections.abc.Iterator", "typing.Iterable", "collections.abc.Iterable"] }
+    },
+    contains outside("function-def" | "async-function-def" | "class-def") subscript { first value: base: name | attribute where base.qualified_name in ["typing.Iterator", "collections.abc.Iterator"], parent element "call-arguments" }
+};
+emit mn suppress comments("PYI034") from "python/ruff/noqa-directives";
+
+match cls: "class-def" {
+    name: cn: element identifier,
+    body: fn: "function-def" {
+        name: mn: element identifier where mn.text = "__iter__",
+        first args: arguments {
+            exists has element "parameter-with-default" {
+                not exists after token star
+            }
+        },
+        returns: rv: name | attribute where rv.qualified_name in ["typing.Iterator", "collections.abc.Iterator", "typing.Iterable", "collections.abc.Iterable"]
+    },
+    contains outside("function-def" | "async-function-def" | "class-def") base: name | attribute { parent element "call-arguments" } where base.qualified_name in ["typing.Iterator", "collections.abc.Iterator"]
+};
+emit mn suppress comments("PYI034") from "python/ruff/noqa-directives";
+
+match cls: "class-def" {
+    name: cn: element identifier,
+    body: fn: "function-def" {
+        name: mn: element identifier where mn.text = "__aiter__",
+        first args: arguments {
+            exists has element "parameter-with-default" {
+                not exists after token star
+            }
+        },
+        returns: ret: name
+    },
+    contains outside("function-def" | "async-function-def" | "class-def") base: name | attribute { parent element "call-arguments" } where base.qualified_name in ["typing.AsyncIterator", "collections.abc.AsyncIterator"]
+} where ret.static_name = cn.text;
+emit mn suppress comments("PYI034") from "python/ruff/noqa-directives";
+
+match cls: "class-def" {
+    name: cn: element identifier,
+    body: fn: "function-def" {
+        name: mn: element identifier where mn.text = "__aiter__",
+        first args: arguments {
+            exists has element "parameter-with-default" {
+                not exists after token star
+            }
+        },
+        returns: ret: name
+    },
+    contains outside("function-def" | "async-function-def" | "class-def") subscript { first value: base: name | attribute where base.qualified_name in ["typing.AsyncIterator", "collections.abc.AsyncIterator"], parent element "call-arguments" }
+} where ret.static_name = cn.text;
+emit mn suppress comments("PYI034") from "python/ruff/noqa-directives";
+
+match cls: "class-def" {
+    name: cn: element identifier,
+    body: fn: "function-def" {
+        name: mn: element identifier where mn.text = "__aiter__",
+        first args: arguments {
+            exists has element "parameter-with-default" {
+                not exists after token star
+            }
+        },
+        returns: subscript { first value: rv: name | attribute where rv.qualified_name in ["typing.AsyncIterator", "collections.abc.AsyncIterator", "typing.AsyncIterable", "collections.abc.AsyncIterable"] }
+    },
+    contains outside("function-def" | "async-function-def" | "class-def") subscript { first value: base: name | attribute where base.qualified_name in ["typing.AsyncIterator", "collections.abc.AsyncIterator"], parent element "call-arguments" }
+};
+emit mn suppress comments("PYI034") from "python/ruff/noqa-directives";
+
+match cls: "class-def" {
+    name: cn: element identifier,
+    body: fn: "function-def" {
+        name: mn: element identifier where mn.text = "__aiter__",
+        first args: arguments {
+            exists has element "parameter-with-default" {
+                not exists after token star
+            }
+        },
+        returns: rv: name | attribute where rv.qualified_name in ["typing.AsyncIterator", "collections.abc.AsyncIterator", "typing.AsyncIterable", "collections.abc.AsyncIterable"]
+    },
+    contains outside("function-def" | "async-function-def" | "class-def") base: name | attribute { parent element "call-arguments" } where base.qualified_name in ["typing.AsyncIterator", "collections.abc.AsyncIterator"]
+};
+emit mn suppress comments("PYI034") from "python/ruff/noqa-directives";
+
+match cls: "class-def" {
+    contains outside("function-def" | "async-function-def" | "class-def") fd: name | attribute { parent element decorator } where fd.qualified_name in ["typing.final", "typing_extensions.final"],
+    body: "function-def" | "async-function-def" {
+        name: mn: element identifier where mn.text in ["__enter__", "__aenter__", "__new__", "__iter__", "__aiter__"]
+    }
+};
+exclude mn;
+
+match cls: "class-def" {
+    has element "call-arguments" {
+        has bref: name {
+            declaration meta_cls: "class-def" {
+                has element "call-arguments" { has tb: name | attribute where tb.qualified_name in ["builtins.type", "abc.ABCMeta", "enum.EnumMeta", "enum.EnumType"] }
+            }
+        }
+    },
+    body: "function-def" | "async-function-def" { name: mn: element identifier }
+};
+exclude mn;
+
+match "function-def" | "async-function-def" {
+    name: mn: element identifier,
+    parent cls: "class-def" {
+        has element "call-arguments" {
+            has attribute {
+                first value: oref: name {
+                    declaration outer_cls: "class-def" {
+                        body: meta_cls: "class-def" {
+                            name: mname: element identifier,
+                            has element "call-arguments" { has tb: name | attribute where tb.qualified_name in ["builtins.type", "abc.ABCMeta", "enum.EnumMeta", "enum.EnumType"] }
+                        }
+                    }
+                },
+                attr: aname: element identifier
+            }
+        }
+    }
+} where aname.text = mname.text;
+exclude mn;
+
+match "function-def" | "async-function-def" {
+    name: mn: element identifier,
+    parent cls: "class-def" {
+        has element "call-arguments" {
+            has subscript {
+                first value: attribute {
+                    first value: oref: name {
+                        declaration outer_cls: "class-def" {
+                            body: meta_cls: "class-def" {
+                                name: mname: element identifier,
+                                has element "call-arguments" { has tb: name | attribute where tb.qualified_name in ["builtins.type", "abc.ABCMeta", "enum.EnumMeta", "enum.EnumType"] }
+                            }
+                        }
+                    },
+                    attr: aname: element identifier
+                }
+            }
+        }
+    }
+} where aname.text = mname.text;
+exclude mn;
+
+match "function-def" | "async-function-def" {
+    name: mn: element identifier,
+    parent cls: "class-def" {
+        has element "call-arguments" {
+            has attribute {
+                first value: attribute {
+                    first value: oref: name {
+                        declaration outer_cls: "class-def" {
+                            body: inner_cls: "class-def" {
+                                name: iname: element identifier,
+                                body: meta_cls: "class-def" {
+                                    name: mname: element identifier,
+                                    has element "call-arguments" { has tb: name | attribute where tb.qualified_name in ["builtins.type", "abc.ABCMeta", "enum.EnumMeta", "enum.EnumType"] }
+                                }
+                            }
+                        }
+                    },
+                    attr: mid: element identifier
+                },
+                attr: aname: element identifier
+            }
+        }
+    }
+} where mid.text = iname.text
+  and aname.text = mname.text;
+exclude mn;
+
+match cls: "class-def" {
+    body: "function-def" | "async-function-def" { name: mn: element identifier },
+    contains outside("function-def" | "async-function-def" | "class-def") base: name | attribute { parent element "call-arguments" } where base.qualified_name in [
+        "builtins.type", "abc.ABCMeta", "enum.EnumMeta", "enum.EnumType"
+    ]
+};
+exclude mn;
+
+match cls: "class-def" {
+    body: "function-def" | "async-function-def" { name: mn: element identifier },
+    contains outside("function-def" | "async-function-def" | "class-def") subscript { first value: base: name | attribute where base.qualified_name in [
+        "builtins.type", "abc.ABCMeta", "enum.EnumMeta", "enum.EnumType"
+    ], parent element "call-arguments" }
+};
+exclude mn;
+
+match cls: "class-def" {
+    body: "function-def" | "async-function-def" { name: mn: element identifier },
+    has element "call-arguments" {
+        has call {
+            func: tf: name | attribute where tf.qualified_name = "builtins.type",
+            first contains outside(call) a: except keyword {
+                not exists after except keyword,
+                parent element "call-arguments"
+            }
+        }
+    }
+};
+exclude mn;
+
+match cls: "class-def" {
+    name: cn: element identifier,
+    body: fn: "function-def" {
+        name: mn: element identifier where mn.text = "__iter__",
+        first args: arguments {
+            exists has element "parameter-with-default" {
+                not exists after token star
+            }
+        },
+        returns: subscript { first value: rv: name | attribute where rv.qualified_name in ["typing.Iterator", "collections.abc.Iterator", "typing.Iterable", "collections.abc.Iterable"] }
+    },
+    has element "call-arguments" {
+        has bref: name {
+            declaration "class-def" {
+                has element "call-arguments" {
+                    has subscript { first value: base: name | attribute where base.qualified_name in ["typing.Iterator", "collections.abc.Iterator"] }
+                }
+            }
+        }
+    }
+};
+emit mn suppress comments("PYI034") from "python/ruff/noqa-directives";
+
+match cls: "class-def" {
+    name: cn: element identifier,
+    body: fn: "function-def" {
+        name: mn: element identifier where mn.text = "__aiter__",
+        first args: arguments {
+            exists has element "parameter-with-default" {
+                not exists after token star
+            }
+        },
+        returns: subscript { first value: rv: name | attribute where rv.qualified_name in ["typing.AsyncIterator", "collections.abc.AsyncIterator", "typing.AsyncIterable", "collections.abc.AsyncIterable"] }
+    },
+    has element "call-arguments" {
+        has bref: name {
+            declaration "class-def" {
+                has element "call-arguments" {
+                    has subscript { first value: base: name | attribute where base.qualified_name in ["typing.AsyncIterator", "collections.abc.AsyncIterator"] }
+                }
+            }
+        }
+    }
+};
+emit mn suppress comments("PYI034") from "python/ruff/noqa-directives";
+
+match fn: "function-def" | "async-function-def" {
+    name: mn: element identifier,
+    parent cls: "class-def" {
+        body: "function-def" {
+            name: new_n: element identifier where new_n.text = "__new__",
+            args: arguments {
+                first has element "parameter-with-default" { first has p1: arg { annotation: a1: name | attribute where a1.qualified_name = "builtins.str" } },
+                has element "parameter-with-default" {
+                    first has p2: arg { annotation: a2: name | attribute | subscript },
+                    before element "parameter-with-default" { first has p3: arg { annotation: a3: name | attribute | subscript } }
+                }
+            }
+        }
+    }
+} where p1.start < p2.start and p2.start < p3.start
+  and (a2.qualified_name = "builtins.tuple" or a2.text starts_with "tuple[" or a2.text starts_with "builtins.tuple[")
+  and (a3.qualified_name = "builtins.dict" or a3.text starts_with "dict[" or a3.text starts_with "builtins.dict[");
+exclude mn;
+
+match fn: "function-def" | "async-function-def" {
+    name: mn: element identifier,
+    contains outside("function-def" | "async-function-def" | "class-def") df: name | attribute { parent element decorator } where df.qualified_name in [
+        "abc.abstractmethod", "abc.abstractclassmethod", "abc.abstractstaticmethod",
+        "builtins.staticmethod", "typing.overload", "typing_extensions.overload"
+    ]
+};
+exclude mn;

@@ -1,0 +1,9 @@
+pattern destructure = "assignment-expression" { left: "array-pattern" | "object-pattern" { contains n: identifier { has d: token "identifier-token" } } };
+match "assignment-expression" | "for-in-statement" | "for-of-statement" { left: n: identifier { has d: token "identifier-token" } } where d.binding_declaration != "" and n.binding_kind = "function" and n.binding_access != "read";
+emit keyed(n,d) suppress comments("no-func-assign") from "typescript/oxlint/eslint-directives";
+
+match "update-expression" { argument: n: identifier { has d: token "identifier-token" } } where d.binding_declaration != "" and n.binding_kind = "function" and n.binding_access != "read";
+emit keyed(n,d) suppress comments("no-func-assign") from "typescript/oxlint/eslint-directives";
+
+match @destructure where d.binding_declaration != "" and n.binding_kind = "function" and n.binding_access != "read";
+emit keyed(n,d) suppress comments("no-func-assign") from "typescript/oxlint/eslint-directives";

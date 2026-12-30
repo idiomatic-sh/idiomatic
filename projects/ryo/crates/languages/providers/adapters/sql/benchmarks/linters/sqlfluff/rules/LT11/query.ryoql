@@ -1,0 +1,6 @@
+match s: "set-operation" {
+    left: l: _,
+    right: r: _,
+    has op: token keyword where op.matches = "(?i)^(union|intersect|except)$"
+} where (op.start_line = l.end_line or op.end_line = r.start_line);
+emit op suppress comments("LT11") from "sql/sqlfluff/sqlfluff-directives";

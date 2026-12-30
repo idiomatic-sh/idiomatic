@@ -282,21 +282,6 @@ impl Construction {
         segments
     }
 
-    fn provider_bootstrap(tcx: TyCtxt<'_>, owner: DefId) -> bool {
-        if tcx.def_kind(owner) != DefKind::AssocFn || tcx.item_name(owner).as_str() != "construct" {
-            return false;
-        }
-        let Some(trait_id) = tcx.trait_of_assoc(owner).or_else(|| {
-            tcx.trait_item_of(owner)
-                .and_then(|item| tcx.trait_of_assoc(item))
-        }) else {
-            return false;
-        };
-        tcx.crate_name(trait_id.krate).as_str() == "ryo_language"
-            && Self::definition_path(tcx, trait_id)
-                == ["ryo_language", "registration", "types", "ProviderFamily"]
-    }
-
     fn implementation(tcx: TyCtxt<'_>, owner: DefId) -> bool {
         let segments = Self::definition_path(tcx, owner);
         segments
@@ -540,7 +525,6 @@ impl<'tcx> LateLintPass<'tcx> for Construction {
         }
         if !Self::in_composition(cx.tcx, owner)
             || Self::builder(cx.tcx, owner)
-            || Self::provider_bootstrap(cx.tcx, owner)
             || self.macro_build(cx, expr)
         {
             return;

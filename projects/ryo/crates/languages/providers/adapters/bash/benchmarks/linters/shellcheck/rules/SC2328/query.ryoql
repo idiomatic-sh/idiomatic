@@ -1,0 +1,15 @@
+match r: "file-redirect" {
+    parent "redirected-statement" {
+        parent "command-substitution"
+    },
+    not exists descriptor: _
+} where r.static_name in [">", ">>", ">|", "&>", "&>>"];
+emit r suppress comments("SC2328") from "bash/shellcheck/shellcheck-directives";
+
+match r: "file-redirect" {
+    parent "redirected-statement" {
+        parent "command-substitution"
+    },
+    descriptor: d: "file-descriptor" where d.static_name = "1"
+} where r.static_name in [">", ">>", ">|"];
+emit r suppress comments("SC2328") from "bash/shellcheck/shellcheck-directives";

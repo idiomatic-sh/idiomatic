@@ -1,0 +1,6 @@
+match c: command {
+    name: "command-name" {
+        has cs: "command-substitution"
+    }
+};
+emit cs suppress comments("SC2091") from "bash/shellcheck/shellcheck-directives";

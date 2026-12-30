@@ -1,0 +1,108 @@
+match u: subscript {
+    value: uv: name | attribute where uv.qualified_name in ["typing.Union", "typing_extensions.Union"],
+    count(contains outside(call | list | dict | set) subscript { value: tv: name | attribute where tv.qualified_name = "builtins.type", slice: except tuple }) > 1
+};
+emit u suppress comments("PYI055") from "python/ruff/noqa-directives";
+
+match u: "bin-op" {
+    count(contains outside(call | list | dict | set) subscript { value: tv: name | attribute where tv.qualified_name = "builtins.type", slice: except tuple }) > 1
+} where u.op = "vbar";
+emit u suppress comments("PYI055") from "python/ruff/noqa-directives";
+
+match u: "bin-op" | subscript {
+    contains inner_sub: subscript {
+        value: iv: name | attribute where iv.qualified_name not in ["typing.Union", "typing_extensions.Union", "builtins.type"],
+        contains t1: subscript { value: tv1: name | attribute where tv1.qualified_name = "builtins.type" }
+    }
+} where inner_sub.start > u.start;
+exclude u;
+
+match p: "bin-op" {
+    left: u: "bin-op" | subscript
+} where p.op = "vbar";
+exclude u;
+
+match p: "bin-op" {
+    right: u: "bin-op" | subscript
+} where p.op = "vbar";
+exclude u;
+
+match p: subscript {
+    value: pv: name | attribute where pv.qualified_name in ["typing.Union", "typing_extensions.Union"],
+    slice: tuple { elts: u: "bin-op" | subscript }
+};
+exclude u;
+
+match p: subscript {
+    value: pv: name | attribute where pv.qualified_name in ["typing.Union", "typing_extensions.Union"],
+    slice: u: "bin-op" | subscript
+};
+exclude u;
+
+match "ann-assign" {
+    value: u: "bin-op" | subscript,
+    not exists ancestor if { test: tc: name | attribute where tc.text = "TYPE_CHECKING" },
+    not exists ancestor if { test: tc2: attribute where tc2.text ends_with ".TYPE_CHECKING" }
+};
+exclude u;
+
+match "ann-assign" {
+    value: _ { contains u: "bin-op" | subscript },
+    not exists ancestor if { test: tc: name | attribute where tc.text = "TYPE_CHECKING" },
+    not exists ancestor if { test: tc2: attribute where tc2.text ends_with ".TYPE_CHECKING" }
+};
+exclude u;
+
+match u: "bin-op" {
+    not exists ancestor if { test: tc: name | attribute where tc.text = "TYPE_CHECKING" },
+    not exists ancestor if { test: tc2: attribute where tc2.text ends_with ".TYPE_CHECKING" },
+    not exists ancestor "type-alias",
+    not exists ancestor "type-var" | "type-var-tuple" | "param-spec",
+    not exists ancestor "ann-assign",
+    not exists ancestor arg,
+    not exists ancestor "function-def" | "async-function-def" { returns: _ }
+} where u.op = "|";
+exclude u;
+
+match u: subscript {
+    value: uv: name | attribute where uv.qualified_name in ["typing.Union", "typing_extensions.Union"],
+    not exists ancestor if { test: tc: name | attribute where tc.text = "TYPE_CHECKING" },
+    not exists ancestor if { test: tc2: attribute where tc2.text ends_with ".TYPE_CHECKING" },
+    not exists ancestor "type-alias",
+    not exists ancestor "type-var" | "type-var-tuple" | "param-spec",
+    not exists ancestor "ann-assign",
+    not exists ancestor arg,
+    not exists ancestor "function-def" | "async-function-def" { returns: _ }
+};
+exclude u;
+
+match u: "bin-op" {
+    not exists ancestor if { test: tc: name | attribute where tc.text = "TYPE_CHECKING" },
+    not exists ancestor if { test: tc2: attribute where tc2.text ends_with ".TYPE_CHECKING" },
+    not exists ancestor "type-alias",
+    not exists ancestor "type-var" | "type-var-tuple" | "param-spec",
+    not exists ancestor "ann-assign" { ancestor outside("class-def") "function-def" | "async-function-def" },
+    not exists ancestor module {
+        body: "import-from" {
+            module: m: element identifier where m.text = "__future__",
+            names: alias { name: n: element identifier where n.text = "annotations" }
+        }
+    }
+} where u.op = "|" and u.file excludes "\.pyi$";
+exclude u;
+
+match u: subscript {
+    value: uv: name | attribute where uv.qualified_name in ["typing.Union", "typing_extensions.Union"],
+    not exists ancestor if { test: tc: name | attribute where tc.text = "TYPE_CHECKING" },
+    not exists ancestor if { test: tc2: attribute where tc2.text ends_with ".TYPE_CHECKING" },
+    not exists ancestor "type-alias",
+    not exists ancestor "type-var" | "type-var-tuple" | "param-spec",
+    not exists ancestor "ann-assign" { ancestor outside("class-def") "function-def" | "async-function-def" },
+    not exists ancestor module {
+        body: "import-from" {
+            module: m: element identifier where m.text = "__future__",
+            names: alias { name: n: element identifier where n.text = "annotations" }
+        }
+    }
+} where u.file excludes "\.pyi$";
+exclude u;

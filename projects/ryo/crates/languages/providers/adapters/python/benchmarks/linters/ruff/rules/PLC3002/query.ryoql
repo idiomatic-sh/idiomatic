@@ -1,0 +1,2 @@
+match c: call { func: lambda };
+emit c suppress comments("PLC3002") from "python/ruff/noqa-directives";

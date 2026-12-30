@@ -1,0 +1,102 @@
+const HTTP_METHODS = ["get", "put", "post", "delete", "options", "head", "patch", "trace"];
+
+pattern bad_server_var_31 = servers: member {
+    value: array {
+        has object {
+            has vars: member {
+                value: object {
+                    has member {
+                        value: object {
+                            has def_m: member {
+                                value: dv: string
+                            } where def_m.static_name = "default",
+                            exists has em: member {
+                                value: array {
+                                    not exists has ev: string where ev.static_name = dv.static_name
+                                }
+                            } where em.static_name = "enum"
+                        }
+                    }
+                }
+            } where vars.static_name = "variables"
+        }
+    }
+} where servers.static_name = "servers";
+
+match "json-text" {
+    has object {
+        exists has oa: member { value: ver: string where ver.static_name matches "^3\.[1-9]" } where oa.static_name = "openapi",
+        has @bad_server_var_31
+    }
+};
+emit dv;
+
+match "json-text" {
+    has object {
+        exists has oa: member { value: ver: string where ver.static_name matches "^3\.[1-9]" } where oa.static_name = "openapi",
+        has paths: member {
+            value: object {
+                has member {
+                    value: object {
+                        has @bad_server_var_31
+                    }
+                }
+            }
+        } where paths.static_name = "paths"
+    }
+};
+emit dv;
+
+match "json-text" {
+    has object {
+        exists has oa: member { value: ver: string where ver.static_name matches "^3\.[1-9]" } where oa.static_name = "openapi",
+        has paths: member {
+            value: object {
+                has member {
+                    value: object {
+                        has op: member {
+                            value: object {
+                                has @bad_server_var_31
+                            }
+                        } where op.static_name in @HTTP_METHODS
+                    }
+                }
+            }
+        } where paths.static_name = "paths"
+    }
+};
+emit dv;
+
+match "json-text" {
+    has object {
+        exists has oa: member where oa.static_name = "openapi",
+        contains links: member {
+            value: object {
+                has member {
+                    value: object {
+                        has lm: member {
+                            value: lv: string where lv.static_name != ""
+                        } where lm.static_name = "operationId"
+                    }
+                }
+            }
+        } where links.static_name = "links",
+        not exists has pm: member {
+            value: object {
+                contains outside(object) path_item: member {
+                    parent object,
+                    value: object {
+                        has op_m: member {
+                            value: object {
+                                has oid: member {
+                                    value: ov: string where ov.static_name = lv.static_name
+                                } where oid.static_name = "operationId"
+                            }
+                        }
+                    }
+                }
+            }
+        } where pm.static_name = "paths"
+    }
+};
+emit lv;

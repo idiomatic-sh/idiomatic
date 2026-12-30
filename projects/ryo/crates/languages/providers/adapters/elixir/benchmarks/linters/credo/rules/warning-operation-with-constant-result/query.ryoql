@@ -1,0 +1,9 @@
+match b: "binary-operator" {
+    right: r: integer where r.numeric_value = 0
+} where b.op = "*";
+emit b suppress comments("Credo.Check.Warning.OperationWithConstantResult") from "elixir/credo/credo-directives";
+
+match b: "binary-operator" {
+    right: r: integer where r.numeric_value = 1
+} where b.op = "*";
+emit b suppress comments("Credo.Check.Warning.OperationWithConstantResult") from "elixir/credo/credo-directives";

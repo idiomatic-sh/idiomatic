@@ -1,0 +1,2 @@
+match l: line where l.text matches "[ \t]+$";
+emit l suppress comments("no-trailing-whitespace") from "html/html-validate/html-validate-directives";

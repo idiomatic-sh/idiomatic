@@ -1,0 +1,37 @@
+[[cases]]
+name = "string-with-four-escaped-quotes-flagged"
+files = { "lib/demo.ex" = '''
+defmodule Demo do
+  def json do
+    foo("{\"a\": \"b\"}")
+  end
+end
+''' }
+expected = [
+  { rule = "readability-string-sigils", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "sigil-or-few-quotes-allowed"
+files = { "lib/demo.ex" = '''
+defmodule Demo do
+  def ok do
+    a = foo(~s({"a": "b"}))
+    b = foo("say \"hi\"")
+    {a, b}
+  end
+end
+''' }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = '''
+defmodule Demo do
+  def json do
+    # credo:disable-for-next-line Credo.Check.Readability.StringSigils
+    foo("{\"a\": \"b\"}")
+  end
+end
+''' }
+expected = []

@@ -1,0 +1,19 @@
+[[cases]]
+name = "camel-case-layer-name"
+files = { "a.css" = "@layer myBase { a { color: red; } }\n" }
+expected = [{ file = "a.css", start = 7, end = 13 }]
+
+[[cases]]
+name = "kebab-case-layer-name-ok"
+files = { "a.css" = "@layer my-base { a { color: red; } }\n" }
+expected = []
+
+[[cases]]
+name = "anonymous-layer-ok"
+files = { "a.css" = "@layer { a { color: red; } }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "@layer myBase { a { color: red; } } /* stylelint-disable-line layer-name-pattern */\n" }
+expected = []

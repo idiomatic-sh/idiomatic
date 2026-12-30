@@ -1,0 +1,84 @@
+pattern str_elt = constant { has element "string-part" };
+
+pattern dunder_all_seq = assign {
+    count(targets: _) = 1,
+    targets: t: name where t.static_name = "__all__",
+    value: v: list | tuple {
+        not exists elts: except constant,
+        not exists elts: constant { has element "bytes-part" },
+        elts: e1: @str_elt { first before e2: @str_elt }
+    }
+} | "ann-assign" {
+    target: t: name where t.static_name = "__all__",
+    value: v: list | tuple {
+        not exists elts: except constant,
+        not exists elts: constant { has element "bytes-part" },
+        elts: e1: @str_elt { first before e2: @str_elt }
+    }
+};
+
+match a: @dunder_all_seq
+where a.scope_id = 0
+  and e2.field_index = e1.field_index + 1
+  and e1.string_decoded excludes "^(?:[^a-z]*[A-Z][^a-z]+|[^a-z]+[A-Z][^a-z]*)$"
+  and e2.string_decoded matches "^(?:[^a-z]*[A-Z][^a-z]+|[^a-z]+[A-Z][^a-z]*)$";
+emit v suppress comments("RUF022") from "python/ruff/noqa-directives";
+
+match a: @dunder_all_seq
+where a.scope_id = 0
+  and e2.field_index = e1.field_index + 1
+  and e1.string_decoded excludes "^[A-Z]"
+  and e1.string_decoded excludes "^(?:[^a-z]*[A-Z][^a-z]+|[^a-z]+[A-Z][^a-z]*)$"
+  and e2.string_decoded matches "^[A-Z]";
+emit v suppress comments("RUF022") from "python/ruff/noqa-directives";
+
+match a: @dunder_all_seq
+where a.scope_id = 0
+  and e2.field_index = e1.field_index + 1
+  and (
+    (e1.string_decoded matches "^(?:[^a-z]*[A-Z][^a-z]+|[^a-z]+[A-Z][^a-z]*)$"
+     and e2.string_decoded matches "^(?:[^a-z]*[A-Z][^a-z]+|[^a-z]+[A-Z][^a-z]*)$")
+    or
+    (e1.string_decoded matches "^[A-Z]" and e1.string_decoded excludes "^(?:[^a-z]*[A-Z][^a-z]+|[^a-z]+[A-Z][^a-z]*)$"
+     and e2.string_decoded matches "^[A-Z]" and e2.string_decoded excludes "^(?:[^a-z]*[A-Z][^a-z]+|[^a-z]+[A-Z][^a-z]*)$")
+    or
+    (e1.string_decoded excludes "^[A-Z]" and e1.string_decoded excludes "^(?:[^a-z]*[A-Z][^a-z]+|[^a-z]+[A-Z][^a-z]*)$"
+     and e2.string_decoded excludes "^[A-Z]" and e2.string_decoded excludes "^(?:[^a-z]*[A-Z][^a-z]+|[^a-z]+[A-Z][^a-z]*)$")
+  )
+  and (natural_key(e1.string_decoded) > natural_key(e2.string_decoded)
+       or (natural_key(e1.string_decoded) = natural_key(e2.string_decoded)
+           and e1.string_decoded > e2.string_decoded));
+emit v suppress comments("RUF022") from "python/ruff/noqa-directives";
+
+match a: "aug-assign" {
+    target: t: name where t.static_name = "__all__",
+    value: v: list | tuple {
+        not exists elts: except constant,
+        not exists elts: constant { has element "bytes-part" },
+        elts: e1: @str_elt { first before e2: @str_elt }
+    }
+} where a.scope_id = 0
+  and a.op = "plusequal"
+  and e2.field_index = e1.field_index + 1
+  and (natural_key(e1.string_decoded) > natural_key(e2.string_decoded)
+       or (natural_key(e1.string_decoded) = natural_key(e2.string_decoded)
+           and e1.string_decoded > e2.string_decoded));
+emit v suppress comments("RUF022") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: attribute {
+        value: t: name where t.static_name = "__all__",
+        attr: ma: element identifier where ma.text = "extend"
+    },
+    contains outside(call) v: list | tuple {
+        parent element "call-arguments",
+        not exists elts: except constant,
+        elts: e1: @str_elt { first before e2: @str_elt }
+    }
+} where c.scope_id = 0
+  and v.field_index = 0
+  and e2.field_index = e1.field_index + 1
+  and (natural_key(e1.string_decoded) > natural_key(e2.string_decoded)
+       or (natural_key(e1.string_decoded) = natural_key(e2.string_decoded)
+           and e1.string_decoded > e2.string_decoded));
+emit v suppress comments("RUF022") from "python/ruff/noqa-directives";

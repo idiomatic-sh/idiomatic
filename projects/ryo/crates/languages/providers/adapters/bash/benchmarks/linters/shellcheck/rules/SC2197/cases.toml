@@ -1,0 +1,17 @@
+[[cases]]
+name = "deprecated-fgrep"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nfgrep foo file.txt\n" }
+expected = [{ rule = "SC2197", file = "case.sh", start = 12, end = 30 }]
+
+[[cases]]
+name = "grep-dash-F-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ngrep -F foo file.txt\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2197\nfgrep foo file.txt\n" }
+expected = []

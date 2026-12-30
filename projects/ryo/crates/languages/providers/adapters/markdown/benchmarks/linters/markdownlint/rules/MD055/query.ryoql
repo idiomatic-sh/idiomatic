@@ -1,0 +1,9 @@
+match r: token "table-row-span" | "table-delimiter-row"
+    where first_in_file(count_matches(r.text, "^\s*\|")) != count_matches(r.text, "^\s*\|")
+    and r.capture = "^(\s*\|?.)";
+emit r suppress comments("MD055", "table-pipe-style") from "markdown/markdownlint/directives";
+
+match r: token "table-row-span" | "table-delimiter-row"
+    where first_in_file(count_matches(r.text, "(?:^|[^\\])(?:\\\\)*\|\s*$")) != count_matches(r.text, "(?:^|[^\\])(?:\\\\)*\|\s*$")
+    and r.capture = "(.\|?\s*)$";
+emit r suppress comments("MD055", "table-pipe-style") from "markdown/markdownlint/directives";

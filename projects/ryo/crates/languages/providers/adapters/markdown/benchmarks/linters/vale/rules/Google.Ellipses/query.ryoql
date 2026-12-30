@@ -1,0 +1,3 @@
+match t: token "text-span"
+    where t.capture = "(\.\.\.)";
+emit t suppress comments("Google.Ellipses") from "markdown/vale/directives";

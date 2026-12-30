@@ -1,0 +1,12 @@
+match a: apply {
+    function: apply {
+        function: e: variable where e.qualified_name = "Prelude.either",
+        argument: parens {
+            expression: apply {
+                function: c: variable where c.qualified_name = "Prelude.const"
+            }
+        }
+    },
+    argument: i: variable where i.qualified_name = "Prelude.id"
+};
+emit a suppress comments("Use fromRight") from "haskell/hlint/hlint-directives";

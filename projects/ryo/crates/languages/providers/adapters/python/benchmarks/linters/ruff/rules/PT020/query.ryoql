@@ -1,0 +1,10 @@
+match f: name | attribute {
+    parent d: element decorator
+} where f.qualified_name = "pytest.yield_fixture";
+emit d suppress comments("PT020") from "python/ruff/noqa-directives";
+
+match call {
+    func: f: name | attribute,
+    parent d: element decorator
+} where f.qualified_name = "pytest.yield_fixture";
+emit d suppress comments("PT020") from "python/ruff/noqa-directives";

@@ -1,0 +1,218 @@
+match root: subscript {
+    first value: rv: name | attribute,
+    slice: tuple {
+        elts: m1: except subscript,
+        elts: m2: except subscript
+    }
+} where rv.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and m1.start < m2.start
+  and m1.expression_key = m2.expression_key;
+emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
+
+match root: subscript {
+    first value: rv: name | attribute,
+    slice: tuple {
+        elts: m1: except subscript,
+        elts: inner: subscript {
+            first value: iv: name | attribute,
+            slice: m2: except subscript | tuple
+        }
+    }
+} where rv.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and iv.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and m1.start < m2.start
+  and m1.expression_key = m2.expression_key;
+emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
+
+match root: subscript {
+    first value: rv: name | attribute,
+    slice: tuple {
+        elts: m1: except subscript,
+        elts: inner: subscript {
+            first value: iv: name | attribute,
+            slice: tuple { elts: m2: except subscript }
+        }
+    }
+} where rv.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and iv.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and m1.start < m2.start
+  and m1.expression_key = m2.expression_key;
+emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
+
+match root: subscript {
+    first value: rv: name | attribute,
+    slice: tuple {
+        elts: inner: subscript {
+            first value: iv: name | attribute,
+            slice: m1: except subscript | tuple
+        },
+        elts: m2: except subscript
+    }
+} where rv.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and iv.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and m1.start < m2.start
+  and m1.expression_key = m2.expression_key;
+emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
+
+match root: subscript {
+    first value: rv: name | attribute,
+    slice: tuple {
+        elts: inner: subscript {
+            first value: iv: name | attribute,
+            slice: tuple { elts: m1: except subscript }
+        },
+        elts: m2: except subscript
+    }
+} where rv.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and iv.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and m1.start < m2.start
+  and m1.expression_key = m2.expression_key;
+emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
+
+match root: subscript {
+    first value: rv: name | attribute,
+    slice: tuple {
+        elts: i1: subscript {
+            first value: iv1: name | attribute,
+            slice: m1: except subscript | tuple
+        },
+        elts: i2: subscript {
+            first value: iv2: name | attribute,
+            slice: m2: except subscript | tuple
+        }
+    }
+} where rv.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and iv1.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and iv2.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and m1.start < m2.start
+  and m1.expression_key = m2.expression_key;
+emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
+
+match root: subscript {
+    first value: rv: name | attribute,
+    slice: tuple {
+        elts: i1: subscript {
+            first value: iv1: name | attribute,
+            slice: tuple { elts: m1: except subscript }
+        },
+        elts: i2: subscript {
+            first value: iv2: name | attribute,
+            slice: tuple { elts: m2: except subscript }
+        }
+    }
+} where rv.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and iv1.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and iv2.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and m1.start < m2.start
+  and m1.expression_key = m2.expression_key;
+emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
+
+match root: subscript {
+    first value: rv: name | attribute,
+    slice: tuple {
+        elts: i1: subscript {
+            first value: iv1: name | attribute,
+            slice: m1: except subscript | tuple
+        },
+        elts: i2: subscript {
+            first value: iv2: name | attribute,
+            slice: tuple { elts: m2: except subscript }
+        }
+    }
+} where rv.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and iv1.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and iv2.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and m1.start < m2.start
+  and m1.expression_key = m2.expression_key;
+emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
+
+match root: subscript {
+    first value: rv: name | attribute,
+    slice: tuple {
+        elts: i1: subscript {
+            first value: iv1: name | attribute,
+            slice: tuple { elts: m1: except subscript }
+        },
+        elts: i2: subscript {
+            first value: iv2: name | attribute,
+            slice: m2: except subscript | tuple
+        }
+    }
+} where rv.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and iv1.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and iv2.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and m1.start < m2.start
+  and m1.expression_key = m2.expression_key;
+emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
+
+match root: subscript {
+    first value: rv: name | attribute,
+    slice: mid: subscript {
+        first value: mv: name | attribute,
+        contains outside(call | list | dict | set) m2: except subscript | tuple,
+        exists contains outside(call | list | dict | set) m1: except subscript | tuple where m1.start < m2.start and m1.expression_key = m2.expression_key
+    }
+} where rv.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and mv.qualified_name in ["typing.Literal", "typing_extensions.Literal"];
+emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
+
+match root: subscript {
+    first value: rv: name | attribute,
+    slice: tuple {
+        elts: m1: except subscript,
+        elts: mid: subscript {
+            first value: mv: name | attribute,
+            contains m2: except subscript | tuple
+        }
+    }
+} where rv.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and mv.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and m1.start < m2.start
+  and m1.expression_key = m2.expression_key;
+emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
+
+match root: subscript {
+    first value: rv: name | attribute,
+    slice: tuple {
+        elts: mid: subscript {
+            first value: mv: name | attribute,
+            contains m1: except subscript | tuple
+        },
+        elts: m2: except subscript
+    }
+} where rv.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and mv.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and m1.start < m2.start
+  and m1.expression_key = m2.expression_key;
+emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
+
+match root: subscript {
+    first value: rv: name | attribute,
+    slice: tuple {
+        elts: mid1: subscript {
+            first value: mv1: name | attribute,
+            contains m1: except subscript | tuple
+        },
+        elts: mid2: subscript {
+            first value: mv2: name | attribute,
+            contains m2: except subscript | tuple
+        }
+    }
+} where rv.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and mv1.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and mv2.qualified_name in ["typing.Literal", "typing_extensions.Literal"]
+  and m1.start < m2.start
+  and m1.expression_key = m2.expression_key;
+emit m2 suppress comments("PYI062") from "python/ruff/noqa-directives";
+
+match subscript {
+    first value: m: _,
+    ancestor subscript { first value: rv: name | attribute where rv.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
+};
+exclude m;
+
+match attribute {
+    first value: m: _,
+    ancestor subscript { first value: rv: name | attribute where rv.qualified_name in ["typing.Literal", "typing_extensions.Literal"] }
+};
+exclude m;

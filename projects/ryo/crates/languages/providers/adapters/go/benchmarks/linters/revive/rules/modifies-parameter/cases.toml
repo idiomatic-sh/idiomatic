@@ -1,0 +1,29 @@
+[[cases]]
+name = "reassigned-param"
+files = { "a.go" = "package p\n\nfunc f(x int) int {\n\tx = 2\n\treturn x\n}\n" }
+expected = [{ file = "a.go", start = 32, end = 33 }]
+
+[[cases]]
+name = "incremented-param"
+files = { "a.go" = "package p\n\nfunc f(x int) int {\n\tx++\n\treturn x\n}\n" }
+expected = [{ file = "a.go", start = 32, end = 33 }]
+
+[[cases]]
+name = "pointer-deref-write-ok"
+files = { "a.go" = "package p\n\nfunc f(p *int) {\n\t*p = 2\n}\n" }
+expected = []
+
+[[cases]]
+name = "slice-element-write-ok"
+files = { "a.go" = "package p\n\nfunc f(s []int) {\n\ts[0] = 2\n}\n" }
+expected = []
+
+[[cases]]
+name = "read-only-param-ok"
+files = { "a.go" = "package p\n\nfunc f(x int) int {\n\treturn x + 1\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nfunc f(x int) int {\n\t//revive:disable-next-line:modifies-parameter\n\tx = 2\n\treturn x\n}\n" }
+expected = []

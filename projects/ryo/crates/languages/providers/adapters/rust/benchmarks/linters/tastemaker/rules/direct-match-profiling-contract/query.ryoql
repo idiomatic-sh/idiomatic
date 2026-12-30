@@ -1,0 +1,38 @@
+match f: "source-file" {
+    not exists contains trait {
+        name: tname: name where tname.text = "DirectMatchServicePort",
+        has "assoc-item-list" {
+            has "fn" {
+                name: fname: name where fname.text = "execute_profiled",
+                "param-list": "param-list" {
+                    contains ep: token ident where ep.text = "ExecutionProfile"
+                }
+            }
+        }
+    }
+} where f.file glob ["**/direct_match/interface.rs", "src/direct_match/interface.rs"];
+emit f;
+
+match f: "source-file" {
+    not exists contains struct { name: s: name where s.text = "ProgramProfile" }
+} where f.file glob ["**/direct_match/schema/profile.rs", "src/direct_match/schema/profile.rs"];
+emit f;
+
+match f: "source-file" {
+    not exists contains struct { name: s: name where s.text = "ExecutionProfile" }
+} where f.file glob ["**/direct_match/schema/profile.rs", "src/direct_match/schema/profile.rs"];
+emit f;
+
+match f: "source-file" {
+    not exists contains struct { name: s: name where s.text = "WalkBreakdown" }
+} where f.file glob ["**/direct_match/schema/profile.rs", "src/direct_match/schema/profile.rs"];
+emit f;
+
+match f: "source-file" {
+    not exists contains struct { name: s: name where s.text = "MatcherBreakdown" }
+} where f.file glob ["**/direct_match/schema/profile.rs", "src/direct_match/schema/profile.rs"];
+emit f;
+
+match d: token "dyn-kw"
+where d.file glob ["**/direct_match/**/*.rs", "src/direct_match/**/*.rs"];
+emit d;

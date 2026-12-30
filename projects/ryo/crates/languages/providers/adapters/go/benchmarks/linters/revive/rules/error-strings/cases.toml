@@ -1,0 +1,39 @@
+[[cases]]
+name = "trailing-period"
+files = { "case.go" = "package p\n\nimport \"errors\"\n\nfunc f() error { return errors.New(\"bad error.\") }\n" }
+expected = [{ file = "case.go", start = 63, end = 75 }]
+
+[[cases]]
+name = "trailing-exclamation"
+files = { "case.go" = "package p\n\nimport \"errors\"\n\nfunc f() error { return errors.New(\"bad error!\") }\n" }
+expected = [{ file = "case.go", start = 63, end = 75 }]
+
+[[cases]]
+name = "trailing-colon"
+files = { "case.go" = "package p\n\nimport \"errors\"\n\nfunc f() error { return errors.New(\"bad error:\") }\n" }
+expected = [{ file = "case.go", start = 63, end = 75 }]
+
+[[cases]]
+name = "trailing-newline"
+files = { "case.go" = "package p\n\nimport \"fmt\"\n\nfunc f() error { return fmt.Errorf(\"bad error\\n\") }\n" }
+expected = [{ file = "case.go", start = 60, end = 73 }]
+
+[[cases]]
+name = "raw-string-trailing-period"
+files = { "case.go" = "package p\n\nimport \"errors\"\n\nfunc f() error { return errors.New(`bad error.`) }\n" }
+expected = [{ file = "case.go", start = 63, end = 75 }]
+
+[[cases]]
+name = "good-error-string"
+files = { "case.go" = "package p\n\nimport \"errors\"\n\nfunc f() error { return errors.New(\"bad error\") }\n" }
+expected = []
+
+[[cases]]
+name = "question-mark-ok"
+files = { "case.go" = "package p\n\nimport \"errors\"\n\nfunc f() error { return errors.New(\"bad error?\") }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "case.go" = "package p\n\nimport \"errors\"\n\nfunc f() error { return errors.New(\"bad error.\") } //revive:disable-line:error-strings\n" }
+expected = []

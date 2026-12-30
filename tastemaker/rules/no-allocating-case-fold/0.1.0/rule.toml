@@ -1,0 +1,229 @@
+description = "Forbid heap-allocating case folding (`.to_lowercase()`, `.to_uppercase()`, `.to_ascii_lowercase()`, `.to_ascii_uppercase()`) on strings and byte slices in production Rust."
+why = "Calling `.to_lowercase()`, `.to_uppercase()`, `.to_ascii_lowercase()`, or `.to_ascii_uppercase()` on `&str`, `String`, or `&[u8]` allocates a brand-new heap buffer on every call. Use `.eq_ignore_ascii_case(...)` for comparisons, byte-level ASCII folding (`u8::to_ascii_lowercase`) into a reusable scratch buffer, or pre-folded lookup tables. Excludes zero-allocation scalar `u8`/`char` receivers and `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+let name-edges = select parent, child from "syntax-child" where field = "name-ref";
+let ref-tokens = select e.parent as owner, r.child as token from name-edges as e join "syntax-child" as r on e.child = r.parent;
+let raw-named = select r.owner as owner, t.file as file, t.span as span, t.text as spelling from ref-tokens as r join idents as t on r.token = t.id;
+let named = replace(from=raw-named, text="spelling", pattern="^r#", replacement="", output="method");
+let method-calls = select id from tree where kind = "method-call-expr";
+let functions = select id from tree where kind = "fn";
+
+let all-calls = select n.owner as id, n.file as file, n.span as span, n.method as method from named as n join method-calls as m on n.owner = m.id;
+let arg-lists = select parent as call, child as list from "syntax-child" where field = "arg-list";
+let with-args = select l.call as id from arg-lists as l join "syntax-child" as a on l.list = a.parent where a.field = "args";
+
+let fold-raw = select id, file, span, method from all-calls where glob_any(method, "{to_lowercase,to_uppercase,to_ascii_lowercase,to_ascii_uppercase}");
+let fold-calls = antijoin(left=fold-raw, right=with-args, left-on=["id"], right-on=["id"]);
+let fold-recvs = select c.id as id, c.file as file, c.span as span, c.method as method, e.child as recv from fold-calls as c join "syntax-child" as e on c.id = e.parent where e.field = "receiver";
+
+let literals = select id from tree where kind = "literal";
+let scalar-lit-calls = select r.id as id from fold-recvs as r join literals as l on r.recv = l.id;
+
+let scalar-params = select p.owner as fn, p.name as name from "parameter" as p join "annotates" as a on p.id = a.owner where matches(a.annotation, "^(&[ \t]*(mut[ \t]+)?)?(u8|char)$");
+let let-stmts = select id from tree where kind = "let-stmt";
+let let-pats = select l.id as stmt, e.child as id from let-stmts as l join "syntax-child" as e on l.id = e.parent where e.field = "pat";
+let name-nodes = select id from tree where kind = "name";
+let let-name-nodes = axis(from=let-pats, relation="syntax-child", direction=descendant, domain=name-nodes);
+let let-tokens = select l.stmt as stmt, e.child as tok from let-name-nodes as l join "syntax-child" as e on l.related = e.parent;
+let let-bindings = select l.stmt as id, t.text as name from let-tokens as l join idents as t on l.tok = t.id;
+let let-fns = axis(from=let-bindings, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let let-scalar-typed = select l.id as stmt from let-stmts as l join "annotates" as a on l.id = a.owner where matches(a.annotation, "^(&[ \t]*(mut[ \t]+)?)?(u8|char)$");
+let scalar-lets = select f.related as fn, f.name as name from let-fns as f join let-scalar-typed as t on f.id = t.stmt;
+
+let byte-char-iter-calls = select id from all-calls where glob_any(method, "{bytes,chars,as_bytes}");
+let byte-slice-params = select p.owner as fn, p.name as name from "parameter" as p join "annotates" as a on p.id = a.owner where matches(a.annotation, "(^|[^A-Za-z0-9_])(\[\s*u8\s*(;[^\]]*)?\]|Vec<\s*u8\s*>)");
+
+let for-exprs = select id from tree where kind = "for-expr";
+let for-iters = select f.id as loop-id, e.child as id from for-exprs as f join "syntax-child" as e on f.id = e.parent where e.field = "iterable";
+let for-iter-desc = axis(from=for-iters, relation="syntax-child", direction=descendant, domain=byte-char-iter-calls);
+let for-byte-calls-direct = select i.loop-id as loop-id from for-iters as i join byte-char-iter-calls as b on i.id = b.id;
+let for-byte-calls-desc = select loop-id from for-iter-desc;
+let for-with-fn = axis(from=for-iters, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let paths = select e.parent as id, r.target as name from "reference" as r join "syntax-child" as e on r.occurrence = e.child where e.field = "path";
+let for-iter-idents = select f.loop-id as loop-id, f.related as fn, p.name as name from for-with-fn as f join paths as p on f.id = p.id;
+let for-byte-param = select f.loop-id as loop-id from for-iter-idents as f join byte-slice-params as b on f.fn = b.fn and f.name = b.name;
+let range-exprs = select id from tree where kind = "range-expr";
+let for-range-loops = select i.loop-id as loop-id from for-iters as i join range-exprs as r on i.id = r.id;
+let byte-for-a = union(left=for-byte-calls-direct, right=for-byte-calls-desc);
+let byte-for-b = union(left=byte-for-a, right=for-byte-param);
+let byte-for-loops = union(left=byte-for-b, right=for-range-loops);
+
+let for-pats = select f.loop-id as id, e.child as pat from byte-for-loops as f join "syntax-child" as e on f.loop-id = e.parent where e.field = "pat";
+let for-pat-roots = select id as loop-id, pat as id from for-pats;
+let for-pat-names = axis(from=for-pat-roots, relation="syntax-child", direction=descendant, domain=name-nodes);
+let for-pat-toks = select n.loop-id as id, e.child as tok from for-pat-names as n join "syntax-child" as e on n.related = e.parent;
+let for-pat-bindings = select n.id as id, t.text as name from for-pat-toks as n join idents as t on n.tok = t.id;
+let for-pat-fns = axis(from=for-pat-bindings, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let scalar-for-vars = select related as fn, name from for-pat-fns;
+
+let slice-pats = select id from tree where kind = "slice-pat";
+let byte-tokens = select id from tree where kind = "byte";
+let byte-slice-pats = axis(from=slice-pats, relation="syntax-child", direction=descendant, domain=byte-tokens);
+let byte-slice-pat-ids = project(from=byte-slice-pats, columns=["id"]);
+let slice-pat-names = axis(from=byte-slice-pat-ids, relation="syntax-child", direction=descendant, domain=name-nodes);
+let slice-pat-toks = select n.id as id, e.child as tok from slice-pat-names as n join "syntax-child" as e on n.related = e.parent;
+let slice-pat-bindings = select n.id as id, t.text as name from slice-pat-toks as n join idents as t on n.tok = t.id;
+let slice-pat-fns = axis(from=slice-pat-bindings, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let scalar-slice-vars = select related as fn, name from slice-pat-fns;
+
+let closures = select id from tree where kind = "closure-expr";
+let comb-args = select l.call as call, a.child as arg from arg-lists as l join "syntax-child" as a on l.list = a.parent where a.field = "args";
+let closure-calls = select a.call as call, c.id as closure from comb-args as a join closures as c on a.arg = c.id;
+let closure-call-recvs = select c.closure as closure, e.child as id from closure-calls as c join "syntax-child" as e on c.call = e.parent where e.field = "receiver";
+let closure-byte-recvs-direct = select r.closure as id from closure-call-recvs as r join byte-char-iter-calls as b on r.id = b.id;
+let closure-byte-recvs-desc = axis(from=closure-call-recvs, relation="syntax-child", direction=descendant, domain=byte-char-iter-calls);
+let closure-byte-desc-ids = select closure as id from closure-byte-recvs-desc;
+let byte-closures = union(left=closure-byte-recvs-direct, right=closure-byte-desc-ids);
+let closure-param-lists = select c.id as closure, e.child as id from byte-closures as c join "syntax-child" as e on c.id = e.parent where e.field = "param-list";
+let closure-param-names = axis(from=closure-param-lists, relation="syntax-child", direction=descendant, domain=name-nodes);
+let closure-param-toks = select n.closure as id, e.child as tok from closure-param-names as n join "syntax-child" as e on n.related = e.parent;
+let closure-param-bindings = select n.id as id, t.text as name from closure-param-toks as n join idents as t on n.tok = t.id;
+let closure-param-fns = axis(from=closure-param-bindings, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let scalar-closure-vars = select related as fn, name from closure-param-fns;
+
+let scalar-ascii-methods = select id from all-calls where glob_any(method, "{is_ascii_alphabetic,is_ascii_alphanumeric,is_ascii_control,is_ascii_digit,is_ascii_graphic,is_ascii_hexdigit,is_ascii_lowercase,is_ascii_punctuation,is_ascii_uppercase,is_ascii_whitespace,is_alphabetic,is_alphanumeric,is_numeric,is_lowercase,is_uppercase,is_whitespace}");
+let scalar-ascii-recvs = select c.id as id, e.child as recv from scalar-ascii-methods as c join "syntax-child" as e on c.id = e.parent where e.field = "receiver";
+let scalar-ascii-fns = axis(from=scalar-ascii-recvs, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let scalar-ascii-vars = select c.related as fn, p.name as name from scalar-ascii-fns as c join paths as p on c.recv = p.id;
+
+let scalar-a = union(left=scalar-params, right=scalar-lets);
+let scalar-b = union(left=scalar-for-vars, right=scalar-slice-vars);
+let scalar-c = union(left=scalar-a, right=scalar-b);
+let scalar-d = union(left=scalar-c, right=scalar-closure-vars);
+let scalar-vars = union(left=scalar-d, right=scalar-ascii-vars);
+
+let fold-with-fn = axis(from=fold-recvs, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let fold-ident-recvs = select f.id as id, f.related as fn, p.name as name from fold-with-fn as f join paths as p on f.recv = p.id;
+let scalar-ident-calls = select f.id as id from fold-ident-recvs as f join scalar-vars as s on f.fn = s.fn and f.name = s.name;
+
+let index-exprs = select id from tree where kind = "index-expr";
+let fold-index-matched = select f.id as call, f.related as fn, ix.id as ix-id from fold-with-fn as f join index-exprs as ix on f.recv = ix.id;
+let fold-index-recvs = select f.call as call, f.fn as fn, e.child as base from fold-index-matched as f join "syntax-child" as e on f.ix-id = e.parent where e.field = "base";
+let index-byte-call = select f.call as id from fold-index-recvs as f join byte-char-iter-calls as b on f.base = b.id;
+let index-base-names = select f.call as call, f.fn as fn, p.name as name from fold-index-recvs as f join paths as p on f.base = p.id;
+let index-byte-param = select f.call as id from index-base-names as f join byte-slice-params as b on f.fn = b.fn and f.name = b.name;
+let scalar-index-calls = union(left=index-byte-call, right=index-byte-param);
+
+let scalar-ex-a = union(left=scalar-lit-calls, right=scalar-ident-calls);
+let scalar-ex = union(left=scalar-ex-a, right=scalar-index-calls);
+let candidates = antijoin(left=fold-calls, right=scalar-ex, left-on=["id"], right-on=["id"]);
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test = axis(from=candidates, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=candidates, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Heap-allocating case fold `.{method}()` allocates a fresh `String`/`Vec<u8>` per call"
+help = "Use `.eq_ignore_ascii_case(...)` for comparisons, byte-level ASCII folding (`u8::to_ascii_lowercase`) into a reusable scratch buffer, or pre-folded lookup tables."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "allocating-string-case-folds-rejected"
+scenario = "Calling `.to_lowercase()`, `.to_uppercase()`, `.to_ascii_lowercase()`, or `.to_ascii_uppercase()` on `&str`/`String` is flagged."
+given.files.'src/lib.rs' = '''
+pub fn normalize(text: &str, name: &String) -> (String, String, String, String) {
+    (
+        text.to_lowercase(),
+        text.to_uppercase(),
+        name.to_ascii_lowercase(),
+        name.to_ascii_uppercase(),
+    )
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 3 },
+  { path = "src/lib.rs", line = 4 },
+  { path = "src/lib.rs", line = 5 },
+  { path = "src/lib.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "allocating-slice-case-fold-rejected"
+scenario = "Calling `.to_ascii_lowercase()` on a whole `&[u8]` slice (which allocates `Vec<u8>`) is flagged."
+given.files.'src/lib.rs' = '''
+pub fn fold_slice(raw: &[u8]) -> Vec<u8> {
+    raw.to_ascii_lowercase()
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 2 },
+]
+
+[[scenarios]]
+id = "eq-ignore-ascii-case-and-scalar-byte-char-folding-pass"
+scenario = "Using `.eq_ignore_ascii_case(...)` and zero-allocation scalar `u8`/`char` folding passes."
+given.files.'src/lib.rs' = '''
+pub fn fold_into(text: &str, raw: &[u8], single: u8, out: &mut Vec<u8>) -> bool {
+    out.clear();
+    out.push(single.to_ascii_lowercase());
+    out.push(b'A'.to_ascii_lowercase());
+    for byte in text.bytes() {
+        out.push(byte.to_ascii_lowercase());
+    }
+    for &b in raw {
+        out.push(b.to_ascii_uppercase());
+    }
+    if let [b'0', prefix, ..] = raw {
+        out.push(prefix.to_ascii_lowercase());
+    }
+    text.eq_ignore_ascii_case("select")
+}
+'''
+
+[[scenarios]]
+id = "char-iterator-and-tests-pass"
+scenario = "Scalar `char::to_lowercase` in a `.chars()` loop and `#[cfg(test)]` string folding pass."
+given.files.'src/lib.rs' = '''
+pub fn fold_chars(text: &str, out: &mut String) {
+    for ch in text.chars() {
+        out.extend(ch.to_lowercase());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_fold() {
+        assert_eq!("ABC".to_ascii_lowercase(), "abc");
+    }
+}
+'''

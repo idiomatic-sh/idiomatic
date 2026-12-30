@@ -1,0 +1,151 @@
+match t: name {
+    parent assign {
+        not exists ancestor "class-def" | "function-def" | "async-function-def" | lambda | "list-comp" | "set-comp" | "dict-comp" | "generator-exp",
+        targets: t2: name where t2.start = t.start,
+        value: list | tuple | set { elts: except constant }
+    }
+} where t.static_name = "__all__";
+emit t suppress comments("PLE0604") from "python/ruff/noqa-directives";
+
+match t: name {
+    parent assign {
+        not exists ancestor "class-def" | "function-def" | "async-function-def" | lambda | "list-comp" | "set-comp" | "dict-comp" | "generator-exp",
+        targets: t2: name where t2.start = t.start,
+        value: list | tuple | set { elts: constant { not exists has element "string-part" } }
+    }
+} where t.static_name = "__all__";
+emit t suppress comments("PLE0604") from "python/ruff/noqa-directives";
+
+match t: name {
+    parent "ann-assign" | "aug-assign" {
+        not exists ancestor "class-def" | "function-def" | "async-function-def" | lambda | "list-comp" | "set-comp" | "dict-comp" | "generator-exp",
+        target: t2: name where t2.start = t.start,
+        value: list | tuple | set { elts: except constant }
+    }
+} where t.static_name = "__all__";
+emit t suppress comments("PLE0604") from "python/ruff/noqa-directives";
+
+match t: name {
+    parent "ann-assign" | "aug-assign" {
+        not exists ancestor "class-def" | "function-def" | "async-function-def" | lambda | "list-comp" | "set-comp" | "dict-comp" | "generator-exp",
+        target: t2: name where t2.start = t.start,
+        value: list | tuple | set { elts: constant { not exists has element "string-part" } }
+    }
+} where t.static_name = "__all__";
+emit t suppress comments("PLE0604") from "python/ruff/noqa-directives";
+
+match t: name {
+    parent assign {
+        not exists ancestor "class-def" | "function-def" | "async-function-def" | lambda | "list-comp" | "set-comp" | "dict-comp" | "generator-exp",
+        targets: t2: name where t2.start = t.start,
+        value: call {
+            func: f: name | attribute where f.qualified_name in ["builtins.list", "builtins.tuple"],
+            has element "call-arguments" {
+                count(has _) = 1,
+                first has seq: list | tuple | set { elts: except constant }
+            }
+        }
+    }
+} where t.static_name = "__all__";
+emit t suppress comments("PLE0604") from "python/ruff/noqa-directives";
+
+match t: name {
+    parent assign {
+        not exists ancestor "class-def" | "function-def" | "async-function-def" | lambda | "list-comp" | "set-comp" | "dict-comp" | "generator-exp",
+        targets: t2: name where t2.start = t.start,
+        value: call {
+            func: f: name | attribute where f.qualified_name in ["builtins.list", "builtins.tuple"],
+            has element "call-arguments" {
+                count(has _) = 1,
+                first has seq: list | tuple | set { elts: constant { not exists has element "string-part" } }
+            }
+        }
+    }
+} where t.static_name = "__all__";
+emit t suppress comments("PLE0604") from "python/ruff/noqa-directives";
+
+match t: name {
+    parent "ann-assign" | "aug-assign" {
+        not exists ancestor "class-def" | "function-def" | "async-function-def" | lambda | "list-comp" | "set-comp" | "dict-comp" | "generator-exp",
+        target: t2: name where t2.start = t.start,
+        value: call {
+            func: f: name | attribute where f.qualified_name in ["builtins.list", "builtins.tuple"],
+            has element "call-arguments" {
+                count(has _) = 1,
+                first has seq: list | tuple | set { elts: except constant }
+            }
+        }
+    }
+} where t.static_name = "__all__";
+emit t suppress comments("PLE0604") from "python/ruff/noqa-directives";
+
+match t: name {
+    parent "ann-assign" | "aug-assign" {
+        not exists ancestor "class-def" | "function-def" | "async-function-def" | lambda | "list-comp" | "set-comp" | "dict-comp" | "generator-exp",
+        target: t2: name where t2.start = t.start,
+        value: call {
+            func: f: name | attribute where f.qualified_name in ["builtins.list", "builtins.tuple"],
+            has element "call-arguments" {
+                count(has _) = 1,
+                first has seq: list | tuple | set { elts: constant { not exists has element "string-part" } }
+            }
+        }
+    }
+} where t.static_name = "__all__";
+emit t suppress comments("PLE0604") from "python/ruff/noqa-directives";
+
+match t: name {
+    parent assign {
+        not exists ancestor "class-def" | "function-def" | "async-function-def" | lambda | "list-comp" | "set-comp" | "dict-comp" | "generator-exp",
+        targets: t2: name where t2.start = t.start,
+        value: "bin-op" {
+            contains outside(call | subscript | attribute | dict | "list-comp" | "set-comp" | "dict-comp" | "generator-exp") list | tuple | set {
+                parent "bin-op",
+                elts: except constant
+            }
+        }
+    }
+} where t.static_name = "__all__";
+emit t suppress comments("PLE0604") from "python/ruff/noqa-directives";
+
+match t: name {
+    parent assign {
+        not exists ancestor "class-def" | "function-def" | "async-function-def" | lambda | "list-comp" | "set-comp" | "dict-comp" | "generator-exp",
+        targets: t2: name where t2.start = t.start,
+        value: "bin-op" {
+            contains outside(call | subscript | attribute | dict | "list-comp" | "set-comp" | "dict-comp" | "generator-exp") list | tuple | set {
+                parent "bin-op",
+                elts: constant { not exists has element "string-part" }
+            }
+        }
+    }
+} where t.static_name = "__all__";
+emit t suppress comments("PLE0604") from "python/ruff/noqa-directives";
+
+match t: name {
+    parent "ann-assign" | "aug-assign" {
+        not exists ancestor "class-def" | "function-def" | "async-function-def" | lambda | "list-comp" | "set-comp" | "dict-comp" | "generator-exp",
+        target: t2: name where t2.start = t.start,
+        value: "bin-op" {
+            contains outside(call | subscript | attribute | dict | "list-comp" | "set-comp" | "dict-comp" | "generator-exp") list | tuple | set {
+                parent "bin-op",
+                elts: except constant
+            }
+        }
+    }
+} where t.static_name = "__all__";
+emit t suppress comments("PLE0604") from "python/ruff/noqa-directives";
+
+match t: name {
+    parent "ann-assign" | "aug-assign" {
+        not exists ancestor "class-def" | "function-def" | "async-function-def" | lambda | "list-comp" | "set-comp" | "dict-comp" | "generator-exp",
+        target: t2: name where t2.start = t.start,
+        value: "bin-op" {
+            contains outside(call | subscript | attribute | dict | "list-comp" | "set-comp" | "dict-comp" | "generator-exp") list | tuple | set {
+                parent "bin-op",
+                elts: constant { not exists has element "string-part" }
+            }
+        }
+    }
+} where t.static_name = "__all__";
+emit t suppress comments("PLE0604") from "python/ruff/noqa-directives";

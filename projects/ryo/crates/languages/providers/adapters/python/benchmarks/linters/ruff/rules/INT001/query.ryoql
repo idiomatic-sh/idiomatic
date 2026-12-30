@@ -1,0 +1,11 @@
+match a: "joined-str" {
+    not exists after _,
+    parent element "call-arguments" { parent call { func: f: name } }
+} where f.static_name in ["_", "gettext", "ngettext"];
+emit a suppress comments("INT001") from "python/ruff/noqa-directives";
+
+match a: "joined-str" {
+    not exists after _,
+    parent element "call-arguments" { parent call { func: f: name | attribute } }
+} where f.qualified_name in ["gettext.gettext", "gettext.ngettext", "builtins._", "builtins.gettext", "builtins.ngettext"];
+emit a suppress comments("INT001") from "python/ruff/noqa-directives";

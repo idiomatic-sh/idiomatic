@@ -1,0 +1,15 @@
+const TABLE_HEADING_EXCEPTIONS = [
+    "Azure", "CLI", "Cosmos", "Docker", "Emmet", "gRPC", "I",
+    "Kubernetes", "Linux", "macOS", "Marketplace", "MongoDB",
+    "REPL", "Studio", "TypeScript", "URLs", "Visual", "VS",
+    "Windows", "JSON"
+];
+
+match t: token "text-span" {
+    ancestor c: table-cell {
+        ancestor table-head
+    }
+} where t.capture = "\s+([A-Z][a-z]+)"
+    and t.text not in @TABLE_HEADING_EXCEPTIONS
+    and prior_count_in_file(c.start) = 0;
+emit c suppress comments("Google.TableHeadings") from "markdown/vale/directives";

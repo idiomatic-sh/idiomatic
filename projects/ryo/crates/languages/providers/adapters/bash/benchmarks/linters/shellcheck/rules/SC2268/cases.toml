@@ -1,0 +1,17 @@
+[[cases]]
+name = "x-prefix-comparison"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=\"$1\"\nif [ \"x$x\" = \"xfoo\" ]; then echo ok; fi\n" }
+expected = [{ rule = "SC2268", file = "case.sh", start = 24, end = 29 }]
+
+[[cases]]
+name = "clean-comparison-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=\"$1\"\nif [ \"$x\" = \"foo\" ]; then echo ok; fi\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nx=\"$1\"\n# shellcheck disable=SC2268\nif [ \"x$x\" = \"xfoo\" ]; then echo ok; fi\n" }
+expected = []

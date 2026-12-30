@@ -1,0 +1,6 @@
+import pattern posix_sh from "bash/shellcheck/posix-sh";
+
+match e: "postfix-expression" | "unary-expression" {
+    ancestor @posix_sh
+} where e.static_name in ["++", "--"];
+emit e suppress comments("SC3018") from "bash/shellcheck/shellcheck-directives";

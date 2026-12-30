@@ -1,0 +1,21 @@
+pattern expr = call | "binary-operator" | "unary-operator" | identifier | alias | atom | integer | float | string | list | tuple | map | bitstring | boolean | nil | char | charlist | sigil | "quoted-atom" | "anonymous-function" | "access-call" | dot | block;
+
+pattern def-ancestor = call {
+    target: dt: identifier where dt.static_name in ["def", "defp", "defmacro"]
+};
+
+match c: call {
+    target: d: dot where d.static_name in ["cwd", "cwd!", "dir?", "exists?", "read", "read!", "regular?", "stat", "stat!"] and d.qualified_name in ["File.cwd", "File.cwd!", "File.dir?", "File.exists?", "File.read", "File.read!", "File.regular?", "File.stat", "File.stat!"],
+    parent "do-block" | "else-block" | "rescue-block" | "catch-block" | "after-block" | body | block,
+    first before @expr,
+    ancestor @def-ancestor
+};
+emit c suppress comments("Credo.Check.Warning.UnusedFileOperation") from "elixir/credo/credo-directives";
+
+match p: "binary-operator" {
+    right: c: call { target: d: dot where d.static_name in ["cwd", "cwd!", "dir?", "exists?", "read", "read!", "regular?", "stat", "stat!"] and d.qualified_name in ["File.cwd", "File.cwd!", "File.dir?", "File.exists?", "File.read", "File.read!", "File.regular?", "File.stat", "File.stat!"] },
+    parent "do-block" | "else-block" | "rescue-block" | "catch-block" | "after-block" | body | block,
+    first before @expr,
+    ancestor @def-ancestor
+} where p.op = "|>";
+emit c suppress comments("Credo.Check.Warning.UnusedFileOperation") from "elixir/credo/credo-directives";

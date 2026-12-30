@@ -1,0 +1,11 @@
+match a: "ann-assign" {
+    annotation: subscript {
+        first value: fin: name | attribute,
+        slice: subscript {
+            first value: lit: name | attribute,
+            slice: constant
+        }
+    }
+} where fin.qualified_name in ["typing.Final", "typing_extensions.Final"]
+  and lit.qualified_name in ["typing.Literal", "typing_extensions.Literal"];
+emit a suppress comments("PYI064") from "python/ruff/noqa-directives";

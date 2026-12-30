@@ -1,0 +1,7 @@
+import pattern posix_sh from "bash/shellcheck/posix-sh";
+
+match b: "binary-expression" {
+    ancestor t: "test-command" where t.static_name = "[",
+    ancestor @posix_sh
+} where b.static_name = "==";
+emit b suppress comments("SC3014") from "bash/shellcheck/shellcheck-directives";

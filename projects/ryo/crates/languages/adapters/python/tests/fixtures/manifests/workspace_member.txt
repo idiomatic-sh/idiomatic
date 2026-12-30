@@ -1,3 +1,0 @@
-[File("pyproject.toml"), File("packages/lib.two/pyproject.toml")]
-[File("pyproject.toml"), File("packages/lib_one/pyproject.toml")]
-partials []

@@ -1,0 +1,23 @@
+[[cases]]
+name = "snake-fn"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nbad_snake_case x = x\n" }
+expected = [{ rule = "use-camel-case", file = "Case.hs", start = 18, end = 38 }]
+
+[[cases]]
+name = "snake-bind"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nbad_val = 1\n" }
+expected = [{ rule = "use-camel-case", file = "Case.hs", start = 18, end = 29 }]
+
+[[cases]]
+name = "camel-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\ngoodCamelCase x = x\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use camelCase\" #-}\nmodule Case where\nbad_snake_case x = x\n" }
+expected = []

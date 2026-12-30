@@ -1,0 +1,9 @@
+match c: command {
+    argument: p: word {
+        has t1: token "word-lex" where t1.matches = "^-[A-Za-z]*p"
+    },
+    argument: m: word {
+        has t2: token "word-lex" where t2.matches = "^-[A-Za-z]*m"
+    }
+} where c.static_name = "mkdir";
+emit c suppress comments("SC2174") from "bash/shellcheck/shellcheck-directives";

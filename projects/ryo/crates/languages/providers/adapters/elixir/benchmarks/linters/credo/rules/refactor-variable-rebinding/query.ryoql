@@ -1,0 +1,9 @@
+match b: "binary-operator" {
+    left: id: identifier,
+    parent "do-block"
+} where b.op = "="
+  and id.static_name excludes "^_"
+  and id.binding_access = "declaration"
+  and id.binding_kind = "variable"
+  and id.binding_id != id.start;
+emit id suppress comments("Credo.Check.Refactor.VariableRebinding") from "elixir/credo/credo-directives";

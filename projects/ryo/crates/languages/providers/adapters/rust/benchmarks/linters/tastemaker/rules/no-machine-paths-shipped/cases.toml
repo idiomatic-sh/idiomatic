@@ -1,0 +1,9 @@
+[[cases]]
+name = "machine-paths-in-comments"
+files = { "src/paths.rs" = "// Written against /Users/someone/fixture.\n// Also see `/workspaces/project` and /tmp/run.log and /home/alice/x.\npub fn name() -> &'static str {\n    \"/tmp/ignored-string-literal\"\n}\n" }
+expected = [{ file = "src/paths.rs", start = 0, end = 42 }, { file = "src/paths.rs", start = 43, end = 112 }]
+
+[[cases]]
+name = "relative-and-placeholder-paths"
+files = { "src/paths.rs" = "// Run in <project>; cache is `.fixture_cache/`; see https://example.com/home/fixture.\npub fn name() -> &'static str {\n    \"paths\"\n}\n" }
+expected = []

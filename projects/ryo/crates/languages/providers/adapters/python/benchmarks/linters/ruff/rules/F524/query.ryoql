@@ -1,0 +1,91 @@
+match c: call {
+    func: attribute {
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        attr: a: element identifier where a.text = "format"
+    },
+    not exists contains outside(call) except keyword { parent element "call-arguments" }
+} where count_matches(s.string_decoded, "(?:^|[^{])(?:\{\{)*\{(?:[0-9]+)?(?:[:!}]|\.[a-zA-Z_]|\[)") > 0;
+emit c suppress comments("F524") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: attribute {
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        attr: a: element identifier where a.text = "format"
+    },
+    not exists contains outside(call) starred,
+    contains outside(call) last: except keyword {
+        not exists before except keyword,
+        parent element "call-arguments"
+    }
+} where s.string_decoded excludes "(?:^|[^{])(?:\{\{)*\{[0-9]"
+  and count_matches(s.string_decoded, "(?:^|[^{])(?:\{\{)*\{(?:[:!}]|\.[a-zA-Z_]|\[)") > last.field_index + 1;
+emit c suppress comments("F524") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: attribute {
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        attr: a: element identifier where a.text = "format"
+    },
+    not exists contains outside(call) starred,
+    contains outside(call) last: except keyword {
+        not exists before except keyword,
+        parent element "call-arguments"
+    }
+} where last.field_index = 0
+  and s.string_decoded matches "(?:^|[^{])(?:\{\{)*\{[1-9][0-9]*(?:[:!}.\[]|\})";
+emit c suppress comments("F524") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: attribute {
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        attr: a: element identifier where a.text = "format"
+    },
+    not exists contains outside(call) starred,
+    contains outside(call) last: except keyword {
+        not exists before except keyword,
+        parent element "call-arguments"
+    }
+} where last.field_index = 1
+  and s.string_decoded matches "(?:^|[^{])(?:\{\{)*\{(?:[2-9]|[1-9][0-9]+)(?:[:!}.\[]|\})";
+emit c suppress comments("F524") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: attribute {
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        attr: a: element identifier where a.text = "format"
+    },
+    not exists contains outside(call) keyword { not exists arg: _ },
+    not exists contains outside(call) keyword { arg: _ }
+} where s.string_decoded excludes "\.\."
+  and count_matches(s.string_decoded, "\{[a-zA-Z_][a-zA-Z0-9_]*(?:[:!}.\[]|\})") > 0;
+emit c suppress comments("F524") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: attribute {
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        attr: a: element identifier where a.text = "format"
+    },
+    not exists contains outside(call) keyword { not exists arg: _ },
+    contains outside(call) kw1: keyword {
+        arg: ka1: element identifier,
+        not exists after keyword,
+        not exists before keyword,
+        parent element "call-arguments"
+    }
+} where s.string_decoded excludes "\.\."
+  and count_matches(s.string_decoded, "\{[a-zA-Z_][a-zA-Z0-9_]*(?:[:!}.\[]|\})") > 1;
+emit c suppress comments("F524") from "python/ruff/noqa-directives";
+
+match c: call {
+    func: attribute {
+        first value: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
+        attr: a: element identifier where a.text = "format"
+    },
+    not exists contains outside(call) starred,
+    contains outside(call) last: except keyword {
+        not exists before except keyword,
+        parent element "call-arguments"
+    }
+} where last.field_index = 2
+  and s.string_decoded matches "(?:^|[^{])(?:\{\{)*\{(?:[3-9]|[1-9][0-9]+)(?:[:!}.\[]|\})";
+emit c suppress comments("F524") from "python/ruff/noqa-directives";

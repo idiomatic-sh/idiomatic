@@ -1,0 +1,5 @@
+match n: "array-pattern" { not exists has _, not exists has comma: token punctuator where comma.text = "," };
+emit n suppress comments("no-empty-pattern") from "typescript/oxlint/eslint-directives";
+
+match "object-pattern" { first has a: token punctuator where a.text = "{", last has b: token punctuator where b.text = "}", not exists properties: _ };
+emit span(a,b) suppress comments("no-empty-pattern") from "typescript/oxlint/eslint-directives";

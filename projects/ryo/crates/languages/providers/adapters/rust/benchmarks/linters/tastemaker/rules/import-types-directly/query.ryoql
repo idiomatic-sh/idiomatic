@@ -1,0 +1,53 @@
+match p: path {
+    segment: "path-segment" {
+        "name-ref": "name-ref" {
+            has ty: token ident where ty.matches = "^[A-Z][a-zA-Z0-9]*[a-z][a-zA-Z0-9]*$" and ty.text != "Self"
+        }
+    },
+    qualifier: path {
+        segment: "path-segment" {
+            has "name-ref" {
+                has q: token ident | "crate-kw" | "self-kw" | "super-kw" where q.matches = "^(?:r#)?[a-z_][a-zA-Z_0-9]*$"
+            }
+        }
+    },
+    not exists ancestor use,
+    not exists ancestor "item-list"
+} where p.file glob ["src/**", "**/src/**"];
+emit p;
+
+match p: path {
+    segment: "path-segment" {
+        "name-ref": "name-ref" {
+            has ty: token ident where ty.matches = "^[A-Z][a-zA-Z0-9]*[a-z][a-zA-Z0-9]*$" and ty.text != "Self"
+        }
+    },
+    qualifier: path {
+        segment: "path-segment" {
+            has "name-ref" {
+                has q: token ident | "crate-kw" | "self-kw" where q.matches = "^(?:r#)?[a-z_][a-zA-Z_0-9]*$"
+            }
+        }
+    },
+    ancestor "item-list",
+    not exists ancestor use
+} where p.file glob ["src/**", "**/src/**"];
+emit p;
+
+match p: path {
+    parent "path-type",
+    segment: "path-segment" {
+        "name-ref": "name-ref" {
+            has ty: token ident where ty.matches = "^[A-Z][A-Z0-9_]*$"
+        }
+    },
+    qualifier: path {
+        segment: "path-segment" {
+            has "name-ref" {
+                has q: token ident | "crate-kw" | "self-kw" | "super-kw" where q.matches = "^(?:r#)?[a-z_][a-zA-Z_0-9]*$"
+            }
+        }
+    },
+    not exists ancestor use
+} where p.file glob ["src/**", "**/src/**"];
+emit p;

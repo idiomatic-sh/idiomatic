@@ -1,0 +1,39 @@
+[[cases]]
+name = "cast-then-shorthand"
+files = { "a.sql" = "SELECT CAST(a AS INT), b::INT FROM t;\n" }
+expected = [{ file = "a.sql", start = 24, end = 26 }]
+
+[[cases]]
+name = "shorthand-then-cast"
+files = { "a.sql" = "SELECT a::INT, CAST(b AS INT) FROM t;\n" }
+expected = [{ file = "a.sql", start = 15, end = 19 }]
+
+[[cases]]
+name = "cast-then-convert"
+files = { "a.sql" = "SELECT CAST(a AS INT), CONVERT(INT, b) FROM t;\n" }
+expected = [{ file = "a.sql", start = 23, end = 30 }]
+
+[[cases]]
+name = "all-cast-ok"
+files = { "a.sql" = "SELECT CAST(a AS INT), CAST(b AS TEXT) FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "all-shorthand-ok"
+files = { "a.sql" = "SELECT a::INT, b::TEXT FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "convert-using-transcoding-ok"
+files = { "a.sql" = "SELECT CAST(a AS INT), CONVERT(b USING utf8) FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "shorthand-cast-with-convert-using"
+files = { "a.sql" = "SELECT a::INT, CAST(b AS INT), CONVERT(c USING utf8) FROM t;\n" }
+expected = [{ file = "a.sql", start = 15, end = 19 }]
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT CAST(a AS INT), b::INT FROM t; -- noqa: CV11\n" }
+expected = []

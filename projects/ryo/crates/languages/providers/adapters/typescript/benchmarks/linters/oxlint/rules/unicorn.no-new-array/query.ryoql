@@ -1,0 +1,2 @@
+match n: "new-expression" { callee: a: identifier where a.text = "Array", count(has lp: token punctuator where lp.text = "(") = 1, count(arguments: _) = 1, arguments: except "array-expression" | "object-expression" | "function-expression" | "arrow-function-expression" };
+emit n suppress comments("no-new-array") from "typescript/oxlint/eslint-directives";

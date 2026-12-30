@@ -1,0 +1,1 @@
+imports-allow = ["rustc_hash::*", "toml_parser::*", "toml::*"]

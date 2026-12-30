@@ -1,0 +1,24 @@
+[[cases]]
+name = "fmt-errorf-single-literal"
+files = { "a.go" = "package p\n\nimport \"fmt\"\n\nfunc f() error { return fmt.Errorf(\"bad\") }\n" }
+expected = [{ file = "a.go", start = 49, end = 66 }]
+
+[[cases]]
+name = "fmt-errorf-single-var"
+files = { "a.go" = "package p\n\nimport \"fmt\"\n\nfunc f(s string) error { return fmt.Errorf(s) }\n" }
+expected = [{ file = "a.go", start = 57, end = 70 }]
+
+[[cases]]
+name = "fmt-errorf-with-format-arg-ok"
+files = { "a.go" = "package p\n\nimport \"fmt\"\n\nfunc f(n int) error { return fmt.Errorf(\"bad %d\", n) }\n" }
+expected = []
+
+[[cases]]
+name = "errors-new-ok"
+files = { "a.go" = "package p\n\nimport \"errors\"\n\nfunc f() error { return errors.New(\"bad\") }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nimport \"fmt\"\n\n//revive:disable-next-line:use-errors-new\nfunc f() error { return fmt.Errorf(\"bad\") }\n" }
+expected = []

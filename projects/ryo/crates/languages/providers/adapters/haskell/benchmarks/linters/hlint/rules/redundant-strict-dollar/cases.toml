@@ -1,0 +1,17 @@
+[[cases]]
+name = "strict-dollar-tuple"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo a b = pure $! (a, b)\n" }
+expected = [{ rule = "redundant-strict-dollar", file = "Case.hs", start = 33, end = 35 }]
+
+[[cases]]
+name = "normal-apply-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo a b = pure (a, b)\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Redundant $!\" #-}\nmodule Case where\nfoo a b = pure $! (a, b)\n" }
+expected = []

@@ -1,0 +1,13 @@
+step set_right = "set-operation".right;
+
+match s: "set-operation" {
+    left: through(set_right)* l: select {
+        not exists has "select-item" { operand: wildcard },
+        last has li: "select-item"
+    },
+    right: r: select {
+        not exists has "select-item" { operand: wildcard },
+        last has ri: "select-item"
+    }
+} where li.field_index != ri.field_index;
+emit s suppress comments("AM07") from "sql/sqlfluff/sqlfluff-directives";

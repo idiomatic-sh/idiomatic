@@ -1,0 +1,8 @@
+match cmp: compare {
+    left: l: name | attribute,
+    comparators: r: constant { has element "string-part" }
+} where cmp.file matches "\.pyi$"
+  and l.qualified_name = "sys.platform"
+  and cmp.op in ["eqequal", "notequal"]
+  and r.string_decoded not in ["linux", "win32", "cygwin", "darwin"];
+emit r suppress comments("PYI008") from "python/ruff/noqa-directives";

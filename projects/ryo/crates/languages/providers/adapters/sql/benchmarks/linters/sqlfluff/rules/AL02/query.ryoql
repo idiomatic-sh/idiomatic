@@ -1,0 +1,4 @@
+match a: "column-alias" {
+    not exists has k: token keyword where k.matches = "(?i)^as$"
+};
+emit a suppress comments("AL02") from "sql/sqlfluff/sqlfluff-directives";

@@ -1,0 +1,8 @@
+match n: "logical-expression" { left: l: "binary-expression" { left: a: except "call-expression", right: b: except "call-expression" } where l.op in ["==", "===", "<", ">"], right: r: "binary-expression" { left: c: _, right: d: _ } where r.op in ["==", "===", "<", ">"], not exists has lp: token punctuator where lp.text = "(" } where n.op = "||" and a.expression_key = c.expression_key and b.expression_key = d.expression_key and l.op != r.op;
+emit n suppress comments("double-comparisons") from "typescript/oxlint/eslint-directives";
+
+match n: "logical-expression" { left: l: "binary-expression" { left: a: except "call-expression", right: b: except "call-expression" } where l.op in ["==", "==="], right: r: "binary-expression" { left: c: _, right: d: _ } where r.op in ["<", ">"], not exists has lp: token punctuator where lp.text = "(" } where n.op = "||" and a.expression_key = d.expression_key and b.expression_key = c.expression_key and l.op != r.op;
+emit n suppress comments("double-comparisons") from "typescript/oxlint/eslint-directives";
+
+match n: "logical-expression" { left: l: "binary-expression" { left: a: except "call-expression", right: b: except "call-expression" } where l.op in ["<=", ">="], right: r: "binary-expression" { left: c: _, right: d: _ } where r.op in ["<=", ">="], not exists has lp: token punctuator where lp.text = "(" } where n.op = "&&" and a.expression_key = c.expression_key and b.expression_key = d.expression_key and l.op != r.op;
+emit n suppress comments("double-comparisons") from "typescript/oxlint/eslint-directives";

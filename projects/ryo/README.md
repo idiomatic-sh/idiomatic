@@ -1,6 +1,6 @@
 # Ryo
 
-Query source repositories with RyoQL from Rust. The SDK validates queries, runs them against caller-selected language providers and returns typed results.
+Query source repositories with RyoQL from Rust. The SDK (`idiomatic-sh-ryo-sdk`, library name `ryo`) compiles RyoQL rule packs into sealed executables and runs zero-copy structural walks against caller-selected language providers.
 
 ## Install
 
@@ -10,6 +10,10 @@ Query source repositories with RyoQL from Rust. The SDK validates queries, runs 
 
 ## Usage
 
-The library name is `ryo`. Start with the [SDK example](crates/edges/sdk/README.md) to validate a query against the built-in filesystem relation.
+Start with the [SDK example](crates/edges/sdk/README.md) to bind a language provider, compile a `QueryPackSpec`, and run a batch query through `ryo::query`:
 
-For language-specific queries, add the [provider crates](crates/languages/adapters) your application needs. Use `LanguageRegistrations::with_provider` for one connection or `with_connections` for a group, then call `into_bundle` to build a validator or linter.
+1. Add the [language provider crates](crates/languages/providers/adapters) your application needs (each implements `SyntaxTreeProviderServicePort` and `SyntaxTreeServicePort` from [`idiomatic-sh-ryo-language`](crates/languages/providers/interface/README.md)).
+2. Bind each provider with `ryo::query::BoundProvider::new`, compile your rules with `CompiledQuery::compile`, and register the provider descriptor on `ProviderRegistry::empty().with_provider(...)`.
+3. Build a runner via `ProviderRegistry::build_runner` (or stream files via `StreamRunEntryServicePort`) and execute with `RunEntryServicePort::run`.
+
+During execution, each provider parses each candidate file into its native syntax tree and drives a direct preorder walk (`PreorderVisitorServicePort`) into Ryo's compiled `DecisionDag` and structural matcher with zero intermediate relational materialization.

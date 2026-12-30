@@ -1,0 +1,11 @@
+match "ann-assign" {
+    target: t: name,
+    annotation: a: name | attribute
+} where a.qualified_name in ["typing.TypeAlias", "typing_extensions.TypeAlias"]
+  and t.static_name matches "^_?[a-z0-9]";
+emit t suppress comments("PYI042") from "python/ruff/noqa-directives";
+
+match "type-alias" {
+    name: t: name
+} where t.static_name matches "^_?[a-z0-9]";
+emit t suppress comments("PYI042") from "python/ruff/noqa-directives";

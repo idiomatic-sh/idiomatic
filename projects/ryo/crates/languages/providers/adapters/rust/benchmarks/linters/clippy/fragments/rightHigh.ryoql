@@ -1,0 +1,1 @@
+pattern rightHigh = "bin-expr" { lhs: x: _, op: r: token "r-angle" | gteq, rhs: y: literal | "prefix-expr" | "paren-expr" };

@@ -1,0 +1,5 @@
+match a: attribute {
+    parent e: "element" where e.qualified_name = "html:script"
+} where a.static_name = "type"
+    and a.string_decoded matches "^(?:|application/ecmascript|application/javascript|text/ecmascript|text/javascript)(?:;.*)?$";
+emit a suppress comments("script-type") from "html/html-validate/html-validate-directives";

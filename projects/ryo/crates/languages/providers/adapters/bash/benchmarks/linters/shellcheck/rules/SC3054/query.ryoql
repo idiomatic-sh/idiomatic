@@ -1,0 +1,7 @@
+import pattern posix_sh from "bash/shellcheck/posix-sh";
+
+match s: subscript {
+    parent expansion,
+    ancestor @posix_sh
+};
+emit s suppress comments("SC3054") from "bash/shellcheck/shellcheck-directives";

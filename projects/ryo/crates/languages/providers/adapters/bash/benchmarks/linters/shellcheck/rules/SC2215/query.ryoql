@@ -1,0 +1,8 @@
+match c: command {
+    name: cn: "command-name" {
+        has w: word {
+            has tok: token "word-lex" where tok.text starts_with "-"
+        }
+    }
+};
+emit cn suppress comments("SC2215") from "bash/shellcheck/shellcheck-directives";

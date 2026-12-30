@@ -1,0 +1,12 @@
+match c: continue;
+emit c suppress comments("F702") from "python/ruff/noqa-directives";
+
+match for | "async-for" | while { body: c: continue };
+exclude c;
+
+match for | "async-for" | while {
+    body: except "function-def" | "async-function-def" | "class-def" | lambda {
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda) c: continue
+    }
+};
+exclude c;

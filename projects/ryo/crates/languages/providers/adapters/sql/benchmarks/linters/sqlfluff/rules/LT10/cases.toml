@@ -1,0 +1,14 @@
+[[cases]]
+name = "distinct-on-next-line"
+files = { "a.sql" = "SELECT\n    DISTINCT a\nFROM t;\n" }
+expected = [{ file = "a.sql", start = 0, end = 6 }]
+
+[[cases]]
+name = "distinct-same-line-ok"
+files = { "a.sql" = "SELECT DISTINCT a\nFROM t;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT -- noqa: LT10\n    DISTINCT a\nFROM t;\n" }
+expected = []

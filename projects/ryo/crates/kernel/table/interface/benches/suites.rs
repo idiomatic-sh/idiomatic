@@ -1,5 +1,3 @@
-//! Native module registration.
-//! Replay cases registered by this package.
-pub(crate) mod row_key;
-pub(crate) mod row_lookup;
+//! Replay suite modules for `idiomatic-sh-ryo-table`.
+
 pub(crate) mod table;

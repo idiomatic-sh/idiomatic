@@ -1,0 +1,1 @@
+pattern quoted = literal { has token string };

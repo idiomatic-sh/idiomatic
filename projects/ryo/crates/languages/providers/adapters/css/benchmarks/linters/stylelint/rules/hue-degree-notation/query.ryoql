@@ -1,0 +1,15 @@
+match n: token "number-token" {
+    parent f: "function",
+    not exists prior token "number-token" | "percentage-token" | "dimension-token" | "ident-token"
+} where f.static_name matches "(?i)^(?:hsl|hsla|hwb)$";
+emit n suppress comments("hue-degree-notation") from "css/stylelint/stylelint-directives";
+
+match n: token "number-token" {
+    parent f: "function",
+    prior c: token "number-token" | "percentage-token" | "dimension-token" {
+        prior l: token "number-token" | "percentage-token" | "dimension-token" {
+            not exists prior token "number-token" | "percentage-token" | "dimension-token"
+        }
+    }
+} where f.static_name matches "(?i)^(?:lch|oklch)$";
+emit n suppress comments("hue-degree-notation") from "css/stylelint/stylelint-directives";

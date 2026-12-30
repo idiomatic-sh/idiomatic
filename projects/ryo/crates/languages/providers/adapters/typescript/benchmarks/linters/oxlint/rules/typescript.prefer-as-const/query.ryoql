@@ -1,0 +1,8 @@
+match "ts-as-expression" { not exists has lp: token punctuator where lp.text = "(", expression: a: literal, "type-annotation": "ts-literal-type" { literal: n: literal { has t: token numeric | string where t.excludes = "n$" } } } where a.expression_key = n.expression_key;
+emit n suppress comments("prefer-as-const") from "typescript/oxlint/eslint-directives";
+
+match "variable-declarator" { id: identifier { "type-annotation": "ts-type-annotation" { "type-annotation": "ts-literal-type" { literal: n: literal { has t: token numeric | string where t.excludes = "n$" } } } }, init: a: literal } where a.expression_key = n.expression_key;
+emit n suppress comments("prefer-as-const") from "typescript/oxlint/eslint-directives";
+
+match "property-definition" { "type-annotation": "ts-type-annotation" { "type-annotation": "ts-literal-type" { literal: n: literal { has t: token numeric | string where t.excludes = "n$" } } }, value: a: literal } where a.expression_key = n.expression_key;
+emit n suppress comments("prefer-as-const") from "typescript/oxlint/eslint-directives";

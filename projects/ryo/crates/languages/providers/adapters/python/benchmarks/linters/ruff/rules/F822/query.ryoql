@@ -1,0 +1,127 @@
+pattern str_const = s: constant { contains token string };
+
+pattern builtin_export = s: constant { contains token string } where s.string_decoded in [
+    "__name__", "__doc__", "__package__", "__loader__", "__spec__",
+    "__file__", "__cached__", "__builtins__", "__annotations__", "__all__",
+    "__path__", "__debug__", "ArithmeticError", "AssertionError", "AttributeError",
+    "BaseException", "BlockingIOError", "BrokenPipeError", "BufferError", "BytesWarning",
+    "ChildProcessError", "ConnectionAbortedError", "ConnectionError", "ConnectionRefusedError",
+    "ConnectionResetError", "DeprecationWarning", "EOFError", "Ellipsis", "EncodingWarning",
+    "EnvironmentError", "Exception", "False", "FileExistsError", "FileNotFoundError",
+    "FloatingPointError", "FutureWarning", "GeneratorExit", "IOError", "ImportError",
+    "ImportWarning", "IndentationError", "IndexError", "InterruptedError", "IsADirectoryError",
+    "KeyError", "KeyboardInterrupt", "LookupError", "MemoryError", "ModuleNotFoundError",
+    "NameError", "None", "NotADirectoryError", "NotImplemented", "NotImplementedError",
+    "OSError", "OverflowError", "PendingDeprecationWarning", "PermissionError",
+    "ProcessLookupError", "RecursionError", "ReferenceError", "ResourceWarning",
+    "RuntimeError", "RuntimeWarning", "StopAsyncIteration", "StopIteration", "SyntaxError",
+    "SyntaxWarning", "SystemError", "SystemExit", "TabError", "TimeoutError", "True",
+    "TypeError", "UnboundLocalError", "UnicodeDecodeError", "UnicodeEncodeError",
+    "UnicodeError", "UnicodeTranslateError", "UnicodeWarning", "UserWarning", "ValueError",
+    "Warning", "WindowsError", "ZeroDivisionError", "abs", "aiter", "all", "anext", "any",
+    "ascii", "bin", "bool", "breakpoint", "bytearray", "bytes", "callable", "chr",
+    "classmethod", "compile", "complex", "copyright", "credits", "delattr", "dict", "dir",
+    "divmod", "enumerate", "eval", "exec", "exit", "filter", "float", "format", "frozenset",
+    "getattr", "globals", "hasattr", "hash", "help", "hex", "id", "input", "int",
+    "isinstance", "issubclass", "iter", "len", "license", "list", "locals", "map", "max",
+    "memoryview", "min", "next", "object", "oct", "open", "ord", "pow", "print", "property",
+    "quit", "range", "repr", "reversed", "round", "set", "setattr", "slice", "sorted",
+    "staticmethod", "str", "sum", "super", "tuple", "type", "vars", "zip"
+];
+
+match a: assign { first targets: t: name where t.static_name = "__all__", value: list | tuple { elts: @str_const } }
+where a.scope_id = 0 and t.field_index = 0 and a.file excludes "(?:^|/)__init__\.py$";
+emit s suppress comments("F822") from "python/ruff/noqa-directives";
+
+match a: "ann-assign" | "aug-assign" { target: t: name where t.static_name = "__all__", value: list | tuple { elts: @str_const } }
+where a.scope_id = 0 and a.file excludes "(?:^|/)__init__\.py$";
+emit s suppress comments("F822") from "python/ruff/noqa-directives";
+
+match a: assign { first targets: t: name where t.static_name = "__all__", value: "bin-op" { left: list | tuple { elts: @str_const } } }
+where a.scope_id = 0 and t.field_index = 0 and a.file excludes "(?:^|/)__init__\.py$";
+emit s suppress comments("F822") from "python/ruff/noqa-directives";
+
+match a: assign { first targets: t: name where t.static_name = "__all__", value: "bin-op" { right: list | tuple { elts: @str_const } } }
+where a.scope_id = 0 and t.field_index = 0 and a.file excludes "(?:^|/)__init__\.py$";
+emit s suppress comments("F822") from "python/ruff/noqa-directives";
+
+match a: assign { first targets: t: name where t.static_name = "__all__", value: "named-expr" { value: list | tuple { elts: @str_const } } }
+where a.scope_id = 0 and t.field_index = 0 and a.file excludes "(?:^|/)__init__\.py$";
+emit s suppress comments("F822") from "python/ruff/noqa-directives";
+
+match a: assign {
+    first targets: t: name where t.static_name = "__all__",
+    value: call {
+        func: f: name | attribute where f.qualified_name in ["builtins.list", "builtins.tuple"],
+        not exists contains outside(call) keyword,
+        contains outside(call) list | tuple | set { parent element "call-arguments", elts: @str_const }
+    }
+} where a.scope_id = 0 and t.field_index = 0
+  and a.file excludes "(?:^|/)__init__\.py$";
+emit s suppress comments("F822") from "python/ruff/noqa-directives";
+
+match m: module {
+    body: assign { targets: t: name where t.static_name = "__all__", contains @str_const },
+    first body: "import-from" { names: alias { name: star: element identifier where star.text = "*" } }
+};
+exclude s;
+
+match m: module {
+    body: "ann-assign" | "aug-assign" { target: t: name where t.static_name = "__all__", contains @str_const },
+    first body: "import-from" { names: alias { name: star: element identifier where star.text = "*" } }
+};
+exclude s;
+
+match m: module {
+    body: assign { targets: t: name where t.static_name = "__all__", contains @str_const },
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) "function-def" | "async-function-def" | "class-def" { name: dn: element identifier where dn.text = s.string_decoded }
+};
+exclude s;
+
+match m: module {
+    body: "ann-assign" | "aug-assign" { target: t: name where t.static_name = "__all__", contains @str_const },
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) "function-def" | "async-function-def" | "class-def" { name: dn: element identifier where dn.text = s.string_decoded }
+};
+exclude s;
+
+match m: module {
+    body: assign { targets: t: name where t.static_name = "__all__", contains @str_const },
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) d: name where d.binding_depth = 0 and d.binding_access in ["declaration", "write"] and d.static_name = s.string_decoded
+};
+exclude s;
+
+match m: module {
+    body: "ann-assign" | "aug-assign" { target: t: name where t.static_name = "__all__", contains @str_const },
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) d: name where d.binding_depth = 0 and d.binding_access in ["declaration", "write"] and d.static_name = s.string_decoded
+};
+exclude s;
+
+match m: module {
+    body: assign { targets: t: name where t.static_name = "__all__", contains @str_const },
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) alias { name: an: element identifier where an.text = s.string_decoded, not exists asname: element identifier }
+};
+exclude s;
+
+match m: module {
+    body: "ann-assign" | "aug-assign" { target: t: name where t.static_name = "__all__", contains @str_const },
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) alias { name: an: element identifier where an.text = s.string_decoded, not exists asname: element identifier }
+};
+exclude s;
+
+match m: module {
+    body: assign { targets: t: name where t.static_name = "__all__", contains @str_const },
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) alias { asname: an: element identifier where an.text = s.string_decoded }
+};
+exclude s;
+
+match m: module {
+    body: "ann-assign" | "aug-assign" { target: t: name where t.static_name = "__all__", contains @str_const },
+    contains outside("function-def" | "async-function-def" | "class-def" | lambda) alias { asname: an: element identifier where an.text = s.string_decoded }
+};
+exclude s;
+
+match @builtin_export { ancestor assign { targets: t: name where t.static_name = "__all__" } };
+exclude s;
+
+match @builtin_export { ancestor "ann-assign" | "aug-assign" { target: t: name where t.static_name = "__all__" } };
+exclude s;

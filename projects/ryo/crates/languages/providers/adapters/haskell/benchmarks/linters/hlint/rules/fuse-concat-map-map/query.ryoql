@@ -1,0 +1,23 @@
+match a: apply {
+    function: apply {
+        function: c: variable where c.qualified_name = "Prelude.concatMap"
+    },
+    argument: parens {
+        expression: apply {
+            function: apply {
+                function: m: variable where m.qualified_name = "Prelude.map"
+            }
+        }
+    }
+};
+emit a suppress comments("Fuse concatMap/map") from "haskell/hlint/hlint-directives";
+
+match i: infix {
+    "left-operand": apply {
+        function: c: variable where c.qualified_name = "Prelude.concatMap"
+    },
+    "right-operand": apply {
+        function: m: variable where m.qualified_name = "Prelude.map"
+    }
+} where i.op = ".";
+emit i suppress comments("Fuse concatMap/map") from "haskell/hlint/hlint-directives";

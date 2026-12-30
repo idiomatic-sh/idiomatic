@@ -1,0 +1,19 @@
+match c: conditional {
+    if: cmp: infix {
+        "left-operand": l: _,
+        "right-operand": r: _
+    } where cmp.op in ["<=", "<"],
+    then: t: _,
+    else: e: _
+} where l.expression_key = t.expression_key and r.expression_key = e.expression_key;
+emit c suppress comments("Use min") from "haskell/hlint/hlint-directives";
+
+match c: conditional {
+    if: cmp: infix {
+        "left-operand": l: _,
+        "right-operand": r: _
+    } where cmp.op in [">=", ">"],
+    then: t: _,
+    else: e: _
+} where l.expression_key = e.expression_key and r.expression_key = t.expression_key;
+emit c suppress comments("Use min") from "haskell/hlint/hlint-directives";

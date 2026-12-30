@@ -1,0 +1,5 @@
+match assign {
+    count(targets: _) = 1,
+    targets: a: attribute { value: v: name }
+} where v.static_name = "os" and a.static_name = "environ";
+emit a suppress comments("B003") from "python/ruff/noqa-directives";

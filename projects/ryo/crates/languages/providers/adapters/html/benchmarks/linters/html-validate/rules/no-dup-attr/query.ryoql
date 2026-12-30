@@ -1,0 +1,4 @@
+match a: attribute {
+    after _ by static_name
+};
+emit a suppress comments("no-dup-attr") from "html/html-validate/html-validate-directives";

@@ -1,0 +1,3 @@
+match t: token "text-span"
+    where t.capture = "((?i)\b(?:eg|e\.g\.|ie|i\.e\.))(?:[\s,;]|$)";
+emit t suppress comments("Google.Latin") from "markdown/vale/directives";

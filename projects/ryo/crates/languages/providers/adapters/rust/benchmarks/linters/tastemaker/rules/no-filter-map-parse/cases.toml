@@ -1,0 +1,9 @@
+[[cases]]
+name = "build-messages-dropped"
+files = { "src/code.rs" = "pub fn executable(output: &str) -> Option<std::path::PathBuf> {\n    output\n        .lines()\n        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())\n        .filter_map(|message| message[\"executable\"].as_str().map(std::path::PathBuf::from))\n        .next_back()\n}\npub fn values(output: &str) -> Vec<u8> {\n    output\n        .lines()\n        .filter_map(|line| {\n            let trimmed = line.trim();\n            u8::from_str(trimmed).ok()\n        })\n        .collect()\n}\n" }
+expected = [{ file = "src/code.rs", start = 101, end = 111 }, { file = "src/code.rs", start = 366, end = 376 }]
+
+[[cases]]
+name = "parse-failures-kept"
+files = { "src/code.rs" = "pub fn numbers(text: &str) -> Result<Vec<u64>, std::num::ParseIntError> {\n    text.lines().map(str::parse).collect()\n}\npub fn names(entries: &[Option<&str>]) -> Vec<String> {\n    entries.iter().filter_map(|entry| entry.map(str::to_owned)).collect()\n}\n" }
+expected = []

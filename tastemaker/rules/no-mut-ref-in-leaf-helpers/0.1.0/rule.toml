@@ -1,0 +1,184 @@
+description = "Forbid private top-level free functions (non-`pub` `fn` outside `impl` and `trait` blocks) from taking `&mut` parameters in production Rust."
+why = "Private free helper functions that mutate caller state through `&mut` parameters obscure data ownership and create hidden side-effect chains across flat helper layers. Keep state mutation on orchestrating `&mut self` methods of cohesive types, while leaf free helpers accept `&`/values and return computed values. Skips `impl` methods, `trait` methods, `pub`/`pub(...)` functions, and `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+
+let functions = select id from tree where kind = "fn";
+let vis-nodes = select id from tree where kind = "visibility";
+let vis-fns = select e.parent as id from vis-nodes as v join "syntax-child" as e on v.id = e.child;
+let containers = select id from tree where glob_any(kind, "{impl,trait,fn}");
+let nested-fns-raw = axis(from=functions, relation="syntax-child", direction=nearest-ancestor, domain=containers);
+let nested-fns = select id from nested-fns-raw;
+let excluded-fns = union(left=vis-fns, right=nested-fns);
+let priv-free-fns = antijoin(left=functions, right=excluded-fns, left-on=["id"], right-on=["id"]);
+
+let fn-name-nodes = select f.id as fn, e.child as name-node from priv-free-fns as f join "syntax-child" as e on f.id = e.parent where e.field = "name";
+let fn-name-tokens = select n.fn as fn, e.child as tok from fn-name-nodes as n join "syntax-child" as e on n.name-node = e.parent;
+let priv-free-named = select n.fn as id, t.text as fn_name from fn-name-tokens as n join idents as t on n.tok = t.id;
+
+let param-lists = select id from tree where kind = "param-list";
+let fn-children = select f.id as fn_id, f.fn_name as fn_name, e.child as child from priv-free-named as f join "syntax-child" as e on f.id = e.parent;
+let fn-param-lists = select c.fn_id as fn_id, c.fn_name as fn_name, p.id as list from fn-children as c join param-lists as p on c.child = p.id;
+let params = select id, file, span from tree where kind = "param";
+let list-children = select l.fn_id as fn_id, l.fn_name as fn_name, e.child as child from fn-param-lists as l join "syntax-child" as e on l.list = e.parent;
+let fn-params = select c.fn_id as fn_id, c.fn_name as fn_name, p.id as param_id, p.file as file, p.span as span from list-children as c join params as p on c.child = p.id;
+
+let ref-types = select id from tree where kind = "ref-type";
+let mut-kws = select id from tree where kind = "mut-kw";
+let ref-children = select r.id as id, e.child as child from ref-types as r join "syntax-child" as e on r.id = e.parent;
+let mut-ref-types = select c.id as id from ref-children as c join mut-kws as m on c.child = m.id;
+let mut-ref-ids = project(from=mut-ref-types, columns=["id"]);
+
+let wrapper-types = select id from tree where kind = "tuple-type" or kind = "paren-type";
+let wrapper-edges = select w.id as src, e.child as dst from wrapper-types as w join "syntax-child" as e on w.id = e.parent;
+let wrapper-reach = closure(edges=wrapper-edges, source="src", destination="dst");
+
+let param-tys = select p.param_id as id, p.fn_name as fn_name, p.file as file, p.span as span, e.child as ty from fn-params as p join "syntax-child" as e on p.param_id = e.parent where e.field = "ty";
+let wrapped-param-tys = select p.id as id, p.fn_name as fn_name, p.file as file, p.span as span, w.dst as ty from param-tys as p join wrapper-reach as w on p.ty = w.src;
+let all-param-tys = union(left=param-tys, right=wrapped-param-tys);
+let direct-candidates = select p.id as id, p.fn_name as fn_name, p.file as file, p.span as span from all-param-tys as p join mut-ref-ids as m on p.ty = m.id;
+
+let refs = replace(from="reference", text="target", pattern="r#", replacement="", output="path");
+let type-aliases = select id, file from tree where kind = "type-alias";
+let ta-name-nodes = select t.id as id, t.file as file, e.child as name_node from type-aliases as t join "syntax-child" as e on t.id = e.parent where e.field = "name";
+let ta-name-toks = select n.id as id, n.file as file, e.child as tok from ta-name-nodes as n join "syntax-child" as e on n.name_node = e.parent;
+let ta-named = select n.id as id, n.file as file, i.text as name from ta-name-toks as n join idents as i on n.tok = i.id;
+let ta-tys = select t.id as alias_id, t.file as file, t.name as name, e.child as ty from ta-named as t join "syntax-child" as e on t.id = e.parent where e.field = "ty";
+let ta-wrapped-tys = select a.alias_id as alias_id, a.file as file, a.name as name, w.dst as ty from ta-tys as a join wrapper-reach as w on a.ty = w.src;
+let ta-all-tys = union(left=ta-tys, right=ta-wrapped-tys);
+let ta-muts-raw = select a.file as file, a.name as name from ta-all-tys as a join mut-ref-ids as m on a.ty = m.id;
+let ta-muts = project(from=ta-muts-raw, columns=["file", "name"]);
+
+let path-types = select id from tree where kind = "path-type";
+let pty-path-edges = select p.id as id, e.child as occ from path-types as p join "syntax-child" as e on p.id = e.parent where e.field = "path";
+let pty-paths = select p.id as id, r.file as file, r.path as ty_name from pty-path-edges as p join refs as r on p.occ = r.occurrence;
+let param-ptys = select p.id as id, p.fn_name as fn_name, p.file as file, p.span as span, t.ty_name as ty_name from all-param-tys as p join pty-paths as t on p.ty = t.id;
+let alias-candidates = select p.id as id, p.fn_name as fn_name, p.file as file, p.span as span from param-ptys as p join ta-muts as a on p.file = a.file where p.ty_name = a.name or p.ty_name = concat("self::", a.name);
+
+let candidates-raw = union(left=direct-candidates, right=alias-candidates);
+let candidates = project(from=candidates-raw, columns=["id", "fn_name", "file", "span"]);
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test = axis(from=candidates, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=candidates, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Private free helper `{fn_name}` takes a `&mut` parameter"
+help = "Make leaf free helpers pure (`&T` / values in, value out) and move state mutation onto `&mut self` methods of the owning type."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "private-free-fn-with-mut-ref-rejected"
+scenario = "Private top-level free functions accepting `&mut` parameters — directly, inside tuples/parentheses, or through a type alias — are flagged."
+given.files.'src/lib.rs' = '''
+type MutBuf<'a> = &'a mut Vec<u32>;
+
+fn push_item(out: &mut Vec<u32>, value: u32) {
+    out.push(value);
+}
+
+fn accumulate(total: &mut usize, items: &[u32]) {
+    *total += items.len();
+}
+
+fn push_tuple(pair: (&mut Vec<u32>, u32)) {
+    pair.0.push(pair.1);
+}
+
+fn push_alias(out: MutBuf<'_>, value: u32) {
+    out.push(value);
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 3 },
+  { path = "src/lib.rs", line = 7 },
+  { path = "src/lib.rs", line = 11 },
+  { path = "src/lib.rs", line = 15 },
+]
+
+[[scenarios]]
+id = "pure-helpers-impl-methods-and-pub-fns-pass"
+scenario = "Pure private helpers returning values, `impl` methods taking `&mut self`, trait impls, `pub` functions, and test helpers pass."
+given.files.'src/lib.rs' = '''
+use std::fmt;
+
+fn compute_delta(items: &[u32]) -> usize {
+    items.len()
+}
+
+pub fn extend_buf(out: &mut Vec<u32>, value: u32) {
+    out.push(value + compute_delta(&[]) as u32);
+}
+
+pub struct Accumulator {
+    items: Vec<u32>,
+}
+
+impl Accumulator {
+    pub fn record(&mut self, value: u32) {
+        self.push_internal(value);
+    }
+
+    fn push_internal(&mut self, value: u32) {
+        self.items.push(value);
+    }
+}
+
+impl fmt::Display for Accumulator {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.items.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    fn mutate_in_test(v: &mut Vec<u32>) {
+        v.push(1);
+    }
+
+    #[test]
+    fn works() {
+        let mut v = Vec::new();
+        mutate_in_test(&mut v);
+        assert_eq!(v.len(), 1);
+    }
+}
+'''

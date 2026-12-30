@@ -1,0 +1,24 @@
+[[cases]]
+name = "cast-upper-then-lower"
+files = { "a.sql" = "SELECT CAST(a AS INT), CAST(b AS varchar) FROM t;\n" }
+expected = [{ file = "a.sql", start = 33, end = 40 }]
+
+[[cases]]
+name = "ddl-upper-then-lower"
+files = { "a.sql" = "CREATE TABLE t (a INT, b varchar(10));\n" }
+expected = [{ file = "a.sql", start = 25, end = 32 }]
+
+[[cases]]
+name = "cast-all-upper-ok"
+files = { "a.sql" = "SELECT CAST(a AS INT), CAST(b AS VARCHAR) FROM t;\n" }
+expected = []
+
+[[cases]]
+name = "ddl-all-lower-ok"
+files = { "a.sql" = "CREATE TABLE t (a int, b varchar(10));\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT CAST(a AS INT), CAST(b AS varchar) FROM t; -- noqa: CP05\n" }
+expected = []

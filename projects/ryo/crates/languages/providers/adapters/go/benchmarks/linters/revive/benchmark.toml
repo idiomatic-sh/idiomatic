@@ -1,0 +1,100 @@
+project-context-mode = "isolated"
+tool = "revive"
+version = "1.18.0"
+
+# All 23 default rules enabled out of the box by revive 1.18.0 (defaults.toml, confidence = 0.8).
+defaults = [
+  "blank-imports",
+  "context-as-argument",
+  "context-keys-type",
+  "dot-imports",
+  "empty-block",
+  "error-naming",
+  "error-return",
+  "error-strings",
+  "errorf",
+  "exported",
+  "increment-decrement",
+  "indent-error-flow",
+  "package-comments",
+  "range",
+  "receiver-naming",
+  "redefines-builtin-id",
+  "superfluous-else",
+  "time-naming",
+  "unexported-return",
+  "unreachable-code",
+  "unused-parameter",
+  "var-declaration",
+  "var-naming",
+]
+
+[query-modules]
+"go/revive/revive-directives" = "fragments/revive-directives.ryoql"
+
+[rule-applicability]
+"atomic" = "accepted-syntax"
+"bare-return" = "accepted-syntax"
+"blank-imports" = "accepted-syntax"
+"bool-literal-in-expr" = "accepted-syntax"
+"call-to-gc" = "accepted-syntax"
+"confusing-naming" = "accepted-syntax"
+"confusing-results" = "accepted-syntax"
+"constant-logical-expr" = "accepted-syntax"
+"context-as-argument" = "accepted-syntax"
+"context-keys-type" = "accepted-syntax"
+"datarace" = "accepted-syntax"
+"deep-exit" = "accepted-syntax"
+"defer" = "accepted-syntax"
+"dot-imports" = "accepted-syntax"
+"duplicated-imports" = "accepted-syntax"
+"early-return" = "accepted-syntax"
+"empty-block" = "accepted-syntax"
+"empty-lines" = "accepted-syntax"
+"enforce-switch-style" = "accepted-syntax"
+"error-naming" = "accepted-syntax"
+"error-return" = "accepted-syntax"
+"error-strings" = "accepted-syntax"
+"errorf" = "accepted-syntax"
+"flag-parameter" = "accepted-syntax"
+"get-return" = "accepted-syntax"
+"identical-branches" = "accepted-syntax"
+"identical-ifelseif-branches" = "accepted-syntax"
+"identical-ifelseif-conditions" = "accepted-syntax"
+"import-alias-naming" = "accepted-syntax"
+"import-shadowing" = "accepted-syntax"
+"increment-decrement" = "accepted-syntax"
+"indent-error-flow" = "accepted-syntax"
+"modifies-parameter" = "accepted-syntax"
+"modifies-value-receiver" = "accepted-syntax"
+"nested-structs" = "accepted-syntax"
+"range" = "accepted-syntax"
+"range-val-address" = "accepted-syntax"
+"range-val-in-closure" = "accepted-syntax"
+"receiver-naming" = "accepted-syntax"
+"redefines-builtin-id" = "accepted-syntax"
+"redundant-build-tag" = "accepted-syntax"
+"redundant-import-alias" = "accepted-syntax"
+"redundant-test-main-exit" = "accepted-syntax"
+"string-of-int" = "accepted-syntax"
+"superfluous-else" = "accepted-syntax"
+"time-equal" = "accepted-syntax"
+"time-naming" = "accepted-syntax"
+"unchecked-type-assertion" = "accepted-syntax"
+"unconditional-recursion" = "accepted-syntax"
+"unexported-naming" = "accepted-syntax"
+"unexported-return" = "accepted-syntax"
+"unnecessary-format" = "accepted-syntax"
+"unnecessary-if" = "accepted-syntax"
+"unnecessary-stmt" = "accepted-syntax"
+"unreachable-code" = "accepted-syntax"
+"unused-parameter" = "accepted-syntax"
+"unused-receiver" = "accepted-syntax"
+"use-any" = "accepted-syntax"
+"use-errors-new" = "accepted-syntax"
+"use-fmt-print" = "accepted-syntax"
+"useless-break" = "accepted-syntax"
+"useless-fallthrough" = "accepted-syntax"
+"var-declaration" = "accepted-syntax"
+"var-naming" = "accepted-syntax"
+"waitgroup-by-value" = "accepted-syntax"

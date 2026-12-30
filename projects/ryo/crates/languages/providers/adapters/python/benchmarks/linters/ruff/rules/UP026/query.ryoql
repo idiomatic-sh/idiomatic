@@ -1,0 +1,21 @@
+match import {
+    names: a: alias {
+        name: n: element identifier where n.text in ["mock", "mock.mock"]
+    }
+};
+emit a suppress comments("UP026") from "python/ruff/noqa-directives";
+
+match stmt: "import-from" {
+    not exists has token dot,
+    module: m: element identifier where m.text = "mock"
+};
+emit stmt suppress comments("UP026") from "python/ruff/noqa-directives";
+
+match attr: attribute {
+    attr: t: element identifier where t.text = "mock",
+    value: v: name
+} where attr.static_name = "mock"
+  and v.static_name = "mock"
+  and v.binding_kind = "import"
+  and ((v.binding_id < v.start) or (v.binding_depth = 0 and v.scope_id > 0));
+emit attr suppress comments("UP026") from "python/ruff/noqa-directives";

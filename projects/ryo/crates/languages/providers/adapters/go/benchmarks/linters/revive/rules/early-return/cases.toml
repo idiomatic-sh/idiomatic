@@ -1,0 +1,24 @@
+[[cases]]
+name = "else-returns"
+files = { "a.go" = "package p\n\nfunc f(a bool) int {\n\tif a {\n\t\tprintln(1)\n\t} else {\n\t\treturn 1\n\t}\n\treturn 0\n}\n" }
+expected = [{ file = "a.go", start = 33, end = 76 }]
+
+[[cases]]
+name = "else-breaks"
+files = { "a.go" = "package p\n\nfunc f(a bool) {\n\tfor {\n\t\tif a {\n\t\t\tprintln(1)\n\t\t} else {\n\t\t\tbreak\n\t\t}\n\t}\n}\n" }
+expected = [{ file = "a.go", start = 37, end = 81 }]
+
+[[cases]]
+name = "both-branches-return-ok"
+files = { "a.go" = "package p\n\nfunc f(a bool) int {\n\tif a {\n\t\treturn 1\n\t} else {\n\t\treturn 2\n\t}\n}\n" }
+expected = []
+
+[[cases]]
+name = "neither-branch-terminates-ok"
+files = { "a.go" = "package p\n\nfunc f(a bool) {\n\tif a {\n\t\tprintln(1)\n\t} else {\n\t\tprintln(2)\n\t}\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nfunc f(a bool) int {\n\t//revive:disable-next-line:early-return\n\tif a {\n\t\tprintln(1)\n\t} else {\n\t\treturn 1\n\t}\n\treturn 0\n}\n" }
+expected = []

@@ -1,0 +1,121 @@
+description = "Forbid dynamic dispatch (`dyn Trait` trait objects) in production Rust."
+why = "Dynamic dispatch (`&dyn`, `&mut dyn`, `Box<dyn>`, `Arc<dyn>`) blocks monomorphization and inlining across hot loops and boundaries, adding vtable indirection and heap boxing. Use static generic bounds (`T: Port`), associated types, `impl Trait`, or a closed enum instead so the compiler specializes and inlines every call site. Skips `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let candidates = select id, file, span from tree where kind = "dyn-trait-type" and text = "";
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test = axis(from=candidates, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=candidates, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Dynamic dispatch (`dyn Trait`) is forbidden in production Rust"
+help = "Use static generic bounds (`T: Port`), associated types (`type Port: ...`), `impl Trait`, or a closed enum instead of `dyn` trait objects."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "static-generics-associated-types-and-enums-pass"
+scenario = "Static generics, associated types, `impl Trait`, closed enum dispatch, and `#[cfg(test)]` blocks pass."
+given.files."src/service.rs" = '''
+pub trait StorePort {
+    fn count(&self) -> usize;
+}
+
+pub trait Env {
+    type Store: StorePort;
+}
+
+pub enum StoreChoice<A, B> {
+    First(A),
+    Second(B),
+}
+
+pub struct Runner<S: StorePort> {
+    store: S,
+}
+
+impl<S: StorePort> Runner<S> {
+    pub fn run(&self) -> usize {
+        self.store.count()
+    }
+}
+
+pub fn count_with(store: &impl StorePort) -> usize {
+    store.count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StorePort;
+    #[test]
+    fn test_dyn_allowed() {
+        fn check(store: &dyn StorePort) -> usize { store.count() }
+        let _ = check;
+    }
+}
+'''
+
+[[scenarios]]
+id = "dyn-trait-objects-rejected"
+scenario = "Borrowed, boxed, and Arc-wrapped `dyn Trait` objects in production Rust are flagged."
+given.files."src/service.rs" = '''
+use std::sync::Arc;
+
+pub trait StorePort {
+    fn count(&self) -> usize;
+}
+
+pub struct Holder {
+    pub store: Arc<dyn StorePort>,
+}
+
+pub fn borrow(store: &dyn StorePort) -> usize {
+    store.count()
+}
+
+pub fn boxed(f: Box<dyn Fn(usize) -> usize + Send>) -> usize {
+    f(1)
+}
+'''
+then.findings = [
+  { path = "src/service.rs", line = 8 },
+  { path = "src/service.rs", line = 11 },
+  { path = "src/service.rs", line = 15 },
+]

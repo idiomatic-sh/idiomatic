@@ -1,0 +1,23 @@
+match i: infix {
+    "left-operand": apply {
+        function: fm: variable where fm.qualified_name = "Prelude.foldMap"
+    },
+    "right-operand": apply {
+        function: m: variable where m.qualified_name in ["Prelude.fmap", "Prelude.map"]
+    }
+} where i.op = ".";
+emit i suppress comments("Fuse foldMap/fmap") from "haskell/hlint/hlint-directives";
+
+match a: apply {
+    function: apply {
+        function: fm: variable where fm.qualified_name = "Prelude.foldMap"
+    },
+    argument: parens {
+        expression: apply {
+            function: apply {
+                function: m: variable where m.qualified_name in ["Prelude.fmap", "Prelude.map"]
+            }
+        }
+    }
+};
+emit a suppress comments("Fuse foldMap/fmap") from "haskell/hlint/hlint-directives";

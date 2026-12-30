@@ -1,0 +1,2 @@
+match f: name | attribute where f.qualified_name = "logging.WARN";
+emit f suppress comments("LOG009") from "python/ruff/noqa-directives";

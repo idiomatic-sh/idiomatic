@@ -1,29 +1,16 @@
-//! Forward the scan policies selected by the caller.
-use crate::demand::interface::DemandServicePort;
-use crate::file_lend::interface::FileLendServicePort;
-use crate::file_visit::interface::FileVisitServicePort;
-use crate::scan::interface::ScanServicePort;
-use crate::scan_family::interface::ScanFamilyServicePort;
-use ryo_table::tables::interface::TablesServicePort as StoreFactory;
+//! Bind the caller-selected program, direct-match executor, and recorder into the engine.
 
-/// Bind file admission, preparation, delivery, reader selection and recording for one scan.
-pub fn new<E, Demand, Visit, Lend>(
-    demand: Demand,
-    visit: Visit,
-    lend: Lend,
-    family: E,
-    instruments: E::Instruments,
-) -> impl ScanServicePort<
-    Instruments = E::Instruments,
-    Store = <E::Stores as StoreFactory>::Store,
-    Host = E::Host,
-    Project = E::Project,
->
-where
-    E: ScanFamilyServicePort,
-    Demand: DemandServicePort,
-    Visit: FileVisitServicePort<E::Stores, Locate = E::Locate>,
-    Lend: FileLendServicePort<<E::Stores as StoreFactory>::Store, E::Instruments>,
-{
-    crate::scan::factory::new::<E, _, _, _>(demand, visit, lend, family, instruments)
+use crate::execute::interface::ExecuteServicePort;
+use instrumentation::Instruments;
+use ryo_operators::direct_match::interface::DirectMatchServicePort;
+use ryo_operators::direct_match::schema::DirectProgram;
+
+/// Construct the canonical execution engine from caller-selected ports.
+#[must_use = "use the execution engine to evaluate files against the bound program"]
+pub fn new(
+    program: DirectProgram,
+    direct_match: impl DirectMatchServicePort,
+    instruments: impl Instruments,
+) -> impl ExecuteServicePort {
+    crate::execute::factory::new(program, direct_match, instruments)
 }

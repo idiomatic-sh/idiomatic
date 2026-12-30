@@ -1,0 +1,15 @@
+pattern term-stmt = "return-statement" | "break-statement" | "continue-statement" | "goto-statement";
+
+match stmt: "if-statement" {
+    consequence: "block" {
+        not exists has "statement-list" {
+            last has @term-stmt
+        }
+    },
+    alternative: "block" {
+        has "statement-list" {
+            last has @term-stmt
+        }
+    }
+};
+emit stmt suppress comments("early-return") from "go/revive/revive-directives";

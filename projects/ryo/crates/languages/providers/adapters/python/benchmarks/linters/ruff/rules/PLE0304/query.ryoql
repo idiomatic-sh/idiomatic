@@ -1,0 +1,93 @@
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        name: mn: element identifier where mn.text = "__bool__",
+        body: r: return { not exists value: _ }
+    }
+};
+emit r suppress comments("PLE0304") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        name: mn: element identifier where mn.text = "__bool__",
+        body: except "function-def" | "async-function-def" | "class-def" {
+            contains outside("function-def" | "async-function-def" | "class-def") r: return { not exists value: _ }
+        }
+    }
+};
+emit r suppress comments("PLE0304") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        name: mn: element identifier where mn.text = "__bool__",
+        not exists body: return,
+        not exists body: raise,
+        not exists body: pass,
+        not exists body: expr { value: constant },
+        not exists body: except "function-def" | "async-function-def" | "class-def" {
+            contains outside("function-def" | "async-function-def" | "class-def") return
+        }
+    }
+};
+emit mn suppress comments("PLE0304") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        name: mn: element identifier where mn.text = "__bool__",
+        body: return {
+            value: r: "if-exp" {
+                body: v: constant where v.text not in ["True", "False"]
+            }
+        }
+    }
+};
+emit r suppress comments("PLE0304") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        name: mn: element identifier where mn.text = "__bool__",
+        body: return {
+            value: r: "if-exp" {
+                orelse: v: constant where v.text not in ["True", "False"]
+            }
+        }
+    }
+};
+emit r suppress comments("PLE0304") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        name: mn: element identifier where mn.text = "__bool__",
+        body: return { value: v: list | tuple | set | dict | "joined-str" | "list-comp" | "set-comp" | "dict-comp" | "generator-exp" | lambda }
+    }
+};
+emit v suppress comments("PLE0304") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        name: mn: element identifier where mn.text = "__bool__",
+        body: except "function-def" | "async-function-def" | "class-def" {
+            contains outside("function-def" | "async-function-def" | "class-def") return {
+                value: v: list | tuple | set | dict | "joined-str" | "list-comp" | "set-comp" | "dict-comp" | "generator-exp" | lambda
+            }
+        }
+    }
+};
+emit v suppress comments("PLE0304") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        name: mn: element identifier where mn.text = "__bool__",
+        body: return { value: v: constant where v.text not in ["True", "False"] }
+    }
+};
+emit v suppress comments("PLE0304") from "python/ruff/noqa-directives";
+
+match "class-def" {
+    body: fn: "function-def" | "async-function-def" {
+        name: mn: element identifier where mn.text = "__bool__",
+        body: except "function-def" | "async-function-def" | "class-def" {
+            contains outside("function-def" | "async-function-def" | "class-def") return { value: v: constant where v.text not in ["True", "False"] }
+        }
+    }
+};
+emit v suppress comments("PLE0304") from "python/ruff/noqa-directives";

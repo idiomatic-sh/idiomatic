@@ -1,0 +1,27 @@
+match fn: "function-def" | "async-function-def" {
+    returns: r: name | attribute,
+    ancestor "class-def"
+} where fn.static_name = "__iter__"
+  and r.qualified_name in ["typing.Iterable", "collections.abc.Iterable"];
+emit r suppress comments("PYI045") from "python/ruff/noqa-directives";
+
+match fn: "function-def" | "async-function-def" {
+    returns: r: subscript { value: v: name | attribute },
+    ancestor "class-def"
+} where fn.static_name = "__iter__"
+  and v.qualified_name in ["typing.Iterable", "collections.abc.Iterable"];
+emit r suppress comments("PYI045") from "python/ruff/noqa-directives";
+
+match fn: "function-def" | "async-function-def" {
+    returns: r: name | attribute,
+    ancestor "class-def"
+} where fn.static_name = "__aiter__"
+  and r.qualified_name in ["typing.AsyncIterable", "collections.abc.AsyncIterable"];
+emit r suppress comments("PYI045") from "python/ruff/noqa-directives";
+
+match fn: "function-def" | "async-function-def" {
+    returns: r: subscript { value: v: name | attribute },
+    ancestor "class-def"
+} where fn.static_name = "__aiter__"
+  and v.qualified_name in ["typing.AsyncIterable", "collections.abc.AsyncIterable"];
+emit r suppress comments("PYI045") from "python/ruff/noqa-directives";

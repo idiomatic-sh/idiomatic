@@ -1,0 +1,17 @@
+[[cases]]
+name = "grep-leading-star-regex"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ngrep \"*foo*\" file\n" }
+expected = [{ rule = "SC2063", file = "case.sh", start = 17, end = 24 }]
+
+[[cases]]
+name = "grep-dot-star-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ngrep \".*foo.*\" file\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2063\ngrep \"*foo*\" file\n" }
+expected = []

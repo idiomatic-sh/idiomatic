@@ -1,0 +1,23 @@
+match a: apply {
+    function: h: variable where h.qualified_name = "Prelude.head",
+    argument: parens {
+        expression: apply {
+            function: r: variable where r.qualified_name = "Prelude.reverse"
+        }
+    }
+};
+emit a suppress comments("Use last") from "haskell/hlint/hlint-directives";
+
+match i: infix {
+    "left-operand": h: variable where h.qualified_name = "Prelude.head",
+    "right-operand": r: variable where r.qualified_name = "Prelude.reverse"
+} where i.op = ".";
+emit i suppress comments("Use last") from "haskell/hlint/hlint-directives";
+
+match i: infix {
+    "left-operand": h: variable where h.qualified_name = "Prelude.head",
+    "right-operand": apply {
+        function: r: variable where r.qualified_name = "Prelude.reverse"
+    }
+} where i.op = "$";
+emit i suppress comments("Use last") from "haskell/hlint/hlint-directives";

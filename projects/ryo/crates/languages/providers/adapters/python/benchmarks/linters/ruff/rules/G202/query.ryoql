@@ -1,0 +1,27 @@
+match kw: keyword {
+    parent element "call-arguments" {
+        parent call {
+            func: f: name | attribute,
+            nearest "except-handler" | "function-def" | "async-function-def" | "class-def" {
+                has tok: token "name-token" where tok.text = "except"
+            }
+        }
+    },
+    arg: k: element identifier where k.text = "exc_info",
+    value: v: constant where v.text = "True"
+} where f.qualified_name in ["logging.exception", "logging.Logger.exception"];
+emit kw suppress comments("G202") from "python/ruff/noqa-directives";
+
+match kw: keyword {
+    parent element "call-arguments" {
+        parent call {
+            func: f: name | attribute,
+            nearest "except-handler" | "function-def" | "async-function-def" | "class-def" {
+                has tok: token "name-token" where tok.text = "except"
+            }
+        }
+    },
+    arg: k: element identifier where k.text = "exc_info",
+    value: call { func: sf: name | attribute }
+} where f.qualified_name in ["logging.exception", "logging.Logger.exception"] and sf.qualified_name = "sys.exc_info";
+emit kw suppress comments("G202") from "python/ruff/noqa-directives";

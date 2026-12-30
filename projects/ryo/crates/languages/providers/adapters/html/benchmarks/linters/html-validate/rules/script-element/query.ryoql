@@ -1,0 +1,5 @@
+match e: "element" {
+    has st: token "start-tag",
+    not exists has token "end-tag"
+} where e.qualified_name = "html:script";
+emit e suppress comments("script-element") from "html/html-validate/html-validate-directives";

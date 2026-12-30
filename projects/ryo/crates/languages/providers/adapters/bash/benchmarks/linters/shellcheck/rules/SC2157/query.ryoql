@@ -1,0 +1,7 @@
+match u: "unary-expression" {
+    operator: op: "test-operator" where op.static_name = "-n",
+    has s: string | "raw-string" {
+        not exists has "simple-expansion" | expansion | "command-substitution" | "arithmetic-expansion"
+    } where s.string_decoded != ""
+};
+emit u suppress comments("SC2157") from "bash/shellcheck/shellcheck-directives";

@@ -1,0 +1,4 @@
+match c: command {
+    argument: a: word | string | "raw-string"
+} where c.static_name = "tr" and a.string_decoded matches "^\[[^\]:]+-[^\]:]+\]$";
+emit a suppress comments("SC2021") from "bash/shellcheck/shellcheck-directives";

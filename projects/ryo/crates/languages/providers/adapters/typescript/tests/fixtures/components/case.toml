@@ -1,0 +1,26 @@
+corpus_revision = "local"
+engine_revision = "local"
+producer = "Component replay registry for the canonical DirectTree TypeScript provider."
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "d3549ecf0868da243492a24bcb28bb81e92edb2e3eaccb27cf13dea2e2671bbe"
+
+[components]
+"fields.names" = "src/domain/fields/service.rs"
+"syntax.vocabulary" = "src/domain/syntax/service.rs"
+"walk.open_tree" = "src/inbound/use_cases/walk/use_case.rs"
+"oxc_tree.open_tree" = "src/outbound/syntax_tree/adapters/oxc_tree/adapter.rs"
+
+[operations]
+"fields.names" = 1
+"syntax.vocabulary" = 1
+"walk.open_tree" = 1
+"oxc_tree.open_tree" = 1
+
+[expected_outputs]
+"fields.names" = ["expected.txt"]
+"syntax.vocabulary" = ["expected.txt"]
+"walk.open_tree" = ["expected.txt"]
+"oxc_tree.open_tree" = ["expected.txt"]

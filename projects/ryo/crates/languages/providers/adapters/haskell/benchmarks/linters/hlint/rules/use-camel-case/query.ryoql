@@ -1,0 +1,9 @@
+match f: function {
+    name: v: variable
+} where v.static_name matches "^[a-z][a-zA-Z0-9]*_[a-zA-Z0-9_]*$";
+emit f suppress comments("Use camelCase") from "haskell/hlint/hlint-directives";
+
+match b: bind {
+    name: v: variable
+} where v.static_name matches "^[a-z][a-zA-Z0-9]*_[a-zA-Z0-9_]*$";
+emit b suppress comments("Use camelCase") from "haskell/hlint/hlint-directives";

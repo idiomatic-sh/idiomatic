@@ -1,0 +1,11 @@
+match call { func: f: name | attribute } where f.qualified_name = "socket.timeout";
+emit f suppress comments("UP041") from "python/ruff/noqa-directives";
+
+match raise { exc: f: name | attribute } where f.qualified_name = "socket.timeout";
+emit f suppress comments("UP041") from "python/ruff/noqa-directives";
+
+match "except-handler" { type: f: name | attribute } where f.qualified_name = "socket.timeout";
+emit f suppress comments("UP041") from "python/ruff/noqa-directives";
+
+match "except-handler" { type: t: tuple { elts: f: name | attribute } } where f.qualified_name = "socket.timeout";
+emit t suppress comments("UP041") from "python/ruff/noqa-directives";

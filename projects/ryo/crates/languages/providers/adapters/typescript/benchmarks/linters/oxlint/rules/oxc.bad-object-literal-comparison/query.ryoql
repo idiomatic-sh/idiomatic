@@ -1,0 +1,2 @@
+match n: "binary-expression" { has "object-expression" | "array-expression" { not exists has _ }, not exists has lp: token punctuator where lp.text = "(" } where n.op in ["==", "===", "!=", "!=="];
+emit n suppress comments("bad-object-literal-comparison") from "typescript/oxlint/eslint-directives";

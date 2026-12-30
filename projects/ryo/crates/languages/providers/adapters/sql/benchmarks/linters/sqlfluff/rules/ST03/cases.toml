@@ -1,0 +1,19 @@
+[[cases]]
+name = "unused-cte"
+files = { "a.sql" = "WITH unused AS (SELECT 1 AS a) SELECT b FROM t;\n" }
+expected = [{ file = "a.sql", start = 5, end = 30 }]
+
+[[cases]]
+name = "used-cte-ok"
+files = { "a.sql" = "WITH used AS (SELECT 1 AS a) SELECT a FROM used;\n" }
+expected = []
+
+[[cases]]
+name = "chained-cte-ok"
+files = { "a.sql" = "WITH a AS (SELECT 1 AS x), b AS (SELECT x FROM a) SELECT x FROM b;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "WITH unused AS (SELECT 1 AS a) SELECT b FROM t; -- noqa: ST03\n" }
+expected = []

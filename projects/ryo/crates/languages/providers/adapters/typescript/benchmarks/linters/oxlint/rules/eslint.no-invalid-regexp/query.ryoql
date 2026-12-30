@@ -1,0 +1,2 @@
+match n: "call-expression" | "new-expression" { callee: id: identifier where id.text = "RegExp", not exists arguments: "template-literal" } where n.pattern_issue = n.pattern_status;
+emit n suppress comments("no-invalid-regexp") from "typescript/oxlint/eslint-directives";

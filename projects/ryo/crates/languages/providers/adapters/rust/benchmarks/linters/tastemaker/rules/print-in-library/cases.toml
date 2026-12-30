@@ -1,0 +1,19 @@
+[[cases]]
+name = "library-code-returns-what-would-print"
+files = { "src/lib.rs" = "pub fn greeting() -> String {\n    format!(\"hello\")\n}\n" }
+expected = []
+
+[[cases]]
+name = "library-code-prints"
+files = { "src/code.rs" = "pub fn greet() {\n    println!(\"hello\");\n}\n" }
+expected = [{ file = "src/code.rs", start = 21, end = 38 }]
+
+[[cases]]
+name = "test-module"
+files = { "src/lib.rs" = "pub fn value() -> u8 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn value_succeeds() {\n        eprintln!(\"{}\", super::value());\n    }\n}\n" }
+expected = []
+
+[[cases]]
+name = "binary-s-main-prints"
+files = { "src/main.rs" = "fn main() {\n    println!(\"hello\");\n}\n" }
+expected = []

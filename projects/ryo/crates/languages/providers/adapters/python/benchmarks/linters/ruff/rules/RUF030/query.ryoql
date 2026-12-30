@@ -1,0 +1,4 @@
+match assert {
+    msg: c: call { func: f: name | attribute }
+} where f.qualified_name = "builtins.print";
+emit c suppress comments("RUF030") from "python/ruff/noqa-directives";

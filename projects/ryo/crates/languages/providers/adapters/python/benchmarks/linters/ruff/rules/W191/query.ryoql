@@ -1,0 +1,2 @@
+match t: token indent | whitespace where t.matches = "\t" and t.capture = "([ \t]*\t[ \t]*)";
+emit t suppress comments("W191") from "python/ruff/noqa-directives";

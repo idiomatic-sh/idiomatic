@@ -1,0 +1,7 @@
+match c: call {
+    ancestor d: call {
+        target: t: identifier where t.static_name in ["def", "defp", "defmacro", "defmacrop"]
+    }
+} where c.static_name = "env" and c.qualified_name = "Mix.env"
+  and c.file excludes "(?:\.exs$|(?:^|/)test/|(?:^|/)config/)";
+emit c suppress comments("Credo.Check.Warning.MixEnv") from "elixir/credo/credo-directives";

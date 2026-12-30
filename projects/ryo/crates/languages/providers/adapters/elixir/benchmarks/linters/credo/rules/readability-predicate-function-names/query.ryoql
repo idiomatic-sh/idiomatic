@@ -1,0 +1,11 @@
+match d: call {
+    target: t: identifier where t.static_name in ["def", "defp", "defmacro", "defmacrop"],
+    not exists prev attr: "unary-operator" where attr.op = "@" and attr.static_name = "impl",
+    has arguments {
+        has head: call {
+            not exists prior _,
+            target: fn_id: identifier where fn_id.static_name matches "^is_"
+        }
+    }
+};
+emit fn_id suppress comments("Credo.Check.Readability.PredicateFunctionNames") from "elixir/credo/credo-directives";

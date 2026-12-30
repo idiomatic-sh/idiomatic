@@ -1,0 +1,24 @@
+[[cases]]
+name = "errors-new-fmt-sprintf"
+files = { "case.go" = "package p\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n)\n\nvar errX = errors.New(fmt.Sprintf(\"bad %d\", 1))\n" }
+expected = [{ file = "case.go", start = 51, end = 87 }]
+
+[[cases]]
+name = "pkg-errors-new-fmt-sprintf"
+files = { "case.go" = "package p\n\nimport (\n\t\"fmt\"\n\t\"github.com/pkg/errors\"\n)\n\nvar errX = errors.New(fmt.Sprintf(\"bad %d\", 1))\n" }
+expected = [{ file = "case.go", start = 66, end = 102 }]
+
+[[cases]]
+name = "fmt-errorf-ok"
+files = { "case.go" = "package p\n\nimport \"fmt\"\n\nvar errX = fmt.Errorf(\"bad %d\", 1)\n" }
+expected = []
+
+[[cases]]
+name = "errors-new-literal-ok"
+files = { "case.go" = "package p\n\nimport \"errors\"\n\nvar errX = errors.New(\"bad\")\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "case.go" = "package p\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n)\n\n//revive:disable-next-line:errorf\nvar errX = errors.New(fmt.Sprintf(\"bad %d\", 1))\n" }
+expected = []

@@ -1,0 +1,23 @@
+[[cases]]
+name = "any-id"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf = any id\n" }
+expected = [{ rule = "use-or", file = "Case.hs", start = 22, end = 28 }]
+
+[[cases]]
+name = "foldr-or-false"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf = foldr (||) False\n" }
+expected = [{ rule = "use-or", file = "Case.hs", start = 22, end = 38 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf p = any p\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use or\" #-}\nmodule Case where\nf = any id\n" }
+expected = []

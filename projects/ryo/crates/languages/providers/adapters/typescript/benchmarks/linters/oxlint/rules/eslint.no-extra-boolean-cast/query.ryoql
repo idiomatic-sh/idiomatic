@@ -1,0 +1,20 @@
+import pattern condition from "typescript/oxlint/control-flow";
+pattern cast = "unary-expression" { operator: o: token punctuator where o.text = "!", argument: "unary-expression" { operator: i: token punctuator where i.text = "!" } };
+pattern convert = "call-expression" { callee: b: identifier where b.text = "Boolean" };
+match @condition { test: n: @cast };
+emit n suppress comments("no-extra-boolean-cast") from "typescript/oxlint/eslint-directives";
+
+match @condition { test: n: @convert };
+emit n suppress comments("no-extra-boolean-cast") from "typescript/oxlint/eslint-directives";
+
+match "unary-expression" { operator: neg: token punctuator where neg.text = "!", argument: n: @convert };
+emit n suppress comments("no-extra-boolean-cast") from "typescript/oxlint/eslint-directives";
+
+match "call-expression" | "new-expression" { callee: fn: identifier where fn.text = "Boolean", arguments: n: @cast { count(after _) = 1 } };
+emit n suppress comments("no-extra-boolean-cast") from "typescript/oxlint/eslint-directives";
+
+match "unary-expression" { operator: neg: token punctuator where neg.text = "!", argument: n: @cast };
+emit n suppress comments("no-extra-boolean-cast") from "typescript/oxlint/eslint-directives";
+
+match @condition { test: n: "chain-expression" { expression: @convert } };
+emit n suppress comments("no-extra-boolean-cast") from "typescript/oxlint/eslint-directives";

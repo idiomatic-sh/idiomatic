@@ -1,0 +1,34 @@
+import const FONT_FAMILY_KEYWORDS from "css/stylelint/font-family-keywords";
+import const PREFIXED_SYSTEM_FONTS from "css/stylelint/prefixed-system-fonts";
+
+match d: "declaration" {
+    value: s: token "string-token"
+} where lower(d.static_name) in ["font-family", "font"]
+    and (
+        lower(s.string_decoded) in @FONT_FAMILY_KEYWORDS
+        or s.string_decoded in @PREFIXED_SYSTEM_FONTS
+        or s.string_decoded = "BlinkMacSystemFont"
+        or s.string_decoded matches "^[-a-zA-Z]+$"
+    );
+emit s suppress comments("font-family-name-quotes") from "css/stylelint/stylelint-directives";
+
+match d: "declaration" {
+    value: t: token "ident-token"
+} where lower(d.static_name) = "font-family"
+    and lower(t.static_name) not in @FONT_FAMILY_KEYWORDS
+    and t.static_name not in @PREFIXED_SYSTEM_FONTS
+    and t.static_name != "BlinkMacSystemFont"
+    and t.static_name excludes "^[-a-zA-Z]+$";
+emit t suppress comments("font-family-name-quotes") from "css/stylelint/stylelint-directives";
+
+match d: "declaration" {
+    value: t1: token "ident-token" {
+        not exists prev token "whitespace-token" { prev token "ident-token" },
+        next token "whitespace-token" {
+            next t2: token "ident-token"
+        }
+    }
+} where lower(d.static_name) = "font-family"
+    and lower(t1.static_name) not in @FONT_FAMILY_KEYWORDS
+    and lower(t2.static_name) not in @FONT_FAMILY_KEYWORDS;
+emit t1 suppress comments("font-family-name-quotes") from "css/stylelint/stylelint-directives";

@@ -1,0 +1,24 @@
+match m: "macro-call" {
+    has path {
+        has "path-segment" {
+            has "name-ref" {
+                has id: token ident where id.text in ["println", "eprintln", "print", "eprint"]
+            }
+        }
+    },
+    not exists ancestor "fn" | module | impl | struct | enum | trait {
+        has attr {
+            has "path-meta" {
+                has path { has "path-segment" { has r: "name-ref" where r.text = "test" } }
+            }
+        }
+    },
+    not exists ancestor "fn" | module | impl | struct | enum | trait {
+        has attr {
+            has "cfg-meta" {
+                has a: "cfg-atom" where a.text = "test"
+            }
+        }
+    }
+} where m.file not glob ["**/main.rs", "**/build.rs", "**/tests/**", "**/benches/**", "main.rs", "build.rs"];
+emit m;

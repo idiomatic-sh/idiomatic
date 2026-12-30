@@ -1,4 +1,3 @@
-//! Implementations of the `scheduler` outbound port.
+//! Concrete adapters implementing `SchedulerOutboundPort`.
 
-pub(crate) mod rayon_over;
-pub(crate) mod sequential;
+pub(crate) mod scoped_threads;

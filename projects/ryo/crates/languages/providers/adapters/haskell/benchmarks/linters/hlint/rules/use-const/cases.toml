@@ -1,0 +1,17 @@
+[[cases]]
+name = "wildcard-lambda"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh y = \\_ -> y\n" }
+expected = [{ rule = "use-const", file = "Case.hs", start = 24, end = 31 }]
+
+[[cases]]
+name = "used-param-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nh f = \\x -> f x\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use const\" #-}\nmodule Case where\nh y = \\_ -> y\n" }
+expected = []

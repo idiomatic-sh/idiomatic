@@ -1,0 +1,41 @@
+[[cases]]
+name = "variable-rebound-in-do-block-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    x = 1
+    x = x + 2
+    x
+  end
+end
+""" }
+expected = [
+  { rule = "refactor-variable-rebinding", file = "lib/demo.ex", line = 4 },
+]
+
+[[cases]]
+name = "distinct-variables-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    x = 1
+    y = x + 2
+    y
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    x = 1
+    # credo:disable-for-next-line Credo.Check.Refactor.VariableRebinding
+    x = x + 2
+    x
+  end
+end
+""" }
+expected = []

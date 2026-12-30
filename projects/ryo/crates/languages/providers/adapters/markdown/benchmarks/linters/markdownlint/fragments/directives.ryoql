@@ -1,0 +1,4 @@
+comments(
+    "^(?:(?P<same>markdownlint-disable-line)|(?P<next>markdownlint-disable-next-line)|(?P<disable>markdownlint-disable(?:-file)?)|(?P<enable>markdownlint-enable(?:-file)?))(?:\s+(?P<list>[a-zA-Z0-9_-]+(?:\s+[a-zA-Z0-9_-]+)*))?\s*$",
+    "(?:^|\s+)(?P<name>[a-zA-Z0-9_-]+)"
+);

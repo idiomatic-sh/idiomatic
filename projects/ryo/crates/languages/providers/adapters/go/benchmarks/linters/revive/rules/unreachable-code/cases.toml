@@ -1,0 +1,29 @@
+[[cases]]
+name = "statement-after-return"
+files = { "a.go" = "package p\n\nfunc f() int {\n\treturn 1\n\treturn 2\n}\n" }
+expected = [{ file = "a.go", start = 27, end = 35 }]
+
+[[cases]]
+name = "statement-after-break"
+files = { "a.go" = "package p\n\nfunc f() {\n\tfor {\n\t\tbreak\n\t\tf()\n\t}\n}\n" }
+expected = [{ file = "a.go", start = 31, end = 36 }]
+
+[[cases]]
+name = "normal-return"
+files = { "a.go" = "package p\n\nfunc f() int {\n\treturn 1\n}\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nfunc f() int {\n\t//revive:disable-next-line:unreachable-code\n\treturn 1\n\treturn 2\n}\n" }
+expected = []
+
+[[cases]]
+name = "labeled-statement-reachable"
+files = { "a.go" = "package p\n\nfunc f() {\n\tgoto L\nL:\n\tprintln(1)\n}\n" }
+expected = []
+
+[[cases]]
+name = "statement-after-os-exit"
+files = { "a.go" = "package p\n\nimport \"os\"\n\nfunc f() {\n\tos.Exit(1)\n\tprintln(1)\n}\n" }
+expected = [{ file = "a.go", start = 36, end = 46 }]

@@ -1,0 +1,7 @@
+match f: "for-statement" {
+    count(value: _) = 1,
+    value: w: word {
+        has tok: token "word-lex" where tok.excludes = "[*?\[]"
+    }
+};
+emit w suppress comments("SC2043") from "bash/shellcheck/shellcheck-directives";

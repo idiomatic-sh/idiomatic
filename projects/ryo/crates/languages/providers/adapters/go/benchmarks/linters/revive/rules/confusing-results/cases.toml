@@ -1,0 +1,34 @@
+[[cases]]
+name = "two-unnamed-ints"
+files = { "a.go" = "package p\n\nfunc f() (int, int) { return 1, 2 }\n" }
+expected = [{ file = "a.go", start = 26, end = 29 }]
+
+[[cases]]
+name = "adjacent-unnamed-after-different"
+files = { "a.go" = "package p\n\nfunc f() (string, int, int) { return \"\", 1, 2 }\n" }
+expected = [{ file = "a.go", start = 34, end = 37 }]
+
+[[cases]]
+name = "method-unnamed-same-type"
+files = { "a.go" = "package p\n\ntype S struct{}\n\nfunc (S) M() (int, int) { return 1, 2 }\n" }
+expected = [{ file = "a.go", start = 47, end = 50 }]
+
+[[cases]]
+name = "non-adjacent-same-type-ok"
+files = { "a.go" = "package p\n\nfunc f() (int, string, int) { return 1, \"\", 2 }\n" }
+expected = []
+
+[[cases]]
+name = "named-results-ok"
+files = { "a.go" = "package p\n\nfunc f() (a int, b int) { return 1, 2 }\n" }
+expected = []
+
+[[cases]]
+name = "different-types-ok"
+files = { "a.go" = "package p\n\nfunc f() (int, error) { return 1, nil }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\n//revive:disable-next-line:confusing-results\nfunc f() (int, int) { return 1, 2 }\n" }
+expected = []

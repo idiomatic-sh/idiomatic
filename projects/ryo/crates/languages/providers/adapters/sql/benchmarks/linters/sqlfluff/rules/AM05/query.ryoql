@@ -1,0 +1,5 @@
+match j: join {
+    has k: token keyword where k.matches = "(?i)^join$",
+    not exists has m: token keyword where m.matches = "(?i)^(inner|left|right|full|cross|natural|semi|anti|asof|straight_join)$"
+};
+emit j suppress comments("AM05") from "sql/sqlfluff/sqlfluff-directives";

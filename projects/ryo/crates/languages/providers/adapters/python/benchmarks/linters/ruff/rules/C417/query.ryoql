@@ -1,0 +1,171 @@
+match mc: call {
+    func: f: name | attribute where f.qualified_name = "builtins.map",
+    not exists contains outside(call) keyword,
+    contains outside(call) lam: lambda {
+        args: arguments {
+            count(args: _) = 1,
+            not exists posonlyargs: _,
+            not exists kwonlyargs: _,
+            not exists vararg: _,
+            not exists kwarg: _,
+            not exists contains token equal
+        },
+        not exists body: yield | "yield-from",
+        not exists body: _ { contains yield | "yield-from" },
+        before _,
+        parent element "call-arguments"
+    }
+} where lam.field_index = 0;
+emit mc suppress comments("C417") from "python/ruff/noqa-directives";
+
+match outer: call {
+    func: of: name | attribute where of.qualified_name in ["builtins.list", "builtins.set"],
+    not exists contains outside(call) keyword,
+    contains mc: call {
+        func: f: name | attribute where f.qualified_name = "builtins.map",
+        not exists contains outside(call) keyword,
+        not exists before _,
+        not exists after _,
+        parent element "call-arguments",
+        contains outside(call) lam: lambda {
+            args: arguments {
+                count(args: _) = 1,
+                not exists posonlyargs: _,
+                not exists kwonlyargs: _,
+                not exists vararg: _,
+                not exists kwarg: _,
+                not exists contains token equal
+            },
+            not exists body: yield | "yield-from",
+            not exists body: _ { contains yield | "yield-from" },
+            before _,
+            parent element "call-arguments"
+        }
+    }
+} where mc.field_index = 0 and lam.field_index = 0;
+emit outer suppress comments("C417") from "python/ruff/noqa-directives";
+
+match outer: call {
+    func: of: name | attribute where of.qualified_name = "builtins.dict",
+    not exists contains outside(call) keyword,
+    contains mc: call {
+        func: f: name | attribute where f.qualified_name = "builtins.map",
+        not exists contains outside(call) keyword,
+        not exists before _,
+        not exists after _,
+        parent element "call-arguments",
+        contains outside(call) lam: lambda {
+            args: arguments {
+                count(args: _) = 1,
+                not exists posonlyargs: _,
+                not exists kwonlyargs: _,
+                not exists vararg: _,
+                not exists kwarg: _,
+                not exists contains token equal
+            },
+            body: tuple | list { count(elts: _) = 2 },
+            not exists body: _ { contains yield | "yield-from" },
+            before _,
+            parent element "call-arguments"
+        }
+    }
+} where mc.field_index = 0 and lam.field_index = 0;
+emit outer suppress comments("C417") from "python/ruff/noqa-directives";
+
+match outer: call {
+    func: of: name | attribute where of.qualified_name in ["builtins.list", "builtins.set", "builtins.dict"],
+    not exists contains outside(call) keyword,
+    contains mc: call {
+        func: f: name | attribute where f.qualified_name = "builtins.map",
+        not exists before _,
+        not exists after _,
+        parent element "call-arguments"
+    }
+} where mc.field_index = 0;
+exclude mc;
+
+match mc: call {
+    func: f: name | attribute where f.qualified_name = "builtins.map",
+    contains outside(call) lam: lambda {
+        args: arguments { contains p: arg },
+        body: _ { contains lambda { contains r: name where r.binding_id = p.binding_id } },
+        parent element "call-arguments"
+    }
+} where lam.field_index = 0;
+exclude mc;
+
+match mc: call {
+    func: f: name | attribute where f.qualified_name = "builtins.map",
+    contains outside(call) lam: lambda {
+        args: arguments { contains p: arg },
+        body: lambda { contains r: name where r.binding_id = p.binding_id },
+        parent element "call-arguments"
+    }
+} where lam.field_index = 0;
+exclude mc;
+
+match outer: call {
+    func: of: name | attribute where of.qualified_name in ["builtins.list", "builtins.set", "builtins.dict"],
+    contains mc: call {
+        func: f: name | attribute where f.qualified_name = "builtins.map",
+        parent element "call-arguments",
+        contains outside(call) lam: lambda {
+            args: arguments { contains p: arg },
+            body: _ { contains lambda { contains r: name where r.binding_id = p.binding_id } },
+            parent element "call-arguments"
+        }
+    }
+} where lam.field_index = 0;
+exclude outer;
+
+match outer: call {
+    func: of: name | attribute where of.qualified_name in ["builtins.list", "builtins.set", "builtins.dict"],
+    contains mc: call {
+        func: f: name | attribute where f.qualified_name = "builtins.map",
+        parent element "call-arguments",
+        contains outside(call) lam: lambda {
+            args: arguments { contains p: arg },
+            body: lambda { contains r: name where r.binding_id = p.binding_id },
+            parent element "call-arguments"
+        }
+    }
+} where lam.field_index = 0;
+exclude outer;
+
+match mc: call {
+    func: f: name | attribute where f.qualified_name = "builtins.map",
+    contains outside(call) it: starred | "named-expr" { parent element "call-arguments" }
+} where it.field_index > 0;
+exclude mc;
+
+match mc: call {
+    func: f: name | attribute where f.qualified_name = "builtins.map",
+    contains outside(call) it: _ {
+        contains "named-expr",
+        parent element "call-arguments"
+    }
+} where it.field_index > 0;
+exclude mc;
+
+match outer: call {
+    func: of: name | attribute where of.qualified_name in ["builtins.list", "builtins.set", "builtins.dict"],
+    contains mc: call {
+        func: f: name | attribute where f.qualified_name = "builtins.map",
+        parent element "call-arguments",
+        contains outside(call) it: starred | "named-expr" { parent element "call-arguments" }
+    }
+} where it.field_index > 0;
+exclude outer;
+
+match outer: call {
+    func: of: name | attribute where of.qualified_name in ["builtins.list", "builtins.set", "builtins.dict"],
+    contains mc: call {
+        func: f: name | attribute where f.qualified_name = "builtins.map",
+        parent element "call-arguments",
+        contains outside(call) it: _ {
+            contains "named-expr",
+            parent element "call-arguments"
+        }
+    }
+} where it.field_index > 0;
+exclude outer;

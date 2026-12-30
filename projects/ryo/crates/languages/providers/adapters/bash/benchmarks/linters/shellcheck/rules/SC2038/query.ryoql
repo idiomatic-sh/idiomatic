@@ -1,0 +1,9 @@
+match p: pipeline {
+    has c2: command {
+        not exists argument: w2: word where w2.static_name in ["-0", "--null"],
+        after c1: command {
+            not exists argument: w1: word where w1.static_name = "-print0"
+        } where c1.static_name = "find"
+    } where c2.static_name = "xargs"
+};
+emit c1 suppress comments("SC2038") from "bash/shellcheck/shellcheck-directives";

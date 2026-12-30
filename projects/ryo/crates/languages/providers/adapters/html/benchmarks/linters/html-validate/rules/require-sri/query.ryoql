@@ -1,0 +1,12 @@
+match e: "element" {
+    attribute: src: attribute where src.static_name = "src" and src.string_decoded != "",
+    not exists attribute: i: attribute where i.static_name = "integrity"
+} where e.qualified_name = "html:script";
+emit e suppress comments("require-sri") from "html/html-validate/html-validate-directives";
+
+match e: "element" {
+    attribute: rel: attribute where rel.static_name = "rel" and rel.string_decoded = "stylesheet",
+    attribute: href: attribute where href.static_name = "href" and href.string_decoded != "",
+    not exists attribute: i: attribute where i.static_name = "integrity"
+} where e.qualified_name = "html:link";
+emit e suppress comments("require-sri") from "html/html-validate/html-validate-directives";

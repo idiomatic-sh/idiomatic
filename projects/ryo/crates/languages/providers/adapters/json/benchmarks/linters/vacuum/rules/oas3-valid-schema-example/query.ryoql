@@ -1,0 +1,66 @@
+match em: member {
+    value: ev: string,
+    parent object {
+        exists has tm: member { value: tv: string where tv.static_name in ["integer", "number", "boolean", "array", "object"] } where tm.static_name = "type"
+    },
+    exists ancestor "json-text" { has object { exists has oa: member where oa.static_name = "openapi" } }
+} where em.static_name = "example";
+emit ev;
+
+match em: member {
+    value: ev: number,
+    parent object {
+        exists has tm: member { value: tv: string where tv.static_name in ["string", "boolean", "array", "object"] } where tm.static_name = "type"
+    },
+    exists ancestor "json-text" { has object { exists has oa: member where oa.static_name = "openapi" } }
+} where em.static_name = "example";
+emit ev;
+
+match em: member {
+    value: ev: number where ev.numeric_float = 1,
+    parent object {
+        exists has tm: member { value: tv: string where tv.static_name = "integer" } where tm.static_name = "type"
+    },
+    exists ancestor "json-text" { has object { exists has oa: member where oa.static_name = "openapi" } }
+} where em.static_name = "example";
+emit ev;
+
+match em: member {
+    value: ev: boolean,
+    parent object {
+        exists has tm: member { value: tv: string where tv.static_name in ["string", "integer", "number", "array", "object"] } where tm.static_name = "type"
+    },
+    exists ancestor "json-text" { has object { exists has oa: member where oa.static_name = "openapi" } }
+} where em.static_name = "example";
+emit ev;
+
+match em: member {
+    value: ev: array,
+    parent object {
+        exists has tm: member { value: tv: string where tv.static_name in ["string", "integer", "number", "boolean", "object"] } where tm.static_name = "type"
+    },
+    exists ancestor "json-text" { has object { exists has oa: member where oa.static_name = "openapi" } }
+} where em.static_name = "example";
+emit ev;
+
+match em: member {
+    value: ev: object,
+    parent object {
+        exists has tm: member { value: tv: string where tv.static_name in ["string", "integer", "number", "boolean", "array"] } where tm.static_name = "type"
+    },
+    exists ancestor "json-text" { has object { exists has oa: member where oa.static_name = "openapi" } }
+} where em.static_name = "example";
+emit ev;
+
+match em: member {
+    value: ev: string,
+    parent object {
+        exists has enm: member {
+            value: array {
+                not exists has item: string where item.static_name = ev.static_name
+            }
+        } where enm.static_name = "enum"
+    },
+    exists ancestor "json-text" { has object { exists has oa: member where oa.static_name = "openapi" } }
+} where em.static_name = "example";
+emit ev;

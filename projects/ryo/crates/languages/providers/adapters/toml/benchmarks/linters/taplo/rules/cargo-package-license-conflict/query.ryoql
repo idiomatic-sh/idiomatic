@@ -1,0 +1,8 @@
+match t: table {
+    has l: pair where l.static_name = "license",
+    has lf: pair {
+        key: k: key
+    } where lf.static_name = "license-file"
+} where t.file matches "(?:^|/)Cargo\.toml$"
+  and t.qualified_name = "package";
+emit k;

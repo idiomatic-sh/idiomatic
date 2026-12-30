@@ -1,0 +1,17 @@
+[[cases]]
+name = "file-test-on-glob"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nif [ -e *.txt ]; then echo ok; fi\n" }
+expected = [{ rule = "SC2144", file = "case.sh", start = 20, end = 25 }]
+
+[[cases]]
+name = "file-test-on-var-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\nf=\"$1\"\nif [ -e \"$f\" ]; then echo ok; fi\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC2144\nif [ -e *.txt ]; then echo ok; fi\n" }
+expected = []

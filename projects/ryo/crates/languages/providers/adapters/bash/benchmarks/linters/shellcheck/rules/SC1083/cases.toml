@@ -1,0 +1,17 @@
+[[cases]]
+name = "literal-lbrace-arg"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho {\n" }
+expected = [{ rule = "SC1083", file = "case.sh", start = 17, end = 18 }]
+
+[[cases]]
+name = "quoted-brace-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\necho \"{\"\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\n# shellcheck disable=SC1083\necho {\n" }
+expected = []

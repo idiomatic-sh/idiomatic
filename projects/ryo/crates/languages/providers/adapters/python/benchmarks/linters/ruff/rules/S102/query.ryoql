@@ -1,0 +1,2 @@
+match c: call { func: f: name | attribute } where f.qualified_name = "builtins.exec";
+emit f suppress comments("S102") from "python/ruff/noqa-directives";

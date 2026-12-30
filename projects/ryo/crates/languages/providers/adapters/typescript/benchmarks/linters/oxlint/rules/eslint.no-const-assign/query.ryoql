@@ -1,0 +1,11 @@
+pattern change_left = "assignment-expression" | "for-in-statement" | "for-of-statement" { left: w: identifier { has n: token "identifier-token" } };
+pattern change_arg = "update-expression" { argument: w: identifier { has n: token "identifier-token" } };
+pattern destructure = "assignment-expression" { left: "array-pattern" | "object-pattern" { contains w: identifier { has n: token "identifier-token" } } };
+match @change_left where w.binding_kind in ["const", "using"] and w.binding_access != "read" and n.binding_declaration = "primary";
+emit keyed(n,w) suppress comments("no-const-assign") from "typescript/oxlint/eslint-directives";
+
+match @change_arg where w.binding_kind in ["const", "using"] and w.binding_access != "read" and n.binding_declaration = "primary";
+emit keyed(n,w) suppress comments("no-const-assign") from "typescript/oxlint/eslint-directives";
+
+match @destructure where w.binding_kind in ["const", "using"] and w.binding_access != "read" and n.binding_declaration = "primary";
+emit keyed(n,w) suppress comments("no-const-assign") from "typescript/oxlint/eslint-directives";

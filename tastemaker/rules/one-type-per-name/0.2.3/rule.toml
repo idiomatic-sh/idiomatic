@@ -31,12 +31,12 @@ let owned = select l."path" as "path", r."workspace" as "workspace" from analyze
 let declared = select l."type" as "type", l."name" as "name", l."file" as "file", l."span" as "span", r."workspace" as "workspace" from candidate as l join owned as r on l."file" = r."path";
 let declarations = group-count(from=declared, keys=["workspace", "name"], distinct="type", count="declared");
 let repeated = select * from declarations where declared > 1;
-let provided-adapters-here = capture(from=declared, path="file", pattern="languages/adapters/{provider}/{*rest}", captures=["provider", "rest"]);
-let provided-adapters-below = capture(from=declared, path="file", pattern="{*root}/languages/adapters/{provider}/{*rest}", captures=["root", "provider", "rest"]);
+let provided-adapters-here = capture(from=declared, path="file", pattern="languages/providers/adapters/{provider}/{*rest}", captures=["provider", "rest"]);
+let provided-adapters-below = capture(from=declared, path="file", pattern="{*root}/languages/providers/adapters/{provider}/{*rest}", captures=["root", "provider", "rest"]);
 let provided-direct-here = capture(from=declared, path="file", pattern="languages/{provider}/{*rest}", captures=["provider", "rest"]);
 let provided-direct-below = capture(from=declared, path="file", pattern="{*root}/languages/{provider}/{*rest}", captures=["root", "provider", "rest"]);
-let provided-legacy-here = select * from provided-direct-here where provider != "adapters" and provider != "interface";
-let provided-legacy-below = select * from provided-direct-below where provider != "adapters" and provider != "interface";
+let provided-legacy-here = select * from provided-direct-here where provider != "adapters" and provider != "interface" and provider != "providers" and provider != "parsers";
+let provided-legacy-below = select * from provided-direct-below where provider != "adapters" and provider != "interface" and provider != "providers" and provider != "parsers";
 let p1 = project(from=provided-adapters-here, columns=["type", "workspace", "name", "provider"]);
 let p2 = project(from=provided-adapters-below, columns=["type", "workspace", "name", "provider"]);
 let p3 = project(from=provided-legacy-here, columns=["type", "workspace", "name", "provider"]);
@@ -650,28 +650,28 @@ then.findings = [
 
 [[scenarios]]
 id = 'two-adapter-providers-separate'
-scenario = "Two language adapters beneath `crates/languages/adapters/{rust,python}` may each declare their own `SyntaxSource` without colliding."
+scenario = "Two language adapters beneath `crates/languages/providers/adapters/{rust,python}` may each declare their own `SyntaxSource` without colliding."
 given.files.'Cargo.toml' = '''
 [workspace]
-members = ["crates/languages/adapters/rust", "crates/languages/adapters/python"]
+members = ["crates/languages/providers/adapters/rust", "crates/languages/providers/adapters/python"]
 resolver = "3"
 '''
-given.files.'crates/languages/adapters/rust/Cargo.toml' = '''
+given.files.'crates/languages/providers/adapters/rust/Cargo.toml' = '''
 [package]
 name = "ryo-rust"
 version = "0.1.0"
 edition = "2024"
 '''
-given.files.'crates/languages/adapters/rust/src/lib.rs' = '''
+given.files.'crates/languages/providers/adapters/rust/src/lib.rs' = '''
 pub(crate) struct SyntaxSource;
 '''
-given.files.'crates/languages/adapters/python/Cargo.toml' = '''
+given.files.'crates/languages/providers/adapters/python/Cargo.toml' = '''
 [package]
 name = "ryo-python"
 version = "0.1.0"
 edition = "2024"
 '''
-given.files.'crates/languages/adapters/python/src/lib.rs' = '''
+given.files.'crates/languages/providers/adapters/python/src/lib.rs' = '''
 pub(crate) struct SyntaxSource;
 '''
 then.findings = []

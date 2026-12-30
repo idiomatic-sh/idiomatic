@@ -1,0 +1,33 @@
+[[cases]]
+name = "io-puts-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def greet do
+    IO.puts("hello")
+  end
+end
+""" }
+expected = [
+  { rule = "refactor-io-puts", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "logger-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def greet, do: :ok
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def greet do
+    # credo:disable-for-next-line Credo.Check.Refactor.IoPuts
+    IO.puts("hello")
+  end
+end
+""" }
+expected = []

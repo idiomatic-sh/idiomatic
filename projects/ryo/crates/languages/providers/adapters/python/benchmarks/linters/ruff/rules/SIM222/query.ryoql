@@ -1,0 +1,89 @@
+match b: "bool-op" {
+    has t: token "name-token" where t.text = "or",
+    values: v: constant,
+    parent element if | while | "if-exp" | assert | "elif-else-clause"
+} where (
+    v.text = "True"
+    or v.text = "..."
+    or v.numeric_value != 0
+    or (v.numeric_float = 1 and v.numeric_digits matches "[1-9]")
+    or (v.numeric_digits matches "[1-9]" and v.numeric_digits matches "[jJ]$")
+    or v.string_decoded != ""
+);
+emit b suppress comments("SIM222") from "python/ruff/noqa-directives";
+
+match b: "bool-op" {
+    has t: token "name-token" where t.text = "or",
+    values: v: constant { exists before _, not exists after _ },
+    last values: last_v: _ { not exists before _ },
+    not exists parent element if | while | "if-exp" | assert | "elif-else-clause"
+} where (
+    v.text = "True"
+    or v.text = "..."
+    or v.numeric_value != 0
+    or (v.numeric_float = 1 and v.numeric_digits matches "[1-9]")
+    or (v.numeric_digits matches "[1-9]" and v.numeric_digits matches "[jJ]$")
+    or v.string_decoded != ""
+);
+emit span(v, last_v) suppress comments("SIM222") from "python/ruff/noqa-directives";
+
+match b: "bool-op" {
+    has t: token "name-token" where t.text = "or",
+    values: prev: except constant { first before v: constant },
+    last values: last_v: _ { not exists before _ },
+    not exists parent element if | while | "if-exp" | assert | "elif-else-clause"
+} where v.field_index = prev.field_index + 1
+  and v.start < last_v.start
+  and between(prev, v) excludes "\("
+  and (
+      v.text = "True"
+      or v.text = "..."
+      or v.numeric_value != 0
+      or (v.numeric_float = 1 and v.numeric_digits matches "[1-9]")
+      or (v.numeric_digits matches "[1-9]" and v.numeric_digits matches "[jJ]$")
+      or v.string_decoded != ""
+  );
+emit span(v, last_v) suppress comments("SIM222") from "python/ruff/noqa-directives";
+
+match v: constant {
+    last after prev: except constant,
+    parent b: "bool-op" {
+        first has t: token "name-token" where t.text = "or",
+        has lp: token lpar,
+        last values: last_v: _ { not exists before _ },
+        not exists parent element if | while | "if-exp" | assert | "elif-else-clause"
+    }
+} where v.field_index = prev.field_index + 1
+  and v.start < last_v.start
+  and lp.end = v.start
+  and (
+      v.text = "True"
+      or v.text = "..."
+      or v.numeric_value != 0
+      or (v.numeric_float = 1 and v.numeric_digits matches "[1-9]")
+      or (v.numeric_digits matches "[1-9]" and v.numeric_digits matches "[jJ]$")
+      or v.string_decoded != ""
+  );
+emit span(lp, last_v) suppress comments("SIM222") from "python/ruff/noqa-directives";
+
+match b: "bool-op" {
+    has t: token "name-token" where t.text = "or",
+    values: v0: constant { not exists after constant, first before v: constant },
+    last values: last_v: _ { not exists before _ },
+    not exists parent element if | while | "if-exp" | assert | "elif-else-clause"
+} where v.field_index = v0.field_index + 1
+  and (
+      v0.text in ["False", "None"]
+      or (v0.numeric_float = 0 and v0.numeric_value = 0)
+      or (v0.numeric_float = 1 and v0.numeric_digits excludes "[1-9]")
+      or v0.string_decoded = ""
+  )
+  and (
+      v.text = "True"
+      or v.text = "..."
+      or v.numeric_value != 0
+      or (v.numeric_float = 1 and v.numeric_digits matches "[1-9]")
+      or (v.numeric_digits matches "[1-9]" and v.numeric_digits matches "[jJ]$")
+      or v.string_decoded != ""
+  );
+emit span(v0, last_v) suppress comments("SIM222") from "python/ruff/noqa-directives";

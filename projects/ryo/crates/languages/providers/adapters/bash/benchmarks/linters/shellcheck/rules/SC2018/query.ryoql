@@ -1,0 +1,9 @@
+match c: command {
+    argument: arg: word where arg.static_name = "a-z"
+} where c.static_name = "tr";
+emit arg suppress comments("SC2018") from "bash/shellcheck/shellcheck-directives";
+
+match c: command {
+    argument: arg: string | "raw-string" where arg.string_decoded = "a-z"
+} where c.static_name = "tr";
+emit arg suppress comments("SC2018") from "bash/shellcheck/shellcheck-directives";

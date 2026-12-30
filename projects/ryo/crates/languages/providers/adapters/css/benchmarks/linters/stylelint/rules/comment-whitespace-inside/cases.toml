@@ -1,0 +1,34 @@
+[[cases]]
+name = "missing-leading-space"
+files = { "a.css" = "/*hello */\n" }
+expected = [{ file = "a.css", start = 0, end = 10 }]
+
+[[cases]]
+name = "missing-trailing-space"
+files = { "a.css" = "/* hello*/\n" }
+expected = [{ file = "a.css", start = 0, end = 10 }]
+
+[[cases]]
+name = "spaced-comment-ok"
+files = { "a.css" = "/* hello */\n" }
+expected = []
+
+[[cases]]
+name = "bang-banner-comment-ok"
+files = { "a.css" = "/*! license header */\n" }
+expected = []
+
+[[cases]]
+name = "docblock-asterisks-ok"
+files = { "a.css" = "/** docblock comment **/\n" }
+expected = []
+
+[[cases]]
+name = "sourcemap-hash-comment-ok"
+files = { "a.css" = "/*# sourceMappingURL=a.css.map */\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-disable-enable"
+files = { "a.css" = "/* stylelint-disable comment-whitespace-inside */\n/*hello */\n/* stylelint-enable comment-whitespace-inside */\n" }
+expected = []

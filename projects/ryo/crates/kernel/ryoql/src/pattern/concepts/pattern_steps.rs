@@ -1,0 +1,4 @@
+//! Private sub-concept for single-node zipper transitions of iterative `WrittenPattern` cloning.
+pub(in crate::pattern) mod schema;
+#[cfg(test)]
+mod schema_test;

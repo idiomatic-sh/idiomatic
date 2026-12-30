@@ -1,0 +1,7 @@
+match p: pair {
+    value: a: array {
+        count(has string) > 5
+    }
+} where p.file matches "(?:^|/)Cargo\.toml$"
+  and p.qualified_name = "package.keywords";
+emit a;

@@ -1,0 +1,24 @@
+[[cases]]
+name = "alias-beside-nominal"
+files = { "src/greeting/types.rs" = "struct Marker;\ntype Count = usize;\n" }
+expected = [{ file = "src/greeting/types.rs", start = 15, end = 34 }]
+
+[[cases]]
+name = "error-alias"
+files = { "src/greeting/errors.rs" = "pub struct ParseError;\ntype Failure = ParseError;\n" }
+expected = [{ file = "src/greeting/errors.rs", start = 23, end = 49 }]
+
+[[cases]]
+name = "inline-module-alias"
+files = { "src/greeting/types.rs" = "mod values { pub type Count = usize; }\n" }
+expected = [{ file = "src/greeting/types.rs", start = 13, end = 36 }]
+
+[[cases]]
+name = "associated-types"
+files = { "src/greeting/types.rs" = "pub struct Count(pub usize);\npub trait Protocol {\n    type Output;\n}\nimpl Protocol for Count {\n    type Output = Count;\n}\n" }
+expected = []
+
+[[cases]]
+name = "function-pointer-alias"
+files = { "src/greeting/types.rs" = "pub struct Row;\npub struct Failure;\npub type Builder = fn() -> Result<Vec<Row>, Failure>;\npub type Builders = Vec<fn() -> Row>;\n" }
+expected = [{ file = "src/greeting/types.rs", start = 90, end = 127 }]

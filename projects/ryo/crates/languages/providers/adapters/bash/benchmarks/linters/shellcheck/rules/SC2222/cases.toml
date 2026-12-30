@@ -1,0 +1,17 @@
+[[cases]]
+name = "shadowed-case-pattern"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ncase \"$1\" in\n  a) echo 1 ;;\n  a) echo 2 ;;\nesac\n" }
+expected = [{ rule = "SC2222", file = "case.sh", start = 42, end = 43 }]
+
+[[cases]]
+name = "distinct-case-patterns-negative"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ncase \"$1\" in\n  a) echo 1 ;;\n  b) echo 2 ;;\nesac\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "case.sh" = "#!/bin/bash\ncase \"$1\" in\n  a) echo 1 ;;\n  # shellcheck disable=SC2222\n  a) echo 2 ;;\nesac\n" }
+expected = []

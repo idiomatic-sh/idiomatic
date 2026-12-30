@@ -1,0 +1,72 @@
+const TYPE_CHECKS = ["builtins.isinstance", "builtins.issubclass", "builtins.callable"];
+
+const NON_TYPE_ERRORS = [
+    "builtins.ArithmeticError", "builtins.AssertionError", "builtins.AttributeError",
+    "builtins.BufferError", "builtins.EOFError", "builtins.Exception",
+    "builtins.ImportError", "builtins.LookupError", "builtins.MemoryError",
+    "builtins.NameError", "builtins.ReferenceError", "builtins.RuntimeError",
+    "builtins.SyntaxError", "builtins.SystemError", "builtins.ValueError"
+];
+
+pattern type_check_test = call { func: tf: name | attribute where tf.qualified_name in @TYPE_CHECKS }
+                        | "unary-op" | "bool-op" { contains call { func: tf: name | attribute where tf.qualified_name in @TYPE_CHECKS } };
+
+pattern non_type_exc = e: name | attribute where e.qualified_name in @NON_TYPE_ERRORS and e.binding_state = "builtin"
+                     | call { func: e: name | attribute where e.qualified_name in @NON_TYPE_ERRORS and e.binding_state = "builtin" };
+
+match i: if {
+    test: @type_check_test,
+    body: r: raise { exc: @non_type_exc, not exists after return }
+};
+emit r suppress comments("TRY004") from "python/ruff/noqa-directives";
+
+match r: raise {
+    exc: @non_type_exc,
+    not exists after return,
+    parent el: element "elif-else-clause" {
+        not exists after element "elif-else-clause",
+        parent i: if { test: @type_check_test }
+    }
+} where el.text starts_with "else";
+emit r suppress comments("TRY004") from "python/ruff/noqa-directives";
+
+match r: raise {
+    exc: @non_type_exc,
+    not exists after return,
+    parent el: element "elif-else-clause" {
+        parent i: if {
+            contains outside("function-def" | "async-function-def" | "class-def") tc: @type_check_test {
+                parent tc_el: element "elif-else-clause"
+            }
+        }
+    }
+} where el.text starts_with "elif" and tc_el.start = el.start and tc.start < r.start;
+emit r suppress comments("TRY004") from "python/ruff/noqa-directives";
+
+match r: raise {
+    exc: @non_type_exc,
+    not exists after return,
+    parent el: element "elif-else-clause" {
+        parent i: if {
+            test: call { func: tf: name | attribute where tf.qualified_name in @TYPE_CHECKS },
+            orelse: prev_el: element "elif-else-clause" {
+                has tc2: call { func: tf2: name | attribute where tf2.qualified_name in @TYPE_CHECKS }
+            }
+        }
+    }
+} where el.text starts_with "else" and prev_el.start < el.start;
+emit r suppress comments("TRY004") from "python/ruff/noqa-directives";
+
+match outer_if: if {
+    test: except call | "unary-op" | "bool-op",
+    contains outside("function-def" | "async-function-def" | "class-def") r: raise
+};
+exclude r;
+
+match i: if {
+    first body: prev: except "function-def" | "async-function-def" | "class-def" {
+        contains outside("function-def" | "async-function-def" | "class-def" | lambda) return
+    },
+    body: r: raise
+} where prev.start < r.start;
+exclude r;

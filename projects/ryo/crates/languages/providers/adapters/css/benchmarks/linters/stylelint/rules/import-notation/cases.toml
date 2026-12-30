@@ -1,0 +1,14 @@
+[[cases]]
+name = "string-import"
+files = { "a.css" = "@import \"foo.css\";\n" }
+expected = [{ file = "a.css", start = 8, end = 17 }]
+
+[[cases]]
+name = "url-function-import-ok"
+files = { "a.css" = "@import url(\"foo.css\");\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-same-line"
+files = { "a.css" = "@import \"foo.css\"; /* stylelint-disable-line import-notation */\n" }
+expected = []

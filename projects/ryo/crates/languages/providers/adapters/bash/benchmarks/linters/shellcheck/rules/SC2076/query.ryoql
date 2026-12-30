@@ -1,0 +1,4 @@
+match b: "binary-expression" {
+    right: rhs: string | "raw-string"
+} where b.static_name = "=~";
+emit rhs suppress comments("SC2076") from "bash/shellcheck/shellcheck-directives";

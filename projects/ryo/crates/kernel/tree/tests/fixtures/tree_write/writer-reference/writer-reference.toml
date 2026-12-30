@@ -1,7 +1,0 @@
-[[samples]]
-elements = 256
-allocation_requests = 16
-
-[[samples]]
-elements = 1024
-allocation_requests = 20

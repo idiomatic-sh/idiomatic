@@ -1,0 +1,39 @@
+# Note: Credo 1.7.19 `PreferUnquotedAtoms` matches 2/4-tuple `:elixir_tokenizer.tokenize/3` results and misses the 6-tuple returned by Elixir 1.18; Ryo enforces the true Elixir unquoted-atom semantics.
+[[cases]]
+name = "unnecessarily-quoted-atom-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    :"hello_world"
+  end
+end
+""" }
+expected = [
+  { rule = "readability-prefer-unquoted-atoms", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "quoted-atom-with-spaces-or-interpolation-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(x) do
+    a = :"hello world"
+    b = :"foo-#{x}"
+    c = :normal_atom
+    {a, b, c}
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    # credo:disable-for-next-line Credo.Check.Readability.PreferUnquotedAtoms
+    :"hello_world"
+  end
+end
+""" }
+expected = []

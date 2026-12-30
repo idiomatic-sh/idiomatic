@@ -1,0 +1,6 @@
+match e: emphasis {
+    has d: token "emphasis-delim",
+    not exists prev prv: text where prv.end = e.start and prv.static_name matches "[A-Za-z0-9_]$",
+    not exists next nxt: text where nxt.start = e.end and nxt.static_name matches "^[A-Za-z0-9_]"
+} where d.text != first_in_file(d.text);
+emit d suppress comments("MD049", "emphasis-style") from "markdown/markdownlint/directives";

@@ -1,0 +1,23 @@
+[[cases]]
+name = "foldr-append-empty"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf = foldr (++) []\n" }
+expected = [{ rule = "use-concat", file = "Case.hs", start = 22, end = 35 }]
+
+[[cases]]
+name = "foldr-append-empty-str"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf = foldr (++) \"\"\n" }
+expected = [{ rule = "use-concat", file = "Case.hs", start = 22, end = 35 }]
+
+[[cases]]
+name = "negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nf = foldr (++) \"x\"\n" }
+expected = []
+
+[[cases]]
+name = "ignored"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Use concat\" #-}\nmodule Case where\nf = foldr (++) []\n" }
+expected = []

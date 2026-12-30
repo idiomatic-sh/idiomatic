@@ -1,83 +1,75 @@
-//! Contract for the unified `query` inbound use case.
+//! Public contracts for compiling and executing single-file, streaming, and multi-file queries.
 
 use super::errors::QueryError;
 use super::types::{
-    BatchQueryOutcomes, BatchQueryRequest, BatchQueryRequests, QueryBatchReport,
-    QueryBuildIdentity, QueryCacheKeepOutcome, QueryCacheSnapshot, QueryKeptScopes, QueryReport,
-    RunReport, RunRequest, SessionReportOutput,
+    BatchPath, CompileMultiRequest, CompilePackRequest, CompiledMultiPack, CompiledPack,
+    FileDelivery, FileHitChunk, FileIndex, LoadedSourceFile, MultiFileReport, MultiFileRequest,
+    QueryReport, QueryRequest, StreamQueryReport, StreamQueryRequest,
 };
-use ryo_engine::rule_budget::types::BudgetCheck;
 
-/// Executes RyoQL queries, multi-slot query batches, tabular row projections, budget probes, and
-/// session reporting over repository corpora.
-pub trait QueryUseCase: Send + Sync {
-    /// Runs one [`BatchQueryRequest`] through the query workflow and returns its report or error.
+/// On-demand per-file loader invoked by streaming workers inside the engine's in-flight byte budget.
+pub trait FileLoaderServicePort: Send + Sync {
+    /// Load raw source bytes and file-context metadata for `(index, path)`.
     ///
     /// # Errors
-    ///
-    /// Returns [`QueryError`] on admission, language, parameter, host-table, corpus, or execution
-    /// failures.
-    fn query(&self, request: BatchQueryRequest) -> Result<QueryReport, QueryError>;
+    /// Return [`QueryError::LoaderFailed`] to abort batch execution cleanly.
+    fn load_file(&self, index: FileIndex, path: &BatchPath)
+    -> Result<LoadedSourceFile, QueryError>;
+}
 
-    /// Runs every request in `requests` as one coordinated job and answers one `Result` per slot
-    /// in original request order.
-    fn query_batch(&self, requests: BatchQueryRequests) -> BatchQueryOutcomes<QueryError>;
-
-    /// Runs every request in `requests` as one coordinated job and returns both per-slot results
-    /// and the typed per-round [`QueryBatchReport::round_tally`] even when all slots fail.
-    fn query_batch_with_tally(&self, requests: BatchQueryRequests) -> QueryBatchReport<QueryError>;
-
-    /// Runs `request.queries` over `request.root` under the configured memory budget, retaining
-    /// every row count in `total` and up to `request.limit` rows in `rows`.
+/// Thread-safe per-file streaming findings sink receiving bounded mid-file chunks and completed files.
+pub trait QuerySinkServicePort: Send + Sync {
+    /// Consume one bounded mid-file chunk of finalized hits for `file_index` before file completion.
     ///
     /// # Errors
-    ///
-    /// Returns [`QueryError`] on non-text root paths, refused queries, corpus or memory I/O
-    /// errors, memory budget violations, or evaluation failures.
-    fn rows(&self, request: RunRequest) -> Result<RunReport, QueryError>;
+    /// Return [`QueryError::SinkFailed`] to abort batch execution cleanly.
+    fn on_file_chunk(
+        &self,
+        file_index: FileIndex,
+        hits: FileHitChunk<'_>,
+    ) -> Result<(), QueryError>;
 
-    /// Evaluates current resident memory against the configured run memory limit.
+    /// Consume one completed file's acceptance, remaining tail hits, diagnostics, and per-file counters.
     ///
     /// # Errors
-    ///
-    /// Returns [`QueryError::Io`] naming [`super::types::FailedPort::Memory`] when host memory
-    /// cannot be probed.
-    fn check_budget(&self) -> Result<BudgetCheck, QueryError>;
+    /// Return [`QueryError::SinkFailed`] to abort batch execution cleanly.
+    fn on_file(&self, delivery: FileDelivery) -> Result<(), QueryError>;
+}
 
-    /// Returns the cumulative session report line produced by the bound session reporter.
-    fn session_report(&self) -> SessionReportOutput;
+/// Primary inbound contract compiling and executing single-file, streaming, and 2-stage queries.
+pub trait QueryUseCase {
+    /// On-demand streaming file loader handle injected at workflow composition.
+    type Loader: FileLoaderServicePort;
+    /// Streaming per-file findings sink handle injected at workflow composition.
+    type Sink: QuerySinkServicePort;
 
-    /// Reads the current persisted findings snapshot directly from the configured cache adapter.
+    /// Compile a Stage-1 rule pack or pre-lowered match plans against the bound language provider.
     ///
     /// # Errors
-    ///
-    /// Returns [`QueryError::Io`] naming [`super::types::FailedPort::Cache`] when the underlying
-    /// cache store cannot be accessed or its build identity cannot be resolved.
-    fn cache_read(&self) -> Result<QueryCacheSnapshot, QueryError>;
+    /// Returns [`QueryError`] on invalid specs, planning errors, or compilation errors.
+    fn compile(&self, request: CompilePackRequest) -> Result<CompiledPack, QueryError>;
 
-    /// Persists `scopes` into the configured cache adapter (file, memory, or discard).
+    /// Compile a 2-stage multi-file pack or pre-lowered query plan against the bound provider.
     ///
     /// # Errors
-    ///
-    /// Returns [`QueryError::Io`] naming [`super::types::FailedPort::Cache`] when the underlying
-    /// cache store cannot be written, synced, or identified.
-    fn cache_keep(&self, scopes: QueryKeptScopes) -> Result<QueryCacheKeepOutcome, QueryError>;
+    /// Returns [`QueryError`] on invalid specs, schema collisions, planning, or compilation errors.
+    fn compile_multi(&self, request: CompileMultiRequest) -> Result<CompiledMultiPack, QueryError>;
 
-    /// Returns the resolved binary build identity status scoping the configured cache store
-    /// (`Tagged` for file-backed caches, `Unscoped` for in-memory and discard caches).
+    /// Evaluate an in-memory batch of source files against `request.program`.
     ///
     /// # Errors
-    ///
-    /// Returns [`QueryError::Io`] naming [`super::types::FailedPort::Cache`] when a file-backed
-    /// cache's build identity could not be resolved.
-    fn cache_build_identity(&self) -> Result<QueryBuildIdentity, QueryError>;
+    /// Returns [`QueryError`] on empty input, walk failure, cache error, or worker panic.
+    fn query(&self, request: QueryRequest) -> Result<QueryReport, QueryError>;
 
-    /// Dispatches a real probe through the configured worker scheduler to prove pool
-    /// initialization and execution succeed.
+    /// Stream every file's findings through the injected `Sink`, loading bytes via `Loader`.
     ///
     /// # Errors
+    /// Returns [`QueryError`] on empty input, loader/sink/walk/cache error, or worker panic.
+    fn query_stream(&self, request: StreamQueryRequest) -> Result<StreamQueryReport, QueryError>;
+
+    /// Execute Stage-1 matching/extraction and Stage-2 cross-file comparison over `request.files`.
     ///
-    /// Returns [`QueryError::Execution`] if the configured scheduler is unavailable or fails to
-    /// initialize or run work.
-    fn verify_scheduler(&self) -> Result<(), QueryError>;
+    /// # Errors
+    /// Returns [`QueryError`] on hosted validation, Stage-1 walk/panic, or Stage-2 errors.
+    fn query_multi(&self, request: MultiFileRequest) -> Result<MultiFileReport, QueryError>;
 }

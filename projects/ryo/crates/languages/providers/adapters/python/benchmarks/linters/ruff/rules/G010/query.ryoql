@@ -1,0 +1,40 @@
+match f: name {
+    parent call
+} where f.qualified_name = "logging.warn";
+emit f suppress comments("G010") from "python/ruff/noqa-directives";
+
+match a: attribute {
+    attr: t: element identifier,
+    parent call
+} where a.qualified_name = "logging.warn";
+emit t suppress comments("G010") from "python/ruff/noqa-directives";
+
+match a: attribute {
+    attr: t: element identifier where t.text = "warn",
+    value: v: name | attribute,
+    parent call
+} where a.static_name = "warn" and v.qualified_name in ["logging", "flask.current_app.logger"];
+emit t suppress comments("G010") from "python/ruff/noqa-directives";
+
+match a: attribute {
+    attr: t: element identifier where t.text = "warn",
+    value: call { func: cf: name | attribute },
+    parent call
+} where a.static_name = "warn" and cf.qualified_name in ["logging.getLogger", "logging.Logger"];
+emit t suppress comments("G010") from "python/ruff/noqa-directives";
+
+match a: attribute {
+    attr: t: element identifier where t.text = "warn",
+    value: v: name | attribute,
+    parent call
+} where a.static_name = "warn"
+  and v.static_name matches "^(?:log.*|.*logger|.*logging|LOG.*|.*LOGGER|.*LOGGING)$";
+emit t suppress comments("G010") from "python/ruff/noqa-directives";
+
+match a: attribute {
+    attr: t: element identifier where t.text = "warn",
+    value: v: name | attribute,
+    parent call
+} where a.static_name = "warn"
+  and v.qualified_name not in ["logging", "flask.current_app.logger"];
+exclude t;

@@ -1,0 +1,7 @@
+match f: "function-call" {
+    argument: n: "number-lit",
+    count(argument: "number-lit") = 1,
+    not exists argument: except "number-lit"
+} where f.static_name matches "(?i)^count$"
+  and n.static_name in ["0", "1"];
+emit f suppress comments("CV04") from "sql/sqlfluff/sqlfluff-directives";

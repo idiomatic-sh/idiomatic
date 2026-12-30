@@ -1,0 +1,9 @@
+pattern destructure = "assignment-expression" { left: "array-pattern" | "object-pattern" { contains n: identifier } };
+match "assignment-expression" | "for-in-statement" | "for-of-statement" { left: n: identifier } where n.binding_state = "builtin" and n.binding_access != "read";
+emit n suppress comments("no-global-assign") from "typescript/oxlint/eslint-directives";
+
+match "update-expression" { argument: n: identifier } where n.binding_state = "builtin" and n.binding_access != "read";
+emit n suppress comments("no-global-assign") from "typescript/oxlint/eslint-directives";
+
+match @destructure where n.binding_state = "builtin" and n.binding_access != "read";
+emit n suppress comments("no-global-assign") from "typescript/oxlint/eslint-directives";

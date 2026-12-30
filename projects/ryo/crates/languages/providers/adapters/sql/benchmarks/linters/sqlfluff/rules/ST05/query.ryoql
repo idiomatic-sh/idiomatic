@@ -1,0 +1,4 @@
+match d: "derived-table" {
+    parent join
+};
+emit d suppress comments("ST05") from "sql/sqlfluff/sqlfluff-directives";

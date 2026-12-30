@@ -1,0 +1,35 @@
+[[cases]]
+name = "single-pipe-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(s) do
+    s |> String.trim()
+  end
+end
+""" }
+expected = [
+  { rule = "readability-single-pipe", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "multi-step-pipe-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(s) do
+    s |> String.trim() |> String.downcase()
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(s) do
+    # credo:disable-for-next-line Credo.Check.Readability.SinglePipe
+    s |> String.trim()
+  end
+end
+""" }
+expected = []

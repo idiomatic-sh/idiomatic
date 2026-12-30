@@ -1,0 +1,29 @@
+corpus_revision = "local"
+engine_revision = "local"
+producer = "Component replay registry for the canonical DirectTree Haskell provider."
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "399a696dc07b79f74be5af584bc5cce043bfbdf6bf7bda255b27dc7c09a4bd01"
+
+[components]
+"labels.names" = "src/domain/labels/service.rs"
+"node.field_code" = "src/domain/node/service.rs"
+"syntax.vocabulary" = "src/domain/syntax/service.rs"
+"walk.open_tree" = "src/inbound/use_cases/walk/use_case.rs"
+"ts_tree.open_tree" = "src/outbound/syntax_tree/adapters/ts_tree/adapter.rs"
+
+[operations]
+"labels.names" = 1
+"node.field_code" = 1
+"syntax.vocabulary" = 1
+"walk.open_tree" = 1
+"ts_tree.open_tree" = 1
+
+[expected_outputs]
+"labels.names" = ["expected.txt"]
+"node.field_code" = ["expected.txt"]
+"syntax.vocabulary" = ["expected.txt"]
+"walk.open_tree" = ["expected.txt"]
+"ts_tree.open_tree" = ["expected.txt"]

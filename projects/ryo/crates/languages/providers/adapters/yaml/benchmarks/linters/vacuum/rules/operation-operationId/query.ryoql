@@ -1,0 +1,24 @@
+match op: "block-mapping-pair" | "flow-pair" {
+    parent "block-mapping" | "flow-mapping" {
+        parent "block-node" | "flow-node" {
+            parent "block-mapping-pair" | "flow-pair" {
+                parent "block-mapping" | "flow-mapping" {
+                    parent "block-node" | "flow-node" {
+                        parent paths_p: "block-mapping-pair" | "flow-pair" {
+                            parent "block-mapping" | "flow-mapping" { parent "block-node" | "flow-node" { parent "document" } }
+                        } where paths_p.static_name = "paths"
+                    }
+                }
+            }
+        }
+    },
+    key: k: "flow-node" | "block-node",
+    value: "block-node" | "flow-node" {
+        has "block-mapping" | "flow-mapping" {
+            not exists has oid: "block-mapping-pair" | "flow-pair" {
+                value: v: "flow-node" | "block-node" where v.string_decoded != ""
+            } where oid.static_name = "operationId"
+        }
+    }
+} where op.static_name in ["get", "put", "post", "delete", "options", "head", "patch", "trace"];
+emit k;

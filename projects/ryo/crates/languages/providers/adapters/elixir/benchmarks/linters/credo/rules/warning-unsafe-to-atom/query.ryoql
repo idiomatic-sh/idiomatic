@@ -1,0 +1,11 @@
+match c: call {
+    not exists ancestor u: "unary-operator" where u.op = "@",
+    not exists ancestor unq: call where unq.static_name = "unquote"
+} where c.static_name in ["to_atom", "concat", "binary_to_atom", "list_to_atom"] and c.qualified_name in [
+    "String.to_atom",
+    "List.to_atom",
+    "Module.concat",
+    ":erlang.binary_to_atom",
+    ":erlang.list_to_atom"
+];
+emit c suppress comments("Credo.Check.Warning.UnsafeToAtom") from "elixir/credo/credo-directives";

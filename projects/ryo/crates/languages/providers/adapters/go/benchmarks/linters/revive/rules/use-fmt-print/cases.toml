@@ -1,0 +1,24 @@
+[[cases]]
+name = "builtin-print"
+files = { "a.go" = "package p\n\nfunc f() { print(\"hi\") }\n" }
+expected = [{ file = "a.go", start = 22, end = 33 }]
+
+[[cases]]
+name = "builtin-println"
+files = { "a.go" = "package p\n\nfunc f() { println(\"hi\") }\n" }
+expected = [{ file = "a.go", start = 22, end = 35 }]
+
+[[cases]]
+name = "shadowed-print-ok"
+files = { "a.go" = "package p\n\nfunc f(print func(string)) { print(\"hi\") }\n" }
+expected = []
+
+[[cases]]
+name = "fmt-println-ok"
+files = { "a.go" = "package p\n\nimport \"fmt\"\n\nfunc f() { fmt.Println(\"hi\") }\n" }
+expected = []
+
+[[cases]]
+name = "suppressed-by-directive"
+files = { "a.go" = "package p\n\nfunc f() {\n\t//revive:disable-next-line:use-fmt-print\n\tprintln(\"hi\")\n}\n" }
+expected = []

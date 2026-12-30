@@ -1,0 +1,4 @@
+match c: call {
+    ancestor "rescue-block"
+} where c.static_name = "raise" and c.qualified_name = "Kernel.raise";
+emit c suppress comments("Credo.Check.Warning.RaiseInsideRescue") from "elixir/credo/credo-directives";

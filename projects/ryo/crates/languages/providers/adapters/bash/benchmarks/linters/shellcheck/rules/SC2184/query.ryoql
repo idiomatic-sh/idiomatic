@@ -1,0 +1,11 @@
+match u: "unset-command" {
+    contains s: subscript
+};
+emit s suppress comments("SC2184") from "bash/shellcheck/shellcheck-directives";
+
+match u: "unset-command" {
+    has arg: word | concatenation {
+        contains tok: token _ where tok.text matches "[\[*?]"
+    }
+};
+emit arg suppress comments("SC2184") from "bash/shellcheck/shellcheck-directives";

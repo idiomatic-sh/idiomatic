@@ -1,0 +1,4 @@
+match f: "function" {
+    has token "comma-token"
+} where f.static_name matches "(?i)^(?:rgb|rgba|hsl|hsla)$";
+emit f suppress comments("color-function-notation") from "css/stylelint/stylelint-directives";

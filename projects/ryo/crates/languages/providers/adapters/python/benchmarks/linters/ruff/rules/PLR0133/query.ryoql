@@ -1,0 +1,11 @@
+match compare {
+    left: a: constant,
+    comparators: b: constant
+} where b.field_index = 0;
+emit a suppress comments("PLR0133") from "python/ruff/noqa-directives";
+
+match compare {
+    count(comparators: _) > 1,
+    comparators: a: constant { first before imm: _, first before b: constant }
+} where b.start = imm.start;
+emit a suppress comments("PLR0133") from "python/ruff/noqa-directives";

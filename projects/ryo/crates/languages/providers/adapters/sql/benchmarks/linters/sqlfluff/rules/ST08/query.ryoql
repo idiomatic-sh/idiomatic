@@ -1,0 +1,7 @@
+match s: select {
+    has k: token keyword where k.matches = "(?i)^distinct$",
+    first has item: "select-item" {
+        operand: n: "nested-expr"
+    }
+};
+emit n suppress comments("ST08") from "sql/sqlfluff/sqlfluff-directives";

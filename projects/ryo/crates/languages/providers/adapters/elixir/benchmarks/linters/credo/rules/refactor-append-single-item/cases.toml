@@ -1,0 +1,37 @@
+[[cases]]
+name = "append-single-item-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def add(xs, x) do
+    xs ++ [x]
+  end
+end
+""" }
+expected = [
+  { rule = "refactor-append-single-item", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "prepend-or-multi-item-append-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def add(xs, x, y) do
+    a = [x] ++ xs
+    b = xs ++ [x, y]
+    {a, b}
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def add(xs, x) do
+    # credo:disable-for-next-line Credo.Check.Refactor.AppendSingleItem
+    xs ++ [x]
+  end
+end
+""" }
+expected = []

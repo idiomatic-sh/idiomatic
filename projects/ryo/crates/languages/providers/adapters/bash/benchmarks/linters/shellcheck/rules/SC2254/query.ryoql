@@ -1,0 +1,4 @@
+match e: "simple-expansion" | expansion {
+    parent "case-item"
+};
+emit e suppress comments("SC2254") from "bash/shellcheck/shellcheck-directives";

@@ -1,0 +1,7 @@
+match if {
+    not exists orelse: element _,
+    count(body: _) = 1,
+    body: p: pass,
+    test: t: name | attribute
+} where (t.qualified_name in ["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"] or t.static_name = "TYPE_CHECKING");
+emit p suppress comments("TC005") from "python/ruff/noqa-directives";

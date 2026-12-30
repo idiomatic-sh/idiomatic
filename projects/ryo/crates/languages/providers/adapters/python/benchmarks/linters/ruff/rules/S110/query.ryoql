@@ -1,0 +1,17 @@
+match h: "except-handler" {
+    count(body: pass) = 1,
+    not exists type: _
+};
+emit h suppress comments("S110") from "python/ruff/noqa-directives";
+
+match h: "except-handler" {
+    count(body: pass) = 1,
+    type: t: name | attribute
+} where t.qualified_name in ["builtins.Exception", "builtins.BaseException"];
+emit h suppress comments("S110") from "python/ruff/noqa-directives";
+
+match h: "except-handler" {
+    count(body: pass) = 1,
+    type: tuple { elts: t: name | attribute }
+} where t.qualified_name in ["builtins.Exception", "builtins.BaseException"];
+emit h suppress comments("S110") from "python/ruff/noqa-directives";

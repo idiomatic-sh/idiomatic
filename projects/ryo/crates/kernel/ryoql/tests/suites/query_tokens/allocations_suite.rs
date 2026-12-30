@@ -1,2 +1,2 @@
 //! Native allocations suite.
-mod allocations;
+pub(crate) mod allocations;

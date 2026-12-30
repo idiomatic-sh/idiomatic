@@ -1,0 +1,9 @@
+version = 1
+parents = ["9b868ef064c30a8bdcb67a21bc499aaa3deb48befe3e23dc975cc05b3d0429c5"]
+
+[[perf]]
+reasons = ["seed canonical P3 execute 0-byte/0-block DHAT baseline"]
+records = [
+  { tool = "memory-allocation", benchmark = "execute", measure = "max-bytes", best = 0.0 },
+  { tool = "memory-allocation", benchmark = "execute", measure = "total-blocks", best = 0.0 },
+]

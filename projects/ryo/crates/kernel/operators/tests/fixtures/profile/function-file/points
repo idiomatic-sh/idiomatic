@@ -1,6 +1,0 @@
-operators.fill
-operators.kernel.select
-operators.prepare
-operators.prepare.select
-operators.run
-operators.stop

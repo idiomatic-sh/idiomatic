@@ -1,0 +1,2 @@
+match c: command where c.static_name = "egrep";
+emit c suppress comments("SC2196") from "bash/shellcheck/shellcheck-directives";

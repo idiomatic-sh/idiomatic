@@ -1,0 +1,19 @@
+[[cases]]
+name = "bare-union"
+files = { "a.sql" = "SELECT a FROM t UNION SELECT a FROM u;\n" }
+expected = [{ file = "a.sql", start = 0, end = 37 }]
+
+[[cases]]
+name = "union-all-ok"
+files = { "a.sql" = "SELECT a FROM t UNION ALL SELECT a FROM u;\n" }
+expected = []
+
+[[cases]]
+name = "union-distinct-ok"
+files = { "a.sql" = "SELECT a FROM t UNION DISTINCT SELECT a FROM u;\n" }
+expected = []
+
+[[cases]]
+name = "noqa-suppressed"
+files = { "a.sql" = "SELECT a FROM t UNION SELECT a FROM u; -- noqa: AM02\n" }
+expected = []

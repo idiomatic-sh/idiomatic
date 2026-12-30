@@ -1,0 +1,17 @@
+[[cases]]
+name = "catMaybes-of-nubOrd"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo xs = catMaybes (nubOrd xs)\n" }
+expected = [{ rule = "move-nub-ord-out", file = "Case.hs", start = 27, end = 48 }]
+
+[[cases]]
+name = "nubOrd-outer-negative"
+comparison = "full"
+files = { "Case.hs" = "module Case where\nfoo xs = nubOrd (catMaybes xs)\n" }
+expected = []
+
+[[cases]]
+name = "suppressed"
+comparison = "full"
+files = { "Case.hs" = "{-# HLINT ignore \"Move nubOrd out\" #-}\nmodule Case where\nfoo xs = catMaybes (nubOrd xs)\n" }
+expected = []

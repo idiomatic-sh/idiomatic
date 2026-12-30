@@ -1,0 +1,10 @@
+match m: module {
+    contains c: token comment where c.matches = "^#!"
+} where c.start > 0;
+emit c suppress comments("EXE005") from "python/ruff/noqa-directives";
+
+match module {
+    first has ws: token whitespace | nl where ws.matches = "^[ \t\r\n\x0c]+$",
+    has c: token comment where c.matches = "^#!"
+} where ws.start = 0 and c.start > 0 and between(ws, c) matches "^[ \t\r\n\x0c]*$";
+exclude c;

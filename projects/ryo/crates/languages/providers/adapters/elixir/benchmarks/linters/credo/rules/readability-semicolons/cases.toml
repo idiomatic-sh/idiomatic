@@ -1,0 +1,37 @@
+[[cases]]
+name = "semicolon-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    a = 1; b = 2
+    a + b
+  end
+end
+""" }
+expected = [
+  { rule = "readability-semicolons", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "newlines-and-string-semicolon-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    "a;b"
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run do
+    # credo:disable-for-next-line Credo.Check.Readability.Semicolons
+    a = 1; b = 2
+    a + b
+  end
+end
+""" }
+expected = []

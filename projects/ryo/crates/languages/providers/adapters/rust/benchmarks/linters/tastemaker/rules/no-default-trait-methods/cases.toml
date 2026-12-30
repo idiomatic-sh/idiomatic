@@ -1,0 +1,14 @@
+[[cases]]
+name = "default-method"
+files = { "src/lib.rs" = "pub trait Language {\n    fn name(&self) -> usize;\n\n    fn kinds(&self) -> usize {\n        0\n    }\n}\n" }
+expected = [{ file = "src/lib.rs", start = 55, end = 97 }]
+
+[[cases]]
+name = "required-methods"
+files = { "src/lib.rs" = "pub trait Language {\n    fn name(&self) -> usize;\n    fn kinds(&self) -> usize;\n}\n" }
+expected = []
+
+[[cases]]
+name = "impl-body"
+files = { "src/lib.rs" = "pub trait Language {\n    fn name(&self) -> usize;\n}\npub struct Rust;\nimpl Language for Rust {\n    fn name(&self) -> usize { 1 }\n}\n" }
+expected = []

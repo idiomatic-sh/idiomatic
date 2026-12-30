@@ -1,0 +1,2 @@
+match c: call { func: f: name | attribute } where f.qualified_name = "datetime.date.fromtimestamp";
+emit c suppress comments("DTZ012") from "python/ruff/noqa-directives";

@@ -1,0 +1,6 @@
+match l: line outside("string", "sigil")
+    where len(l.text) > 120
+      and l.text excludes "^\s*(?:def|defp|defmacro|defmacrop|defmodule|defprotocol|defimpl)\b"
+      and l.text excludes "\x22"
+      and l.text excludes "https?://";
+emit l suppress comments("Credo.Check.Readability.MaxLineLength") from "elixir/credo/credo-directives";

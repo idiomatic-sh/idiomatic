@@ -1,0 +1,16 @@
+language = "go"
+
+[[projects]]
+name = "kubernetes"
+repository = "https://github.com/kubernetes/kubernetes.git"
+revision = "83ac48fc3a61a6e5a05246f1b1f73147d353c33c"
+
+[[projects]]
+name = "go"
+repository = "https://github.com/golang/go.git"
+revision = "9affd0ffedd88def8409d99a04ac54a53fec1dc1"
+
+[[projects]]
+name = "cockroach"
+repository = "https://github.com/cockroachdb/cockroach.git"
+revision = "11147ab57483aac4cbd8bf18193ff0492f409db6"

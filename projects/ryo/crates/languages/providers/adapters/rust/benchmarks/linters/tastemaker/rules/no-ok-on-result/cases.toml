@@ -1,0 +1,34 @@
+[[cases]]
+name = "image-that-does-not-decode"
+files = { "src/code.rs" = "pub struct Image;\npub fn image(bytes: &[u8]) -> Option<Image> {\n    Image::try_from(bytes).ok()\n}\n" }
+expected = [{ file = "src/code.rs", start = 68, end = 95 }]
+
+[[cases]]
+name = "entries-filtered-by-result-ok"
+files = { "src/code.rs" = "pub fn names(directory: &std::path::Path) -> std::io::Result<Vec<std::path::PathBuf>> {\n    Ok(std::fs::read_dir(directory)?\n        .filter_map(Result::ok)\n        .map(|entry| entry.path())\n        .collect())\n}\n" }
+expected = [{ file = "src/code.rs", start = 145, end = 155 }]
+
+[[cases]]
+name = "errors-propagated"
+files = { "src/code.rs" = "pub fn read(path: &std::path::Path) -> std::io::Result<Option<String>> {\n    match std::fs::read_to_string(path) {\n        Ok(text) => Ok(Some(text)),\n        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),\n        Err(error) => Err(error),\n    }\n}\npub fn ok_or(value: Option<u8>) -> Result<u8, ()> {\n    value.ok_or(())\n}\n" }
+expected = []
+
+[[cases]]
+name = "skip-invalid-record"
+files = { "src/code.rs" = "pub fn total(rows: &[&str]) -> u64 {\n    let mut sum = 0;\n    'rows: for row in rows {\n        let Ok(value) = row.parse::<u64>() else { continue };\n        let Result::Ok(next) = u32::try_from(value) else { continue 'rows; };\n        sum += u64::from(next);\n    }\n    sum\n}\n" }
+expected = [{ file = "src/code.rs", start = 99, end = 108 }, { file = "src/code.rs", start = 161, end = 177 }]
+
+[[cases]]
+name = "early-return"
+files = { "src/code.rs" = "pub fn size(path: &std::path::Path) -> usize {\n    let std::result::Result::Ok(bytes) = std::fs::read(path) else {\n        return 0;\n    };\n    bytes.len()\n}\npub fn remove(path: &std::path::Path) {\n    let Ok(()) = std::fs::remove_file(path) else { return };\n}\n" }
+expected = [{ file = "src/code.rs", start = 55, end = 85 }, { file = "src/code.rs", start = 206, end = 212 }]
+
+[[cases]]
+name = "result-aliases"
+files = { "src/code.rs" = "use std::result::Result as R;\nfn read(r: R<u8, ()>) -> Option<u8> {\n    let R::Ok(v) = r else { return None };\n    let _ = R::ok(r);\n    let _ = <Result<u8, ()>>::ok(r);\n    let _ = r.r#ok();\n    let _ = Result::<u8, ()>::ok(r);\n    [r].into_iter().filter_map(R::ok).next().or(Some(v))\n}\n" }
+expected = [{ file = "src/code.rs", start = 76, end = 84 }, { file = "src/code.rs", start = 123, end = 128 }, { file = "src/code.rs", start = 145, end = 165 }, { file = "src/code.rs", start = 182, end = 190 }, { file = "src/code.rs", start = 204, end = 224 }, { file = "src/code.rs", start = 260, end = 265 }]
+
+[[cases]]
+name = "explicit-errors"
+files = { "src/code.rs" = "fn propagate(r: Result<u8, ()>) -> Result<u8, ()> {\n    let Ok(v) = r else { return Err(()); };\n    let Ok(_) = r else { return Result::Err(()); };\n    Ok(v)\n}\n" }
+expected = []

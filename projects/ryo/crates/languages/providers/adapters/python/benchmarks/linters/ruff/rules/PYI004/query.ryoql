@@ -1,0 +1,67 @@
+match c: compare {
+    count(comparators: _) = 1,
+    left: v: name | attribute,
+    comparators: tuple {
+        count(elts: _) > 2,
+        not exists elts: except constant,
+        not exists elts: e: constant where e.text in ["True", "False", "None", "..."]
+    },
+    parent if
+} where c.file matches "\.pyi$" and v.qualified_name = "sys.version_info";
+emit c suppress comments("PYI004") from "python/ruff/noqa-directives";
+
+match c: compare {
+    count(comparators: _) = 1,
+    left: v: name | attribute,
+    comparators: tuple {
+        count(elts: _) > 2,
+        not exists elts: except constant,
+        not exists elts: e: constant where e.text in ["True", "False", "None", "..."]
+    },
+    parent "bool-op" { parent if }
+} where c.file matches "\.pyi$" and v.qualified_name = "sys.version_info";
+emit c suppress comments("PYI004") from "python/ruff/noqa-directives";
+
+match c: compare {
+    count(comparators: _) = 1,
+    left: subscript {
+        value: v: name | attribute,
+        slice: slice { not exists lower: _, not exists step: _, upper: u: constant }
+    },
+    comparators: tuple {
+        count(elts: _) > 2,
+        not exists elts: except constant,
+        not exists elts: e: constant where e.text in ["True", "False", "None", "..."]
+    },
+    parent if
+} where c.file matches "\.pyi$"
+  and v.qualified_name = "sys.version_info"
+  and u.numeric_float = 0 and (u.numeric_value = 1 or u.numeric_value = 2);
+emit c suppress comments("PYI004") from "python/ruff/noqa-directives";
+
+match c: compare {
+    count(comparators: _) = 1,
+    left: subscript {
+        value: v: name | attribute,
+        slice: slice { not exists lower: _, not exists step: _, upper: u: constant }
+    },
+    comparators: tuple {
+        count(elts: _) > 2,
+        not exists elts: except constant,
+        not exists elts: e: constant where e.text in ["True", "False", "None", "..."]
+    },
+    parent "bool-op" { parent if }
+} where c.file matches "\.pyi$"
+  and v.qualified_name = "sys.version_info"
+  and u.numeric_float = 0 and (u.numeric_value = 1 or u.numeric_value = 2);
+emit c suppress comments("PYI004") from "python/ruff/noqa-directives";
+
+match c: compare {
+    comparators: tuple { elts: e: constant }
+} where c.file matches "\.pyi$" and (e.numeric_float = 1 or e.numeric_digits matches "[jJ]$");
+exclude c;
+
+match c: compare {
+    comparators: tuple { elts: constant { has element "string-part" | "bytes-part" } }
+} where c.file matches "\.pyi$";
+exclude c;

@@ -1,0 +1,169 @@
+description = "Forbid `.parent()` walks inside `while`/`loop` and `.children(...)`/`.field_children(...)`/`.tokens(...)`/`.comments(...)` calls inside loops in production Rust."
+why = "Walking `.parent()` in a `while`/`loop` performs an O(depth) ascent on every call and becomes O(N × depth) = O(N²) on deeply nested syntax trees; calling `.children(..)`, `.field_children(..)`, `.tokens(..)`, or `.comments(..)` inside a loop re-scans subtrees repeatedly. Precompute a single-pass O(N) parent-linked table or maintain an explicit ancestor/DFS stack during preorder traversal. Skips `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let bodies = select child as id from "syntax-child" where field = "loop-body";
+let whiles = select id from "syntax-tree" where kind = "while-expr";
+let loops-only = select id from "syntax-tree" where kind = "loop-expr";
+let repeated = union(left=bodies, right=whiles);
+let while-or-loop = union(left=whiles, right=loops-only);
+let functions = select id from "syntax-tree" where kind = "fn";
+let boundaries = union(left=repeated, right=functions);
+let ascend-boundaries = union(left=while-or-loop, right=functions);
+
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+let name-edges = select parent, child from "syntax-child" where field = "name-ref";
+let ref-tokens = select e.parent as owner, e.child as name-ref, r.child as token from name-edges as e join "syntax-child" as r on e.child = r.parent;
+let named = select r.owner as owner, t.file as file, t.span as span, t.text as method from ref-tokens as r join idents as t on r.token = t.id;
+let method-calls = select id from tree where kind = "method-call-expr";
+
+let parent-names = select * from named where method = "parent";
+let parent-calls = select n.owner as id, n.file as file, n.span as span, n.method as method from parent-names as n join method-calls as m on n.owner = m.id;
+let arg-lists = select parent as id, child as list from "syntax-child" where field = "arg-list";
+let with-args = select l.id as id from arg-lists as l join "syntax-child" as a on l.list = a.parent where a.field = "args";
+let bare-parent = antijoin(left=parent-calls, right=with-args, left-on=["id"], right-on=["id"]);
+let parent-enclosing = axis(from=bare-parent, relation="syntax-child", direction=nearest-ancestor, domain=ascend-boundaries);
+let parent-in-while = select c.id as id, c.file as file, c.span as span, c.method as method from parent-enclosing as c join while-or-loop as w on c.related = w.id;
+
+let scan-names = select * from named where glob_any(method, "{children,field_children,tokens,comments}");
+let scan-calls = select n.owner as id, n.file as file, n.span as span, n.method as method from scan-names as n join method-calls as m on n.owner = m.id;
+let pop-names = select * from named where method = "pop";
+let pop-calls = select n.owner as id from pop-names as n join method-calls as m on n.owner = m.id;
+let while-cond-edges = select parent as while_id, child as id from "syntax-child" where field = "condition";
+let while-conds = select e.while_id as while_id, e.id as id from while-cond-edges as e join whiles as w on e.while_id = w.id;
+let cond-ids = project(from=while-conds, columns=["id"]);
+let pop-in-cond = axis(from=pop-calls, relation="syntax-child", direction=nearest-ancestor, domain=cond-ids);
+let worklist-raw = select c.while_id as id from while-conds as c join pop-in-cond as p on c.id = p.related;
+let worklist-whiles = project(from=worklist-raw, columns=["id"]);
+let worklist-bodies = select e.child as id from "syntax-child" as e join worklist-whiles as w on e.parent = w.id where e.field = "loop-body";
+let worklist-all = union(left=worklist-whiles, right=worklist-bodies);
+let non-worklist-repeated = antijoin(left=repeated, right=worklist-all, left-on=["id"], right-on=["id"]);
+let scan-enclosing = axis(from=scan-calls, relation="syntax-child", direction=nearest-ancestor, domain=boundaries);
+let scan-in-loop = select c.id as id, c.file as file, c.span as span, c.method as method from scan-enclosing as c join non-worklist-repeated as r on c.related = r.id;
+
+let in-loop = union(left=parent-in-while, right=scan-in-loop);
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test = axis(from=in-loop, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=in-loop, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Repeated tree traversal `.{method}(...)` inside a loop risks O(N × depth) or O(N²) rescans"
+help = "Precompute a single-pass O(N) parent-linked table or maintain an explicit ancestor/DFS stack during preorder traversal instead of re-walking `.parent()`, `.children()`, `.tokens()`, or `.comments()` inside loops."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "parent-walk-and-children-in-loop-rejected"
+scenario = "Walking `.parent()` in a `while` loop or calling `.children()`/`.tokens()` inside a `for` loop is flagged."
+given.files.'src/lib.rs' = '''
+pub struct Node;
+impl Node {
+    pub fn parent(&self) -> Option<Node> { None }
+    pub fn children(&self) -> &[Node] { &[] }
+    pub fn tokens(&self) -> &[u32] { &[] }
+}
+
+pub fn bad_walks(start: Node, nodes: &[Node]) -> usize {
+    let mut depth = 0;
+    let mut cur = start;
+    while let Some(p) = cur.parent() {
+        depth += 1;
+        cur = p;
+    }
+    for n in nodes {
+        depth += n.children().len();
+        depth += n.tokens().len();
+    }
+    depth
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 11 },
+  { path = "src/lib.rs", line = 16 },
+  { path = "src/lib.rs", line = 17 },
+]
+
+[[scenarios]]
+id = "single-pass-ancestor-stack-passes"
+scenario = "Maintaining an explicit ancestor stack or reading a single `.parent()` once outside a `while`/`loop` passes."
+given.files.'src/lib.rs' = '''
+pub struct Node { pub id: usize }
+impl Node {
+    pub fn parent(&self) -> Option<usize> { Some(self.id) }
+}
+
+pub fn single_pass(root: &Node, events: &[(bool, usize)]) -> usize {
+    let _direct_parent = root.parent();
+    let mut ancestor_stack: Vec<usize> = Vec::new();
+    let mut max_depth = 0;
+    for &(enter, id) in events {
+        if enter {
+            ancestor_stack.push(id);
+            max_depth = max_depth.max(ancestor_stack.len());
+        } else {
+            let _ = ancestor_stack.pop();
+        }
+    }
+    max_depth
+}
+'''
+
+[[scenarios]]
+id = "explicit-worklist-stack-preorder-passes"
+scenario = "A canonical single-pass explicit-stack preorder walk (`while let Some(node) = stack.pop()`) calling `.children()` passes."
+given.files.'src/lib.rs' = '''
+pub struct Tree;
+impl Tree {
+    pub fn children(&self, _node: usize, _out: &mut Vec<usize>) {}
+}
+
+pub fn walk_preorder(tree: &Tree, root: usize) -> usize {
+    let mut stack = vec![root];
+    let mut kids = Vec::new();
+    let mut visited = 0;
+    while let Some(node) = stack.pop() {
+        visited += 1;
+        kids.clear();
+        tree.children(node, &mut kids);
+        stack.extend(kids.iter().rev().copied());
+    }
+    visited
+}
+'''

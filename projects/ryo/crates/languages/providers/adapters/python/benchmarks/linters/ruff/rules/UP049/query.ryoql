@@ -1,0 +1,6 @@
+match p: "type-var" | "type-var-tuple" | "param-spec" {
+    not exists parent "type-alias",
+    not exists parent element "type-params" { parent "type-alias" },
+    name: n: element identifier where n.text starts_with "_" and n.text not ends_with "_"
+};
+emit n suppress comments("UP049") from "python/ruff/noqa-directives";

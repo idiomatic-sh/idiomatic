@@ -1,0 +1,42 @@
+[[cases]]
+name = "unformatted-large-integer-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def big do
+    a = 10000
+    b = 1000000
+    {a, b}
+  end
+end
+""" }
+expected = [
+  { rule = "readability-large-numbers", file = "lib/demo.ex", line = 3 },
+  { rule = "readability-large-numbers", file = "lib/demo.ex", line = 4 },
+]
+
+[[cases]]
+name = "underscored-and-small-numbers-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def ok do
+    a = 9999
+    b = 10_000
+    c = 1_000_000
+    d = 0xFFFFF
+    {a, b, c, d}
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def big do
+    # credo:disable-for-next-line Credo.Check.Readability.LargeNumbers
+    100000
+  end
+end
+""" }
+expected = []

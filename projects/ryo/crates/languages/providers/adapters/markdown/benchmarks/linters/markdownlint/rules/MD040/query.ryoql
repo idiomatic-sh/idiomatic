@@ -1,0 +1,4 @@
+match f: fenced-code-block {
+    not exists has token "info-string"
+};
+emit f suppress comments("MD040", "fenced-code-language") from "markdown/markdownlint/directives";

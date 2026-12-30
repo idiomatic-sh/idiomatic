@@ -1,0 +1,35 @@
+[[cases]]
+name = "pipe-chain-starting-with-call-flagged"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(s) do
+    String.trim(s) |> String.downcase() |> String.split()
+  end
+end
+""" }
+expected = [
+  { rule = "refactor-pipe-chain-start", file = "lib/demo.ex", line = 3 },
+]
+
+[[cases]]
+name = "pipe-chain-starting-with-raw-value-allowed"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(s) do
+    s |> String.trim() |> String.downcase()
+  end
+end
+""" }
+expected = []
+
+[[cases]]
+name = "suppressed-next-line"
+files = { "lib/demo.ex" = """
+defmodule Demo do
+  def run(s) do
+    # credo:disable-for-next-line Credo.Check.Refactor.PipeChainStart
+    String.trim(s) |> String.downcase()
+  end
+end
+""" }
+expected = []
