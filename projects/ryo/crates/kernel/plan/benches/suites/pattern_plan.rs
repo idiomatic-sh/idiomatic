@@ -96,12 +96,7 @@ impl ReplayCase<RecordingKit> for PatternPlanReplay {
             1_usize.into(),
             capabilities,
         )?;
-        let profile = PatternPlanServicePort::explain(&planner, &plan);
-        debug_assert_eq!(
-            usize::from(profile.clauses),
-            1,
-            "expected one compiled clause"
-        );
+        debug_assert!(plan.alternatives.is_empty(), "expected one compiled clause");
         Ok(plan)
     }
 
@@ -131,8 +126,6 @@ impl ReplayCase<RecordingKit> for PatternPlanReplay {
 pub(crate) struct PatternLowererOutcome {
     /// Lowered plan from `lower_rule`.
     plan: MatchPlan,
-    /// Clause count from `explain_plan`.
-    profile_clauses: Count,
     /// Bound clause count from `bind_clause_set`.
     bound_clauses: usize,
     /// Lowered extraction scalar from `lower_extract_scalar`.
@@ -171,7 +164,6 @@ impl ReplayCase<RecordingKit> for PatternLowererReplay {
             1_usize.into(),
             capabilities,
         )?;
-        let profile = PatternLowererServicePort::explain_plan(&lowerer, &plan);
         let defs = RuleDefs {
             patterns: rule.patterns.as_slice(),
             steps: rule.steps.as_slice(),
@@ -211,7 +203,6 @@ impl ReplayCase<RecordingKit> for PatternLowererReplay {
             PatternLowererServicePort::resolve_slot(&lowerer, &WordText::from("x"), &mut env)?;
         Ok(PatternLowererOutcome {
             plan,
-            profile_clauses: profile.clauses,
             bound_clauses: bound.0.len(),
             scalar,
             slot,
@@ -228,7 +219,6 @@ impl ReplayCase<RecordingKit> for PatternLowererReplay {
                     outcome.plan.first.root.kinds.as_slice(),
                     [kind] if usize::from(u16::from(*kind)) == *expected
                 )
-                && outcome.profile_clauses == Count(1)
                 && outcome.bound_clauses == 1
                 && outcome.scalar.domain == ScalarDomain::Text
                 && outcome.slot == Count(0)

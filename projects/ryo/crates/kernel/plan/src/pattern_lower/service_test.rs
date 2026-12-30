@@ -45,7 +45,7 @@ fn check(svc: impl PatternLowerServicePort) {
     let plan = svc
         .lower_rule(&rule, &vocabulary, Count(1), capabilities)
         .expect("lower_rule");
-    assert_eq!(svc.explain_plan(&plan).clauses, Count(1));
+    assert!(plan.alternatives.is_empty());
 
     let defs = RuleDefs {
         patterns: &rule.patterns,

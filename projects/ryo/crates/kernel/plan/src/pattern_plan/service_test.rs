@@ -685,13 +685,8 @@ fn qualified_name_and_where_or_enforce_rails() -> Result<(), PatternFault> {
         Err(PatternFault::Element)
     ));
 
-    // Required `explain` contract reports exact static RyoQL construct counts.
-    let profile = planner.explain(&disj);
-    assert_eq!(profile.clauses, 1_usize.into());
-    assert_eq!(profile.or_groups, 1_usize.into());
-    assert_eq!(profile.semantic_conditions, 1_usize.into());
-    assert_eq!(profile.unkeyed_sibling_edges, 0_usize.into());
-    assert_eq!(profile.token_root_clauses, 0_usize.into());
+    assert!(disj.alternatives.is_empty());
+    assert_eq!(disj.first.or_groups.len(), 1);
 
     // Explicit `by <prop>` on `after`/`before` lowers directly to `EdgeKey::Equal`.
     let keyed = lower("match p2: call { last after p1: call by text }; emit p2;")?;

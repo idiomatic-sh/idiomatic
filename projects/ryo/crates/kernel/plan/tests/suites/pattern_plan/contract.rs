@@ -46,5 +46,5 @@ fn bound_projection() {
         .expect("resolved");
     assert_eq!(plan.first.root.capture, CaptureMode::Project);
     assert_eq!(plan.first.root.kinds, [0_u16.into()]);
-    assert_eq!(planner.explain(&plan).clauses, 1_usize.into());
+    assert!(plan.alternatives.is_empty());
 }

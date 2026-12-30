@@ -1,7 +1,7 @@
 //! Top-level service port for structural pattern lowering, clause binding, and static profiling.
 
 use super::types::{BoundClauses, ConditionEnv, LoweredScalar, RuleDefs};
-use crate::pattern_plan::types::{MatchPlan, PatternFault, PlanProfile, StructuralMatch};
+use crate::pattern_plan::types::{MatchPlan, PatternFault, StructuralMatch};
 use ryo_relations::description::types::{KindVocabulary, MultiValuedFields, ProviderCapabilities};
 use ryo_ryoql::pattern::types::{MatchRule, WrittenClause, WrittenValue};
 use ryo_ryoql::query_tokens::types::WordText;
@@ -20,9 +20,6 @@ pub trait PatternLowerServicePort: Send + Sync {
         node_count: Count,
         capabilities: ProviderCapabilities,
     ) -> Result<MatchPlan, PatternFault>;
-
-    /// Compute the static RyoQL construct cost profile (`EXPLAIN`) for a lowered `MatchPlan`.
-    fn explain_plan(&self, plan: &MatchPlan) -> PlanProfile;
 
     /// Expand and bind one `WrittenClause` with optional extra slots into lowered `BoundClause`s.
     ///

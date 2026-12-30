@@ -357,7 +357,6 @@ path = "crates/kernel/tastemaker"
 dependencies = ["idiomatic.arch"]
 
 [packages."idiomatic.ryo.kernel".rules]
-plan-port-exposes-explain = "0.1.0"
 relation-columns-by-name = "0.1.0"
 
 [packages."idiomatic.ryo.kernel".specs]

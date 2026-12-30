@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-plan
 
-Binds parsed structural RyoQL rules against a language's closed `KindVocabulary`, enforcing compile-time structural rails and producing a `MatchPlan` with static `EXPLAIN` cost profiles (`PlanProfile`).
+Binds typed structural queries against a language's closed `KindVocabulary`, enforcing compile-time structural rails and producing a canonical `MatchPlan`.
 
 ## Usage example
 
@@ -48,5 +48,5 @@ let plan = planner
         capabilities,
     )
     .expect("valid plan");
-assert_eq!(planner.explain(&plan).clauses, 1_usize.into());
+assert!(plan.alternatives.is_empty());
 ```

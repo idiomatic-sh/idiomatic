@@ -1,5 +1,5 @@
 //! Admission of structural queries against one provider.
-use super::types::{MatchPlan, PatternFault, PlanProfile};
+use super::types::{MatchPlan, PatternFault};
 use ryo_relations::description::types::{KindVocabulary, ProviderCapabilities};
 use ryo_ryoql::query_tokens::types::QueryView;
 use ryo_table::table::types::Count;
@@ -18,7 +18,4 @@ pub trait PatternPlanServicePort: Send + Sync {
         node_count: Count,
         capabilities: ProviderCapabilities,
     ) -> Result<MatchPlan, PatternFault>;
-
-    /// Compute the static RyoQL construct cost profile (`EXPLAIN`) for a lowered `MatchPlan`.
-    fn explain(&self, plan: &MatchPlan) -> PlanProfile;
 }

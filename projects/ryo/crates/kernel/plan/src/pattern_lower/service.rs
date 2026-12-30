@@ -3,7 +3,7 @@
 use super::interface::PatternLowerServicePort;
 use super::types::{BoundClauses, ConditionEnv, LoweredScalar, RuleDefs};
 use crate::pattern_plan::concepts::pattern_lowerer::interface::PatternLowererServicePort;
-use crate::pattern_plan::types::{MatchPlan, PatternFault, PlanProfile, StructuralMatch};
+use crate::pattern_plan::types::{MatchPlan, PatternFault, StructuralMatch};
 use instrumentation::{Instruments, PointName};
 use ryo_relations::description::types::{KindVocabulary, MultiValuedFields, ProviderCapabilities};
 use ryo_ryoql::pattern::types::{MatchRule, WrittenClause, WrittenValue};
@@ -48,13 +48,6 @@ where
             .measure(PointName::from(module_path!()), || {
                 self.lowerer
                     .lower_rule(rule, vocabulary, node_count, capabilities)
-            })
-    }
-
-    fn explain_plan(&self, plan: &MatchPlan) -> PlanProfile {
-        self.instruments
-            .measure(PointName::from(module_path!()), || {
-                self.lowerer.explain_plan(plan)
             })
     }
 

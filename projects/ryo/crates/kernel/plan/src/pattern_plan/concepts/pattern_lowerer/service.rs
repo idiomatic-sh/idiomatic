@@ -2,7 +2,7 @@
 
 use super::interface::PatternLowererServicePort;
 use crate::pattern_lower::types::{BoundClauses, ConditionEnv, LoweredScalar, RuleDefs};
-use crate::pattern_plan::types::{MatchPlan, PatternFault, PlanProfile, StructuralMatch};
+use crate::pattern_plan::types::{MatchPlan, PatternFault, StructuralMatch};
 use instrumentation::{Instruments, PointName};
 #[cfg(test)]
 use rustc_hash::FxHashSet;
@@ -32,7 +32,6 @@ mod keys_descendant;
 mod keys_engine;
 mod keys_summary;
 mod lower;
-mod profile;
 mod properties;
 mod property_tests;
 mod resolve;
@@ -66,13 +65,6 @@ impl<I: Instruments> PatternLowererServicePort for PatternLowererService<I> {
         self.instruments
             .measure(PointName::from(module_path!()), || {
                 lower::lower_rule(rule, vocabulary, node_count, capabilities)
-            })
-    }
-
-    fn explain_plan(&self, plan: &MatchPlan) -> PlanProfile {
-        self.instruments
-            .measure(PointName::from(module_path!()), || {
-                profile::explain_plan(plan)
             })
     }
 

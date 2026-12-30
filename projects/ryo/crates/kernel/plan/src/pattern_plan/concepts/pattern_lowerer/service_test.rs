@@ -57,7 +57,7 @@ fn check(lowerer: &impl PatternLowererServicePort) {
         .lower_rule(&rule, &vocabulary, 1_usize.into(), caps)
         .expect("lower rule");
     assert_eq!(plan.first.root.capture, CaptureMode::Project);
-    assert_eq!(lowerer.explain_plan(&plan).clauses, Count(1));
+    assert!(plan.alternatives.is_empty());
 
     let defs = RuleDefs {
         patterns: rule.patterns.as_slice(),
@@ -334,10 +334,13 @@ fn depth_3000_nested_descendant_and_bounded_chains_lower_linearly() {
             default_caps(MultiValuedFields::EMPTY),
         )
         .expect("depth-3000 nested contains lowers iteratively");
-    assert_eq!(
-        usize::from(lowerer.explain_plan(&plan).descendant_edges),
-        DEPTH
-    );
+    let mut depth = 0_usize;
+    let mut cursor = &plan.first.root;
+    while let Some(edge) = cursor.edges.first() {
+        depth += 1;
+        cursor = &edge.target;
+    }
+    assert_eq!(depth, DEPTH);
     assert_eq!(plan.first.root.edges[0].key, EdgeKey::Unkeyed);
     assert!(matches!(
         MatchValue::Read(Count(0), MatchProperty::Start),

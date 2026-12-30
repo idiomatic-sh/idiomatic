@@ -2,9 +2,7 @@
 
 use crate::pattern_lower::types::RuleDefs;
 use crate::pattern_plan::concepts::expanded_shape::schema::{ExpandedEdge, ExpandedPattern};
-use crate::pattern_plan::types::{
-    EdgePath, MatchValue, Navigation, Seal, Series, StructuralEdge, StructuralMatch,
-};
+use crate::pattern_plan::types::{EdgePath, MatchValue, Navigation, Seal, Series, StructuralMatch};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_relations::description::types::{FieldCode, KindBits, KindVocabulary};
 use ryo_ryoql::pattern::types::{
@@ -375,36 +373,6 @@ pub(super) struct KeySlotTarget<'a> {
     pub(super) names: &'a mut Vec<WordText>,
     /// Target shape receiving a synthetic `KeyOnly` capture slot when `Local`.
     pub(super) shape: &'a mut StructuralMatch,
-}
-
-/// Worklist item for flat iterative traversal of a `StructuralMatch` tree during EXPLAIN profiling.
-pub(super) enum ProfileWork<'a> {
-    /// Count shape-level regex tests and schedule outgoing edges.
-    Shape(&'a StructuralMatch),
-    /// Count edge-level metrics and schedule the edge target.
-    Edge(&'a StructuralEdge),
-}
-
-/// Condition-level semantic/flow/window/regex counters for one `MatchCondition`.
-pub(super) struct ConditionProfile {
-    /// Whether the condition reads semantic, binding, scope, or qualified facts.
-    pub(super) semantic: Count,
-    /// Whether the condition reads control-flow facts or path reachability.
-    pub(super) flow: Count,
-    /// Whether the condition reads a window aggregate.
-    pub(super) window: Count,
-    /// Whether the condition compares via regex.
-    pub(super) regex: Count,
-}
-
-/// Cost category of a `SyntaxProperty` fact read for EXPLAIN profiling.
-pub(super) enum FactProfileKind {
-    /// Control-flow property or path reachability.
-    Flow,
-    /// Semantic, binding, scope, or qualified-name property.
-    Semantic,
-    /// Pure AST-local or lexical property.
-    Local,
 }
 
 /// Unified worklist item for collecting capture slots across `MatchValue` and `Series`.

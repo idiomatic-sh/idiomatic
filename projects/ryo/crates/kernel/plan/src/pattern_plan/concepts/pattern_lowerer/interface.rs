@@ -1,7 +1,7 @@
 //! Structural pattern lowering, expansion, key inference, and static profiling contract.
 
 use crate::pattern_lower::types::{BoundClauses, ConditionEnv, LoweredScalar, RuleDefs};
-use crate::pattern_plan::types::{MatchPlan, PatternFault, PlanProfile, StructuralMatch};
+use crate::pattern_plan::types::{MatchPlan, PatternFault, StructuralMatch};
 use ryo_relations::description::types::{KindVocabulary, MultiValuedFields, ProviderCapabilities};
 use ryo_ryoql::pattern::types::{MatchRule, WrittenClause, WrittenValue};
 use ryo_ryoql::query_tokens::types::WordText;
@@ -21,9 +21,6 @@ pub trait PatternLowererServicePort: Send + Sync {
         node_count: Count,
         capabilities: ProviderCapabilities,
     ) -> Result<MatchPlan, PatternFault>;
-
-    /// Compute the static RyoQL construct cost profile (`EXPLAIN`) for a lowered `MatchPlan`.
-    fn explain_plan(&self, plan: &MatchPlan) -> PlanProfile;
 
     /// Expand and lower one `WrittenClause` with optional extra extraction capture slots.
     ///

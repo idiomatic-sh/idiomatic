@@ -22,6 +22,5 @@ pub use run::types::{
 };
 pub use ryo_language::{Flag, SyntaxAcceptance};
 pub use ryo_operators::direct_match::schema::ProgramProfile;
-pub use ryo_plan::pattern_plan::types::PlanProfile;
 
 pub(crate) mod run;

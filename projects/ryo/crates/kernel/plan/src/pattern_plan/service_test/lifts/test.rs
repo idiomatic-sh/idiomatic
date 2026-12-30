@@ -198,7 +198,6 @@ fn lowers_multi_branch_steps_and_inline_not_exists_regex() -> Result<(), Pattern
     )?;
     assert_eq!(inline_re.first.root.edges[0].target.tests.len(), 2);
     assert_eq!(inline_re.first.root.edges[1].target.tests.len(), 1);
-    assert_eq!(usize::from(planner.explain(&inline_re).regex_predicates), 3);
     assert!(matches!(
         lower(r#"match d: decl { not exists has p: prop where p.text matches "^4" }; emit d;"#),
         Err(PatternFault::Element)

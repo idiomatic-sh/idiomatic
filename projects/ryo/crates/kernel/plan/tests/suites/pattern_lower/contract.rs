@@ -45,5 +45,5 @@ fn pattern_lower_contract() {
         .lower_rule(&rule, &vocabulary, Count(1), capabilities)
         .expect("lowered");
     assert_eq!(plan.first.root.capture, CaptureMode::Project);
-    assert_eq!(lower.explain_plan(&plan).clauses, Count(1));
+    assert!(plan.alternatives.is_empty());
 }

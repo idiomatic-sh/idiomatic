@@ -7,5 +7,5 @@ pub mod compare_plan;
 pub mod factory;
 /// Top-level structural pattern lowering contract and shared lowering vocabulary types.
 pub mod pattern_lower;
-/// Vocabulary-bound structural pattern plans and static cost profiles (`EXPLAIN`).
+/// Vocabulary-bound structural pattern plans.
 pub mod pattern_plan;

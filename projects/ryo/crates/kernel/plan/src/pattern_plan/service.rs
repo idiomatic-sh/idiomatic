@@ -75,10 +75,4 @@ where
                 .lower_rule(&rule, vocabulary, node_count, capabilities)
         })
     }
-
-    fn explain(&self, plan: &MatchPlan) -> PlanProfile {
-        self.instruments.measure(module_path!().into(), || {
-            self.pattern_lower.explain_plan(plan)
-        })
-    }
 }

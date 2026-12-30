@@ -83,8 +83,7 @@ impl ReplayCase<RecordingKit> for PatternLowerReplay {
         };
         let plan =
             PatternLowerServicePort::lower_rule(&svc, &rule, &state.1, Count(1), capabilities)?;
-        let profile = PatternLowerServicePort::explain_plan(&svc, &plan);
-        debug_assert_eq!(profile.clauses, Count(1), "expected one compiled clause");
+        debug_assert!(plan.alternatives.is_empty(), "expected one compiled clause");
 
         let defs = RuleDefs {
             patterns: &rule.patterns,
