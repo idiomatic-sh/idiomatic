@@ -17,8 +17,8 @@ use ryo_plan::pattern_plan::types::{
 use ryo_relations::description::types::{
     BindingTargetSource, EscapeIntroducers, ProviderCapabilities,
 };
+use ryo_relations::table::types::Count;
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 use std::slice;
 
 fn eval_decoded_plan() -> MatchPlan {

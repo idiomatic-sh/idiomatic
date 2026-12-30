@@ -1,12 +1,11 @@
 [workspace]
 members = [
-  "crates/edges/sdk",
+  "crates/sdk",
   "crates/engine",
   "crates/kernel/operators",
   "crates/kernel/plan",
   "crates/kernel/relations",
   "crates/kernel/ryoql",
-  "crates/kernel/table/interface",
   "crates/languages/providers/interface",
   "crates/languages/parsers/interface",
   "crates/languages/parsers/grammars/elixir",
@@ -14,7 +13,6 @@ members = [
   "crates/languages/parsers/grammars/haskell",
   "crates/languages/parsers/grammars/json",
   "crates/languages/parsers/grammars/yaml",
-  "crates/workflows/query",
   "crates/languages/providers/adapters/bash",
   "crates/languages/providers/adapters/css",
   "crates/languages/providers/adapters/elixir",

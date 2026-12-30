@@ -8,8 +8,8 @@ use super::CompareLowererService;
 use crate::pattern_lower::interface::PatternLowerServicePort;
 use instrumentation::Instruments;
 use ryo_relations::description::types::{KindVocabulary, ProviderCapabilities};
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::QueryProgram;
-use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 

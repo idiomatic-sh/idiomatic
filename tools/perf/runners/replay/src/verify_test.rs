@@ -1396,7 +1396,7 @@ summary: 10000 3000 2000 50 40 10 5
         "operators/direct_match.evaluator"
     );
     assert_eq!(
-        callgrind_benchmark_name("idiomatic-sh-ryo-query", "query"),
+        callgrind_benchmark_name("idiomatic-sh-ryo-engine", "query"),
         "query/query"
     );
     assert_eq!(
@@ -1418,10 +1418,7 @@ fn default_callgrind_cases_exist_in_workspace_replay_inventory() {
             "idiomatic-sh-ryo-operators",
             ryo_root.join("crates/kernel/operators"),
         ),
-        (
-            "idiomatic-sh-ryo-query",
-            ryo_root.join("crates/workflows/query"),
-        ),
+        ("idiomatic-sh-ryo-engine", ryo_root.join("crates/engine")),
     ]);
     let mut inventories = BTreeMap::new();
     for (pkg, dir) in pkg_dirs {

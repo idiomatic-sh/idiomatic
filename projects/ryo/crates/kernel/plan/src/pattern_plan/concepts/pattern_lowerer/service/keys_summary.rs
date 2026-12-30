@@ -14,7 +14,7 @@ use crate::pattern_plan::types::{
 };
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_relations::description::types::{FieldMultiplicity, MultiValuedFields};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::BTreeSet;
 
 /// Classify whether a quantifier seal exports bindings.

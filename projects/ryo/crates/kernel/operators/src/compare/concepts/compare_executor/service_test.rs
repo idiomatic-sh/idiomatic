@@ -7,7 +7,7 @@ use super::interface::CompareExecutorServicePort;
 use crate::direct_match::schema::RuleOrdinal;
 use instrumentation::Off;
 use ryo_plan::compare_plan::types::{CompareCellType, CompareColumnRef, CompareEmitAnchor};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 fn check(service: &impl CompareExecutorServicePort) {
     let empty = CompareProgram {

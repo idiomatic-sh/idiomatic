@@ -9,9 +9,9 @@ use rustc_hash::FxHashSet;
 #[cfg(test)]
 use ryo_relations::description::types::KindBits;
 use ryo_relations::description::types::{KindVocabulary, MultiValuedFields, ProviderCapabilities};
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::{MatchRule, WrittenClause, WrittenValue};
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 
 mod conditions;
 mod conditions_leaf;

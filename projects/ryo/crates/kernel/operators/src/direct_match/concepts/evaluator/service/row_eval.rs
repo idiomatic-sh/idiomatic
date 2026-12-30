@@ -16,7 +16,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{ByteSpan, Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{MatchExtent, MatchValue};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::mem;
 use std::rc::Rc;
 

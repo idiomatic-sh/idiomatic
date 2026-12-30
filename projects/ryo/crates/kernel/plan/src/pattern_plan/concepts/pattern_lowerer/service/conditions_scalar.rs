@@ -9,8 +9,8 @@ use super::scalar_domain;
 use crate::pattern_lower::types::{ConditionEnv, LoweredScalar, ScalarDomain};
 use crate::pattern_plan::constants as words;
 use crate::pattern_plan::types::{MatchValue, PatternFault};
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::WrittenValue;
-use ryo_table::table::types::Count;
 
 /// Combine the window presence flags of two child scalar expressions.
 fn merge_presence(left: WindowPresence, right: WindowPresence) -> WindowPresence {

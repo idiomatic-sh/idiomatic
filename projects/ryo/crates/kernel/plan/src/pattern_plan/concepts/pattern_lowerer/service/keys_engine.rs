@@ -12,7 +12,7 @@ use crate::pattern_plan::concepts::lowerer_keys::types::{
 use crate::pattern_plan::types::{CaptureMode, EdgeKey, Navigation, Seal, StructuralEdge};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_relations::description::types::FieldMultiplicity;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::BTreeSet;
 
 /// Determine whether an edge carries a `KeyedNested` sibling slot into its child frame.

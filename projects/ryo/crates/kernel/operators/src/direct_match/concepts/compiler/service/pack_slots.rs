@@ -20,7 +20,7 @@ use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, LineSpatialFilter, MatchElement, MatchExtent, MatchProperty,
     MatchValue, PolicyScope, Series, SpanBound,
 };
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::BTreeSet;
 use std::mem;
 

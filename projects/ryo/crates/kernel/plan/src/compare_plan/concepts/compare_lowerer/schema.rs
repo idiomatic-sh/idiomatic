@@ -1,7 +1,7 @@
 //! Primitive domain newtypes and iterative-`Drop` canonical expression schema for `compare_lowerer`.
 
 use ryo_relations::cells::types::Integer;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::mem;
 
 /// Borrowed UTF-8 slice wrapper used inside `compare_lowerer` maps, worklists, and helpers.

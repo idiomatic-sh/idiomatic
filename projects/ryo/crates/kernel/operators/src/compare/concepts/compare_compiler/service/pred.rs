@@ -16,7 +16,7 @@ use ryo_language::Flag;
 use ryo_plan::compare_plan::concepts::compare_lowerer::interface::CompareLowererServicePort;
 use ryo_plan::compare_plan::types::{CompareExpr, ComparePredicate, ScalarEquiDir};
 use ryo_plan::pattern_plan::types::Comparison;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::sync::Arc;

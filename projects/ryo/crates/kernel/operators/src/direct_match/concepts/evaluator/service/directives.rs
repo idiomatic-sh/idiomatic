@@ -20,7 +20,7 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{Flag, KindBits, Offset};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::mem;
 
 /// High-water retain capacity for reusable audit self-rule hash sets.

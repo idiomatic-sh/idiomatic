@@ -22,8 +22,8 @@ use ryo_relations::description::types::{
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
+use ryo_relations::table::types::Count as TableCount;
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count as TableCount;
 
 mod token_and_tables;
 

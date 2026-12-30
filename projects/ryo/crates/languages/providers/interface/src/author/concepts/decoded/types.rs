@@ -1,7 +1,7 @@
 //! Types for binary64 bit patterns, stack formatting buffers, and decoded text lookups.
 
 use super::constants::FLOAT_TEXT_CAPACITY;
-use ryo_table::table::types::NameText;
+use ryo_relations::table::types::NameText;
 
 /// Stack byte array backing `FloatBuffer`.
 type FloatTextStorage = [u8; FLOAT_TEXT_CAPACITY];

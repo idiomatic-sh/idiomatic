@@ -12,7 +12,7 @@ use ryo_language::{FieldCode, Flag, KindBits};
 use ryo_plan::pattern_plan::types::{
     Comparison, MatchElement, MatchProperty, Navigation, Wrapper, WrapperField,
 };
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::cmp::Ordering;
 
 /// Boxed payload for `VmOp::CheckOp`.

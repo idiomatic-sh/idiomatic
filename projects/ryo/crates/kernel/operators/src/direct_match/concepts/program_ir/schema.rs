@@ -14,7 +14,7 @@ use ryo_language::{Flag, KindBits, NameText, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, EdgeKey, EdgePath, MatchElement, Navigation, PolicyScope, Seal,
 };
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::borrow::Borrow;
 
 /// Dense compile-time deduplicated spatial AST kind-set identifier.

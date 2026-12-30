@@ -15,7 +15,7 @@ use crate::walk::concepts::syntax_tree::schema::SemanticEdge;
 use crate::{Flag, SyntaxProperty};
 use instrumentation::{Instruments, PointName};
 use rustc_hash::FxHashMap;
-use ryo_table::table::types::{ByteSpan, NameText};
+use ryo_relations::table::types::{ByteSpan, NameText};
 
 /// Composite scope lookup key `(namespace, name)`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

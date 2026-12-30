@@ -9,7 +9,7 @@ use crate::pattern_plan::concepts::lowerer_keys::types::{
 use crate::pattern_plan::types::{MatchCondition, Seal};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_relations::description::types::MultiValuedFields;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Infer acyclic `EdgeKey::Equal` keys across `target.shape` and return linear scaling metrics.
 pub(super) fn infer_keys_with_metrics(

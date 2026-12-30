@@ -15,9 +15,9 @@ use instrumentation::Instruments;
 use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_relations::cells::types::Integer;
 use ryo_relations::description::types::{KindVocabulary, ProviderCapabilities};
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::{ConstValue, MatchRule, ParamDefinition, ParamType, QueryProgram};
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 

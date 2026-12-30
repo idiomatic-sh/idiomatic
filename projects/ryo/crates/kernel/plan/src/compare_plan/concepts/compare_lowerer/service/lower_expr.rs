@@ -18,12 +18,12 @@ use super::super::types::{
 use super::{lower_leaf, regex_glob};
 use crate::pattern_plan::types::Comparison;
 use ryo_relations::cells::types::Integer;
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::{
     WrittenCompareBinding, WrittenCompareEmitField, WrittenComparison, WrittenDistinctSpec,
     WrittenValue,
 };
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 use std::mem;
 
 impl LowerExprState {

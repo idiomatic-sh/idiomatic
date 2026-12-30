@@ -10,7 +10,7 @@ use instrumentation::Off;
 use ryo_relations::description::types::{
     FieldWord, FixedName, KindVocabulary, KindWord, LanguageName,
 };
-use ryo_table::table::types::NameText;
+use ryo_relations::table::types::NameText;
 
 #[test]
 fn literal_constructors_preserve_valid_utf8() {

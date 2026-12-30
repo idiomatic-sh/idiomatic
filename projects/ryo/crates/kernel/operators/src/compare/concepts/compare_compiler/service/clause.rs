@@ -15,7 +15,7 @@ use ryo_plan::compare_plan::concepts::compare_lowerer::interface::CompareLowerer
 use ryo_plan::compare_plan::types::{
     CompareClause, CompareEmitAnchor, CompareExpr, ComparePredicate,
 };
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::BTreeSet;
 
 /// Flatten a top-level `ComparePredicate::And` tree into a linear conjunct slice.

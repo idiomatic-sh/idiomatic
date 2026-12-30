@@ -2,7 +2,7 @@
 
 use crate::query_tokens::types::{ByteOffset, QueryText, WordText};
 use ryo_relations::cells::types::Integer;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::BTreeMap;
 
 /// The source of an element's bytes.

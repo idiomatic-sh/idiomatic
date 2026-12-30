@@ -19,7 +19,7 @@ use ryo_language::{ByteSpan, Flag, KindBits, NameText, Offset, SyntaxAcceptance,
 use ryo_plan::pattern_plan::types::{
     LineSpatialFilter, MatchCondition, MatchElement, MatchExtent, Navigation, PlanProfile, Seal,
 };
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::sync::Arc;
 
 /// Complete canonical per-file execution outcome preserving honest syntax acceptance,

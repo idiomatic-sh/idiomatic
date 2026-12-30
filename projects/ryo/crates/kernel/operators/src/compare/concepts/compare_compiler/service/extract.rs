@@ -8,7 +8,7 @@ use super::super::types::PreparedExtractPack;
 use super::extract_clause;
 use ryo_language::ProviderCapabilities;
 use ryo_plan::compare_plan::types::ExtractPlan;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::BTreeMap;
 
 /// Validate `plan` headers and compile every Stage-1 extraction clause into a `PreparedExtractPack`.

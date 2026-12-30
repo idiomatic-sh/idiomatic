@@ -84,7 +84,7 @@ instruments-composed-at-edge = "0.3.2"
 interface-present-unless-item-trait = "0.1.0"
 interface-shape = ["0.1.0", "0.2.0"]
 internal-package-allowlist = "0.3.1"
-io-at-boundary = ["0.3.0", "0.4.0"]
+io-at-boundary = "0.3.0"
 item-contract = ["0.1.0", "0.3.0"]
 item-fixtures = "0.1.0"
 kind-suffix = ["0.1.0", "0.2.1"]
@@ -271,12 +271,10 @@ concept = ["0.2.17", "0.3.19"]
 concept-checks = "0.1.0"
 concept-roles = "0.1.9"
 crate-factory = "0.1.8"
-domain-adapter = "0.4.23"
-domain-adapter-crate = "0.4.52"
 domain-benchmarks = "0.3.9"
 domain-collection = "0.1.9"
-domain-crate = ["0.4.54", "0.4.55"]
-domain-structure = ["0.1.14", "0.1.15"]
+domain-crate = "0.4.54"
+domain-structure = "0.1.14"
 entry = "0.2.14"
 hex-replays = "0.1.1"
 idiomatic-project = "0.5.0"
@@ -342,8 +340,8 @@ path = "tastemaker"
 dependencies = ["idiomatic.arch", "idiomatic.ryo.engine", "idiomatic.ryo.kernel", "idiomatic.ryo.language"]
 
 [packages."idiomatic.ryo".specs]
-execution = "0.1.0"
-workspace = "0.4.3"
+execution = "0.1.1"
+workspace = "0.4.4"
 
 [packages."idiomatic.ryo.engine"]
 path = "crates/engine/tastemaker"
@@ -360,7 +358,7 @@ dependencies = ["idiomatic.arch"]
 relation-columns-by-name = "0.1.0"
 
 [packages."idiomatic.ryo.kernel".specs]
-kernel = "0.1.42"
+kernel = "0.1.43"
 relation-catalog = "0.1.5"
 relations-crate = "0.1.1"
 

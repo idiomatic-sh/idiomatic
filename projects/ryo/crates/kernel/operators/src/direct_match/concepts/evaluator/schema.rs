@@ -15,7 +15,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
 use ryo_language::walk::concepts::syntax_tree::schema::DirectiveEffect;
 use ryo_language::{ByteSpan, Flag, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{MatchValue, PolicyScope, Series};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::borrow::Cow;
 use std::rc::Rc;
 

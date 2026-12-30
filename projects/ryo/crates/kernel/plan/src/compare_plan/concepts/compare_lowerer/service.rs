@@ -9,9 +9,9 @@ use crate::pattern_lower::interface::PatternLowerServicePort;
 use crate::pattern_plan::types::MatchPlan;
 use instrumentation::{Instruments, PointName};
 use ryo_relations::description::types::{KindVocabulary, ProviderCapabilities};
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::{ParamDefinition, QueryProgram};
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 use std::collections::BTreeSet;
 
 mod admit;

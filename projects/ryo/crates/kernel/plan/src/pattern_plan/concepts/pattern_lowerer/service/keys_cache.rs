@@ -12,7 +12,7 @@ use crate::pattern_plan::types::{
     StructuralTest,
 };
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::VecDeque;
 
 /// Advance the quantifier scope across `seal`.

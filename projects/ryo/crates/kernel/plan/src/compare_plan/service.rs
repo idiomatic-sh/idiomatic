@@ -10,10 +10,10 @@ use super::types::{
 use crate::pattern_plan::types::MatchPlan;
 use instrumentation::{Instruments, PointName};
 use ryo_relations::description::types::{KindVocabulary, ProviderCapabilities};
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::interface::PatternServicePort;
 use ryo_ryoql::pattern::types::ParamDefinition;
 use ryo_ryoql::query_tokens::types::{QueryView, WordText};
-use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 
 impl ExtractPlan {

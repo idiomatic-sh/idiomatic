@@ -5,9 +5,9 @@ use super::types::{MatchPlan, PatternFault, PlanProfile};
 use crate::pattern_lower::interface::PatternLowerServicePort;
 use instrumentation::Instruments;
 use ryo_relations::description::types::{KindVocabulary, ProviderCapabilities};
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::interface::PatternServicePort;
 use ryo_ryoql::query_tokens::types::QueryView;
-use ryo_table::table::types::Count;
 
 /// Structural compiler with a selected lexical front end and pattern lowerer.
 pub(super) struct PatternPlanService<P, L, I> {

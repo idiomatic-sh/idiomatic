@@ -1166,7 +1166,7 @@ pub(crate) const DEFAULT_CALLGRIND_CASES: [(&str, &str, &str); 10] = [
         "operators.walk_runner.walk_pass",
         "operators/walk_runner.walk_pass",
     ),
-    ("idiomatic-sh-ryo-query", "query", "query/query"),
+    ("idiomatic-sh-ryo-engine", "query", "query/query"),
 ];
 
 /// Fixed simulated cache hierarchy passed to Valgrind Callgrind for hardware-independent counts.

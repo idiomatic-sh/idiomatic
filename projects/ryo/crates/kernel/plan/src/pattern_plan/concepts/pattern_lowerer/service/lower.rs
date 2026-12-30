@@ -7,8 +7,8 @@ use crate::pattern_lower::types::RuleDefs;
 use crate::pattern_plan::types::{MatchPlan, PatternFault};
 use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_relations::description::types::{KindVocabulary, ProviderCapabilities};
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::{ConstValue, MatchRule};
-use ryo_table::table::types::Count;
 use std::ops::ControlFlow;
 
 /// Validate declaration uniqueness and `const` value well-formedness in flat linear passes.

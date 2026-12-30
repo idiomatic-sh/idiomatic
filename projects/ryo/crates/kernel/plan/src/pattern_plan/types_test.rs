@@ -4,7 +4,7 @@ use super::types::{
     CaptureMode, EdgeKey, EdgePath, LineSpatialFilter, MatchElement, MatchValue, Navigation,
     PlanProfile, Seal, Series, StructuralEdge, StructuralMatch,
 };
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 #[test]
 fn constructs_zeroed_plan_profile_and_drops_nested_types() {

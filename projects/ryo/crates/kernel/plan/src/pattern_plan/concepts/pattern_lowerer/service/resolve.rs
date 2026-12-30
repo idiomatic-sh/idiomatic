@@ -12,12 +12,12 @@ use crate::pattern_plan::types::{
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_relations::cells::types::Integer;
 use ryo_relations::description::types::{FieldCode, KindBits, KindVocabulary};
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::{
     CaptureName, ElementClass, NodeProperty, WrittenExtent, WrittenSpatialFilter,
     WrittenWrapperField,
 };
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 

@@ -12,11 +12,8 @@ rules = [
 name = "ryo"
 members = [
   "crates/kernel/*",
-  "crates/kernel/*/interface",
-  "crates/kernel/*/adapters/*",
   "crates/engine",
-  "crates/workflows/*",
-  "crates/edges/sdk",
+  "crates/sdk",
   "crates/languages/providers/interface",
   "crates/languages/providers/adapters/*",
   "crates/languages/providers/adapters/*/src",
@@ -77,8 +74,8 @@ include = ["crates/languages/parsers/grammars/{lang}"]
 
 [[specs]]
 spec = "idiomatic.ryo.language/linked-providers"
-include = ["crates/edges/sdk"]
+include = ["crates/sdk"]
 
 [[specs]]
 spec = "idiomatic.arch/sdk-crate"
-include = ["crates/edges/sdk"]
+include = ["crates/sdk"]

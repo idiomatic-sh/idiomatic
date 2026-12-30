@@ -13,7 +13,7 @@ use super::super::types::{
 use super::{ctx, eval, pred};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::Flag;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Clear dead bindings listed in `clear_after` and deduplicate surviving tuples in place.
 fn clear_and_dedup_tuples<'a>(

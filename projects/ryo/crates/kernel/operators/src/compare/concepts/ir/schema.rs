@@ -5,7 +5,7 @@ use rustc_hash::FxHashSet;
 use ryo_language::Flag;
 use ryo_plan::compare_plan::types::{CompareColumnRef, CompareDistinct, CompareEmitAnchor};
 use ryo_plan::pattern_plan::types::Comparison;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::borrow::Cow;
 use std::sync::Arc;
 

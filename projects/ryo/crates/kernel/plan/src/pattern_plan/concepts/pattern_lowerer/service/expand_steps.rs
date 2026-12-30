@@ -7,8 +7,8 @@ use super::expand_self;
 use crate::pattern_plan::concepts::expanded_shape::schema::{ExpandedHead, ExpandedPattern};
 use crate::pattern_plan::types::PatternFault;
 use ryo_relations::description::types::KindVocabulary;
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::{CaptureName, PatternDefinition, PatternHead, WrittenPattern};
-use ryo_table::table::types::Count;
 use std::ops::ControlFlow;
 
 /// Push an `EdgeGroups` frame onto `stack` when `tree` has edges, or return `bases` immediately.

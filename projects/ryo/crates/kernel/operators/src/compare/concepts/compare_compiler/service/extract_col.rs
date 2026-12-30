@@ -11,7 +11,7 @@ use ryo_language::ProviderCapabilities;
 use ryo_language::SyntaxProperty;
 use ryo_plan::pattern_plan::types::{MatchElement, MatchProperty, MatchValue};
 use ryo_relations::description::types::PropertySupport;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::{BTreeMap, BTreeSet};
 
 impl<'a> ExtractAnalyzeState<'a> {

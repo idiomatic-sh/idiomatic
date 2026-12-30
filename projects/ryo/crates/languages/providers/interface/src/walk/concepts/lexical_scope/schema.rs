@@ -3,7 +3,7 @@
 use crate::Flag;
 use crate::walk::concepts::syntax_stream::schema::{BindingAccess, BindingState};
 use crate::walk::concepts::syntax_tree::schema::SemanticEdge;
-use ryo_table::table::types::{ByteSpan, NameText};
+use ryo_relations::table::types::{ByteSpan, NameText};
 
 /// Dense lexical scope ordinal (`0` is always the file/module root scope).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

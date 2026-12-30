@@ -10,7 +10,7 @@ use crate::pattern_plan::types::{
     CaptureMode, EdgeKey, EdgePath, Seal, StructuralEdge, StructuralMatch,
 };
 use rustc_hash::{FxBuildHasher, FxHashMap};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::ops::ControlFlow;
 
 /// Seed the chain-audit worklist from a chain of edge indices starting at `root`.

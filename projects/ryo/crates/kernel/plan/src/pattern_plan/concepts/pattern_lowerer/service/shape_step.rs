@@ -17,9 +17,9 @@ use crate::pattern_plan::types::{
     Seal, StructuralEdge, StructuralMatch, StructuralTest,
 };
 use ryo_relations::description::types::KindVocabulary;
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::{EdgeKeySpec, ElementClass, PatternPath, Quantifier};
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 use std::ops::ControlFlow;
 
 /// Allocate or reuse a dense key-only capture slot on `target.shape`.

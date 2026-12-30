@@ -9,7 +9,7 @@ use crate::pattern_plan::types::{
 };
 use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_relations::description::types::{KindVocabulary, MultiValuedFields};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Seed external capture slots referenced by a clause's extent and suppression policy.
 fn seed_clause_external_slots(clause: &MatchClause) -> FxHashSet<Count> {

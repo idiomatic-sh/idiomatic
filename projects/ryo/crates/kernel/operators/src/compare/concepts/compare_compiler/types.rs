@@ -17,7 +17,7 @@ use ryo_plan::compare_plan::types::{
     CompareClause, CompareDistinct, CompareEmitAnchor, CompareExpr, ComparePredicate,
 };
 use ryo_plan::pattern_plan::types::{Comparison, MatchElement, MatchPlan, MatchValue};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 

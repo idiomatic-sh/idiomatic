@@ -19,8 +19,8 @@ use ryo_language::{KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, MatchCondition, MatchExtent, MatchProperty, MatchValue, StructuralTest,
 };
+use ryo_relations::table::types::Count;
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 
 #[test]
 fn differential_screened_vs_unscreened() -> Result<(), DirectTestError> {

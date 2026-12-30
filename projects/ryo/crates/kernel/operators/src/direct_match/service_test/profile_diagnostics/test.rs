@@ -13,8 +13,8 @@ use ryo_plan::pattern_plan::types::{
     StructuralMatch, StructuralTest,
 };
 use ryo_relations::description::types::{ProviderCapabilities, RawNameNormalization};
+use ryo_relations::table::types::Count;
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 
 const fn verbatim_caps() -> ProviderCapabilities {
     ProviderCapabilities {

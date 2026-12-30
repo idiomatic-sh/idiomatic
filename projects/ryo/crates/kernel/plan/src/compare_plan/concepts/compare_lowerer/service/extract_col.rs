@@ -16,9 +16,9 @@ use crate::pattern_plan::types::{
 };
 use instrumentation::Instruments;
 use ryo_relations::description::types::SyntaxProperty;
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::{WrittenExtractColumn, WrittenValue};
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 

@@ -5,9 +5,9 @@ use super::super::constants::EMPTY_TEXT;
 use super::super::types::{BoundParams, SubValueWork};
 use super::substitute_leaf;
 use ryo_relations::cells::types::Integer;
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::{WrapperStep, WrittenComparison, WrittenOrBranches, WrittenValue};
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 use std::mem;
 
 /// Iteratively substitute `$param` references throughout an owned `WrittenValue`.

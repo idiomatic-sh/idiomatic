@@ -13,7 +13,7 @@ use crate::direct_match::concepts::program_ir::schema::CompiledPolicy;
 use crate::direct_match::schema::DirectHit;
 use rustc_hash::FxHashMap;
 use ryo_language::{Flag, Offset};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::BTreeSet;
 
 /// Maximum inclusive line-span width expanded directly into `by_line` for O(1) lookup.

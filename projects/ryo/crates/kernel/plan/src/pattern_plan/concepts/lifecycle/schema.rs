@@ -9,7 +9,7 @@ use crate::pattern_plan::concepts::lifecycle_frames::schema::{
 };
 use crate::pattern_plan::types::{MatchValue, Series, StructuralEdge, StructuralMatch};
 use ryo_relations::cells::types::Integer;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::mem;
 
 /// Worklist step for iterative `StructuralMatch::clone`.

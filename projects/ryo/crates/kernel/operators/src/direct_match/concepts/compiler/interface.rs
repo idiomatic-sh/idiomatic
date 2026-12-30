@@ -5,7 +5,7 @@ use crate::direct_match::schema::DirectProgram;
 use ryo_language::GrammarClosure;
 use ryo_plan::pattern_plan::types::MatchPlan;
 use ryo_relations::description::types::ProviderCapabilities;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Compile a declarative rule pack once into a stateless direct-pull program.
 pub trait CompilerServicePort: Send + Sync {

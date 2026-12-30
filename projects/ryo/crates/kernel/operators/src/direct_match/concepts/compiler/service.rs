@@ -31,7 +31,7 @@ use instrumentation::{Instruments, PointName};
 use ryo_language::GrammarClosure;
 use ryo_plan::pattern_plan::types::MatchPlan;
 use ryo_relations::description::types::ProviderCapabilities;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 mod classify;
 mod clause;

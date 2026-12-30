@@ -1,7 +1,7 @@
 //! Minimal decoded element-property storage backing `DecodedServicePort`.
 
 use ryo_relations::description::types::PropertyId;
-use ryo_table::table::types::{Offset, Position};
+use ryo_relations::table::types::{Offset, Position};
 
 /// Scalar property or decoded token value recorded for one element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

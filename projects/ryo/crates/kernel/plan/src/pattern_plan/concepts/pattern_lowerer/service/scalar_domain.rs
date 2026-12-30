@@ -11,9 +11,9 @@ use crate::pattern_plan::types::{
 };
 use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_relations::description::types::{KindVocabulary, SyntaxProperty};
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::WrittenSuppression;
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 
 /// Collect capture slots bound inside a `StructuralMatch` or its non-`Absent` descendants.
 fn collect_bound_shape_slots(shape: &StructuralMatch) -> FxHashSet<Count> {

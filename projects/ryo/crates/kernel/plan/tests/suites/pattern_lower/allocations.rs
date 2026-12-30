@@ -11,9 +11,9 @@ use ryo_relations::description::types::{
     KindWord, LanguageName, MultiValuedFields, ProviderCapabilities, RawNameNormalization,
     StringDecodedSource, SyntaxPropertyMask,
 };
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::interface::PatternServicePort as _;
 use ryo_ryoql::pattern::types::PatternLibrary;
-use ryo_table::table::types::Count;
 use std::hint;
 
 /// Measure `PatternLowerServicePort::lower_rule` with a fresh heap profiler.

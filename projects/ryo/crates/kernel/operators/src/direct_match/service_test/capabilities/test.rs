@@ -16,8 +16,8 @@ use ryo_plan::pattern_plan::types::{Wrapper, WrapperBranch, WrapperField};
 use ryo_relations::description::types::{
     MultiValuedFields, ProviderCapabilities, SyntaxPropertyMask,
 };
+use ryo_relations::table::types::Count;
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 
 fn make_two_fields_plan(key1: EdgeKey, key2: EdgeKey) -> MatchPlan {
     MatchPlan {

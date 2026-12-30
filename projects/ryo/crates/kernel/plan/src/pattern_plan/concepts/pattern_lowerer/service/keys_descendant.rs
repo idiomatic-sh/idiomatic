@@ -12,8 +12,8 @@ use crate::pattern_plan::concepts::lowerer_keys::types::{
 use crate::pattern_plan::types::{CaptureMode, EdgeKey, MatchElement, Seal, StructuralMatch};
 use rustc_hash::FxHashSet;
 use ryo_relations::description::types::MultiValuedFields;
+use ryo_relations::table::types::Count;
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 
 /// Search iteratively along `Seal::Exists` edges for a promotable nested inline equality join.
 pub(super) fn search_nested_join<'a>(

@@ -99,11 +99,11 @@ description = "A repository-wide tool may import external packages and other glo
 [[rules]]
 rule = "idiomatic.arch/tools-depend-on-sdk-only"
 include = ["tools/**/Cargo.toml"]
-description = "Every tool and benchmark crate must go through the public SDK (`crates/edges/sdk`), caller-selected language adapters, and shared tools; never directly on internal kernel/engine/workflow crates or raw parser libraries."
+description = "Every tool and benchmark crate must go through the public SDK (`crates/sdk`), caller-selected language adapters, and shared tools; never directly on internal kernel/engine/workflow crates or raw parser libraries."
 
 [rules.params]
 allowed-local-paths = [
-  "projects/*/crates/edges/sdk/Cargo.toml",
+  "projects/*/crates/sdk/Cargo.toml",
   "projects/*/crates/languages/providers/adapters/*/Cargo.toml",
   "tools/**/Cargo.toml",
 ]

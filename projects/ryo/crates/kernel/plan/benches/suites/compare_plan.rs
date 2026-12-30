@@ -18,13 +18,13 @@ use ryo_relations::description::types::{
     KindWord, LanguageName, MultiValuedFields, ProviderCapabilities, RawNameNormalization,
     StringDecodedSource, SyntaxPropertyMask,
 };
+use ryo_relations::table::types::Count;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
 use ryo_ryoql::pattern::interface::PatternServicePort as _;
 use ryo_ryoql::pattern::types::PatternLibrary;
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 
 fn replay_capabilities() -> ProviderCapabilities {
     ProviderCapabilities {

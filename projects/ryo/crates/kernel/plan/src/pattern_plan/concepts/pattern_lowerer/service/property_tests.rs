@@ -9,11 +9,11 @@ use crate::pattern_plan::types::{
     StructuralFactValue, StructuralMatch, StructuralTest,
 };
 use ryo_relations::description::types::{KindBits, SyntaxProperty};
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::{
     ConstDefinition, ConstValue, InlineFactValue, NodeProperty, TupleWordSet, WordSet,
 };
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 
 /// Resolve a non-empty string set from either an inline list or a `const` alias.
 pub(super) fn resolve_word_set(

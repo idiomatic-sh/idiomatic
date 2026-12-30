@@ -1,8 +1,8 @@
 //! Admission of structural queries against one provider.
 use super::types::{MatchPlan, PatternFault};
 use ryo_relations::description::types::{KindVocabulary, ProviderCapabilities};
+use ryo_relations::table::types::Count;
 use ryo_ryoql::query_tokens::types::QueryView;
-use ryo_table::table::types::Count;
 
 /// Compile one query to vocabulary-bound patterns.
 pub trait PatternPlanServicePort: Send + Sync {

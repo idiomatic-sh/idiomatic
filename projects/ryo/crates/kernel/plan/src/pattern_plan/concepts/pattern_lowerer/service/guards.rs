@@ -8,7 +8,7 @@ use crate::pattern_plan::types::{
 };
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_relations::description::types::SyntaxProperty;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Pre-index capture slot ordinals to their `MatchElement` class in one O(S) pass.
 pub(super) fn index_slot_elements(root: &StructuralMatch) -> FxHashMap<Count, MatchElement> {

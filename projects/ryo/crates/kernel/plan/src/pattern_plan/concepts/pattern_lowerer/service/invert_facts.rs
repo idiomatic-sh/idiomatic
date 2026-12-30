@@ -15,7 +15,7 @@ use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_relations::description::types::{
     FieldMultiplicity, KindBits, KindVocabulary, MultiValuedFields,
 };
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Initial unpopulated edge facts slot resized into `InvertTreeFacts::edges`.
 const BLANK_EDGE_FACTS: InvertEdgeFacts = InvertEdgeFacts {

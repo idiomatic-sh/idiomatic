@@ -14,7 +14,7 @@ use instrumentation::{Instruments, PointName};
 use ryo_language::ProviderCapabilities;
 use ryo_language::{Flag, GrammarClosure};
 use ryo_plan::compare_plan::types::{ComparePlan, ExtractPlan};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 impl ExtractProgram {
     /// Construct an empty extraction program backed by an empty `DirectProgram`.

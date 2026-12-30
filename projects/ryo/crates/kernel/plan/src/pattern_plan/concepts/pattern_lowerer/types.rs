@@ -5,11 +5,11 @@ use crate::pattern_plan::concepts::expanded_shape::schema::{ExpandedEdge, Expand
 use crate::pattern_plan::types::{EdgePath, MatchValue, Navigation, Seal, Series, StructuralMatch};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_relations::description::types::{FieldCode, KindBits, KindVocabulary};
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::{
     ConstDefinition, EdgeKeySpec, ElementClass, PatternEdge, WrittenPattern, WrittenValue,
 };
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 

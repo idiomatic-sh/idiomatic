@@ -23,7 +23,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{RawComment, SyntaxValu
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeList, ScopedDirectiveList};
 use ryo_language::{ByteSpan, Flag, KindBits, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{BoundPathQuery, MatchValue, PolicyScope};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 

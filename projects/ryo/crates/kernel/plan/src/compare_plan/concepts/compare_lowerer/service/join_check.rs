@@ -8,7 +8,7 @@ use super::super::schema::JoinEdgeId;
 use super::super::types::{BindingReach, JoinGraph, JoinVerdict, SubqueryWork, TupleExprPair};
 use super::join_canon;
 use crate::pattern_plan::types::Comparison;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::BTreeSet;
 
 /// Collect all syntactic outer binding indices (`< limit`) referenced anywhere inside `pred`.

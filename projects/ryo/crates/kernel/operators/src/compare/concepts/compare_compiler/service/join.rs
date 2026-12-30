@@ -13,7 +13,7 @@ use super::{CompareCompilerService, expr, liveness};
 use instrumentation::Instruments;
 use ryo_language::Flag;
 use ryo_plan::compare_plan::concepts::compare_lowerer::interface::CompareLowererServicePort;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::BTreeSet;
 
 impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> {

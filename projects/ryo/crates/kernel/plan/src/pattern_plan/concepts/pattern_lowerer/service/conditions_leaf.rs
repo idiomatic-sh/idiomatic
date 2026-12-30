@@ -8,9 +8,9 @@ use crate::pattern_plan::constants as words;
 use crate::pattern_plan::types::{MatchProperty, MatchValue, PatternFault};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_relations::description::types::{KindBits, SyntaxProperty};
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::WrittenValue;
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 

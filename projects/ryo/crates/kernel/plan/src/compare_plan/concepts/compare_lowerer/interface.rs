@@ -6,9 +6,9 @@ use super::super::super::types::{
 };
 use crate::pattern_plan::types::MatchPlan;
 use ryo_relations::description::types::{KindVocabulary, ProviderCapabilities};
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::{ParamDefinition, QueryProgram};
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 
 /// Stateless lowering contract for parameterized Stage-1/Stage-2 query programs.
 pub trait CompareLowererServicePort: Send + Sync {

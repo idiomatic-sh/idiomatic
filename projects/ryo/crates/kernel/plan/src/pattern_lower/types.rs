@@ -2,9 +2,9 @@
 
 use crate::pattern_plan::types::{MatchClause, MatchValue};
 use ryo_relations::description::types::KindVocabulary;
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::{ConstDefinition, PatternDefinition, StepDefinition};
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 
 /// Shared `pattern`, `step`, and `const` definitions scoped to one rule or query program.

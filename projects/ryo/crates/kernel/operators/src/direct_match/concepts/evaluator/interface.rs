@@ -12,7 +12,7 @@ use ryo_language::Flag;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Finalized findings and per-rule counts already flushed to the streaming sink during evaluation.
 #[derive(Debug)]

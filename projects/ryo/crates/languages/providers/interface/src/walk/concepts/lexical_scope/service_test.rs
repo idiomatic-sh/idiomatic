@@ -11,7 +11,7 @@ use crate::walk::concepts::syntax_stream::schema::{BindingAccess, BindingState, 
 use crate::walk::concepts::syntax_tree::schema::SemanticEdge;
 use crate::{Flag, SyntaxProperty};
 use instrumentation::Off;
-use ryo_table::table::types::{ByteSpan, NameText, Offset};
+use ryo_relations::table::types::{ByteSpan, NameText, Offset};
 
 fn span(start: u32, end: u32) -> ByteSpan {
     ByteSpan {

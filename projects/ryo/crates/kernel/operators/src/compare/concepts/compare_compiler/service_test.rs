@@ -13,8 +13,8 @@ use ryo_plan::compare_plan::types::{
     ComparePredicate, ExtractPlan, RelationColumnSchema, RelationSchema,
 };
 use ryo_relations::description::types::{MultiValuedFields, SyntaxPropertyMask};
+use ryo_relations::table::types::Count;
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 
 fn check(service: &impl CompareCompilerServicePort) {
     let prog = service.compile_program(&[]).expect("empty plan compiles");

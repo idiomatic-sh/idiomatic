@@ -11,7 +11,7 @@ use crate::connection::concepts::vocabulary::constants::EMPTY_STR;
 use instrumentation::{Instruments, PointName};
 use ryo_relations::cells::types::Flag;
 use ryo_relations::description::types::PropertyId;
-use ryo_table::table::types::{NameText, Position};
+use ryo_relations::table::types::{NameText, Position};
 use std::io::Write as _;
 
 /// Bit width of one digit in a prefixed binary, octal, or hexadecimal literal.

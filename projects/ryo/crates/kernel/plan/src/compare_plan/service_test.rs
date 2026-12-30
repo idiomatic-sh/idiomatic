@@ -19,9 +19,9 @@ use ryo_relations::description::types::{
     KindVocabulary, KindWord, LanguageName, MultiValuedFields, ProviderCapabilities,
     RawNameNormalization, StringDecodedSource, SyntaxPropertyMask,
 };
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::{ParamDefinition, ParamType, PatternLibrary};
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 
 mod validation_regressions;
 

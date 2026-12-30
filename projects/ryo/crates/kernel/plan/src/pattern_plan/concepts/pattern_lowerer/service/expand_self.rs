@@ -9,12 +9,12 @@ use crate::pattern_plan::constants as words;
 use crate::pattern_plan::types::PatternFault;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_relations::description::types::{KindBits, KindVocabulary};
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::{
     CaptureName, EdgeKeySpec, ElementClass, PatternEdge, PatternPath, Quantifier, WrittenPattern,
     WrittenSpatialFilter,
 };
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 

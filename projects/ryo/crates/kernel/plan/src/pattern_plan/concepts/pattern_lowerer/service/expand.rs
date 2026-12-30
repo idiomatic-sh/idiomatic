@@ -7,9 +7,9 @@ use crate::pattern_plan::concepts::expanded_shape::schema::ExpandedPattern;
 use crate::pattern_plan::types::PatternFault;
 use rustc_hash::FxHashSet;
 use ryo_relations::description::types::KindVocabulary;
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::{PatternDefinition, Quantifier, WrittenPattern};
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 
 /// Collect `contains_self` self-match aliases (`alias -> canonical`) from one concrete expanded tree.

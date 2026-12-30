@@ -8,7 +8,7 @@
 use super::interface::KindIndexServicePort;
 use crate::connection::concepts::vocabulary::types::WalkKinds;
 use instrumentation::{Instruments, PointName};
-use ryo_table::table::types::NameText;
+use ryo_relations::table::types::NameText;
 
 /// Collect grammar names using the worker that requested the vocabulary.
 #[derive(Clone, Debug)]

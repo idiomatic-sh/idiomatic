@@ -16,8 +16,8 @@ use ryo_relations::description::types::{
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
+use ryo_relations::table::types::Count;
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 
 /// Build a deep chain of `depth` nested `kind=1` nodes, each holding `func(field=1, kind=2)` and `leaf(kind=3)`.
 fn build_deep_chain_tree(depth: usize) -> (CountingProvider, Vec<u8>) {

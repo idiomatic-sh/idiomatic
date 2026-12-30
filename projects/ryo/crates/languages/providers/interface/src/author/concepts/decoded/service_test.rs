@@ -5,7 +5,7 @@ use crate::author::concepts::element_reads::types::{DecodedProperty, Elements};
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_relations::cells::types::Flag;
 use ryo_relations::description::types::PropertyId;
-use ryo_table::table::types::{NameText, Offset, Position};
+use ryo_relations::table::types::{NameText, Offset, Position};
 use std::sync::{Arc, PoisonError, RwLock};
 
 #[derive(Clone, Default)]

@@ -13,8 +13,8 @@ use ryo_plan::compare_plan::types::{
     CompareBindingPlan, CompareCellType, CompareClause, CompareColumnRef, CompareEmitAnchor,
     ComparePlan, ComparePredicate, ExtractPlan,
 };
+use ryo_relations::table::types::Count;
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 
 #[test]
 fn compare_compiles_and_executes_single_relation_clause() {

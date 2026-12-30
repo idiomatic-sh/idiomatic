@@ -3,7 +3,7 @@
 use crate::direct_match::concepts::program_ir::schema::SlotAncCount;
 use crate::direct_match::concepts::vm_ir::schema::ClauseId;
 use crate::direct_match::schema::BoundSlot;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Zero-based start index into a flat `MatchedHits` buffer.
 #[repr(transparent)]

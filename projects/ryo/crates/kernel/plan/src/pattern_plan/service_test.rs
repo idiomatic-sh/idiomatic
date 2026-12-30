@@ -526,8 +526,8 @@ fn keyed_after_inference_and_sibling_cartesian_rails_enforce_at_compile_time()
     assert_eq!(
         float_plan.first.root.edges[1].key,
         super::types::EdgeKey::Equal {
-            sibling: ryo_table::table::types::Count(0),
-            owner: ryo_table::table::types::Count(1),
+            sibling: ryo_relations::table::types::Count(0),
+            owner: ryo_relations::table::types::Count(1),
             property: super::types::MatchProperty::Fact(
                 ryo_relations::description::types::SyntaxProperty::NumericOrder
             ),
@@ -540,8 +540,8 @@ fn keyed_after_inference_and_sibling_cartesian_rails_enforce_at_compile_time()
     assert_eq!(
         repeated_field_plan.first.root.edges[1].key,
         super::types::EdgeKey::Equal {
-            sibling: ryo_table::table::types::Count(0),
-            owner: ryo_table::table::types::Count(1),
+            sibling: ryo_relations::table::types::Count(0),
+            owner: ryo_relations::table::types::Count(1),
             property: super::types::MatchProperty::Fact(
                 ryo_relations::description::types::SyntaxProperty::StaticName
             ),

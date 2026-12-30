@@ -23,7 +23,7 @@ use ryo_plan::pattern_plan::types::{
     MatchExtent, MatchProperty, MatchValue, Navigation, PolicyRequest, PolicyScope, Series,
     SpanBound,
 };
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Collects all capture slots referenced by extent, suppression policy, and condition expressions.
 pub(super) fn collect_extent_and_cond_slots(clause: &MatchClause) -> SlotReads {

@@ -20,7 +20,7 @@ use ryo_language::{FieldCode, Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     EdgeKey, MatchElement, MatchPlan, Navigation, PlanProfile, Seal,
 };
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

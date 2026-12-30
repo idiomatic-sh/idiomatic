@@ -5,8 +5,8 @@ use crate::pattern_plan::types::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_relations::description::types::{FieldMultiplicity, MultiValuedFields};
+use ryo_relations::table::types::Count;
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 use std::collections::{BTreeSet, VecDeque};
 use std::slice::IterMut;
 

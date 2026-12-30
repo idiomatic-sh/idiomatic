@@ -10,7 +10,7 @@ use crate::direct_match::concepts::vm_ir::schema::{ClauseId, SourceBytes};
 use crate::direct_match::schema::{BoundSlot, CompiledClause, DirectHit};
 use ryo_language::{Flag, Offset};
 use ryo_plan::pattern_plan::types::{MatchExtent, SpanBound};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Convert a byte index into a `u32` `Offset` or return `Err(())` on overflow.
 #[inline]

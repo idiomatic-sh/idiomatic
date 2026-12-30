@@ -3,9 +3,9 @@
 use crate::pattern_lower::types::{BoundClauses, ConditionEnv, LoweredScalar, RuleDefs};
 use crate::pattern_plan::types::{MatchPlan, PatternFault, StructuralMatch};
 use ryo_relations::description::types::{KindVocabulary, MultiValuedFields, ProviderCapabilities};
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::{MatchRule, WrittenClause, WrittenValue};
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 
 /// Stateless compiler contract lowering parsed RyoQL structural rules and clauses.
 pub trait PatternLowererServicePort: Send + Sync {

@@ -2,9 +2,9 @@
 
 use crate::pattern_plan::types::{Comparison, MatchClause, MatchPlan, MatchValue};
 use ryo_relations::cells::types::Integer;
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::ParamDefinition;
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 
 /// Typed static parameter value substituted at plan/bind time.

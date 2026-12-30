@@ -37,7 +37,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Flag, GrammarClosure, KindBits};
 use ryo_plan::pattern_plan::types::{MatchElement, MatchExtent, MatchPlan};
 use ryo_relations::description::types::{BindingRootSupport, ProviderCapabilities};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::iter;
 use std::mem;
 use std::sync::Arc;

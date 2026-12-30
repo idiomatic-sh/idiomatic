@@ -27,21 +27,6 @@ groups = ["api"]
 run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "lint_architecture", "compatibility"]
 timeout-seconds = 3600
 [[tools]]
-id = "table/clippy"
-groups = ["crate/table", "crate-clippy", "pr", "pr-clippy"]
-target = "crates/kernel/table/interface/**"
-run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-ryo-table"]
-[[tools]]
-id = "table/test"
-groups = ["crate/table", "crate-test", "check", "pr", "pr-test"]
-target = "crates/kernel/table/interface/**"
-run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-table"]
-[[tools]]
-id = "table/doc"
-groups = ["crate/table", "crate-doc", "check", "pr", "pr-test"]
-target = "crates/kernel/table/interface/**"
-run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-table"]
-[[tools]]
 id = "relations/clippy"
 groups = ["crate/relations", "crate-clippy", "pr", "pr-clippy"]
 target = "crates/kernel/relations/**"
@@ -258,44 +243,24 @@ run = ["bash", "-c", "set -o pipefail; cargo test --locked --package idiomatic-s
 output = "bmf"
 tolerance-percent = { total-blocks = 5, max-bytes = 5 }
 [[tools]]
-id = "query/clippy"
-groups = ["crate/query", "crate-clippy", "pr", "pr-clippy"]
-target = "crates/workflows/query/**"
-run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-ryo-query"]
-[[tools]]
-id = "query/test"
-groups = ["crate/query", "crate-test", "check", "pr", "pr-test"]
-target = "crates/workflows/query/**"
-run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-query"]
-[[tools]]
-id = "query/doc"
-groups = ["crate/query", "crate-doc", "check", "pr", "pr-test"]
-target = "crates/workflows/query/**"
-run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-query"]
-[[tools]]
-id = "query/replay"
-groups = ["crate/query", "crate-replay", "check", "pr"]
-target = "crates/workflows/query/**"
-run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-query"]
-[[tools]]
 id = "sdk/clippy"
 groups = ["crate/sdk", "crate-clippy", "pr", "pr-clippy"]
-target = "crates/edges/sdk/**"
+target = "crates/sdk/**"
 run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-ryo-sdk"]
 [[tools]]
 id = "sdk/test"
 groups = ["crate/sdk", "crate-test", "check", "pr", "pr-test"]
-target = "crates/edges/sdk/**"
+target = "crates/sdk/**"
 run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-sdk"]
 [[tools]]
 id = "sdk/doc"
 groups = ["crate/sdk", "crate-doc", "check", "pr", "pr-test"]
-target = "crates/edges/sdk/**"
+target = "crates/sdk/**"
 run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-sdk"]
 [[tools]]
 id = "sdk/replay"
 groups = ["crate/sdk", "crate-replay", "check", "pr"]
-target = "crates/edges/sdk/**"
+target = "crates/sdk/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-sdk"]
 [[tools]]
 id = "bash/clippy"
@@ -639,7 +604,7 @@ timeout-seconds = 3600
 [[tools]]
 id = "cargo-msrv"
 groups = ["msrv"]
-run = ["cargo", "msrv", "verify", "--path", "crates/edges/sdk", "--output-format", "minimal", "--", "cargo", "check", "--workspace", "--all-targets", "--all-features", "--locked"]
+run = ["cargo", "msrv", "verify", "--path", "crates/sdk", "--output-format", "minimal", "--", "cargo", "check", "--workspace", "--all-targets", "--all-features", "--locked"]
 timeout-seconds = 3600
 [[tools]]
 id = "fresh-resolution"
@@ -654,7 +619,7 @@ timeout-seconds = 1800
 [[tools]]
 id = "check-32bit"
 groups = ["32bit"]
-run = ["bash", "-c", "set -euo pipefail; installed=$(rustup target list --installed); grep -qxF wasm32-unknown-unknown <<< \"$installed\" || rustup target add wasm32-unknown-unknown; cargo check --target wasm32-unknown-unknown --locked --all-features --lib -p idiomatic-sh-ryo-table -p idiomatic-sh-ryo-relations -p idiomatic-sh-ryo-operators -p idiomatic-sh-ryo-ryoql -p idiomatic-sh-ryo-plan"]
+run = ["bash", "-c", "set -euo pipefail; installed=$(rustup target list --installed); grep -qxF wasm32-unknown-unknown <<< \"$installed\" || rustup target add wasm32-unknown-unknown; cargo check --target wasm32-unknown-unknown --locked --all-features --lib -p idiomatic-sh-ryo-relations -p idiomatic-sh-ryo-operators -p idiomatic-sh-ryo-ryoql -p idiomatic-sh-ryo-plan"]
 timeout-seconds = 1800
 [[tools]]
 id = "cpu-instructions"
@@ -668,11 +633,6 @@ id = "bench"
 groups = ["benchmarks"]
 run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; cargo run --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir \"${CARGO_TARGET_DIR:-../../target}\" -- gate --nightly --report-dir ../../target/benchmark/e2e-gate"]
 timeout-seconds = 3600
-[[tools]]
-id = "mutants/table-storage"
-groups = ["mutants"]
-run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--in-place", "--package", "idiomatic-sh-ryo-table", "--output", "target/checks/mutants/table-storage"]
-timeout-seconds = 10800
 [[tools]]
 id = "mutants/kernel-data"
 groups = ["mutants"]
@@ -717,11 +677,6 @@ timeout-seconds = 14400
 id = "mutants/engine-2"
 groups = ["mutants"]
 run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--in-place", "--package", "idiomatic-sh-ryo-engine", "--shard", "2/2", "--output", "target/checks/mutants/engine-2"]
-timeout-seconds = 14400
-[[tools]]
-id = "mutants/query"
-groups = ["mutants"]
-run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--in-place", "--package", "idiomatic-sh-ryo-query", "--output", "target/checks/mutants/query"]
 timeout-seconds = 14400
 [[tools]]
 id = "mutants/edges"

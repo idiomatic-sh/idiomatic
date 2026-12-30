@@ -6,9 +6,9 @@ use crate::pattern_plan::factory;
 use crate::pattern_plan::interface::PatternPlanServicePort as _;
 use instrumentation::Off;
 use ryo_relations::description::types::{FieldWord, KindVocabulary, KindWord, LanguageName};
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::interface::PatternServicePort as _;
 use ryo_ryoql::pattern::types::PatternLibrary;
-use ryo_table::table::types::Count;
 use std::thread::Builder as ThreadBuilder;
 
 #[test]

@@ -13,10 +13,10 @@ use ryo_relations::description::types::{
     ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxProperty,
     SyntaxPropertyMask,
 };
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::interface::PatternServicePort as _;
 use ryo_ryoql::pattern::types::{MatchRule, PatternLibrary, WrittenValue};
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 
 mod expansion;

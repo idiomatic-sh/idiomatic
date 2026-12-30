@@ -14,7 +14,7 @@ pub use ryo_relations::description::types::{
     ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxAcceptance,
     SyntaxProperty, SyntaxPropertyMask,
 };
-pub use ryo_table::table::types::{ByteSpan, Count, NameText, Offset, Position};
+pub use ryo_relations::table::types::{ByteSpan, Count, NameText, Offset, Position};
 
 pub mod author;
 pub mod connection;

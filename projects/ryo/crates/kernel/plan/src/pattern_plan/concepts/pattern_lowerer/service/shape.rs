@@ -21,9 +21,9 @@ use crate::pattern_plan::types::{
 };
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_relations::description::types::{KindVocabulary, MultiValuedFields};
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::{CaptureName, WrittenClause, WrittenSuppression};
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 

@@ -6,7 +6,7 @@ use super::schema::{
 };
 use crate::SyntaxProperty;
 use crate::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_table::table::types::ByteSpan;
+use ryo_relations::table::types::ByteSpan;
 
 /// Arena-backed lexical scope and binding service answering `Binding*`, `ScopeId`, and `SemanticEdge`.
 pub trait LexicalScopeServicePort {

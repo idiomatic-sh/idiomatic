@@ -14,9 +14,9 @@ use ryo_relations::description::types::{
     KindVocabulary, KindWord, LanguageName, MultiValuedFields, ProviderCapabilities,
     RawNameNormalization, StringDecodedSource, SyntaxProperty, SyntaxPropertyMask,
 };
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::PatternLibrary;
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 
 fn err_caps() -> ProviderCapabilities {
     ProviderCapabilities {

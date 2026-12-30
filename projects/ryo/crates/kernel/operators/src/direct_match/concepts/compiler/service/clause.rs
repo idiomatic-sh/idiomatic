@@ -38,7 +38,7 @@ use ryo_plan::pattern_plan::types::{
     Navigation, StructuralMatch, StructuralTest,
 };
 use ryo_relations::description::types::PropertySupport;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 

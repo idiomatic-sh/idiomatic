@@ -5,7 +5,7 @@ use super::types::{
     ValidationState,
 };
 use crate::author::concepts::symbol_table::types::SymbolText;
-use ryo_table::table::types::NameText;
+use ryo_relations::table::types::NameText;
 use std::ops::Range;
 
 /// Four little-endian bytes encoding a 32-bit word (`FixedWord`).

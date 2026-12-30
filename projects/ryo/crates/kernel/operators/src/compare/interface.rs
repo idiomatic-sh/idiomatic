@@ -8,7 +8,7 @@ use super::schema::{
 use ryo_language::ProviderCapabilities;
 use ryo_language::{Flag, GrammarClosure};
 use ryo_plan::compare_plan::types::{ComparePlan, ExtractPlan};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Compile and execute Stage-1 extraction plans and Stage-2 hash-indexed comparison plans.
 pub trait CompareServicePort: Send + Sync {

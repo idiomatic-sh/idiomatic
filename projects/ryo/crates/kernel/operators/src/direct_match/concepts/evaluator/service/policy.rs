@@ -16,7 +16,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
 };
 use ryo_language::{ByteSpan, Flag};
 use ryo_plan::pattern_plan::types::PolicyScope;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::rc::Rc;
 
 impl WinScalar {

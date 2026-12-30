@@ -13,12 +13,12 @@ use crate::pattern_plan::types::{
 };
 use regex_syntax::hir::{Hir, Repetition};
 use ryo_relations::description::types::{KindVocabulary, ProviderCapabilities, SyntaxProperty};
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::{
     ConstDefinition, ParamType, QueryProgram, WrittenCompareBinding, WrittenComparePredicate,
     WrittenDistinctSpec, WrittenOptionalPredicate, WrittenValue,
 };
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 
 /// Worklist item for iterative `StructuralMatch` capability checking.

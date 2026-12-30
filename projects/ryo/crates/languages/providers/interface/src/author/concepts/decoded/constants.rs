@@ -1,6 +1,6 @@
 //! Buffer capacities and IEEE-754 binary64 bit-layout constants.
 
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Internal stack array capacity for formatting one finite binary64 value plus `.0`.
 pub(super) const FLOAT_TEXT_CAPACITY: usize = 350;

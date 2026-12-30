@@ -8,9 +8,9 @@ use crate::pattern_plan::concepts::expanded_shape::schema::{
 use crate::pattern_plan::constants as words;
 use crate::pattern_plan::types::PatternFault;
 use ryo_relations::description::types::KindVocabulary;
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::{PatternAxis, PatternEdge, PatternPath, Quantifier};
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 
 /// Convert a non-`contains_self` surface `PatternAxis` into a concrete `ExpandedAxis`.
 fn concrete_axis(axis: &PatternAxis) -> Result<ExpandedAxis, PatternFault> {

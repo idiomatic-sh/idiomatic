@@ -5,7 +5,7 @@ use crate::pattern_plan::types::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_relations::description::types::KindBits;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Closed presence marker for precomputed tree inversion facts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

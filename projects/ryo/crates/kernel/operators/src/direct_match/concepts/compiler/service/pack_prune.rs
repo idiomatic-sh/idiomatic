@@ -32,7 +32,7 @@ use rustc_hash::FxHashSet;
 use ryo_language::{Flag, KindBits};
 use ryo_plan::pattern_plan::types::MatchElement;
 use ryo_relations::description::types::EscapeIntroducers;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::mem;
 
 /// Returns whether a literal screen group has 1..=3 long content words suitable for lazy screening.

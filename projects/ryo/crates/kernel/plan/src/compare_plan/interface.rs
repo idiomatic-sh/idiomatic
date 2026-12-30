@@ -6,9 +6,9 @@ use super::types::{
 };
 use crate::pattern_plan::types::MatchPlan;
 use ryo_relations::description::types::{KindVocabulary, ProviderCapabilities};
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::ParamDefinition;
 use ryo_ryoql::query_tokens::types::{QueryView, WordText};
-use ryo_table::table::types::Count;
 
 /// Compile and validate single-file, parameterized, and multi-stage RyoQL queries without opening source files.
 pub trait ComparePlanServicePort: Send + Sync {

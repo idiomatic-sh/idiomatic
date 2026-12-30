@@ -10,7 +10,7 @@ use crate::pattern_plan::types::{
     EdgeKey, EdgePath, MatchCondition, Navigation, Seal, StructuralMatch,
 };
 use ryo_relations::description::types::{KindVocabulary, MultiValuedFields};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Select a sound single-step `Parent` inversion candidate if profitable.
 fn select_single_parent_step(root: &StructuralMatch, facts: &InvertTreeFacts) -> InversionPlan {

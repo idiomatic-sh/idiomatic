@@ -9,11 +9,11 @@ use super::super::schema::PlanTextSlice;
 use super::super::types::{CompareEnv, ExprDomain, TupleCheckItem, TupleExprPair, TupleOrdering};
 use super::regex_glob;
 use crate::pattern_plan::types::Comparison;
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::{
     ConstValue, NumberSet, TupleWordSet, WordSet, WrittenEmitColumn, WrittenValue,
 };
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 use std::mem;
 
 /// Classify a `CompareCellType` into its Stage-2 `ExprDomain`.

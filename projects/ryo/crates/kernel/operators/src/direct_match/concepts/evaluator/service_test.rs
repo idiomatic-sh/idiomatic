@@ -6,7 +6,7 @@ use crate::direct_match::concepts::flow_reachability;
 use crate::direct_match::concepts::vm_ir::schema::SourceBytes;
 use instrumentation::Off;
 use ryo_language::Flag;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 fn count_logical_lines(bytes: SourceBytes<'_>) -> Count {
     let mut lines = 0_usize;

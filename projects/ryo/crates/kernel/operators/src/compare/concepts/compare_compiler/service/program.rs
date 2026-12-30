@@ -7,7 +7,7 @@ use super::CompareCompilerService;
 use instrumentation::Instruments;
 use ryo_plan::compare_plan::concepts::compare_lowerer::interface::CompareLowererServicePort;
 use ryo_plan::compare_plan::types::ComparePlan;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::BTreeMap;
 
 impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> {

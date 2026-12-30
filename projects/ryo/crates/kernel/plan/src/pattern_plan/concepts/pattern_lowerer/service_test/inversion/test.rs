@@ -12,9 +12,9 @@ use ryo_relations::description::types::{
     FieldCode, FieldWord, GrammarClosure, KindBits, KindVocabulary, KindWord, LanguageName,
     MultiValuedFields, ProviderCapabilities,
 };
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::interface::PatternServicePort as _;
 use ryo_ryoql::pattern::types::PatternLibrary;
-use ryo_table::table::types::Count;
 
 fn tree_vocab() -> (KindVocabulary, Count) {
     let vocabulary = KindVocabulary {

@@ -10,9 +10,9 @@ use super::super::harness::fixtures::{self as harness, QuietKit};
 use instrumentation::Off;
 use ryo_plan::pattern_plan::interface::PatternPlanServicePort as _;
 use ryo_relations::description::types::{FieldWord, KindVocabulary, KindWord, LanguageName};
+use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::interface::PatternServicePort as _;
 use ryo_ryoql::pattern::types::PatternLibrary;
-use ryo_table::table::types::Count;
 use std::thread::Builder;
 
 #[test]

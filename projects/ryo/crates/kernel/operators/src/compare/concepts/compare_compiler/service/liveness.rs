@@ -10,7 +10,7 @@ use super::super::types::{
 };
 use ryo_language::Flag;
 use ryo_plan::compare_plan::types::{CompareEmitAnchor, CompareExpr, ComparePredicate};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::BTreeSet;
 
 /// Report whether `pred` references at least one outer binding index (`< limit`).

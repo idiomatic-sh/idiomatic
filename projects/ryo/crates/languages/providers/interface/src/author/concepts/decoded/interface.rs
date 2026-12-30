@@ -4,7 +4,7 @@ use super::types::{DecodedText, FloatBits, FloatBuffer};
 use crate::author::concepts::element_reads::types::Elements;
 use ryo_relations::cells::types::Flag;
 use ryo_relations::description::types::PropertyId;
-use ryo_table::table::types::{NameText, Position};
+use ryo_relations::table::types::{NameText, Position};
 
 /// Reads parser-decoded token values and scalar properties, and spells/checks binary64 values.
 pub trait DecodedServicePort {

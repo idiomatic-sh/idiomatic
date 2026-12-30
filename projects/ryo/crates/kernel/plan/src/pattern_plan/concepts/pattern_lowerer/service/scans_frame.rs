@@ -7,7 +7,7 @@ use crate::pattern_plan::types::{
 };
 use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_relations::description::types::{FieldMultiplicity, KindVocabulary, MultiValuedFields};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Classify whether navigating one structural edge can visit multiple candidates under one owner.
 fn edge_fanout(edge: &StructuralEdge, multi_valued_fields: MultiValuedFields) -> EdgeFanout {

@@ -10,7 +10,7 @@ use crate::pattern::types::{
 };
 use crate::query_tokens::schema::QueryCursor;
 use crate::query_tokens::types::{ByteOffset, WordText};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Inputs bundled for one single-rule or full-program parse pass.
 pub(in crate::pattern) struct ParseRequest<'a, 'i, T> {

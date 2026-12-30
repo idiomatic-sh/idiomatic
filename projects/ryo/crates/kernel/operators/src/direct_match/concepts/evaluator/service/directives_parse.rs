@@ -19,7 +19,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::{ByteSpan, Flag, Offset};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// High-water retain capacity for per-file directive parser scratch buffers.
 const PARSER_SCRATCH_RETAIN_CAP: usize = 64;

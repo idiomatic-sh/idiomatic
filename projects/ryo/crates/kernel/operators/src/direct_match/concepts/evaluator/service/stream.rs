@@ -20,7 +20,7 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::SyntaxFactBytesView;
 use ryo_language::{Flag, KindBits, Offset};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::mem;
 use std::slice;
 

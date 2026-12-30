@@ -20,7 +20,7 @@ use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::{CompiledClause, DirectProgramBody};
 use ryo_language::walk::concepts::syntax_tree::schema::SEMANTIC_SUMMARY_EMPTY;
 use ryo_language::{Flag, KindBits};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 impl FlatTokenBuckets {
     /// Appends `id` to every syntax kind bucket listed in `kinds`.
