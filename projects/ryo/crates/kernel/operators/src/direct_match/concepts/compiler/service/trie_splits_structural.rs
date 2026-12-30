@@ -226,7 +226,11 @@ pub(super) fn plan_first_byte_split<'a>(
     entries: &[Entry<'a>],
     ctx: OwnedBuildCtx,
 ) -> SplitPlan<'a> {
-    if (ctx.used_mask.0 & USED_FIRST_BYTE.0) != 0 {
+    if (ctx.used_mask.0 & USED_FIRST_BYTE.0) != 0
+        || !entries
+            .iter()
+            .any(|entry| entry_first_byte_info(entry).mask.0 != [u64::MAX; 2])
+    {
         return SplitPlan::Leaf;
     }
     let mut restricted = Vec::with_capacity(entries.len());

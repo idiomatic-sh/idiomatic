@@ -162,7 +162,11 @@ fn extract_entry_tag(entry: &Entry<'_>) -> TagPick {
 
 /// Plans a tag lookup split when any entry requires a single exact tag.
 pub(super) fn plan_tag_split<'a>(entries: &[Entry<'a>], ctx: OwnedBuildCtx) -> SplitPlan<'a> {
-    if (ctx.used_mask.0 & USED_TAG.0) != 0 {
+    if (ctx.used_mask.0 & USED_TAG.0) != 0
+        || !entries
+            .iter()
+            .any(|entry| !matches!(extract_entry_tag(entry), TagPick::Absent))
+    {
         return SplitPlan::Leaf;
     }
     let mut raw = Vec::with_capacity(entries.len());
@@ -262,7 +266,15 @@ pub(super) fn plan_parent_kind_split<'a>(
     entries: &[Entry<'a>],
     ctx: OwnedBuildCtx,
 ) -> SplitPlan<'a> {
-    if ctx.depth.0 != 0 || (ctx.used_mask.0 & USED_PARENT.0) != 0 {
+    if ctx.depth.0 != 0
+        || (ctx.used_mask.0 & USED_PARENT.0) != 0
+        || !entries.iter().any(|entry| {
+            !matches!(
+                extract_entry_parent_kinds(entry, ctx.max_kind),
+                ParentKindPick::Absent
+            )
+        })
+    {
         return SplitPlan::Leaf;
     }
     let mut raw = Vec::with_capacity(entries.len());

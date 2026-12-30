@@ -91,23 +91,14 @@ pub(in crate::pattern_plan) enum UpwardStepKind {
     Ineligible,
 }
 
-/// Directed `(ancestor, descendant)` grammar reachability pair for O(1) acyclicity lookups.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(in crate::pattern_plan) struct KindReachPair {
-    /// Enclosing production kind.
-    pub(in crate::pattern_plan) ancestor: KindBits,
-    /// Reachable proper descendant kind.
-    pub(in crate::pattern_plan) descendant: KindBits,
-}
-
 /// Pre-indexed vocabulary lookup tables built once per candidate clause.
 pub(in crate::pattern_plan) struct InvertVocabIndex {
     /// Vocabulary kind codes corresponding to `vocabulary.roots`.
     pub(in crate::pattern_plan) root_kinds: FxHashSet<KindBits>,
     /// Production kind codes that have an explicit `GrammarClosure` declaration.
     pub(in crate::pattern_plan) declared_grammar: FxHashSet<KindBits>,
-    /// Flat set of `(ancestor, descendant)` reachability pairs.
-    pub(in crate::pattern_plan) descendant_pairs: FxHashSet<KindReachPair>,
+    /// Declared grammar production kinds that can transitively contain themselves.
+    pub(in crate::pattern_plan) self_recursive_grammar: FxHashSet<KindBits>,
 }
 
 /// Precomputed bottom-up and local facts for one node in a `StructuralMatch` tree.

@@ -178,7 +178,7 @@ impl SdkSettings {
             provider,
             SdkLoaderService { loader },
             SdkSinkService { sink },
-            Off,
+            instruments.clone(),
         );
         run_composition::build(workflow, instruments)
     }

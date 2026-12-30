@@ -314,90 +314,101 @@ pub(crate) fn run_extended_language<K: Instruments>(
         PackLanguage::Go => crate::run_structural_pack!(
             cli,
             request,
-            ryo_go::factory::new(kit),
+            ryo_go::factory::new(kit.clone()),
             "go",
             &pack,
-            spec.fragment_prefix
+            spec.fragment_prefix,
+            kit
         ),
         PackLanguage::Css => crate::run_structural_pack!(
             cli,
             request,
-            ryo_css::factory::new(kit),
+            ryo_css::factory::new(kit.clone()),
             "css",
             &pack,
-            spec.fragment_prefix
+            spec.fragment_prefix,
+            kit
         ),
         PackLanguage::Sql => crate::run_structural_pack!(
             cli,
             request,
-            ryo_sql::factory::new(kit),
+            ryo_sql::factory::new(kit.clone()),
             "sql",
             &pack,
-            spec.fragment_prefix
+            spec.fragment_prefix,
+            kit
         ),
         PackLanguage::Html => crate::run_structural_pack!(
             cli,
             request,
-            ryo_html::factory::new(kit),
+            ryo_html::factory::new(kit.clone()),
             "html",
             &pack,
-            spec.fragment_prefix
+            spec.fragment_prefix,
+            kit
         ),
         PackLanguage::Markdown | PackLanguage::Vale => crate::run_structural_pack!(
             cli,
             request,
-            ryo_markdown::factory::new(kit),
+            ryo_markdown::factory::new(kit.clone()),
             "markdown",
             &pack,
-            spec.fragment_prefix
+            spec.fragment_prefix,
+            kit
         ),
         PackLanguage::Yaml | PackLanguage::YamlVacuum => crate::run_structural_pack!(
             cli,
             request,
-            ryo_yaml::factory::new(kit),
+            ryo_yaml::factory::new(kit.clone()),
             "yaml",
             &pack,
-            spec.fragment_prefix
+            spec.fragment_prefix,
+            kit
         ),
         PackLanguage::Json | PackLanguage::JsonVacuum => crate::run_structural_pack!(
             cli,
             request,
-            ryo_json::factory::new(kit),
+            ryo_json::factory::new(kit.clone()),
             "json",
             &pack,
-            spec.fragment_prefix
+            spec.fragment_prefix,
+            kit
         ),
         PackLanguage::Toml => crate::run_structural_pack!(
             cli,
             request,
-            ryo_toml::factory::new(kit),
+            ryo_toml::factory::new(kit.clone()),
             "toml",
             &pack,
-            spec.fragment_prefix
+            spec.fragment_prefix,
+            kit
         ),
         PackLanguage::Bash => crate::run_structural_pack!(
             cli,
             request,
-            ryo_bash::factory::new(kit, ryo_bash::settings::Settings::latest()),
+            ryo_bash::factory::new(kit.clone(), ryo_bash::settings::Settings::latest()),
             "bash",
             &pack,
-            spec.fragment_prefix
+            spec.fragment_prefix,
+            kit
         ),
         PackLanguage::Haskell => crate::run_structural_pack!(
             cli,
             request,
-            ryo_haskell::factory::new(kit, ryo_haskell::settings::Settings::latest()),
+            ryo_haskell::factory::new(kit.clone(), ryo_haskell::settings::Settings::latest()),
             "haskell",
             &pack,
-            spec.fragment_prefix
+            spec.fragment_prefix,
+            kit
         ),
         PackLanguage::Elixir => crate::run_structural_pack!(
             cli,
             request,
-            ryo_elixir::factory::new(kit),
+            ryo_elixir::factory::new(kit.clone()),
             "elixir",
             &pack,
-            spec.fragment_prefix
+            spec.fragment_prefix,
+            kit
         ),
         PackLanguage::Typescript
         | PackLanguage::Rust
@@ -530,8 +541,7 @@ mod tests {
         rules: &[String],
         rule_sources: Vec<RuleSource>,
         expectation: ExpectationKind,
-        min_rules: usize,
-        expected_cases: usize,
+        (min_rules, expected_cases): (usize, usize),
     ) -> CompiledQuery {
         let compiled = runner
             .compile(QueryPackSpec {
@@ -733,8 +743,7 @@ mod tests {
                 &rules,
                 rule_sources,
                 $exp,
-                $min_rules,
-                $expected_cases,
+                ($min_rules, $expected_cases),
             );
             (rules, runner, compiled)
         }};

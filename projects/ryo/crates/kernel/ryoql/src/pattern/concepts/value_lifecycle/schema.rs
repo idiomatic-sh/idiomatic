@@ -11,8 +11,11 @@ struct ValueCloneStack<'a>(Vec<ValueParentFrame<'a>>);
 
 impl Clone for WrittenValue {
     fn clone(&self) -> Self {
-        let mut stack = ValueCloneStack(Vec::with_capacity(8));
         let mut step = ValueEnter::from(self);
+        if let ValueEnter::Done(built) = step {
+            return built;
+        }
+        let mut stack = ValueCloneStack(Vec::with_capacity(8));
         loop {
             match step {
                 ValueEnter::Descend { parent, child } => {
@@ -94,8 +97,11 @@ impl Drop for WrittenOptionalPredicate {
 
 impl Clone for WrittenComparePredicate {
     fn clone(&self) -> Self {
-        let mut stack = Vec::with_capacity(8);
         let mut step = PredEnter::from(self);
+        if let PredEnter::Done(built) = step {
+            return built;
+        }
+        let mut stack = Vec::with_capacity(8);
         loop {
             match step {
                 PredEnter::Descend { parent, child } => {

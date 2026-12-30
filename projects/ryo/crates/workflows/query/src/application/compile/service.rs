@@ -27,7 +27,7 @@ use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::{Debug, Write as _};
+use std::hash::{Hash, Hasher};
 
 /// Collaborator environment required by [`CompileService`].
 pub(super) trait CompileEnv: Send + Sync {
@@ -71,15 +71,10 @@ struct DigestCount(usize);
 #[derive(Clone, Copy)]
 struct DigestText<'a>(&'a str);
 
-/// Reusable formatting buffer avoiding per-element `String` allocations when hashing `Debug` plans.
-struct FormatScratch(String);
-
-/// Domain-separated SHA-256 accumulator with a reusable formatting scratch buffer.
+/// Domain-separated SHA-256 accumulator implementing `Hasher` for zero-allocation IR hashing.
 struct FingerprintHasher {
     /// Running SHA-256 state.
     hasher: Sha256,
-    /// Reusable buffer avoiding per-element heap allocations.
-    scratch: FormatScratch,
 }
 
 impl FingerprintHasher {
@@ -91,10 +86,7 @@ impl FingerprintHasher {
         len_bytes[..native.len()].copy_from_slice(&native);
         hasher.update(len_bytes);
         hasher.update(domain.0);
-        Self {
-            hasher,
-            scratch: FormatScratch(String::with_capacity(256_usize)),
-        }
+        Self { hasher }
     }
 
     /// Append one count as deterministic little-endian 8-byte frame.
@@ -115,16 +107,9 @@ impl FingerprintHasher {
         self.hasher.update(bytes);
     }
 
-    /// Append any `Debug` value using `self.scratch` without per-item allocation.
-    fn push_debug<T: Debug>(&mut self, value: &T) {
-        self.scratch.0.clear();
-        if self.scratch.0.capacity() > 4096_usize {
-            self.scratch.0.shrink_to(4096_usize);
-        }
-        if write!(&mut self.scratch.0, "{value:?}").is_ok() {
-            let digest: [u8; 32] = Sha256::digest(self.scratch.0.as_bytes()).into();
-            self.hasher.update(digest);
-        }
+    /// Feed any `Hash` IR value directly into the SHA-256 stream without heap formatting.
+    fn push_hash<T: Hash + ?Sized>(&mut self, value: &T) {
+        value.hash(self);
     }
 
     /// Append provider identity, vocabulary, and capability bitset into the digest.
@@ -150,14 +135,27 @@ impl FingerprintHasher {
         }
         self.push_count(DigestCount(meta.vocab.grammar.len()));
         for rule in &meta.vocab.grammar {
-            self.push_debug(rule);
+            rule.root.hash(self);
+            rule.children.hash(self);
+            rule.descendants.hash(self);
         }
-        self.push_debug(&meta.capabilities);
+        self.push_hash(&meta.capabilities);
     }
 
     /// Finalize into a 32-byte [`DigestBytes`].
     fn finish(self) -> DigestBytes {
         DigestBytes(self.hasher.finalize().into())
+    }
+}
+
+impl Hasher for FingerprintHasher {
+    fn finish(&self) -> u64 {
+        0_u64
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        self.push_count(DigestCount(bytes.len()));
+        self.hasher.update(bytes);
     }
 }
 
@@ -411,7 +409,7 @@ impl<E: CompileEnv> CompileService<E> {
         }
         hasher.push_count(DigestCount(input.plans.len()));
         for plan in &input.plans {
-            hasher.push_debug(plan);
+            hasher.push_hash(plan);
         }
         let fingerprint = hasher.finish();
         let kind_names: Box<[CompiledKindName]> = self
@@ -479,18 +477,18 @@ impl<E: CompileEnv> CompileService<E> {
         hasher.push_count(DigestCount(clause_count.0));
         hasher.push_count(DigestCount(input.match_plans.len()));
         for plan in &input.match_plans {
-            hasher.push_debug(plan);
+            hasher.push_hash(plan);
         }
-        hasher.push_debug(&input.extract_plan);
+        hasher.push_hash(&input.extract_plan);
         hasher.push_count(DigestCount(input.compare_plans.len()));
         for plan in &input.compare_plans {
-            hasher.push_debug(plan);
+            hasher.push_hash(plan);
         }
         hasher.push_count(DigestCount(input.expected_hosted.len()));
         for spec in &input.expected_hosted {
             hasher.push_text(DigestText(spec.relation_name.0.as_ref()));
             hasher.push_count(DigestCount(spec.columns.len()));
-            hasher.push_debug(&spec.columns);
+            hasher.push_hash(&spec.columns);
         }
         let fingerprint = hasher.finish();
         Ok(CompiledMultiFileData {

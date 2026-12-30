@@ -73,6 +73,10 @@ where
     /// Match a whole reserved word without consuming an identifier prefix.
     pub(super) fn consume_keyword(&mut self, expected: Terminal) -> Result<(), ByteOffset> {
         self.skip_space();
+        let rest: &str = self.cursor.into();
+        if !rest.starts_with(expected.0) {
+            return Err(self.cursor.position);
+        }
         let mut probe = self.cursor;
         let Ok(word) = self.tokens.word(&mut probe) else {
             return Err(self.cursor.position);

@@ -6,7 +6,7 @@ use super::scalar_domain;
 use crate::pattern_lower::types::{ConditionEnv, ScalarDomain};
 use crate::pattern_plan::constants as words;
 use crate::pattern_plan::types::{MatchProperty, MatchValue, PatternFault};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_relations::description::types::{KindBits, SyntaxProperty};
 use ryo_ryoql::pattern::types::WrittenValue;
 use ryo_ryoql::query_tokens::types::WordText;
@@ -107,14 +107,36 @@ fn bind_kind_list(
     items: &[WrittenValue],
     env: &ConditionEnv<'_>,
 ) -> Result<Vec<KindBits>, PatternFault> {
-    let kind_map: FxHashMap<WordKey<'_>, Count> = env
-        .vocabulary
-        .kinds
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(index, kind)| (WordKey(kind.as_ref()), Count(index)))
-        .collect();
+    if let [single] = items {
+        let WrittenValue::Bytes(word) = single else {
+            return Err(PatternFault::Element);
+        };
+        let Some(index) = env
+            .vocabulary
+            .kinds
+            .iter()
+            .position(|kind| kind.as_ref() == word.as_ref())
+        else {
+            return Err(PatternFault::Kind(word.clone()));
+        };
+        if index >= usize::from(env.node_count) {
+            return Err(PatternFault::Element);
+        }
+        let Ok(code) = u16::try_from(index) else {
+            return Err(PatternFault::Range);
+        };
+        return Ok(vec![KindBits::from(code)]);
+    }
+    let mut kind_map: FxHashMap<WordKey<'_>, Count> =
+        FxHashMap::with_capacity_and_hasher(env.vocabulary.kinds.len(), FxBuildHasher);
+    kind_map.extend(
+        env.vocabulary
+            .kinds
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(index, kind)| (WordKey(kind.as_ref()), Count(index))),
+    );
     let mut kinds = Vec::with_capacity(items.len());
     let mut unknown = ControlFlow::Continue(());
     for item in items {

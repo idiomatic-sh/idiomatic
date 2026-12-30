@@ -163,6 +163,9 @@ impl Clone for ExpandedPattern {
 
 impl Clone for MatchValue {
     fn clone(&self) -> Self {
+        if let MatchValueCloneStep::Leaf(built) = MatchValueCloneStep::from(self) {
+            return built;
+        }
         let mut work = Vec::with_capacity(8_usize);
         let mut vals: Vec<Self> = Vec::with_capacity(8_usize);
         let mut series_out: Vec<Series> = Vec::with_capacity(4_usize);
@@ -264,6 +267,11 @@ impl Clone for MatchValue {
 
 impl Clone for Series {
     fn clone(&self) -> Self {
+        match self {
+            Self::Start(slot) => return Self::Start(*slot),
+            Self::Column(slot, prop) => return Self::Column(*slot, *prop),
+            Self::Difference(..) | Self::PriorMax(..) | Self::Value(_) => {}
+        }
         let mut work = Vec::with_capacity(8_usize);
         let mut vals: Vec<MatchValue> = Vec::with_capacity(4_usize);
         let mut series_out: Vec<Self> = Vec::with_capacity(8_usize);

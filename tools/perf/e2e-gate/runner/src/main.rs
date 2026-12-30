@@ -160,6 +160,7 @@ struct WarmCacheInstruments {
     created: Arc<AtomicUsize>,
 }
 
+#[cfg(test)]
 impl WarmCacheInstruments {
     fn counts(&self) -> (usize, usize) {
         (
@@ -4655,7 +4656,7 @@ mod tests {
 }
 
 macro_rules! run_structural_pack {
-    ($cli:expr, $request:expr, $provider:expr, $language:expr, $pack:expr, $prefix:expr) => {{
+    ($cli:expr, $request:expr, $provider:expr, $language:expr, $pack:expr, $prefix:expr, $kit:expr) => {{
         let provider = $provider;
         let beside_map: std::collections::BTreeMap<&str, &str> = $request
             .beside
@@ -4670,7 +4671,9 @@ macro_rules! run_structural_pack {
             $pack,
             $prefix,
         )?;
-        let runner = ryo_sdk::factory::new(prep.sdk_settings, &provider, &prep.loader, &prep.sink);
+        let runner = prep
+            .sdk_settings
+            .bind_instrumented(&provider, &prep.loader, &prep.sink, $kit);
         let exec = $crate::structural::execute_pack(
             $cli,
             $request,
@@ -4682,12 +4685,10 @@ macro_rules! run_structural_pack {
         );
         drop(runner);
         $crate::structural::finalize_pack(
-            $cli,
             $request,
             prep.owners,
             prep.workers,
-            prep.start,
-            prep.cpu,
+            (prep.start, prep.cpu),
             exec?,
             prep.loader,
             prep.sink,
@@ -4740,26 +4741,29 @@ pub(crate) mod structural {
             PackLanguage::Typescript => run_structural_pack!(
                 cli,
                 request,
-                ryo_typescript::factory::new(kit),
+                ryo_typescript::factory::new(kit.clone()),
                 "typescript",
                 &all_packs::resolve_pack_dir(cli, PackLanguage::Typescript),
-                "typescript/oxlint"
+                "typescript/oxlint",
+                kit
             ),
             PackLanguage::Python => run_structural_pack!(
                 cli,
                 request,
-                ryo_python::factory::new(kit, Settings::new(python_target(py_target)?)),
+                ryo_python::factory::new(kit.clone(), Settings::new(python_target(py_target)?)),
                 "python",
                 &all_packs::resolve_pack_dir(cli, PackLanguage::Python),
-                "python/ruff"
+                "python/ruff",
+                kit
             ),
             PackLanguage::Rust => run_structural_pack!(
                 cli,
                 request,
-                ryo_rust::factory::new(kit),
+                ryo_rust::factory::new(kit.clone()),
                 "rust",
                 &all_packs::resolve_pack_dir(cli, PackLanguage::Rust),
-                "rust/clippy"
+                "rust/clippy",
+                kit
             ),
             PackLanguage::Tastemaker => {
                 let module_dir = all_packs::resolve_pack_module_dir(cli, PackLanguage::Tastemaker);
@@ -4769,10 +4773,11 @@ pub(crate) mod structural {
                     run_structural_pack!(
                         cli,
                         request,
-                        ryo_rust::factory::new(kit),
+                        ryo_rust::factory::new(kit.clone()),
                         "rust",
                         &module_dir,
-                        "rust/tastemaker"
+                        "rust/tastemaker",
+                        kit
                     )
                 }
             }
@@ -5036,8 +5041,8 @@ pub(crate) mod structural {
     pub(crate) enum ExecutedPack {
         Empty,
         Streamed {
-            report: StreamRunReport,
-            program_profile: ProgramProfile,
+            report: Box<StreamRunReport>,
+            program_profile: Box<ProgramProfile>,
             kind_names: Vec<String>,
         },
     }
@@ -5229,19 +5234,17 @@ pub(crate) mod structural {
             Err(err) => return Err(err.to_string()),
         };
         Ok(ExecutedPack::Streamed {
-            report,
-            program_profile,
+            report: Box::new(report),
+            program_profile: Box::new(program_profile),
             kind_names,
         })
     }
 
     pub(crate) fn finalize_pack(
-        _cli: &Cli,
         request: &PackRequest,
         owners: Vec<String>,
         workers: usize,
-        start: Instant,
-        cpu: ProcessTime,
+        (start, cpu): (Instant, ProcessTime),
         executed: ExecutedPack,
         loader: DiskPackLoader<'_, '_>,
         sink: Sha256SpillSink,
@@ -5274,7 +5277,7 @@ pub(crate) mod structural {
                 report,
                 program_profile,
                 kind_names,
-            } => (report, program_profile, kind_names),
+            } => (*report, *program_profile, kind_names),
         };
 
         let paths = &request.files;

@@ -20,6 +20,7 @@ use ryo_plan::pattern_plan::types::{
     LineSpatialFilter, MatchCondition, MatchElement, MatchExtent, Navigation, PlanProfile, Seal,
 };
 use ryo_table::table::types::Count;
+use std::sync::Arc;
 
 /// Complete canonical per-file execution outcome preserving honest syntax acceptance,
 /// emitted findings, and collected syntax/semantic diagnostics.
@@ -313,8 +314,8 @@ pub struct DirectProgramBody {
 /// Immutable compiled direct-pull program shared across worker threads.
 #[derive(Clone, Debug)]
 pub struct DirectProgram {
-    /// Opaque compiled execution tables.
-    pub body: DirectProgramBody,
+    /// Opaque compiled execution tables shared by reference across clones and workers.
+    pub body: Arc<DirectProgramBody>,
     /// Static pack-wide RyoQL cost profile (`EXPLAIN`).
     pub profile: ProgramProfile,
 }

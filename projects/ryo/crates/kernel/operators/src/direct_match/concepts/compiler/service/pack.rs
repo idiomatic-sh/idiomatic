@@ -33,6 +33,7 @@ use ryo_relations::description::types::{BindingRootSupport, ProviderCapabilities
 use ryo_table::table::types::Count;
 use std::iter;
 use std::mem;
+use std::sync::Arc;
 
 impl KindBuckets {
     /// Appends `id` to the combined and emit node-kind buckets for every kind in `kinds`.
@@ -493,7 +494,7 @@ pub(super) fn compile_pack_with_exports(
         .map(|entry| (entry.cid.0, entry.leaf_override))
         .collect();
     Ok(DirectProgram {
-        body,
+        body: Arc::new(body),
         profile: prog_profile,
     })
 }

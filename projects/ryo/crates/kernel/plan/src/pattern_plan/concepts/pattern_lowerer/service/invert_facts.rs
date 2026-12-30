@@ -4,14 +4,14 @@ use super::super::types::WordKey;
 use super::invert_selectivity;
 use crate::pattern_plan::concepts::lowerer_invert::types::{
     FactsStep, InvertEdgeFacts, InvertNodeFacts, InvertNodeShape, InvertPresence, InvertRootStatus,
-    InvertTreeFacts, InvertVocabIndex, KindReachPair, NarrowFieldDepth, ParentLink,
-    SelectiveConditionSlots, UpwardStepKind,
+    InvertTreeFacts, InvertVocabIndex, NarrowFieldDepth, ParentLink, SelectiveConditionSlots,
+    UpwardStepKind,
 };
 use crate::pattern_plan::types::{
     CaptureMode, EdgeKey, EdgePath, LineSpatialFilter, MatchCondition, MatchElement, Navigation,
     Seal, StructuralEdge, StructuralMatch, StructuralTest, WrapperBranch, WrapperField,
 };
-use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_relations::description::types::{
     FieldMultiplicity, KindBits, KindVocabulary, MultiValuedFields,
 };
@@ -27,38 +27,40 @@ const BLANK_EDGE_FACTS: InvertEdgeFacts = InvertEdgeFacts {
 
 /// Build pre-indexed vocabulary lookup tables once per candidate clause.
 pub(super) fn build_vocab_index(vocabulary: &KindVocabulary) -> InvertVocabIndex {
-    let mut kind_by_word: FxHashMap<WordKey<'_>, KindBits> = FxHashMap::with_hasher(FxBuildHasher);
-    for (idx, word) in vocabulary.kinds.iter().enumerate() {
-        if let Ok(code) = u16::try_from(idx) {
-            kind_by_word.extend([(WordKey(word.as_ref()), KindBits::from(code))]);
+    let mut root_names: FxHashSet<WordKey<'_>> =
+        FxHashSet::with_capacity_and_hasher(vocabulary.roots.len(), FxBuildHasher);
+    root_names.extend(vocabulary.roots.iter().map(|word| WordKey(word.as_ref())));
+    let mut root_kinds = FxHashSet::with_capacity_and_hasher(vocabulary.roots.len(), FxBuildHasher);
+    if !root_names.is_empty() {
+        for (idx, word) in vocabulary.kinds.iter().enumerate() {
+            if root_names.contains(&WordKey(word.as_ref()))
+                && let Ok(code) = u16::try_from(idx)
+            {
+                root_kinds.extend([KindBits::from(code)]);
+            }
         }
     }
-    let mut root_kinds = FxHashSet::with_hasher(FxBuildHasher);
-    root_kinds.extend(
-        vocabulary
-            .roots
-            .iter()
-            .filter_map(|word| kind_by_word.get(&WordKey(word.as_ref())).copied()),
-    );
-    let mut declared_grammar = FxHashSet::with_hasher(FxBuildHasher);
-    let mut descendant_pairs = FxHashSet::with_hasher(FxBuildHasher);
+    let mut declared_grammar =
+        FxHashSet::with_capacity_and_hasher(vocabulary.grammar.len(), FxBuildHasher);
+    let mut self_recursive_grammar = FxHashSet::with_hasher(FxBuildHasher);
     declared_grammar.extend(
         vocabulary
             .grammar
             .iter()
             .map(|entry| KindBits::from(entry.root)),
     );
-    descendant_pairs.extend(vocabulary.grammar.iter().flat_map(|entry| {
-        let ancestor = KindBits::from(entry.root);
-        entry.descendants.iter().map(move |&desc| KindReachPair {
-            ancestor,
-            descendant: KindBits::from(desc),
-        })
+    self_recursive_grammar.extend(vocabulary.grammar.iter().flat_map(|entry| {
+        let root = entry.root;
+        entry
+            .descendants
+            .iter()
+            .filter(move |&&desc| desc == root)
+            .map(|&desc| KindBits::from(desc))
     }));
     InvertVocabIndex {
         root_kinds,
         declared_grammar,
-        descendant_pairs,
+        self_recursive_grammar,
     }
 }
 
@@ -199,10 +201,7 @@ fn finalize_edge_facts(
             Navigation::Ancestor => match edge.target.kinds.as_slice() {
                 [single]
                     if (vocab.declared_grammar.contains(single)
-                        && !vocab.descendant_pairs.contains(&KindReachPair {
-                            ancestor: *single,
-                            descendant: *single,
-                        }))
+                        && !vocab.self_recursive_grammar.contains(single))
                         || (!vocab.declared_grammar.contains(single)
                             && vocab.root_kinds.contains(single)) =>
                 {

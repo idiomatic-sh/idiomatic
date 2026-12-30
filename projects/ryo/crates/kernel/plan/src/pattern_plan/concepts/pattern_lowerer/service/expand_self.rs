@@ -7,7 +7,7 @@ use crate::pattern_plan::concepts::expanded_shape::schema::{
 };
 use crate::pattern_plan::constants as words;
 use crate::pattern_plan::types::PatternFault;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_relations::description::types::{KindBits, KindVocabulary};
 use ryo_ryoql::pattern::types::{
     CaptureName, EdgeKeySpec, ElementClass, PatternEdge, PatternPath, Quantifier, WrittenPattern,
@@ -54,13 +54,37 @@ fn resolve_kind_set(
         Ok(out)
     };
     let resolve_word_list = |list: &[WordText]| -> Result<Vec<KindBits>, PatternFault> {
-        let kind_map: FxHashMap<WordKey<'_>, Count> = vocabulary
-            .kinds
-            .iter()
-            .enumerate()
-            .rev()
-            .map(|(index, item)| (WordKey(item.as_ref()), Count(index)))
-            .collect();
+        if let [single] = list {
+            if single.as_ref() == words::WILDCARD {
+                return all_for_class();
+            }
+            let Some(index) = vocabulary
+                .kinds
+                .iter()
+                .position(|item| item.as_ref() == single.as_ref())
+            else {
+                return Err(PatternFault::Kind(single.clone()));
+            };
+            if class != ElementClass::Element
+                && (index < usize::from(node_count)) != (class == ElementClass::Node)
+            {
+                return Err(PatternFault::Element);
+            }
+            let Ok(code) = u16::try_from(index) else {
+                return Err(PatternFault::Range);
+            };
+            return Ok(vec![KindBits::from(code)]);
+        }
+        let mut kind_map: FxHashMap<WordKey<'_>, Count> =
+            FxHashMap::with_capacity_and_hasher(vocabulary.kinds.len(), FxBuildHasher);
+        kind_map.extend(
+            vocabulary
+                .kinds
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(index, item)| (WordKey(item.as_ref()), Count(index))),
+        );
         let mut out = Vec::with_capacity(list.len());
         let mut unknown = ControlFlow::Continue(());
         for word in list {

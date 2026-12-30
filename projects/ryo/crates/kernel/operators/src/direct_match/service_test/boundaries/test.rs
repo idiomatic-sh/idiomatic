@@ -42,6 +42,7 @@ use ryo_plan::pattern_plan::types::{
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
 use std::cell::Cell;
+use std::sync::Arc;
 
 fn lookup_kind_lut(lut: &KindLut, kind: u16) -> Option<TrieId> {
     match lut {
@@ -410,10 +411,9 @@ fn build_large_delta_program() -> Result<DirectProgram, DirectTestError> {
     let mut arena = vec![plain_leaf(0); total_nodes];
     arena[65_535] = plain_leaf(1_u64 << 0);
     arena[65_536] = plain_leaf(1_u64 << 1);
-    program.body.trie_arena = arena.into_boxed_slice();
-    program.body.base_admit.trie_live =
-        vec![BitWord(0); total_nodes.div_ceil(64)].into_boxed_slice();
-
+    let body = Arc::make_mut(&mut program.body);
+    body.trie_arena = arena.into_boxed_slice();
+    body.base_admit.trie_live = vec![BitWord(0); total_nodes.div_ceil(64)].into_boxed_slice();
     let mut delta_words = Vec::with_capacity(65_535 + 65_536);
     for nid in 1_u32..=65_535_u32 {
         delta_words.push(TrieWordMask {
@@ -427,10 +427,10 @@ fn build_large_delta_program() -> Result<DirectProgram, DirectTestError> {
             mask: 1_u64 << (nid & 63_u32),
         });
     }
-    program.body.base_admit.delta_trie_words = delta_words.into_boxed_slice();
-    let d0 = program.body.base_admit.screened_deltas[0];
-    let d1 = program.body.base_admit.screened_deltas[1];
-    program.body.base_admit.screened_deltas = Box::new([
+    body.base_admit.delta_trie_words = delta_words.into_boxed_slice();
+    let d0 = body.base_admit.screened_deltas[0];
+    let d1 = body.base_admit.screened_deltas[1];
+    body.base_admit.screened_deltas = Box::new([
         ScreenedClauseDelta {
             trie_start: 0,
             trie_len: 65_535,

@@ -167,22 +167,71 @@ pub(super) fn resolve_wrapper(
         edges: Vec::new(),
         capture: CaptureMode::Local,
     };
-    let kind_map: FxHashMap<WordKey<'_>, Count> = scope
-        .vocabulary
-        .kinds
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(index, item)| (WordKey(item.as_ref()), Count(index)))
-        .collect();
-    let field_map: FxHashMap<WordKey<'_>, Count> = scope
-        .vocabulary
-        .fields
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(index, item)| (WordKey(item.as_ref()), Count(index)))
-        .collect();
+    if step.alternatives.is_empty() {
+        let branch = &step.first_branch;
+        let Some(kind_idx) = scope
+            .vocabulary
+            .kinds
+            .iter()
+            .position(|item| item.as_ref() == branch.kind.as_ref())
+        else {
+            return Err(PatternFault::Kind(branch.kind.clone()));
+        };
+        if kind_idx >= usize::from(scope.node_count) {
+            return Err(PatternFault::Element);
+        }
+        let Ok(kind_raw) = u16::try_from(kind_idx) else {
+            return Err(PatternFault::Range);
+        };
+        let kind = KindBits::from(kind_raw);
+        let field = match &branch.field {
+            WrittenWrapperField::Named(word) => {
+                let Some(field_idx) = scope
+                    .vocabulary
+                    .fields
+                    .iter()
+                    .position(|item| item.as_ref() == word.as_ref())
+                else {
+                    return Err(PatternFault::Field(word.clone()));
+                };
+                let Ok(field_raw) = u16::try_from(field_idx) else {
+                    return Err(PatternFault::Range);
+                };
+                PlanWrapperField::Field(FieldCode::from(field_raw))
+            }
+            WrittenWrapperField::Any => PlanWrapperField::Any,
+        };
+        guard_shape.kinds.push(kind);
+        properties::apply_properties(&prop_env, branch.properties.as_slice(), &mut guard_shape)?;
+        branches.push(WrapperBranch {
+            kind,
+            field,
+            tests: std::mem::take(&mut guard_shape.tests),
+        });
+        return Ok(EdgePath::ThroughAny(branches));
+    }
+    let mut kind_map: FxHashMap<WordKey<'_>, Count> =
+        FxHashMap::with_capacity_and_hasher(scope.vocabulary.kinds.len(), FxBuildHasher);
+    kind_map.extend(
+        scope
+            .vocabulary
+            .kinds
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(index, item)| (WordKey(item.as_ref()), Count(index))),
+    );
+    let mut field_map: FxHashMap<WordKey<'_>, Count> =
+        FxHashMap::with_capacity_and_hasher(scope.vocabulary.fields.len(), FxBuildHasher);
+    field_map.extend(
+        scope
+            .vocabulary
+            .fields
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(index, item)| (WordKey(item.as_ref()), Count(index))),
+    );
     let mut unknown_kind = ControlFlow::Continue(());
     let mut unknown_field = ControlFlow::Continue(());
     for branch in std::iter::once(&step.first_branch).chain(&step.alternatives) {
@@ -260,15 +309,38 @@ pub(super) fn resolve_kinds(
     class: ElementClass,
     word_list: &[WordText],
 ) -> Result<Vec<KindBits>, PatternFault> {
+    if let [single] = word_list
+        && single.as_ref() != words::WILDCARD
+    {
+        let Some(index) = vocabulary
+            .kinds
+            .iter()
+            .position(|item| item.as_ref() == single.as_ref())
+        else {
+            return Err(PatternFault::Kind(single.clone()));
+        };
+        let Ok(code) = u16::try_from(index) else {
+            return Err(PatternFault::Range);
+        };
+        if class != ElementClass::Element
+            && (index < usize::from(node_count)) != (class == ElementClass::Node)
+        {
+            return Err(PatternFault::Element);
+        }
+        return Ok(vec![KindBits::from(code)]);
+    }
     let mut kinds = Vec::with_capacity(word_list.len());
     let mut wildcard = WildcardPresence::Absent;
-    let kind_map: FxHashMap<WordKey<'_>, Count> = vocabulary
-        .kinds
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(index, item)| (WordKey(item.as_ref()), Count(index)))
-        .collect();
+    let mut kind_map: FxHashMap<WordKey<'_>, Count> =
+        FxHashMap::with_capacity_and_hasher(vocabulary.kinds.len(), FxBuildHasher);
+    kind_map.extend(
+        vocabulary
+            .kinds
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(index, item)| (WordKey(item.as_ref()), Count(index))),
+    );
     let mut unknown = ControlFlow::Continue(());
     for word in word_list {
         if word.as_ref() == words::WILDCARD {
@@ -343,30 +415,50 @@ pub(super) fn resolve_line_spatial(
             if class != ElementClass::Line || word_list.is_empty() {
                 return Err(PatternFault::Element);
             }
-            let kind_map: FxHashMap<WordKey<'_>, Count> = vocabulary
-                .kinds
-                .iter()
-                .enumerate()
-                .rev()
-                .map(|(index, item)| (WordKey(item.as_ref()), Count(index)))
-                .collect();
             let mut resolved = Vec::with_capacity(word_list.len());
-            let mut unknown = ControlFlow::Continue(());
-            for word in word_list {
-                let Some(&index) = kind_map.get(&WordKey(word.as_ref())) else {
-                    unknown = ControlFlow::Break(word);
-                    break;
+            if let [single] = word_list.as_slice() {
+                let Some(index) = vocabulary
+                    .kinds
+                    .iter()
+                    .position(|item| item.as_ref() == single.as_ref())
+                else {
+                    return Err(PatternFault::Kind(single.clone()));
                 };
-                if index.0 >= usize::from(node_count) {
+                if index >= usize::from(node_count) {
                     return Err(PatternFault::Element);
                 }
-                let Ok(code) = u16::try_from(index.0) else {
+                let Ok(code) = u16::try_from(index) else {
                     return Err(PatternFault::Range);
                 };
                 resolved.push(KindBits::from(code));
-            }
-            if let ControlFlow::Break(word) = unknown {
-                return Err(PatternFault::Kind(word.clone()));
+            } else {
+                let mut kind_map: FxHashMap<WordKey<'_>, Count> =
+                    FxHashMap::with_capacity_and_hasher(vocabulary.kinds.len(), FxBuildHasher);
+                kind_map.extend(
+                    vocabulary
+                        .kinds
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .map(|(index, item)| (WordKey(item.as_ref()), Count(index))),
+                );
+                let mut unknown = ControlFlow::Continue(());
+                for word in word_list {
+                    let Some(&index) = kind_map.get(&WordKey(word.as_ref())) else {
+                        unknown = ControlFlow::Break(word);
+                        break;
+                    };
+                    if index.0 >= usize::from(node_count) {
+                        return Err(PatternFault::Element);
+                    }
+                    let Ok(code) = u16::try_from(index.0) else {
+                        return Err(PatternFault::Range);
+                    };
+                    resolved.push(KindBits::from(code));
+                }
+                if let ControlFlow::Break(word) = unknown {
+                    return Err(PatternFault::Kind(word.clone()));
+                }
             }
             resolved.sort_unstable();
             resolved.dedup();

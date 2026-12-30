@@ -442,7 +442,12 @@ fn main() -> Result<(), ReplayError> {
             screening: ScreeningPolicy::Screened,
             modules: Vec::new(),
         };
-        settings.bind_instrumented(&REPLAY_PROVIDER, ReplayLoader, ReplaySink, kit)
+        settings.bind_instrumented(
+            &REPLAY_PROVIDER,
+            ReplayLoader,
+            ReplaySink,
+            kit.at_point("sdk.run"),
+        )
     })?;
     suite.finish()
 }

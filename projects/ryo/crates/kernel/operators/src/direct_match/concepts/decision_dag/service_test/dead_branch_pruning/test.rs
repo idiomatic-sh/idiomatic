@@ -23,6 +23,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
 };
 use ryo_language::{ByteSpan, Count, FieldCode, Flag, KindBits, Offset, SyntaxProperty};
 use std::cell::Cell;
+use std::sync::Arc;
 
 struct CountingTree {
     fact: NodeFacts,
@@ -150,7 +151,7 @@ impl SyntaxTreeServicePort for CountingTree {
 fn dead_fact_zero_and_has_semantic_edge_splits_never_query_tree() {
     let (_, mut program) = parent_test::fast_path_test_program();
     let gate = CLAUSE_FAST_GATE_EMPTY;
-    program.body.trie_arena = Box::new([
+    Arc::make_mut(&mut program.body).trie_arena = Box::new([
         TrieNode::SingleLeaf {
             cid: 0,
             word: 0,
@@ -269,7 +270,7 @@ fn dead_binding_target_hash_split_skips_fact_query() {
         parent_test::test_clause_set(&[0_u16]),
     );
     assert!(matches!(hash_trie, TextTrie::Hash(_)));
-    program.body.trie_arena = Box::new([
+    Arc::make_mut(&mut program.body).trie_arena = Box::new([
         TrieNode::SingleLeaf {
             cid: 0,
             word: 0,

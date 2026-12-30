@@ -141,7 +141,11 @@ pub(super) fn plan_text_split<'a>(
     kind: SplitKind,
 ) -> SplitPlan<'a> {
     let used_bit = split_used_bit(kind);
-    if (ctx.used_mask.0 & used_bit.0) != 0 {
+    if (ctx.used_mask.0 & used_bit.0) != 0
+        || !entries
+            .iter()
+            .any(|entry| !matches!(extract_entry_exact_set(kind, entry), ExactTextPick::Absent))
+    {
         return SplitPlan::Leaf;
     }
     let mut flat = Vec::with_capacity(entries.len());
@@ -220,7 +224,14 @@ pub(super) fn plan_fact_zero_split<'a>(
     ctx: OwnedBuildCtx,
     spec: FactZeroSpec,
 ) -> SplitPlan<'a> {
-    if (ctx.used_mask.0 & spec.used_bit.0) != 0 {
+    if (ctx.used_mask.0 & spec.used_bit.0) != 0
+        || !entries.iter().any(|entry| {
+            !matches!(
+                extract_entry_fact_zero(entry, spec.property),
+                FactZeroPick::Absent
+            )
+        })
+    {
         return SplitPlan::Leaf;
     }
     let mut matched = Vec::with_capacity(entries.len());
@@ -274,7 +285,11 @@ pub(super) fn plan_has_semantic_edge_split<'a>(
     edge: SemanticEdge,
     used_bit: TrieMask,
 ) -> SplitPlan<'a> {
-    if (ctx.used_mask.0 & used_bit.0) != 0 {
+    if (ctx.used_mask.0 & used_bit.0) != 0
+        || !entries
+            .iter()
+            .any(|entry| entry_has_semantic_edge(entry, edge) == Flag::Raised)
+    {
         return SplitPlan::Leaf;
     }
     let mut matched = Vec::with_capacity(entries.len());

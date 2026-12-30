@@ -36,6 +36,7 @@ use ryo_plan::pattern_plan::types::{
 };
 use ryo_ryoql::pattern::types::PatternLibrary;
 use ryo_ryoql::query_tokens::types::WordText;
+use std::sync::Arc;
 
 /// Build a 3-function synthetic tree: `fn dup() {}`, `fn dup() {}`, `fn solo() {}`.
 fn multi_fn_provider() -> (MiniProvider, &'static str) {
@@ -285,7 +286,7 @@ fn extraction_honors_exclusion_clauses() {
     let excl_cid = ClauseId(excl_prog.direct.body.clauses.len());
     let mut clauses_vec = excl_prog.direct.body.clauses.to_vec();
     clauses_vec.push(excl_clause);
-    excl_prog.direct.body.clauses = clauses_vec.into_boxed_slice();
+    Arc::make_mut(&mut excl_prog.direct.body).clauses = clauses_vec.into_boxed_slice();
 
     let (provider, src) = multi_fn_provider();
     let eval_unit = evaluator::factory::new(flow_reachability::factory::new(Off), Off);

@@ -37,6 +37,7 @@ use ryo_relations::description::types::{
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
+use std::sync::Arc;
 
 mod bounded_fanout;
 mod dead_branch_pruning;
@@ -299,8 +300,9 @@ fn empty_program_with_arena(arena: Vec<TrieNode>, gates: Vec<ClauseFastGate>) ->
     let mut program = comp
         .compile_with_capabilities(&[], caps, &[])
         .expect("empty program compiles");
-    program.body.trie_arena = arena.into_boxed_slice();
-    program.body.fast_gates = gates.into_boxed_slice();
+    let body = Arc::make_mut(&mut program.body);
+    body.trie_arena = arena.into_boxed_slice();
+    body.fast_gates = gates.into_boxed_slice();
     program
 }
 

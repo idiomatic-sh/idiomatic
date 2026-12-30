@@ -41,6 +41,7 @@ use ryo_relations::description::types::{
 };
 use ryo_ryoql::query_tokens::types::WordText;
 use std::cell::Cell;
+use std::sync::Arc;
 
 struct MultiDispatchReq<'a> {
     program: &'a DirectProgram,
@@ -589,7 +590,7 @@ fn binding_target_text_split_uses_with_fact_bytes_and_skips_fact_alloc() {
         .compile_with_capabilities(&[], caps, &[])
         .expect("empty program compiles");
     let text_trie = super::super::test_text_trie_one(b"eval", TrieId(0));
-    program.body.trie_arena = Box::new([
+    Arc::make_mut(&mut program.body).trie_arena = Box::new([
         TrieNode::SingleLeaf {
             cid: 0,
             word: 0,
