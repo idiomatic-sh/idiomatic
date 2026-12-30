@@ -1,4 +1,3 @@
-// tastemaker-ignore[idiomatic.arch/file-length]: Cohesive inbound query use case temporarily dispatching both typed QuerySpec and legacy RyoQL requests until PR 5 deletes RyoQL.
 //! Thin inbound orchestration delegating compilation and batch execution to application services.
 
 use super::constants::{
@@ -33,12 +32,11 @@ use crate::application::compile::errors::CompileError;
 use crate::application::compile::interface::CompileServicePort;
 use crate::application::compile::types::{
     CompileHostedColumnName, CompileHostedRelationName, CompileMultiBuiltInput,
-    CompileMultiPackInput, CompileMultiPlansInput, CompileQueryPlanInput, CompileRuleName,
-    CompileRuleOrdinal, CompileRuleSource, CompileSetting, CompileSettingKey, CompileSettingValue,
-    CompileStageOneBuiltInput, CompileStageOneInput, CompileStageOnePlansInput,
-    CompiledMultiFileData, CompiledStageOneData, CompiledStageOneMatch, ExpectedColumnSpec,
-    ExpectedHostedSpec, HostedNullability, MultiBuiltRuleInput, MultiRuleSourceInput,
-    StageOneBuiltRule, StageOneRuleSource,
+    CompileMultiPlansInput, CompileQueryPlanInput, CompileRuleName, CompileRuleOrdinal,
+    CompileSetting, CompileSettingKey, CompileSettingValue, CompileStageOneBuiltInput,
+    CompileStageOnePlansInput, CompiledMultiFileData, CompiledStageOneData, CompiledStageOneMatch,
+    ExpectedColumnSpec, ExpectedHostedSpec, HostedNullability, MultiBuiltRuleInput,
+    StageOneBuiltRule,
 };
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::types::{
@@ -382,29 +380,9 @@ where
     fn compile(&self, request: CompilePackRequest) -> Result<CompiledPack, QueryError> {
         let start = self.instruments.enter(PointName::from(QueryPoint::Compile));
         let verdict = match request {
-            CompilePackRequest::FromSources { rules, settings } => self
-                .compile
-                .compile_stage_one(CompileStageOneInput {
-                    rules: rules
-                        .into_iter()
-                        .map(|rule| StageOneRuleSource {
-                            rule_name: CompileRuleName(rule.name.0),
-                            rule_source: CompileRuleSource(rule.source.0),
-                        })
-                        .collect(),
-                    settings: settings
-                        .into_iter()
-                        .map(|setting| CompileSetting {
-                            setting_key: CompileSettingKey(setting.key.0),
-                            setting_value: CompileSettingValue(setting.value.0),
-                        })
-                        .collect(),
-                })
-                .map(|data| self.from_compiled_stage_one(data))
-                .map_err(|err| self.map_compile_error(err)),
             CompilePackRequest::FromBuilt { rules, settings } => self
                 .compile
-                .compile_stage_one_built(CompileStageOneBuiltInput {
+                .compile_stage_one(CompileStageOneBuiltInput {
                     rules: rules
                         .into_iter()
                         .map(|rule| StageOneBuiltRule {
@@ -460,30 +438,12 @@ where
     fn compile_multi(&self, request: CompileMultiRequest) -> Result<CompiledMultiPack, QueryError> {
         let start = self.instruments.enter(PointName::from(QueryPoint::Compile));
         let verdict = match request {
-            CompileMultiRequest::FromSources {
-                rules,
-                expected_hosted_schemas,
-            } => self
-                .compile
-                .compile_multi_pack(CompileMultiPackInput {
-                    rules: rules
-                        .into_iter()
-                        .map(|rule| MultiRuleSourceInput {
-                            rule_name: CompileRuleName(rule.name.0),
-                            rule_source: CompileRuleSource(rule.source.0),
-                            bindings: rule.bindings,
-                        })
-                        .collect(),
-                    expected_hosted: self.to_compile_hosted(expected_hosted_schemas),
-                })
-                .map(|data| self.from_compiled_multi(data))
-                .map_err(|err| self.map_compile_error(err)),
             CompileMultiRequest::FromBuilt {
                 rules,
                 expected_hosted_schemas,
             } => self
                 .compile
-                .compile_multi_built(CompileMultiBuiltInput {
+                .compile_multi(CompileMultiBuiltInput {
                     rules: rules
                         .into_iter()
                         .map(|rule| MultiBuiltRuleInput {

@@ -2,17 +2,13 @@
 
 use ryo_relations::cells::types::Integer;
 use ryo_relations::description::schema::FlowOperator;
-use ryo_relations::description::types::{FieldCode, KindBits, SyntaxProperty};
+use ryo_relations::description::types::{FieldCode, KindBits, SyntaxProperty, WordText};
 use ryo_relations::table::types::Count;
-use ryo_ryoql::pattern::types::{OccurrenceTest, PatternError, WitnessSelection};
-use ryo_ryoql::query_tokens::types::WordText;
 use std::collections::BTreeMap;
 
 /// Structural compilation rejects unresolved names before any source opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PatternFault {
-    /// Malformed source.
-    Syntax(PatternError),
     /// Unknown suppression mechanism.
     Suppression(WordText),
     /// Unknown provider kind.
@@ -432,6 +428,28 @@ pub enum Series {
     Value(Box<MatchValue>),
 }
 
+/// Occurrence test applied to control-flow reachability witnesses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum OccurrenceTest {
+    /// No path establishes the witness, or a normal path misses it.
+    Missing,
+    /// One path can observe the witness twice.
+    Repeated,
+    /// Project the witnesses in reachable instructions.
+    Present,
+    /// No matching instruction is reachable.
+    Absent,
+}
+
+/// Which matching leaves an instruction contributes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WitnessSelection {
+    /// Every matching leaf in evaluation order.
+    All,
+    /// A single explicitly requested zero-based position.
+    At(Count),
+}
+
 /// Vocabulary-bound flow instruction selector resolved to `KindBits` and closed `FlowOperator` during planning.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BoundInstructionSelector {
@@ -443,7 +461,7 @@ pub struct BoundInstructionSelector {
     pub selection: WitnessSelection,
 }
 
-/// Vocabulary-bound control-flow reachability query lowered from `ryo_ryoql::PathQuery`.
+/// Vocabulary-bound control-flow reachability query lowered from `PathQuerySpec`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum BoundPathQuery {
     /// Any control-flow path reaches an implicit/empty block end.
@@ -515,7 +533,7 @@ pub enum MatchValue {
     Subtract(Box<Self>, Box<Self>),
 }
 
-/// Static RyoQL construct cost profile emitted for every lowered `MatchPlan` (`EXPLAIN`).
+/// Static structural construct cost profile emitted for every lowered `MatchPlan`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PlanProfile {
     /// Total alternative clauses in this plan (`1 + alternatives.len()`).

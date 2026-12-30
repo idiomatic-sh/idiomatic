@@ -5,7 +5,7 @@ use ryo_plan::pattern_plan::types::{
     MatchCondition, MatchExtent, MatchPlan, MatchValue, OrBranches, Series, StructuralEdge,
     StructuralMatch, StructuralTest, WrapperBranch,
 };
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::WordText;
 
 mod conversions;
 

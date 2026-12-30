@@ -30,8 +30,8 @@ use ryo_plan::pattern_plan::types::{
     MatchCondition, MatchElement, MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation,
     OrBranches, Seal, Series, StructuralEdge, StructuralMatch, StructuralTest,
 };
+use ryo_relations::description::types::WordText;
 use ryo_relations::table::types::Count;
-use ryo_ryoql::query_tokens::types::WordText;
 use std::cell::Cell;
 
 fn wave_b1_provider() -> FixtureProvider {

@@ -3,16 +3,16 @@
 use instrumentation::Off;
 use ryo_plan::pattern_lower::{factory as lower_factory, interface::PatternLowerServicePort as _};
 use ryo_plan::pattern_plan::{
-    concepts::pattern_lowerer::factory as lowerer_factory, types::CaptureMode,
+    concepts::pattern_lowerer::factory as lowerer_factory,
+    types::{
+        CaptureMode, EmissionPolicy, LineSpatialFilter, MatchClause, MatchElement, MatchExtent,
+        StructuralMatch, StructuralTest,
+    },
 };
 use ryo_relations::description::types::{
-    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers, KindVocabulary,
-    KindWord, LanguageName, MultiValuedFields, ProviderCapabilities, RawNameNormalization,
-    StringDecodedSource, SyntaxPropertyMask,
+    KindBits, KindVocabulary, KindWord, LanguageName, MultiValuedFields, WordText,
 };
 use ryo_relations::table::types::Count;
-use ryo_ryoql::pattern::interface::PatternServicePort as _;
-use ryo_ryoql::pattern::types::PatternLibrary;
 
 #[test]
 fn pattern_lower_contract() {
@@ -24,26 +24,33 @@ fn pattern_lower_contract() {
         fields: Vec::new(),
         fixed: Vec::new(),
     };
-    let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
-    let rule = parser
-        .parse("match x: root where x.source = abc; emit x suppress attributes(whole);".into())
-        .expect("parsed");
     let lower = lower_factory::new(lowerer_factory::new(Off), Off);
-    let capabilities = ProviderCapabilities {
-        supported_properties: SyntaxPropertyMask::ALL,
-        token_properties: SyntaxPropertyMask::ALL,
-        static_name_raw_bytes: RawNameNormalization::Normalized,
-        string_decoded_source: StringDecodedSource::LocalSpan,
-        multi_valued_fields: MultiValuedFields::EMPTY,
-        escape_introducers: EscapeIntroducers::None,
-        binding_target_source: BindingTargetSource::MayBeSynthetic,
-        scoped_directives: DirectiveSupport::Unsupported,
-        binding_root_axis: BindingRootSupport::Unsupported,
+    let clause = MatchClause {
+        root: StructuralMatch {
+            element: MatchElement::Node,
+            kinds: vec![KindBits::from(0_u16)],
+            line_spatial: LineSpatialFilter::Any,
+            tests: vec![StructuralTest::Source(WordText::from("abc"))],
+            edges: Vec::new(),
+            capture: CaptureMode::Project,
+        },
+        extent: MatchExtent::Single,
+        conditions: Vec::new(),
+        or_groups: Vec::new(),
+        suppression: EmissionPolicy::Unconditional,
     };
-    let plan = lower
-        .lower_rule(&rule, &vocabulary, Count(1), capabilities)
-        .expect("lowered");
-    assert_eq!(plan.first.root.capture, CaptureMode::Project);
-    assert!(plan.alternatives.is_empty());
+    let finalized = lower
+        .finalize_clause(
+            clause,
+            vec![WordText::from("x")],
+            &vocabulary,
+            Count(1),
+            MultiValuedFields::EMPTY,
+        )
+        .expect("finalized");
+    assert_eq!(finalized.root.capture, CaptureMode::Project);
+    assert_eq!(
+        lower.check_descendant_scans(&finalized.root, &vocabulary, MultiValuedFields::EMPTY),
+        Ok(())
+    );
 }

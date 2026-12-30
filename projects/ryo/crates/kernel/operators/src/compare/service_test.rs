@@ -48,16 +48,20 @@ use ryo_language::{
     FieldCode, Flag, KindBits, NameText, Offset, ProviderCapabilities, RawNameNormalization,
     StringDecodedSource, SyntaxAcceptance, SyntaxProperty,
 };
-use ryo_plan::compare_plan::factory as plan_factory;
-use ryo_plan::compare_plan::interface::ComparePlanServicePort as _;
 use ryo_plan::compare_plan::types::{
-    CompareCellType, ComparePlan, ParameterBindings, RelationColumnSchema, RelationSchema,
+    CompareCellType, ComparePlan, QueryPlan, RelationColumnSchema, RelationSchema,
+};
+use ryo_plan::query_builder::errors::QueryBuildError;
+use ryo_plan::query_builder::interface::QueryBuilderServicePort;
+use ryo_plan::query_builder::types::{
+    CompareBindingSpec, CompareClauseSpec, CompareDistinctSpec, CompareEmitFieldSpec,
+    ComparePredSpec, CompareValueExpr, FactComparison, MatchQueryStage, MultiQuerySpec,
+    OrderComparison,
 };
 use ryo_relations::description::types::{
     FieldWord, KindVocabulary, KindWord, LanguageName, MultiValuedFields, SyntaxPropertyMask,
+    WordText,
 };
-use ryo_ryoql::pattern::types::PatternLibrary;
-use ryo_ryoql::query_tokens::types::WordText;
 
 mod end_to_end;
 mod extract_eval;
@@ -74,13 +78,7 @@ pub(self) fn make_compare_service() -> impl CompareServicePort {
     compare_factory::new(
         direct_compiler_factory::new(Off),
         compare_compiler_factory::new(
-            ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(
-                ryo_plan::pattern_lower::factory::new(
-                    ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-                    Off,
-                ),
-                Off,
-            ),
+            ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(Off),
             Off,
         ),
         compare_executor_factory::new(Off),
@@ -223,36 +221,62 @@ fn test_caps() -> ProviderCapabilities {
     }
 }
 
-fn plan_compare(
-    query: &str,
-    schemas: &[RelationSchema],
-    params: &ParameterBindings,
-) -> ComparePlan {
-    let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
-    let planner = plan_factory::new(
-        parser,
-        ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(
-            ryo_plan::pattern_lower::factory::new(
-                ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-                Off,
-            ),
-            Off,
-        ),
+pub(self) fn make_query_builder() -> impl QueryBuilderServicePort {
+    let pat = ryo_plan::pattern_lower::factory::new(
+        ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
         Off,
     );
+    let cmp = ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(Off);
+    let core = ryo_plan::query_builder::concepts::builder::factory::new(pat, cmp, Off);
+    ryo_plan::query_builder::factory::new(core, Off)
+}
+
+pub(self) fn try_plan_query(
+    spec: &MultiQuerySpec,
+    schemas: &[RelationSchema],
+) -> Result<QueryPlan, QueryBuildError> {
+    let builder = make_query_builder();
     let vocab = sample_vocab();
-    planner
-        .plan_query_with_capabilities(
-            query.into(),
-            &vocab,
-            Count(4_usize),
-            schemas,
-            params,
-            test_caps(),
-        )
-        .expect("compare query plans cleanly")
-        .compare_plan
+    builder.build_query(spec, &vocab, Count(4_usize), schemas, test_caps())
+}
+
+pub(self) fn plan_query(spec: &MultiQuerySpec, schemas: &[RelationSchema]) -> QueryPlan {
+    try_plan_query(spec, schemas).expect("multi-stage query plans cleanly")
+}
+
+pub(self) fn try_plan_compare(
+    clause: CompareClauseSpec,
+    schemas: &[RelationSchema],
+) -> Result<ComparePlan, QueryBuildError> {
+    let spec = MultiQuerySpec {
+        match_query: MatchQueryStage::Absent,
+        extracts: Vec::new(),
+        compares: vec![clause],
+    };
+    try_plan_query(&spec, schemas).map(|plan| plan.compare_plan)
+}
+
+pub(self) fn plan_compare(clause: CompareClauseSpec, schemas: &[RelationSchema]) -> ComparePlan {
+    try_plan_compare(clause, schemas).expect("compare query plans cleanly")
+}
+
+pub(self) const fn cmp_pred(
+    left: CompareValueExpr,
+    comparison: FactComparison,
+    right: CompareValueExpr,
+) -> ComparePredSpec {
+    ComparePredSpec::Compare {
+        left,
+        comparison,
+        right,
+    }
+}
+
+pub(self) fn emit_field(name: &str, expr: CompareValueExpr) -> CompareEmitFieldSpec {
+    CompareEmitFieldSpec {
+        name: name.into(),
+        expr,
+    }
 }
 
 fn row(cells: Vec<CompareCell>) -> CompareRow {
@@ -296,12 +320,34 @@ fn cross_file_duplicate_body_equi_join_and_determinism() {
             ("loc", CompareCellType::Span),
         ],
     )];
-    let query = "
-        compare left in funcs, right in funcs
-        where left.body = right.body and left.file < right.file;
-        emit left.loc (other_file = right.file, other_name = right.name);
-    ";
-    let plan = plan_compare(query, &schemas, &ParameterBindings::empty());
+    let mut clause = CompareClauseSpec::clause(
+        vec![
+            CompareBindingSpec::bind("left", "funcs"),
+            CompareBindingSpec::bind("right", "funcs"),
+        ],
+        ComparePredSpec::conjunction(
+            ComparePredSpec::eq(
+                CompareValueExpr::col("left", "body"),
+                CompareValueExpr::col("right", "body"),
+            ),
+            cmp_pred(
+                CompareValueExpr::col("left", "file"),
+                FactComparison::Less,
+                CompareValueExpr::col("right", "file"),
+            ),
+        ),
+        "left",
+        "loc",
+    );
+    clause.compare_fields.push(emit_field(
+        "other_file",
+        CompareValueExpr::col("right", "file"),
+    ));
+    clause.compare_fields.push(emit_field(
+        "other_name",
+        CompareValueExpr::col("right", "name"),
+    ));
+    let plan = plan_compare(clause, &schemas);
     let svc = make_compare_service();
     let prog = svc.compile(&[plan]).expect("compile equi-join");
 
@@ -410,12 +456,23 @@ fn cross_file_not_exists_antijoin_and_exists_semijoin() {
             ],
         ),
     ];
-    let query = "
-        compare exp in exports
-        where not exists (imp in imports where imp.sym = exp.sym);
-        emit exp.file (missing_sym = exp.sym);
-    ";
-    let plan = plan_compare(query, &schemas, &ParameterBindings::empty());
+    let mut clause = CompareClauseSpec::clause(
+        vec![CompareBindingSpec::bind("exp", "exports")],
+        ComparePredSpec::not_exists(
+            CompareBindingSpec::bind("imp", "imports"),
+            ComparePredSpec::eq(
+                CompareValueExpr::col("imp", "sym"),
+                CompareValueExpr::col("exp", "sym"),
+            ),
+        ),
+        "exp",
+        "file",
+    );
+    clause.compare_fields.push(emit_field(
+        "missing_sym",
+        CompareValueExpr::col("exp", "sym"),
+    ));
+    let plan = plan_compare(clause, &schemas);
     let svc = make_compare_service();
     let prog = svc.compile(&[plan]).expect("compile antijoin");
 
@@ -460,19 +517,48 @@ fn cross_file_group_count_exact_zero_greater_and_distinct() {
             ],
         ),
     ];
-    let q_eq_1 = "compare d in decls where count(u in uses where u.target = d.name) = 1; emit d;";
-    let q_gt_3 = "compare d in decls where count(u in uses where u.target = d.name) > 3; emit d;";
-    let q_eq_0 = "compare d in decls where count(u in uses where u.target = d.name) = 0; emit d;";
-    let q_dist = "compare d in decls where count(u in uses distinct file where u.target = d.name) = 2; emit d;";
+    let count_clause =
+        |distinct: CompareDistinctSpec, op: OrderComparison, rhs: i64| -> CompareClauseSpec {
+            CompareClauseSpec::clause(
+                vec![CompareBindingSpec::bind("d", "decls")],
+                ComparePredSpec::count(
+                    CompareBindingSpec::bind("u", "uses"),
+                    distinct,
+                    ComparePredSpec::eq(
+                        CompareValueExpr::col("u", "target"),
+                        CompareValueExpr::col("d", "name"),
+                    ),
+                    op,
+                    CompareValueExpr::int(rhs),
+                ),
+                "d",
+                "file",
+            )
+        };
 
-    let empty = ParameterBindings::empty();
     let svc = make_compare_service();
     let prog = svc
         .compile(&[
-            plan_compare(q_eq_1, &schemas, &empty),
-            plan_compare(q_gt_3, &schemas, &empty),
-            plan_compare(q_eq_0, &schemas, &empty),
-            plan_compare(q_dist, &schemas, &empty),
+            plan_compare(
+                count_clause(CompareDistinctSpec::AllRows, OrderComparison::Equal, 1),
+                &schemas,
+            ),
+            plan_compare(
+                count_clause(CompareDistinctSpec::AllRows, OrderComparison::Greater, 3),
+                &schemas,
+            ),
+            plan_compare(
+                count_clause(CompareDistinctSpec::AllRows, OrderComparison::Equal, 0),
+                &schemas,
+            ),
+            plan_compare(
+                count_clause(
+                    CompareDistinctSpec::DistinctColumn("file".into()),
+                    OrderComparison::Equal,
+                    2,
+                ),
+                &schemas,
+            ),
         ])
         .expect("compile group-count rules");
 

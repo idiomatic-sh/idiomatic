@@ -6,11 +6,11 @@ Public Rust SDK composing caller-selected language providers, sealed compiled ex
 
 ```rust
 use ryo::query::{
-    BatchBytes, BatchCache, BatchPath, ExecutionWorkers, FileContextMeta, FileDelivery, FileIndex,
-    FileLoaderServicePort, LoadedSourceFile, ProfileRecording, ProviderName, QueryPackSpec,
-    QuerySinkServicePort, RuleSource, RunEntryServicePort as _, RunError, RunRequest,
-    ScreeningPolicy, SdkFileModule, SdkHitChunk, SdkRuleName, SdkRuleSource, SdkSettings,
-    SourceFile,
+    BatchBytes, BatchCache, BatchPath, CaptureBinding, EmitExtent, ExecutionWorkers,
+    FileContextMeta, FileDelivery, FileIndex, FileLoaderServicePort, LoadedSourceFile, NodeAnchor,
+    ProfileRecording, ProviderName, QueryClause, QueryPackSpec, QueryRule, QuerySinkServicePort,
+    QuerySpec, RuleArm, RunEntryServicePort as _, RunError, RunRequest, ScreeningPolicy,
+    SdkFileModule, SdkHitChunk, SdkRuleName, SdkSettings, SourceFile, SuppressionPolicy,
 };
 use ryo_language::author::types::{ByteSlice, FixedNames};
 use ryo_language::connection::concepts::vocabulary::types::{
@@ -161,17 +161,23 @@ let entry = ryo::factory::new(
         workers: ExecutionWorkers::Single,
         cache: BatchCache::Off,
         screening: ScreeningPolicy::Screened,
-        modules: Vec::new(),
     },
     &provider,
     DemoLoader,
     DemoSink,
 );
+let mut root = NodeAnchor::kind("item");
+root.node_bind = CaptureBinding::Named("x".into());
 let compiled = entry
     .compile(QueryPackSpec {
-        pack_rules: vec![RuleSource {
+        pack_rules: vec![QueryRule {
             rule_name: SdkRuleName(String::from("r0")),
-            rule_source: SdkRuleSource(String::from("match x: item; emit x;")),
+            query: QuerySpec::of(RuleArm::Emit {
+                clause: QueryClause::matching(root),
+                primary: "x".into(),
+                extent: EmitExtent::Primary,
+                suppression: SuppressionPolicy::None,
+            }),
         }],
         pack_settings: Vec::new(),
     })

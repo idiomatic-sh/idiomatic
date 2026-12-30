@@ -17,13 +17,13 @@ use ryo_plan::pattern_plan::types::{
     CaptureMode, EmissionPolicy, LineSpatialFilter, MatchClause, MatchElement, MatchExtent,
     MatchPlan, StructuralMatch, StructuralTest,
 };
+use ryo_relations::description::types::WordText;
 use ryo_relations::description::types::{
     BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
 use ryo_relations::table::types::Count as TableCount;
-use ryo_ryoql::query_tokens::types::WordText;
 
 mod token_and_tables;
 

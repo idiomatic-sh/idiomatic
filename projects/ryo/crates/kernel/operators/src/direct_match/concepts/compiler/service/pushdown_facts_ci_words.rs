@@ -16,7 +16,7 @@ use crate::direct_match::schema::CompiledCondition;
 use regex_syntax::hir::{Class, Hir, HirKind, Look};
 use ryo_language::{Count, Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{Comparison, MatchProperty, MatchValue};
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::WordText;
 
 /// Folds an inclusive ASCII byte range into `state`, returning [`Flag::Lowered`] on mismatch.
 pub(super) fn fold_ci_letter_range(

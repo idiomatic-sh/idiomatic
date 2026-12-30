@@ -1,7 +1,6 @@
 //! Exhaustive typed compile-time errors emitted by the Ryo Query Builder.
 
 use super::types::{ColumnName, KindName, QueryCaptureName, QueryFieldName, QueryRelationName};
-use crate::compare_plan::errors::ComparePlanError;
 use crate::pattern_plan::types::PatternFault;
 use ryo_relations::description::types::SyntaxProperty;
 use thiserror::Error;
@@ -66,7 +65,4 @@ pub enum QueryBuildError {
     /// Underlying pattern lowering fault from the canonical finalizer.
     #[error("canonical pattern finalization failed: {0:?}")]
     Pattern(PatternFault),
-    /// Underlying multi-stage admission fault from the canonical admitter.
-    #[error("canonical multi-stage admission failed: {0}")]
-    Compare(ComparePlanError),
 }

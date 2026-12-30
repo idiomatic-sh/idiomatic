@@ -13,8 +13,8 @@ use ryo_plan::pattern_plan::types::{
     MatchCondition, MatchElement, MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation,
     OrBranches, Seal, Series, StructuralEdge, StructuralMatch, StructuralTest,
 };
+use ryo_relations::description::types::WordText;
 use ryo_relations::table::types::Count;
-use ryo_ryoql::query_tokens::types::WordText;
 
 #[test]
 fn public_compile_guards_reject_node_regex_and_unsafe_or_groups() {

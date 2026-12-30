@@ -18,9 +18,9 @@ use crate::pattern_lower::types::ScalarDomain;
 use crate::pattern_plan::types::{MatchProperty, MatchValue};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_relations::cells::types::Integer;
+use ryo_relations::description::types::WordText;
 use ryo_relations::description::types::{PropertySupport, ProviderCapabilities};
 use ryo_relations::table::types::Count;
-use ryo_ryoql::query_tokens::types::WordText;
 
 /// Map Stage-2 `CompareCellType` into `CompareDomain`.
 pub(super) const fn cell_domain(cell: CompareCellType) -> CompareDomain {

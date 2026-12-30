@@ -13,9 +13,8 @@ use ryo_plan::compare_plan::types::{
 };
 use ryo_plan::pattern_plan::types::Comparison;
 use ryo_relations::cells::types::Integer;
-use ryo_relations::description::types::GrammarClosure;
+use ryo_relations::description::types::{GrammarClosure, WordText};
 use ryo_relations::table::types::Count;
-use ryo_ryoql::query_tokens::types::WordText;
 
 #[test]
 fn compare_extract_and_capability_conversions_emit_deterministic_canonical_atoms() {

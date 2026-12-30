@@ -3,16 +3,15 @@
 use super::errors::RunError;
 use super::interface::{FileLoaderServicePort, QuerySinkServicePort, RunEntryServicePort as _};
 use super::types::{
-    BatchBytes, BatchCache, BatchPath, BuiltMultiQueryPackSpec, BuiltMultiQueryRule,
-    BuiltQueryPackSpec, BuiltQueryRule, ByteOffset, CompiledMultiFileQuery, CompiledQuery,
+    BatchBytes, BatchCache, BatchPath, ByteOffset, CompiledMultiFileQuery, CompiledQuery,
     CorpusFileMeta, ExecutionWorkers, FileContextMeta, FileDelivery, FileIndex, HostedCell,
     HostedCellType, HostedColumnNullability, HostedColumnSpec, HostedRelationSpec, HostedRow,
-    HostedTable, LoadedSourceFile, MultiFilePackSpec, MultiFileRuleSpec, MultiFileRunRequest,
-    ProfileRecording, ProgramFingerprintDigest, ProviderName, QueryPackSpec, RejectedFilePolicy,
-    RuleSource, RunRequest, ScreeningPolicy, SdkByteCount, SdkCellNumber, SdkCellText,
+    HostedTable, LoadedSourceFile, MultiFilePackSpec, MultiFileRunRequest, MultiQueryRule,
+    ProfileRecording, ProgramFingerprintDigest, ProviderName, QueryPackSpec, QueryRule,
+    RejectedFilePolicy, RunRequest, ScreeningPolicy, SdkByteCount, SdkCellNumber, SdkCellText,
     SdkClauseCount, SdkColumnName, SdkCorpusBytes, SdkFileModule, SdkHitChunk, SdkLineCount,
-    SdkRelationName, SdkRuleCount, SdkRuleName, SdkRuleSource, SdkSettings, SourceFile,
-    StreamFileEntry, StreamRunRequest,
+    SdkRelationName, SdkRuleCount, SdkRuleName, SdkSettings, SourceFile, StreamFileEntry,
+    StreamRunRequest,
 };
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use instrumentation::Off;
@@ -23,16 +22,15 @@ use ryo_engine::inbound::use_cases::query::interface::{
 };
 use ryo_engine::inbound::use_cases::query::types::{
     AdapterIdentifier, BatchCache as CoreBatchCache, BatchExecutionStats,
-    BatchPath as CoreBatchPath, CacheLoadOutcome as CoreCacheLoadOutcome, ClauseCount,
-    ComparisonCompleteness as CoreComparisonCompleteness, CompileMultiRequest, CompilePackRequest,
-    CompiledMultiPack, CompiledPack, ExecutionWorkers as CoreExecutionWorkers,
+    BatchPath as CoreBatchPath, BuiltRuleEntry, CacheLoadOutcome as CoreCacheLoadOutcome,
+    ClauseCount, ComparisonCompleteness as CoreComparisonCompleteness, CompileMultiRequest,
+    CompilePackRequest, CompiledMultiPack, CompiledPack, ExecutionWorkers as CoreExecutionWorkers,
     ExpectedHostedSchema, ExtractedRowCount, FileCount, FileDelivery as CoreFileDelivery,
     FileFindings as CoreFileFindings, FileHitChunk as CoreFileHitChunk, FileIndex as CoreFileIndex,
     LoadedSourceFile as CoreLoadedSourceFile, MultiFileExecutionStats, MultiFileReport,
     MultiFileRequest, QueryReport, QueryRequest, QuerySettings,
-    RecordedProfile as CoreRecordedProfile, RuleName as CoreRuleName, RuleSourceEntry,
-    RuleSourceText as CoreRuleSourceText, ScreeningPolicy as CoreScreeningPolicy,
-    StreamQueryReport, StreamQueryRequest,
+    RecordedProfile as CoreRecordedProfile, RuleName as CoreRuleName,
+    ScreeningPolicy as CoreScreeningPolicy, StreamQueryReport, StreamQueryRequest,
 };
 use ryo_language::author::types::{ByteSlice, FixedNames};
 use ryo_language::connection::concepts::vocabulary::types::{
@@ -282,13 +280,31 @@ const DEFAULT_TEST_PROVIDER: SdkTestProvider = SdkTestProvider {
     scoped_directives: DirectiveSupport::Unsupported,
 };
 
+fn item_query_spec() -> QuerySpec {
+    let mut root = NodeAnchor::kind("item");
+    root.node_bind = CaptureBinding::Named("x".into());
+    QuerySpec::of(RuleArm::Emit {
+        clause: QueryClause::matching(root),
+        primary: "x".into(),
+        extent: EmitExtent::Primary,
+        suppression: SuppressionPolicy::None,
+    })
+}
+
+fn item_multi_spec() -> MultiQuerySpec {
+    MultiQuerySpec {
+        match_query: MatchQueryStage::Present(item_query_spec()),
+        extracts: Vec::new(),
+        compares: Vec::new(),
+    }
+}
+
 fn test_query_settings() -> QuerySettings {
     QuerySettings {
         adapter_id: AdapterIdentifier(String::from("sdk-test")),
         workers: CoreExecutionWorkers::Single,
         cache: CoreBatchCache::Off,
         screening: CoreScreeningPolicy::Screened,
-        modules: Vec::new(),
     }
 }
 
@@ -323,12 +339,12 @@ fn compile_pack_with_rule_count(rule_count: usize) -> CompiledPack {
         Off,
     );
     let rules = (0_usize..rule_count)
-        .map(|idx| RuleSourceEntry {
+        .map(|idx| BuiltRuleEntry {
             name: CoreRuleName(Box::from(format!("r{idx}"))),
-            source: CoreRuleSourceText(Box::from("match x: item; emit x;")),
+            spec: item_query_spec(),
         })
         .collect();
-    match wf.compile(CompilePackRequest::FromSources {
+    match wf.compile(CompilePackRequest::FromBuilt {
         rules,
         settings: Vec::new(),
     }) {
@@ -450,7 +466,6 @@ impl QueryUseCase for EntryStubWorkflow {
             return Err(err.clone());
         }
         let rule_count = match request {
-            CompilePackRequest::FromSources { rules, .. } => rules.len(),
             CompilePackRequest::FromBuilt { rules, .. } => rules.len(),
             CompilePackRequest::FromPlans { plans, .. } => plans.len(),
         };
@@ -462,11 +477,7 @@ impl QueryUseCase for EntryStubWorkflow {
             return Err(err.clone());
         }
         let expected_hosted_schemas = match request {
-            CompileMultiRequest::FromSources {
-                expected_hosted_schemas,
-                ..
-            }
-            | CompileMultiRequest::FromBuilt {
+            CompileMultiRequest::FromBuilt {
                 expected_hosted_schemas,
                 ..
             }
@@ -582,9 +593,9 @@ enum EntryScenario {
     LiveHostedGhostSpan,
     /// Live SDK hosted row validation rejecting mismatched cell types.
     LiveHostedMismatchedCellType,
-    /// Live SDK typed `compile_queries` parity and Stage-0 file filter check.
+    /// Live SDK typed `compile` Stage-0 file filter check.
     LiveBuiltQueryParity,
-    /// Live SDK typed `compile_multi_queries` extract + equi-join compare execution.
+    /// Live SDK typed `compile_multi` extract + equi-join compare execution.
     LiveBuiltMultiQuery,
 }
 
@@ -659,9 +670,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || EntryInput {
             scenario: EntryScenario::Compile(QueryPackSpec {
-                pack_rules: vec![RuleSource {
+                pack_rules: vec![QueryRule {
                     rule_name: SdkRuleName(String::from("r0")),
-                    rule_source: SdkRuleSource(String::from("match x: item; emit x;")),
+                    query: item_query_spec(),
                 }],
                 pack_settings: Vec::new(),
             }),
@@ -692,10 +703,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || EntryInput {
             scenario: EntryScenario::CompileMulti(MultiFilePackSpec {
-                multi_rules: vec![MultiFileRuleSpec {
+                multi_rules: vec![MultiQueryRule {
                     multi_rule_name: SdkRuleName(String::from("m0")),
-                    multi_rule_source: SdkRuleSource(String::from("match x: item; emit x;")),
-                    multi_rule_params: Vec::new(),
+                    multi_query: item_multi_spec(),
                 }],
                 hosted_specs: vec![HostedRelationSpec {
                     rel_name: SdkRelationName(String::from("owners")),
@@ -1082,7 +1092,6 @@ fn assert_sdk_cross_provider_rejected(
             workers: ExecutionWorkers::Single,
             cache: BatchCache::Directory(cache_dir.path().to_path_buf()),
             screening: ScreeningPolicy::Screened,
-            modules: Vec::new(),
         },
         target_provider,
         LiveStreamLoader,
@@ -1147,24 +1156,22 @@ fn run_live_cross_provider_mismatch_check() -> Result<ObservedCount, RunError> {
             workers: ExecutionWorkers::Single,
             cache: BatchCache::Off,
             screening: ScreeningPolicy::Screened,
-            modules: Vec::new(),
         },
         &provider_a,
         LiveStreamLoader,
         LiveStreamSink,
     );
     let compiled = entry_a.compile(QueryPackSpec {
-        pack_rules: vec![RuleSource {
+        pack_rules: vec![QueryRule {
             rule_name: SdkRuleName(String::from("r0")),
-            rule_source: SdkRuleSource(String::from("match x: item; emit x;")),
+            query: item_query_spec(),
         }],
         pack_settings: Vec::new(),
     })?;
     let compiled_multi = entry_a.compile_multi(MultiFilePackSpec {
-        multi_rules: vec![MultiFileRuleSpec {
+        multi_rules: vec![MultiQueryRule {
             multi_rule_name: SdkRuleName(String::from("m0")),
-            multi_rule_source: SdkRuleSource(String::from("match x: item; emit x;")),
-            multi_rule_params: Vec::new(),
+            multi_query: item_multi_spec(),
         }],
         hosted_specs: Vec::new(),
     })?;
@@ -1224,17 +1231,15 @@ fn run_live_hosted_validation_check(check_ghost_span: Flag) -> Result<ObservedCo
             workers: ExecutionWorkers::Single,
             cache: BatchCache::Off,
             screening: ScreeningPolicy::Screened,
-            modules: Vec::new(),
         },
         &provider,
         LiveStreamLoader,
         LiveStreamSink,
     );
     let compiled_multi = entry.compile_multi(MultiFilePackSpec {
-        multi_rules: vec![MultiFileRuleSpec {
+        multi_rules: vec![MultiQueryRule {
             multi_rule_name: SdkRuleName(String::from("m0")),
-            multi_rule_source: SdkRuleSource(String::from("match x: item; emit x;")),
-            multi_rule_params: Vec::new(),
+            multi_query: item_multi_spec(),
         }],
         hosted_specs: vec![HostedRelationSpec {
             rel_name: SdkRelationName(String::from("host.meta")),
@@ -1312,25 +1317,15 @@ fn run_live_built_query_parity() -> Result<ObservedCount, RunError> {
             workers: ExecutionWorkers::Single,
             cache: BatchCache::Off,
             screening: ScreeningPolicy::Screened,
-            modules: Vec::new(),
         },
         &provider,
         LiveStreamLoader,
         LiveStreamSink,
     );
-    let ryoql = entry.compile(QueryPackSpec {
-        pack_rules: vec![RuleSource {
-            rule_name: SdkRuleName(String::from("r0")),
-            rule_source: SdkRuleSource(String::from(
-                r#"match x: item where x.file glob "src/**"; emit x;"#,
-            )),
-        }],
-        pack_settings: Vec::new(),
-    })?;
     let mut root = NodeAnchor::kind("item");
     root.node_bind = CaptureBinding::Named("x".into());
-    let built = entry.compile_queries(BuiltQueryPackSpec {
-        pack_rules: vec![BuiltQueryRule {
+    let built = entry.compile(QueryPackSpec {
+        pack_rules: vec![QueryRule {
             rule_name: SdkRuleName(String::from("r0")),
             query: QuerySpec::of(RuleArm::Emit {
                 clause: QueryClause {
@@ -1347,7 +1342,6 @@ fn run_live_built_query_parity() -> Result<ObservedCount, RunError> {
         }],
         pack_settings: Vec::new(),
     })?;
-    assert_eq!(built.compiled_fingerprint, ryoql.compiled_fingerprint);
     let report = entry.run(RunRequest {
         program: built,
         files: vec![
@@ -1378,7 +1372,6 @@ fn run_live_built_multi_query() -> Result<ObservedCount, RunError> {
             workers: ExecutionWorkers::Single,
             cache: BatchCache::Off,
             screening: ScreeningPolicy::Screened,
-            modules: Vec::new(),
         },
         &provider,
         LiveStreamLoader,
@@ -1386,8 +1379,8 @@ fn run_live_built_multi_query() -> Result<ObservedCount, RunError> {
     );
     let mut root = NodeAnchor::kind("item");
     root.node_bind = CaptureBinding::Named("x".into());
-    let compiled = entry.compile_multi_queries(BuiltMultiQueryPackSpec {
-        multi_rules: vec![BuiltMultiQueryRule {
+    let compiled = entry.compile_multi(MultiFilePackSpec {
+        multi_rules: vec![MultiQueryRule {
             multi_rule_name: SdkRuleName(String::from("dup")),
             multi_query: MultiQuerySpec {
                 match_query: MatchQueryStage::Absent,

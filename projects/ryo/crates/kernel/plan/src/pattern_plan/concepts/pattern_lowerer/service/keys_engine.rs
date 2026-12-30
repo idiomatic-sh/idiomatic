@@ -1,8 +1,8 @@
 //! Iterative stack-machine state transitions for acyclic `EdgeKey::Equal` inference.
 
 use super::keys_descendant;
+use super::keys_match;
 use super::keys_summary;
-use super::scalar_domain;
 use crate::pattern_plan::concepts::lowerer_keys::types::{
     BoundedFrameIdx, DeferredSiblingEdge, DescendantKeyCtx, DirectEdgeCtx, EdgeTargetId,
     EnclosingSeal, FramePhase, KeyFrame, KeyInferEngine, KeyInferState, KeyedNestedScope,
@@ -299,17 +299,14 @@ pub(super) fn infer_direct_edge_key(
                 engine.state.sibling_scratch.extend([node.slot]);
                 cur = node.next;
             }
-            edge.key = scalar_domain::infer_edge_key(
+            edge.key = keys_match::infer_edge_key(
                 edge,
                 engine.state.conditions,
                 &engine.state.sibling_scratch,
             );
         } else if multiplicity == FieldMultiplicity::Multiple && !top.multi_field_slots.is_empty() {
-            edge.key = scalar_domain::infer_edge_key(
-                edge,
-                engine.state.conditions,
-                &top.multi_field_slots,
-            );
+            edge.key =
+                keys_match::infer_edge_key(edge, engine.state.conditions, &top.multi_field_slots);
         } else {
             // No prior multi-valued or matching field edge to key against.
         }
@@ -466,7 +463,7 @@ pub(super) fn step_sibling_phase(engine: &mut KeyInferEngine<'_, '_>) {
             &engine.state.restricted_owners
         };
         next_edge.key =
-            scalar_domain::infer_edge_key(next_edge, engine.state.conditions, allowed_owners);
+            keys_match::infer_edge_key(next_edge, engine.state.conditions, allowed_owners);
     }
     let key_owner = match next_edge.key {
         EdgeKey::Equal { owner, .. } => ShapeSlot::Slot(owner),

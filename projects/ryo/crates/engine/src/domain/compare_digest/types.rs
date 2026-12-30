@@ -5,7 +5,7 @@ use ryo_plan::compare_plan::types::{
     CompareClause, CompareExpr, ComparePredicate, ExtractClause, ExtractColumnPlan, RelationSchema,
 };
 use ryo_plan::pattern_plan::types::Comparison;
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::WordText;
 
 mod conversions;
 

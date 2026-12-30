@@ -34,8 +34,8 @@ use ryo_plan::pattern_plan::types::{
     StructuralMatch, StructuralTest,
 };
 use ryo_plan::pattern_plan::types::{EdgeKey, EdgePath, Navigation, Seal, StructuralEdge};
+use ryo_relations::description::types::WordText;
 use ryo_relations::table::types::Count;
-use ryo_ryoql::query_tokens::types::WordText;
 use std::cell::Cell;
 
 struct RejectedLexicalView<'a> {

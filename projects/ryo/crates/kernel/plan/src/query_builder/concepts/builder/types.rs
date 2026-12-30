@@ -13,8 +13,8 @@ use crate::pattern_plan::types::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_relations::description::types::FieldCode;
+use ryo_relations::description::types::WordText;
 use ryo_relations::table::types::Count;
-use ryo_ryoql::query_tokens::types::WordText;
 
 /// Nominal borrowed UTF-8 slice wrapper used for map/set keys and vocabulary lookups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

@@ -13,8 +13,8 @@ use ryo_plan::pattern_plan::types::{
     CaptureMode, EmissionPolicy, LineSpatialFilter, MatchClause, MatchElement, MatchExtent,
     MatchPlan, PolicyRequest, PolicyScope, StructuralMatch,
 };
+use ryo_relations::description::types::WordText;
 use ryo_relations::description::types::{DirectiveSupport, ProviderCapabilities};
-use ryo_ryoql::query_tokens::types::WordText;
 use std::cell::Cell;
 
 fn suppress_node_plan(argument: &str) -> MatchPlan {

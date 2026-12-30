@@ -1,35 +1,31 @@
-//! Bind structural patterns to a single provider's closed vocabulary.
+//! Bind typed structural queries to a single provider's closed vocabulary.
 
 use super::interface::PatternPlanServicePort;
-use super::types::{MatchPlan, PatternFault, PlanProfile};
-use crate::pattern_lower::interface::PatternLowerServicePort;
+use super::types::{MatchPlan, PlanProfile};
+use crate::query_builder::errors::QueryBuildError;
+use crate::query_builder::interface::QueryBuilderServicePort;
+use crate::query_builder::types::QuerySpec;
 use instrumentation::Instruments;
 use ryo_relations::description::types::{KindVocabulary, ProviderCapabilities};
 use ryo_relations::table::types::Count;
-use ryo_ryoql::pattern::interface::PatternServicePort;
-use ryo_ryoql::query_tokens::types::QueryView;
 
-/// Structural compiler with a selected lexical front end and pattern lowerer.
-pub(super) struct PatternPlanService<P, L, I> {
-    /// Parses definitions and scoped expressions.
-    parser: P,
-    /// Lowers parsed rules and computes static EXPLAIN profiles.
-    pattern_lower: L,
-    /// Measures planning once per rule.
+/// Structural planner composing the typed query builder with caller instrumentation.
+pub(super) struct PatternPlanService<B, I> {
+    /// Canonical typed query builder lowering `QuerySpec` into `MatchPlan`.
+    builder: B,
+    /// Measures planning once per query.
     instruments: I,
 }
 
-impl<P, L, I> PatternPlanService<P, L, I>
+impl<B, I> PatternPlanService<B, I>
 where
-    P: PatternServicePort,
-    L: PatternLowerServicePort,
+    B: QueryBuilderServicePort,
     I: Instruments,
 {
-    /// Bind the selected parser, pattern lowerer, and instrumentation.
-    pub(super) const fn new(parser: P, pattern_lower: L, instruments: I) -> Self {
+    /// Bind the selected query builder and instrumentation.
+    pub(super) const fn new(builder: B, instruments: I) -> Self {
         Self {
-            parser,
-            pattern_lower,
+            builder,
             instruments,
         }
     }
@@ -56,23 +52,21 @@ impl PlanProfile {
     }
 }
 
-impl<P, L, I> PatternPlanServicePort for PatternPlanService<P, L, I>
+impl<B, I> PatternPlanServicePort for PatternPlanService<B, I>
 where
-    P: PatternServicePort,
-    L: PatternLowerServicePort,
+    B: QueryBuilderServicePort,
     I: Instruments,
 {
     fn lower_with_capabilities(
         &self,
-        source: QueryView<'_>,
+        spec: &QuerySpec,
         vocabulary: &KindVocabulary,
         node_count: Count,
         capabilities: ProviderCapabilities,
-    ) -> Result<MatchPlan, PatternFault> {
+    ) -> Result<MatchPlan, QueryBuildError> {
         self.instruments.measure(module_path!().into(), || {
-            let rule = self.parser.parse(source).map_err(PatternFault::Syntax)?;
-            self.pattern_lower
-                .lower_rule(&rule, vocabulary, node_count, capabilities)
+            self.builder
+                .build_match(spec, vocabulary, node_count, capabilities)
         })
     }
 }

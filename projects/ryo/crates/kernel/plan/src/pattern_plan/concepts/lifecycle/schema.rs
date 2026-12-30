@@ -1,8 +1,5 @@
 //! Stack-independent iterative `Clone` and `Drop` implementations for recursive `pattern_plan` types.
 
-use crate::pattern_plan::concepts::expanded_shape::schema::{
-    ExpandedBuildFrame, ExpandedEdge, ExpandedPattern,
-};
 use crate::pattern_plan::concepts::lifecycle_frames::schema::{
     BinarySeriesFrame, BinaryValFrame, DropWorkItem, MatchBuildFrame, MatchValueCloneStep,
     SeriesWrapFrame, UnaryValBuild, UnaryValFrame, UnpackedDrop,
@@ -18,14 +15,6 @@ enum MatchCloneWork<'a> {
     Visit(&'a StructuralMatch),
     /// Pop cloned child targets and attach them to the parent shell.
     Finish(MatchBuildFrame),
-}
-
-/// Worklist step for iterative `ExpandedPattern::clone`.
-enum ExpandedCloneWork<'a> {
-    /// Visit an expanded pattern node and schedule its children.
-    Visit(&'a ExpandedPattern),
-    /// Pop cloned child targets and attach them to the parent shell.
-    Finish(ExpandedBuildFrame),
 }
 
 /// Unified post-order worklist item for mutual `MatchValue` <-> `Series` iterative cloning.
@@ -101,62 +90,6 @@ impl Clone for StructuralMatch {
         match out.pop() {
             Some(built) => built,
             None => MatchBuildFrame::from(self).shell,
-        }
-    }
-}
-
-impl Clone for ExpandedEdge {
-    fn clone(&self) -> Self {
-        Self {
-            axis: self.axis.clone(),
-            through: self.through.clone(),
-            seal: self.seal,
-            key: self.key.clone(),
-            target: self.target.clone(),
-        }
-    }
-}
-
-impl Clone for ExpandedPattern {
-    fn clone(&self) -> Self {
-        if self.edges.is_empty() {
-            return ExpandedBuildFrame::from(self).shell;
-        }
-        let mut work = Vec::with_capacity(8_usize);
-        let mut out: Vec<Self> = Vec::with_capacity(8_usize);
-        work.push(ExpandedCloneWork::Visit(self));
-        while let Some(step) = work.pop() {
-            match step {
-                ExpandedCloneWork::Visit(pat) => {
-                    let frame = ExpandedBuildFrame::from(pat);
-                    work.push(ExpandedCloneWork::Finish(frame));
-                    work.extend(
-                        pat.edges
-                            .iter()
-                            .rev()
-                            .map(|edge| ExpandedCloneWork::Visit(&edge.target)),
-                    );
-                }
-                ExpandedCloneWork::Finish(mut frame) => {
-                    let start = out.len().saturating_sub(frame.edge_headers.len());
-                    frame.shell.edges.extend(
-                        frame.edge_headers.into_iter().zip(out.drain(start..)).map(
-                            |(header, target)| ExpandedEdge {
-                                axis: header.axis,
-                                through: header.through,
-                                seal: header.seal,
-                                key: header.key,
-                                target,
-                            },
-                        ),
-                    );
-                    out.push(frame.shell);
-                }
-            }
-        }
-        match out.pop() {
-            Some(built) => built,
-            None => ExpandedBuildFrame::from(self).shell,
         }
     }
 }
@@ -392,32 +325,6 @@ impl Drop for StructuralMatch {
             return;
         }
         let mut stack: Vec<StructuralEdge> = Vec::with_capacity(self.edges.len());
-        stack.append(&mut self.edges);
-        while let Some(mut edge) = stack.pop() {
-            stack.append(&mut edge.target.edges);
-        }
-    }
-}
-
-impl Drop for ExpandedEdge {
-    fn drop(&mut self) {
-        if self.target.edges.is_empty() {
-            return;
-        }
-        let mut stack: Vec<Self> = Vec::with_capacity(self.target.edges.len());
-        stack.append(&mut self.target.edges);
-        while let Some(mut edge) = stack.pop() {
-            stack.append(&mut edge.target.edges);
-        }
-    }
-}
-
-impl Drop for ExpandedPattern {
-    fn drop(&mut self) {
-        if self.edges.is_empty() {
-            return;
-        }
-        let mut stack: Vec<ExpandedEdge> = Vec::with_capacity(self.edges.len());
         stack.append(&mut self.edges);
         while let Some(mut edge) = stack.pop() {
             stack.append(&mut edge.target.edges);

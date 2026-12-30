@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-engine
 
-Executes compiled structural RyoQL packs across batches of source files on a single canonical LPT work-stealing scheduler with bounded 96 MiB in-flight byte admission, optional warm caching, and streaming or collected reporting.
+Executes compiled structural query packs across batches of source files on a single canonical LPT work-stealing scheduler with bounded 96 MiB in-flight byte admission, optional warm caching, and streaming or collected reporting.
 
 ## Usage example
 
@@ -171,7 +171,6 @@ let workflow = ryo_engine::factory::new(
         workers: ExecutionWorkers::Single,
         cache: BatchCache::Off,
         screening: ScreeningPolicy::Screened,
-        modules: Vec::new(),
     },
     &provider,
     EmptyLoader,

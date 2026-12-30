@@ -3,7 +3,7 @@
 use super::schema::{PlanCompareExprStep, PlanComparePredStep};
 use crate::compare_plan::types::{CompareExpr, ComparePredicate};
 use ryo_relations::cells::types::Integer;
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::WordText;
 
 #[test]
 fn converts_compare_expr_and_predicate_clone_steps() {

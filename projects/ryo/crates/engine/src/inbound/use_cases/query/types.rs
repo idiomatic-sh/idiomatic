@@ -5,9 +5,7 @@ use instrumentation::PointName;
 use ryo_language::{ByteSpan, Flag, SyntaxAcceptance};
 use ryo_operators::compare::schema::{CompareHit, CompareProgram, ExtractProgram, RelationSet};
 use ryo_operators::direct_match::schema::{DirectHit, DirectProgram};
-use ryo_plan::compare_plan::types::{
-    CompareCellType, ComparePlan, ExtractPlan, ParameterBindings, QueryPlan,
-};
+use ryo_plan::compare_plan::types::{CompareCellType, ComparePlan, ExtractPlan, QueryPlan};
 use ryo_plan::pattern_plan::types::MatchPlan;
 use ryo_plan::query_builder::types::{MultiQuerySpec, QuerySpec};
 use std::num::NonZeroUsize;
@@ -41,23 +39,6 @@ pub struct CacheIdentityDomain {
 /// Logical adapter or dialect name baked into derived cache fingerprints.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AdapterIdentifier(pub String);
-
-/// Shared RyoQL fragment module name referenced by `use <name>;`.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ModuleName(pub String);
-
-/// Shared RyoQL fragment module source body.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ModuleSourceText(pub String);
-
-/// Shared RyoQL fragment module supplied at workflow composition.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct QueryModuleSource {
-    /// Canonical module identifier referenced by `use <name>;` in rules.
-    pub name: ModuleName,
-    /// RyoQL fragment definitions exported by this module.
-    pub source: ModuleSourceText,
-}
 
 /// Setting key name baked into a compiled pack descriptor.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -114,8 +95,6 @@ pub struct QuerySettings {
     pub cache: BatchCache,
     /// Pre-parse screening policy (`Screened` or `Diagnosed`).
     pub screening: ScreeningPolicy,
-    /// Shared RyoQL fragment modules bound into the pattern library.
-    pub modules: Vec<QueryModuleSource>,
 }
 
 /// Result of initializing the warm cache for a batch run.
@@ -161,10 +140,6 @@ pub struct FileModulePath(pub Box<str>);
 /// Canonical rule name submitted for compilation.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RuleName(pub Box<str>);
-
-/// RyoQL rule source text submitted for compilation.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RuleSourceText(pub Box<str>);
 
 /// Vocabulary syntax kind name indexed by `KindBits`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -345,7 +320,7 @@ pub struct BatchExecutionStats {
 pub enum ProfileRecording {
     /// Execute without per-stage profiling counters.
     Off,
-    /// Record granular RyoQL execution counters across the batch.
+    /// Record granular query execution counters across the batch.
     On,
 }
 
@@ -375,17 +350,8 @@ pub struct QueryExecutionProfile {
 pub enum RecordedProfile {
     /// Profiling counters were not requested.
     Off,
-    /// Aggregated RyoQL execution counters recorded during batch evaluation.
+    /// Aggregated query execution counters recorded during batch evaluation.
     Recorded(QueryExecutionProfile),
-}
-
-/// One rule name and RyoQL source string compiled into a Stage-1 pack.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RuleSourceEntry {
-    /// Canonical rule identifier.
-    pub name: RuleName,
-    /// RyoQL rule source text.
-    pub source: RuleSourceText,
 }
 
 /// One rule name and typed Stage-1 [`QuerySpec`] compiled into a Stage-1 pack.
@@ -397,16 +363,9 @@ pub struct BuiltRuleEntry {
     pub spec: QuerySpec,
 }
 
-/// Request compiling a Stage-1 rule pack from RyoQL sources, typed [`QuerySpec`]s, or pre-lowered [`MatchPlan`]s.
+/// Request compiling a Stage-1 rule pack from typed [`QuerySpec`]s or pre-lowered [`MatchPlan`]s.
 #[derive(Clone, Debug)]
 pub enum CompilePackRequest {
-    /// Lower and compile ordered RyoQL rule sources and settings.
-    FromSources {
-        /// Ordered rule sources.
-        rules: Vec<RuleSourceEntry>,
-        /// Ordered execution settings affecting cache identity.
-        settings: Vec<DescriptorSetting>,
-    },
     /// Lower, verify, and compile ordered typed [`QuerySpec`]s and settings.
     FromBuilt {
         /// Ordered typed query specifications.
@@ -552,17 +511,6 @@ pub struct ExpectedHostedSchema {
     pub columns: Box<[ExpectedHostedColumn]>,
 }
 
-/// One multi-file rule source paired with its per-rule static parameter bindings.
-#[derive(Clone, Debug)]
-pub struct MultiRuleSourceEntry {
-    /// Canonical rule identifier.
-    pub name: RuleName,
-    /// RyoQL rule source text.
-    pub source: RuleSourceText,
-    /// Per-rule static parameter bindings.
-    pub bindings: ParameterBindings,
-}
-
 /// One rule name and typed 2-stage [`MultiQuerySpec`] compiled into a multi-file pack.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuiltMultiRuleEntry {
@@ -572,16 +520,9 @@ pub struct BuiltMultiRuleEntry {
     pub spec: MultiQuerySpec,
 }
 
-/// Request compiling a 2-stage multi-file pack from RyoQL sources, typed [`MultiQuerySpec`]s, one [`QueryPlan`], or raw plans.
+/// Request compiling a 2-stage multi-file pack from typed [`MultiQuerySpec`]s, one [`QueryPlan`], or raw plans.
 #[derive(Clone, Debug)]
 pub enum CompileMultiRequest {
-    /// Lower and compile a fused multi-rule 2-stage pack.
-    FromSources {
-        /// Ordered multi-file rule sources and parameter bindings.
-        rules: Vec<MultiRuleSourceEntry>,
-        /// Expected caller-hosted relation schemas validated before Stage-2 execution.
-        expected_hosted_schemas: Vec<ExpectedHostedSchema>,
-    },
     /// Lower, verify, and compile a fused multi-rule 2-stage pack from typed [`MultiQuerySpec`]s.
     FromBuilt {
         /// Ordered typed multi-file query specifications.

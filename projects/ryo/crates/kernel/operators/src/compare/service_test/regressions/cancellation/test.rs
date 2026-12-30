@@ -4,18 +4,17 @@ use super::super::super as support;
 use super::super::super::super::errors::CompareCompileError;
 use super::super::super::super::interface::CompareServicePort as _;
 use super::super::super::super::schema::{CompareCell, RelationSet};
-use instrumentation::Off;
 use ryo_language::Count;
-use ryo_plan::compare_plan::errors::ComparePlanError;
-use ryo_plan::compare_plan::factory as plan_factory;
-use ryo_plan::compare_plan::interface::ComparePlanServicePort as _;
 use ryo_plan::compare_plan::types::{
     CompareBindingPlan, CompareCellType, CompareClause, CompareColumnRef, CompareComparison,
-    CompareEmitAnchor, CompareExpr, ComparePlan, ComparePredicate, ParameterBindings,
+    CompareEmitAnchor, CompareExpr, ComparePlan, ComparePredicate,
 };
 use ryo_plan::pattern_plan::types::Comparison;
-use ryo_ryoql::pattern::types::PatternLibrary;
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_plan::query_builder::errors::QueryBuildError;
+use ryo_plan::query_builder::types::{
+    CompareBindingSpec, CompareClauseSpec, ComparePredSpec, CompareValueExpr,
+};
+use ryo_relations::description::types::WordText;
 
 /// R3-P0-07: foreign canceled bindings rejected at plan & compile time.
 #[test]
@@ -38,38 +37,56 @@ fn round3_rejects_foreign_canceled_keys_at_plan_and_compile_time() {
             ],
         ),
     ];
-    let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
-    let planner = plan_factory::new(
-        parser,
-        ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(
-            ryo_plan::pattern_lower::factory::new(
-                ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-                Off,
-            ),
-            Off,
-        ),
-        Off,
-    );
-    let vocab = support::sample_vocab();
     let svc = support::make_compare_service();
-    let empty = ParameterBindings::empty();
+    let ab_bindings = || {
+        vec![
+            CompareBindingSpec::bind("a", "rel_a"),
+            CompareBindingSpec::bind("b", "rel_b"),
+        ]
+    };
 
-    for query in [
-        "compare a in rel_a, b in rel_b where a.val = b.val + a.val - a.val; emit a.file;",
-        "compare a in rel_a, b in rel_b where a.val - a.val = b.val - b.val; emit a.file;",
+    for (label, clause) in [
+        (
+            "a.val = b.val + a.val - a.val",
+            CompareClauseSpec::clause(
+                ab_bindings(),
+                ComparePredSpec::eq(
+                    CompareValueExpr::col("a", "val"),
+                    CompareValueExpr::Subtract(
+                        Box::new(CompareValueExpr::Add(
+                            Box::new(CompareValueExpr::col("b", "val")),
+                            Box::new(CompareValueExpr::col("a", "val")),
+                        )),
+                        Box::new(CompareValueExpr::col("a", "val")),
+                    ),
+                ),
+                "a",
+                "file",
+            ),
+        ),
+        (
+            "a.val - a.val = b.val - b.val",
+            CompareClauseSpec::clause(
+                ab_bindings(),
+                ComparePredSpec::eq(
+                    CompareValueExpr::Subtract(
+                        Box::new(CompareValueExpr::col("a", "val")),
+                        Box::new(CompareValueExpr::col("a", "val")),
+                    ),
+                    CompareValueExpr::Subtract(
+                        Box::new(CompareValueExpr::col("b", "val")),
+                        Box::new(CompareValueExpr::col("b", "val")),
+                    ),
+                ),
+                "a",
+                "file",
+            ),
+        ),
     ] {
         assert_eq!(
-            planner.plan_query_with_capabilities(
-                query.into(),
-                &vocab,
-                Count(4_usize),
-                &schemas,
-                &empty,
-                support::test_caps(),
-            ),
-            Err(ComparePlanError::UnboundedJoin),
-            "planner rejects R3-P0-07 key: {query}"
+            support::try_plan_compare(clause, &schemas),
+            Err(QueryBuildError::UnboundedScanOrJoin),
+            "planner rejects R3-P0-07 key: {label}"
         );
     }
 
@@ -197,14 +214,32 @@ fn round3_preserves_overflow_and_absent_semantics_for_canceled_expressions() {
         ),
     ];
     let svc = support::make_compare_service();
-    let empty = ParameterBindings::empty();
-    let q_residual = "
-        compare a in rel_a, b in rel_b
-        where a.key = b.key and a.val = b.val + a.val - a.val;
-        emit a.file;
-    ";
+    let c_residual = CompareClauseSpec::clause(
+        vec![
+            CompareBindingSpec::bind("a", "rel_a"),
+            CompareBindingSpec::bind("b", "rel_b"),
+        ],
+        ComparePredSpec::conjunction(
+            ComparePredSpec::eq(
+                CompareValueExpr::col("a", "key"),
+                CompareValueExpr::col("b", "key"),
+            ),
+            ComparePredSpec::eq(
+                CompareValueExpr::col("a", "val"),
+                CompareValueExpr::Subtract(
+                    Box::new(CompareValueExpr::Add(
+                        Box::new(CompareValueExpr::col("b", "val")),
+                        Box::new(CompareValueExpr::col("a", "val")),
+                    )),
+                    Box::new(CompareValueExpr::col("a", "val")),
+                ),
+            ),
+        ),
+        "a",
+        "file",
+    );
     let prog = svc
-        .compile(&[support::plan_compare(q_residual, &schemas, &empty)])
+        .compile(&[support::plan_compare(c_residual, &schemas)])
         .expect("compile valid equi-key plus canceled residual");
     let tables = round3_overflow_tables();
     let hits = svc
@@ -218,9 +253,26 @@ fn round3_preserves_overflow_and_absent_semantics_for_canceled_expressions() {
         "i64::MAX + i64::MAX overflow and Absent cells evaluate to false instead of rewriting"
     );
 
-    let q_shift = "compare a in rel_a, b in rel_b where a.val + 1 = b.val + 1; emit a.file;";
+    let c_shift = CompareClauseSpec::clause(
+        vec![
+            CompareBindingSpec::bind("a", "rel_a"),
+            CompareBindingSpec::bind("b", "rel_b"),
+        ],
+        ComparePredSpec::eq(
+            CompareValueExpr::Add(
+                Box::new(CompareValueExpr::col("a", "val")),
+                Box::new(CompareValueExpr::int(1)),
+            ),
+            CompareValueExpr::Add(
+                Box::new(CompareValueExpr::col("b", "val")),
+                Box::new(CompareValueExpr::int(1)),
+            ),
+        ),
+        "a",
+        "file",
+    );
     let prog_shift = svc
-        .compile(&[support::plan_compare(q_shift, &schemas, &empty)])
+        .compile(&[support::plan_compare(c_shift, &schemas)])
         .expect("compile shifted equi-key");
     let shift_hits = svc
         .execute(&prog_shift, &tables)

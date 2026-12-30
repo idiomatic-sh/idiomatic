@@ -6,12 +6,12 @@ use ryo_engine::inbound::use_cases::query::interface::{
     FileLoaderServicePort, QuerySinkServicePort, QueryUseCase,
 };
 use ryo_engine::inbound::use_cases::query::types::{
-    AdapterIdentifier, BatchBytes, BatchCache, BatchPath, ByteLength, CompileMultiRequest,
-    CompilePackRequest, CompiledMultiPack, CompiledPack, ExecutionWorkers, FileContextMeta,
-    FileDelivery, FileHitChunk, FileIndex, FileModulePath, LoadedSourceFile, MultiFileReport,
-    MultiFileRequest, ProfileRecording, QueryReport, QueryRequest, QuerySettings,
-    RejectedFilePolicy, RuleName, RuleSourceEntry, RuleSourceText, ScreeningPolicy, SourceFile,
-    StreamFileEntry, StreamQueryReport, StreamQueryRequest,
+    AdapterIdentifier, BatchBytes, BatchCache, BatchPath, BuiltRuleEntry, ByteLength,
+    CompileMultiRequest, CompilePackRequest, CompiledMultiPack, CompiledPack, ExecutionWorkers,
+    FileContextMeta, FileDelivery, FileHitChunk, FileIndex, FileModulePath, LoadedSourceFile,
+    MultiFileReport, MultiFileRequest, ProfileRecording, QueryReport, QueryRequest, QuerySettings,
+    RejectedFilePolicy, RuleName, ScreeningPolicy, SourceFile, StreamFileEntry, StreamQueryReport,
+    StreamQueryRequest,
 };
 use ryo_language::author::types::{ByteSlice, FixedNames};
 use ryo_language::connection::concepts::vocabulary::types::{
@@ -44,6 +44,9 @@ use ryo_language::{
     SyntaxPropertyMask,
 };
 use ryo_plan::compare_plan::types::{ComparePlan, ExtractPlan, QueryPlan, StageOneMatch};
+use ryo_plan::query_builder::types::{
+    CaptureBinding, EmitExtent, NodeAnchor, QueryClause, QuerySpec, RuleArm, SuppressionPolicy,
+};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::path::PathBuf;
 use std::str;
@@ -506,7 +509,6 @@ where
         workers: ExecutionWorkers::Single,
         cache: BatchCache::Off,
         screening: ScreeningPolicy::Screened,
-        modules: Vec::new(),
     };
     let counters = Arc::new(ReplaySinkCounters::new());
     let sink = ReplaySink {
@@ -528,7 +530,6 @@ where
         workers: ExecutionWorkers::Single,
         cache: BatchCache::Off,
         screening: ScreeningPolicy::Screened,
-        modules: Vec::new(),
     };
     let counters = Arc::new(ReplaySinkCounters::new());
     let sink = ReplaySink {
@@ -557,7 +558,6 @@ where
         workers: ExecutionWorkers::Single,
         cache: BatchCache::Directory(cache_dir),
         screening: ScreeningPolicy::Screened,
-        modules: Vec::new(),
     };
     let counters = Arc::new(ReplaySinkCounters::new());
     let sink = ReplaySink {
@@ -598,11 +598,18 @@ impl<I: Instruments, W: QueryUseCase + 'static> ReplayCase<I, ObservedWorkflow<W
             .trim()
             .parse()
             .map_err(|err| ReplayError::new(format!("invalid expected finding count: {err}")))?;
+        let mut root = NodeAnchor::kind("item");
+        root.node_bind = CaptureBinding::Named("x".into());
         let pack = kit
-            .compile(CompilePackRequest::FromSources {
-                rules: vec![RuleSourceEntry {
+            .compile(CompilePackRequest::FromBuilt {
+                rules: vec![BuiltRuleEntry {
                     name: RuleName(Box::from("r0")),
-                    source: RuleSourceText(Box::from("match x: item; emit x;")),
+                    spec: QuerySpec::of(RuleArm::Emit {
+                        clause: QueryClause::matching(root),
+                        primary: "x".into(),
+                        extent: EmitExtent::Primary,
+                        suppression: SuppressionPolicy::None,
+                    }),
                 }],
                 settings: Vec::new(),
             })

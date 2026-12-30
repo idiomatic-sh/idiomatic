@@ -12,9 +12,9 @@ use ryo_plan::compare_plan::types::{
     CompareCellType, CompareClause, CompareColumnRef, CompareEmitAnchor, ComparePlan,
     ComparePredicate, ExtractPlan, RelationColumnSchema, RelationSchema,
 };
+use ryo_relations::description::types::WordText;
 use ryo_relations::description::types::{MultiValuedFields, SyntaxPropertyMask};
 use ryo_relations::table::types::Count;
-use ryo_ryoql::query_tokens::types::WordText;
 
 fn check(service: &impl CompareCompilerServicePort) {
     let prog = service.compile_program(&[]).expect("empty plan compiles");
@@ -42,25 +42,13 @@ fn check(service: &impl CompareCompilerServicePort) {
 
 #[test]
 fn compare_compiler_contract_smoke() {
-    let lower = ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(
-        ryo_plan::pattern_lower::factory::new(
-            ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-            Off,
-        ),
-        Off,
-    );
+    let lower = ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(Off);
     check(&factory::new(lower, Off));
 }
 
 #[test]
 fn empty_bindings_and_reserved_extract_relation_are_rejected() {
-    let lower = ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(
-        ryo_plan::pattern_lower::factory::new(
-            ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-            Off,
-        ),
-        Off,
-    );
+    let lower = ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(Off);
     let svc = factory::new(lower, Off);
     let empty_clause = ComparePlan {
         clauses: vec![CompareClause {

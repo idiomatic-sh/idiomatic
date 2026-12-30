@@ -11,6 +11,22 @@ type GrammarIndex = u16;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FieldWord(String);
 
+/// Owned word or string literal text stored in compiled structural and comparison plans.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct WordText(pub(super) Box<str>);
+
+impl AsRef<str> for WordText {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<Box<str>> for WordText {
+    fn from(value: Box<str>) -> Self {
+        Self(value)
+    }
+}
+
 impl From<String> for FieldWord {
     fn from(value: String) -> Self {
         Self(value)

@@ -36,7 +36,7 @@ use ryo_plan::pattern_plan::types::{
     CaptureMode, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause, MatchElement,
     MatchExtent, MatchPlan, Navigation, Seal, StructuralEdge, StructuralMatch, StructuralTest,
 };
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::WordText;
 use std::cell::RefCell;
 
 struct SiblingNode {

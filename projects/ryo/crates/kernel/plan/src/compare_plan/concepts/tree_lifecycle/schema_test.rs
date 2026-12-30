@@ -5,8 +5,8 @@ use crate::compare_plan::types::{
 };
 use crate::pattern_plan::types::Comparison;
 use ryo_relations::cells::types::Integer;
+use ryo_relations::description::types::WordText;
 use ryo_relations::table::types::Count;
-use ryo_ryoql::query_tokens::types::WordText;
 
 #[test]
 fn iterative_clone_and_drop_handles_all_variants() {

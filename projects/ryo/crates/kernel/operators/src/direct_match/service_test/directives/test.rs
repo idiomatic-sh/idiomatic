@@ -23,9 +23,9 @@ use ryo_plan::pattern_plan::types::{
     MatchElement, MatchExtent, MatchPlan, MatchProperty, MatchValue, StructuralFactValue,
     StructuralMatch, StructuralTest,
 };
+use ryo_relations::description::types::WordText;
 use ryo_relations::description::types::{ProviderCapabilities, RawNameNormalization};
 use ryo_relations::table::types::Count;
-use ryo_ryoql::query_tokens::types::WordText;
 use std::cell::Cell;
 
 #[test]

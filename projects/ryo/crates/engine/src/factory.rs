@@ -1,4 +1,4 @@
-//! Composition root wiring RyoQL planners, compilers, direct-match, warm cache, and scheduler.
+//! Composition root wiring query builder, compilers, direct-match, warm cache, and scheduler.
 
 use crate::application::batch::errors::BatchError;
 use crate::application::batch::types::{
@@ -10,7 +10,7 @@ use crate::application::batch::types::{
 use crate::application::compile::interface::CompileServicePort;
 use crate::application::compile::types::{
     BuiltinFilesSchemaNames, CompileAdapterId, CompileHostedColumnName, CompileHostedRelationName,
-    CompileProviderId, CompileSetting, CompileSettingKey, CompileSettingValue, ProviderCompileMeta,
+    CompileProviderId, ProviderCompileMeta,
 };
 use crate::application::stream_sink::errors::StreamSinkError;
 use crate::application::stream_sink::interface::StreamSinkServicePort;
@@ -27,7 +27,7 @@ use crate::inbound::use_cases::query::interface::{
 use crate::inbound::use_cases::query::types::{
     AnchorDispatchCount, BatchCache, BatchPath, ByteLength, CacheDisposition, DurationNanos,
     ExecutionWorkers, FileContextMeta, FileDelivery, FileHitChunk, FileIndex, FileModulePath,
-    QueryModuleSource, QuerySettings, StructuralHitCount, VisitedNodeCount,
+    QuerySettings, StructuralHitCount, VisitedNodeCount,
 };
 use crate::outbound::cache::constants::{
     DEFAULT_MAX_ENTRIES, DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_HITS_PER_FILE, DEFAULT_MAX_PATH_BYTES,
@@ -67,7 +67,6 @@ use ryo_plan::compare_plan::concepts::compare_lowerer;
 use ryo_plan::pattern_lower;
 use ryo_plan::pattern_plan::concepts::pattern_lowerer;
 use ryo_plan::query_builder;
-use ryo_ryoql::pattern::types::PatternLibrary;
 use sha2::{Digest as _, Sha256};
 use std::sync::Arc;
 
@@ -130,11 +129,6 @@ struct SinglePreparedFile<'a> {
     cache_key: StreamCommitKey,
 }
 
-struct PreparedModules {
-    library: PatternLibrary,
-    settings: Vec<CompileSetting>,
-}
-
 fn prepare_single_entry<'a, L: FileLoaderServicePort>(
     source: &'a SingleWorkSource,
     loader: &L,
@@ -193,8 +187,7 @@ fn prepare_single_entry<'a, L: FileLoaderServicePort>(
 
 fn build_compare_service<I: Instruments + Send + Sync>(instruments: I) -> impl CompareServicePort {
     let i = &instruments;
-    let pat = pattern_lower::factory::new(pattern_lowerer::factory::new(i.clone()), i.clone());
-    let cmp = compare_lowerer::factory::new(pat, i.clone());
+    let cmp = compare_lowerer::factory::new(i.clone());
     ryo_operators::compare::factory::new(
         dm_compiler::factory::new(i.clone()),
         compare_compiler::factory::new(cmp, i.clone()),
@@ -212,14 +205,11 @@ where
     P: SyntaxTreeProviderServicePort + Send + Sync,
     I: Instruments + Send + Sync,
 {
-    let prepared_pat = build_module_library(&settings.modules);
-    let prepared_cmp = build_module_library(&settings.modules);
     let compile_meta = ProviderCompileMeta {
         adapter_id: CompileAdapterId(Box::from(settings.adapter_id.0.as_str())),
         provider_identity: CompileProviderId(provider.provider_identity().0),
         vocab: provider.grammar(),
         capabilities: provider.capabilities(),
-        module_settings: prepared_pat.settings,
         builtin_files: BuiltinFilesSchemaNames {
             relation_name: CompileHostedRelationName(Box::from(BUILTIN_FILES_RELATION)),
             path_col: CompileHostedColumnName(Box::from(FILES_COL_PATH)),
@@ -228,42 +218,16 @@ where
         },
     };
     let i = &instruments;
-    let pattern_planner = ryo_plan::factory::new(
-        ryo_ryoql::factory::new(
-            ryo_ryoql::query_tokens::factory::new(i.clone()),
-            prepared_pat.library,
-            i.clone(),
-        ),
-        pattern_lower::factory::new(pattern_lowerer::factory::new(i.clone()), i.clone()),
-        i.clone(),
-    );
-    let compare_planner = ryo_plan::compare_plan::factory::new(
-        ryo_ryoql::factory::new(
-            ryo_ryoql::query_tokens::factory::new(i.clone()),
-            prepared_cmp.library,
-            i.clone(),
-        ),
-        compare_lowerer::factory::new(
-            pattern_lower::factory::new(pattern_lowerer::factory::new(i.clone()), i.clone()),
-            i.clone(),
-        ),
-        i.clone(),
-    );
     let query_builder_svc = query_builder::factory::new(
         query_builder::concepts::builder::factory::new(
             pattern_lower::factory::new(pattern_lowerer::factory::new(i.clone()), i.clone()),
-            compare_lowerer::factory::new(
-                pattern_lower::factory::new(pattern_lowerer::factory::new(i.clone()), i.clone()),
-                i.clone(),
-            ),
+            compare_lowerer::factory::new(i.clone()),
             i.clone(),
         ),
         i.clone(),
     );
     crate::application::compile::factory::new(
         compile_meta,
-        pattern_planner,
-        compare_planner,
         query_builder_svc,
         dm_compiler::factory::new(i.clone()),
         build_compare_service(i.clone()),
@@ -293,28 +257,6 @@ where
         i.clone(),
     );
     ryo_operators::factory::new(provider, runner, instruments)
-}
-
-fn build_module_library(modules: &[QueryModuleSource]) -> PreparedModules {
-    let mut library = PatternLibrary::empty();
-    let mut sorted: Vec<&QueryModuleSource> = modules.iter().collect();
-    sorted.sort_unstable_by(|lhs, rhs| lhs.name.0.cmp(&rhs.name.0));
-    let mut settings = Vec::with_capacity(sorted.len());
-    for module in sorted {
-        let name = module.name.0.as_str();
-        if !name.trim().is_empty() {
-            drop(
-                library
-                    .0
-                    .insert(name.into(), module.source.0.as_str().into()),
-            );
-            settings.push(CompileSetting {
-                setting_key: CompileSettingKey(Box::from(name)),
-                setting_value: CompileSettingValue(Box::from(module.source.0.as_str())),
-            });
-        }
-    }
-    PreparedModules { library, settings }
 }
 
 fn replay_cached_entry<C: CacheOutboundPort, S: QuerySinkServicePort>(

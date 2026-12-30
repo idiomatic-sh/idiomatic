@@ -5,8 +5,11 @@ use instrumentation::Instruments;
 use ryo_engine::inbound::use_cases::query::errors::QueryError;
 use ryo_engine::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_engine::inbound::use_cases::query::types::{
-    BatchBytes, BatchPath, CompilePackRequest, CompiledPack, ProfileRecording, QueryRequest,
-    RuleName, RuleSourceEntry, RuleSourceText, SourceFile,
+    BatchBytes, BatchPath, BuiltRuleEntry, CompilePackRequest, CompiledPack, ProfileRecording,
+    QueryRequest, RuleName, SourceFile,
+};
+use ryo_plan::query_builder::types::{
+    CaptureBinding, EmitExtent, NodeAnchor, QueryClause, QuerySpec, RuleArm, SuppressionPolicy,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 
@@ -39,10 +42,17 @@ impl<I: Instruments, W: QueryUseCase + 'static> ReplayCase<I, ObservedWorkflow<W
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let pack = state.worker.compile(CompilePackRequest::FromSources {
-            rules: vec![RuleSourceEntry {
+        let mut root = NodeAnchor::kind("item");
+        root.node_bind = CaptureBinding::Named("x".into());
+        let pack = state.worker.compile(CompilePackRequest::FromBuilt {
+            rules: vec![BuiltRuleEntry {
                 name: RuleName(Box::from("r0")),
-                source: RuleSourceText(Box::from("match x: item; emit x;")),
+                spec: QuerySpec::of(RuleArm::Emit {
+                    clause: QueryClause::matching(root),
+                    primary: "x".into(),
+                    extent: EmitExtent::Primary,
+                    suppression: SuppressionPolicy::None,
+                }),
             }],
             settings: Vec::new(),
         });

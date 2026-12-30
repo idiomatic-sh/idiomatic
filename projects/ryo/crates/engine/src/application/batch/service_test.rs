@@ -38,10 +38,7 @@ use ryo_plan::compare_plan::types::CompareCellType;
 
 fn build_compare() -> impl CompareServicePort {
     let compiler = ryo_operators::direct_match::concepts::compiler::factory::new(Off);
-    let inner = ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off);
-    let pattern_lower = ryo_plan::pattern_lower::factory::new(inner, Off);
-    let compare_lower =
-        ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(pattern_lower, Off);
+    let compare_lower = ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(Off);
     let compare_compiler =
         ryo_operators::compare::concepts::compare_compiler::factory::new(compare_lower, Off);
     let compare_executor = ryo_operators::compare::concepts::compare_executor::factory::new(Off);

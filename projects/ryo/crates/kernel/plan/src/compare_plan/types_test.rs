@@ -2,17 +2,12 @@
 
 use super::types::{
     CompareCellType, CompareColumnRef, CompareExpr, ComparePlan, ComparePredicate, ExtractPlan,
-    ParamValue, ParameterBindings, StageOneMatch,
+    StageOneMatch,
 };
-use ryo_relations::cells::types::Integer;
 use ryo_relations::table::types::Count;
-use ryo_ryoql::query_tokens::types::WordText;
-use std::collections::BTreeMap;
 
 #[test]
-fn empty_plans_and_bindings_preserve_transparent_representation() {
-    let bindings = ParameterBindings::empty();
-    assert!(bindings.0.is_empty());
+fn empty_plans_preserve_transparent_representation() {
     let extract = ExtractPlan::empty();
     assert!(extract.clauses.is_empty());
     assert!(extract.schemas.is_empty());
@@ -21,13 +16,6 @@ fn empty_plans_and_bindings_preserve_transparent_representation() {
     };
     assert!(compare.clauses.is_empty());
     assert_eq!(StageOneMatch::Absent, StageOneMatch::Absent);
-
-    let mut map = BTreeMap::new();
-    drop(map.insert(
-        WordText::from("k"),
-        ParamValue::Number(Integer::from(7_i64)),
-    ));
-    assert_eq!(ParameterBindings(map).0.len(), 1_usize);
 }
 
 #[test]

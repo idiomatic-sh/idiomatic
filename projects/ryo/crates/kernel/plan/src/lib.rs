@@ -1,11 +1,11 @@
 #![cfg_attr(doc, doc = include_str!("../README.md"))]
 #![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
 
-/// Parameter binding, Stage-1 summary extraction, Stage-2 comparison plans, and query validation.
+/// Stage-1 summary extraction, Stage-2 comparison plans, and admissibility validation.
 pub mod compare_plan;
-/// Construct the structural planner with caller-selected parser, lowerer, and instruments.
+/// Construct the canonical typed Query Builder with caller-selected core and instruments.
 pub mod factory;
-/// Top-level structural pattern lowering contract and shared lowering vocabulary types.
+/// Top-level structural pattern finalization and scan-bounds validation contract.
 pub mod pattern_lower;
 /// Vocabulary-bound structural pattern plans.
 pub mod pattern_plan;

@@ -15,12 +15,13 @@ use instrumentation::Off;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, OperatorTag};
 use ryo_language::{ByteSpan, Count, FieldCode, KindBits, Offset};
-use ryo_plan::compare_plan::factory as plan_factory;
-use ryo_plan::compare_plan::interface::ComparePlanServicePort as _;
-use ryo_plan::compare_plan::types::ParamValue;
-use ryo_plan::compare_plan::types::{CompareCellType, ParameterBindings};
-use ryo_ryoql::pattern::types::PatternLibrary;
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_plan::compare_plan::types::CompareCellType;
+use ryo_plan::query_builder::types::{
+    CaptureBinding, CompareBindingSpec, CompareClauseSpec, CompareDistinctSpec, ComparePredSpec,
+    CompareValueExpr, ContextAxis, ContextEdge, ExtractClauseSpec, ExtractColumnSpec,
+    FactComparison, FactExpr, FactProperty, LiteralText, MatchQueryStage, MultiQuerySpec,
+    NodeAnchor, OrderComparison, QueryClause, SuppressionPolicy,
+};
 
 fn hosted_items_and_limits_tables() -> [RelationSet; 2] {
     [
@@ -94,24 +95,75 @@ fn hosted_relation_multi_branch_bounds_and_text_transforms() {
             ],
         ),
     ];
-    let query = r#"
-        param excluded_groups: list<text>;
-        compare item in "host.items", lim in "host.limits"
-        where item.group = lim.group
-          and item.group not in $excluded_groups
-          and (count(peer in "host.items" where peer.group = lim.group) < lim."min-count"
-            or count(peer in "host.items" where peer.group = lim.group) > lim."max-count");
-        emit item.file (
-            norm = lower(strip_suffix(strip_prefix(item.key, "pre_"), "_suf")),
-            tag = concat(item.group, ":", capture(lower(item.key), "^pre_([a-z]+)"))
-        );
-    "#;
-    let mut params = ParameterBindings::empty();
-    params.0.extend([(
-        WordText::from("excluded_groups"),
-        ParamValue::TextList(vec![WordText::from("ignored")]),
-    )]);
-    let plan = support::plan_compare(query, &schemas, &params);
+    let peer_group_eq = || {
+        ComparePredSpec::eq(
+            CompareValueExpr::col("peer", "group"),
+            CompareValueExpr::col("lim", "group"),
+        )
+    };
+    let mut clause = CompareClauseSpec::clause(
+        vec![
+            CompareBindingSpec::bind("item", "host.items"),
+            CompareBindingSpec::bind("lim", "host.limits"),
+        ],
+        ComparePredSpec::conjunction(
+            ComparePredSpec::conjunction(
+                ComparePredSpec::eq(
+                    CompareValueExpr::col("item", "group"),
+                    CompareValueExpr::col("lim", "group"),
+                ),
+                support::cmp_pred(
+                    CompareValueExpr::col("item", "group"),
+                    FactComparison::NotIn,
+                    CompareValueExpr::TextSet(vec![LiteralText::from("ignored")]),
+                ),
+            ),
+            ComparePredSpec::disjunction(
+                ComparePredSpec::count(
+                    CompareBindingSpec::bind("peer", "host.items"),
+                    CompareDistinctSpec::AllRows,
+                    peer_group_eq(),
+                    OrderComparison::Less,
+                    CompareValueExpr::col("lim", "min-count"),
+                ),
+                ComparePredSpec::count(
+                    CompareBindingSpec::bind("peer", "host.items"),
+                    CompareDistinctSpec::AllRows,
+                    peer_group_eq(),
+                    OrderComparison::Greater,
+                    CompareValueExpr::col("lim", "max-count"),
+                ),
+            ),
+        ),
+        "item",
+        "file",
+    );
+    clause.compare_fields.push(support::emit_field(
+        "norm",
+        CompareValueExpr::Lower(Box::new(CompareValueExpr::StripSuffix(
+            Box::new(CompareValueExpr::StripPrefix(
+                Box::new(CompareValueExpr::col("item", "key")),
+                "pre_".into(),
+            )),
+            "_suf".into(),
+        ))),
+    ));
+    clause.compare_fields.push(support::emit_field(
+        "tag",
+        CompareValueExpr::Concat(
+            Box::new(CompareValueExpr::Concat(
+                Box::new(CompareValueExpr::col("item", "group")),
+                Box::new(CompareValueExpr::text(":")),
+            )),
+            Box::new(CompareValueExpr::Capture(
+                Box::new(CompareValueExpr::Lower(Box::new(CompareValueExpr::col(
+                    "item", "key",
+                )))),
+                "^pre_([a-z]+)".into(),
+            )),
+        ),
+    ));
+    let plan = support::plan_compare(clause, &schemas);
     let svc = support::make_compare_service();
     let prog = svc
         .compile(&[plan])
@@ -200,37 +252,64 @@ fn fn_provider(src: &str) -> MiniProvider {
 
 #[test]
 fn end_to_end_stage_one_extract_rows_feeds_stage_two_compare() {
-    let query = "
-        match fn_node: fn_def { name: nm: ident, body: bd: block };
-        extract funcs (file = fn_node.file, name = nm.text, body = bd.text, loc = fn_node.span);
-        compare left in funcs, right in funcs
-        where left.body = right.body and left.file < right.file;
-        emit left.loc (dup_in = right.file, dup_fn = right.name);
-    ";
-    let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
-    let planner = plan_factory::new(
-        parser,
-        ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(
-            ryo_plan::pattern_lower::factory::new(
-                ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-                Off,
+    let mut nm = NodeAnchor::kind("ident");
+    nm.node_bind = CaptureBinding::Named("nm".into());
+    let mut bd = NodeAnchor::kind("block");
+    bd.node_bind = CaptureBinding::Named("bd".into());
+    let mut fn_node = NodeAnchor::kind("fn_def");
+    fn_node.node_bind = CaptureBinding::Named("fn_node".into());
+    fn_node
+        .node_edges
+        .push(ContextEdge::direct(ContextAxis::Field("name".into()), nm));
+    fn_node
+        .node_edges
+        .push(ContextEdge::direct(ContextAxis::Field("body".into()), bd));
+    let extract = ExtractClauseSpec {
+        clause: QueryClause::matching(fn_node),
+        relation: "funcs".into(),
+        columns: vec![
+            ExtractColumnSpec::scalar("file", FactExpr::read("fn_node", FactProperty::File)),
+            ExtractColumnSpec::scalar("name", FactExpr::text_of("nm")),
+            ExtractColumnSpec::scalar("body", FactExpr::text_of("bd")),
+            ExtractColumnSpec::span("loc", "fn_node"),
+        ],
+        suppression: SuppressionPolicy::None,
+    };
+    let mut compare = CompareClauseSpec::clause(
+        vec![
+            CompareBindingSpec::bind("left", "funcs"),
+            CompareBindingSpec::bind("right", "funcs"),
+        ],
+        ComparePredSpec::conjunction(
+            ComparePredSpec::eq(
+                CompareValueExpr::col("left", "body"),
+                CompareValueExpr::col("right", "body"),
             ),
-            Off,
+            support::cmp_pred(
+                CompareValueExpr::col("left", "file"),
+                FactComparison::Less,
+                CompareValueExpr::col("right", "file"),
+            ),
         ),
-        Off,
+        "left",
+        "loc",
     );
-    let vocab = support::sample_vocab();
-    let qplan = planner
-        .plan_query_with_capabilities(
-            query.into(),
-            &vocab,
-            Count(4_usize),
-            &[],
-            &ParameterBindings::empty(),
-            support::test_caps(),
-        )
-        .expect("plan end-to-end query");
+    compare.compare_fields.push(support::emit_field(
+        "dup_in",
+        CompareValueExpr::col("right", "file"),
+    ));
+    compare.compare_fields.push(support::emit_field(
+        "dup_fn",
+        CompareValueExpr::col("right", "name"),
+    ));
+    let qplan = support::plan_query(
+        &MultiQuerySpec {
+            match_query: MatchQueryStage::Absent,
+            extracts: vec![extract],
+            compares: vec![compare],
+        },
+        &[],
+    );
 
     let cmp_svc = support::make_compare_service();
     let extract_prog = cmp_svc
@@ -307,12 +386,27 @@ fn directed_cycles_handle_small_cycles_dags_and_thousand_node_chains() {
             ("dst", CompareCellType::Text),
         ],
     )];
-    let query = "
-        compare edge in edges
-        where cyclic(edges, src, dst, edge.src, edge.dst);
-        emit edge.file (from = edge.src, to = edge.dst);
-    ";
-    let plan = support::plan_compare(query, &schemas, &ParameterBindings::empty());
+    let mut clause = CompareClauseSpec::clause(
+        vec![CompareBindingSpec::bind("edge", "edges")],
+        ComparePredSpec::Cyclic {
+            edge_relation: "edges".into(),
+            src_column: "src".into(),
+            dst_column: "dst".into(),
+            from_expr: CompareValueExpr::col("edge", "src"),
+            to_expr: CompareValueExpr::col("edge", "dst"),
+        },
+        "edge",
+        "file",
+    );
+    clause.compare_fields.push(support::emit_field(
+        "from",
+        CompareValueExpr::col("edge", "src"),
+    ));
+    clause.compare_fields.push(support::emit_field(
+        "to",
+        CompareValueExpr::col("edge", "dst"),
+    ));
+    let plan = support::plan_compare(clause, &schemas);
     let svc = support::make_compare_service();
     let prog = svc.compile(&[plan]).expect("compile cyclic rule");
 

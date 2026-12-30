@@ -1,11 +1,20 @@
-//! Replay captured `QueryBuilderServicePort` and `BuilderServicePort` operations.
+//! Replay captured `QueryBuilderServicePort`, `BuilderServicePort`, and `CompareLowererServicePort` operations.
 
 use instrumentation::Off;
-use ryo_plan::compare_plan::concepts::compare_lowerer;
-use ryo_plan::compare_plan::types::StageOneMatch;
+use ryo_plan::compare_plan::{
+    concepts::compare_lowerer::{self, interface::CompareLowererServicePort},
+    errors::ComparePlanError,
+    types::{
+        CompareBindingPlan, CompareCellType, CompareClause, CompareColumnRef, CompareEmitAnchor,
+        CompareExpr, ComparePredicate, ScalarEquiDir, StageOneMatch,
+    },
+};
 use ryo_plan::pattern_lower;
 use ryo_plan::pattern_plan::concepts::pattern_lowerer;
-use ryo_plan::pattern_plan::types::CaptureMode;
+use ryo_plan::pattern_plan::types::{
+    CaptureMode, EmissionPolicy, LineSpatialFilter, MatchClause, MatchElement, MatchExtent,
+    StructuralMatch, StructuralTest,
+};
 use ryo_plan::query_builder::concepts::builder as builder_core;
 use ryo_plan::query_builder::concepts::builder::interface::BuilderServicePort;
 use ryo_plan::query_builder::errors::QueryBuildError;
@@ -16,15 +25,16 @@ use ryo_plan::query_builder::types::{
     QuerySpec, RuleArm, SuppressionPolicy,
 };
 use ryo_relations::description::types::{
-    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers, KindVocabulary,
-    KindWord, LanguageName, MultiValuedFields, ProviderCapabilities, RawNameNormalization,
-    StringDecodedSource, SyntaxPropertyMask,
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers, KindBits,
+    KindVocabulary, KindWord, LanguageName, MultiValuedFields, ProviderCapabilities,
+    RawNameNormalization, StringDecodedSource, SyntaxPropertyMask, WordText,
 };
 use ryo_relations::table::types::Count;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
 
+/// Default capabilities used across query builder replay cases.
 fn replay_capabilities() -> ProviderCapabilities {
     ProviderCapabilities {
         supported_properties: SyntaxPropertyMask::ALL,
@@ -39,6 +49,7 @@ fn replay_capabilities() -> ProviderCapabilities {
     }
 }
 
+/// Load the captured kind vocabulary and expected clause count.
 fn prepare_builder_fixture(
     capture: &Capture,
     kit: RecordingKit,
@@ -69,6 +80,7 @@ fn prepare_builder_fixture(
     })
 }
 
+/// Construct a minimal single-node `QuerySpec` projecting `x`.
 fn single_node_spec(kind: &str) -> QuerySpec {
     let mut root = NodeAnchor::kind(kind);
     root.node_bind = CaptureBinding::Named("x".into());
@@ -98,15 +110,18 @@ impl ReplayCase<RecordingKit> for QueryBuilderReplay {
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let pat = pattern_lower::factory::new(pattern_lowerer::factory::new(Off), Off);
-        let cmp_pat = pattern_lower::factory::new(pattern_lowerer::factory::new(Off), Off);
-        let cmp = compare_lowerer::factory::new(cmp_pat, Off);
+        let cmp = compare_lowerer::factory::new(Off);
         let core = builder_core::factory::new(pat, cmp, Off);
         let builder = factory::new(core, state.2.clone());
         let caps = replay_capabilities();
         let spec = single_node_spec(state.0.as_str());
         let mp =
             QueryBuilderServicePort::build_match(&builder, &spec, &state.1, Count(1_usize), caps)?;
-        debug_assert_eq!(mp.first.root.capture, CaptureMode::Project);
+        debug_assert_eq!(
+            mp.first.root.capture,
+            CaptureMode::Project,
+            "expected projected root capture"
+        );
         let multi = MultiQuerySpec {
             match_query: MatchQueryStage::Present(spec),
             ..MultiQuerySpec::empty()
@@ -158,13 +173,16 @@ impl ReplayCase<RecordingKit> for BuilderCoreReplay {
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let pat = pattern_lower::factory::new(pattern_lowerer::factory::new(Off), Off);
-        let cmp_pat = pattern_lower::factory::new(pattern_lowerer::factory::new(Off), Off);
-        let cmp = compare_lowerer::factory::new(cmp_pat, Off);
+        let cmp = compare_lowerer::factory::new(Off);
         let core = builder_core::factory::new(pat, cmp, state.2.clone());
         let caps = replay_capabilities();
         let spec = single_node_spec(state.0.as_str());
         let mp = BuilderServicePort::build_match(&core, &spec, &state.1, Count(1_usize), caps)?;
-        debug_assert_eq!(mp.first.root.capture, CaptureMode::Project);
+        debug_assert_eq!(
+            mp.first.root.capture,
+            CaptureMode::Project,
+            "expected projected root capture"
+        );
         let multi = MultiQuerySpec {
             match_query: MatchQueryStage::Present(spec),
             ..MultiQuerySpec::empty()
@@ -187,6 +205,101 @@ impl ReplayCase<RecordingKit> for BuilderCoreReplay {
                 Ok(())
             } else {
                 Err(ReplayError::new("unexpected builder core plan output"))
+            },
+        );
+    }
+}
+
+/// Replay covering every method of `CompareLowererServicePort`.
+pub(crate) struct CompareLowererReplay;
+
+impl ReplayCase<RecordingKit> for CompareLowererReplay {
+    const OPERATION: OperationId = OperationId::new("plan.compare_plan.compare_lowerer");
+    type Prepared = (String, KindVocabulary, RecordingKit);
+    type Expected = usize;
+    type Output<'a> = Result<usize, ComparePlanError>;
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_builder_fixture(capture, kit)
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let lowerer = compare_lowerer::factory::new(state.2.clone());
+        let caps = replay_capabilities();
+        let sample_match = MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits::from(0_u16)],
+                line_spatial: LineSpatialFilter::Any,
+                tests: vec![StructuralTest::Source(WordText::from("abc"))],
+                edges: Vec::new(),
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: Vec::new(),
+            or_groups: Vec::new(),
+            suppression: EmissionPolicy::Unconditional,
+        };
+        CompareLowererServicePort::admit_match_clause(&lowerer, &sample_match, caps)?;
+        let sample_compare = CompareClause {
+            bindings: vec![CompareBindingPlan {
+                alias: WordText::from("a"),
+                relation: WordText::from("files"),
+            }],
+            predicate: ComparePredicate::True,
+            anchor: CompareEmitAnchor::FileColumn(CompareColumnRef {
+                binding: Count::ZERO,
+                column: Count::ZERO,
+                cell_type: CompareCellType::File,
+            }),
+            fields: Vec::new(),
+        };
+        CompareLowererServicePort::admit_compare_clause(&lowerer, &sample_compare)?;
+        let left_col = CompareExpr::Column(CompareColumnRef {
+            binding: Count::ZERO,
+            column: Count::ZERO,
+            cell_type: CompareCellType::Text,
+        });
+        let right_col = CompareExpr::Column(CompareColumnRef {
+            binding: Count(1_usize),
+            column: Count::ZERO,
+            cell_type: CompareCellType::Text,
+        });
+        let dir = CompareLowererServicePort::classify_scalar_equi_pair(
+            &lowerer,
+            &left_col,
+            &right_col,
+            &[Count::ZERO],
+            Count(1_usize),
+        );
+        debug_assert_eq!(
+            dir,
+            ScalarEquiDir::LeftProbeRightBuild,
+            "expected left-probe right-build equi key"
+        );
+        let regex =
+            CompareLowererServicePort::glob_to_regex_source(&lowerer, &WordText::from("src/*.txt"));
+        debug_assert_eq!(
+            regex.as_ref(),
+            "^src/[^/]*\\.txt$",
+            "expected anchored glob regex"
+        );
+        Ok(1_usize)
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "compare_lowerer",
+            if actual == Ok(*expected) {
+                Ok(())
+            } else {
+                Err(ReplayError::new("unexpected compare lowerer result"))
             },
         );
     }

@@ -7,7 +7,7 @@ use super::super::constants::{
 use super::super::schema::{PlanTextBuf, PlanTextSlice};
 use regex::Regex as TextRegex;
 use regex::bytes::Regex as BytesRegex;
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::WordText;
 
 /// Append one anchored glob regex (`^...$`) into `out`.
 pub(super) fn append_glob(out: &mut PlanTextBuf, glob: PlanTextSlice<'_>) {

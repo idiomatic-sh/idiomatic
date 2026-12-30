@@ -5,7 +5,6 @@ members = [
   "crates/kernel/operators",
   "crates/kernel/plan",
   "crates/kernel/relations",
-  "crates/kernel/ryoql",
   "crates/languages/providers/interface",
   "crates/languages/parsers/interface",
   "crates/languages/parsers/grammars/elixir",

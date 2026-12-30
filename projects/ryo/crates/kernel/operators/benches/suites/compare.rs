@@ -17,11 +17,11 @@ use ryo_plan::compare_plan::types::{
     CompareBindingPlan, CompareCellType, CompareClause, CompareColumnRef, CompareEmitAnchor,
     ComparePlan, ComparePredicate, ExtractPlan,
 };
+use ryo_relations::description::types::WordText;
 use ryo_relations::table::types::Count;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
-use ryo_ryoql::query_tokens::types::WordText;
 
 use super::direct_match;
 
@@ -87,13 +87,7 @@ impl ReplayCase<RecordingKit> for CompareReplay {
         let svc = compare_factory::new(
             compiler::factory::new(Off),
             compare_compiler::factory::new(
-                ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(
-                    ryo_plan::pattern_lower::factory::new(
-                        ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-                        Off,
-                    ),
-                    Off,
-                ),
+                ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(Off),
                 Off,
             ),
             compare_executor::factory::new(Off),
@@ -143,13 +137,7 @@ impl ReplayCase<RecordingKit> for CompareCompilerReplay {
 
     fn run(prepared: &mut Self::Prepared) -> Self::Output<'_> {
         let comp = compare_compiler::factory::new(
-            ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(
-                ryo_plan::pattern_lower::factory::new(
-                    ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-                    Off,
-                ),
-                Off,
-            ),
+            ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(Off),
             prepared.kit.clone(),
         );
         let program = CompareCompilerServicePort::compile_program(&comp, &[sample_plan()])
@@ -157,13 +145,7 @@ impl ReplayCase<RecordingKit> for CompareCompilerReplay {
         let svc = compare_factory::new(
             compiler::factory::new(Off),
             compare_compiler::factory::new(
-                ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(
-                    ryo_plan::pattern_lower::factory::new(
-                        ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-                        Off,
-                    ),
-                    Off,
-                ),
+                ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(Off),
                 Off,
             ),
             compare_executor::factory::new(Off),
@@ -205,13 +187,7 @@ impl ReplayCase<RecordingKit> for CompareExecutorReplay {
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (file_name, expected) = direct_match::load_text_and_count(capture)?;
         let comp = compare_compiler::factory::new(
-            ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(
-                ryo_plan::pattern_lower::factory::new(
-                    ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-                    Off,
-                ),
-                Off,
-            ),
+            ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(Off),
             Off,
         );
         let program = CompareCompilerServicePort::compile_program(&comp, &[sample_plan()])
@@ -253,13 +229,7 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
         clauses: Vec::new(),
     };
     let cc = compare_compiler::factory::new(
-        ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(
-            ryo_plan::pattern_lower::factory::new(
-                ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-                Off,
-            ),
-            Off,
-        ),
+        ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(Off),
         Off,
     );
     let _prepared = CompareCompilerServicePort::prepare_extract_pack(&cc, &empty_plan, caps)
@@ -267,13 +237,7 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
     let svc = compare_factory::new(
         compiler::factory::new(Off),
         compare_compiler::factory::new(
-            ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(
-                ryo_plan::pattern_lower::factory::new(
-                    ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-                    Off,
-                ),
-                Off,
-            ),
+            ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(Off),
             Off,
         ),
         compare_executor::factory::new(Off),

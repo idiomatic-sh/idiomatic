@@ -4,14 +4,13 @@ use super::errors::QueryError;
 use super::fixtures::contract::{self, CASES};
 use super::interface::{FileLoaderServicePort, QuerySinkServicePort, QueryUseCase as _};
 use super::types::{
-    AdapterIdentifier, BatchBytes, BatchCache, BatchPath, ByteLength, CacheDisposition,
-    CacheLoadOutcome, ColumnNullability, CompileMultiRequest, CompilePackRequest,
-    CompiledMultiPack, CompiledPack, ExecutionWorkers, ExpectedHostedColumn, ExpectedHostedSchema,
-    FileContextMeta, FileCount, FileDelivery, FileHitChunk, FileIndex, FileModulePath,
-    HostedColumnName, HostedRelationName, LoadedSourceFile, MultiFileRequest, MultiRuleSourceEntry,
+    AdapterIdentifier, BatchBytes, BatchCache, BatchPath, BuiltMultiRuleEntry, BuiltRuleEntry,
+    ByteLength, CacheDisposition, CacheLoadOutcome, ColumnNullability, CompileMultiRequest,
+    CompilePackRequest, CompiledMultiPack, CompiledPack, ExecutionWorkers, ExpectedHostedColumn,
+    ExpectedHostedSchema, FileContextMeta, FileCount, FileDelivery, FileHitChunk, FileIndex,
+    FileModulePath, HostedColumnName, HostedRelationName, LoadedSourceFile, MultiFileRequest,
     ProfileRecording, QueryReport, QueryRequest, QuerySettings, RejectedFilePolicy, RuleName,
-    RuleSourceEntry, RuleSourceText, ScreeningPolicy, SourceFile, StreamFileEntry,
-    StreamQueryRequest,
+    ScreeningPolicy, SourceFile, StreamFileEntry, StreamQueryRequest,
 };
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use instrumentation::Off;
@@ -50,7 +49,11 @@ use ryo_operators::compare::errors::{CompareCompileError, CompareExecError};
 use ryo_operators::compare::schema::{CompareCell, CompareRow, RelationSet};
 use ryo_operators::direct_match::errors::DirectCompileError;
 use ryo_plan::compare_plan::types::{
-    CompareCellType, ComparePlan, ExtractPlan, ParameterBindings, QueryPlan, StageOneMatch,
+    CompareCellType, ComparePlan, ExtractPlan, QueryPlan, StageOneMatch,
+};
+use ryo_plan::query_builder::types::{
+    CaptureBinding, EmitExtent, LexicalTest, LineAnchor, LineScope, MatchQueryStage,
+    MultiQuerySpec, NodeAnchor, QueryClause, QuerySpec, RuleArm, Shape, SuppressionPolicy,
 };
 use std::fs;
 use std::path::Path;
@@ -372,13 +375,23 @@ const SCENARIO_CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
+fn item_query_spec() -> QuerySpec {
+    let mut root = NodeAnchor::kind("item");
+    root.node_bind = CaptureBinding::Named("x".into());
+    QuerySpec::of(RuleArm::Emit {
+        clause: QueryClause::matching(root),
+        primary: "x".into(),
+        extent: EmitExtent::Primary,
+        suppression: SuppressionPolicy::None,
+    })
+}
+
 fn settings() -> QuerySettings {
     QuerySettings {
         adapter_id: AdapterIdentifier(String::from("unit")),
         workers: ExecutionWorkers::Single,
         cache: BatchCache::Off,
         screening: ScreeningPolicy::Screened,
-        modules: Vec::new(),
     }
 }
 
@@ -444,10 +457,10 @@ fn scenario_subject(case: Input) -> Result<Value, Failure> {
         },
         Off,
     );
-    let single_rule = || CompilePackRequest::FromSources {
-        rules: vec![RuleSourceEntry {
+    let single_rule = || CompilePackRequest::FromBuilt {
+        rules: vec![BuiltRuleEntry {
             name: RuleName(Box::from("r0")),
-            source: RuleSourceText(Box::from("match x: item; emit x;")),
+            spec: item_query_spec(),
         }],
         settings: Vec::new(),
     };
@@ -722,7 +735,6 @@ fn assert_cross_provider_rejected(
             workers: ExecutionWorkers::Single,
             cache: BatchCache::Directory(cache_dir.path().to_path_buf()),
             screening: ScreeningPolicy::Screened,
-            modules: Vec::new(),
         },
         target_provider,
         MemoryLoader {
@@ -793,18 +805,21 @@ fn run_cross_provider_mismatch_check() -> Result<usize, QueryError> {
         },
         Off,
     );
-    let pack_a = wf_a.compile(CompilePackRequest::FromSources {
-        rules: vec![RuleSourceEntry {
+    let pack_a = wf_a.compile(CompilePackRequest::FromBuilt {
+        rules: vec![BuiltRuleEntry {
             name: RuleName(Box::from("r0")),
-            source: RuleSourceText(Box::from("match x: item; emit x;")),
+            spec: item_query_spec(),
         }],
         settings: Vec::new(),
     })?;
-    let multi_a = wf_a.compile_multi(CompileMultiRequest::FromSources {
-        rules: vec![MultiRuleSourceEntry {
+    let multi_a = wf_a.compile_multi(CompileMultiRequest::FromBuilt {
+        rules: vec![BuiltMultiRuleEntry {
             name: RuleName(Box::from("m0")),
-            source: RuleSourceText(Box::from("match x: item; emit x;")),
-            bindings: ParameterBindings::empty(),
+            spec: MultiQuerySpec {
+                match_query: MatchQueryStage::Present(item_query_spec()),
+                extracts: Vec::new(),
+                compares: Vec::new(),
+            },
         }],
         expected_hosted_schemas: Vec::new(),
     })?;
@@ -1192,7 +1207,6 @@ fn run_streaming_mid_chunk_abort_check() -> Result<usize, QueryError> {
             workers: ExecutionWorkers::Single,
             cache: BatchCache::Directory(cache_dir.path().to_path_buf()),
             screening: ScreeningPolicy::Screened,
-            modules: Vec::new(),
         },
         &provider,
         LargeBodyLoader { byte_len },
@@ -1202,10 +1216,10 @@ fn run_streaming_mid_chunk_abort_check() -> Result<usize, QueryError> {
         },
         Off,
     );
-    let pack = abort_wf.compile(CompilePackRequest::FromSources {
-        rules: vec![RuleSourceEntry {
+    let pack = abort_wf.compile(CompilePackRequest::FromBuilt {
+        rules: vec![BuiltRuleEntry {
             name: RuleName(Box::from("r0")),
-            source: RuleSourceText(Box::from("match x: item; emit x;")),
+            spec: item_query_spec(),
         }],
         settings: Vec::new(),
     })?;
@@ -1233,7 +1247,6 @@ fn run_streaming_chunks_and_replay_check() -> Result<usize, QueryError> {
         workers: ExecutionWorkers::Single,
         cache: BatchCache::Directory(cache_dir.path().to_path_buf()),
         screening: ScreeningPolicy::Screened,
-        modules: Vec::new(),
     };
     let cold_state = Arc::new(Mutex::new(StreamChunkState {
         chunk_calls: 0_usize,
@@ -1252,10 +1265,10 @@ fn run_streaming_chunks_and_replay_check() -> Result<usize, QueryError> {
         },
         Off,
     );
-    let pack = cold_wf.compile(CompilePackRequest::FromSources {
-        rules: vec![RuleSourceEntry {
+    let pack = cold_wf.compile(CompilePackRequest::FromBuilt {
+        rules: vec![BuiltRuleEntry {
             name: RuleName(Box::from("r0")),
-            source: RuleSourceText(Box::from("match x: item; emit x;")),
+            spec: item_query_spec(),
         }],
         settings: Vec::new(),
     })?;
@@ -1486,20 +1499,31 @@ fn cache_file_count(dir: &Path) -> usize {
 
 fn run_acceptance_rejection_matrix() -> Result<usize, QueryError> {
     let provider = MatrixProvider;
-    let rules = || CompilePackRequest::FromSources {
-        rules: vec![
-            RuleSourceEntry {
-                name: RuleName(Box::from("ast_item")),
-                source: RuleSourceText(Box::from("match x: item; emit x;")),
-            },
-            RuleSourceEntry {
-                name: RuleName(Box::from("lex_line")),
-                source: RuleSourceText(Box::from(
-                    r#"match l: line where l.text matches "BAD"; emit l;"#,
-                )),
-            },
-        ],
-        settings: Vec::new(),
+    let rules = || {
+        let line_anchor = Shape::Line(Box::new(LineAnchor {
+            scope: LineScope::Any,
+            tests: vec![LexicalTest::Matches("BAD".into())],
+            edges: Vec::new(),
+            bind: CaptureBinding::Named("l".into()),
+        }));
+        CompilePackRequest::FromBuilt {
+            rules: vec![
+                BuiltRuleEntry {
+                    name: RuleName(Box::from("ast_item")),
+                    spec: item_query_spec(),
+                },
+                BuiltRuleEntry {
+                    name: RuleName(Box::from("lex_line")),
+                    spec: QuerySpec::of(RuleArm::Emit {
+                        clause: QueryClause::matching(line_anchor),
+                        primary: "l".into(),
+                        extent: EmitExtent::Primary,
+                        suppression: SuppressionPolicy::None,
+                    }),
+                },
+            ],
+            settings: Vec::new(),
+        }
     };
 
     // 1. Ordinary (in-memory) cold + warm cache with accepted + lexical-only rejected files.
@@ -1514,7 +1538,6 @@ fn run_acceptance_rejection_matrix() -> Result<usize, QueryError> {
                 workers: ExecutionWorkers::Single,
                 cache: BatchCache::Directory(ord_dir.path().to_path_buf()),
                 screening: ScreeningPolicy::Screened,
-                modules: Vec::new(),
             },
             &provider,
             MatrixLoader { files: Vec::new() },
@@ -1606,7 +1629,6 @@ fn run_acceptance_rejection_matrix() -> Result<usize, QueryError> {
             workers: ExecutionWorkers::Single,
             cache: BatchCache::Directory(stream_dir.path().to_path_buf()),
             screening: ScreeningPolicy::Screened,
-            modules: Vec::new(),
         },
         &provider,
         MatrixLoader {
@@ -1653,7 +1675,6 @@ fn run_acceptance_rejection_matrix() -> Result<usize, QueryError> {
             workers: ExecutionWorkers::Single,
             cache: BatchCache::Directory(stream_dir.path().to_path_buf()),
             screening: ScreeningPolicy::Screened,
-            modules: Vec::new(),
         },
         &provider,
         MatrixLoader {
@@ -1705,7 +1726,6 @@ fn run_acceptance_rejection_matrix() -> Result<usize, QueryError> {
             workers: ExecutionWorkers::Single,
             cache: BatchCache::Directory(late_ord_dir.path().to_path_buf()),
             screening: ScreeningPolicy::Screened,
-            modules: Vec::new(),
         },
         &provider,
         MatrixLoader { files: Vec::new() },
@@ -1748,7 +1768,6 @@ fn run_acceptance_rejection_matrix() -> Result<usize, QueryError> {
             workers: ExecutionWorkers::Single,
             cache: BatchCache::Directory(late_stream_dir.path().to_path_buf()),
             screening: ScreeningPolicy::Screened,
-            modules: Vec::new(),
         },
         &provider,
         MatrixLoader {
@@ -1797,7 +1816,6 @@ fn run_acceptance_rejection_matrix() -> Result<usize, QueryError> {
             workers: ExecutionWorkers::Single,
             cache: BatchCache::Directory(sink_cold_dir.path().to_path_buf()),
             screening: ScreeningPolicy::Screened,
-            modules: Vec::new(),
         },
         &provider,
         MatrixLoader {
@@ -1829,7 +1847,6 @@ fn run_acceptance_rejection_matrix() -> Result<usize, QueryError> {
             workers: ExecutionWorkers::Single,
             cache: BatchCache::Directory(stream_dir.path().to_path_buf()),
             screening: ScreeningPolicy::Screened,
-            modules: Vec::new(),
         },
         &provider,
         MatrixLoader {

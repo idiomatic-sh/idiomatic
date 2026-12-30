@@ -13,11 +13,11 @@ use ryo_plan::pattern_plan::types::{
     Seal, StructuralEdge, StructuralFactValue, StructuralMatch, StructuralTest,
 };
 use ryo_plan::pattern_plan::types::{Wrapper, WrapperBranch, WrapperField};
+use ryo_relations::description::types::WordText;
 use ryo_relations::description::types::{
     MultiValuedFields, ProviderCapabilities, SyntaxPropertyMask,
 };
 use ryo_relations::table::types::Count;
-use ryo_ryoql::query_tokens::types::WordText;
 
 fn make_two_fields_plan(key1: EdgeKey, key2: EdgeKey) -> MatchPlan {
     MatchPlan {

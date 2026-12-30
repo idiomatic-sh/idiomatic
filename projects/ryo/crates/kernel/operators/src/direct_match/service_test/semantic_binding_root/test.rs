@@ -16,8 +16,8 @@ use ryo_plan::pattern_plan::types::{
     MatchPlan, MatchProperty, MatchValue, Navigation, OrBranches, Seal, StructuralEdge,
     StructuralFactValue, StructuralMatch, StructuralTest,
 };
+use ryo_relations::description::types::WordText;
 use ryo_relations::table::types::Count;
-use ryo_ryoql::query_tokens::types::WordText;
 
 fn binding_state_plan(state: &str) -> MatchPlan {
     fixtures::node_plan(

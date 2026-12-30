@@ -7,8 +7,9 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     FileFlow, FlowBlock, FlowEdge, FlowEnd, FlowKind, FlowSite,
 };
 use ryo_language::{ByteSpan, Flag, KindBits};
-use ryo_plan::pattern_plan::types::{BoundInstructionSelector, BoundPathQuery};
-use ryo_ryoql::pattern::types::{OccurrenceTest, WitnessSelection};
+use ryo_plan::pattern_plan::types::{
+    BoundInstructionSelector, BoundPathQuery, OccurrenceTest, WitnessSelection,
+};
 use std::collections::BTreeMap;
 
 const K_ACTION: KindBits = KindBits(1);

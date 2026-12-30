@@ -5,12 +5,10 @@ use super::factory;
 use super::interface::CompileServicePort;
 use super::types::{
     BuiltinFilesSchemaNames, CompileAdapterId, CompileHostedColumnName, CompileHostedRelationName,
-    CompileMultiBuiltInput, CompileMultiPackInput, CompileMultiPlansInput, CompileProviderId,
-    CompileRuleName, CompileRuleOrdinal, CompileRuleSource, CompileStageOneBuiltInput,
-    CompileStageOneInput, CompileStageOnePlansInput, CompiledClauseCount, CompiledKindCount,
-    CompiledRuleCount, ExpectedColumnSpec, ExpectedHostedSpec, HostedNullability,
-    MultiBuiltRuleInput, MultiRuleSourceInput, ProviderCompileMeta, StageOneBuiltRule,
-    StageOneRuleSource,
+    CompileMultiBuiltInput, CompileMultiPlansInput, CompileProviderId, CompileRuleName,
+    CompileRuleOrdinal, CompileStageOneBuiltInput, CompileStageOnePlansInput, CompiledClauseCount,
+    CompiledKindCount, CompiledRuleCount, ExpectedColumnSpec, ExpectedHostedSpec,
+    HostedNullability, MultiBuiltRuleInput, ProviderCompileMeta, StageOneBuiltRule,
 };
 use instrumentation::Off;
 use ryo_language::author::types::FixedNames;
@@ -24,9 +22,9 @@ use ryo_language::{
 };
 use ryo_operators::compare::errors::CompareCompileError;
 use ryo_operators::direct_match::errors::DirectCompileError;
-use ryo_plan::compare_plan::types::{CompareCellType, ComparePlan, ExtractPlan, ParameterBindings};
-use ryo_plan::pattern_plan::interface::PatternPlanServicePort as _;
+use ryo_plan::compare_plan::types::{CompareCellType, ComparePlan, ExtractPlan};
 use ryo_plan::pattern_plan::types::MatchPlan;
+use ryo_plan::query_builder::interface::QueryBuilderServicePort as _;
 use ryo_plan::query_builder::types::{
     CaptureBinding, CompareBindingSpec, CompareClauseSpec, ComparePredSpec, CompareValueExpr,
     EmitExtent, ExtractClauseSpec, ExtractColumnSpec, FactExpr, MatchQueryStage, MultiQuerySpec,
@@ -34,7 +32,6 @@ use ryo_plan::query_builder::types::{
 };
 use ryo_relations::description::types::{GrammarClosure, KindVocabulary, KindWord, LanguageName};
 use ryo_relations::table::types::Count;
-use ryo_ryoql::pattern::types::PatternLibrary;
 use sha2::{Digest as _, Sha256};
 use std::fmt::Write as _;
 
@@ -61,7 +58,6 @@ fn sample_meta(identity: &str, node_kinds: usize) -> ProviderCompileMeta {
             binding_root_axis: BindingRootSupport::Unsupported,
             multi_valued_fields: MultiValuedFields::EMPTY,
         },
-        module_settings: Vec::new(),
         builtin_files: BuiltinFilesSchemaNames {
             relation_name: CompileHostedRelationName(Box::from("files")),
             path_col: CompileHostedColumnName(Box::from("path")),
@@ -71,27 +67,21 @@ fn sample_meta(identity: &str, node_kinds: usize) -> ProviderCompileMeta {
     }
 }
 
-fn build_service(identity: &str, node_kinds: usize) -> impl CompileServicePort {
-    let tokens_a = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser_a = ryo_ryoql::factory::new(tokens_a, PatternLibrary::empty(), Off);
-    let pat_inner = ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off);
-    let pat_lower = ryo_plan::pattern_lower::factory::new(pat_inner, Off);
-    let pattern_plan = ryo_plan::factory::new(parser_a, pat_lower, Off);
+fn item_spec(kind: &str) -> QuerySpec {
+    let mut root = NodeAnchor::kind(kind);
+    root.node_bind = CaptureBinding::Named("x".into());
+    QuerySpec::of(RuleArm::Emit {
+        clause: QueryClause::matching(root),
+        primary: "x".into(),
+        extent: EmitExtent::Primary,
+        suppression: SuppressionPolicy::None,
+    })
+}
 
-    let tokens_b = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser_b = ryo_ryoql::factory::new(tokens_b, PatternLibrary::empty(), Off);
-    let cmp_pat_inner = ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off);
-    let cmp_pat_lower = ryo_plan::pattern_lower::factory::new(cmp_pat_inner, Off);
-    let cmp_lower =
-        ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(cmp_pat_lower, Off);
-    let compare_plan = ryo_plan::compare_plan::factory::new(parser_b, cmp_lower, Off);
-
+fn build_service_with_meta(meta: ProviderCompileMeta) -> impl CompileServicePort {
     let compiler = ryo_operators::direct_match::concepts::compiler::factory::new(Off);
     let cmp_op_compiler = ryo_operators::direct_match::concepts::compiler::factory::new(Off);
-    let cmp_op_pat_inner = ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off);
-    let cmp_op_pat_lower = ryo_plan::pattern_lower::factory::new(cmp_op_pat_inner, Off);
-    let cmp_op_lower =
-        ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(cmp_op_pat_lower, Off);
+    let cmp_op_lower = ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(Off);
     let compare_compiler =
         ryo_operators::compare::concepts::compare_compiler::factory::new(cmp_op_lower, Off);
     let compare_executor = ryo_operators::compare::concepts::compare_executor::factory::new(Off);
@@ -105,30 +95,25 @@ fn build_service(identity: &str, node_kinds: usize) -> impl CompileServicePort {
         ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
         Off,
     );
-    let qb_cmp_pat = ryo_plan::pattern_lower::factory::new(
-        ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-        Off,
-    );
-    let qb_cmp = ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(qb_cmp_pat, Off);
+    let qb_cmp = ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(Off);
     let qb_core = ryo_plan::query_builder::concepts::builder::factory::new(qb_pat, qb_cmp, Off);
     let query_builder = ryo_plan::query_builder::factory::new(qb_core, Off);
-    factory::new(
-        sample_meta(identity, node_kinds),
-        pattern_plan,
-        compare_plan,
-        query_builder,
-        compiler,
-        compare,
-        Off,
-    )
+    factory::new(meta, query_builder, compiler, compare, Off)
+}
+
+fn build_service(identity: &str, node_kinds: usize) -> impl CompileServicePort {
+    build_service_with_meta(sample_meta(identity, node_kinds))
 }
 
 fn check_hosted_errors(service: &impl CompileServicePort) {
     let sample_rule = || {
-        vec![MultiRuleSourceInput {
+        vec![MultiBuiltRuleInput {
             rule_name: CompileRuleName(Box::from("m1")),
-            rule_source: CompileRuleSource(Box::from("item")),
-            bindings: ParameterBindings::empty(),
+            spec: MultiQuerySpec {
+                match_query: MatchQueryStage::Present(item_spec("item")),
+                extracts: Vec::new(),
+                compares: Vec::new(),
+            },
         }]
     };
     let make_hosted = |rel: &str, col: &str| ExpectedHostedSpec {
@@ -141,7 +126,7 @@ fn check_hosted_errors(service: &impl CompileServicePort) {
     };
     assert_eq!(
         service
-            .compile_multi_pack(CompileMultiPackInput {
+            .compile_multi(CompileMultiBuiltInput {
                 rules: sample_rule(),
                 expected_hosted: vec![make_hosted("files", "path")],
             })
@@ -151,7 +136,7 @@ fn check_hosted_errors(service: &impl CompileServicePort) {
     let dup = make_hosted("imports", "path");
     assert_eq!(
         service
-            .compile_multi_pack(CompileMultiPackInput {
+            .compile_multi(CompileMultiBuiltInput {
                 rules: sample_rule(),
                 expected_hosted: vec![dup.clone(), dup],
             })
@@ -160,7 +145,7 @@ fn check_hosted_errors(service: &impl CompileServicePort) {
     );
     assert_eq!(
         service
-            .compile_multi_pack(CompileMultiPackInput {
+            .compile_multi(CompileMultiBuiltInput {
                 rules: sample_rule(),
                 expected_hosted: vec![make_hosted("imports", "   ")],
             })
@@ -182,7 +167,7 @@ fn check(service: &impl CompileServicePort) {
     assert_eq!(compiled.kind_count, CompiledKindCount(1_usize));
     assert_eq!(
         service
-            .compile_stage_one(CompileStageOneInput {
+            .compile_stage_one(CompileStageOneBuiltInput {
                 rules: Vec::new(),
                 settings: Vec::new(),
             })
@@ -191,10 +176,10 @@ fn check(service: &impl CompileServicePort) {
     );
     assert_eq!(
         service
-            .compile_stage_one(CompileStageOneInput {
-                rules: vec![StageOneRuleSource {
-                    rule_name: CompileRuleName(Box::from("r1")),
-                    rule_source: CompileRuleSource(Box::from("   ")),
+            .compile_stage_one(CompileStageOneBuiltInput {
+                rules: vec![StageOneBuiltRule {
+                    rule_name: CompileRuleName(Box::from("   ")),
+                    spec: item_spec("item"),
                 }],
                 settings: Vec::new(),
             })
@@ -203,10 +188,10 @@ fn check(service: &impl CompileServicePort) {
     );
     assert_eq!(
         service
-            .compile_stage_one(CompileStageOneInput {
-                rules: vec![StageOneRuleSource {
+            .compile_stage_one(CompileStageOneBuiltInput {
+                rules: vec![StageOneBuiltRule {
                     rule_name: CompileRuleName(Box::from("r1")),
-                    rule_source: CompileRuleSource(Box::from("not a valid ryoql pattern ((((")),
+                    spec: item_spec("unknown_kind"),
                 }],
                 settings: Vec::new(),
             })
@@ -215,7 +200,7 @@ fn check(service: &impl CompileServicePort) {
     );
     assert_eq!(
         service
-            .compile_multi_pack(CompileMultiPackInput {
+            .compile_multi(CompileMultiBuiltInput {
                 rules: Vec::new(),
                 expected_hosted: Vec::new(),
             })
@@ -224,11 +209,30 @@ fn check(service: &impl CompileServicePort) {
     );
     assert_eq!(
         service
-            .compile_multi_pack(CompileMultiPackInput {
-                rules: vec![MultiRuleSourceInput {
+            .compile_multi(CompileMultiBuiltInput {
+                rules: vec![MultiBuiltRuleInput {
+                    rule_name: CompileRuleName(Box::from("   ")),
+                    spec: MultiQuerySpec {
+                        match_query: MatchQueryStage::Present(item_spec("item")),
+                        extracts: Vec::new(),
+                        compares: Vec::new(),
+                    },
+                }],
+                expected_hosted: Vec::new(),
+            })
+            .err(),
+        Some(CompileError::BlankRule)
+    );
+    assert_eq!(
+        service
+            .compile_multi(CompileMultiBuiltInput {
+                rules: vec![MultiBuiltRuleInput {
                     rule_name: CompileRuleName(Box::from("m1")),
-                    rule_source: CompileRuleSource(Box::from("not a valid multi query ((((")),
-                    bindings: ParameterBindings::empty(),
+                    spec: MultiQuerySpec {
+                        match_query: MatchQueryStage::Present(item_spec("unknown_kind")),
+                        extracts: Vec::new(),
+                        compares: Vec::new(),
+                    },
                 }],
                 expected_hosted: Vec::new(),
             })
@@ -258,10 +262,10 @@ fn compile_service_satisfies_contract_and_covers_error_variants() {
     let invalid_vocab = build_service("sample-v1", 9_usize);
     assert_eq!(
         invalid_vocab
-            .compile_stage_one(CompileStageOneInput {
-                rules: vec![StageOneRuleSource {
+            .compile_stage_one(CompileStageOneBuiltInput {
+                rules: vec![StageOneBuiltRule {
                     rule_name: CompileRuleName(Box::from("r1")),
-                    rule_source: CompileRuleSource(Box::from("item")),
+                    spec: item_spec("item"),
                 }],
                 settings: Vec::new(),
             })
@@ -388,11 +392,13 @@ fn compile_service_satisfies_contract_and_covers_error_variants() {
 }
 
 fn sample_match_plan() -> MatchPlan {
-    let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
-    let pat_inner = ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off);
-    let pat_lower = ryo_plan::pattern_lower::factory::new(pat_inner, Off);
-    let planner = ryo_plan::factory::new(parser, pat_lower, Off);
+    let qb_pat = ryo_plan::pattern_lower::factory::new(
+        ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
+        Off,
+    );
+    let qb_cmp = ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(Off);
+    let qb_core = ryo_plan::query_builder::concepts::builder::factory::new(qb_pat, qb_cmp, Off);
+    let builder = ryo_plan::query_builder::factory::new(qb_core, Off);
     let vocab = KindVocabulary {
         grammar: Vec::new(),
         roots: Vec::new(),
@@ -401,8 +407,8 @@ fn sample_match_plan() -> MatchPlan {
         fields: Vec::new(),
         fixed: Vec::new(),
     };
-    match planner.lower_with_capabilities(
-        "match x: item; emit x;".into(),
+    match builder.build_match(
+        &item_spec("item"),
         &vocab,
         Count(1_usize),
         sample_meta("sample-v1", 1_usize).capabilities,
@@ -546,55 +552,7 @@ fn golden_canonical_little_endian_digests_pin_framing_and_grammar_closures() {
         children: vec![0x0304_u16, 0x0506_u16],
         descendants: vec![0x0708_u16, 0x090A_u16, 0x0B0C_u16],
     }];
-    let tokens_a = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser_a = ryo_ryoql::factory::new(tokens_a, PatternLibrary::empty(), Off);
-    let pat_inner = ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off);
-    let pat_lower = ryo_plan::pattern_lower::factory::new(pat_inner, Off);
-    let pattern_plan = ryo_plan::factory::new(parser_a, pat_lower, Off);
-
-    let tokens_b = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser_b = ryo_ryoql::factory::new(tokens_b, PatternLibrary::empty(), Off);
-    let cmp_pat_inner = ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off);
-    let cmp_pat_lower = ryo_plan::pattern_lower::factory::new(cmp_pat_inner, Off);
-    let cmp_lower =
-        ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(cmp_pat_lower, Off);
-    let compare_plan = ryo_plan::compare_plan::factory::new(parser_b, cmp_lower, Off);
-
-    let compiler = ryo_operators::direct_match::concepts::compiler::factory::new(Off);
-    let cmp_op_compiler = ryo_operators::direct_match::concepts::compiler::factory::new(Off);
-    let cmp_op_pat_inner = ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off);
-    let cmp_op_pat_lower = ryo_plan::pattern_lower::factory::new(cmp_op_pat_inner, Off);
-    let cmp_op_lower =
-        ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(cmp_op_pat_lower, Off);
-    let compare_compiler =
-        ryo_operators::compare::concepts::compare_compiler::factory::new(cmp_op_lower, Off);
-    let compare_executor = ryo_operators::compare::concepts::compare_executor::factory::new(Off);
-    let compare = ryo_operators::compare::factory::new(
-        cmp_op_compiler,
-        compare_compiler,
-        compare_executor,
-        Off,
-    );
-    let qb_pat = ryo_plan::pattern_lower::factory::new(
-        ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-        Off,
-    );
-    let qb_cmp_pat = ryo_plan::pattern_lower::factory::new(
-        ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-        Off,
-    );
-    let qb_cmp = ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(qb_cmp_pat, Off);
-    let qb_core = ryo_plan::query_builder::concepts::builder::factory::new(qb_pat, qb_cmp, Off);
-    let query_builder = ryo_plan::query_builder::factory::new(qb_core, Off);
-    let service = factory::new(
-        meta,
-        pattern_plan,
-        compare_plan,
-        query_builder,
-        compiler,
-        compare,
-        Off,
-    );
+    let service = build_service_with_meta(meta);
 
     let contract_hex = hex_digest(service.provider_contract().0);
     let expected_contract_hex = hex_digest(expected_golden_contract_digest());
@@ -602,10 +560,10 @@ fn golden_canonical_little_endian_digests_pin_framing_and_grammar_closures() {
         contract_hex, expected_contract_hex,
         "provider_contract must match independent canonical little-endian SHA-256 framing"
     );
-    let stage1 = match service.compile_stage_one(CompileStageOneInput {
-        rules: vec![StageOneRuleSource {
+    let stage1 = match service.compile_stage_one(CompileStageOneBuiltInput {
+        rules: vec![StageOneBuiltRule {
             rule_name: CompileRuleName(Box::from("r0")),
-            rule_source: CompileRuleSource(Box::from("match x: item; emit x;")),
+            spec: item_spec("item"),
         }],
         settings: Vec::new(),
     }) {
@@ -650,35 +608,7 @@ fn golden_canonical_little_endian_digests_pin_framing_and_grammar_closures() {
 
     let mut item_root = NodeAnchor::kind("item");
     item_root.node_bind = CaptureBinding::Named("x".into());
-    let built_stage1 = match service.compile_stage_one_built(CompileStageOneBuiltInput {
-        rules: vec![StageOneBuiltRule {
-            rule_name: CompileRuleName(Box::from("r0")),
-            spec: QuerySpec::of(RuleArm::Emit {
-                clause: QueryClause::matching(item_root.clone()),
-                primary: "x".into(),
-                extent: EmitExtent::Primary,
-                suppression: SuppressionPolicy::None,
-            }),
-        }],
-        settings: Vec::new(),
-    }) {
-        Ok(data) => hex_digest(data.fingerprint.0),
-        Err(err) => panic!("built stage1 compile failed: {err}"),
-    };
-    assert_eq!(
-        built_stage1, stage1,
-        "built QuerySpec must produce an identical Stage-1 fingerprint to equivalent RyoQL"
-    );
-    assert_eq!(
-        service
-            .compile_stage_one_built(CompileStageOneBuiltInput {
-                rules: Vec::new(),
-                settings: Vec::new(),
-            })
-            .err(),
-        Some(CompileError::EmptyRulePack)
-    );
-    let built_multi = match service.compile_multi_built(CompileMultiBuiltInput {
+    let built_multi = match service.compile_multi(CompileMultiBuiltInput {
         rules: vec![MultiBuiltRuleInput {
             rule_name: CompileRuleName(Box::from("m0")),
             spec: MultiQuerySpec {

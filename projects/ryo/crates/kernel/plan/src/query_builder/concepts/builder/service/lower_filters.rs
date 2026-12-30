@@ -14,8 +14,8 @@ use crate::pattern_plan::types::{
 };
 use ryo_relations::cells::types::Integer;
 use ryo_relations::description::types::SyntaxProperty;
+use ryo_relations::description::types::WordText;
 use ryo_relations::table::types::Count;
-use ryo_ryoql::query_tokens::types::WordText;
 
 /// Map closed `OrderComparison` to canonical `Comparison`.
 pub(super) const fn lower_order_cmp(cmp: OrderComparison) -> Comparison {

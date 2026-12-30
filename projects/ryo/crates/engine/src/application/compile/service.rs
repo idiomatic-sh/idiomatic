@@ -1,15 +1,14 @@
-// tastemaker-ignore[idiomatic.arch/file-length]: Cohesive compilation service temporarily hosting both typed QuerySpec and legacy RyoQL compilation until PR 5 deletes RyoQL.
 //! Application service compiling Stage-1 rule packs and 2-stage multi-file queries.
 
 use super::constants::{MULTI_FILE_DOMAIN, PROVIDER_CONTRACT_DOMAIN, STAGE_ONE_DOMAIN};
 use super::errors::CompileError;
 use super::interface::CompileServicePort;
 use super::types::{
-    BuiltinFilesSchemaNames, CompileMultiBuiltInput, CompileMultiPackInput, CompileMultiPlansInput,
-    CompilePoint, CompileQueryPlanInput, CompileRuleOrdinal, CompileStageOneBuiltInput,
-    CompileStageOneInput, CompileStageOnePlansInput, CompiledClauseCount, CompiledKindCount,
-    CompiledKindName, CompiledMultiFileData, CompiledRuleCount, CompiledStageOneData,
-    CompiledStageOneMatch, DigestBytes, ExpectedHostedSpec, HostedNullability, ProviderCompileMeta,
+    BuiltinFilesSchemaNames, CompileMultiBuiltInput, CompileMultiPlansInput, CompilePoint,
+    CompileQueryPlanInput, CompileRuleOrdinal, CompileStageOneBuiltInput,
+    CompileStageOnePlansInput, CompiledClauseCount, CompiledKindCount, CompiledKindName,
+    CompiledMultiFileData, CompiledRuleCount, CompiledStageOneData, CompiledStageOneMatch,
+    DigestBytes, ExpectedHostedSpec, HostedNullability, ProviderCompileMeta,
 };
 use crate::domain::compare_digest::types::{
     CapabilityAtoms, ComparePlanAtoms, ExtractPlanAtoms, GrammarAtoms,
@@ -21,28 +20,21 @@ use crate::domain::match_digest::types::{
 use instrumentation::{Instruments, PointName};
 use ryo_operators::compare::interface::CompareServicePort;
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort;
-use ryo_plan::compare_plan::interface::ComparePlanServicePort;
 use ryo_plan::compare_plan::types::{
     CompareCellType, ComparePlan, ExtractClause, ExtractPlan, QueryPlan, RelationColumnSchema,
     RelationSchema, StageOneMatch,
 };
-use ryo_plan::pattern_plan::interface::PatternPlanServicePort;
 use ryo_plan::pattern_plan::types::MatchPlan;
 use ryo_plan::query_builder::interface::QueryBuilderServicePort;
 use ryo_relations::description::types::{
-    FieldWord, FixedName, KindVocabulary, KindWord, LanguageName,
+    FieldWord, FixedName, GrammarClosure, KindVocabulary, KindWord, LanguageName, WordText,
 };
 use ryo_relations::table::types::Count;
-use ryo_ryoql::query_tokens::types::WordText;
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Collaborator environment required by [`CompileService`].
 pub(super) trait CompileEnv: Send + Sync {
-    /// Stage-1 pattern planner port.
-    type PatternPlan: PatternPlanServicePort + Send + Sync;
-    /// Multi-stage query planner port.
-    type ComparePlan: ComparePlanServicePort + Send + Sync;
     /// Typed query builder port.
     type QueryBuilder: QueryBuilderServicePort + Send + Sync;
     /// Stage-1 physical direct-match compiler port.
@@ -57,9 +49,9 @@ pub(super) trait CompileEnv: Send + Sync {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct OwnedRelationKey(Box<str>);
 
-/// Prepared RyoQL kind vocabulary paired with its node-kind count.
+/// Prepared syntax kind vocabulary paired with its node-kind count.
 struct PreparedVocabulary {
-    /// Vocabulary passed into RyoQL pattern and compare planners.
+    /// Vocabulary passed into typed query-builder lowering.
     vocab: KindVocabulary,
     /// Exact count of syntax node kinds.
     node_count: Count,
@@ -158,7 +150,7 @@ impl CanonicalEncoder {
     }
 
     /// Append provider identity, vocabulary, and capability bitsets into the digest.
-    fn write_provider_meta(&mut self, meta: &ProviderCompileMeta) {
+    fn write_provider_meta(&mut self, meta: &ProviderCompileMeta, grammar: &[GrammarClosure]) {
         self.write_len_prefixed_str(CanonicalText(meta.adapter_id.0.as_ref()));
         self.write_len_prefixed_str(CanonicalText(meta.provider_identity.0.as_ref()));
         self.write_u64_le(CanonicalU64::from(CanonicalCount(meta.vocab.node_kinds.0)));
@@ -180,8 +172,8 @@ impl CanonicalEncoder {
         for fixed in &meta.vocab.fixed.0 {
             self.write_len_prefixed_str(CanonicalText(fixed.0));
         }
-        self.write_u64_le(CanonicalU64::from(CanonicalCount(meta.vocab.grammar.len())));
-        for rule in &meta.vocab.grammar {
+        self.write_u64_le(CanonicalU64::from(CanonicalCount(grammar.len())));
+        for rule in grammar {
             self.write_atoms(&GrammarAtoms::from(rule).0);
         }
         self.write_atoms(&CapabilityAtoms::from(&meta.capabilities).0);
@@ -193,13 +185,13 @@ impl CanonicalEncoder {
     }
 }
 
-/// Convert `meta` into [`PreparedVocabulary`] for RyoQL planning.
-fn build_kind_vocabulary(meta: &ProviderCompileMeta) -> Result<PreparedVocabulary, CompileError> {
-    if meta.vocab.node_kinds.0 > meta.vocab.kinds.0.len() {
-        return Err(CompileError::InvalidVocabulary);
-    }
+/// Convert `meta` and its owned `grammar` closures into [`PreparedVocabulary`] once at construction.
+fn build_kind_vocabulary(
+    meta: &ProviderCompileMeta,
+    grammar: Vec<GrammarClosure>,
+) -> PreparedVocabulary {
     let vocab = KindVocabulary {
-        grammar: meta.vocab.grammar.clone(),
+        grammar,
         roots: meta
             .vocab
             .roots
@@ -229,10 +221,10 @@ fn build_kind_vocabulary(meta: &ProviderCompileMeta) -> Result<PreparedVocabular
             .map(|word| FixedName::from(String::from(word.0)))
             .collect(),
     };
-    Ok(PreparedVocabulary {
+    PreparedVocabulary {
         vocab,
         node_count: meta.vocab.node_kinds,
-    })
+    }
 }
 
 /// Validate hosted schemas and convert them into planner [`RelationSchema`]s plus `files`.
@@ -371,16 +363,14 @@ impl MultiPackAccumulator {
     }
 }
 
-/// Application service compiling RyoQL packs and plans against a bound provider's metadata.
+/// Application service compiling typed query packs and plans against a bound provider's metadata.
 pub(super) struct CompileService<E: CompileEnv> {
     /// Static provider vocabulary, capabilities, and identity metadata.
     meta: ProviderCompileMeta,
+    /// Prebuilt syntax kind vocabulary and owned grammar closures prepared once at construction.
+    prepared_vocab: PreparedVocabulary,
     /// Deterministic SHA-256 digest of the bound provider's contract computed at construction.
     contract_digest: DigestBytes,
-    /// Injected Stage-1 pattern planner port.
-    pattern_plan: E::PatternPlan,
-    /// Injected multi-stage query planner port.
-    compare_plan: E::ComparePlan,
     /// Injected typed query builder port.
     query_builder: E::QueryBuilder,
     /// Injected Stage-1 physical direct-match compiler port.
@@ -394,27 +384,34 @@ pub(super) struct CompileService<E: CompileEnv> {
 impl<E: CompileEnv> CompileService<E> {
     /// Construct [`CompileService`] with static provider metadata, compilers, and instrumentation.
     pub(super) fn new(
-        meta: ProviderCompileMeta,
-        pattern_plan: E::PatternPlan,
-        compare_plan: E::ComparePlan,
+        mut meta: ProviderCompileMeta,
         query_builder: E::QueryBuilder,
         compiler: E::Compiler,
         compare: E::Compare,
         instruments: E::Instruments,
     ) -> Self {
+        let grammar = std::mem::take(&mut meta.vocab.grammar);
         let mut encoder = CanonicalEncoder::start(DigestDomain(PROVIDER_CONTRACT_DOMAIN));
-        encoder.write_provider_meta(&meta);
+        encoder.write_provider_meta(&meta, &grammar);
         let contract_digest = encoder.finish();
+        let prepared_vocab = build_kind_vocabulary(&meta, grammar);
         Self {
             meta,
+            prepared_vocab,
             contract_digest,
-            pattern_plan,
-            compare_plan,
             query_builder,
             compiler,
             compare,
             instruments,
         }
+    }
+
+    /// Borrow the prebuilt vocabulary after verifying `node_kinds <= kinds.len()`.
+    fn require_vocabulary(&self) -> Result<&PreparedVocabulary, CompileError> {
+        if self.prepared_vocab.node_count.0 > self.meta.vocab.kinds.0.len() {
+            return Err(CompileError::InvalidVocabulary);
+        }
+        Ok(&self.prepared_vocab)
     }
 
     /// Reject empty or whitespace-only provider identity to preserve warm-cache isolation.
@@ -431,15 +428,16 @@ impl<E: CompileEnv> CompileService<E> {
         input: CompileStageOnePlansInput,
     ) -> Result<CompiledStageOneData, CompileError> {
         self.require_provider_identity()?;
+        let grammar = self.prepared_vocab.vocab.grammar.as_slice();
         let program = self.compiler.compile_with_capabilities(
-            &self.meta.vocab.grammar,
+            grammar,
             self.meta.capabilities,
             &input.plans,
         )?;
         let rule_count = CompiledRuleCount(program.profile.rules.0);
         let clause_count = CompiledClauseCount(program.profile.clauses.0);
         let mut encoder = CanonicalEncoder::start(DigestDomain(STAGE_ONE_DOMAIN));
-        encoder.write_provider_meta(&self.meta);
+        encoder.write_provider_meta(&self.meta, grammar);
         encoder.write_u64_le(CanonicalU64::from(CanonicalCount(rule_count.0)));
         encoder.write_u64_le(CanonicalU64::from(CanonicalCount(clause_count.0)));
         encoder.write_u64_le(CanonicalU64::from(CanonicalCount(input.rule_names.len())));
@@ -486,23 +484,22 @@ impl<E: CompileEnv> CompileService<E> {
         {
             return Err(CompileError::RuleOrdinalMismatch);
         }
-        let empty_program = self.compiler.compile_with_capabilities(
-            &self.meta.vocab.grammar,
-            self.meta.capabilities,
-            &[],
-        )?;
+        let grammar = self.prepared_vocab.vocab.grammar.as_slice();
+        let empty_program =
+            self.compiler
+                .compile_with_capabilities(grammar, self.meta.capabilities, &[])?;
         let stage_one_match = if input.match_plans.is_empty() {
             CompiledStageOneMatch::Absent
         } else {
             CompiledStageOneMatch::Present(Box::new(self.compiler.compile_with_capabilities(
-                &self.meta.vocab.grammar,
+                grammar,
                 self.meta.capabilities,
                 &input.match_plans,
             )?))
         };
         let extract_clause_count = CompiledClauseCount(input.extract_plan.clauses.len());
         let extract = self.compare.compile_extract_with_capabilities(
-            &self.meta.vocab.grammar,
+            grammar,
             self.meta.capabilities,
             &input.extract_plan,
         )?;
@@ -525,7 +522,7 @@ impl<E: CompileEnv> CompileService<E> {
             return Err(CompileError::RuleOrdinalMismatch);
         }
         let mut encoder = CanonicalEncoder::start(DigestDomain(MULTI_FILE_DOMAIN));
-        encoder.write_provider_meta(&self.meta);
+        encoder.write_provider_meta(&self.meta, grammar);
         encoder.write_u64_le(CanonicalU64::from(CanonicalCount(rule_count.0)));
         encoder.write_u64_le(CanonicalU64::from(CanonicalCount(clause_count.0)));
         encoder.write_u64_le(CanonicalU64::from(CanonicalCount(input.match_plans.len())));
@@ -578,9 +575,10 @@ impl<E: CompileEnv> CompileServicePort for CompileService<E> {
     fn provider_contract(&self) -> DigestBytes {
         self.contract_digest
     }
+
     fn compile_stage_one(
         &self,
-        input: CompileStageOneInput,
+        input: CompileStageOneBuiltInput,
     ) -> Result<CompiledStageOneData, CompileError> {
         self.instruments
             .measure(PointName::from(CompilePoint::Compile), || {
@@ -588,17 +586,17 @@ impl<E: CompileEnv> CompileServicePort for CompileService<E> {
                     return Err(CompileError::EmptyRulePack);
                 }
                 self.require_provider_identity()?;
-                let prepared = build_kind_vocabulary(&self.meta)?;
+                let prepared = self.require_vocabulary()?;
                 let mut plans = Vec::with_capacity(input.rules.len());
                 let mut rule_names = Vec::with_capacity(input.rules.len());
                 for rule in input.rules {
-                    if rule.rule_name.0.trim().is_empty() || rule.rule_source.0.trim().is_empty() {
+                    if rule.rule_name.0.trim().is_empty() {
                         return Err(CompileError::BlankRule);
                     }
                     let plan = self
-                        .pattern_plan
-                        .lower_with_capabilities(
-                            rule.rule_source.0.as_ref().into(),
+                        .query_builder
+                        .build_match(
+                            &rule.spec,
                             &prepared.vocab,
                             prepared.node_count,
                             self.meta.capabilities,
@@ -607,11 +605,9 @@ impl<E: CompileEnv> CompileServicePort for CompileService<E> {
                     plans.push(plan);
                     rule_names.push(rule.rule_name);
                 }
-                let mut settings = input.settings;
-                settings.extend(self.meta.module_settings.iter().cloned());
                 self.compile_stage_one_plans_inner(CompileStageOnePlansInput {
                     rule_names,
-                    settings,
+                    settings: input.settings,
                     plans,
                 })
             })
@@ -627,9 +623,9 @@ impl<E: CompileEnv> CompileServicePort for CompileService<E> {
             })
     }
 
-    fn compile_multi_pack(
+    fn compile_multi(
         &self,
-        input: CompileMultiPackInput,
+        input: CompileMultiBuiltInput,
     ) -> Result<CompiledMultiFileData, CompileError> {
         self.instruments
             .measure(PointName::from(CompilePoint::Compile), || {
@@ -637,7 +633,7 @@ impl<E: CompileEnv> CompileServicePort for CompileService<E> {
                     return Err(CompileError::EmptyRulePack);
                 }
                 self.require_provider_identity()?;
-                let prepared = build_kind_vocabulary(&self.meta)?;
+                let prepared = self.require_vocabulary()?;
                 let planner_schemas =
                     build_planner_schemas(&input.expected_hosted, &self.meta.builtin_files)?;
                 let reserved = self.meta.builtin_files.relation_name.0.as_ref();
@@ -649,17 +645,16 @@ impl<E: CompileEnv> CompileServicePort for CompileService<E> {
                 let mut accum =
                     MultiPackAccumulator::with_capacity(CompiledRuleCount(input.rules.len()));
                 for (rule_idx, rule) in input.rules.into_iter().enumerate() {
-                    if rule.rule_name.0.trim().is_empty() || rule.rule_source.0.trim().is_empty() {
+                    if rule.rule_name.0.trim().is_empty() {
                         return Err(CompileError::BlankRule);
                     }
                     let qplan = self
-                        .compare_plan
-                        .plan_query_with_capabilities(
-                            rule.rule_source.0.as_ref().into(),
+                        .query_builder
+                        .build_query(
+                            &rule.spec,
                             &prepared.vocab,
                             prepared.node_count,
                             &planner_schemas,
-                            &rule.bindings,
                             self.meta.capabilities,
                         )
                         .map_err(|_| CompileError::ComparePlanFailed)?;
@@ -719,100 +714,5 @@ impl<E: CompileEnv> CompileServicePort for CompileService<E> {
             compare_rule_ordinals,
             expected_hosted: input.expected_hosted,
         })
-    }
-
-    fn compile_stage_one_built(
-        &self,
-        input: CompileStageOneBuiltInput,
-    ) -> Result<CompiledStageOneData, CompileError> {
-        self.instruments
-            .measure(PointName::from(CompilePoint::Compile), || {
-                if input.rules.is_empty() {
-                    return Err(CompileError::EmptyRulePack);
-                }
-                self.require_provider_identity()?;
-                let prepared = build_kind_vocabulary(&self.meta)?;
-                let mut plans = Vec::with_capacity(input.rules.len());
-                let mut rule_names = Vec::with_capacity(input.rules.len());
-                for rule in input.rules {
-                    if rule.rule_name.0.trim().is_empty() {
-                        return Err(CompileError::BlankRule);
-                    }
-                    let plan = self
-                        .query_builder
-                        .build_match(
-                            &rule.spec,
-                            &prepared.vocab,
-                            prepared.node_count,
-                            self.meta.capabilities,
-                        )
-                        .map_err(|_| CompileError::PatternPlanFailed)?;
-                    plans.push(plan);
-                    rule_names.push(rule.rule_name);
-                }
-                let mut settings = input.settings;
-                settings.extend(self.meta.module_settings.iter().cloned());
-                self.compile_stage_one_plans_inner(CompileStageOnePlansInput {
-                    rule_names,
-                    settings,
-                    plans,
-                })
-            })
-    }
-
-    fn compile_multi_built(
-        &self,
-        input: CompileMultiBuiltInput,
-    ) -> Result<CompiledMultiFileData, CompileError> {
-        self.instruments
-            .measure(PointName::from(CompilePoint::Compile), || {
-                if input.rules.is_empty() {
-                    return Err(CompileError::EmptyRulePack);
-                }
-                self.require_provider_identity()?;
-                let prepared = build_kind_vocabulary(&self.meta)?;
-                let planner_schemas =
-                    build_planner_schemas(&input.expected_hosted, &self.meta.builtin_files)?;
-                let reserved = self.meta.builtin_files.relation_name.0.as_ref();
-                let hosted_names: BTreeSet<SchemaNameKey<'_>> = planner_schemas
-                    .iter()
-                    .filter(|schema| schema.name.as_ref() != reserved)
-                    .map(|schema| SchemaNameKey(schema.name.as_ref()))
-                    .collect();
-                let mut accum =
-                    MultiPackAccumulator::with_capacity(CompiledRuleCount(input.rules.len()));
-                for (rule_idx, rule) in input.rules.into_iter().enumerate() {
-                    if rule.rule_name.0.trim().is_empty() {
-                        return Err(CompileError::BlankRule);
-                    }
-                    let qplan = self
-                        .query_builder
-                        .build_query(
-                            &rule.spec,
-                            &prepared.vocab,
-                            prepared.node_count,
-                            &planner_schemas,
-                            self.meta.capabilities,
-                        )
-                        .map_err(|_| CompileError::ComparePlanFailed)?;
-                    accum.absorb_rule(
-                        CompileRuleOrdinal(rule_idx),
-                        qplan,
-                        &hosted_names,
-                        SchemaNameKey(reserved),
-                    )?;
-                }
-                let mut extract_plan = ExtractPlan::empty();
-                extract_plan.clauses = accum.extract_clauses;
-                extract_plan.schemas = accum.extract_schemas.into_values().collect();
-                self.compile_multi_plans_inner(CompileMultiPlansInput {
-                    match_plans: accum.match_plans,
-                    match_rule_ordinals: accum.match_rule_ordinals,
-                    extract_plan,
-                    compare_plans: accum.compare_plans,
-                    compare_rule_ordinals: accum.compare_rule_ordinals,
-                    expected_hosted: input.expected_hosted,
-                })
-            })
     }
 }

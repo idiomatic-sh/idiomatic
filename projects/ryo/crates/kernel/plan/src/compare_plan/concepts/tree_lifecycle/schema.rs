@@ -6,7 +6,7 @@ use crate::compare_plan::concepts::tree_frames::schema::{
 };
 use crate::compare_plan::types::{CompareExpr, ComparePredicate};
 use ryo_relations::cells::types::Integer;
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::WordText;
 use std::mem;
 
 /// Explicit post-order frame for iterative `CompareExpr::clone`.

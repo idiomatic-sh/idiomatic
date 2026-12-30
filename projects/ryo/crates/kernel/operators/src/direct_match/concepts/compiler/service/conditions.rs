@@ -26,7 +26,7 @@ use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, MatchCondition, MatchElement, MatchProperty, MatchValue, OrBranches,
     Series, StructuralMatch,
 };
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::WordText;
 use std::collections::BTreeSet;
 
 /// Validates and compiles a single condition inside a disjunctive `or` branch.

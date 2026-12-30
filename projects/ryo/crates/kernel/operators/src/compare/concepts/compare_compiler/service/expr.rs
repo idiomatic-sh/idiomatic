@@ -18,7 +18,7 @@ use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_plan::compare_plan::concepts::compare_lowerer::interface::CompareLowererServicePort;
 use ryo_plan::compare_plan::types::{CompareComparison, CompareExpr};
 use ryo_plan::pattern_plan::types::Comparison;
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::WordText;
 use std::sync::Arc;
 
 /// Intern one relation name into `catalog` and return its dense `RelationId`.

@@ -67,26 +67,6 @@ groups = ["crate/operators", "check", "pr"]
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "baseline"]
 timeout-seconds = 300
 [[tools]]
-id = "ryoql/clippy"
-groups = ["crate/ryoql", "crate-clippy", "pr", "pr-clippy"]
-target = "crates/kernel/ryoql/**"
-run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-ryo-ryoql"]
-[[tools]]
-id = "ryoql/test"
-groups = ["crate/ryoql", "crate-test", "check", "pr", "pr-test"]
-target = "crates/kernel/ryoql/**"
-run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-ryoql"]
-[[tools]]
-id = "ryoql/doc"
-groups = ["crate/ryoql", "crate-doc", "check", "pr", "pr-test"]
-target = "crates/kernel/ryoql/**"
-run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-ryoql"]
-[[tools]]
-id = "ryoql/replay"
-groups = ["crate/ryoql", "crate-replay", "check", "pr"]
-target = "crates/kernel/ryoql/**"
-run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-ryoql"]
-[[tools]]
 id = "plan/clippy"
 groups = ["crate/plan", "crate-clippy", "pr", "pr-clippy"]
 target = "crates/kernel/plan/**"
@@ -619,7 +599,7 @@ timeout-seconds = 1800
 [[tools]]
 id = "check-32bit"
 groups = ["32bit"]
-run = ["bash", "-c", "set -euo pipefail; installed=$(rustup target list --installed); grep -qxF wasm32-unknown-unknown <<< \"$installed\" || rustup target add wasm32-unknown-unknown; cargo check --target wasm32-unknown-unknown --locked --all-features --lib -p idiomatic-sh-ryo-relations -p idiomatic-sh-ryo-operators -p idiomatic-sh-ryo-ryoql -p idiomatic-sh-ryo-plan"]
+run = ["bash", "-c", "set -euo pipefail; installed=$(rustup target list --installed); grep -qxF wasm32-unknown-unknown <<< \"$installed\" || rustup target add wasm32-unknown-unknown; cargo check --target wasm32-unknown-unknown --locked --all-features --lib -p idiomatic-sh-ryo-relations -p idiomatic-sh-ryo-operators -p idiomatic-sh-ryo-plan"]
 timeout-seconds = 1800
 [[tools]]
 id = "cpu-instructions"
@@ -653,11 +633,6 @@ id = "mutants/operators-3"
 groups = ["mutants"]
 run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--in-place", "--package", "idiomatic-sh-ryo-operators", "--shard", "3/3", "--output", "target/checks/mutants/operators-3"]
 timeout-seconds = 14400
-[[tools]]
-id = "mutants/ryoql-programs"
-groups = ["mutants"]
-run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--in-place", "--package", "idiomatic-sh-ryo-ryoql", "--output", "target/checks/mutants/ryoql-programs"]
-timeout-seconds = 10800
 [[tools]]
 id = "mutants/plan"
 groups = ["mutants"]

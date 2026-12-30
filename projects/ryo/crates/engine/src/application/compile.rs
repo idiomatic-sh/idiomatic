@@ -1,4 +1,4 @@
-//! Compilation service compiling RyoQL sources and lowered plans into executable bundles.
+//! Compilation service lowering typed query specs and pre-lowered plans into executable bundles.
 
 pub(crate) mod constants;
 pub(crate) mod errors;

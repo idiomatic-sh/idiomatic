@@ -106,22 +106,21 @@ impl QueryUseCase for StubQueryWorkflow {
 
     fn compile(&self, request: CompilePackRequest) -> Result<CompiledPack, QueryError> {
         match request {
-            CompilePackRequest::FromSources { rules, .. } if rules.is_empty() => {
+            CompilePackRequest::FromBuilt { rules, .. } if rules.is_empty() => {
                 Err(QueryError::EmptyRulePack)
             }
-            CompilePackRequest::FromSources { .. }
-            | CompilePackRequest::FromBuilt { .. }
-            | CompilePackRequest::FromPlans { .. } => Err(QueryError::PatternPlanFailed),
+            CompilePackRequest::FromBuilt { .. } | CompilePackRequest::FromPlans { .. } => {
+                Err(QueryError::PatternPlanFailed)
+            }
         }
     }
 
     fn compile_multi(&self, request: CompileMultiRequest) -> Result<CompiledMultiPack, QueryError> {
         match request {
-            CompileMultiRequest::FromSources { rules, .. } if rules.is_empty() => {
+            CompileMultiRequest::FromBuilt { rules, .. } if rules.is_empty() => {
                 Err(QueryError::EmptyRulePack)
             }
-            CompileMultiRequest::FromSources { .. }
-            | CompileMultiRequest::FromBuilt { .. }
+            CompileMultiRequest::FromBuilt { .. }
             | CompileMultiRequest::FromQueryPlan { .. }
             | CompileMultiRequest::FromPlans { .. } => Err(QueryError::ComparePlanFailed),
         }

@@ -2,7 +2,7 @@
 
 use crate::compare_plan::types::{CompareDistinct, CompareExpr, ComparePredicate};
 use crate::pattern_plan::types::Comparison;
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::WordText;
 
 /// Unary string/integer transformation kind on `CompareExpr`.
 #[derive(Clone, Copy)]

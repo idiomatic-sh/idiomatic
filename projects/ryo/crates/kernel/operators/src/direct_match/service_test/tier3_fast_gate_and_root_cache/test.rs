@@ -25,7 +25,7 @@ use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, MatchCondition, MatchProperty, MatchValue, Navigation, Seal,
     StructuralFactValue, StructuralTest,
 };
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::WordText;
 
 #[test]
 fn effective_kind_trie_collapses_dead_splits_and_clears_kf_active() -> Result<(), DirectTestError> {

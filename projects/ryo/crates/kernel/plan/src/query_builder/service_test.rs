@@ -19,28 +19,25 @@ use crate::compare_plan::concepts::compare_lowerer;
 use crate::compare_plan::concepts::compare_lowerer::interface::CompareLowererServicePort;
 use crate::compare_plan::errors::ComparePlanError;
 use crate::compare_plan::types::{
-    CompareCellType, CompareClause, CompareExpr, ParameterBindings, QueryPlan,
-    RelationColumnSchema, RelationSchema, ScalarEquiDir, StageOneMatch, ValidatedQuery,
+    CompareCellType, CompareClause, CompareExpr, RelationColumnSchema, RelationSchema,
+    ScalarEquiDir, StageOneMatch,
 };
 use crate::pattern_lower;
 use crate::pattern_lower::interface::PatternLowerServicePort;
-use crate::pattern_lower::types::{BoundClauses, ConditionEnv, LoweredScalar, RuleDefs};
 use crate::pattern_plan::concepts::pattern_lowerer;
-use crate::pattern_plan::interface::PatternPlanServicePort as _;
 use crate::pattern_plan::types::{
-    CaptureMode, MatchClause, MatchExtent, MatchPlan, PatternFault, StructuralMatch, StructuralTest,
+    CaptureMode, Comparison, EdgeKey, EdgePath, MatchClause, MatchCondition, MatchElement,
+    MatchExtent, MatchProperty, MatchValue, Navigation, PatternFault, Seal, StructuralMatch,
+    StructuralTest,
 };
 use instrumentation::Off;
 use ryo_relations::description::types::{
-    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers, FieldWord,
-    FixedName, KindVocabulary, KindWord, LanguageName, MultiValuedFields, ProviderCapabilities,
-    RawNameNormalization, StringDecodedSource, SyntaxProperty, SyntaxPropertyMask,
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers, FieldCode,
+    FieldWord, FixedName, KindBits, KindVocabulary, KindWord, LanguageName, MultiValuedFields,
+    ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxProperty,
+    SyntaxPropertyMask, WordText,
 };
 use ryo_relations::table::types::Count;
-use ryo_ryoql::pattern::types::{
-    MatchRule, ParamDefinition, PatternLibrary, QueryProgram, WrittenClause, WrittenValue,
-};
-use ryo_ryoql::query_tokens::types::WordText;
 
 fn sample_vocab() -> (KindVocabulary, Count) {
     let vocab = KindVocabulary {
@@ -82,8 +79,7 @@ fn full_capabilities() -> ProviderCapabilities {
 
 fn make_builder() -> impl QueryBuilderServicePort {
     let pat = pattern_lower::factory::new(pattern_lowerer::factory::new(Off), Off);
-    let cmp_pat = pattern_lower::factory::new(pattern_lowerer::factory::new(Off), Off);
-    let cmp = compare_lowerer::factory::new(cmp_pat, Off);
+    let cmp = compare_lowerer::factory::new(Off);
     let core = builder::factory::new(pat, cmp, Off);
     factory::new(core, Off)
 }
@@ -136,7 +132,7 @@ fn contract_checker_verifies_query_builder_service() {
 }
 
 #[test]
-fn builds_canonical_binary_expr_match_with_exact_ryoql_parity() {
+fn builds_canonical_binary_expr_match_plan() {
     let (vocab, node_count) = sample_vocab();
     let caps = full_capabilities();
     let builder = make_builder();
@@ -178,21 +174,63 @@ fn builds_canonical_binary_expr_match_with_exact_ryoql_parity() {
         .build_match(&spec, &vocab, node_count, caps)
         .expect("valid query spec builds cleanly");
 
-    let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
-    let lowerer = pattern_lower::factory::new(pattern_lowerer::factory::new(Off), Off);
-    let planner = crate::factory::new(parser, lowerer, Off);
-    let ryoql_plan = planner
-        .lower_with_capabilities(
-            r#"match root: binary_expr { left: left: ident, right: right: ident } where root.op in ["==", "!="] and root.file glob "src/**" and left.expression_key = right.expression_key; emit root;"#.into(),
-            &vocab,
-            node_count,
-            caps,
-        )
-        .expect("equivalent RyoQL lowers cleanly");
-
-    assert_eq!(built, ryoql_plan);
+    assert!(built.alternatives.is_empty());
+    assert_eq!(built.first.extent, MatchExtent::Single);
+    assert_eq!(built.first.root.element, MatchElement::Node);
+    assert_eq!(built.first.root.kinds, vec![KindBits::from(1_u16)]);
     assert_eq!(built.first.root.capture, CaptureMode::Project);
+    assert_eq!(
+        built.first.root.tests,
+        vec![StructuralTest::OpSpelling(vec![
+            WordText::from("=="),
+            WordText::from("!="),
+        ])]
+    );
+    assert_eq!(built.first.root.edges.len(), 2_usize);
+    assert_eq!(
+        built.first.root.edges[0].navigation,
+        Navigation::Field(FieldCode::from(0_u16))
+    );
+    assert_eq!(built.first.root.edges[0].through, EdgePath::Direct);
+    assert_eq!(built.first.root.edges[0].seal, Seal::Exists);
+    assert_eq!(built.first.root.edges[0].key, EdgeKey::Unkeyed);
+    assert_eq!(
+        built.first.root.edges[0].target.kinds,
+        vec![KindBits::from(2_u16)]
+    );
+    assert_eq!(
+        built.first.root.edges[0].target.capture,
+        CaptureMode::Operand(Count(1_usize))
+    );
+    assert_eq!(
+        built.first.root.edges[1].navigation,
+        Navigation::Field(FieldCode::from(1_u16))
+    );
+    assert_eq!(
+        built.first.root.edges[1].target.capture,
+        CaptureMode::Operand(Count(2_usize))
+    );
+    assert_eq!(
+        built.first.conditions,
+        vec![
+            MatchCondition {
+                left: MatchValue::Read(Count::ZERO, MatchProperty::File),
+                comparison: Comparison::Glob,
+                right: MatchValue::Bytes(WordText::from("src/**")),
+            },
+            MatchCondition {
+                left: MatchValue::Read(
+                    Count(1_usize),
+                    MatchProperty::Fact(SyntaxProperty::ExpressionKey)
+                ),
+                comparison: Comparison::Equal,
+                right: MatchValue::Read(
+                    Count(2_usize),
+                    MatchProperty::Fact(SyntaxProperty::ExpressionKey)
+                ),
+            },
+        ]
+    );
 }
 
 #[test]
@@ -725,50 +763,12 @@ fn reaches_all_query_build_error_variants() {
 struct PatternFaultStub;
 
 impl PatternLowerServicePort for PatternFaultStub {
-    fn lower_rule(
-        &self,
-        _rule: &MatchRule,
-        _vocabulary: &KindVocabulary,
-        _node_count: Count,
-        _capabilities: ProviderCapabilities,
-    ) -> Result<MatchPlan, PatternFault> {
-        Err(PatternFault::Element)
-    }
-
-    fn bind_clause_set(
-        &self,
-        _defs: RuleDefs<'_>,
-        _clause: &WrittenClause,
-        _extra_slots: &[WordText],
-        _vocabulary: &KindVocabulary,
-        _node_count: Count,
-        _multi_valued_fields: MultiValuedFields,
-    ) -> Result<BoundClauses, PatternFault> {
-        Err(PatternFault::Element)
-    }
-
     fn check_descendant_scans(
         &self,
         _root: &StructuralMatch,
         _vocabulary: &KindVocabulary,
         _multi_valued_fields: MultiValuedFields,
     ) -> Result<(), PatternFault> {
-        Err(PatternFault::Element)
-    }
-
-    fn lower_extract_scalar(
-        &self,
-        _value: &WrittenValue,
-        _env: &mut ConditionEnv<'_>,
-    ) -> Result<LoweredScalar, PatternFault> {
-        Err(PatternFault::Element)
-    }
-
-    fn resolve_slot(
-        &self,
-        _name: &WordText,
-        _env: &mut ConditionEnv<'_>,
-    ) -> Result<Count, PatternFault> {
         Err(PatternFault::Element)
     }
 
@@ -784,45 +784,10 @@ impl PatternLowerServicePort for PatternFaultStub {
     }
 }
 
-/// Fault-injecting `CompareLowererServicePort` proving `QueryBuildError::Compare` mapping.
+/// Fault-injecting `CompareLowererServicePort` proving `ComparePlanError` mapping.
 struct CompareFaultStub;
 
 impl CompareLowererServicePort for CompareFaultStub {
-    fn plan_program(
-        &self,
-        _program: QueryProgram,
-        _vocabulary: &KindVocabulary,
-        _node_count: Count,
-        _hosted_schemas: &[RelationSchema],
-        _bindings: &ParameterBindings,
-        _capabilities: ProviderCapabilities,
-    ) -> Result<QueryPlan, ComparePlanError> {
-        Err(ComparePlanError::MissingMatchClause)
-    }
-
-    fn lower_match_only(
-        &self,
-        _program: QueryProgram,
-        _vocabulary: &KindVocabulary,
-        _node_count: Count,
-        _bindings: &ParameterBindings,
-        _capabilities: ProviderCapabilities,
-    ) -> Result<MatchPlan, ComparePlanError> {
-        Err(ComparePlanError::MissingMatchClause)
-    }
-
-    fn validate_program(
-        &self,
-        _program: QueryProgram,
-        _vocabulary: &KindVocabulary,
-        _node_count: Count,
-        _hosted_schemas: &[RelationSchema],
-        _declared_params: &[ParamDefinition],
-        _capabilities: ProviderCapabilities,
-    ) -> Result<ValidatedQuery, ComparePlanError> {
-        Err(ComparePlanError::MissingMatchClause)
-    }
-
     fn classify_scalar_equi_pair(
         &self,
         _left: &CompareExpr,
@@ -842,11 +807,11 @@ impl CompareLowererServicePort for CompareFaultStub {
         _clause: &MatchClause,
         _capabilities: ProviderCapabilities,
     ) -> Result<(), ComparePlanError> {
-        Err(ComparePlanError::MissingMatchClause)
+        Err(ComparePlanError::UnindexableClause)
     }
 
     fn admit_compare_clause(&self, _clause: &CompareClause) -> Result<(), ComparePlanError> {
-        Err(ComparePlanError::MissingMatchClause)
+        Err(ComparePlanError::UnboundedJoin)
     }
 }
 
@@ -859,8 +824,7 @@ fn maps_underlying_pattern_and_compare_port_faults() {
         "x",
     ));
 
-    let cmp_pat = pattern_lower::factory::new(pattern_lowerer::factory::new(Off), Off);
-    let real_cmp = compare_lowerer::factory::new(cmp_pat, Off);
+    let real_cmp = compare_lowerer::factory::new(Off);
     let pat_fault_builder =
         factory::new(builder::factory::new(PatternFaultStub, real_cmp, Off), Off);
     assert!(matches!(
@@ -873,9 +837,7 @@ fn maps_underlying_pattern_and_compare_port_faults() {
         factory::new(builder::factory::new(real_pat, CompareFaultStub, Off), Off);
     assert!(matches!(
         cmp_fault_builder.build_match(&spec, &vocab, node_count, caps),
-        Err(QueryBuildError::Compare(
-            ComparePlanError::MissingMatchClause
-        ))
+        Err(QueryBuildError::UnindexableRoot)
     ));
 }
 

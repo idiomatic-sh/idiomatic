@@ -1,26 +1,31 @@
 # idiomatic-sh-ryo-plan
 
-Binds typed structural queries against a language's closed `KindVocabulary`, enforcing compile-time structural rails and producing a canonical `MatchPlan`.
+Binds typed structural queries against a language's closed `KindVocabulary`, enforcing compile-time structural rails and producing canonical `MatchPlan` and `QueryPlan` values.
 
 ## Usage example
 
 ```rust
 use instrumentation::Off;
+use ryo_plan::compare_plan::concepts::compare_lowerer;
+use ryo_plan::pattern_lower;
+use ryo_plan::pattern_plan::concepts::pattern_lowerer;
 use ryo_plan::pattern_plan::interface::PatternPlanServicePort as _;
+use ryo_plan::query_builder;
+use ryo_plan::query_builder::concepts::builder as builder_core;
+use ryo_plan::query_builder::types::{
+    CaptureBinding, EmitExtent, NodeAnchor, QueryClause, QuerySpec, RuleArm, SuppressionPolicy,
+};
 use ryo_relations::description::types::{
     BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers, KindVocabulary,
     KindWord, LanguageName, MultiValuedFields, ProviderCapabilities, RawNameNormalization,
     StringDecodedSource, SyntaxPropertyMask,
 };
-use ryo_ryoql::pattern::types::PatternLibrary;
 
-let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
-let lowerer = ryo_plan::pattern_lower::factory::new(
-    ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-    Off,
-);
-let planner = ryo_plan::factory::new(parser, lowerer, Off);
+let pat_lower = pattern_lower::factory::new(pattern_lowerer::factory::new(Off), Off);
+let cmp_lower = compare_lowerer::factory::new(Off);
+let core = builder_core::factory::new(pat_lower, cmp_lower, Off);
+let qb = query_builder::factory::new(core, Off);
+let planner = ryo_plan::factory::new(qb, Off);
 let vocabulary = KindVocabulary {
     grammar: Vec::new(),
     roots: Vec::new(),
@@ -40,13 +45,16 @@ let capabilities = ProviderCapabilities {
     scoped_directives: DirectiveSupport::Unsupported,
     binding_root_axis: BindingRootSupport::Unsupported,
 };
+let mut root = NodeAnchor::kind("item");
+root.node_bind = CaptureBinding::Named("n".into());
+let spec = QuerySpec::of(RuleArm::Emit {
+    clause: QueryClause::matching(root),
+    primary: "n".into(),
+    extent: EmitExtent::Primary,
+    suppression: SuppressionPolicy::None,
+});
 let plan = planner
-    .lower_with_capabilities(
-        "match n: item; emit n;".into(),
-        &vocabulary,
-        1_usize.into(),
-        capabilities,
-    )
+    .lower_with_capabilities(&spec, &vocabulary, 1_usize.into(), capabilities)
     .expect("valid plan");
 assert!(plan.alternatives.is_empty());
 ```

@@ -13,8 +13,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
 };
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{ByteSpan, Count, Flag, KindBits};
-use ryo_plan::pattern_plan::types::{BoundInstructionSelector, BoundPathQuery};
-use ryo_ryoql::pattern::types::OccurrenceTest;
+use ryo_plan::pattern_plan::types::{BoundInstructionSelector, BoundPathQuery, OccurrenceTest};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod selector;

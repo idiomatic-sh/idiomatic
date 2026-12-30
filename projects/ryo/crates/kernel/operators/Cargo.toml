@@ -25,7 +25,6 @@ rustc-hash.workspace = true
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../languages/providers/interface", version = "0.5.0" }
 ryo_plan = { package = "idiomatic-sh-ryo-plan", path = "../plan", version = "0.5.0" }
 ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../relations", version = "0.5.0" }
-ryo_ryoql = { package = "idiomatic-sh-ryo-ryoql", path = "../ryoql", version = "0.5.0" }
 thiserror.workspace = true
 
 [dev-dependencies]

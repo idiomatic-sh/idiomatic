@@ -10,7 +10,7 @@ use crate::compare_plan::types::{
     CompareComparison, CompareDistinct, CompareExpr, ComparePredicate,
 };
 use crate::pattern_plan::types::Comparison;
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::WordText;
 
 /// Validate one lowered Stage-2 scalar comparison pair and build `CompareComparison`.
 fn check_cmp_comparison(

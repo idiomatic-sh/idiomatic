@@ -30,9 +30,9 @@ use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EmissionPolicy, LineSpatialFilter, MatchClause, MatchElement,
     MatchExtent, MatchProperty, MatchValue, StructuralMatch,
 };
+use ryo_relations::description::types::WordText;
 use ryo_relations::description::types::{MultiValuedFields, SyntaxPropertyMask};
 use ryo_relations::table::types::Count;
-use ryo_ryoql::query_tokens::types::WordText;
 
 fn empty_caps() -> ProviderCapabilities {
     ProviderCapabilities {
@@ -91,13 +91,7 @@ fn make_compare_svc() -> impl CompareServicePort {
     compare_factory::new(
         direct_compiler_factory::new(Off),
         compare_compiler_factory::new(
-            ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(
-                ryo_plan::pattern_lower::factory::new(
-                    ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-                    Off,
-                ),
-                Off,
-            ),
+            ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(Off),
             Off,
         ),
         compare_executor_factory::new(Off),

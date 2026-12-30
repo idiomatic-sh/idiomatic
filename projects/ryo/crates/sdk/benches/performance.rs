@@ -2,10 +2,12 @@
 
 use instrumentation::Instruments;
 use ryo::query::{
-    BatchBytes, BatchCache, BatchPath, ExecutionWorkers, FileContextMeta, FileDelivery, FileIndex,
-    FileLoaderServicePort, Flag, LoadedSourceFile, ProfileRecording, ProviderName, QueryPackSpec,
-    QuerySinkServicePort, RuleSource, RunEntryServicePort, RunError, RunRequest, ScreeningPolicy,
-    SdkFileModule, SdkHitChunk, SdkRuleName, SdkRuleSource, SdkSettings, SourceFile,
+    BatchBytes, BatchCache, BatchPath, CaptureBinding, EmitExtent, ExecutionWorkers,
+    FileContextMeta, FileDelivery, FileIndex, FileLoaderServicePort, Flag, LoadedSourceFile,
+    NodeAnchor, ProfileRecording, ProviderName, QueryClause, QueryPackSpec, QueryRule,
+    QuerySinkServicePort, QuerySpec, RuleArm, RunEntryServicePort, RunError, RunRequest,
+    ScreeningPolicy, SdkFileModule, SdkHitChunk, SdkRuleName, SdkSettings, SourceFile,
+    SuppressionPolicy,
 };
 use ryo_language::author::types::{ByteSlice, FixedNames};
 use ryo_language::connection::concepts::vocabulary::types::{
@@ -389,11 +391,18 @@ impl<I: Instruments, E: RunEntryServicePort + 'static> ReplayCase<I, E> for RunE
             .trim()
             .parse()
             .map_err(|err| ReplayError::new(format!("invalid expected count: {err}")))?;
+        let mut root = NodeAnchor::kind("item");
+        root.node_bind = CaptureBinding::Named("x".into());
         let compiled = entry
             .compile(QueryPackSpec {
-                pack_rules: vec![RuleSource {
+                pack_rules: vec![QueryRule {
                     rule_name: SdkRuleName(String::from("r0")),
-                    rule_source: SdkRuleSource(String::from("match x: item; emit x;")),
+                    query: QuerySpec::of(RuleArm::Emit {
+                        clause: QueryClause::matching(root),
+                        primary: "x".into(),
+                        extent: EmitExtent::Primary,
+                        suppression: SuppressionPolicy::None,
+                    }),
                 }],
                 pack_settings: Vec::new(),
             })
@@ -449,7 +458,6 @@ fn main() -> Result<(), ReplayError> {
             workers: ExecutionWorkers::Single,
             cache: BatchCache::Off,
             screening: ScreeningPolicy::Screened,
-            modules: Vec::new(),
         };
         settings.bind_instrumented(
             &REPLAY_PROVIDER,

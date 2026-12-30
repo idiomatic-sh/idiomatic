@@ -69,8 +69,7 @@ fn check(service: &impl BuilderServicePort) {
 #[test]
 fn core_builds_minimal_node_and_multi_query() {
     let pat = pattern_lower::factory::new(pattern_lowerer::factory::new(Off), Off);
-    let cmp_pat = pattern_lower::factory::new(pattern_lowerer::factory::new(Off), Off);
-    let cmp = compare_lowerer::factory::new(cmp_pat, Off);
+    let cmp = compare_lowerer::factory::new(Off);
     let core = factory::new(pat, cmp, Off);
     check(&core);
 }

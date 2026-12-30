@@ -14,8 +14,8 @@ use crate::pattern_plan::types::{
     CaptureMode, EdgePath, LineSpatialFilter, MatchElement, Navigation, Seal, StructuralMatch,
     StructuralTest, Wrapper, WrapperBranch, WrapperField,
 };
+use ryo_relations::description::types::WordText;
 use ryo_relations::table::types::Count;
-use ryo_ryoql::query_tokens::types::WordText;
 
 /// Map `EdgeSeal` to canonical `LoweredSeal`.
 pub(super) fn lower_seal(seal: EdgeSeal) -> LoweredSeal {

@@ -12,16 +12,16 @@ pub(crate) enum CompileError {
     /// Rule pack contained zero rules.
     #[error("query pack must contain at least one rule")]
     EmptyRulePack,
-    /// A rule declared a blank name or blank RyoQL source.
-    #[error("rule name and source must not be blank")]
+    /// A rule declared a blank name.
+    #[error("rule name must not be blank")]
     BlankRule,
     /// Provider vocabulary `node_kinds` exceeded its declared kinds list length.
     #[error("provider vocabulary node_kinds exceeds kinds length")]
     InvalidVocabulary,
-    /// Stage-1 RyoQL pattern planning failed.
+    /// Stage-1 query pattern planning failed.
     #[error("stage-1 query pattern planning failed")]
     PatternPlanFailed,
-    /// Multi-stage RyoQL compare planning failed.
+    /// Multi-stage query compare planning failed.
     #[error("multi-stage query planning failed")]
     ComparePlanFailed,
     /// Two rules extracted the same relation name with incompatible schemas.

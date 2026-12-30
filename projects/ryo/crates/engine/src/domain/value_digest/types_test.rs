@@ -5,8 +5,7 @@ use crate::domain::match_digest::types::{CanonicalAtom, CanonicalI64, MatchWork,
 use ryo_plan::pattern_plan::types::MatchValue;
 use ryo_relations::cells::types::Integer;
 use ryo_relations::description::schema::FlowOperator;
-use ryo_relations::description::types::SyntaxProperty;
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::{SyntaxProperty, WordText};
 
 #[test]
 fn value_digest_steps_nested_values_and_tags_deterministically() {

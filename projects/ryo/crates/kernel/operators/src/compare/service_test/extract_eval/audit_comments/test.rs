@@ -31,7 +31,7 @@ use ryo_plan::pattern_plan::types::{
     CaptureMode, EmissionPolicy, LineSpatialFilter, MatchClause, MatchElement, MatchExtent,
     MatchProperty, MatchValue, StructuralMatch,
 };
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::WordText;
 
 /// Tree adapter delegating to `MiniTree` while exposing custom `RawComment`s for directive tests.
 struct CommentedTree<'a> {

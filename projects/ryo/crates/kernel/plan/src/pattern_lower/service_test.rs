@@ -2,21 +2,18 @@
 
 use super::factory;
 use super::interface::PatternLowerServicePort;
-use super::types::{ConditionEnv, RuleDefs, ScalarDomain};
 use crate::pattern_plan::concepts::pattern_lowerer::factory as lowerer_factory;
+use crate::pattern_plan::types::{
+    CaptureMode, EmissionPolicy, LineSpatialFilter, MatchClause, MatchElement, MatchExtent,
+    StructuralMatch, StructuralTest,
+};
 use instrumentation::Off;
 use ryo_relations::description::types::{
-    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers, KindVocabulary,
-    KindWord, LanguageName, MultiValuedFields, ProviderCapabilities, RawNameNormalization,
-    StringDecodedSource, SyntaxPropertyMask,
+    KindBits, KindVocabulary, KindWord, LanguageName, MultiValuedFields, WordText,
 };
 use ryo_relations::table::types::Count;
-use ryo_ryoql::pattern::interface::PatternServicePort as _;
-use ryo_ryoql::pattern::types::{PatternLibrary, WrittenValue};
-use ryo_ryoql::query_tokens::types::WordText;
-use std::collections::BTreeMap;
 
-/// Shared contract checker verifying all six `PatternLowerServicePort` operations.
+/// Shared contract checker verifying both `PatternLowerServicePort` operations.
 fn check(svc: impl PatternLowerServicePort) {
     let vocabulary = KindVocabulary {
         grammar: Vec::new(),
@@ -26,72 +23,37 @@ fn check(svc: impl PatternLowerServicePort) {
         fields: Vec::new(),
         fixed: Vec::new(),
     };
-    let capabilities = ProviderCapabilities {
-        supported_properties: SyntaxPropertyMask::ALL,
-        token_properties: SyntaxPropertyMask::ALL,
-        static_name_raw_bytes: RawNameNormalization::Normalized,
-        string_decoded_source: StringDecodedSource::LocalSpan,
-        multi_valued_fields: MultiValuedFields::EMPTY,
-        escape_introducers: EscapeIntroducers::None,
-        binding_target_source: BindingTargetSource::MayBeSynthetic,
-        scoped_directives: DirectiveSupport::Unsupported,
-        binding_root_axis: BindingRootSupport::Unsupported,
+    let clause = MatchClause {
+        root: StructuralMatch {
+            element: MatchElement::Node,
+            kinds: vec![KindBits::from(0_u16)],
+            line_spatial: LineSpatialFilter::Any,
+            tests: vec![StructuralTest::Source(WordText::from("abc"))],
+            edges: Vec::new(),
+            capture: CaptureMode::Project,
+        },
+        extent: MatchExtent::Single,
+        conditions: Vec::new(),
+        or_groups: Vec::new(),
+        suppression: EmissionPolicy::Unconditional,
     };
-    let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
-    let rule = parser
-        .parse("match x: root where x.source = abc; emit x;".into())
-        .expect("parse rule");
-    let plan = svc
-        .lower_rule(&rule, &vocabulary, Count(1), capabilities)
-        .expect("lower_rule");
-    assert!(plan.alternatives.is_empty());
-
-    let defs = RuleDefs {
-        patterns: &rule.patterns,
-        steps: &rule.steps,
-        consts: &rule.consts,
-    };
-    let bound = svc
-        .bind_clause_set(
-            defs,
-            &rule.first,
-            &[],
+    let finalized = svc
+        .finalize_clause(
+            clause,
+            vec![WordText::from("x")],
             &vocabulary,
             Count(1),
             MultiValuedFields::EMPTY,
         )
-        .expect("bind_clause_set");
-    assert_eq!(bound.0.len(), 1);
+        .expect("finalize_clause");
+    assert_eq!(finalized.root.capture, CaptureMode::Project);
     assert_eq!(
-        svc.check_descendant_scans(
-            &bound.0[0].matcher.root,
-            &vocabulary,
-            MultiValuedFields::EMPTY,
-        ),
+        svc.check_descendant_scans(&finalized.root, &vocabulary, MultiValuedFields::EMPTY),
         Ok(())
     );
-
-    let mut names = vec![WordText::from("x")];
-    let aliases = BTreeMap::new();
-    let mut env = ConditionEnv {
-        names: &mut names,
-        aliases: &aliases,
-        consts: &[],
-        vocabulary: &vocabulary,
-        node_count: Count(1),
-    };
-    let slot = svc
-        .resolve_slot(&WordText::from("x"), &mut env)
-        .expect("resolve_slot");
-    assert_eq!(slot, Count(0));
-    let scalar = svc
-        .lower_extract_scalar(&WrittenValue::Bytes(WordText::from("abc")), &mut env)
-        .expect("lower_extract_scalar");
-    assert_eq!(scalar.domain, ScalarDomain::Text);
 }
 
 #[test]
-fn delegates_all_six_pattern_lower_operations() {
+fn delegates_all_pattern_lower_operations() {
     check(factory::new(lowerer_factory::new(Off), Off));
 }

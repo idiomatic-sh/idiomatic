@@ -8,21 +8,20 @@ use super::super::super::super::constants::{
 };
 use super::super::super::super::errors::QueryBuildError;
 use super::super::super::super::types::{
-    ColumnName, FlowOccurrence, FlowSelection, KindName, KindSelection, LiteralText, OperatorName,
-    PathQuerySpec, QueryCaptureName, QueryFieldName, QueryRelationName,
+    FlowOccurrence, FlowSelection, KindName, KindSelection, LiteralText, OperatorName,
+    PathQuerySpec, QueryCaptureName, QueryFieldName,
 };
 use super::super::types::{BuilderTextSlice, DirectiveVerdict, TestCostTier, VocabIndex};
 use crate::compare_plan::errors::ComparePlanError;
 use crate::pattern_plan::types::{
-    BoundInstructionSelector, BoundPathQuery, MatchElement, PatternFault, StructuralTest,
+    BoundInstructionSelector, BoundPathQuery, MatchElement, OccurrenceTest, PatternFault,
+    StructuralTest, WitnessSelection,
 };
 use regex_syntax::Parser as RegexParser;
 use regex_syntax::hir::{Hir, HirKind};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
-use ryo_relations::description::types::{FieldCode, KindBits, KindVocabulary};
+use ryo_relations::description::types::{FieldCode, KindBits, KindVocabulary, WordText};
 use ryo_relations::table::types::Count;
-use ryo_ryoql::pattern::types::{OccurrenceTest, WitnessSelection};
-use ryo_ryoql::query_tokens::types::WordText;
 use std::collections::BTreeMap;
 
 /// Build O(1) lookup tables over `vocabulary` once per `build_match` / `build_query`.
@@ -80,8 +79,7 @@ pub(super) fn map_pattern_fault(fault: PatternFault) -> QueryBuildError {
             QueryBuildError::DuplicateCapture(QueryCaptureName::from(word.as_ref()))
         }
         PatternFault::Range => QueryBuildError::OutOfRange,
-        other @ (PatternFault::Syntax(_)
-        | PatternFault::Suppression(_)
+        other @ (PatternFault::Suppression(_)
         | PatternFault::Definition(_)
         | PatternFault::Element) => QueryBuildError::Pattern(other),
     }
@@ -95,31 +93,7 @@ pub(super) fn map_compare_error(error: ComparePlanError) -> QueryBuildError {
         ComparePlanError::UnindexableClause => QueryBuildError::UnindexableRoot,
         ComparePlanError::UnboundedJoin => QueryBuildError::UnboundedScanOrJoin,
         ComparePlanError::InvalidRegex(_) => QueryBuildError::InvalidPattern,
-        ComparePlanError::ReservedRelation(word)
-        | ComparePlanError::DuplicateRelation(word)
-        | ComparePlanError::SchemaMismatch(word)
-        | ComparePlanError::UnknownRelation(word) => {
-            QueryBuildError::InvalidRelation(QueryRelationName::from(word.as_ref()))
-        }
-        ComparePlanError::DuplicateColumn(word)
-        | ComparePlanError::UnknownColumn(word)
-        | ComparePlanError::InvalidExtractColumn(word) => {
-            QueryBuildError::InvalidColumn(ColumnName::from(word.as_ref()))
-        }
-        ComparePlanError::DuplicateAlias(word) => {
-            QueryBuildError::DuplicateCapture(QueryCaptureName::from(word.as_ref()))
-        }
-        ComparePlanError::UnknownAlias(word) => {
-            QueryBuildError::UnboundCapture(QueryCaptureName::from(word.as_ref()))
-        }
         ComparePlanError::InvalidExpression => QueryBuildError::InvalidExpression,
-        other @ (ComparePlanError::Syntax(_)
-        | ComparePlanError::DuplicateParam(_)
-        | ComparePlanError::MissingParam(_)
-        | ComparePlanError::UndeclaredParam(_)
-        | ComparePlanError::ParamTypeMismatch(_)
-        | ComparePlanError::UnknownConst(_)
-        | ComparePlanError::MissingMatchClause) => QueryBuildError::Compare(other),
     }
 }
 

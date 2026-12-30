@@ -17,15 +17,17 @@ use super::super::fixtures::{
     K_IMPORT, K_MODULE, K_NAME,
 };
 use super::fixtures::{self as r2_fixtures, CountingDescProvider};
-use instrumentation::Off;
 use ryo_language::ProviderCapabilities;
-use ryo_language::{Count, FieldCode, Offset};
-use ryo_plan::pattern_plan::interface::PatternPlanServicePort as _;
+use ryo_language::{Count, FieldCode, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, MatchCondition, MatchProperty, MatchValue, Navigation, Seal,
 };
+use ryo_plan::query_builder::interface::QueryBuilderServicePort as _;
+use ryo_plan::query_builder::types::{
+    ContextAxis, ContextEdge, EdgeSeal, EmitExtent, FactCondition, FactExpr, FactProperty,
+    NodeAnchor, NodeTest, OrderComparison, QueryClause, QuerySpec, RuleArm, SuppressionPolicy,
+};
 use ryo_relations::description::types::MultiValuedFields;
-use ryo_ryoql::pattern::types::PatternLibrary;
 use std::cell::Cell;
 
 #[test]
@@ -368,26 +370,43 @@ fn r2_13_synthetic_key_slot_preserves_existential_hit_and_window_multiplicity()
     // MUST lower to `AxisExec::ProbeExists` (NOT `StreamExists`) even when a window function
     // (`count_in_file`) is present, so 5 matching deletes produce 1 hit & window count == 1 (NOT 5).
     let vocab = r2_fixtures::r2_13_vocab();
-    let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
-    let planner = ryo_plan::factory::new(
-        parser,
-        ryo_plan::pattern_lower::factory::new(
-            ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-            Off,
-        ),
-        Off,
-    );
+    let builder = r2_fixtures::make_query_builder();
 
-    let query = "
-        match s: module {
-            contains imp: import { names: a: alias },
-            contains d: delete { targets: dn: name where dn.static_name = a.static_name }
-        } where count_in_file(a.static_name) = 1;
-        emit a;
-    ";
-    let keyed_plan = planner
-        .lower_with_capabilities(query.into(), &vocab, Count(8), harness::test_caps())
+    let mut imp = r2_fixtures::named_node("import", "imp");
+    imp.node_edges.push(ContextEdge::direct(
+        ContextAxis::Field("names".into()),
+        r2_fixtures::named_node("alias", "a"),
+    ));
+    let mut dn = r2_fixtures::named_node("name", "dn");
+    dn.node_tests.push(NodeTest::Join {
+        other: "a".into(),
+        other_prop: FactProperty::Fact(SyntaxProperty::StaticName),
+        self_prop: FactProperty::Fact(SyntaxProperty::StaticName),
+        comparison: OrderComparison::Equal,
+    });
+    let mut del = r2_fixtures::named_node("delete", "d");
+    del.node_edges.push(ContextEdge::direct(
+        ContextAxis::Field("targets".into()),
+        dn,
+    ));
+    let mut root = r2_fixtures::named_node("module", "s");
+    root.node_edges
+        .push(ContextEdge::direct(ContextAxis::Contains, imp));
+    root.node_edges
+        .push(ContextEdge::direct(ContextAxis::Contains, del));
+    let mut clause = QueryClause::matching(root);
+    clause.conditions.push(FactCondition::eq(
+        FactExpr::CountInFile(Box::new(FactExpr::fact("a", SyntaxProperty::StaticName))),
+        FactExpr::int(1_i64),
+    ));
+    let spec = QuerySpec::of(RuleArm::Emit {
+        clause,
+        primary: "a".into(),
+        extent: EmitExtent::Primary,
+        suppression: SuppressionPolicy::None,
+    });
+    let keyed_plan = builder
+        .build_match(&spec, &vocab, Count(8), harness::test_caps())
         .expect("query lowers cleanly");
     assert!(
         matches!(
@@ -483,32 +502,40 @@ fn r2_04_nested_contains_shared_outer_where_key_is_acyclic_and_cacheable()
     // must infer `EdgeKey::Equal` on the outer `contains` WITHOUT redundantly keying the inner `contains`
     // on the same outer slot (which would break outer-invariant `CollectKeys` caching and trigger `CyclicEdgeKey`).
     let vocab = r2_fixtures::r2_13_vocab();
-    let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
-    let planner = ryo_plan::factory::new(
-        parser,
-        ryo_plan::pattern_lower::factory::new(
-            ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-            Off,
-        ),
-        Off,
-    );
+    let builder = r2_fixtures::make_query_builder();
 
-    let query = "
-        match s: module {
-            contains imp: import { names: a: alias },
-            contains block {
-                contains n: name
-            }
-        } where a.static_name = n.static_name;
-        emit a;
-    ";
+    let mut imp = r2_fixtures::named_node("import", "imp");
+    imp.node_edges.push(ContextEdge::direct(
+        ContextAxis::Field("names".into()),
+        r2_fixtures::named_node("alias", "a"),
+    ));
+    let mut block = NodeAnchor::kind("block");
+    block.node_edges.push(ContextEdge::direct(
+        ContextAxis::Contains,
+        r2_fixtures::named_node("name", "n"),
+    ));
+    let mut root = r2_fixtures::named_node("module", "s");
+    root.node_edges
+        .push(ContextEdge::direct(ContextAxis::Contains, imp));
+    root.node_edges
+        .push(ContextEdge::direct(ContextAxis::Contains, block));
+    let mut clause = QueryClause::matching(root);
+    clause.conditions.push(FactCondition::eq(
+        FactExpr::fact("a", SyntaxProperty::StaticName),
+        FactExpr::fact("n", SyntaxProperty::StaticName),
+    ));
+    let spec = QuerySpec::of(RuleArm::Emit {
+        clause,
+        primary: "a".into(),
+        extent: EmitExtent::Primary,
+        suppression: SuppressionPolicy::None,
+    });
     let caps = ProviderCapabilities {
         multi_valued_fields: MultiValuedFields::EMPTY | FieldCode(F_NAMES) | FieldCode(F_TARGETS),
         ..harness::test_caps()
     };
-    let plan = planner
-        .lower_with_capabilities(query.into(), &vocab, Count(8), caps)
+    let plan = builder
+        .build_match(&spec, &vocab, Count(8), caps)
         .expect("nested contains with shared outer where must lower cleanly");
     assert!(
         matches!(plan.first.root.edges[1].key, EdgeKey::Equal { .. }),
@@ -548,16 +575,39 @@ fn r3_01_nested_before_start_bound_does_not_corrupt_shared_keyed_index()
     // Codex R3.01 exact counterexample in BOTH source orders:
     //   `imp x; {y}; imp y;`  -> alias `y` MUST match (block `{y}` precedes `imp y`)
     //   `imp y; {x}; imp x;`  -> alias `x` MUST match (block `{x}` precedes `imp x`)
-    let query = "
-        match s: module {
-            contains imp: import { names: a: alias },
-            contains block {
-                contains n: name where n.start < a.start
-            }
-        } where a.static_name = n.static_name;
-        emit a;
-    ";
-    let keyed_plan = r2_fixtures::lower_r3_query(query);
+    let mut imp = r2_fixtures::named_node("import", "imp");
+    imp.node_edges.push(ContextEdge::direct(
+        ContextAxis::Field("names".into()),
+        r2_fixtures::named_node("alias", "a"),
+    ));
+    let mut name = r2_fixtures::named_node("name", "n");
+    name.node_tests.push(NodeTest::Join {
+        other: "a".into(),
+        other_prop: FactProperty::Start,
+        self_prop: FactProperty::Start,
+        comparison: OrderComparison::Less,
+    });
+    let mut block = NodeAnchor::kind("block");
+    block
+        .node_edges
+        .push(ContextEdge::direct(ContextAxis::Contains, name));
+    let mut root = r2_fixtures::named_node("module", "s");
+    root.node_edges
+        .push(ContextEdge::direct(ContextAxis::Contains, imp));
+    root.node_edges
+        .push(ContextEdge::direct(ContextAxis::Contains, block));
+    let mut clause = QueryClause::matching(root);
+    clause.conditions.push(FactCondition::eq(
+        FactExpr::fact("a", SyntaxProperty::StaticName),
+        FactExpr::fact("n", SyntaxProperty::StaticName),
+    ));
+    let spec = QuerySpec::of(RuleArm::Emit {
+        clause,
+        primary: "a".into(),
+        extent: EmitExtent::Primary,
+        suppression: SuppressionPolicy::None,
+    });
+    let keyed_plan = r2_fixtures::lower_r3_spec(&spec);
     assert!(
         matches!(keyed_plan.first.root.edges[1].key, EdgeKey::Equal { .. }),
         "outer contains block must infer KeyedNested EdgeKey::Equal"
@@ -620,22 +670,46 @@ fn r3_01_first_with_absence_and_outer_dynamic_needle_preserve_exact_parity()
     // Part A: Self-contained `not exists` inside `first` under a `KeyedNested` descendant MUST NOT
     // be skipped during `CollectKeys` (skipping it would let the invalid first expr win `first`
     // and drop the valid second expr's key `y` from the shared index!).
-    let self_contained_first = "
-        match a: alias {
-            parent import {
-                parent module {
-                    contains block {
-                        first contains expr {
-                            not exists contains delete,
-                            contains n: name
-                        }
-                    }
-                }
-            }
-        } where a.static_name = n.static_name;
-        emit a;
-    ";
-    let unkeyed_first = r2_fixtures::lower_r3_query(self_contained_first);
+    let mut expr = NodeAnchor::kind("expr");
+    expr.node_edges.push(r2_fixtures::sealed_edge(
+        ContextAxis::Contains,
+        EdgeSeal::Absent,
+        NodeAnchor::kind("delete"),
+    ));
+    expr.node_edges.push(ContextEdge::direct(
+        ContextAxis::Contains,
+        r2_fixtures::named_node("name", "n"),
+    ));
+    let mut block = NodeAnchor::kind("block");
+    block.node_edges.push(r2_fixtures::sealed_edge(
+        ContextAxis::Contains,
+        EdgeSeal::First,
+        expr,
+    ));
+    let mut module = NodeAnchor::kind("module");
+    module
+        .node_edges
+        .push(ContextEdge::direct(ContextAxis::Contains, block));
+    let mut import = NodeAnchor::kind("import");
+    import
+        .node_edges
+        .push(ContextEdge::direct(ContextAxis::Parent, module));
+    let mut alias = r2_fixtures::named_node("alias", "a");
+    alias
+        .node_edges
+        .push(ContextEdge::direct(ContextAxis::Parent, import));
+    let mut clause = QueryClause::matching(alias);
+    clause.conditions.push(FactCondition::eq(
+        FactExpr::fact("a", SyntaxProperty::StaticName),
+        FactExpr::fact("n", SyntaxProperty::StaticName),
+    ));
+    let self_contained_first = QuerySpec::of(RuleArm::Emit {
+        clause,
+        primary: "a".into(),
+        extent: EmitExtent::Primary,
+        suppression: SuppressionPolicy::None,
+    });
+    let unkeyed_first = r2_fixtures::lower_r3_spec(&self_contained_first);
     let mut keyed_first = unkeyed_first.clone();
     keyed_first.first.root.edges[0].target.edges[0].target.edges[0].key =
         kd_fixtures::static_name_key(1, 0);
@@ -686,24 +760,58 @@ fn r3_01_outer_dependent_absence_under_first_is_marked_uncacheable() -> Result<(
 {
     // Part B: Outer-dependent `not exists` inside `first` MUST be marked uncacheable by BOTH
     // `keys/cacheable.rs` (remains Unkeyed) AND `vm_analysis.rs` (hand-crafted KeyedNested fails).
-    let outer_dep_first = "
-        match a: alias {
-            parent import {
-                parent module {
-                    contains block {
-                        first contains expr {
-                            not exists contains d: delete {
-                                targets: dn: name where dn.static_name = a.static_name
-                            },
-                            contains n: name
-                        }
-                    }
-                }
-            }
-        } where a.static_name = n.static_name;
-        emit a;
-    ";
-    let planned_outer_first = r2_fixtures::lower_r3_query(outer_dep_first);
+    let mut dn = r2_fixtures::named_node("name", "dn");
+    dn.node_tests.push(NodeTest::Join {
+        other: "a".into(),
+        other_prop: FactProperty::Fact(SyntaxProperty::StaticName),
+        self_prop: FactProperty::Fact(SyntaxProperty::StaticName),
+        comparison: OrderComparison::Equal,
+    });
+    let mut del = r2_fixtures::named_node("delete", "d");
+    del.node_edges.push(ContextEdge::direct(
+        ContextAxis::Field("targets".into()),
+        dn,
+    ));
+    let mut expr = NodeAnchor::kind("expr");
+    expr.node_edges.push(r2_fixtures::sealed_edge(
+        ContextAxis::Contains,
+        EdgeSeal::Absent,
+        del,
+    ));
+    expr.node_edges.push(ContextEdge::direct(
+        ContextAxis::Contains,
+        r2_fixtures::named_node("name", "n"),
+    ));
+    let mut block = NodeAnchor::kind("block");
+    block.node_edges.push(r2_fixtures::sealed_edge(
+        ContextAxis::Contains,
+        EdgeSeal::First,
+        expr,
+    ));
+    let mut module = NodeAnchor::kind("module");
+    module
+        .node_edges
+        .push(ContextEdge::direct(ContextAxis::Contains, block));
+    let mut import = NodeAnchor::kind("import");
+    import
+        .node_edges
+        .push(ContextEdge::direct(ContextAxis::Parent, module));
+    let mut alias = r2_fixtures::named_node("alias", "a");
+    alias
+        .node_edges
+        .push(ContextEdge::direct(ContextAxis::Parent, import));
+    let mut clause = QueryClause::matching(alias);
+    clause.conditions.push(FactCondition::eq(
+        FactExpr::fact("a", SyntaxProperty::StaticName),
+        FactExpr::fact("n", SyntaxProperty::StaticName),
+    ));
+    let outer_dep_first = QuerySpec::of(RuleArm::Emit {
+        clause,
+        primary: "a".into(),
+        extent: EmitExtent::Primary,
+        suppression: SuppressionPolicy::None,
+    });
+    let planned_outer_first = r2_fixtures::lower_r3_spec(&outer_dep_first);
     assert_eq!(
         planned_outer_first.first.root.edges[0].target.edges[0]
             .target

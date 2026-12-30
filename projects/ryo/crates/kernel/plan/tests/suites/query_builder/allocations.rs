@@ -18,6 +18,7 @@ use ryo_relations::description::types::{
 use ryo_relations::table::types::Count;
 use std::hint;
 
+/// Measure `QueryBuilderServicePort::build_match` with a fresh heap profiler.
 fn measure_build_match() {
     let vocab = KindVocabulary {
         grammar: Vec::new(),
@@ -39,8 +40,7 @@ fn measure_build_match() {
         binding_root_axis: BindingRootSupport::Unsupported,
     };
     let pat = pattern_lower::factory::new(pattern_lowerer::factory::new(Off), Off);
-    let cmp_pat = pattern_lower::factory::new(pattern_lowerer::factory::new(Off), Off);
-    let cmp = compare_lowerer::factory::new(cmp_pat, Off);
+    let cmp = compare_lowerer::factory::new(Off);
     let core = ryo_plan::query_builder::concepts::builder::factory::new(pat, cmp, Off);
     let builder = factory::new(core, Off);
     let mut root = NodeAnchor::kind("item");

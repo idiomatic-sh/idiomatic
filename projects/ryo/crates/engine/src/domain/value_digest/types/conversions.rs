@@ -6,11 +6,11 @@ use crate::domain::match_digest::types::{
     CanonicalU64, MatchWork, MatchWorkBuf,
 };
 use ryo_plan::pattern_plan::types::{
-    BoundInstructionSelector, BoundPathQuery, Comparison, MatchValue, Series,
+    BoundInstructionSelector, BoundPathQuery, Comparison, MatchValue, OccurrenceTest, Series,
+    WitnessSelection,
 };
 use ryo_relations::description::schema::FlowOperator;
 use ryo_relations::description::types::SyntaxProperty;
-use ryo_ryoql::pattern::types::{OccurrenceTest, WitnessSelection};
 use std::ops::AddAssign;
 
 impl From<Comparison> for CanonicalByte {

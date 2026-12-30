@@ -22,8 +22,8 @@ use ryo_engine::inbound::use_cases::query::types::{
     BatchPath as CoreBatchPath, CacheDisposition as CoreCacheDisposition,
     ExecutionWorkers as CoreExecutionWorkers, FileContextMeta as CoreFileContextMeta,
     FileDelivery as CoreFileDelivery, FileHitChunk as CoreFileHitChunk, FileIndex as CoreFileIndex,
-    FileModulePath, LoadedSourceFile as CoreLoadedSourceFile, ModuleName, ModuleSourceText,
-    QueryModuleSource, QuerySettings, ScreeningPolicy as CoreScreeningPolicy,
+    FileModulePath, LoadedSourceFile as CoreLoadedSourceFile, QuerySettings,
+    ScreeningPolicy as CoreScreeningPolicy,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 use ryo_operators::direct_match::schema::DirectHit;
@@ -164,14 +164,6 @@ impl SdkSettings {
                 ScreeningPolicy::Screened => CoreScreeningPolicy::Screened,
                 ScreeningPolicy::Diagnosed => CoreScreeningPolicy::Diagnosed,
             },
-            modules: self
-                .modules
-                .into_iter()
-                .map(|module| QueryModuleSource {
-                    name: ModuleName(module.module_name.0),
-                    source: ModuleSourceText(module.module_source.0),
-                })
-                .collect(),
         };
         let workflow = ryo_engine::factory::new(
             core_settings,

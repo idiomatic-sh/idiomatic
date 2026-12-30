@@ -6,13 +6,16 @@ use crate::inbound::use_cases::query::{
 use instrumentation::Instruments;
 use ryo_engine::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_engine::inbound::use_cases::query::types::{
-    BatchPath, ByteLength, CompilePackRequest, ProfileRecording, RecordedProfile, RuleName,
-    RuleSourceEntry, RuleSourceText, StreamFileEntry, StreamQueryRequest,
+    BatchPath, BuiltRuleEntry, ByteLength, CompilePackRequest, ProfileRecording, RecordedProfile,
+    RuleName, StreamFileEntry, StreamQueryRequest,
 };
 use ryo_language::connection::errors::WalkError;
 use ryo_language::{KindBits, Offset};
 use ryo_operators::direct_match::interface::DirectHitSinkServicePort;
 use ryo_operators::direct_match::schema::{DirectHit, NodeIdentity, RuleOrdinal};
+use ryo_plan::query_builder::types::{
+    CaptureBinding, EmitExtent, NodeAnchor, QueryClause, QuerySpec, RuleArm, SuppressionPolicy,
+};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::str;
 
@@ -84,11 +87,18 @@ impl<I: Instruments, W: QueryUseCase + 'static> ReplayCase<I, ObservedWorkflow<W
         let expected = unit_expected
             .checked_mul(STREAM_REPLAY_NODE_COUNT)
             .ok_or_else(|| ReplayError::new("expected streaming hit count overflowed"))?;
+        let mut root = NodeAnchor::kind("item");
+        root.node_bind = CaptureBinding::Named("x".into());
         let pack = kit
-            .compile(CompilePackRequest::FromSources {
-                rules: vec![RuleSourceEntry {
+            .compile(CompilePackRequest::FromBuilt {
+                rules: vec![BuiltRuleEntry {
                     name: RuleName(Box::from("r0")),
-                    source: RuleSourceText(Box::from("match x: item; emit x;")),
+                    spec: QuerySpec::of(RuleArm::Emit {
+                        clause: QueryClause::matching(root),
+                        primary: "x".into(),
+                        extent: EmitExtent::Primary,
+                        suppression: SuppressionPolicy::None,
+                    }),
                 }],
                 settings: Vec::new(),
             })

@@ -6,8 +6,7 @@ use super::super::types::{
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, FlowKind};
 use ryo_language::{Count, KindBits};
-use ryo_plan::pattern_plan::types::BoundInstructionSelector;
-use ryo_ryoql::pattern::types::WitnessSelection;
+use ryo_plan::pattern_plan::types::{BoundInstructionSelector, WitnessSelection};
 use std::mem;
 
 /// Maximum retained capacity for selector-matching scratch buffers.

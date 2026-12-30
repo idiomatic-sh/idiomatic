@@ -2,24 +2,30 @@
 
 use super::factory;
 use super::interface::PatternLowererServicePort;
-use crate::pattern_lower::types::{ConditionEnv, RuleDefs, ScalarDomain};
+use crate::compare_plan::concepts::compare_lowerer;
+use crate::pattern_lower;
 use crate::pattern_plan::types::{
-    CaptureMode, Comparison, EdgeKey, MatchProperty, MatchValue, PatternFault, StructuralTest,
+    CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause,
+    MatchCondition, MatchElement, MatchExtent, MatchProperty, MatchValue, Navigation, PatternFault,
+    Seal, StructuralEdge, StructuralMatch, StructuralTest, Wrapper, WrapperBranch, WrapperField,
+};
+use crate::query_builder::concepts::builder as builder_core;
+use crate::query_builder::factory as qb_factory;
+use crate::query_builder::interface::QueryBuilderServicePort as _;
+use crate::query_builder::types::{
+    CaptureBinding, ContextAxis, ContextEdge, EdgeSeal, EmitExtent, FactCondition, FactDisjunction,
+    FactExpr, FactProperty, NodeAnchor, NodeTest, OrderComparison, QueryClause, QuerySpec, RuleArm,
+    SuppressionPolicy,
 };
 use instrumentation::Off;
 use ryo_relations::description::types::{
     BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers, FieldCode,
-    FieldWord, FixedName, KindVocabulary, KindWord, LanguageName, MultiValuedFields,
+    FieldWord, FixedName, KindBits, KindVocabulary, KindWord, LanguageName, MultiValuedFields,
     ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxProperty,
-    SyntaxPropertyMask,
+    SyntaxPropertyMask, WordText,
 };
 use ryo_relations::table::types::Count;
-use ryo_ryoql::pattern::interface::PatternServicePort as _;
-use ryo_ryoql::pattern::types::{MatchRule, PatternLibrary, WrittenValue};
-use ryo_ryoql::query_tokens::types::WordText;
-use std::collections::BTreeMap;
 
-mod expansion;
 mod inversion;
 
 pub(super) fn default_caps(multi_valued_fields: MultiValuedFields) -> ProviderCapabilities {
@@ -36,12 +42,6 @@ pub(super) fn default_caps(multi_valued_fields: MultiValuedFields) -> ProviderCa
     }
 }
 
-fn parse_rule(source: &str) -> MatchRule {
-    let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
-    parser.parse(source.into()).expect("valid RyoQL rule")
-}
-
 fn check(lowerer: &impl PatternLowererServicePort) {
     let vocabulary = KindVocabulary {
         grammar: Vec::new(),
@@ -51,89 +51,42 @@ fn check(lowerer: &impl PatternLowererServicePort) {
         fields: Vec::new(),
         fixed: Vec::new(),
     };
-    let rule = parse_rule("match x: root where x.source = abc; emit x;");
-    let caps = default_caps(MultiValuedFields::EMPTY);
-    let plan = lowerer
-        .lower_rule(&rule, &vocabulary, 1_usize.into(), caps)
-        .expect("lower rule");
-    assert_eq!(plan.first.root.capture, CaptureMode::Project);
-    assert!(plan.alternatives.is_empty());
-
-    let defs = RuleDefs {
-        patterns: rule.patterns.as_slice(),
-        steps: rule.steps.as_slice(),
-        consts: rule.consts.as_slice(),
+    let clause = MatchClause {
+        root: StructuralMatch {
+            element: MatchElement::Node,
+            kinds: vec![KindBits::from(0_u16)],
+            line_spatial: LineSpatialFilter::Any,
+            tests: vec![StructuralTest::Source(WordText::from("abc"))],
+            edges: Vec::new(),
+            capture: CaptureMode::Project,
+        },
+        extent: MatchExtent::Single,
+        conditions: Vec::new(),
+        or_groups: Vec::new(),
+        suppression: EmissionPolicy::Unconditional,
     };
-    let bound = lowerer
-        .bind_clause_set(
-            defs,
-            &rule.first,
-            &[],
+    let finalized = lowerer
+        .finalize_clause(
+            clause,
+            vec![WordText::from("x")],
             &vocabulary,
             1_usize.into(),
-            caps.multi_valued_fields,
+            MultiValuedFields::EMPTY,
         )
-        .expect("bind clause set");
-    assert_eq!(bound.0.len(), 1);
+        .expect("finalize clause");
+    assert_eq!(finalized.root.capture, CaptureMode::Project);
     lowerer
-        .check_descendant_scans(
-            &bound.0[0].matcher.root,
-            &vocabulary,
-            caps.multi_valued_fields,
-        )
+        .check_descendant_scans(&finalized.root, &vocabulary, MultiValuedFields::EMPTY)
         .expect("check descendant scans");
-
-    let mut names = vec![WordText::from("x")];
-    let aliases = BTreeMap::new();
-    let mut env = ConditionEnv {
-        names: &mut names,
-        aliases: &aliases,
-        consts: &[],
-        vocabulary: &vocabulary,
-        node_count: 1_usize.into(),
-    };
-    let start_scalar = lowerer
-        .lower_extract_scalar(
-            &WrittenValue::Property(WordText::from("x"), WordText::from("start")),
-            &mut env,
-        )
-        .expect("start scalar");
-    assert_eq!(start_scalar.domain, ScalarDomain::Number);
-    let text_scalar = lowerer
-        .lower_extract_scalar(
-            &WrittenValue::Property(WordText::from("x"), WordText::from("text")),
-            &mut env,
-        )
-        .expect("text scalar");
-    assert_eq!(text_scalar.domain, ScalarDomain::Text);
-    let expr_scalar = lowerer
-        .lower_extract_scalar(
-            &WrittenValue::Property(WordText::from("x"), WordText::from("expression_key")),
-            &mut env,
-        )
-        .expect("expression_key scalar");
-    assert_eq!(expr_scalar.domain, ScalarDomain::Expression);
-    assert_eq!(
-        lowerer
-            .resolve_slot(&WordText::from("x"), &mut env)
-            .expect("resolve existing slot"),
-        Count(0)
-    );
-    assert_eq!(
-        lowerer
-            .resolve_slot(&WordText::from("y"), &mut env)
-            .expect("resolve new slot"),
-        Count(1)
-    );
 }
 
 #[test]
-fn pattern_lowerer_contract_covers_all_methods_and_scalar_domains() {
+fn pattern_lowerer_contract_covers_all_methods() {
     check(&factory::new(Off));
 }
 
 #[test]
-fn lowers_correlated_not_exists_joins_and_file_stream_or_groups() {
+fn finalizes_correlated_not_exists_joins_and_file_stream_or_groups() {
     let vocabulary = KindVocabulary {
         grammar: Vec::new(),
         roots: Vec::new(),
@@ -150,20 +103,71 @@ fn lowers_correlated_not_exists_joins_and_file_stream_or_groups() {
         ],
         fixed: vec![FixedName::from("=".to_owned())],
     };
-    let lowerer = factory::new(Off);
     let caps = default_caps(MultiValuedFields::EMPTY);
+    let pat = pattern_lower::factory::new(factory::new(Off), Off);
+    let cmp = compare_lowerer::factory::new(Off);
+    let builder = qb_factory::new(builder_core::factory::new(pat, cmp, Off), Off);
 
-    let rule = parse_rule(
-        "
-        match a: assign {
-            target: t: name,
-            not exists value: contains r: name where r.static_name = t.static_name and r.start > a.start
-        } where (first_in_file(t.static_name) = t.static_name or prev_in_file(lower(t.static_name)) = lower(t.static_name));
-        emit a;
-        ",
-    );
-    let plan = lowerer
-        .lower_rule(&rule, &vocabulary, 3_usize.into(), caps)
+    let mut target_node = NodeAnchor::kind("name");
+    target_node.node_bind = CaptureBinding::Named("t".into());
+
+    let mut r_node = NodeAnchor::kind("name");
+    r_node.node_bind = CaptureBinding::Named("r".into());
+    r_node.node_tests = vec![
+        NodeTest::Join {
+            other: "t".into(),
+            other_prop: FactProperty::Fact(SyntaxProperty::StaticName),
+            self_prop: FactProperty::Fact(SyntaxProperty::StaticName),
+            comparison: OrderComparison::Equal,
+        },
+        NodeTest::Join {
+            other: "a".into(),
+            other_prop: FactProperty::Start,
+            self_prop: FactProperty::Start,
+            comparison: OrderComparison::Greater,
+        },
+    ];
+    let mut value_node = NodeAnchor::any();
+    value_node.node_edges = vec![ContextEdge::direct(ContextAxis::Contains, r_node)];
+
+    let mut absent_value = ContextEdge::direct(ContextAxis::Field("value".into()), value_node);
+    absent_value.seal = EdgeSeal::Absent;
+
+    let mut root = NodeAnchor::kind("assign");
+    root.node_bind = CaptureBinding::Named("a".into());
+    root.node_edges = vec![
+        ContextEdge::direct(ContextAxis::Field("target".into()), target_node),
+        absent_value,
+    ];
+
+    let spec = QuerySpec::of(RuleArm::Emit {
+        clause: QueryClause {
+            or_groups: vec![FactDisjunction {
+                branches: vec![
+                    vec![FactCondition::eq(
+                        FactExpr::FirstInFile(Box::new(FactExpr::fact(
+                            "t",
+                            SyntaxProperty::StaticName,
+                        ))),
+                        FactExpr::fact("t", SyntaxProperty::StaticName),
+                    )],
+                    vec![FactCondition::eq(
+                        FactExpr::PrevInFile(Box::new(FactExpr::Lower(Box::new(FactExpr::fact(
+                            "t",
+                            SyntaxProperty::StaticName,
+                        ))))),
+                        FactExpr::Lower(Box::new(FactExpr::fact("t", SyntaxProperty::StaticName))),
+                    )],
+                ],
+            }],
+            ..QueryClause::matching(root)
+        },
+        primary: "a".into(),
+        extent: EmitExtent::Primary,
+        suppression: SuppressionPolicy::None,
+    });
+    let plan = builder
+        .build_match(&spec, &vocabulary, 3_usize.into(), caps)
         .expect("correlated not exists + file stream or group");
     assert_eq!(plan.first.root.capture, CaptureMode::Project);
     assert_eq!(
@@ -191,26 +195,6 @@ fn lowers_correlated_not_exists_joins_and_file_stream_or_groups() {
         } if other_slot.0 == 0
     ));
     assert_eq!(plan.first.or_groups.len(), 1);
-
-    let later_sibling = lowerer.lower_rule(
-        &parse_rule(
-            "match a: assign { not exists value: contains r: name where r.static_name = t.static_name, target: t: name }; emit a;",
-        ),
-        &vocabulary,
-        3_usize.into(),
-        caps,
-    );
-    assert!(matches!(later_sibling, Err(PatternFault::Binding(w)) if w.as_ref() == "t"));
-
-    let unbound = lowerer.lower_rule(
-        &parse_rule(
-            "match a: assign { not exists value: contains r: name where r.static_name = ghost.static_name }; emit a;",
-        ),
-        &vocabulary,
-        3_usize.into(),
-        caps,
-    );
-    assert!(matches!(unbound, Err(PatternFault::Binding(w)) if w.as_ref() == "ghost"));
 }
 
 #[test]
@@ -237,82 +221,198 @@ fn stage1_cartesian_guard_rejects_unkeyed_multi_valued_fields_and_wrappers() {
         ],
         fixed: vec![FixedName::from("=".to_owned())],
     };
-    let caps = default_caps(
-        MultiValuedFields::EMPTY
-            | FieldCode::from(3_u16)
-            | FieldCode::from(4_u16)
-            | FieldCode::from(5_u16),
-    );
+    let multi = MultiValuedFields::EMPTY
+        | FieldCode::from(3_u16)
+        | FieldCode::from(4_u16)
+        | FieldCode::from(5_u16);
     let lowerer = factory::new(Off);
 
+    let two_field_clause = |root_kind: u16,
+                            left_field: u16,
+                            right_field: u16,
+                            through: EdgePath,
+                            cond: MatchCondition| MatchClause {
+        root: StructuralMatch {
+            element: MatchElement::Node,
+            kinds: vec![KindBits::from(root_kind)],
+            line_spatial: LineSpatialFilter::Any,
+            tests: Vec::new(),
+            edges: vec![
+                StructuralEdge {
+                    navigation: Navigation::Field(FieldCode::from(left_field)),
+                    through: through.clone(),
+                    seal: Seal::Exists,
+                    key: EdgeKey::Unkeyed,
+                    target: StructuralMatch {
+                        element: MatchElement::Node,
+                        kinds: vec![KindBits::from(4_u16)],
+                        line_spatial: LineSpatialFilter::Any,
+                        tests: Vec::new(),
+                        edges: Vec::new(),
+                        capture: CaptureMode::Operand(Count(1)),
+                    },
+                },
+                StructuralEdge {
+                    navigation: Navigation::Field(FieldCode::from(right_field)),
+                    through,
+                    seal: Seal::Exists,
+                    key: EdgeKey::Unkeyed,
+                    target: StructuralMatch {
+                        element: MatchElement::Node,
+                        kinds: vec![KindBits::from(4_u16)],
+                        line_spatial: LineSpatialFilter::Any,
+                        tests: Vec::new(),
+                        edges: Vec::new(),
+                        capture: CaptureMode::Operand(Count(2)),
+                    },
+                },
+            ],
+            capture: CaptureMode::Project,
+        },
+        extent: MatchExtent::Single,
+        conditions: vec![cond],
+        or_groups: Vec::new(),
+        suppression: EmissionPolicy::Unconditional,
+    };
+    let names = || {
+        vec![
+            WordText::from("r"),
+            WordText::from("l"),
+            WordText::from("rg"),
+        ]
+    };
+    let lt_start = MatchCondition {
+        left: MatchValue::Read(Count(1), MatchProperty::Start),
+        comparison: Comparison::Less,
+        right: MatchValue::Read(Count(2), MatchProperty::Start),
+    };
+    let eq_text = MatchCondition {
+        left: MatchValue::Read(Count(1), MatchProperty::Text),
+        comparison: Comparison::Equal,
+        right: MatchValue::Read(Count(2), MatchProperty::Text),
+    };
+    let eq_static = MatchCondition {
+        left: MatchValue::Read(Count(1), MatchProperty::Fact(SyntaxProperty::StaticName)),
+        comparison: Comparison::Equal,
+        right: MatchValue::Read(Count(2), MatchProperty::Fact(SyntaxProperty::StaticName)),
+    };
+
     let singleton_ok = lowerer
-        .lower_rule(
-            &parse_rule(
-                "match b: binary { lhs: l: name, rhs: r: name } where l.text = r.text; emit b;",
-            ),
+        .finalize_clause(
+            two_field_clause(1, 1, 2, EdgePath::Direct, eq_text),
+            names(),
             &vocabulary,
             5_usize.into(),
-            caps,
+            multi,
         )
         .expect("singleton lhs + rhs must be accepted");
-    assert_eq!(singleton_ok.first.root.edges.len(), 2);
+    assert_eq!(singleton_ok.root.edges.len(), 2);
 
     assert_eq!(
-        lowerer.lower_rule(
-            &parse_rule(
-                "match d: dict { keys: k: name, values: v: name } where k.start < v.start; emit d;"
-            ),
+        lowerer.finalize_clause(
+            two_field_clause(0, 3, 4, EdgePath::Direct, lt_start.clone()),
+            names(),
             &vocabulary,
             5_usize.into(),
-            caps,
+            multi,
         ),
         Err(PatternFault::Element)
     );
 
     let keyed_multi = lowerer
-        .lower_rule(
-            &parse_rule("match d: dict { keys: k: name, values: v: name } where k.static_name = v.static_name; emit d;"),
+        .finalize_clause(
+            two_field_clause(0, 3, 4, EdgePath::Direct, eq_static),
+            names(),
             &vocabulary,
             5_usize.into(),
-            caps,
+            multi,
         )
         .expect("keyed multi-valued fields accepted");
-    assert_eq!(keyed_multi.first.root.edges.len(), 2);
+    assert_eq!(keyed_multi.root.edges.len(), 2);
 
     let singleton_wrapper = lowerer
-        .lower_rule(
-            &parse_rule("step w = group.inner; match b: binary { lhs: through(w)* l: name, rhs: through(w)* r: name } where l.start < r.start; emit b;"),
+        .finalize_clause(
+            two_field_clause(
+                1,
+                1,
+                2,
+                EdgePath::Through(Wrapper {
+                    kind: KindBits::from(3_u16),
+                    field: FieldCode::from(6_u16),
+                }),
+                lt_start.clone(),
+            ),
+            names(),
             &vocabulary,
             5_usize.into(),
-            caps,
+            multi,
         )
         .expect("singleton wrapper through(w)* must be accepted");
-    assert_eq!(singleton_wrapper.first.root.edges.len(), 2);
+    assert_eq!(singleton_wrapper.root.edges.len(), 2);
 
-    for bad_wrapper in [
-        "step w = list.elts; match b: binary { lhs: through(w)* l: name, rhs: through(w)* r: name } where l.start < r.start; emit b;",
-        "step w = group.inner | list.elts; match b: binary { lhs: through(w)* l: name, rhs: through(w)* r: name } where l.start < r.start; emit b;",
+    for bad_path in [
+        EdgePath::Through(Wrapper {
+            kind: KindBits::from(2_u16),
+            field: FieldCode::from(5_u16),
+        }),
+        EdgePath::ThroughAny(vec![
+            WrapperBranch {
+                kind: KindBits::from(3_u16),
+                field: WrapperField::Field(FieldCode::from(6_u16)),
+                tests: Vec::new(),
+            },
+            WrapperBranch {
+                kind: KindBits::from(2_u16),
+                field: WrapperField::Field(FieldCode::from(5_u16)),
+                tests: Vec::new(),
+            },
+        ]),
     ] {
         assert_eq!(
-            lowerer.lower_rule(&parse_rule(bad_wrapper), &vocabulary, 5_usize.into(), caps),
-            Err(PatternFault::Element),
-            "{bad_wrapper}"
+            lowerer.finalize_clause(
+                two_field_clause(1, 1, 2, bad_path, lt_start.clone()),
+                names(),
+                &vocabulary,
+                5_usize.into(),
+                multi,
+            ),
+            Err(PatternFault::Element)
         );
     }
 }
 
 #[test]
-fn depth_3000_nested_descendant_and_bounded_chains_lower_linearly() {
+fn depth_3000_nested_descendant_chains_finalize_linearly() {
     const DEPTH: usize = 3_000;
-    let mut src = String::with_capacity(DEPTH * 18 + 32);
-    src.push_str("match r: block");
-    for _ in 0..DEPTH {
-        src.push_str(" { contains block");
+    let mut current = StructuralMatch {
+        element: MatchElement::Node,
+        kinds: vec![KindBits::from(1_u16)],
+        line_spatial: LineSpatialFilter::Any,
+        tests: Vec::new(),
+        edges: Vec::new(),
+        capture: CaptureMode::Local,
+    };
+    for step in 0..DEPTH {
+        let capture = if step + 1 == DEPTH {
+            CaptureMode::Project
+        } else {
+            CaptureMode::Local
+        };
+        current = StructuralMatch {
+            element: MatchElement::Node,
+            kinds: vec![KindBits::from(1_u16)],
+            line_spatial: LineSpatialFilter::Any,
+            tests: Vec::new(),
+            edges: vec![StructuralEdge {
+                navigation: Navigation::Descendant,
+                through: EdgePath::Direct,
+                seal: Seal::Exists,
+                key: EdgeKey::Unkeyed,
+                target: current,
+            }],
+            capture,
+        };
     }
-    for _ in 0..DEPTH {
-        src.push_str(" }");
-    }
-    src.push_str("; emit r;");
 
     let vocab = KindVocabulary {
         grammar: Vec::new(),
@@ -326,24 +426,28 @@ fn depth_3000_nested_descendant_and_bounded_chains_lower_linearly() {
         fixed: Vec::new(),
     };
     let lowerer = factory::new(Off);
-    let plan = lowerer
-        .lower_rule(
-            &parse_rule(&src),
+    let clause = MatchClause {
+        root: current,
+        extent: MatchExtent::Single,
+        conditions: Vec::new(),
+        or_groups: Vec::new(),
+        suppression: EmissionPolicy::Unconditional,
+    };
+    let finalized = lowerer
+        .finalize_clause(
+            clause,
+            vec![WordText::from("r")],
             &vocab,
             Count(8),
-            default_caps(MultiValuedFields::EMPTY),
+            MultiValuedFields::EMPTY,
         )
-        .expect("depth-3000 nested contains lowers iteratively");
+        .expect("depth-3000 nested contains finalizes iteratively");
     let mut depth = 0_usize;
-    let mut cursor = &plan.first.root;
+    let mut cursor = &finalized.root;
     while let Some(edge) = cursor.edges.first() {
         depth += 1;
         cursor = &edge.target;
     }
     assert_eq!(depth, DEPTH);
-    assert_eq!(plan.first.root.edges[0].key, EdgeKey::Unkeyed);
-    assert!(matches!(
-        MatchValue::Read(Count(0), MatchProperty::Start),
-        MatchValue::Read(..)
-    ));
+    assert_eq!(finalized.root.edges[0].key, EdgeKey::Unkeyed);
 }

@@ -1,6 +1,4 @@
-//! Allocations for structural and multi-stage plan lowering.
-#[path = "compare_plan/allocations_suite.rs"]
-pub(crate) mod compare_plan;
+//! Allocations for structural plan lowering and query building.
 #[path = "pattern_lower/allocations_suite.rs"]
 pub(crate) mod pattern_lower;
 #[path = "pattern_plan/allocations_suite.rs"]

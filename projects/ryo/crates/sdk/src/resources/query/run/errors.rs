@@ -9,10 +9,10 @@ pub enum RunError {
     /// A file entry in the batch had a blank path.
     #[error("batch source file path must not be blank")]
     BlankPath,
-    /// A query specification, rule entry, parameter name, or provider configuration failed validation.
+    /// A query specification, rule entry, or provider configuration failed validation.
     #[error("invalid query specification")]
     InvalidSpec,
-    /// RyoQL query planning, capability validation, or physical compilation rejected the query.
+    /// Query planning, capability validation, or physical compilation rejected the query.
     #[error("query compilation failed")]
     Compile,
     /// A parser, tree, or policy walk failure aborted batch evaluation.

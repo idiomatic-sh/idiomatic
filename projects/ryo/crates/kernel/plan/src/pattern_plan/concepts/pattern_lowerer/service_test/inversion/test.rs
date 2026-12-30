@@ -1,20 +1,28 @@
 //! Unit tests verifying sound `Up-Then-Fan-Out` root inversion and edge cases.
 
 use super::super as parent;
+use crate::compare_plan::concepts::compare_lowerer;
+use crate::pattern_lower;
 use crate::pattern_plan::concepts::pattern_lowerer::factory;
-use crate::pattern_plan::concepts::pattern_lowerer::interface::PatternLowererServicePort;
 use crate::pattern_plan::types::{
     CaptureMode, EdgeKey, EmissionPolicy, MatchExtent, MatchPlan, MatchProperty, MatchValue,
-    Navigation, PatternFault, PolicyScope, Seal, StructuralEdge, StructuralMatch,
+    Navigation, PolicyScope, Seal, StructuralEdge, StructuralMatch,
+};
+use crate::query_builder::concepts::builder as builder_core;
+use crate::query_builder::errors::QueryBuildError;
+use crate::query_builder::factory as qb_factory;
+use crate::query_builder::interface::QueryBuilderServicePort as _;
+use crate::query_builder::types::{
+    CaptureBinding, ContextAxis, ContextEdge, ContextPath, EdgeSeal, EmitExtent, FactCondition,
+    FactExpr, FactInlineTest, FactProperty, NodeAnchor, NodeTest, OrderComparison, QueryClause,
+    QueryEdgeKeySpec, QuerySpec, RuleArm, SuppressionPolicy, SuppressionScope,
 };
 use instrumentation::Off;
 use ryo_relations::description::types::{
     FieldCode, FieldWord, GrammarClosure, KindBits, KindVocabulary, KindWord, LanguageName,
-    MultiValuedFields, ProviderCapabilities,
+    MultiValuedFields, ProviderCapabilities, SyntaxProperty,
 };
 use ryo_relations::table::types::Count;
-use ryo_ryoql::pattern::interface::PatternServicePort as _;
-use ryo_ryoql::pattern::types::PatternLibrary;
 
 fn tree_vocab() -> (KindVocabulary, Count) {
     let vocabulary = KindVocabulary {
@@ -41,27 +49,32 @@ fn tree_vocab() -> (KindVocabulary, Count) {
     (vocabulary, Count(7))
 }
 
-fn lower_query(
-    query: &str,
+fn named(kind: &str, bind: &str) -> NodeAnchor {
+    let mut node = NodeAnchor::kind(kind);
+    node.node_bind = CaptureBinding::Named(bind.into());
+    node
+}
+
+fn build_spec(
+    spec: &QuerySpec,
     vocabulary: &KindVocabulary,
     node_count: Count,
     capabilities: ProviderCapabilities,
-) -> Result<MatchPlan, PatternFault> {
-    let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
-    let rule = parser.parse(query.into()).map_err(PatternFault::Syntax)?;
-    let lowerer = factory::new(Off);
-    lowerer.lower_rule(&rule, vocabulary, node_count, capabilities)
+) -> Result<MatchPlan, QueryBuildError> {
+    let pat = pattern_lower::factory::new(factory::new(Off), Off);
+    let cmp = compare_lowerer::factory::new(Off);
+    let builder = qb_factory::new(builder_core::factory::new(pat, cmp, Off), Off);
+    builder.build_match(spec, vocabulary, node_count, capabilities)
 }
 
-fn lower_ok(
-    query: &str,
+fn build_ok(
+    spec: &QuerySpec,
     vocabulary: &KindVocabulary,
     node_count: Count,
     capabilities: ProviderCapabilities,
     context: &str,
 ) -> MatchPlan {
-    match lower_query(query, vocabulary, node_count, capabilities) {
+    match build_spec(spec, vocabulary, node_count, capabilities) {
         Ok(plan) => plan,
         Err(err) => panic!("{context}: unexpected fault {err:?}"),
     }
@@ -89,20 +102,53 @@ fn capture_for_kind(root: &StructuralMatch, wanted: KindBits) -> CaptureMode {
     CaptureMode::Local
 }
 
+fn static_name_eq(value: &str) -> NodeTest {
+    NodeTest::Fact(FactInlineTest::Text {
+        property: SyntaxProperty::StaticName,
+        comparison: OrderComparison::Equal,
+        value: value.into(),
+    })
+}
+
+fn start_of(capture: &str) -> FactExpr {
+    FactExpr::read(capture, FactProperty::Start)
+}
+
 #[test]
 fn inverts_parent_up_then_fan_out_and_preserves_slots_extent_and_policy() {
     let (vocabulary, node_count) = tree_vocab();
     let caps = parent::default_caps(MultiValuedFields::EMPTY);
-    let query = r#"
-        match e: entry {
-            key: k: leaf,
-            parent c: container {
-                exists has sib: entry where sib.static_name = "type"
-            }
-        } where e.static_name != "skip" and c.start < k.start;
-        emit keyed(k, e) suppress attributes("allow-item", c);
-    "#;
-    let plan = lower_ok(query, &vocabulary, node_count, caps, "inverted plan");
+
+    let mut sib = named("entry", "sib");
+    sib.node_tests = vec![static_name_eq("type")];
+    let mut container = named("container", "c");
+    container.node_edges = vec![ContextEdge::direct(ContextAxis::Child, sib)];
+
+    let mut entry = named("entry", "e");
+    entry.node_edges = vec![
+        ContextEdge::direct(ContextAxis::Field("key".into()), named("leaf", "k")),
+        ContextEdge::direct(ContextAxis::Parent, container),
+    ];
+
+    let spec = QuerySpec::of(RuleArm::Emit {
+        clause: QueryClause {
+            conditions: vec![
+                FactCondition::ne(
+                    FactExpr::fact("e", SyntaxProperty::StaticName),
+                    FactExpr::literal("skip"),
+                ),
+                FactCondition::lt(start_of("c"), start_of("k")),
+            ],
+            ..QueryClause::matching(entry)
+        },
+        primary: "k".into(),
+        extent: EmitExtent::Keyed("e".into()),
+        suppression: SuppressionPolicy::Scoped {
+            argument: "allow-item".into(),
+            scope: SuppressionScope::Binding("c".into()),
+        },
+    });
+    let plan = build_ok(&spec, &vocabulary, node_count, caps, "inverted plan");
     let clause = &plan.first;
 
     assert_eq!(clause.root.kinds, [KindBits::from(2_u16)]);
@@ -143,19 +189,34 @@ fn inverts_parent_up_then_fan_out_and_preserves_slots_extent_and_policy() {
 fn inverts_multi_hop_parent_chain_all_the_way_to_grammar_root() {
     let (vocabulary, node_count) = tree_vocab();
     let caps = parent::default_caps(MultiValuedFields::EMPTY);
-    let query = r#"
-        match e: entry {
-            key: k: leaf,
-            parent container {
-                parent wrapper {
-                    parent doc
-                }
-            }
-        } where e.static_name = "info";
-        emit k;
-    "#;
-    let plan = lower_ok(
-        query,
+
+    let mut wrapper = NodeAnchor::kind("wrapper");
+    wrapper.node_edges = vec![ContextEdge::direct(
+        ContextAxis::Parent,
+        NodeAnchor::kind("doc"),
+    )];
+    let mut container = NodeAnchor::kind("container");
+    container.node_edges = vec![ContextEdge::direct(ContextAxis::Parent, wrapper)];
+    let mut entry = named("entry", "e");
+    entry.node_edges = vec![
+        ContextEdge::direct(ContextAxis::Field("key".into()), named("leaf", "k")),
+        ContextEdge::direct(ContextAxis::Parent, container),
+    ];
+
+    let spec = QuerySpec::of(RuleArm::Emit {
+        clause: QueryClause {
+            conditions: vec![FactCondition::eq(
+                FactExpr::fact("e", SyntaxProperty::StaticName),
+                FactExpr::literal("info"),
+            )],
+            ..QueryClause::matching(entry)
+        },
+        primary: "k".into(),
+        extent: EmitExtent::Primary,
+        suppression: SuppressionPolicy::None,
+    });
+    let plan = build_ok(
+        &spec,
         &vocabulary,
         node_count,
         caps,
@@ -165,31 +226,57 @@ fn inverts_multi_hop_parent_chain_all_the_way_to_grammar_root() {
     assert_eq!(root.kinds, [KindBits::from(0_u16)]);
     assert_eq!(root.edges.len(), 1);
     assert_eq!(root.edges[0].navigation, Navigation::Child);
-    let wrapper = &root.edges[0].target;
-    assert_eq!(wrapper.kinds, [KindBits::from(1_u16)]);
-    let container = &wrapper.edges[0].target;
-    assert_eq!(container.kinds, [KindBits::from(2_u16)]);
-    let entry = &container.edges[0].target;
-    assert_eq!(entry.kinds, [KindBits::from(3_u16)]);
-    assert_eq!(entry.capture, CaptureMode::Operand(Count(1)));
-    assert_eq!(entry.edges[0].navigation, Navigation::Field(FieldCode(1)));
-    assert_eq!(entry.edges[0].target.capture, CaptureMode::Project);
+    let wrapper_node = &root.edges[0].target;
+    assert_eq!(wrapper_node.kinds, [KindBits::from(1_u16)]);
+    let container_node = &wrapper_node.edges[0].target;
+    assert_eq!(container_node.kinds, [KindBits::from(2_u16)]);
+    let entry_node = &container_node.edges[0].target;
+    assert_eq!(entry_node.kinds, [KindBits::from(3_u16)]);
+    assert_eq!(entry_node.capture, CaptureMode::Operand(Count(1)));
+    assert_eq!(
+        entry_node.edges[0].navigation,
+        Navigation::Field(FieldCode(1))
+    );
+    assert_eq!(entry_node.edges[0].target.capture, CaptureMode::Project);
 }
 
 #[test]
 fn inverts_sibling_range_container_and_preserves_inferred_and_explicit_edge_keys() {
     let (vocabulary, node_count) = tree_vocab();
     let caps = parent::default_caps(MultiValuedFields::EMPTY);
-    let query = r#"
-        match p2: entry {
-            parent container,
-            last after p1: entry { key: n: leaf } by static_name,
-            key: b: leaf
-        } where p1.static_name != "skip";
-        emit keyed(n, b);
-    "#;
-    let plan = lower_ok(
-        query,
+
+    let mut p1 = named("entry", "p1");
+    p1.node_edges = vec![ContextEdge::direct(
+        ContextAxis::Field("key".into()),
+        named("leaf", "n"),
+    )];
+    let mut after_explicit = ContextEdge::direct(ContextAxis::After, p1.clone());
+    after_explicit.seal = EdgeSeal::Last;
+    after_explicit.key = QueryEdgeKeySpec::By {
+        sibling: "p1".into(),
+        owner: "p2".into(),
+        property: FactProperty::Fact(SyntaxProperty::StaticName),
+    };
+    let mut p2 = named("entry", "p2");
+    p2.node_edges = vec![
+        ContextEdge::direct(ContextAxis::Parent, NodeAnchor::kind("container")),
+        after_explicit,
+        ContextEdge::direct(ContextAxis::Field("key".into()), named("leaf", "b")),
+    ];
+    let explicit_spec = QuerySpec::of(RuleArm::Emit {
+        clause: QueryClause {
+            conditions: vec![FactCondition::ne(
+                FactExpr::fact("p1", SyntaxProperty::StaticName),
+                FactExpr::literal("skip"),
+            )],
+            ..QueryClause::matching(p2)
+        },
+        primary: "n".into(),
+        extent: EmitExtent::Keyed("b".into()),
+        suppression: SuppressionPolicy::None,
+    });
+    let plan = build_ok(
+        &explicit_spec,
         &vocabulary,
         node_count,
         caps,
@@ -197,14 +284,32 @@ fn inverts_sibling_range_container_and_preserves_inferred_and_explicit_edge_keys
     );
     let root = &plan.first.root;
     assert_eq!(root.kinds, [KindBits::from(2_u16)]);
-    let p2 = &root.edges[0].target;
-    let after_edge = after_edge_on(p2, "after edge preserved");
+    let p2_node = &root.edges[0].target;
+    let after_edge = after_edge_on(p2_node, "after edge preserved");
     assert_eq!(after_edge.seal, Seal::Last);
     assert!(matches!(after_edge.key, EdgeKey::Equal { .. }));
     assert_eq!(plan.first.extent, MatchExtent::Keyed(Count(1)));
 
-    let inferred_plan = lower_ok(
-        "match p2: entry { parent container, after p1: entry { key: n: leaf }, key: b: leaf } where n.static_name = b.static_name; emit n;",
+    let mut p2_inf = named("entry", "p2");
+    p2_inf.node_edges = vec![
+        ContextEdge::direct(ContextAxis::Parent, NodeAnchor::kind("container")),
+        ContextEdge::direct(ContextAxis::After, p1),
+        ContextEdge::direct(ContextAxis::Field("key".into()), named("leaf", "b")),
+    ];
+    let inferred_spec = QuerySpec::of(RuleArm::Emit {
+        clause: QueryClause {
+            conditions: vec![FactCondition::eq(
+                FactExpr::fact("n", SyntaxProperty::StaticName),
+                FactExpr::fact("b", SyntaxProperty::StaticName),
+            )],
+            ..QueryClause::matching(p2_inf)
+        },
+        primary: "n".into(),
+        extent: EmitExtent::Primary,
+        suppression: SuppressionPolicy::None,
+    });
+    let inferred_plan = build_ok(
+        &inferred_spec,
         &vocabulary,
         node_count,
         caps,
@@ -219,8 +324,32 @@ fn inverts_sibling_range_container_and_preserves_inferred_and_explicit_edge_keys
 fn inverts_self_acyclic_ancestor_and_blocks_unsafe_ancestors_and_joins() {
     let (mut vocabulary, node_count) = tree_vocab();
     let caps = parent::default_caps(MultiValuedFields::EMPTY);
-    let anc_plan = lower_ok(
-        r#"match e: entry { value: v: leaf, ancestor doc { has container { exists has flag: entry where flag.static_name = "spec" } } } where e.static_name != "skip"; emit v;"#,
+
+    let mut flag = named("entry", "flag");
+    flag.node_tests = vec![static_name_eq("spec")];
+    let mut anc_container = NodeAnchor::kind("container");
+    anc_container.node_edges = vec![ContextEdge::direct(ContextAxis::Child, flag)];
+    let mut anc_doc = NodeAnchor::kind("doc");
+    anc_doc.node_edges = vec![ContextEdge::direct(ContextAxis::Child, anc_container)];
+    let mut e_anc = named("entry", "e");
+    e_anc.node_edges = vec![
+        ContextEdge::direct(ContextAxis::Field("value".into()), named("leaf", "v")),
+        ContextEdge::direct(ContextAxis::Ancestor, anc_doc.clone()),
+    ];
+    let anc_spec = QuerySpec::of(RuleArm::Emit {
+        clause: QueryClause {
+            conditions: vec![FactCondition::ne(
+                FactExpr::fact("e", SyntaxProperty::StaticName),
+                FactExpr::literal("skip"),
+            )],
+            ..QueryClause::matching(e_anc.clone())
+        },
+        primary: "v".into(),
+        extent: EmitExtent::Primary,
+        suppression: SuppressionPolicy::None,
+    });
+    let anc_plan = build_ok(
+        &anc_spec,
         &vocabulary,
         node_count,
         caps,
@@ -237,8 +366,20 @@ fn inverts_self_acyclic_ancestor_and_blocks_unsafe_ancestors_and_joins() {
         children: vec![3, 4],
         descendants: vec![3, 4],
     }];
-    let acyclic_plan = lower_ok(
-        r#"match e: entry { ancestor branch { has sib: entry where sib.static_name = "flag" } }; emit e;"#,
+    let mut branch_sib = named("entry", "sib");
+    branch_sib.node_tests = vec![static_name_eq("flag")];
+    let mut branch = NodeAnchor::kind("branch");
+    branch.node_edges = vec![ContextEdge::direct(ContextAxis::Child, branch_sib)];
+    let mut e_branch = named("entry", "e");
+    e_branch.node_edges = vec![ContextEdge::direct(ContextAxis::Ancestor, branch)];
+    let acyclic_spec = QuerySpec::of(RuleArm::Emit {
+        clause: QueryClause::matching(e_branch),
+        primary: "e".into(),
+        extent: EmitExtent::Primary,
+        suppression: SuppressionPolicy::None,
+    });
+    let acyclic_plan = build_ok(
+        &acyclic_spec,
         &vocabulary,
         node_count,
         caps,
@@ -246,53 +387,181 @@ fn inverts_self_acyclic_ancestor_and_blocks_unsafe_ancestors_and_joins() {
     );
     assert_eq!(acyclic_plan.first.root.kinds, [KindBits::from(5_u16)]);
 
-    for (label, query) in [
+    let mut doc_with_c = NodeAnchor::kind("doc");
+    doc_with_c.node_edges = vec![ContextEdge::direct(
+        ContextAxis::Child,
+        named("container", "c"),
+    )];
+    let mut first_anc_edge = ContextEdge::direct(ContextAxis::Ancestor, doc_with_c);
+    first_anc_edge.seal = EdgeSeal::First;
+    let mut e_first = named("entry", "e");
+    e_first.node_edges = vec![first_anc_edge];
+
+    let mut doc_plain = NodeAnchor::kind("doc");
+    doc_plain.node_edges = vec![ContextEdge::direct(
+        ContextAxis::Child,
+        NodeAnchor::kind("container"),
+    )];
+    let mut e_nearest = named("entry", "e");
+    e_nearest.node_edges = vec![ContextEdge::direct(ContextAxis::Nearest, doc_plain.clone())];
+
+    let mut outside_edge = ContextEdge::direct(ContextAxis::Ancestor, doc_plain);
+    outside_edge.path = ContextPath::Outside(vec!["stop".into()]);
+    let mut e_outside = named("entry", "e");
+    e_outside.node_edges = vec![outside_edge];
+
+    let mut cyclic_sib = named("entry", "sib");
+    cyclic_sib.node_tests = vec![static_name_eq("type")];
+    let mut cyclic_container = NodeAnchor::kind("container");
+    cyclic_container.node_edges = vec![ContextEdge::direct(ContextAxis::Child, cyclic_sib.clone())];
+    let mut e_cyclic = named("entry", "e");
+    e_cyclic.node_edges = vec![ContextEdge::direct(ContextAxis::Ancestor, cyclic_container)];
+
+    let mut prop = named("entry", "prop");
+    prop.node_tests = vec![NodeTest::Join {
+        other: "req".into(),
+        other_prop: FactProperty::Fact(SyntaxProperty::StringDecoded),
+        self_prop: FactProperty::Fact(SyntaxProperty::StaticName),
+        comparison: OrderComparison::Equal,
+    }];
+    let mut absent_prop = ContextEdge::direct(ContextAxis::Child, prop);
+    absent_prop.seal = EdgeSeal::Absent;
+    let mut join_sib = named("entry", "sib");
+    join_sib.node_edges = vec![absent_prop];
+    let mut join_container = NodeAnchor::kind("container");
+    join_container.node_edges = vec![ContextEdge::direct(ContextAxis::Child, join_sib)];
+    let mut e_join = named("entry", "e");
+    e_join.node_edges = vec![
+        ContextEdge::direct(ContextAxis::Field("value".into()), named("leaf", "req")),
+        ContextEdge::direct(ContextAxis::Parent, join_container),
+    ];
+
+    let mut lit_leaf = named("leaf", "k");
+    lit_leaf.node_tests = vec![NodeTest::Text("example".into())];
+    let mut lit_container = NodeAnchor::kind("container");
+    lit_container.node_edges = vec![ContextEdge::direct(ContextAxis::Child, cyclic_sib)];
+    let mut e_lit = named("entry", "e");
+    e_lit.node_edges = vec![
+        ContextEdge::direct(ContextAxis::Field("key".into()), lit_leaf),
+        ContextEdge::direct(ContextAxis::Parent, lit_container),
+    ];
+
+    let cases = [
         (
             "first with capture stays uninverted",
-            "match e: entry { first ancestor doc { has c: container } } where c.start < e.start; emit e;",
+            QuerySpec::of(RuleArm::Emit {
+                clause: QueryClause {
+                    conditions: vec![FactCondition::lt(start_of("c"), start_of("e"))],
+                    ..QueryClause::matching(e_first)
+                },
+                primary: "e".into(),
+                extent: EmitExtent::Primary,
+                suppression: SuppressionPolicy::None,
+            }),
         ),
         (
             "nearest stays uninverted",
-            "match e: entry { nearest doc { has container } }; emit e;",
+            QuerySpec::of(RuleArm::Emit {
+                clause: QueryClause::matching(e_nearest),
+                primary: "e".into(),
+                extent: EmitExtent::Primary,
+                suppression: SuppressionPolicy::None,
+            }),
         ),
         (
             "outside ancestor stays uninverted",
-            "match e: entry { ancestor outside(stop) doc { has container } }; emit e;",
+            QuerySpec::of(RuleArm::Emit {
+                clause: QueryClause::matching(e_outside),
+                primary: "e".into(),
+                extent: EmitExtent::Primary,
+                suppression: SuppressionPolicy::None,
+            }),
         ),
         (
             "cyclic ancestor stays uninverted",
-            r#"match e: entry { ancestor container { has sib: entry where sib.static_name = "type" } }; emit e;"#,
+            QuerySpec::of(RuleArm::Emit {
+                clause: QueryClause::matching(e_cyclic),
+                primary: "e".into(),
+                extent: EmitExtent::Primary,
+                suppression: SuppressionPolicy::None,
+            }),
         ),
         (
             "upper join stays uninverted",
-            "match e: entry { value: req: leaf, parent container { has sib: entry { not exists has prop: entry where prop.static_name = req.string_decoded } } }; emit req;",
+            QuerySpec::of(RuleArm::Emit {
+                clause: QueryClause::matching(e_join),
+                primary: "req".into(),
+                extent: EmitExtent::Primary,
+                suppression: SuppressionPolicy::None,
+            }),
         ),
         (
             "direct field literal stays on entry",
-            r#"match e: entry { key: k: leaf where k.text = "example", parent container { exists has sib: entry where sib.static_name = "type" } }; emit k;"#,
+            QuerySpec::of(RuleArm::Emit {
+                clause: QueryClause::matching(e_lit),
+                primary: "k".into(),
+                extent: EmitExtent::Primary,
+                suppression: SuppressionPolicy::None,
+            }),
         ),
         (
             "selective root ancestor stays on entry",
-            r#"match e: entry { value: v: leaf, ancestor doc { has container { exists has flag: entry where flag.static_name = "spec" } } } where e.static_name = "allOf"; emit v;"#,
+            QuerySpec::of(RuleArm::Emit {
+                clause: QueryClause {
+                    conditions: vec![FactCondition::eq(
+                        FactExpr::fact("e", SyntaxProperty::StaticName),
+                        FactExpr::literal("allOf"),
+                    )],
+                    ..QueryClause::matching(e_anc)
+                },
+                primary: "v".into(),
+                extent: EmitExtent::Primary,
+                suppression: SuppressionPolicy::None,
+            }),
         ),
-    ] {
-        let plan = lower_ok(query, &vocabulary, node_count, caps, label);
+    ];
+    for (label, spec) in &cases {
+        let plan = build_ok(spec, &vocabulary, node_count, caps, label);
         assert_eq!(plan.first.root.kinds, [KindBits::from(3_u16)], "{label}");
     }
 
+    let mut bad_doc = NodeAnchor::kind("doc");
+    bad_doc.node_edges = vec![ContextEdge::direct(
+        ContextAxis::Contains,
+        NodeAnchor::kind("leaf"),
+    )];
+    let mut e_bad = named("entry", "e");
+    e_bad.node_edges = vec![ContextEdge::direct(ContextAxis::Ancestor, bad_doc)];
+    let bad_spec = QuerySpec::of(RuleArm::Emit {
+        clause: QueryClause::matching(e_bad),
+        primary: "e".into(),
+        extent: EmitExtent::Primary,
+        suppression: SuppressionPolicy::None,
+    });
     assert!(matches!(
-        lower_query(
-            "match e: entry { ancestor doc { contains leaf } }; emit e;",
-            &vocabulary,
-            node_count,
-            caps,
-        ),
-        Err(PatternFault::Element)
+        build_spec(&bad_spec, &vocabulary, node_count, caps),
+        Err(QueryBuildError::Pattern(_))
     ));
 
     let multi_caps = parent::default_caps(MultiValuedFields::EMPTY | FieldCode::from(3_u16));
-    let multi_plan = lower_ok(
-        "match e: entry { parent container { params: n: leaf } } where n.start < e.start; emit n;",
+    let mut multi_container = NodeAnchor::kind("container");
+    multi_container.node_edges = vec![ContextEdge::direct(
+        ContextAxis::Field("params".into()),
+        named("leaf", "n"),
+    )];
+    let mut e_multi = named("entry", "e");
+    e_multi.node_edges = vec![ContextEdge::direct(ContextAxis::Parent, multi_container)];
+    let multi_spec = QuerySpec::of(RuleArm::Emit {
+        clause: QueryClause {
+            conditions: vec![FactCondition::lt(start_of("n"), start_of("e"))],
+            ..QueryClause::matching(e_multi)
+        },
+        primary: "n".into(),
+        extent: EmitExtent::Primary,
+        suppression: SuppressionPolicy::None,
+    });
+    let multi_plan = build_ok(
+        &multi_spec,
         &vocabulary,
         node_count,
         multi_caps,
@@ -300,8 +569,24 @@ fn inverts_self_acyclic_ancestor_and_blocks_unsafe_ancestors_and_joins() {
     );
     assert_eq!(multi_plan.first.root.kinds, [KindBits::from(3_u16)]);
 
-    let single_plan = lower_ok(
-        "match e: entry { parent container { single: n: leaf } } where n.start < e.start; emit n;",
+    let mut single_container = NodeAnchor::kind("container");
+    single_container.node_edges = vec![ContextEdge::direct(
+        ContextAxis::Field("single".into()),
+        named("leaf", "n"),
+    )];
+    let mut e_single = named("entry", "e");
+    e_single.node_edges = vec![ContextEdge::direct(ContextAxis::Parent, single_container)];
+    let single_spec = QuerySpec::of(RuleArm::Emit {
+        clause: QueryClause {
+            conditions: vec![FactCondition::lt(start_of("n"), start_of("e"))],
+            ..QueryClause::matching(e_single)
+        },
+        primary: "n".into(),
+        extent: EmitExtent::Primary,
+        suppression: SuppressionPolicy::None,
+    });
+    let single_plan = build_ok(
+        &single_spec,
         &vocabulary,
         node_count,
         multi_caps,

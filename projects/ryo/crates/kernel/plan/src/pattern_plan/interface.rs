@@ -1,21 +1,23 @@
-//! Admission of structural queries against one provider.
-use super::types::{MatchPlan, PatternFault};
+//! Admission of typed structural queries against one provider.
+
+use super::types::MatchPlan;
+use crate::query_builder::errors::QueryBuildError;
+use crate::query_builder::types::QuerySpec;
 use ryo_relations::description::types::{KindVocabulary, ProviderCapabilities};
 use ryo_relations::table::types::Count;
-use ryo_ryoql::query_tokens::types::QueryView;
 
-/// Compile one query to vocabulary-bound patterns.
+/// Compile one typed structural query to vocabulary-bound canonical patterns.
 pub trait PatternPlanServicePort: Send + Sync {
-    /// Read and resolve a structural rule using provider capabilities.
+    /// Compile a typed `QuerySpec` into a vocabulary-bound `MatchPlan` using provider capabilities.
     ///
     /// # Errors
     ///
-    /// Refuses malformed patterns, unknown words, unsupported properties, Cartesian scans, and invalid captures.
+    /// Refuses unknown kinds/fields, unsupported properties, Cartesian scans, and invalid captures.
     fn lower_with_capabilities(
         &self,
-        source: QueryView<'_>,
+        spec: &QuerySpec,
         vocabulary: &KindVocabulary,
         node_count: Count,
         capabilities: ProviderCapabilities,
-    ) -> Result<MatchPlan, PatternFault>;
+    ) -> Result<MatchPlan, QueryBuildError>;
 }

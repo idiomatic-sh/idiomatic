@@ -14,8 +14,8 @@ use crate::pattern_plan::types::{
     Comparison, MatchCondition, MatchElement, MatchValue, OrBranches, Series,
 };
 use ryo_relations::cells::types::Integer;
+use ryo_relations::description::types::WordText;
 use ryo_relations::table::types::Count;
-use ryo_ryoql::query_tokens::types::WordText;
 
 /// Apply a finished unary `FactExpr` operator with O(1) compile-time domain validation.
 fn finish_unary_fact(

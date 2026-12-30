@@ -22,9 +22,8 @@ use crate::pattern_lower::interface::PatternLowerServicePort;
 use crate::pattern_plan::types::MatchExtent;
 use instrumentation::Instruments;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
-use ryo_relations::description::types::{KindVocabulary, ProviderCapabilities};
+use ryo_relations::description::types::{KindVocabulary, ProviderCapabilities, WordText};
 use ryo_relations::table::types::Count;
-use ryo_ryoql::query_tokens::types::WordText;
 
 /// Extract the root capture binding status of `shape`.
 fn root_capture_slice(shape: &Shape) -> RootCapture<'_> {

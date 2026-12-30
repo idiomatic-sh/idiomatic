@@ -11,8 +11,8 @@ use ryo_plan::compare_plan::types::{
     CompareBindingPlan, CompareCellType, CompareClause, CompareColumnRef, CompareEmitAnchor,
     ComparePlan, ComparePredicate,
 };
+use ryo_relations::description::types::WordText;
 use ryo_relations::table::types::Count;
-use ryo_ryoql::query_tokens::types::WordText;
 use std::hint;
 
 /// Measure steady-state Stage-2 comparison execution within a tight allocation budget.
@@ -21,13 +21,7 @@ fn measure_compare() {
     let svc = compare_factory::new(
         compiler::factory::new(Off),
         compare_compiler::factory::new(
-            ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(
-                ryo_plan::pattern_lower::factory::new(
-                    ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-                    Off,
-                ),
-                Off,
-            ),
+            ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(Off),
             Off,
         ),
         compare_executor::factory::new(Off),

@@ -6,9 +6,7 @@ use ryo_language::ProviderCapabilities;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_operators::compare::schema::{CompareProgram, ExtractProgram};
 use ryo_operators::direct_match::schema::DirectProgram;
-use ryo_plan::compare_plan::types::{
-    CompareCellType, ComparePlan, ExtractPlan, ParameterBindings, QueryPlan,
-};
+use ryo_plan::compare_plan::types::{CompareCellType, ComparePlan, ExtractPlan, QueryPlan};
 use ryo_plan::pattern_plan::types::MatchPlan;
 use ryo_plan::query_builder::types::{MultiQuerySpec, QuerySpec};
 
@@ -27,10 +25,6 @@ pub(crate) struct CompileProviderId(pub(crate) Box<str>);
 /// Canonical rule identifier submitted for compilation.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct CompileRuleName(pub(crate) Box<str>);
-
-/// RyoQL rule source text submitted for compilation.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct CompileRuleSource(pub(crate) Box<str>);
 
 /// Execution setting key baked into derived pack fingerprints.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -126,28 +120,8 @@ pub(crate) struct ProviderCompileMeta {
     pub(crate) vocab: WalkVocabulary,
     /// Compile-time capability contract of the bound provider.
     pub(crate) capabilities: ProviderCapabilities,
-    /// Canonical module settings baked into derived cache fingerprints.
-    pub(crate) module_settings: Vec<CompileSetting>,
     /// Reserved built-in `files` relation and column identifiers.
     pub(crate) builtin_files: BuiltinFilesSchemaNames,
-}
-
-/// One RyoQL rule name and source string submitted for Stage-1 pack compilation.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct StageOneRuleSource {
-    /// Canonical rule identifier.
-    pub(crate) rule_name: CompileRuleName,
-    /// RyoQL rule source text.
-    pub(crate) rule_source: CompileRuleSource,
-}
-
-/// Input compiling a Stage-1 pack from RyoQL rule sources and settings.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct CompileStageOneInput {
-    /// Ordered rule sources lowered and compiled into the pack.
-    pub(crate) rules: Vec<StageOneRuleSource>,
-    /// Ordered key-value execution settings affecting semantics.
-    pub(crate) settings: Vec<CompileSetting>,
 }
 
 /// Input compiling a Stage-1 pack directly from pre-lowered [`MatchPlan`]s.
@@ -198,26 +172,6 @@ pub(crate) struct CompiledStageOneData {
     pub(crate) kind_count: CompiledKindCount,
     /// Ordered vocabulary syntax kind names indexed by `KindBits`.
     pub(crate) kind_names: Box<[CompiledKindName]>,
-}
-
-/// One multi-file rule source with per-rule parameter bindings.
-#[derive(Clone, Debug)]
-pub(crate) struct MultiRuleSourceInput {
-    /// Canonical rule identifier.
-    pub(crate) rule_name: CompileRuleName,
-    /// RyoQL rule source text.
-    pub(crate) rule_source: CompileRuleSource,
-    /// Per-rule static parameter bindings.
-    pub(crate) bindings: ParameterBindings,
-}
-
-/// Input compiling a fused multi-rule 2-stage pack from RyoQL rule sources.
-#[derive(Clone, Debug)]
-pub(crate) struct CompileMultiPackInput {
-    /// Ordered multi-file rule sources and parameter bindings.
-    pub(crate) rules: Vec<MultiRuleSourceInput>,
-    /// Expected caller-hosted relation schemas validated before Stage-2 execution.
-    pub(crate) expected_hosted: Vec<ExpectedHostedSpec>,
 }
 
 /// Input compiling a 2-stage executable directly from pre-lowered plans.

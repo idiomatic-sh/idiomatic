@@ -1,7 +1,7 @@
 //! Single-pass O(S) `PatternTreeSummary` construction and pure key-analysis queries.
 
 use super::super::types::KeyIndexability;
-use super::scalar_domain;
+use super::keys_match;
 use crate::pattern_plan::concepts::lowerer_keys::types::{
     ActiveBindRun, CacheScanGraph, EdgeNodeId, EdgeTargetId, InlineJoinFound, KeyableEdgeNode,
     NonBindDepth, ParentEdgeSlot, PathFanout, PatternTreeSummary, RawSlotBinding, RefNode,
@@ -360,7 +360,7 @@ pub(super) fn find_inline_join(
         };
         if self_prop != other_prop
             || *self_prop == MatchProperty::FieldIndex
-            || scalar_domain::key_indexability(*self_prop) != KeyIndexability::Indexable
+            || keys_match::key_indexability(*self_prop) != KeyIndexability::Indexable
             || !owner_set.contains(other_slot)
         {
             continue;
@@ -409,7 +409,7 @@ fn shape_inline_eq_join(shape: &StructuralMatch) -> SeenRef {
                 ..
             } if self_prop == other_prop
                 && *self_prop != MatchProperty::FieldIndex
-                && scalar_domain::key_indexability(*self_prop) == KeyIndexability::Indexable =>
+                && keys_match::key_indexability(*self_prop) == KeyIndexability::Indexable =>
             {
                 found = SeenRef::Yes;
             }

@@ -6,10 +6,10 @@ use ryo_engine::inbound::use_cases::query::interface::{
     FileLoaderServicePort, QuerySinkServicePort, QueryUseCase,
 };
 use ryo_engine::inbound::use_cases::query::types::{
-    AdapterIdentifier, BatchBytes, BatchCache, BatchPath, CompilePackRequest, CompiledPack,
-    ExecutionWorkers, FileContextMeta, FileDelivery, FileHitChunk, FileIndex, FileModulePath,
-    LoadedSourceFile, ProfileRecording, QueryRequest, QuerySettings, RuleName, RuleSourceEntry,
-    RuleSourceText, ScreeningPolicy, SourceFile,
+    AdapterIdentifier, BatchBytes, BatchCache, BatchPath, BuiltRuleEntry, CompilePackRequest,
+    CompiledPack, ExecutionWorkers, FileContextMeta, FileDelivery, FileHitChunk, FileIndex,
+    FileModulePath, LoadedSourceFile, ProfileRecording, QueryRequest, QuerySettings, RuleName,
+    ScreeningPolicy, SourceFile,
 };
 use ryo_language::author::types::{ByteSlice, FixedNames};
 use ryo_language::connection::concepts::vocabulary::types::{
@@ -40,6 +40,9 @@ use ryo_language::{
     FieldCode, Flag, KindBits, MultiValuedFields, NameText, Offset, ProviderCapabilities,
     RawNameNormalization, StringDecodedSource, SyntaxAcceptance, SyntaxProperty,
     SyntaxPropertyMask,
+};
+use ryo_plan::query_builder::types::{
+    CaptureBinding, EmitExtent, NodeAnchor, QueryClause, QuerySpec, RuleArm, SuppressionPolicy,
 };
 
 /// Opaque node handle for [`StubTree`].
@@ -275,10 +278,17 @@ impl QuerySinkServicePort for StubSink {
 
 /// Compile the standard single-rule pack matching root `item` nodes.
 pub(crate) fn compile_stub_pack(workflow: &impl QueryUseCase) -> Result<CompiledPack, QueryError> {
-    workflow.compile(CompilePackRequest::FromSources {
-        rules: vec![RuleSourceEntry {
+    let mut root = NodeAnchor::kind("item");
+    root.node_bind = CaptureBinding::Named("x".into());
+    workflow.compile(CompilePackRequest::FromBuilt {
+        rules: vec![BuiltRuleEntry {
             name: RuleName(Box::from("r0")),
-            source: RuleSourceText(Box::from("match x: item; emit x;")),
+            spec: QuerySpec::of(RuleArm::Emit {
+                clause: QueryClause::matching(root),
+                primary: "x".into(),
+                extent: EmitExtent::Primary,
+                suppression: SuppressionPolicy::None,
+            }),
         }],
         settings: Vec::new(),
     })
@@ -314,7 +324,6 @@ pub(crate) fn workflow_with(
         workers: ExecutionWorkers::Single,
         cache: BatchCache::Off,
         screening: ScreeningPolicy::Screened,
-        modules: Vec::new(),
     };
     Ok(ryo_engine::factory::new(
         settings,

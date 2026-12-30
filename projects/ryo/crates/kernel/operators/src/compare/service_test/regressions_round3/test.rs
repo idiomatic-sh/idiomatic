@@ -9,14 +9,17 @@ use ryo_language::{Count, KindBits};
 use ryo_plan::compare_plan::types::{
     CompareBindingPlan, CompareCellType, CompareClause, CompareColumnRef, CompareComparison,
     CompareEmitAnchor, CompareExpr, ComparePlan, ComparePredicate, ExtractClause,
-    ExtractColumnPlan, ExtractExpr, ExtractPlan, ParameterBindings, RelationColumnSchema,
-    RelationSchema,
+    ExtractColumnPlan, ExtractExpr, ExtractPlan, RelationColumnSchema, RelationSchema,
 };
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EmissionPolicy, MatchClause, MatchElement, MatchExtent, MatchValue,
     StructuralMatch,
 };
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_plan::query_builder::types::{
+    CompareBindingSpec, CompareClauseSpec, CompareDistinctSpec, ComparePredSpec, CompareValueExpr,
+    FactComparison, OrderComparison,
+};
+use ryo_relations::description::types::WordText;
 
 fn lr_schemas() -> [RelationSchema; 2] {
     [
@@ -97,17 +100,70 @@ fn make_keyed_rows(prefix: &str, key: &str, num: i64, count: usize) -> Vec<Compa
         .collect()
 }
 
+fn lr_inner_clause() -> CompareClauseSpec {
+    let mut clause = CompareClauseSpec::clause(
+        vec![
+            CompareBindingSpec::bind("a", "left_rows"),
+            CompareBindingSpec::bind("b", "right_rows"),
+        ],
+        ComparePredSpec::eq(
+            CompareValueExpr::col("a", "k"),
+            CompareValueExpr::col("b", "k"),
+        ),
+        "a",
+        "file",
+    );
+    clause.compare_fields.push(support::emit_field(
+        "other",
+        CompareValueExpr::col("b", "file"),
+    ));
+    clause
+}
+
+fn lr_filtered_semi_clause() -> CompareClauseSpec {
+    CompareClauseSpec::clause(
+        vec![
+            CompareBindingSpec::bind("a", "left_rows"),
+            CompareBindingSpec::bind("b", "right_rows"),
+        ],
+        ComparePredSpec::conjunction(
+            ComparePredSpec::eq(
+                CompareValueExpr::col("a", "k"),
+                CompareValueExpr::col("b", "k"),
+            ),
+            support::cmp_pred(
+                CompareValueExpr::col("a", "n"),
+                FactComparison::Less,
+                CompareValueExpr::col("b", "n"),
+            ),
+        ),
+        "a",
+        "file",
+    )
+}
+
+fn lr_residual_sub_pred(op: FactComparison) -> ComparePredSpec {
+    ComparePredSpec::conjunction(
+        ComparePredSpec::eq(
+            CompareValueExpr::col("b", "k"),
+            CompareValueExpr::col("a", "k"),
+        ),
+        support::cmp_pred(
+            CompareValueExpr::col("b", "n"),
+            op,
+            CompareValueExpr::col("a", "n"),
+        ),
+    )
+}
+
 /// R2-P0-11: filtered semi-joins early-break, dedup collapses chain blowup, `GroupCount` keeps exact multiplicity.
 #[test]
 fn round3_semi_join_dedup_and_group_count_multiplicity() {
     let schemas = lr_schemas();
     let svc = support::make_compare_service();
-    let empty = ParameterBindings::empty();
 
-    let q_semi =
-        "compare a in left_rows, b in right_rows where a.k = b.k and a.n < b.n; emit a.file;";
     let prog_semi = svc
-        .compile(&[support::plan_compare(q_semi, &schemas, &empty)])
+        .compile(&[support::plan_compare(lr_filtered_semi_clause(), &schemas)])
         .expect("compile filtered semi-join");
     let semi_hits = svc
         .execute(
@@ -133,9 +189,20 @@ fn round3_semi_join_dedup_and_group_count_multiplicity() {
         "filtered semi-join emits 200 rows, not 40,000"
     );
 
-    let q_cnt = "compare a in left_rows where count(b in right_rows where b.k = a.k and b.n > a.n) = 3; emit a.file;";
+    let c_cnt = CompareClauseSpec::clause(
+        vec![CompareBindingSpec::bind("a", "left_rows")],
+        ComparePredSpec::count(
+            CompareBindingSpec::bind("b", "right_rows"),
+            CompareDistinctSpec::AllRows,
+            lr_residual_sub_pred(FactComparison::Greater),
+            OrderComparison::Equal,
+            CompareValueExpr::int(3),
+        ),
+        "a",
+        "file",
+    );
     let prog_cnt = svc
-        .compile(&[support::plan_compare(q_cnt, &schemas, &empty)])
+        .compile(&[support::plan_compare(c_cnt, &schemas)])
         .expect("compile residual group-count");
     let cnt_hits = svc
         .execute(
@@ -172,10 +239,10 @@ fn round3_semi_join_dedup_and_group_count_multiplicity() {
         "deduped bucket preserves exact AllRows multiplicity of 3"
     );
 
-    assert_round3_three_way_dedup_chain(&svc, &empty);
+    assert_round3_three_way_dedup_chain(&svc);
 }
 
-fn assert_round3_three_way_dedup_chain(svc: &impl CompareServicePort, empty: &ParameterBindings) {
+fn assert_round3_three_way_dedup_chain(svc: &impl CompareServicePort) {
     let chain_schemas = [
         support::rel_schema("rel_a", &[("k", CompareCellType::Text)]),
         support::rel_schema(
@@ -190,10 +257,27 @@ fn assert_round3_three_way_dedup_chain(svc: &impl CompareServicePort, empty: &Pa
             ],
         ),
     ];
-    let q_chain =
-        "compare a in rel_a, b in rel_b, c in rel_c where a.k = b.k and b.m = c.m; emit c.file;";
+    let c_chain = CompareClauseSpec::clause(
+        vec![
+            CompareBindingSpec::bind("a", "rel_a"),
+            CompareBindingSpec::bind("b", "rel_b"),
+            CompareBindingSpec::bind("c", "rel_c"),
+        ],
+        ComparePredSpec::conjunction(
+            ComparePredSpec::eq(
+                CompareValueExpr::col("a", "k"),
+                CompareValueExpr::col("b", "k"),
+            ),
+            ComparePredSpec::eq(
+                CompareValueExpr::col("b", "m"),
+                CompareValueExpr::col("c", "m"),
+            ),
+        ),
+        "c",
+        "file",
+    );
     let prog_chain = svc
-        .compile(&[support::plan_compare(q_chain, &chain_schemas, empty)])
+        .compile(&[support::plan_compare(c_chain, &chain_schemas)])
         .expect("compile 3-way chain");
     let chain_hits = svc
         .execute(
@@ -237,12 +321,9 @@ fn assert_round3_three_way_dedup_chain(svc: &impl CompareServicePort, empty: &Pa
 fn round3_enforces_join_and_bucket_explosion_budget() {
     let schemas = lr_schemas();
     let svc = support::make_compare_service();
-    let empty = ParameterBindings::empty();
 
-    let q_inner =
-        "compare a in left_rows, b in right_rows where a.k = b.k; emit a.file (other = b.file);";
     let prog_inner = svc
-        .compile(&[support::plan_compare(q_inner, &schemas, &empty)])
+        .compile(&[support::plan_compare(lr_inner_clause(), &schemas)])
         .expect("compile inner join");
     let big_left: Vec<CompareRow> = (0_usize..600_usize)
         .map(|idx| {
@@ -274,9 +355,17 @@ fn round3_enforces_join_and_bucket_explosion_budget() {
         "degenerate 600x600 runtime constant-key inner join fails with JoinExplosion"
     );
 
-    let q_sub = "compare a in left_rows where exists (b in right_rows where b.k = a.k and b.n < a.n); emit a.file;";
+    let c_sub = CompareClauseSpec::clause(
+        vec![CompareBindingSpec::bind("a", "left_rows")],
+        ComparePredSpec::exists(
+            CompareBindingSpec::bind("b", "right_rows"),
+            lr_residual_sub_pred(FactComparison::Less),
+        ),
+        "a",
+        "file",
+    );
     let prog_sub = svc
-        .compile(&[support::plan_compare(q_sub, &schemas, &empty)])
+        .compile(&[support::plan_compare(c_sub, &schemas)])
         .expect("compile residual exists");
     let sub_left: Vec<CompareRow> = (0_usize..750_usize)
         .map(|idx| {
@@ -383,7 +472,6 @@ fn round3_build_tables_rejects_invalid_relation_index_and_width() {
 fn round4_repeated_key_semi_join_and_count_measure_exact_linear_probes() {
     let schemas = lr_schemas();
     let svc = support::make_compare_service();
-    let empty = ParameterBindings::empty();
     let n = 1_000_usize;
     let tables = [
         support::table(
@@ -401,24 +489,71 @@ fn round4_repeated_key_semi_join_and_count_measure_exact_linear_probes() {
     let linear_queries = [
         (
             "forward semi-join",
-            "compare a in left_rows, b in right_rows where a.k = b.k; emit a.file;",
+            CompareClauseSpec::clause(
+                vec![
+                    CompareBindingSpec::bind("a", "left_rows"),
+                    CompareBindingSpec::bind("b", "right_rows"),
+                ],
+                ComparePredSpec::eq(
+                    CompareValueExpr::col("a", "k"),
+                    CompareValueExpr::col("b", "k"),
+                ),
+                "a",
+                "file",
+            ),
         ),
         (
             "reversed semi-join",
-            "compare a in left_rows, b in right_rows where a.k = b.k; emit b.file;",
+            CompareClauseSpec::clause(
+                vec![
+                    CompareBindingSpec::bind("a", "left_rows"),
+                    CompareBindingSpec::bind("b", "right_rows"),
+                ],
+                ComparePredSpec::eq(
+                    CompareValueExpr::col("a", "k"),
+                    CompareValueExpr::col("b", "k"),
+                ),
+                "b",
+                "file",
+            ),
         ),
         (
             "direct group-count",
-            "compare a in left_rows where count(b in right_rows where b.k = a.k) = 1000; emit a.file;",
+            CompareClauseSpec::clause(
+                vec![CompareBindingSpec::bind("a", "left_rows")],
+                ComparePredSpec::count(
+                    CompareBindingSpec::bind("b", "right_rows"),
+                    CompareDistinctSpec::AllRows,
+                    ComparePredSpec::eq(
+                        CompareValueExpr::col("b", "k"),
+                        CompareValueExpr::col("a", "k"),
+                    ),
+                    OrderComparison::Equal,
+                    CompareValueExpr::int(1000),
+                ),
+                "a",
+                "file",
+            ),
         ),
         (
             "direct exists",
-            "compare a in left_rows where exists (b in right_rows where b.k = a.k); emit a.file;",
+            CompareClauseSpec::clause(
+                vec![CompareBindingSpec::bind("a", "left_rows")],
+                ComparePredSpec::exists(
+                    CompareBindingSpec::bind("b", "right_rows"),
+                    ComparePredSpec::eq(
+                        CompareValueExpr::col("b", "k"),
+                        CompareValueExpr::col("a", "k"),
+                    ),
+                ),
+                "a",
+                "file",
+            ),
         ),
     ];
-    for (label, query) in linear_queries {
+    for (label, clause) in linear_queries {
         let prog = svc
-            .compile(&[support::plan_compare(query, &schemas, &empty)])
+            .compile(&[support::plan_compare(clause, &schemas)])
             .expect(label);
         let (hits, stats) = support::execute_program_with_stats(&prog, &tables).expect(label);
         assert_eq!(hits.len(), n, "{label}: expected {n} hits");
@@ -434,11 +569,7 @@ fn round4_repeated_key_semi_join_and_count_measure_exact_linear_probes() {
 
     // 5. Tight per-key cross-product fanout cap rejects 120x120 repeated-key inner join (14,400 > 8,192).
     let prog_inner = svc
-        .compile(&[support::plan_compare(
-            "compare a in left_rows, b in right_rows where a.k = b.k; emit a.file (other = b.file);",
-            &schemas,
-            &empty,
-        )])
+        .compile(&[support::plan_compare(lr_inner_clause(), &schemas)])
         .expect("compile inner join");
     assert_eq!(
         svc.execute(
@@ -467,7 +598,6 @@ fn round4_repeated_key_semi_join_and_count_measure_exact_linear_probes() {
 fn round5_residual_subquery_buckets_enforce_per_key_fanout_budget() {
     let schemas = lr_schemas();
     let svc = support::make_compare_service();
-    let empty = ParameterBindings::empty();
 
     // 120 x 120 = 14,400 probes: > 8,192 (per-key cap) and < 65,536 (global cap).
     let dup_left: Vec<CompareRow> = (0_usize..120_usize)
@@ -496,9 +626,16 @@ fn round5_residual_subquery_buckets_enforce_per_key_fanout_budget() {
     // 1. Residual `exists(...)` bucket scan hits per-key `JoinExplosion`.
     let prog_exists = svc
         .compile(&[support::plan_compare(
-            "compare a in left_rows where exists (b in right_rows where b.k = a.k and b.n < a.n); emit a.file;",
+            CompareClauseSpec::clause(
+                vec![CompareBindingSpec::bind("a", "left_rows")],
+                ComparePredSpec::exists(
+                    CompareBindingSpec::bind("b", "right_rows"),
+                    lr_residual_sub_pred(FactComparison::Less),
+                ),
+                "a",
+                "file",
+            ),
             &schemas,
-            &empty,
         )])
         .expect("compile residual exists");
     assert_eq!(
@@ -510,9 +647,16 @@ fn round5_residual_subquery_buckets_enforce_per_key_fanout_budget() {
     // 2. Residual `not exists(...)` bucket scan hits per-key `JoinExplosion`.
     let prog_not_exists = svc
         .compile(&[support::plan_compare(
-            "compare a in left_rows where not exists (b in right_rows where b.k = a.k and b.n < a.n); emit a.file;",
+            CompareClauseSpec::clause(
+                vec![CompareBindingSpec::bind("a", "left_rows")],
+                ComparePredSpec::not_exists(
+                    CompareBindingSpec::bind("b", "right_rows"),
+                    lr_residual_sub_pred(FactComparison::Less),
+                ),
+                "a",
+                "file",
+            ),
             &schemas,
-            &empty,
         )])
         .expect("compile residual not exists");
     assert_eq!(
@@ -524,9 +668,19 @@ fn round5_residual_subquery_buckets_enforce_per_key_fanout_budget() {
     // 3. Residual `count(...)` (`AllRows`) bucket scan hits per-key `JoinExplosion`.
     let prog_count_all = svc
         .compile(&[support::plan_compare(
-            "compare a in left_rows where count(b in right_rows where b.k = a.k and b.n > a.n) = 120; emit a.file;",
+            CompareClauseSpec::clause(
+                vec![CompareBindingSpec::bind("a", "left_rows")],
+                ComparePredSpec::count(
+                    CompareBindingSpec::bind("b", "right_rows"),
+                    CompareDistinctSpec::AllRows,
+                    lr_residual_sub_pred(FactComparison::Greater),
+                    OrderComparison::Equal,
+                    CompareValueExpr::int(120),
+                ),
+                "a",
+                "file",
+            ),
             &schemas,
-            &empty,
         )])
         .expect("compile residual count all");
     assert_eq!(
@@ -538,9 +692,19 @@ fn round5_residual_subquery_buckets_enforce_per_key_fanout_budget() {
     // 4. Residual `count(... distinct file ...)` (`Column`) bucket scan hits per-key `JoinExplosion`.
     let prog_count_distinct = svc
         .compile(&[support::plan_compare(
-            "compare a in left_rows where count(b in right_rows distinct file where b.k = a.k and b.n > a.n) = 120; emit a.file;",
+            CompareClauseSpec::clause(
+                vec![CompareBindingSpec::bind("a", "left_rows")],
+                ComparePredSpec::count(
+                    CompareBindingSpec::bind("b", "right_rows"),
+                    CompareDistinctSpec::DistinctColumn("file".into()),
+                    lr_residual_sub_pred(FactComparison::Greater),
+                    OrderComparison::Equal,
+                    CompareValueExpr::int(120),
+                ),
+                "a",
+                "file",
+            ),
             &schemas,
-            &empty,
         )])
         .expect("compile residual count distinct");
     assert_eq!(
@@ -586,7 +750,6 @@ fn round5_residual_subquery_buckets_enforce_per_key_fanout_budget() {
 fn round6_linear_70k_one_to_one_joins_and_subqueries_succeed_without_join_explosion() {
     let schemas = lr_schemas();
     let svc = support::make_compare_service();
-    let empty = ParameterBindings::empty();
     let n = 70_000_usize;
 
     let left_rows: Vec<CompareRow> = (0_usize..n)
@@ -614,11 +777,7 @@ fn round6_linear_70k_one_to_one_joins_and_subqueries_succeed_without_join_explos
 
     // 1. 70k 1-to-1 inner join.
     let prog_inner = svc
-        .compile(&[support::plan_compare(
-            "compare a in left_rows, b in right_rows where a.k = b.k; emit a.file (other = b.file);",
-            &schemas,
-            &empty,
-        )])
+        .compile(&[support::plan_compare(lr_inner_clause(), &schemas)])
         .expect("compile 70k inner join");
     let (hits_inner, stats_inner) = support::execute_program_with_stats(&prog_inner, &tables)
         .expect("70k 1-to-1 inner join succeeds");
@@ -627,11 +786,7 @@ fn round6_linear_70k_one_to_one_joins_and_subqueries_succeed_without_join_explos
 
     // 2. 70k 1-to-1 filtered semi-join.
     let prog_semi = svc
-        .compile(&[support::plan_compare(
-            "compare a in left_rows, b in right_rows where a.k = b.k and a.n < b.n; emit a.file;",
-            &schemas,
-            &empty,
-        )])
+        .compile(&[support::plan_compare(lr_filtered_semi_clause(), &schemas)])
         .expect("compile 70k filtered semi-join");
     let (hits_semi, stats_semi) = support::execute_program_with_stats(&prog_semi, &tables)
         .expect("70k 1-to-1 filtered semi-join succeeds");
@@ -641,9 +796,16 @@ fn round6_linear_70k_one_to_one_joins_and_subqueries_succeed_without_join_explos
     // 3. 70k 1-to-1 residual anti-join (`not exists`).
     let prog_anti = svc
         .compile(&[support::plan_compare(
-            "compare a in left_rows where not exists (b in right_rows where b.k = a.k and b.n < a.n); emit a.file;",
+            CompareClauseSpec::clause(
+                vec![CompareBindingSpec::bind("a", "left_rows")],
+                ComparePredSpec::not_exists(
+                    CompareBindingSpec::bind("b", "right_rows"),
+                    lr_residual_sub_pred(FactComparison::Less),
+                ),
+                "a",
+                "file",
+            ),
             &schemas,
-            &empty,
         )])
         .expect("compile 70k residual anti-join");
     let (hits_anti, stats_anti) = support::execute_program_with_stats(&prog_anti, &tables)
@@ -654,9 +816,19 @@ fn round6_linear_70k_one_to_one_joins_and_subqueries_succeed_without_join_explos
     // 4. 70k 1-to-1 residual count (`AllRows`).
     let prog_count = svc
         .compile(&[support::plan_compare(
-            "compare a in left_rows where count(b in right_rows where b.k = a.k and b.n > a.n) = 1; emit a.file;",
+            CompareClauseSpec::clause(
+                vec![CompareBindingSpec::bind("a", "left_rows")],
+                ComparePredSpec::count(
+                    CompareBindingSpec::bind("b", "right_rows"),
+                    CompareDistinctSpec::AllRows,
+                    lr_residual_sub_pred(FactComparison::Greater),
+                    OrderComparison::Equal,
+                    CompareValueExpr::int(1),
+                ),
+                "a",
+                "file",
+            ),
             &schemas,
-            &empty,
         )])
         .expect("compile 70k residual count");
     let (hits_count, stats_count) = support::execute_program_with_stats(&prog_count, &tables)

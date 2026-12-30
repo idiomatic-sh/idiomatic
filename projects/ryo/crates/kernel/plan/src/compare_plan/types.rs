@@ -1,28 +1,9 @@
-//! Typed contracts for parameter bindings, Stage-1 `ExtractPlan`, Stage-2 `ComparePlan`, and `ValidatedQuery`.
+//! Typed contracts for Stage-1 `ExtractPlan`, Stage-2 `ComparePlan`, and `QueryPlan`.
 
 use crate::pattern_plan::types::{Comparison, MatchClause, MatchPlan, MatchValue};
 use ryo_relations::cells::types::Integer;
+use ryo_relations::description::types::WordText;
 use ryo_relations::table::types::Count;
-use ryo_ryoql::pattern::types::ParamDefinition;
-use ryo_ryoql::query_tokens::types::WordText;
-use std::collections::BTreeMap;
-
-/// Typed static parameter value substituted at plan/bind time.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum ParamValue {
-    /// UTF-8 string value bound to a `text` parameter.
-    Text(WordText),
-    /// Signed 64-bit integer bound to a `number` parameter.
-    Number(Integer),
-    /// Non-empty or empty list of UTF-8 strings bound to a `list<text>` parameter.
-    TextList(Vec<WordText>),
-    /// List of signed 64-bit integers bound to a `list<number>` parameter.
-    NumberList(Vec<Integer>),
-}
-
-/// Caller-supplied static bindings for declared `param` entries.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ParameterBindings(pub BTreeMap<WordText, ParamValue>);
 
 /// Closed cell domain for Stage-1 extracted columns and hosted relation columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -285,7 +266,7 @@ pub enum StageOneMatch {
     Present(Box<MatchPlan>),
 }
 
-/// Unified lowered plan for any RyoQL query (Stage-1 match, Stage-1 extract, and/or Stage-2 compare).
+/// Unified lowered plan for any query (Stage-1 match, Stage-1 extract, and/or Stage-2 compare).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct QueryPlan {
     /// Optional Stage-1 direct-match plan (`match ... emit/exclude`).
@@ -294,21 +275,4 @@ pub struct QueryPlan {
     pub extract_plan: ExtractPlan,
     /// Stage-2 cross-file / hosted-relation comparison plan (`compare ... emit`).
     pub compare_plan: ComparePlan,
-}
-
-/// Static validation summary produced by `validate_query` without opening any source file.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ValidatedQuery {
-    /// Parameters declared in the query.
-    pub params: Vec<ParamDefinition>,
-    /// Number of Stage-1 `match ... emit/exclude` clauses.
-    pub match_clauses: Count,
-    /// Number of Stage-1 `match ... extract` clauses.
-    pub extract_clauses: Count,
-    /// Number of Stage-2 `compare ... emit` clauses.
-    pub compare_clauses: Count,
-    /// Relation names produced by Stage-1 `extract` clauses.
-    pub extracted_relations: Vec<WordText>,
-    /// Relation names referenced by Stage-2 `compare` clauses.
-    pub referenced_relations: Vec<WordText>,
 }

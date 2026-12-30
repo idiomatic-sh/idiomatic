@@ -27,7 +27,7 @@ use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, MatchCondition, MatchElement, MatchProperty, MatchValue, Navigation,
     Seal, StructuralFactValue, StructuralTest,
 };
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::WordText;
 
 fn build_six_level_plan() -> Vec<MatchPlan> {
     let leaf_shape = fixtures::shape(

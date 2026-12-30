@@ -1,26 +1,33 @@
-//! Replay the captured structural projection and pattern lowerer contracts.
+//! Replay captured `PatternPlanServicePort` and `PatternLowererServicePort` operations.
+
 use instrumentation::Off;
-use ryo_plan::pattern_lower::types::{ConditionEnv, LoweredScalar, RuleDefs, ScalarDomain};
+use ryo_plan::compare_plan::concepts::compare_lowerer;
+use ryo_plan::pattern_lower;
 use ryo_plan::pattern_plan::{
-    concepts::pattern_lowerer::{self, interface::PatternLowererServicePort},
+    concepts::pattern_lowerer::{factory as lowerer_factory, interface::PatternLowererServicePort},
     interface::PatternPlanServicePort,
-    types::{CaptureMode, MatchPlan, PatternFault},
+    types::{
+        CaptureMode, EmissionPolicy, LineSpatialFilter, MatchClause, MatchElement, MatchExtent,
+        PatternFault, StructuralMatch, StructuralTest,
+    },
+};
+use ryo_plan::query_builder;
+use ryo_plan::query_builder::concepts::builder as builder_core;
+use ryo_plan::query_builder::errors::QueryBuildError;
+use ryo_plan::query_builder::types::{
+    CaptureBinding, EmitExtent, NodeAnchor, QueryClause, QuerySpec, RuleArm, SuppressionPolicy,
 };
 use ryo_relations::description::types::{
-    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers, KindVocabulary,
-    KindWord, LanguageName, MultiValuedFields, ProviderCapabilities, RawNameNormalization,
-    StringDecodedSource, SyntaxPropertyMask,
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers, KindBits,
+    KindVocabulary, KindWord, LanguageName, MultiValuedFields, ProviderCapabilities,
+    RawNameNormalization, StringDecodedSource, SyntaxPropertyMask, WordText,
 };
 use ryo_relations::table::types::Count;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
-use ryo_ryoql::pattern::interface::PatternServicePort;
-use ryo_ryoql::pattern::types::{PatternLibrary, WrittenValue};
-use ryo_ryoql::query_tokens::types::WordText;
-use std::collections::BTreeMap;
 
-/// Build default replay capabilities for the structural projection fixture.
+/// Default capabilities used across structural plan replay cases.
 fn replay_capabilities() -> ProviderCapabilities {
     ProviderCapabilities {
         supported_properties: SyntaxPropertyMask::ALL,
@@ -35,12 +42,12 @@ fn replay_capabilities() -> ProviderCapabilities {
     }
 }
 
-/// Prepare shared structural projection fixture inputs.
-fn prepare_projection(
+/// Load the captured kind vocabulary and expected clause count.
+fn prepare_plan_fixture(
     capture: &Capture,
     kit: RecordingKit,
 ) -> Result<Preparation<(String, KindVocabulary, RecordingKit), usize>, ReplayError> {
-    let source = str::from_utf8(capture.file("rule.txt")?)
+    let kind = str::from_utf8(capture.file("kind.txt")?)
         .map_err(|error| ReplayError::new(error.to_string()))?
         .trim()
         .to_owned();
@@ -49,12 +56,12 @@ fn prepare_projection(
         .trim();
     Ok(Preparation {
         prepared: (
-            source,
+            kind.clone(),
             KindVocabulary {
                 grammar: Vec::new(),
                 roots: Vec::new(),
                 language: LanguageName::from(String::from("unit")),
-                kinds: vec![KindWord::from(String::from("root"))],
+                kinds: vec![KindWord::from(kind)],
                 fields: Vec::new(),
                 fixed: Vec::new(),
             },
@@ -66,54 +73,53 @@ fn prepare_projection(
     })
 }
 
-/// One independently selected service replay.
+/// Replay covering every method of `PatternPlanServicePort`.
 pub(crate) struct PatternPlanReplay;
 
 impl ReplayCase<RecordingKit> for PatternPlanReplay {
     const OPERATION: OperationId = OperationId::new("plan.pattern_plan");
     type Prepared = (String, KindVocabulary, RecordingKit);
     type Expected = usize;
-    type Output<'a> = Result<MatchPlan, PatternFault>;
+    type Output<'a> = Result<usize, QueryBuildError>;
 
     fn prepare(
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        prepare_projection(capture, kit)
+        prepare_plan_fixture(capture, kit)
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-        let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
-        let lowerer =
-            ryo_plan::pattern_lower::factory::new(pattern_lowerer::factory::new(Off), Off);
-        let planner = ryo_plan::factory::new(parser, lowerer, state.2.clone());
-        let capabilities = replay_capabilities();
+        let pat = pattern_lower::factory::new(lowerer_factory::new(Off), Off);
+        let cmp = compare_lowerer::factory::new(Off);
+        let core = builder_core::factory::new(pat, cmp, Off);
+        let qb = query_builder::factory::new(core, Off);
+        let planner = ryo_plan::factory::new(qb, state.2.clone());
+        let mut root = NodeAnchor::kind(state.0.as_str());
+        root.node_bind = CaptureBinding::Named("x".into());
+        let spec = QuerySpec::of(RuleArm::Emit {
+            clause: QueryClause::matching(root),
+            primary: "x".into(),
+            extent: EmitExtent::Primary,
+            suppression: SuppressionPolicy::None,
+        });
         let plan = PatternPlanServicePort::lower_with_capabilities(
             &planner,
-            state.0.as_str().into(),
+            &spec,
             &state.1,
-            1_usize.into(),
-            capabilities,
+            Count(1_usize),
+            replay_capabilities(),
         )?;
-        debug_assert!(plan.alternatives.is_empty(), "expected one compiled clause");
-        Ok(plan)
+        Ok(1_usize + plan.alternatives.len())
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        let correct = actual.is_ok_and(|plan| {
-            plan.first.root.capture == CaptureMode::Project
-                && matches!(
-                    plan.first.root.kinds.as_slice(),
-                    [kind] if usize::from(u16::from(*kind)) == *expected
-                )
-        });
         checks.check(
             "projection",
-            if correct {
+            if actual == Ok(*expected) {
                 Ok(())
             } else {
                 Err(ReplayError::new("unexpected structural projection"))
@@ -122,122 +128,65 @@ impl ReplayCase<RecordingKit> for PatternPlanReplay {
     }
 }
 
-/// Verified outcome of exercising every `PatternLowererServicePort` method.
-pub(crate) struct PatternLowererOutcome {
-    /// Lowered plan from `lower_rule`.
-    plan: MatchPlan,
-    /// Bound clause count from `bind_clause_set`.
-    bound_clauses: usize,
-    /// Lowered extraction scalar from `lower_extract_scalar`.
-    scalar: LoweredScalar,
-    /// Resolved slot index from `resolve_slot`.
-    slot: Count,
-}
-
-/// Measured replay exercising every method of `PatternLowererServicePort`.
+/// Replay covering every method of `PatternLowererServicePort`.
 pub(crate) struct PatternLowererReplay;
 
 impl ReplayCase<RecordingKit> for PatternLowererReplay {
     const OPERATION: OperationId = OperationId::new("plan.pattern_plan.pattern_lowerer");
     type Prepared = (String, KindVocabulary, RecordingKit);
     type Expected = usize;
-    type Output<'a> = Result<PatternLowererOutcome, PatternFault>;
+    type Output<'a> = Result<usize, PatternFault>;
 
     fn prepare(
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        prepare_projection(capture, kit)
+        prepare_plan_fixture(capture, kit)
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-        let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
-        let rule = PatternServicePort::parse(&parser, state.0.as_str().into())
-            .map_err(PatternFault::Syntax)?;
-        let lowerer = pattern_lowerer::factory::new(state.2.clone());
-        let capabilities = replay_capabilities();
-        let mut plan = PatternLowererServicePort::lower_rule(
-            &lowerer,
-            &rule,
-            &state.1,
-            1_usize.into(),
-            capabilities,
-        )?;
-        let finalize_names = vec![WordText::from("x")];
-        plan.first = PatternLowererServicePort::finalize_clause(
-            &lowerer,
-            plan.first,
-            finalize_names,
-            &state.1,
-            1_usize.into(),
-            capabilities.multi_valued_fields,
-        )?;
-        let defs = RuleDefs {
-            patterns: rule.patterns.as_slice(),
-            steps: rule.steps.as_slice(),
-            consts: rule.consts.as_slice(),
+        let lowerer = lowerer_factory::new(state.2.clone());
+        let clause = MatchClause {
+            root: StructuralMatch {
+                element: MatchElement::Node,
+                kinds: vec![KindBits::from(0_u16)],
+                line_spatial: LineSpatialFilter::Any,
+                tests: vec![StructuralTest::Source(WordText::from("abc"))],
+                edges: Vec::new(),
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: Vec::new(),
+            or_groups: Vec::new(),
+            suppression: EmissionPolicy::Unconditional,
         };
-        let bound = PatternLowererServicePort::bind_clause_set(
+        let finalized = PatternLowererServicePort::finalize_clause(
             &lowerer,
-            defs,
-            &rule.first,
-            &[],
+            clause,
+            vec![WordText::from("x")],
             &state.1,
-            1_usize.into(),
-            capabilities.multi_valued_fields,
+            Count(1_usize),
+            MultiValuedFields::EMPTY,
         )?;
-        let first_bound = bound.0.first().ok_or(PatternFault::Element)?;
         PatternLowererServicePort::check_descendant_scans(
             &lowerer,
-            &first_bound.matcher.root,
+            &finalized.root,
             &state.1,
-            capabilities.multi_valued_fields,
+            MultiValuedFields::EMPTY,
         )?;
-        let mut names = vec![WordText::from("x")];
-        let aliases = BTreeMap::new();
-        let mut env = ConditionEnv {
-            names: &mut names,
-            aliases: &aliases,
-            consts: rule.consts.as_slice(),
-            vocabulary: &state.1,
-            node_count: 1_usize.into(),
-        };
-        let scalar = PatternLowererServicePort::lower_extract_scalar(
-            &lowerer,
-            &WrittenValue::Property(WordText::from("x"), WordText::from("text")),
-            &mut env,
-        )?;
-        let slot =
-            PatternLowererServicePort::resolve_slot(&lowerer, &WordText::from("x"), &mut env)?;
-        Ok(PatternLowererOutcome {
-            plan,
-            bound_clauses: bound.0.len(),
-            scalar,
-            slot,
-        })
+        Ok(usize::from(finalized.root.capture == CaptureMode::Project))
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        let correct = actual.is_ok_and(|outcome| {
-            outcome.plan.first.root.capture == CaptureMode::Project
-                && matches!(
-                    outcome.plan.first.root.kinds.as_slice(),
-                    [kind] if usize::from(u16::from(*kind)) == *expected
-                )
-                && outcome.bound_clauses == 1
-                && outcome.scalar.domain == ScalarDomain::Text
-                && outcome.slot == Count(0)
-        });
         checks.check(
             "lowerer",
-            if correct {
+            if actual == Ok(*expected) {
                 Ok(())
             } else {
-                Err(ReplayError::new("unexpected pattern lowerer outcome"))
+                Err(ReplayError::new("unexpected pattern lowerer output"))
             },
         );
     }

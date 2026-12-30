@@ -1019,7 +1019,7 @@ def test_product_scoped_pr_selection() -> None:
     all_ryo = tuple(ChangesCrateTarget("ryo", short) for short, _ in manifest.crates("ryo"))
     all_tm = tuple(ChangesCrateTarget("tastemaker", short) for short, _ in manifest.crates("tastemaker"))
     all_asy = tuple(ChangesCrateTarget("asymptote", short) for short, _ in manifest.crates("asymptote"))
-    assert len(all_ryo) == 30
+    assert len(all_ryo) == 29
     assert [c.crate for c in all_tm] == ["values", "core", "cli"]
     assert [c.crate for c in all_asy] == ["values", "core", "cli"]
     # Only the SDK changes. CHANGELOG.md is documentation.
@@ -1641,7 +1641,7 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         ws_members[pkg_name] = (rel, member_dir.is_relative_to((ryo_root / "crates").resolve()))
 
     declared_ryo_crates = manifest_factory.new(ROOT).crates("ryo")
-    assert len(declared_ryo_crates) == len(ws_members) == 30
+    assert len(declared_ryo_crates) == len(ws_members) == 29
     assert {pkg for _, pkg in declared_ryo_crates} == set(ws_members)
     # Direct-tree language provider adapters are verified by per-crate unit/doc tests plus e2e-gate/torture/bmf-ratchet
     # rather than standalone `benches/performance.rs` replay targets; core kernel/engine/sdk crates keep `<crate>/replay`.
@@ -1722,7 +1722,7 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
             assert {f"crate/{short}", "crate-replay", "check", "pr"} <= set(replay_tool["groups"])
         else:
             assert f"{short}/replay" not in by_id
-    assert replay_count == 6
+    assert replay_count == 5
 
     # Operator baseline lives in `crate/operators`; engine DHAT keeps its lockfile id `memory-allocation` in `crate/engine`.
     assert by_id["operator-baseline"]["run"] == [
@@ -2077,7 +2077,7 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
             seen |= bucket
         expected = members("lint", "check", "clippy", "memory", "python-release")
         expected |= members("dylint", "coverage", "msrv", "clippy-all", "hack", "resolution", "workspace-tests")
-        assert len(expected) == (87 if product == "ryo" else 21)
+        assert len(expected) == (84 if product == "ryo" else 21)
         assert seen & members("cross-os") == {"test-bdd"}
         # Default-feature Nextest compiles all targets on each platform in one pass.
         assert seen | members("cross-os") == (expected - {"check-all-targets"}) | members(perf, "crate-clippy"), product

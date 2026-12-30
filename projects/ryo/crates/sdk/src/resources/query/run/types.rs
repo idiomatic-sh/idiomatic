@@ -1,4 +1,3 @@
-// tastemaker-ignore[idiomatic.arch/file-length]: Cohesive SDK passive data contract temporarily holding both typed BuiltQuery* specs and legacy RyoQL pack specs until the next PR deletes RyoQL.
 //! SDK-owned passive data contracts for compilation, single-file, streaming, and multi-file runs.
 
 use super::constants::SDK_RUN_POINT;
@@ -28,37 +27,9 @@ pub struct ProviderRegistry {
     pub providers: Vec<ProviderDescriptor>,
 }
 
-/// Logical module name referenced by `use <name>;` in RyoQL rules.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct SdkModuleName(pub String);
-/// Exact RyoQL fragment source body for a shared module.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct SdkModuleSource(pub String);
-/// Named RyoQL fragment module supplied alongside SDK composition settings.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct QueryModule {
-    /// Logical module path imported by rules.
-    pub module_name: SdkModuleName,
-    /// Exact RyoQL fragment source text.
-    pub module_source: SdkModuleSource,
-}
-
 /// Canonical rule identifier submitted for compilation.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SdkRuleName(pub String);
-
-/// Exact RyoQL rule source text submitted for compilation.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct SdkRuleSource(pub String);
-
-/// One rule source compiled into a [`CompiledQuery`].
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RuleSource {
-    /// Canonical rule identifier.
-    pub rule_name: SdkRuleName,
-    /// Exact RyoQL source text compiled for this rule.
-    pub rule_source: SdkRuleSource,
-}
 
 /// Setting or parameter key name bound into a compiled pack descriptor.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -77,29 +48,20 @@ pub struct QuerySetting {
     pub setting_value: SdkSettingValue,
 }
 
-/// SDK-owned Stage-1 rule pack specification compiled by `RunEntryServicePort::compile`.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct QueryPackSpec {
-    /// Ordered rule sources lowered and compiled into the executable.
-    pub pack_rules: Vec<RuleSource>,
-    /// Ordered settings and parameters affecting execution semantics.
-    pub pack_settings: Vec<QuerySetting>,
-}
-
 /// One typed Stage-1 [`QuerySpec`] compiled into a [`CompiledQuery`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct BuiltQueryRule {
+pub struct QueryRule {
     /// Canonical rule identifier.
     pub rule_name: SdkRuleName,
     /// Typed Stage-1 query specification.
     pub query: QuerySpec,
 }
 
-/// SDK-owned Stage-1 pack specification compiled from typed [`QuerySpec`]s.
+/// SDK-owned Stage-1 pack specification compiled by `RunEntryServicePort::compile`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct BuiltQueryPackSpec {
+pub struct QueryPackSpec {
     /// Ordered typed Stage-1 queries lowered, verified, and compiled into the executable.
-    pub pack_rules: Vec<BuiltQueryRule>,
+    pub pack_rules: Vec<QueryRule>,
     /// Ordered settings and parameters affecting execution semantics.
     pub pack_settings: Vec<QuerySetting>,
 }
@@ -169,8 +131,6 @@ pub struct SdkSettings {
     pub cache: BatchCache,
     /// Pre-parse screening policy (`Screened` or `Diagnosed`).
     pub screening: ScreeningPolicy,
-    /// Shared RyoQL fragment modules bound into the pattern library.
-    pub modules: Vec<QueryModule>,
 }
 
 /// Zero-based index into the caller's batch file list.
@@ -523,13 +483,9 @@ pub struct SdkColumnName(pub String);
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SdkCellText(pub String);
 
-/// Signed 64-bit scalar integer value inside a hosted cell or static query parameter.
+/// Signed 64-bit scalar integer value inside a hosted cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SdkCellNumber(pub i64);
-
-/// Named parameter key supplied to a parameterized multi-file RyoQL rule.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct SdkParamName(pub String);
 
 /// Cell value type declared in a [`HostedColumnSpec`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -613,62 +569,20 @@ pub struct HostedTable {
     pub table_rows: Vec<HostedRow>,
 }
 
-/// Static parameter value supplied when compiling a parameterized multi-file RyoQL rule.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum QueryParamValue {
-    /// Scalar UTF-8 string parameter.
-    Text(SdkCellText),
-    /// Scalar signed 64-bit integer parameter.
-    Number(SdkCellNumber),
-    /// Ordered list of UTF-8 string parameters.
-    TextList(Vec<SdkCellText>),
-    /// Ordered list of signed 64-bit integer parameters.
-    NumberList(Vec<SdkCellNumber>),
-}
-
-/// One named parameter binding supplied to [`MultiFileRuleSpec`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct QueryParamBinding {
-    /// Parameter name without leading sigil.
-    pub param_name: SdkParamName,
-    /// Typed parameter value.
-    pub param_value: QueryParamValue,
-}
-
-/// One rule inside a fused multi-rule 2-stage [`MultiFilePackSpec`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MultiFileRuleSpec {
-    /// Canonical rule identifier.
-    pub multi_rule_name: SdkRuleName,
-    /// Exact RyoQL source text (`match`, `extract`, and/or `compare` clauses).
-    pub multi_rule_source: SdkRuleSource,
-    /// Static parameter bindings substituted before lowering this rule.
-    pub multi_rule_params: Vec<QueryParamBinding>,
-}
-
-/// Fused multi-rule 2-stage pack specification compiled by `RunEntryServicePort::compile_multi`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MultiFilePackSpec {
-    /// Ordered rules lowered and compiled into one fused Stage-1 + Stage-2 executable.
-    pub multi_rules: Vec<MultiFileRuleSpec>,
-    /// Specifications of any caller-hosted tables referenced by Stage-2 `compare` clauses.
-    pub hosted_specs: Vec<HostedRelationSpec>,
-}
-
-/// One typed 2-stage [`MultiQuerySpec`] inside a [`BuiltMultiQueryPackSpec`].
+/// One typed 2-stage [`MultiQuerySpec`] inside a [`MultiFilePackSpec`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct BuiltMultiQueryRule {
+pub struct MultiQueryRule {
     /// Canonical rule identifier.
     pub multi_rule_name: SdkRuleName,
     /// Typed 2-stage multi-file query specification.
     pub multi_query: MultiQuerySpec,
 }
 
-/// Fused multi-rule 2-stage pack specification compiled from typed [`MultiQuerySpec`]s.
+/// Fused multi-rule 2-stage pack specification compiled by `RunEntryServicePort::compile_multi`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct BuiltMultiQueryPackSpec {
+pub struct MultiFilePackSpec {
     /// Ordered typed 2-stage queries lowered, verified, and compiled into one fused executable.
-    pub multi_rules: Vec<BuiltMultiQueryRule>,
+    pub multi_rules: Vec<MultiQueryRule>,
     /// Specifications of any caller-hosted tables referenced by Stage-2 `compare` clauses.
     pub hosted_specs: Vec<HostedRelationSpec>,
 }

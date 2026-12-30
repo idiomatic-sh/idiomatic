@@ -2,8 +2,8 @@
 
 use super::super::constants::KEY_SLOT_PREFIX;
 use super::keys_cache;
+use super::keys_match;
 use super::keys_summary;
-use super::scalar_domain;
 use crate::pattern_plan::concepts::lowerer_keys::types::{
     CachedVerdict, DescendantKeyCtx, EdgeTargetId, EnclosingSeal, InlineJoinFound,
     InlineSlotAllocCtx, NestedJoinSearch, NestedJoinWork, PathFanout, PatternTreeSummary,
@@ -11,9 +11,8 @@ use crate::pattern_plan::concepts::lowerer_keys::types::{
 };
 use crate::pattern_plan::types::{CaptureMode, EdgeKey, MatchElement, Seal, StructuralMatch};
 use rustc_hash::FxHashSet;
-use ryo_relations::description::types::MultiValuedFields;
+use ryo_relations::description::types::{MultiValuedFields, WordText};
 use ryo_relations::table::types::Count;
-use ryo_ryoql::query_tokens::types::WordText;
 
 /// Search iteratively along `Seal::Exists` edges for a promotable nested inline equality join.
 pub(super) fn search_nested_join<'a>(
@@ -144,7 +143,7 @@ pub(super) fn attempt_condition_key(
     } else {
         &ctx.state.owner_set
     };
-    let inferred = scalar_domain::infer_edge_key(ctx.edge, ctx.state.conditions, owner_set);
+    let inferred = keys_match::infer_edge_key(ctx.edge, ctx.state.conditions, owner_set);
     let EdgeKey::Equal { sibling, .. } = inferred else {
         return CachedVerdict::Unevaluated;
     };

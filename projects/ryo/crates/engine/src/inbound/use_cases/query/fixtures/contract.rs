@@ -29,7 +29,6 @@ use ryo_operators::direct_match::concepts::compiler::interface::CompilerServiceP
 use ryo_plan::compare_plan::concepts::compare_lowerer;
 use ryo_plan::pattern_lower;
 use ryo_plan::pattern_plan::concepts::pattern_lowerer;
-use ryo_ryoql::pattern::types::PatternLibrary;
 
 fn empty_pack() -> CompiledPack {
     let caps = ProviderCapabilities {
@@ -55,7 +54,6 @@ fn empty_pack() -> CompiledPack {
             fixed: FixedNames(Vec::new()),
         },
         capabilities: caps,
-        module_settings: Vec::new(),
         builtin_files: BuiltinFilesSchemaNames {
             relation_name: CompileHostedRelationName(Box::from("files")),
             path_col: CompileHostedColumnName(Box::from("path")),
@@ -63,47 +61,18 @@ fn empty_pack() -> CompiledPack {
             bytes_col: CompileHostedColumnName(Box::from("bytes")),
         },
     };
-    let pat_parser = ryo_ryoql::factory::new(
-        ryo_ryoql::query_tokens::factory::new(Off),
-        PatternLibrary::empty(),
-        Off,
-    );
-    let pat_lower = pattern_lower::factory::new(pattern_lowerer::factory::new(Off), Off);
-    let pattern_planner = ryo_plan::factory::new(pat_parser, pat_lower, Off);
-    let cmp_parser = ryo_ryoql::factory::new(
-        ryo_ryoql::query_tokens::factory::new(Off),
-        PatternLibrary::empty(),
-        Off,
-    );
-    let cmp_pat_lower = pattern_lower::factory::new(pattern_lowerer::factory::new(Off), Off);
-    let compare_planner = ryo_plan::compare_plan::factory::new(
-        cmp_parser,
-        compare_lowerer::factory::new(cmp_pat_lower, Off),
-        Off,
-    );
     let compare_svc = ryo_operators::compare::factory::new(
         ryo_operators::direct_match::concepts::compiler::factory::new(Off),
-        compare_compiler::factory::new(
-            compare_lowerer::factory::new(
-                pattern_lower::factory::new(pattern_lowerer::factory::new(Off), Off),
-                Off,
-            ),
-            Off,
-        ),
+        compare_compiler::factory::new(compare_lowerer::factory::new(Off), Off),
         compare_executor::factory::new(Off),
         Off,
     );
     let qb_pat = pattern_lower::factory::new(pattern_lowerer::factory::new(Off), Off);
-    let qb_cmp = compare_lowerer::factory::new(
-        pattern_lower::factory::new(pattern_lowerer::factory::new(Off), Off),
-        Off,
-    );
+    let qb_cmp = compare_lowerer::factory::new(Off);
     let qb_core = ryo_plan::query_builder::concepts::builder::factory::new(qb_pat, qb_cmp, Off);
     let query_builder = ryo_plan::query_builder::factory::new(qb_core, Off);
     let compile_svc = crate::application::compile::factory::new(
         meta,
-        pattern_planner,
-        compare_planner,
         query_builder,
         ryo_operators::direct_match::concepts::compiler::factory::new(Off),
         compare_svc,
