@@ -39,26 +39,29 @@ def test_configured_allocation_filter_checks_every_row_before_emitting_bmf():
     filter_command = shlex.split(command[-1].split(" | ")[-1])
     assert filter_command[:8] == ["uv", "run", "--project", "../../ci", "--locked", "ci", "performance", "allocations"]
 
+    count = int(filter_command[filter_command.index("--count") + 1])
+    assert count >= 1
+
     def parse(output):
         return subprocess.run(
             filter_command,
             cwd=root,
-            input=f"running 15 tests\n{output}test result: ok\n",
+            input=f"running {count} tests\n{output}test result: ok\n",
             capture_output=True,
             text=True,
             check=False,
         )
 
-    records = "".join(f"RYO_DHAT_BMF\tscan/{i}\tmax-bytes=91\ttotal-blocks={i}\n" for i in range(15))
+    records = "".join(f"RYO_DHAT_BMF\tscan/{i}\tmax-bytes=91\ttotal-blocks={i}\n" for i in range(count))
     valid = parse(records)
     assert valid.returncode == 0, valid.stderr
     assert json.loads(valid.stdout) == {
-        f"scan/{i}": {"total-blocks": {"value": i}, "max-bytes": {"value": 91}} for i in range(15)
+        f"scan/{i}": {"total-blocks": {"value": i}, "max-bytes": {"value": 91}} for i in range(count)
     }
     incomplete = parse(records.rsplit("RYO_DHAT_BMF", 1)[0])
     assert incomplete.returncode != 0
     assert not incomplete.stdout
-    assert "expected 15 DHAT benchmarks, got 14" in incomplete.stderr
+    assert f"expected {count} DHAT benchmarks, got {count - 1}" in incomplete.stderr
     invalid = parse(records.replace("max-bytes=91\t", "", 1))
     assert invalid.returncode != 0
     assert not invalid.stdout
