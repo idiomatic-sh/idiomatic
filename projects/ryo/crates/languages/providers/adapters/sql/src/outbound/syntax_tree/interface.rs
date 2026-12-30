@@ -1,8 +1,9 @@
 //! Outbound port lending read-only native SQL syntax trees to the engine walker.
 
-use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    ProviderCapabilities, SyntaxTreeSessionServicePort,
-};
+use super::types::SessionState;
+use ryo_language::NameText;
+use ryo_language::ProviderCapabilities;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 
 /// Outbound syntax-tree provider exposing pure SQL language facts.
@@ -17,11 +18,11 @@ pub(crate) trait SyntaxTreeOutboundPort: Sized + Send + Sync + 'static {
     fn capabilities(&self) -> ProviderCapabilities;
 
     /// Behavioral identity digest encoding parser dialect/settings for warm-cache isolation.
-    fn provider_identity(&self) -> String;
+    fn provider_identity(&self) -> NameText<'static>;
 
     /// Borrowed per-file session binding this adapter, a tree consumer, and worker storage.
     type Session<'a, C: TreeConsumerServicePort + 'a>: SyntaxTreeSessionServicePort
-        + From<(&'a Self, &'a mut C, &'a mut Self::Storage)>
+        + From<(&'a Self, SessionState<'a, C, Self::Storage>)>
     where
         Self: 'a;
 }

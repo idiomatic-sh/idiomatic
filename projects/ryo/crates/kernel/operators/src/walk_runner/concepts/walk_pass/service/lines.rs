@@ -1,44 +1,108 @@
-//! Source line tokenization, line fast-gating, and O(S log S) AST spatial containment filtering
-//! for `line` roots.
-//!
-//! Spans are sorted once globally and stored in a flat contiguous CSR arena indexed by `KindBits`
-//! (`O(S)` storage, zero per-kind heap vectors). Whenever an active `SpatialSetId` is probed by a
-//! candidate line, its constituent per-kind sorted interval slices are k-way merged ONCE into a
-//! single sorted non-overlapping union and cached for the file, reducing every candidate line
-//! containment check (`Outside` or `Inside`) to a single `O(log S)` binary search.
+//! Source line tokenization, line fast-gating, spatial CSR caching, and pure span helpers.
 
-use super::super::types::{SpatialMask, SpatialSpan};
-use super::ascii_mask_contains;
-use crate::direct_match::concepts::vm_ir::schema::{CompiledNeedle, RequiredNeedle};
-use crate::direct_match::schema::internal::{
-    ClauseSpatialRef, FG_HAS_FIRST_BYTE, FG_HAS_MAX_END, FG_HAS_NEEDLES, FG_NEEDLE_TWICE,
-    SpatialSetId,
+use super::super::constants::{
+    ACTIVE_LINES_RETAIN_CAP, ANC_KIND_COUNTS_RETAIN_CAP, CANDIDATES_RETAIN_CAP,
+    LEX_BINDINGS_RETAIN_CAP, LEX_DIRECT_ENTRIES_RETAIN_CAP, LEX_DIRECT_TOKS_RETAIN_CAP,
+    LEX_FRAME_TOKS_RETAIN_CAP, LEX_FRAMES_RETAIN_CAP, LEX_GROUP_SPANS_RETAIN_CAP,
+    LEX_HIT_ANC_RETAIN_CAP, LEX_HIT_BINDINGS_RETAIN_CAP, LEX_HIT_HEADERS_RETAIN_CAP,
+    LEX_PENDING_RETAIN_CAP, LEX_REGS_RETAIN_CAP, LEX_SLOT_POS_RETAIN_CAP, LEX_TUPLE_BUF_RETAIN_CAP,
+    LEXICAL_TOKENS_RETAIN_CAP, LINE_LIVE_CHUNKS_RETAIN_CAP, LINE_STARTS_RETAIN_CAP,
+    LINE_TOKENS_RETAIN_CAP, SPATIAL_CSR_RETAIN_CAP, SPATIAL_SETS_RETAIN_CAP,
+    SPATIAL_SPANS_RETAIN_CAP, TOKEN_HITS_RETAIN_CAP,
 };
-use crate::direct_match::schema::{ClauseId, DirectProgram, RuleOrdinal, SourceBytes};
+use super::super::types::{
+    AdmittedBitset, CachedSpatialSet, KindSpanCsr, LazyBytes, LexExecState, LexStackMark, LexStage,
+    MergedUnionId, SpanLen, SpanOffset, SpanRange, SpatialMask, SpatialSetCache, SpatialSpan,
+    TokenSpanMatch, WalkPassAsciiByte, WalkPassScratch,
+};
+use super::local_helpers;
+use crate::direct_match::concepts::matched_hits::schema::HitHeader;
+use crate::direct_match::concepts::matcher::types::AncKindCount;
+use crate::direct_match::concepts::program_ir::constants::{
+    FG_HAS_FIRST_BYTE, FG_HAS_MAX_END, FG_HAS_NEEDLES, FG_NEEDLE_TWICE,
+};
+use crate::direct_match::concepts::program_ir::schema::{ClauseSpatialRef, SpatialSetId};
+use crate::direct_match::concepts::screener::constants::KF_ACTIVE;
+use crate::direct_match::concepts::screener::types::ActiveScreenView;
+use crate::direct_match::concepts::vm_ir::schema::{ClauseId, KindFlagBits, SourceBytes};
+use crate::direct_match::schema::{CompiledClause, DirectProgram, RuleOrdinal};
+use crate::walk_runner::types::ActiveDispatch;
+use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SyntaxToken, TokenSignificance};
 use ryo_language::{ByteSpan, Count, FieldCode, Flag, KindBits, Offset};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
+
+/// Map node kind flags and token-root overlap state to an `ActiveDispatch` mode.
+#[inline]
+pub(super) const fn classify_dispatch(
+    kf: KindFlagBits,
+    tok_match: TokenSpanMatch,
+) -> ActiveDispatch {
+    match ((kf.0 & KF_ACTIVE) != 0, tok_match) {
+        (true, TokenSpanMatch::Overlaps) => ActiveDispatch::Both,
+        (true, TokenSpanMatch::None) => ActiveDispatch::NodeOnly,
+        (false, TokenSpanMatch::Overlaps) => ActiveDispatch::TokenOnly,
+        (false, TokenSpanMatch::None) => ActiveDispatch::ProfileOnly,
+    }
+}
+
+/// Test whether an ASCII byte is present in `clause.first_byte`'s 128-bit ASCII bitset.
+#[inline]
+pub(super) fn ascii_mask_contains(clause: &CompiledClause, byte: WalkPassAsciiByte) -> Flag {
+    if byte.0 < 128 {
+        let word_idx = usize::from(byte.0 >> 6_u8);
+        if let Some(&word) = clause.first_byte.get(word_idx)
+            && (word & (1_u64 << (byte.0 & 63_u8))) != 0
+        {
+            return Flag::Raised;
+        }
+    }
+    Flag::Lowered
+}
+
+/// Slice a byte span out of `src`, returning `WalkError::Library` if out of bounds.
+#[inline]
+pub(super) fn slice_span(
+    src: SourceBytes<'_>,
+    span: ByteSpan,
+) -> Result<SourceBytes<'_>, WalkError> {
+    let lo = usize::try_from(span.start.0).map_err(|_| WalkError::Library)?;
+    let hi = usize::try_from(span.end.0).map_err(|_| WalkError::Library)?;
+    src.0.get(lo..hi).map(SourceBytes).ok_or(WalkError::Library)
+}
+
+/// Test whether any hit header in `headers` matches `cid` (used for `probe_once` resume dedup).
+#[inline]
+pub(super) fn headers_contain_clause(headers: &[HitHeader], cid: ClauseId) -> Flag {
+    for hdr in headers {
+        if hdr.clause == cid {
+            return Flag::Raised;
+        }
+    }
+    Flag::Lowered
+}
 
 /// Test whether `node_span` encloses any Phase-1 hit belonging to `rule`.
 #[inline]
 pub(super) fn span_contains_any_rule_hit(
     node_span: ByteSpan,
     rule: RuleOrdinal,
-    rule_hits: &[(RuleOrdinal, ByteSpan)],
+    active: &ActiveScreenView<'_>,
 ) -> Flag {
-    let idx = rule_hits.partition_point(|&(hit_rule, span)| {
-        hit_rule.0 < rule.0 || (hit_rule.0 == rule.0 && span.start < node_span.start)
+    let rule_hits = active.exclude_rule_hits;
+    let idx = rule_hits.partition_point(|hit| {
+        hit.rule.0 < rule.0 || (hit.rule.0 == rule.0 && hit.span.start < node_span.start)
     });
     let tail = match rule_hits.get(idx..) {
         Some(slice) => slice,
         None => &[],
     };
-    for &(hit_rule, span) in tail {
-        if hit_rule.0 != rule.0 || span.start > node_span.end {
+    for hit in tail {
+        if hit.rule.0 != rule.0 || hit.span.start > node_span.end {
             break;
         }
-        if span.end <= node_span.end {
+        if hit.span.end <= node_span.end {
             return Flag::Raised;
         }
     }
@@ -73,35 +137,18 @@ pub(super) fn span_contains_any_tok(node_span: ByteSpan, tok_spans: &[ByteSpan])
     Flag::Lowered
 }
 
-/// Test whether any compiled literal pattern in a disjunction appears in `hay`.
-#[inline]
-fn any_line_needle_in(patterns: &[CompiledNeedle], hay: &[u8]) -> Flag {
-    for pattern in patterns {
-        let hit = match pattern {
-            CompiledNeedle::Empty => true,
-            CompiledNeedle::Byte(byte) => memchr::memchr(*byte, hay).is_some(),
-            CompiledNeedle::NonAscii => !hay.is_ascii(),
-            CompiledNeedle::Finder(_, finder) => finder.is_match(hay) == Flag::Raised,
-        };
-        if hit {
-            return Flag::Raised;
-        }
-    }
-    Flag::Lowered
-}
-
 /// Evaluate a line-root clause's fast gate against one line's byte span and slice.
 #[inline]
 pub(super) fn line_passes_fast_gate(
     program: &DirectProgram,
     cid: ClauseId,
     span: ByteSpan,
-    bytes: &[u8],
+    bytes: SourceBytes<'_>,
 ) -> Flag {
     let Some(&gate) = program.body.fast_gates.get(cid.0) else {
         return Flag::Lowered;
     };
-    if bytes.len() < usize::from(gate.min_len) {
+    if bytes.0.len() < usize::from(gate.min_len) {
         return Flag::Lowered;
     }
     if (gate.flags & FG_HAS_MAX_END) != 0 && span.end.0 > gate.max_end {
@@ -109,15 +156,16 @@ pub(super) fn line_passes_fast_gate(
     }
     if gate.needle_a != 0 {
         let found = if gate.needle_b != 0 {
-            memchr::memchr2(gate.needle_a, gate.needle_b, bytes).is_some()
+            memchr::memchr2(gate.needle_a, gate.needle_b, bytes.0).is_some()
         } else if (gate.flags & FG_NEEDLE_TWICE) != 0 {
-            memchr::memchr(gate.needle_a, bytes).is_some_and(|pos| {
+            memchr::memchr(gate.needle_a, bytes.0).is_some_and(|pos| {
                 bytes
+                    .0
                     .get(pos + 1..)
                     .is_some_and(|rest| memchr::memchr(gate.needle_a, rest).is_some())
             })
         } else {
-            memchr::memchr(gate.needle_a, bytes).is_some()
+            memchr::memchr(gate.needle_a, bytes.0).is_some()
         };
         if !found {
             return Flag::Lowered;
@@ -127,194 +175,18 @@ pub(super) fn line_passes_fast_gate(
         return Flag::Lowered;
     };
     if (gate.flags & FG_HAS_FIRST_BYTE) != 0
-        && let Some(&byte) = bytes.first()
+        && let Some(&byte) = bytes.0.first()
         && byte < 128
-        && ascii_mask_contains(&clause.first_byte, byte) == Flag::Lowered
+        && ascii_mask_contains(clause, WalkPassAsciiByte(byte)) == Flag::Lowered
     {
         return Flag::Lowered;
     }
-    if (gate.flags & FG_HAS_NEEDLES) != 0 {
-        for RequiredNeedle::AnyOf(patterns) in &clause.root_needles {
-            if any_line_needle_in(patterns, bytes) == Flag::Lowered {
-                return Flag::Lowered;
-            }
-        }
+    if (gate.flags & FG_HAS_NEEDLES) != 0
+        && local_helpers::needles_ok(&clause.root_needles, bytes) == Flag::Lowered
+    {
+        return Flag::Lowered;
     }
     Flag::Raised
-}
-
-/// Flat contiguous range `(start, len)` indexing into `KindSpanCsr::spans`.
-#[derive(Clone, Copy)]
-struct SpanRange {
-    /// Inclusive start offset into `KindSpanCsr::spans`.
-    start: u32,
-    /// Number of merged spans for this kind.
-    len: u32,
-}
-
-/// Maximum retained capacity for reusable CSR spatial span buffers across files.
-const SPATIAL_CSR_RETAIN_CAP: usize = 4_096;
-/// Maximum retained capacity for reusable `SpatialSetCache` slots across files.
-const SPATIAL_SETS_RETAIN_CAP: usize = 128;
-
-/// Flat CSR storage of per-kind sorted, non-overlapping AST byte spans (`O(S)` contiguous memory).
-struct KindSpanCsr {
-    /// Reusable sorting scratch avoiding per-file `Vec` allocation.
-    sorted_scratch: Vec<(KindBits, ByteSpan)>,
-    /// Map from present `KindBits` to its contiguous slice range inside `spans`.
-    ranges: BTreeMap<KindBits, SpanRange>,
-    /// Flat contiguous arena storing all merged per-kind spans back-to-back.
-    spans: Vec<ByteSpan>,
-}
-
-impl KindSpanCsr {
-    /// Construct an empty reusable CSR with zero eager heap allocations.
-    const fn empty() -> Self {
-        Self {
-            sorted_scratch: Vec::new(),
-            ranges: BTreeMap::new(),
-            spans: Vec::new(),
-        }
-    }
-
-    /// Reset and rebuild flat CSR storage from `collected` reusing internal scratch capacities.
-    fn reset_from_collected(&mut self, collected: &[SpatialSpan]) {
-        self.ranges = BTreeMap::new();
-        self.spans.clear();
-        if self.spans.capacity() > SPATIAL_CSR_RETAIN_CAP {
-            self.spans.shrink_to(SPATIAL_CSR_RETAIN_CAP);
-        }
-        self.sorted_scratch.clear();
-        if self.sorted_scratch.capacity() > SPATIAL_CSR_RETAIN_CAP {
-            self.sorted_scratch.shrink_to(SPATIAL_CSR_RETAIN_CAP);
-        }
-        if collected.is_empty() {
-            return;
-        }
-        self.sorted_scratch
-            .extend(collected.iter().map(|entry| (entry.kind, entry.span)));
-        self.sorted_scratch
-            .sort_unstable_by_key(|&(kind, span)| (kind, span.start, span.end));
-        let mut iter = self.sorted_scratch.drain(..);
-        if let Some((mut cur_kind, first_span)) = iter.next() {
-            let mut run_start = 0_usize;
-            self.spans.push(first_span);
-            for (kind, span) in iter {
-                if kind == cur_kind {
-                    if let Some(last) = self.spans.last_mut()
-                        && span.start <= last.end
-                    {
-                        if span.end > last.end {
-                            last.end = span.end;
-                        }
-                    } else {
-                        self.spans.push(span);
-                    }
-                } else {
-                    let run_len = self.spans.len().saturating_sub(run_start);
-                    self.ranges.extend([(
-                        cur_kind,
-                        SpanRange {
-                            start: u32::try_from(run_start).unwrap_or(u32::MAX),
-                            len: u32::try_from(run_len).unwrap_or(u32::MAX),
-                        },
-                    )]);
-                    cur_kind = kind;
-                    run_start = self.spans.len();
-                    self.spans.push(span);
-                }
-            }
-            let run_len = self.spans.len().saturating_sub(run_start);
-            self.ranges.extend([(
-                cur_kind,
-                SpanRange {
-                    start: u32::try_from(run_start).unwrap_or(u32::MAX),
-                    len: u32::try_from(run_len).unwrap_or(u32::MAX),
-                },
-            )]);
-        }
-    }
-
-    /// Return whether `kind` has at least one span recorded in this CSR.
-    #[inline]
-    fn contains_kind(&self, kind: KindBits) -> Flag {
-        if self.ranges.contains_key(&kind) {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        }
-    }
-
-    /// Borrow the sorted non-overlapping span slice for `kind`.
-    #[inline]
-    fn spans_for(&self, kind: KindBits) -> &[ByteSpan] {
-        let Some(&range) = self.ranges.get(&kind) else {
-            return &[];
-        };
-        let lo = usize::try_from(range.start).unwrap_or(0);
-        let hi = lo.saturating_add(usize::try_from(range.len).unwrap_or(0));
-        match self.spans.get(lo..hi) {
-            Some(slice) => slice,
-            None => &[],
-        }
-    }
-}
-
-/// Closed lazy cache slot for one `SpatialSetId`'s active AST byte spans.
-enum CachedSpatialSet {
-    /// Active kind projection has not been requested by any candidate line yet.
-    Unbuilt,
-    /// None of the set's kinds appear in this file (zero allocation).
-    Empty,
-    /// Exactly one kind from the set is present in this file; borrow from `by_kind` zero-copy.
-    SingleKind(KindBits),
-    /// Two or more distinct kinds are present; index into deduplicated `merged_unions`.
-    Merged(usize),
-}
-
-/// Per-file spatial containment cache combining flat CSR per-kind spans with zero-copy
-/// single-kind projections and canonical-subset-deduplicated k-way merged interval unions.
-pub(in super::super) struct SpatialSetCache {
-    /// Flat CSR per-kind sorted non-overlapping AST spans (`O(S)` contiguous storage).
-    by_kind: KindSpanCsr,
-    /// Lazily resolved projections indexed by `SpatialSetId`.
-    sets: Vec<CachedSpatialSet>,
-    /// Canonical sorted present-kind subset (`len >= 2`) -> index into `merged_unions`.
-    merged_index: BTreeMap<Box<[KindBits]>, usize>,
-    /// Deduplicated k-way merged interval unions for active subsets of `>= 2` kinds.
-    merged_unions: Vec<Vec<ByteSpan>>,
-}
-
-/// Split `source` into line-span `SyntaxToken`s handling LF and CRLF endings, appending into `out`.
-pub(super) fn collect_line_tokens_into(source: SourceBytes<'_>, out: &mut Vec<SyntaxToken>) {
-    let bytes = source.0;
-    let push_line = |tokens: &mut Vec<SyntaxToken>, lo: Count, hi: Count| {
-        tokens.push(SyntaxToken {
-            kind: KindBits(0),
-            field: FieldCode(0),
-            significance: TokenSignificance::Significant,
-            span: ByteSpan {
-                start: Offset(u32::try_from(lo.0).unwrap_or(u32::MAX)),
-                end: Offset(u32::try_from(hi.0).unwrap_or(u32::MAX)),
-            },
-        });
-    };
-    let (mut line_start, mut cursor) = (0_usize, 0_usize);
-    for pos in memchr::memchr2_iter(b'\n', b'\r', bytes) {
-        if pos < cursor {
-            continue;
-        }
-        push_line(out, Count(line_start), Count(pos));
-        cursor = if bytes.get(pos) == Some(&b'\r') && bytes.get(pos + 1) == Some(&b'\n') {
-            pos + 2
-        } else {
-            pos + 1
-        };
-        line_start = cursor;
-    }
-    if line_start < bytes.len() || out.is_empty() {
-        push_line(out, Count(line_start), Count(bytes.len()));
-    }
 }
 
 /// Build the union kind mask required to collect AST spatial spans for `active_lines`.
@@ -431,38 +303,140 @@ fn line_inside_merged_spans(line: ByteSpan, spans: &[ByteSpan]) -> Flag {
     }
 }
 
-impl SpatialSetCache {
-    /// Construct an empty reusable per-worker spatial containment cache with zero eager allocations.
-    pub(in super::super) const fn empty() -> Self {
-        Self {
-            by_kind: KindSpanCsr::empty(),
-            sets: Vec::new(),
-            merged_index: BTreeMap::new(),
-            merged_unions: Vec::new(),
+impl<'a> LazyBytes<'a> {
+    /// Lazily validate and slice `span` out of `source` at most once per active node.
+    #[inline]
+    pub(super) fn ensure(
+        &mut self,
+        source: SourceBytes<'a>,
+        span: ByteSpan,
+    ) -> Result<SourceBytes<'a>, WalkError> {
+        match *self {
+            LazyBytes::Loaded(bytes) => Ok(bytes),
+            LazyBytes::Unloaded => {
+                let bytes = slice_span(source, span)?;
+                *self = LazyBytes::Loaded(bytes);
+                Ok(bytes)
+            }
+        }
+    }
+}
+
+impl AdmittedBitset<'_> {
+    /// Return `Flag::Raised` iff any clause ID in `clauses` is active in the admission bitset.
+    #[inline]
+    pub(super) fn any_live(self, clauses: &[ClauseId]) -> Flag {
+        for &cid in clauses {
+            if self
+                .0
+                .get(cid.0 >> 6_u32)
+                .is_some_and(|word| (word.0 & (1_u64 << (cid.0 & 63))) != 0)
+            {
+                return Flag::Raised;
+            }
+        }
+        Flag::Lowered
+    }
+}
+
+impl KindSpanCsr {
+    /// Reset and rebuild flat CSR storage from `collected` reusing internal scratch capacities.
+    pub(super) fn reset_from_collected(&mut self, collected: &[SpatialSpan]) {
+        self.ranges = BTreeMap::new();
+        self.spans.clear();
+        if self.spans.capacity() > SPATIAL_CSR_RETAIN_CAP {
+            self.spans.shrink_to(SPATIAL_CSR_RETAIN_CAP);
+        }
+        self.sorted_scratch.clear();
+        if self.sorted_scratch.capacity() > SPATIAL_CSR_RETAIN_CAP {
+            self.sorted_scratch.shrink_to(SPATIAL_CSR_RETAIN_CAP);
+        }
+        if collected.is_empty() {
+            return;
+        }
+        self.sorted_scratch.extend_from_slice(collected);
+        self.sorted_scratch
+            .sort_unstable_by_key(|entry| (entry.kind, entry.span.start, entry.span.end));
+        let mut iter = self.sorted_scratch.drain(..);
+        if let Some(first) = iter.next() {
+            let mut cur_kind = first.kind;
+            let mut run_start = 0_usize;
+            self.spans.push(first.span);
+            for entry in iter {
+                if entry.kind == cur_kind {
+                    if let Some(last) = self.spans.last_mut()
+                        && entry.span.start <= last.end
+                    {
+                        if entry.span.end > last.end {
+                            last.end = entry.span.end;
+                        }
+                    } else {
+                        self.spans.push(entry.span);
+                    }
+                } else {
+                    let run_len = self.spans.len().saturating_sub(run_start);
+                    self.ranges.extend([(
+                        cur_kind,
+                        SpanRange {
+                            start: SpanOffset(run_start),
+                            len: SpanLen(run_len),
+                        },
+                    )]);
+                    cur_kind = entry.kind;
+                    run_start = self.spans.len();
+                    self.spans.push(entry.span);
+                }
+            }
+            let run_len = self.spans.len().saturating_sub(run_start);
+            self.ranges.extend([(
+                cur_kind,
+                SpanRange {
+                    start: SpanOffset(run_start),
+                    len: SpanLen(run_len),
+                },
+            )]);
         }
     }
 
-    /// Construct a per-file spatial containment cache from collected spans and total `SpatialSetId` count.
-    #[cfg(test)]
-    pub(super) fn new(collected: &[SpatialSpan], spatial_set_count: usize) -> Self {
-        let mut cache = Self::empty();
-        cache.reset_from_collected(collected, spatial_set_count);
-        cache
+    /// Return whether `kind` has at least one span recorded in this CSR.
+    #[inline]
+    pub(super) fn contains_kind(&self, kind: KindBits) -> Flag {
+        if self.ranges.contains_key(&kind) {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
     }
 
+    /// Borrow the sorted non-overlapping span slice for `kind`.
+    #[inline]
+    pub(super) fn spans_for(&self, kind: KindBits) -> &[ByteSpan] {
+        let Some(&range) = self.ranges.get(&kind) else {
+            return &[];
+        };
+        let lo = range.start.0;
+        let hi = lo.saturating_add(range.len.0);
+        match self.spans.get(lo..hi) {
+            Some(slice) => slice,
+            None => &[],
+        }
+    }
+}
+
+impl SpatialSetCache {
     /// Reset all cached projections and rebuild CSR storage from `collected` reusing capacities.
     pub(super) fn reset_from_collected(
         &mut self,
         collected: &[SpatialSpan],
-        spatial_set_count: usize,
+        spatial_set_count: Count,
     ) {
         self.by_kind.reset_from_collected(collected);
         self.sets.clear();
         if self.sets.capacity() > SPATIAL_SETS_RETAIN_CAP {
             self.sets.shrink_to(SPATIAL_SETS_RETAIN_CAP);
         }
-        self.sets.reserve(spatial_set_count);
-        for _ in 0..spatial_set_count {
+        self.sets.reserve(spatial_set_count.0);
+        for _ in 0..spatial_set_count.0 {
             self.sets.push(CachedSpatialSet::Unbuilt);
         }
         self.merged_index = BTreeMap::new();
@@ -472,7 +446,7 @@ impl SpatialSetCache {
         }
     }
 
-    /// Return the lazily resolved non-overlapping spans for `set_id` with zero cloning for 0/1 present kinds.
+    /// Return the lazily resolved non-overlapping spans for `set_id` with zero cloning for 0/1 kinds.
     fn merged_set(&mut self, set_id: SpatialSetId, kinds: &[KindBits]) -> &[ByteSpan] {
         let idx = usize::from(set_id.0);
         if idx >= self.sets.len() {
@@ -493,16 +467,16 @@ impl SpatialSetCache {
                 [only] => CachedSpatialSet::SingleKind(*only),
                 _ => {
                     let key: Box<[KindBits]> = present.into_boxed_slice();
-                    let union_idx = if let Some(&existing) = self.merged_index.get(&key) {
+                    let union_id = if let Some(&existing) = self.merged_index.get(&key) {
                         existing
                     } else {
                         let built = kway_merge_kind_spans(&key, &self.by_kind);
-                        let new_idx = self.merged_unions.len();
+                        let new_id = MergedUnionId(self.merged_unions.len());
                         self.merged_unions.push(built);
-                        self.merged_index.extend([(key, new_idx)]);
-                        new_idx
+                        self.merged_index.extend([(key, new_id)]);
+                        new_id
                     };
-                    CachedSpatialSet::Merged(union_idx)
+                    CachedSpatialSet::Merged(union_id)
                 }
             };
             if let Some(slot) = self.sets.get_mut(idx) {
@@ -511,18 +485,18 @@ impl SpatialSetCache {
         }
         match self.sets.get(idx) {
             Some(CachedSpatialSet::SingleKind(kind)) => self.by_kind.spans_for(*kind),
-            Some(CachedSpatialSet::Merged(union_idx)) => self
-                .merged_unions
-                .get(*union_idx)
-                .map_or(&[], Vec::as_slice),
+            Some(CachedSpatialSet::Merged(union_id)) => match self.merged_unions.get(union_id.0) {
+                Some(spans) => spans.as_slice(),
+                None => &[],
+            },
             Some(CachedSpatialSet::Empty | CachedSpatialSet::Unbuilt) | None => &[],
         }
     }
 
     /// Return the number of materialized multi-kind merged span vectors (test inspection).
     #[cfg(test)]
-    pub(super) const fn merged_union_count(&self) -> usize {
-        self.merged_unions.len()
+    pub(super) const fn merged_union_count(&self) -> Count {
+        Count(self.merged_unions.len())
     }
 
     /// Test whether `line` lies strictly outside all spans in `set_id` via a single `O(log S)` search.
@@ -553,81 +527,213 @@ impl SpatialSetCache {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::SpatialSetCache;
-    use crate::direct_match::schema::internal::SpatialSetId;
-    use crate::walk_runner::concepts::walk_pass::types::SpatialSpan;
-    use ryo_language::{ByteSpan, Flag, KindBits, Offset};
+impl WalkPassScratch {
+    /// Clear and capacity-cap `line_starts` once per file.
+    #[inline]
+    pub(super) fn clear_line_starts(&mut self) {
+        self.line_starts.clear();
+        if self.line_starts.capacity() > LINE_STARTS_RETAIN_CAP {
+            self.line_starts.shrink_to(LINE_STARTS_RETAIN_CAP);
+        }
+    }
 
-    /// R6: 50 distinct sets `[A, B_i]` with absent `B_i` borrow `&by_kind[A]` zero-copy (0 merged vecs),
-    /// and 20 distinct sets `[A, C, B_i]` with both `A` and `C` present share ONE canonical merged vec.
-    #[test]
-    fn spatial_set_cache_borrows_single_present_kind_zero_copy_and_dedups_active_subsets() {
-        let mut collected = Vec::new();
-        for idx in 0_u32..100_u32 {
-            let start = idx * 10;
-            collected.push(SpatialSpan {
-                kind: KindBits(10),
-                span: ByteSpan {
-                    start: Offset(start),
-                    end: Offset(start + 4),
-                },
-            });
+    /// Clear and capacity-cap `candidates` after node dispatch.
+    #[inline]
+    pub(super) fn clear_candidates(&mut self) {
+        self.candidates.clear();
+        if self.candidates.capacity() > CANDIDATES_RETAIN_CAP {
+            self.candidates.shrink_to(CANDIDATES_RETAIN_CAP);
         }
-        let mut single_cache = SpatialSetCache::new(&collected, 50);
-        let inside_line = ByteSpan {
-            start: Offset(20),
-            end: Offset(24),
-        };
-        let outside_line = ByteSpan {
-            start: Offset(25),
-            end: Offset(28),
-        };
-        for idx in 0_u16..50_u16 {
-            let kinds = [KindBits(10), KindBits(100 + idx)];
-            assert_eq!(
-                single_cache.line_inside(inside_line, SpatialSetId(idx), &kinds),
-                Flag::Raised
-            );
-            assert_eq!(
-                single_cache.line_outside(outside_line, SpatialSetId(idx), &kinds),
-                Flag::Raised
-            );
-        }
-        assert_eq!(
-            single_cache.merged_union_count(),
-            0,
-            "50 distinct [A, B_i] sets with absent B_i must allocate 0 cloned/merged span vecs"
-        );
+    }
 
-        // Add kind C = 11 abutting kind A spans [start+4..start+8], then query 20 sets [A, C, B_i].
-        for idx in 0_u32..100_u32 {
-            let start = idx * 10 + 4;
-            collected.push(SpatialSpan {
-                kind: KindBits(11),
-                span: ByteSpan {
-                    start: Offset(start),
-                    end: Offset(start + 4),
-                },
-            });
+    /// Clear and capacity-cap `lexical_tokens` before querying file tokens.
+    #[inline]
+    pub(super) fn clear_lexical_tokens(&mut self) {
+        self.lexical_tokens.clear();
+        if self.lexical_tokens.capacity() > LEXICAL_TOKENS_RETAIN_CAP {
+            self.lexical_tokens.shrink_to(LEXICAL_TOKENS_RETAIN_CAP);
         }
-        let mut multi_cache = SpatialSetCache::new(&collected, 20);
-        let bridged_line = ByteSpan {
-            start: Offset(20),
-            end: Offset(28),
-        };
-        for idx in 0_u16..20_u16 {
-            let kinds = [KindBits(10), KindBits(11), KindBits(200 + idx)];
-            assert_eq!(
-                multi_cache.line_inside(bridged_line, SpatialSetId(idx), &kinds),
-                Flag::Raised
-            );
+    }
+
+    /// Clear and capacity-cap reusable per-pass scratch buffers before starting a pass.
+    pub(super) fn reset_for_pass(&mut self) {
+        self.anc_kind_counts.clear();
+        if self.anc_kind_counts.capacity() > ANC_KIND_COUNTS_RETAIN_CAP {
+            self.anc_kind_counts.shrink_to(ANC_KIND_COUNTS_RETAIN_CAP);
         }
-        assert_eq!(
-            multi_cache.merged_union_count(),
-            1,
-            "20 distinct [A, C, B_i] sets with the same active present subset [A, C] must share 1 merged vec"
+        self.spatial_spans.clear();
+        if self.spatial_spans.capacity() > SPATIAL_SPANS_RETAIN_CAP {
+            self.spatial_spans.shrink_to(SPATIAL_SPANS_RETAIN_CAP);
+        }
+        self.active_lines.clear();
+        if self.active_lines.capacity() > ACTIVE_LINES_RETAIN_CAP {
+            self.active_lines.shrink_to(ACTIVE_LINES_RETAIN_CAP);
+        }
+        self.line_tokens.clear();
+        if self.line_tokens.capacity() > LINE_TOKENS_RETAIN_CAP {
+            self.line_tokens.shrink_to(LINE_TOKENS_RETAIN_CAP);
+        }
+        self.line_live.cur.clear();
+        if self.line_live.cur.capacity() > LINE_LIVE_CHUNKS_RETAIN_CAP {
+            self.line_live.cur.shrink_to(LINE_LIVE_CHUNKS_RETAIN_CAP);
+        }
+        self.line_live.prev.clear();
+        if self.line_live.prev.capacity() > LINE_LIVE_CHUNKS_RETAIN_CAP {
+            self.line_live.prev.shrink_to(LINE_LIVE_CHUNKS_RETAIN_CAP);
+        }
+        self.line_live.next.clear();
+        if self.line_live.next.capacity() > LINE_LIVE_CHUNKS_RETAIN_CAP {
+            self.line_live.next.shrink_to(LINE_LIVE_CHUNKS_RETAIN_CAP);
+        }
+        self.token_hits.clear();
+        if self.token_hits.capacity() > TOKEN_HITS_RETAIN_CAP {
+            self.token_hits.shrink_to(TOKEN_HITS_RETAIN_CAP);
+        }
+        self.clear_lexical_tokens();
+        self.clear_candidates();
+    }
+
+    /// Clear and capacity-cap reusable lexical VM buffers once per lexical pass.
+    pub(super) fn reset_for_lexical_pass(&mut self) {
+        self.clear_line_starts();
+        self.reset_for_pass();
+        self.lex_vm.regs.clear();
+        if self.lex_vm.regs.capacity() > LEX_REGS_RETAIN_CAP {
+            self.lex_vm.regs.shrink_to(LEX_REGS_RETAIN_CAP);
+        }
+        self.lex_vm.bindings.clear();
+        if self.lex_vm.bindings.capacity() > LEX_BINDINGS_RETAIN_CAP {
+            self.lex_vm.bindings.shrink_to(LEX_BINDINGS_RETAIN_CAP);
+        }
+        self.lex_vm.tuple_buf.clear();
+        if self.lex_vm.tuple_buf.capacity() > LEX_TUPLE_BUF_RETAIN_CAP {
+            self.lex_vm.tuple_buf.shrink_to(LEX_TUPLE_BUF_RETAIN_CAP);
+        }
+        self.lex_vm.frames.clear();
+        if self.lex_vm.frames.capacity() > LEX_FRAMES_RETAIN_CAP {
+            self.lex_vm.frames.shrink_to(LEX_FRAMES_RETAIN_CAP);
+        }
+        self.lex_vm.frame_toks.clear();
+        if self.lex_vm.frame_toks.capacity() > LEX_FRAME_TOKS_RETAIN_CAP {
+            self.lex_vm.frame_toks.shrink_to(LEX_FRAME_TOKS_RETAIN_CAP);
+        }
+        self.lex_vm.group_spans.clear();
+        if self.lex_vm.group_spans.capacity() > LEX_GROUP_SPANS_RETAIN_CAP {
+            self.lex_vm
+                .group_spans
+                .shrink_to(LEX_GROUP_SPANS_RETAIN_CAP);
+        }
+        self.lex_vm.sub_hit_ranges.clear();
+        if self.lex_vm.sub_hit_ranges.capacity() > LEX_FRAMES_RETAIN_CAP {
+            self.lex_vm.sub_hit_ranges.shrink_to(LEX_FRAMES_RETAIN_CAP);
+        }
+        self.lex_vm.sub_hit_bindings.clear();
+        if self.lex_vm.sub_hit_bindings.capacity() > LEX_BINDINGS_RETAIN_CAP {
+            self.lex_vm
+                .sub_hit_bindings
+                .shrink_to(LEX_BINDINGS_RETAIN_CAP);
+        }
+        self.lex_vm.slot_pos.clear();
+        if self.lex_vm.slot_pos.capacity() > LEX_SLOT_POS_RETAIN_CAP {
+            self.lex_vm.slot_pos.shrink_to(LEX_SLOT_POS_RETAIN_CAP);
+        }
+        self.lex_vm.direct_entries.clear();
+        if self.lex_vm.direct_entries.capacity() > LEX_DIRECT_ENTRIES_RETAIN_CAP {
+            self.lex_vm
+                .direct_entries
+                .shrink_to(LEX_DIRECT_ENTRIES_RETAIN_CAP);
+        }
+        self.lex_vm.direct_toks.clear();
+        if self.lex_vm.direct_toks.capacity() > LEX_DIRECT_TOKS_RETAIN_CAP {
+            self.lex_vm
+                .direct_toks
+                .shrink_to(LEX_DIRECT_TOKS_RETAIN_CAP);
+        }
+        self.lex_vm.pending.clear();
+        if self.lex_vm.pending.capacity() > LEX_PENDING_RETAIN_CAP {
+            self.lex_vm.pending.shrink_to(LEX_PENDING_RETAIN_CAP);
+        }
+        self.lex_vm.pending_cursor = LexStackMark(0);
+        self.lex_vm.exec_state = LexExecState::Idle;
+        self.lex_vm.fact_or_idx = LexStackMark(0);
+        self.lex_vm.stage = LexStage::FlatTokens;
+        self.lex_vm.flat_idx = LexStackMark(0);
+        self.lex_vm.tok_idx = LexStackMark(0);
+        self.lex_vm.ent_idx = LexStackMark(0);
+        self.lex_vm.file_idx = LexStackMark(0);
+        self.lex_vm.line_idx = LexStackMark(0);
+        self.lex_vm.has_lines = Flag::Lowered;
+        self.clear_lexical_hits(
+            Count(LEX_HIT_HEADERS_RETAIN_CAP),
+            Count(LEX_HIT_BINDINGS_RETAIN_CAP),
+            Count(LEX_HIT_ANC_RETAIN_CAP),
         );
     }
+
+    /// Increment per-`KindBits` ancestor counter in `anc_kind_counts` in O(1).
+    #[inline]
+    pub(super) fn inc_anc_kind(&mut self, kind: KindBits) -> Result<(), WalkError> {
+        let kidx = usize::from(u16::from(kind));
+        if kidx >= self.anc_kind_counts.len() {
+            self.anc_kind_counts.resize(kidx + 1, AncKindCount(0));
+        }
+        let slot = self
+            .anc_kind_counts
+            .get_mut(kidx)
+            .ok_or(WalkError::Library)?;
+        slot.0 = slot.0.checked_add(1).ok_or(WalkError::Library)?;
+        Ok(())
+    }
+
+    /// Decrement per-`KindBits` ancestor counter in `anc_kind_counts` in O(1).
+    #[inline]
+    pub(super) fn dec_anc_kind(&mut self, kind: KindBits) -> Result<(), WalkError> {
+        let kidx = usize::from(u16::from(kind));
+        let slot = self
+            .anc_kind_counts
+            .get_mut(kidx)
+            .ok_or(WalkError::Library)?;
+        slot.0 = slot.0.checked_sub(1).ok_or(WalkError::Library)?;
+        Ok(())
+    }
+
+    /// Split `source` into line-span `SyntaxToken`s handling LF and CRLF endings into `self.line_tokens`.
+    pub(super) fn collect_line_tokens(&mut self, source: SourceBytes<'_>) -> Result<(), WalkError> {
+        let bytes = source.0;
+        let (mut line_start, mut cursor) = (0_usize, 0_usize);
+        for pos in memchr::memchr2_iter(b'\n', b'\r', bytes) {
+            if pos < cursor {
+                continue;
+            }
+            self.line_tokens
+                .push(make_line_token(Count(line_start), Count(pos))?);
+            cursor = if bytes.get(pos) == Some(&b'\r') && bytes.get(pos + 1) == Some(&b'\n') {
+                pos + 2
+            } else {
+                pos + 1
+            };
+            line_start = cursor;
+        }
+        if line_start < bytes.len() || self.line_tokens.is_empty() {
+            self.line_tokens
+                .push(make_line_token(Count(line_start), Count(bytes.len()))?);
+        }
+        Ok(())
+    }
+}
+
+/// Construct one synthetic line-span `SyntaxToken` covering `[lo..hi)`.
+#[inline]
+fn make_line_token(lo: Count, hi: Count) -> Result<SyntaxToken, WalkError> {
+    let start = u32::try_from(lo.0).map_err(|_| WalkError::Library)?;
+    let end = u32::try_from(hi.0).map_err(|_| WalkError::Library)?;
+    Ok(SyntaxToken {
+        kind: KindBits(0),
+        field: FieldCode(0),
+        significance: TokenSignificance::Significant,
+        span: ByteSpan {
+            start: Offset(start),
+            end: Offset(end),
+        },
+    })
 }

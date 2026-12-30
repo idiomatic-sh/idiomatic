@@ -1,199 +1,89 @@
-//! Incremental streaming Phase-2 exclusion (`ExcludeStream`) and Stage-1 extraction (`ExtractStream`).
+//! Incremental streaming Phase-2 exclusion finalization and Stage-1 extraction for `EvaluatorStreamService`.
 
-use super::super::interface::{ExcludeStreamServicePort, ExtractStreamServicePort};
-use super::super::types::{DeferredOutput, EvalSpanKey, ExcludedKey, HitKey, OutState};
-use super::deferred::DeferredQueue;
-use super::row_eval::RowWorkBufs;
-use super::{EvaluatorPoint, EvaluatorReader, EvaluatorService, extent, extract, window};
-use crate::compare::schema::{CompiledExtractSpec, ExtractedRow};
-use crate::direct_match::concepts::flow_reachability::interface::FlowReachabilityServicePort;
-use crate::direct_match::schema::hit_slab::HitSlab;
-use crate::direct_match::schema::{
-    DirectHit, DirectProgram, FileContext, RowStrategy, SourceBytes,
-};
-use instrumentation::Instruments;
+use super::super::interface::EvaluatorServicePort;
+use super::super::schema::{EvalSpanKey, ExcludedKey, HitKey};
+use super::super::types::{DeferredOutput, DeferredQueue};
+use super::{EvaluatorStreamService, policy, window};
+use crate::compare::schema::ExtractedRow;
+use crate::direct_match::concepts::matched_hits::schema::MatchedHits;
+use crate::direct_match::concepts::program_ir::schema::RowStrategy;
+use crate::direct_match::concepts::vm_ir::schema::ClauseId;
+use crate::direct_match::schema::{CompiledClause, DirectHit};
+use rustc_hash::FxHashSet;
 use ryo_language::Flag;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use std::mem;
 
-/// Incremental streaming evaluator for Phase-2 exclusion hits.
-pub(in super::super) struct ExcludeStream<'a, 's, G, I, T>
-where
-    T: SyntaxTreeServicePort,
-{
-    /// Borrowed bound evaluator reader.
-    reader: &'s EvaluatorReader<'a, EvaluatorService<G, I>, T>,
-    /// Compiled program being evaluated.
-    program: &'s DirectProgram,
-    /// Full file source bytes.
-    source: SourceBytes<'s>,
-    /// Accumulated exclusion key set.
-    out: OutState<T::Node>,
-    /// Reusable per-file row evaluation buffers.
-    bufs: RowWorkBufs<'s, T::Node>,
+/// Test whether `hit` is present in `excluded`.
+#[inline]
+fn hit_is_excluded(excluded: &FxHashSet<ExcludedKey>, hit: DirectHit) -> Flag {
+    if excluded.contains(&ExcludedKey {
+        hit: HitKey {
+            rule: hit.rule,
+            id: hit.id,
+        },
+        span: EvalSpanKey {
+            start: hit.start,
+            end: hit.end,
+        },
+    }) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
 }
 
-impl<'a, 's, G, I, T> ExcludeStream<'a, 's, G, I, T>
+impl<'s, Owner, T, F> EvaluatorStreamService<'s, Owner, T, F>
 where
-    G: FlowReachabilityServicePort,
-    I: Instruments,
+    Owner: EvaluatorServicePort,
     T: SyntaxTreeServicePort,
+    F: FnMut(&[DirectHit]) -> Result<(), WalkError>,
 {
-    /// Construct an empty Phase-2 exclusion stream.
-    pub(super) fn new(
-        reader: &'s EvaluatorReader<'a, EvaluatorService<G, I>, T>,
-        program: &'s DirectProgram,
-        file: FileContext<'s>,
-        source: SourceBytes<'s>,
-    ) -> Self {
-        Self {
-            reader,
-            program,
-            source,
-            out: extent::empty_out(),
-            bufs: RowWorkBufs::new(file, source),
+    /// Evaluate any remaining exclusion hits and filter excluded entries out of `published`.
+    pub(super) fn finish_exclude_stream(
+        mut self,
+        final_hits: &MatchedHits<T::Node>,
+        published: &mut Vec<DirectHit>,
+    ) -> Result<(), WalkError> {
+        if policy::hits_is_empty(final_hits) == Flag::Lowered {
+            self.eval_exclude_chunk_inner(final_hits)?;
         }
-    }
-
-    /// Evaluate one chunk of Phase-2 exclusion hits into `self.out.excluded`.
-    fn eval_chunk_inner(&mut self, hits: &HitSlab<T::Node>) -> Result<(), WalkError> {
-        for &header in hits.headers() {
-            let clause = self
-                .program
-                .body
-                .clauses
-                .get(header.clause.0)
-                .ok_or(WalkError::Library)?;
-            let bindings = hits.bindings_of(header)?;
-            let anc_counts = hits.anc_counts_of(header)?;
-            if clause.rows == RowStrategy::Scalar {
-                if self
-                    .bufs
-                    .eval_simple_clause(self.reader.tree, clause, bindings, anc_counts)?
-                    == Flag::Raised
-                {
-                    let starts = self.bufs.ensure_lines_for_extent(clause.extent);
-                    extent::record_excluded(clause, bindings, self.source, starts, &mut self.out);
-                }
-                continue;
-            }
-            self.reader
-                .expand_clause_rows(clause, bindings, anc_counts, &mut self.bufs)?;
-            self.bufs.record_excluded_rows(clause, &mut self.out);
+        if !self.eval.out.excluded.is_empty() {
+            let excluded = &self.eval.out.excluded;
+            published.retain(|&hit| hit_is_excluded(excluded, hit) == Flag::Lowered);
         }
         Ok(())
     }
-}
 
-impl<G, I, T> ExcludeStreamServicePort<T::Node> for ExcludeStream<'_, '_, G, I, T>
-where
-    G: FlowReachabilityServicePort,
-    I: Instruments,
-    T: SyntaxTreeServicePort,
-{
-    fn push_chunk(&mut self, hits: &HitSlab<T::Node>) -> Result<(), WalkError> {
-        if hits.is_empty() == Flag::Raised {
-            return Ok(());
-        }
-        self.reader
-            .owner
-            .instruments
-            .measure(EvaluatorPoint::EvaluateExclusions.into(), || {
-                self.eval_chunk_inner(hits)
-            })
-    }
-
-    fn finish(
-        mut self,
-        final_hits: &HitSlab<T::Node>,
-        published: &mut Vec<DirectHit>,
+    /// Emit expanded immediate extraction rows from `self.bufs.rows` for `clause`.
+    fn emit_expanded_extract_rows(
+        &mut self,
+        clause: &'s CompiledClause,
+        clause_id: ClauseId,
     ) -> Result<(), WalkError> {
-        self.reader
-            .owner
-            .instruments
-            .measure(EvaluatorPoint::EvaluateExclusions.into(), || {
-                if final_hits.is_empty() == Flag::Lowered {
-                    self.eval_chunk_inner(final_hits)?;
-                }
-                if !self.out.excluded.is_empty() {
-                    published.retain(|hit| {
-                        !self.out.excluded.contains(&ExcludedKey {
-                            hit: HitKey {
-                                rule: hit.rule,
-                                id: hit.id,
-                            },
-                            span: EvalSpanKey {
-                                start: hit.start,
-                                end: hit.end,
-                            },
-                        })
-                    });
-                }
-                Ok(())
-            })
-    }
-}
-
-/// Incremental streaming evaluator for Stage-1 extraction hits.
-pub(in super::super) struct ExtractStream<'a, 's, G, I, T>
-where
-    T: SyntaxTreeServicePort,
-{
-    /// Borrowed bound evaluator reader.
-    reader: &'s EvaluatorReader<'a, EvaluatorService<G, I>, T>,
-    /// Compiled extraction program.
-    program: &'s DirectProgram,
-    /// Per-clause column extraction specs.
-    specs: &'s [CompiledExtractSpec],
-    /// File metadata context.
-    file: FileContext<'s>,
-    /// Full file source bytes.
-    source: SourceBytes<'s>,
-    /// Raised once any non-empty structural hit chunk has been processed.
-    saw_any_hits: Flag,
-    /// Accumulated Stage-1 extraction rows and policy/directive state.
-    state: extract::ExtractOutState<T::Node>,
-    /// Deferred file-stream and group-window rows accumulated across chunks.
-    deferred: DeferredQueue<T::Node>,
-    /// Reusable per-file row evaluation buffers.
-    bufs: RowWorkBufs<'s, T::Node>,
-}
-
-impl<'a, 's, G, I, T> ExtractStream<'a, 's, G, I, T>
-where
-    G: FlowReachabilityServicePort,
-    I: Instruments,
-    T: SyntaxTreeServicePort,
-{
-    /// Construct an empty Stage-1 extraction stream.
-    pub(super) fn new(
-        reader: &'s EvaluatorReader<'a, EvaluatorService<G, I>, T>,
-        program: &'s DirectProgram,
-        specs: &'s [CompiledExtractSpec],
-        file: FileContext<'s>,
-        source: SourceBytes<'s>,
-    ) -> Self {
-        Self {
-            reader,
-            program,
-            specs,
-            file,
-            source,
-            saw_any_hits: Flag::Lowered,
-            state: extract::ExtractOutState::new(),
-            deferred: DeferredQueue::new(),
-            bufs: RowWorkBufs::new(file, source),
+        let mut rows = mem::take(&mut self.bufs.rows);
+        let res = rows
+            .drain(..)
+            .try_for_each(|row| self.record_extract_with_policy(clause, clause_id, row));
+        if rows.capacity() > 64 {
+            rows.shrink_to(64);
         }
+        self.bufs.rows = rows;
+        res
     }
 
-    /// Evaluate one chunk of Stage-1 extraction hits into `self.state` and `self.deferred`.
-    fn eval_chunk_inner(&mut self, hits: &mut HitSlab<T::Node>) -> Result<(), WalkError> {
-        if hits.is_empty() == Flag::Raised {
+    /// Evaluate one chunk of Stage-1 extraction hits into `self.extract.out` and `self.extract.deferred`.
+    pub(super) fn eval_extract_chunk(
+        &mut self,
+        hits: &mut MatchedHits<T::Node>,
+    ) -> Result<(), WalkError> {
+        if policy::hits_is_empty(hits) == Flag::Raised {
             return Ok(());
         }
-        self.saw_any_hits = Flag::Raised;
-        window::sort_cfg_hits_first(&self.program.body.clauses, hits.headers_mut());
-        for &header in hits.headers() {
+        self.extract.saw_any_hits = Flag::Raised;
+        window::sort_cfg_hits_first(&self.program.body.clauses, &mut hits.headers);
+        for &header in &hits.headers {
             let clause_id = header.clause;
             let clause = self
                 .program
@@ -201,112 +91,54 @@ where
                 .clauses
                 .get(clause_id.0)
                 .ok_or(WalkError::Library)?;
-            let bindings = hits.bindings_of(header)?;
-            let anc_counts = hits.anc_counts_of(header)?;
+            let bindings = policy::hits_bindings_of(hits, header)?;
+            let anc_counts = policy::hits_anc_counts_of(hits, header)?;
             if clause.rows == RowStrategy::Scalar {
-                if self
-                    .bufs
-                    .eval_simple_clause(self.reader.tree, clause, bindings, anc_counts)?
-                    == Flag::Lowered
-                {
+                if self.eval_simple_clause(clause, bindings, anc_counts)? == Flag::Lowered {
                     continue;
                 }
                 let row = self.bufs.make_simple_extract_row(bindings, anc_counts);
-                let starts = self.bufs.ensure_lines_for_extent(clause.extent);
-                self.reader.record_extract_with_policy(
-                    clause,
-                    clause_id,
-                    row,
-                    self.source,
-                    starts,
-                    &mut self.state,
-                )?;
+                self.bufs.populate_lines_for_extent(clause.extent);
+                self.record_extract_with_policy(clause, clause_id, row)?;
                 continue;
             }
-            self.reader
-                .expand_clause_rows(clause, bindings, anc_counts, &mut self.bufs)?;
+            self.expand_clause_rows(clause, bindings, anc_counts)?;
             if clause.rows == RowStrategy::Expand {
                 self.bufs.populate_lines_for_extent(clause.extent);
             }
-            let line_starts = &self.bufs.line_starts;
-            self.deferred
-                .route_rows(clause, clause_id, &mut self.bufs.rows, |row| {
-                    self.reader.record_extract_with_policy(
-                        clause,
-                        clause_id,
-                        row,
-                        self.source,
-                        line_starts,
-                        &mut self.state,
-                    )
-                })?;
+            self.extract
+                .deferred
+                .route_rows(clause, clause_id, &mut self.bufs.rows)?;
+            if !self.bufs.rows.is_empty() {
+                self.emit_expanded_extract_rows(clause, clause_id)?;
+            }
         }
         Ok(())
     }
-}
 
-impl<G, I, T> ExtractStreamServicePort<T::Node> for ExtractStream<'_, '_, G, I, T>
-where
-    G: FlowReachabilityServicePort,
-    I: Instruments,
-    T: SyntaxTreeServicePort,
-{
-    fn push_chunk(&mut self, hits: &mut HitSlab<T::Node>) -> Result<(), WalkError> {
-        if hits.is_empty() == Flag::Raised {
-            return Ok(());
+    /// Evaluate remaining Stage-1 hits, drain deferred rows, and project typed `ExtractedRow`s.
+    pub(super) fn finish_extract_stream(
+        mut self,
+        final_hits: &mut MatchedHits<T::Node>,
+    ) -> Result<Vec<ExtractedRow>, WalkError> {
+        if policy::hits_is_empty(final_hits) == Flag::Lowered {
+            self.eval_extract_chunk(final_hits)?;
         }
-        self.reader
-            .owner
-            .instruments
-            .measure(EvaluatorPoint::Evaluate.into(), || {
-                self.eval_chunk_inner(hits)
-            })
-    }
-
-    fn is_empty_with(&self, final_hits: &HitSlab<T::Node>) -> Flag {
-        if self.saw_any_hits == Flag::Lowered && final_hits.is_empty() == Flag::Raised {
-            Flag::Raised
-        } else {
-            Flag::Lowered
+        policy::release_hit_bindings(final_hits);
+        let deferred = mem::replace(&mut self.extract.deferred, DeferredQueue::empty());
+        for ready in self.evaluate_deferred(deferred)? {
+            let clause = self
+                .program
+                .body
+                .clauses
+                .get(ready.clause.0)
+                .ok_or(WalkError::Library)?;
+            let DeferredOutput::Row(row) = ready.output else {
+                return Err(WalkError::Library);
+            };
+            self.bufs.populate_lines_for_extent(clause.extent);
+            self.record_extract_with_policy(clause, ready.clause, row)?;
         }
-    }
-
-    fn finish(mut self, final_hits: &mut HitSlab<T::Node>) -> Result<Vec<ExtractedRow>, WalkError> {
-        self.reader
-            .owner
-            .instruments
-            .measure(EvaluatorPoint::Evaluate.into(), || {
-                if final_hits.is_empty() == Flag::Lowered {
-                    self.eval_chunk_inner(final_hits)?;
-                }
-                final_hits.release_bindings();
-                let reader = self.reader;
-                let source = self.source;
-                let state = &mut self.state;
-                self.deferred.drain_with(
-                    reader.tree,
-                    self.program,
-                    &mut self.bufs,
-                    |clause, cid, row, starts| {
-                        let DeferredOutput::Row(row) = row else {
-                            return Err(WalkError::Library);
-                        };
-                        reader.record_extract_with_policy(clause, cid, row, source, starts, state)
-                    },
-                )?;
-                let mut out = Vec::new();
-                self.state.finalize_and_project(
-                    self.reader.tree,
-                    self.program,
-                    extract::ExtractFinalizeInput {
-                        specs: self.specs,
-                        file: self.file,
-                        source: self.source,
-                    },
-                    self.bufs.line_starts,
-                    &mut out,
-                )?;
-                Ok(out)
-            })
+        self.finalize_and_project_extract()
     }
 }

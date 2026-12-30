@@ -1,21 +1,24 @@
 //! Pure fact-projection and metadata helpers for `OxcTreeReader`.
 
-mod nesting;
-
-pub(in super::super) use self::nesting::{NestingCheck, check_delimiter_nesting};
-
-use super::super::constants::{ALLOCATOR_RETAIN_BYTES, ESCAPE_MARKER};
+use super::super::constants::{
+    ALLOCATOR_RETAIN_BYTES, COUNT_CFG_BUILDS, COUNT_FULL_SEMANTIC_BUILDS,
+    COUNT_SCOPING_SEMANTIC_BUILDS, COUNT_SCOPING_SEMANTIC_REFERENCES,
+    COUNT_SCOPING_SEMANTIC_SCOPES, COUNT_SCOPING_SEMANTIC_SYMBOLS, ESCAPE_MARKER,
+};
 use super::super::schemas;
 use super::super::types::{
     AccessCounts, CachedPattern, DeferredFacts, InlineDigest, LazySemantic, NativeLookup, NodeKey,
-    NumericExactSpec, OxcExpressionEffect, OxcFactMiss, OxcKind, OxcNode, PatternEvalCtx,
-    ResolveCtx, ScopingRef, SourceText,
+    NumericExactSpec, OxcExpressionEffect, OxcFactMiss, OxcKind, OxcNode, OxcPatternInput,
+    PatternEvalCtx, ResolveCtx, ScopingRef, SourceText,
 };
+use super::expressions::{ExprEvalBuffers, StaticNameLookup};
+use super::expressions_key::{self, ExprKeyBuffers};
+use super::semantics_locate::LocateCache;
 use super::{
-    children, expressions, patterns, patterns_carrier, semantics, semantics_locate, token_mask,
+    child_stmt, expressions, patterns, patterns_carrier, semantics, semantics_locate, token_mask,
 };
 use crate::domain::fields::types::Field;
-use crate::domain::syntax::types::{self as syntax_types, DecodedDigits, Kind, WrittenDigits};
+use crate::domain::syntax::types::{self as syntax_types, Kind};
 use oxc_allocator::{Allocator, GetAddress as _};
 use oxc_ast::AstKind;
 use oxc_ast::ast::Program;
@@ -24,19 +27,17 @@ use oxc_parser::ParserReturn;
 use oxc_semantic::{NodeId, Scoping, Semantic, SemanticBuilder, Stats};
 use oxc_span::GetSpan as _;
 use rustc_hash::FxHashMap;
-use ryo_language::author::concepts::decoded::interface::DecodedServicePort;
 use ryo_language::author::concepts::decoded::types::FloatBits;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, NodeFacts, OperatorTag};
-use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+use ryo_language::{
     BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
 use ryo_language::{
-    ByteSpan, CountName, FieldCode, Flag, KindBits, MeasurementCount, NameText, Offset,
-    SyntaxProperty,
+    ByteSpan, CountName, FieldCode, Flag, KindBits, MeasurementCount, Offset, SyntaxProperty,
 };
 
 /// Typed per-file semantic construction counters reported through `Instruments::leave`.
@@ -59,19 +60,31 @@ pub(in super::super) enum OxcTreeCount {
 impl From<OxcTreeCount> for CountName {
     fn from(count: OxcTreeCount) -> Self {
         match count {
-            OxcTreeCount::ScopingSemanticBuilds => "scoping_semantic_builds".into(),
-            OxcTreeCount::ScopingSemanticScopes => "scoping_semantic_scopes".into(),
-            OxcTreeCount::ScopingSemanticSymbols => "scoping_semantic_symbols".into(),
-            OxcTreeCount::ScopingSemanticReferences => "scoping_semantic_references".into(),
-            OxcTreeCount::FullSemanticBuilds => "full_semantic_builds".into(),
-            OxcTreeCount::CfgBuilds => "cfg_builds".into(),
+            OxcTreeCount::ScopingSemanticBuilds => COUNT_SCOPING_SEMANTIC_BUILDS.into(),
+            OxcTreeCount::ScopingSemanticScopes => COUNT_SCOPING_SEMANTIC_SCOPES.into(),
+            OxcTreeCount::ScopingSemanticSymbols => COUNT_SCOPING_SEMANTIC_SYMBOLS.into(),
+            OxcTreeCount::ScopingSemanticReferences => COUNT_SCOPING_SEMANTIC_REFERENCES.into(),
+            OxcTreeCount::FullSemanticBuilds => COUNT_FULL_SEMANTIC_BUILDS.into(),
+            OxcTreeCount::CfgBuilds => COUNT_CFG_BUILDS.into(),
         }
     }
 }
 
 /// Format exact `MeasurementCount` totals for one lazy `Scoping`-only semantic build.
 pub(in super::super) fn scoping_semantic_counts(sem: &Semantic<'_>) -> [MeasurementCount; 4] {
-    let stats = sem.stats();
+    let scoping = sem.scoping();
+    let scopes = match u64::try_from(scoping.scopes_len()) {
+        Ok(val) => val,
+        Err(_) => u64::MAX,
+    };
+    let symbols = match u64::try_from(scoping.symbols_len()) {
+        Ok(val) => val,
+        Err(_) => u64::MAX,
+    };
+    let references = match u64::try_from(scoping.references_len()) {
+        Ok(val) => val,
+        Err(_) => u64::MAX,
+    };
     [
         MeasurementCount {
             name: OxcTreeCount::ScopingSemanticBuilds.into(),
@@ -79,17 +92,36 @@ pub(in super::super) fn scoping_semantic_counts(sem: &Semantic<'_>) -> [Measurem
         },
         MeasurementCount {
             name: OxcTreeCount::ScopingSemanticScopes.into(),
-            value: u64::from(stats.scopes).into(),
+            value: scopes.into(),
         },
         MeasurementCount {
             name: OxcTreeCount::ScopingSemanticSymbols.into(),
-            value: u64::from(stats.symbols).into(),
+            value: symbols.into(),
         },
         MeasurementCount {
             name: OxcTreeCount::ScopingSemanticReferences.into(),
-            value: u64::from(stats.references).into(),
+            value: references.into(),
         },
     ]
+}
+
+/// Capture `Stats` from a `Scoping`-only `Semantic` without invoking `Semantic::stats`.
+pub(in super::super) fn scoping_stats_of(sem: &Semantic<'_>, source_bytes: Offset) -> Stats {
+    let scoping = sem.scoping();
+    let nodes = (u32::from(source_bytes) / 18_u32).max(16_u32);
+    let scopes = match u32::try_from(scoping.scopes_len()) {
+        Ok(val) => val,
+        Err(_) => u32::MAX,
+    };
+    let symbols = match u32::try_from(scoping.symbols_len()) {
+        Ok(val) => val,
+        Err(_) => u32::MAX,
+    };
+    let references = match u32::try_from(scoping.references_len()) {
+        Ok(val) => val,
+        Err(_) => u32::MAX,
+    };
+    Stats::new(nodes, scopes, symbols, references)
 }
 
 /// Format exact `MeasurementCount` totals for one lazy full `Semantic` + `Cfg` build.
@@ -110,7 +142,7 @@ pub(in super::super) fn full_semantic_counts() -> [MeasurementCount; 2] {
 pub(in super::super) fn reset_arena(arena: &mut Allocator) {
     arena.reset();
     if arena.capacity() > ALLOCATOR_RETAIN_BYTES {
-        *arena = Allocator::default();
+        *arena = Allocator::new();
     }
 }
 
@@ -163,23 +195,7 @@ pub(in super::super) fn node_facts_of_resolved(node: OxcNode<'_>, source_len: Of
 
 /// Extract the underlying native `AstKind` for fact evaluation.
 pub(in super::super) fn native_kind(kind: OxcKind<'_>) -> NativeLookup<'_> {
-    match kind {
-        OxcKind::Native(native) => NativeLookup::Native(native),
-        OxcKind::AnnotatedParam(param) | OxcKind::AnnotatedParamBare(param) => {
-            NativeLookup::Native(children::binding_kind(&param.pattern))
-        }
-        OxcKind::AnnotatedRest(rest) => {
-            NativeLookup::Native(AstKind::BindingRestElement(&rest.rest))
-        }
-        OxcKind::AnnotatedCatch(param) => {
-            NativeLookup::Native(children::binding_kind(&param.pattern))
-        }
-        OxcKind::AnnotatedVarDecl(decl) => NativeLookup::Native(children::binding_kind(&decl.id)),
-        OxcKind::ParameterProperty(_)
-        | OxcKind::ParameterDefault(_)
-        | OxcKind::AssignTargetDefault(_)
-        | OxcKind::SyntheticIdentifier(_) => NativeLookup::Synthetic,
-    }
+    child_stmt::native_kind(kind)
 }
 
 /// Resolve `NodeId` for any native `AstKind` in O(1) directly from Oxc's node slot.
@@ -209,42 +225,18 @@ pub(in super::super) fn build_token_kind_mask<'ast>(
     token_mask::collect_token_kinds(parsed, source, source_len)
 }
 
-/// Evaluate `SyntaxProperty::StaticName` as borrowed UTF-8 bytes without heap allocation.
+/// Resolve `SyntaxProperty::StaticName` as borrowed text or numeric float without callbacks.
 #[inline]
-pub(in super::super) fn with_static_name_fact_bytes<R>(
-    source: SourceText<'_>,
-    node: OxcNode<'_>,
-    mut inspect: impl FnMut(&[u8]) -> R,
-) -> expressions::StaticNameLookup<R> {
-    if let NativeLookup::Native(native) = native_kind(node.kind) {
-        expressions::with_static_name_bytes(native, source, inspect)
+pub(in super::super) fn lookup_static_name_fact<'a>(
+    source: SourceText<'a>,
+    node: OxcNode<'a>,
+) -> StaticNameLookup<'a> {
+    if let NativeLookup::Native(native) = child_stmt::native_kind(node.kind) {
+        expressions::lookup_static_name(native, source)
     } else if let OxcKind::SyntheticIdentifier(span) = node.kind {
-        expressions::StaticNameLookup::Found(inspect(span.source_text(source.0).as_bytes()))
+        StaticNameLookup::Borrowed(SourceText(span.source_text(source.0)))
     } else {
-        expressions::StaticNameLookup::Absent
-    }
-}
-
-/// Evaluate `SyntaxProperty::NumericExact` through `decoder`.
-pub(in super::super) fn numeric_exact_value<D>(
-    source: SourceText<'_>,
-    decoder: &D,
-    native: AstKind<'_>,
-) -> SyntaxValue
-where
-    D: DecodedServicePort,
-{
-    match numeric_exact_spec(source, native) {
-        NumericExactSpec::Absent => SyntaxValue::Absent,
-        NumericExactSpec::Exact => SyntaxValue::Number(1_i64.into()),
-        NumericExactSpec::Check(raw, bits) => {
-            let digits = WrittenDigits::from(NameText::from(raw.0));
-            let exact = match DecodedDigits::from(&digits) {
-                DecodedDigits::Text(text) => decoder.exact_digits(text, bits) == Flag::Raised,
-                DecodedDigits::Unavailable => false,
-            };
-            SyntaxValue::Number(i64::from(exact).into())
-        }
+        StaticNameLookup::Absent
     }
 }
 
@@ -254,7 +246,7 @@ pub(in super::super) fn eval_expression_fact<'ast>(
     source_len: Offset,
     kind: AstKind<'ast>,
     property: SyntaxProperty,
-    buffers: &mut expressions::ExprEvalBuffers<'_, 'ast>,
+    buffers: &mut ExprEvalBuffers<'_, 'ast>,
 ) -> SyntaxValue {
     if property == SyntaxProperty::ExpressionPure {
         buffers.scratch.clear();
@@ -262,11 +254,11 @@ pub(in super::super) fn eval_expression_fact<'ast>(
         return SyntaxValue::Number(i64::from(effect == OxcExpressionEffect::Pure).into());
     }
     buffers.scratch.clear();
-    let mut key_bufs = expressions::ExprKeyBuffers {
+    let mut key_bufs = ExprKeyBuffers {
         scratch: buffers.scratch,
         stack: buffers.key_stack,
     };
-    expressions::expression_key_with(kind, source, source_len, &mut key_bufs)
+    expressions_key::expression_key_with(kind, source, source_len, &mut key_bufs)
 }
 
 /// Evaluate `ExpressionKey` directly into a stack-allocated 22-byte UTF-8 digest.
@@ -274,10 +266,10 @@ pub(in super::super) fn eval_expression_key_digest<'ast>(
     source: SourceText<'_>,
     source_len: Offset,
     kind: AstKind<'ast>,
-    buffers: &mut expressions::ExprKeyBuffers<'_, 'ast>,
+    buffers: &mut ExprKeyBuffers<'_, 'ast>,
 ) -> InlineDigest {
     buffers.scratch.clear();
-    expressions::expression_key_digest(kind, source, source_len, buffers)
+    expressions_key::expression_key_digest(kind, source, source_len, buffers)
 }
 
 /// Bundled mutable regex and target-location caches for scoping-backed pattern evaluation.
@@ -285,7 +277,7 @@ pub(in super::super) struct PatternEvalCaches<'a, 'ast> {
     /// Cached parsed regex patterns keyed by node address.
     pub(in super::super) regex_cache: &'a mut FxHashMap<NodeKey, CachedPattern>,
     /// Lazy target-location cache for symbol and initializer resolution.
-    pub(in super::super) locate_cache: &'a mut semantics_locate::LocateCache<'ast>,
+    pub(in super::super) locate_cache: &'a mut LocateCache<'ast>,
 }
 
 /// Parse and cache one already-prepared regex `OxcPatternInput` without invoking `oxc_semantic`.
@@ -294,7 +286,7 @@ pub(in super::super) fn cache_and_project_pattern(
     source: SourceText<'_>,
     kind: AstKind<'_>,
     property: SyntaxProperty,
-    input: &super::super::types::OxcPatternInput<'_>,
+    input: &OxcPatternInput<'_>,
     regex_cache: &mut FxHashMap<NodeKey, CachedPattern>,
 ) -> SyntaxValue {
     let cache_key = NodeKey {
@@ -372,7 +364,7 @@ pub(in super::super) fn direct_string_decoded(
 pub(in super::super) fn resolved_string_decoded<'ast>(
     ctx: ResolveCtx<'_, 'ast>,
     kind: AstKind<'ast>,
-    cache: &mut semantics_locate::LocateCache<'ast>,
+    cache: &mut LocateCache<'ast>,
 ) -> Result<SourceText<'ast>, OxcFactMiss> {
     let resolved = semantics_locate::resolve_target_from_scoping(ctx, kind, cache)?;
     semantics::decoded_string(resolved.target)
@@ -400,7 +392,7 @@ pub(in super::super) fn resolved_string_fact<'ast>(
     ctx: ResolveCtx<'_, 'ast>,
     kind: AstKind<'ast>,
     property: SyntaxProperty,
-    cache: &mut semantics_locate::LocateCache<'ast>,
+    cache: &mut LocateCache<'ast>,
 ) -> SyntaxValue {
     let Ok(resolved) = semantics_locate::resolve_target_from_scoping(ctx, kind, cache) else {
         return SyntaxValue::Absent;
@@ -435,11 +427,10 @@ pub(in super::super) fn flow_fact<'ast>(
     };
     let block = sem.semantic.nodes().cfg_id(node_id);
     if property == SyntaxProperty::FlowPath {
-        return Ok(
-            u32::try_from(block.index()).map_or(SyntaxValue::Absent, |idx| {
-                SyntaxValue::Number(i64::from(idx).into())
-            }),
-        );
+        return Ok(match u32::try_from(block.index()) {
+            Ok(idx) => SyntaxValue::Number(i64::from(idx).into()),
+            Err(_) => SyntaxValue::Absent,
+        });
     }
     let cfg = sem.semantic.cfg().ok_or(WalkError::Library)?;
     let implicit = cfg
@@ -465,7 +456,7 @@ pub(in super::super) fn target_binding_fact<'ast>(
     ctx: ResolveCtx<'_, 'ast>,
     kind: AstKind<'ast>,
     property: SyntaxProperty,
-    cache: &mut semantics_locate::LocateCache<'ast>,
+    cache: &mut LocateCache<'ast>,
 ) -> SyntaxValue {
     let Ok(resolved) = semantics_locate::resolve_target_from_scoping(ctx, kind, cache) else {
         return SyntaxValue::Absent;
@@ -640,16 +631,16 @@ pub(in super::super) const fn property_supported(property: SyntaxProperty) -> Fl
 /// Immutable capability contract for the TypeScript/JavaScript Oxc adapter.
 pub(in super::super) fn capabilities() -> ProviderCapabilities {
     let supported_properties = SyntaxPropertyMask::ALL
-        .without(SyntaxProperty::NumericDigits)
-        .without(SyntaxProperty::NumericSuffix)
-        .without(SyntaxProperty::NumericFloat)
-        .without(SyntaxProperty::RangeStart)
-        .without(SyntaxProperty::NumericOrder)
-        .without(SyntaxProperty::RangeEnd)
-        .without(SyntaxProperty::StringRaw)
-        .without(SyntaxProperty::DecorationTarget)
-        .without(SyntaxProperty::DecorationArguments)
-        .without(SyntaxProperty::DecorationItem);
+        - SyntaxProperty::NumericDigits
+        - SyntaxProperty::NumericSuffix
+        - SyntaxProperty::NumericFloat
+        - SyntaxProperty::RangeStart
+        - SyntaxProperty::NumericOrder
+        - SyntaxProperty::RangeEnd
+        - SyntaxProperty::StringRaw
+        - SyntaxProperty::DecorationTarget
+        - SyntaxProperty::DecorationArguments
+        - SyntaxProperty::DecorationItem;
     let mut multi_valued_fields = MultiValuedFields::EMPTY;
     for field in [
         Field::Arguments,
@@ -673,7 +664,7 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
         Field::Specifiers,
         Field::Types,
     ] {
-        multi_valued_fields.insert(FieldCode::from(field));
+        multi_valued_fields |= FieldCode::from(field);
     }
     ProviderCapabilities {
         supported_properties,

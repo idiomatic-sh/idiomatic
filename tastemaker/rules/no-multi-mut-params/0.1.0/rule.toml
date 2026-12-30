@@ -99,7 +99,7 @@ emit found subject file key(span);
 [diagnostic]
 primary = "span"
 message = "Function `{name}` takes {count} non-`self` `&mut` parameters"
-help = "Bundle the co-mutated state into a cohesive struct and convert `{name}` into an `&mut self` method (or return the computed delta instead of threading multiple `&mut` buffers)."
+help = "Bundle the co-mutated state into a cohesive struct (for zero-alloc borrowed sessions, wrap `consumer` and `storage` in one `SessionContext<'a, C, S>` passed by value) and convert `{name}` into an `&mut self` method or single-context `From<(&'a Self, SessionContext<'a, C, S>)>`."
 
 [given]
 include = ["**/*.rs"]
@@ -183,3 +183,43 @@ mod tests {
     }
 }
 '''
+
+[[scenarios]]
+id = "bundled-session-context-passes-and-multi-mut-session-tuple-fails"
+scenario = "Zero-alloc borrowed sessions must bundle mutable borrows into one context struct instead of taking a multi-`&mut` tuple in `From`."
+given.files.'src/session.rs' = '''
+pub struct Worker;
+pub struct Consumer;
+pub struct Storage;
+
+pub struct SessionContext<'a> {
+    pub consumer: &'a mut Consumer,
+    pub storage: &'a mut Storage,
+}
+
+pub struct GoodSession<'a> {
+    pub worker: &'a Worker,
+    pub ctx: SessionContext<'a>,
+}
+
+impl<'a> From<(&'a Worker, SessionContext<'a>)> for GoodSession<'a> {
+    fn from((worker, ctx): (&'a Worker, SessionContext<'a>)) -> Self {
+        Self { worker, ctx }
+    }
+}
+
+pub struct BadSession<'a> {
+    pub worker: &'a Worker,
+    pub consumer: &'a mut Consumer,
+    pub storage: &'a mut Storage,
+}
+
+impl<'a> From<(&'a Worker, &'a mut Consumer, &'a mut Storage)> for BadSession<'a> {
+    fn from((worker, consumer, storage): (&'a Worker, &'a mut Consumer, &'a mut Storage)) -> Self {
+        Self { worker, consumer, storage }
+    }
+}
+'''
+then.findings = [
+  { path = "src/session.rs", line = 28 },
+]

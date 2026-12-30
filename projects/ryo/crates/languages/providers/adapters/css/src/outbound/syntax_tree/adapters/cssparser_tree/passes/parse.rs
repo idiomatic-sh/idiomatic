@@ -1,20 +1,41 @@
 //! Single-pass `cssparser` stylesheet parsing helpers operating on reusable `CssStorage`.
 
 use super::super::constants::{
-    SOFT_CAP_EXPR_DELIMS, SOFT_CAP_EXPR_KEY_BYTES, SOFT_CAP_EXPR_KEY_SLOTS, SOFT_CAP_NODES,
-    SOFT_CAP_TEXT_BYTES,
+    CUSTOM_PROPERTY_PREFIX, EMPTY_SUFFIX, SOFT_CAP_EXPR_DELIMS, SOFT_CAP_EXPR_KEY_BYTES,
+    SOFT_CAP_EXPR_KEY_SLOTS, SOFT_CAP_NODES, SOFT_CAP_TEXT_BYTES,
 };
 use super::super::schemas;
 use super::super::types::{
     AtRuleBody, ComponentStep, CssNode, CssNodeRecord, CssSlice, CssSource, CssStorage,
-    DecodedRange, NodeLink, OpenClosing, OpenFrame, SourceLen, SourcePos, StackDepth, TextBytePos,
+    DecodedRange, ExprKeyScratch, NodeLink, OpenClosing, OpenFrame, SourceLen, SourcePos,
+    StackDepth, TextBytePos, ValueShape,
 };
 use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types as syntax_types;
-use cssparser::{ParseError, Parser, Token};
+use crate::domain::syntax::types::{self as syntax_types, Kind};
+use crate::domain::tokens::types::Token as Lexeme;
+use cssparser::{BasicParseErrorKind, ParseError, ParseErrorKind, Parser, ParserState, Token};
 use ryo_language::walk::concepts::syntax_tree::schema::NodeOperator;
-use ryo_language::{ByteSpan, FieldCode, Offset};
+use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
+
+/// Return `scratch` to `pool` with bounded retained capacity.
+#[inline]
+pub(in super::super) fn restore_expr_key_scratch(
+    pool: &mut Vec<ExprKeyScratch>,
+    mut scratch: ExprKeyScratch,
+) {
+    scratch.buf.0.clear();
+    scratch.delims.clear();
+    if scratch.buf.0.capacity() > SOFT_CAP_EXPR_KEY_BYTES {
+        scratch.buf.0.shrink_to(SOFT_CAP_EXPR_KEY_BYTES);
+    }
+    if scratch.delims.capacity() > SOFT_CAP_EXPR_DELIMS {
+        scratch.delims.shrink_to(SOFT_CAP_EXPR_DELIMS);
+    }
+    if pool.len() < SOFT_CAP_EXPR_KEY_SLOTS {
+        pool.push(scratch);
+    }
+}
 
 /// Reset worker storage between files while keeping capacities bounded.
 pub(in super::super) fn reset_storage(storage: &mut CssStorage) {
@@ -29,9 +50,9 @@ pub(in super::super) fn reset_storage(storage: &mut CssStorage) {
     storage.expr_key_pool.truncate(SOFT_CAP_EXPR_KEY_SLOTS);
     storage.expr_key_pool.shrink_to(SOFT_CAP_EXPR_KEY_SLOTS);
     for scratch in &mut storage.expr_key_pool {
-        scratch.buf.clear();
+        scratch.buf.0.clear();
         scratch.delims.clear();
-        scratch.buf.shrink_to(SOFT_CAP_EXPR_KEY_BYTES);
+        scratch.buf.0.shrink_to(SOFT_CAP_EXPR_KEY_BYTES);
         scratch.delims.shrink_to(SOFT_CAP_EXPR_DELIMS);
     }
 }
@@ -81,20 +102,24 @@ enum BlockClose {
     Curly,
 }
 
+/// Marker returned inside `parse_nested_block` so `cssparser` skips to the matching block end in one pass.
+enum SkipBlock {
+    /// Block skipped; outer parser is now positioned immediately after the closing delimiter.
+    Done,
+}
+
 /// Active cursor state for single-loop component walking across outer and nested blocks.
 enum ComponentCursor<'a> {
     /// Reading directly from the caller's outer `cssparser::Parser`.
     Outer,
-    /// Iteratively walking the interior slice of a top-level nested block.
+    /// Iteratively walking the interior and closing delimiter of a top-level nested block.
     Inner {
         /// Bounded slice parser over `self.source[shift..slice_end]`.
         parser: Parser<'a>,
         /// Current slice base offset inside `self.source`.
         shift: SourcePos,
-        /// Exclusive end offset of the top-level nested block interior.
+        /// Exclusive end offset immediately after the top-level nested block.
         slice_end: SourcePos,
-        /// Exclusive end offset immediately after the top-level nested block's closing delimiter.
-        close_after: SourcePos,
     },
 }
 
@@ -138,16 +163,16 @@ const fn opening_block_close(token: &Token<'_>) -> BlockClose {
 
 /// Whether `token` matches the top expected closing delimiter on `stack`.
 #[inline]
-fn matches_top_close(token: &Token<'_>, stack: &[BlockClose]) -> ryo_language::Flag {
+fn matches_top_close(token: &Token<'_>, stack: &[BlockClose]) -> Flag {
     if matches!(
         (token, stack.last()),
         (Token::CloseParenthesis, Some(BlockClose::Paren))
             | (Token::CloseSquareBracket, Some(BlockClose::Square))
             | (Token::CloseCurlyBracket, Some(BlockClose::Curly))
     ) {
-        ryo_language::Flag::Raised
+        Flag::Raised
     } else {
-        ryo_language::Flag::Lowered
+        Flag::Lowered
     }
 }
 
@@ -156,7 +181,7 @@ impl ParseArena<'_> {
     pub(in super::super) fn prepare_root(&mut self, full_len: SourceLen) {
         let root_span = ByteSpan {
             start: Offset::from(0_u32),
-            end: Offset::from(u32::try_from(full_len.0).unwrap_or(u32::MAX)),
+            end: Offset::from(schemas::usize_to_u32(full_len.0)),
         };
         let root = CssNode(0_u32);
         self.storage.nodes.push(CssNodeRecord {
@@ -208,10 +233,9 @@ impl ParseArena<'_> {
 
     /// Record a decoded static name in `decoded_text` and return its byte range.
     pub(in super::super) fn intern_name(&mut self, name: CssSlice<'_>) -> DecodedRange {
-        let start =
-            TextBytePos(u32::try_from(self.storage.decoded_text.0.len()).unwrap_or(u32::MAX));
+        let start = TextBytePos(schemas::usize_to_u32(self.storage.decoded_text.0.len()));
         self.storage.decoded_text.0.push_str(name.0);
-        let end = TextBytePos(u32::try_from(self.storage.decoded_text.0.len()).unwrap_or(u32::MAX));
+        let end = TextBytePos(schemas::usize_to_u32(self.storage.decoded_text.0.len()));
         DecodedRange::Present { start, end }
     }
 
@@ -226,13 +250,13 @@ impl ParseArena<'_> {
         closing: OpenClosing,
     ) {
         self.advance_cursor(at);
-        let node = CssNode(u32::try_from(self.storage.nodes.len()).unwrap_or(u32::MAX));
+        let node = CssNode(schemas::usize_to_u32(self.storage.nodes.len()));
         let parent_node = self.storage.open_stack.last().map(|frame| frame.node);
         let prev_sibling = parent_node
             .and_then(|parent| {
                 self.storage
                     .nodes
-                    .get(usize::try_from(parent.0).unwrap_or(usize::MAX))
+                    .get(schemas::u32_to_usize(parent.0))
                     .map(|rec| rec.last_child)
             })
             .unwrap_or(NodeLink::None);
@@ -254,18 +278,12 @@ impl ParseArena<'_> {
         });
 
         if let NodeLink::Node(prev) = prev_sibling
-            && let Some(prev_rec) = self
-                .storage
-                .nodes
-                .get_mut(usize::try_from(prev.0).unwrap_or(usize::MAX))
+            && let Some(prev_rec) = self.storage.nodes.get_mut(schemas::u32_to_usize(prev.0))
         {
             prev_rec.next_sibling = NodeLink::Node(node);
         }
         if let Some(parent) = parent_node
-            && let Some(parent_rec) = self
-                .storage
-                .nodes
-                .get_mut(usize::try_from(parent.0).unwrap_or(usize::MAX))
+            && let Some(parent_rec) = self.storage.nodes.get_mut(schemas::u32_to_usize(parent.0))
         {
             if parent_rec.first_child == NodeLink::None {
                 parent_rec.first_child = NodeLink::Node(node);
@@ -288,7 +306,7 @@ impl ParseArena<'_> {
             && let Some(rec) = self
                 .storage
                 .nodes
-                .get_mut(usize::try_from(frame.node.0).unwrap_or(usize::MAX))
+                .get_mut(schemas::u32_to_usize(frame.node.0))
         {
             rec.span.end = schemas::file_offset(self.bom, end);
         }
@@ -325,6 +343,77 @@ impl ParseArena<'_> {
             OpenClosing::AtCursor,
         );
         self.advance_cursor(after_brace);
+    }
+
+    /// Open a `QualifiedRule` and walk its `Prelude` component values.
+    pub(in super::super) fn parse_qualified_prelude(&mut self, input: &mut Parser<'_>) {
+        let at = schemas::parser_pos(input);
+        self.open_node(
+            Node::QualifiedRule,
+            FieldCode::NO_FIELD,
+            at,
+            NodeOperator::Absent,
+            DecodedRange::Absent,
+            OpenClosing::AtContent,
+        );
+        self.open_node(
+            Node::Prelude,
+            FieldCode::from(Role::Prelude),
+            at,
+            NodeOperator::Absent,
+            DecodedRange::Absent,
+            OpenClosing::AtContent,
+        );
+        self.content_end = at;
+        self.walk_components(input);
+        self.close_node(self.content_end);
+    }
+
+    /// Parse one CSS `Declaration` value and populate its flat arena node.
+    pub(in super::super) fn parse_declaration_value(
+        &mut self,
+        name: CssSlice<'_>,
+        input: &mut Parser<'_>,
+        start: &ParserState,
+    ) -> Result<(), ParseError<()>> {
+        let begin = input.state();
+        if !name.0.starts_with(CUSTOM_PROPERTY_PREFIX)
+            && schemas::declaration_value_shape(input) == ValueShape::HoldsBlock
+        {
+            return Err(ParseError::from_basic_kind(
+                BasicParseErrorKind::UnexpectedToken,
+            ));
+        }
+        input.reset(&begin);
+        let decl_start = SourcePos(start.position().byte_index());
+        let val_start = SourcePos(begin.position().byte_index());
+        let colon_pos = val_start.0.saturating_sub(1);
+        let operator = if self.source.0.as_bytes().get(colon_pos) == Some(&b':') {
+            NodeOperator::Present {
+                kind: syntax_types::kind_bits(Kind::Token(Lexeme::Colon)),
+                field: FieldCode::NO_FIELD,
+                span: ByteSpan {
+                    start: schemas::file_offset(self.bom, SourcePos(colon_pos)),
+                    end: schemas::file_offset(self.bom, val_start),
+                },
+            }
+        } else {
+            NodeOperator::Absent
+        };
+        let name_range = self.intern_name(name);
+        self.open_node(
+            Node::Declaration,
+            FieldCode::NO_FIELD,
+            decl_start,
+            operator,
+            name_range,
+            OpenClosing::AtContent,
+        );
+        self.advance_cursor(val_start);
+        self.content_end = val_start;
+        self.walk_components(input);
+        self.close_node(self.content_end);
+        Ok(())
     }
 
     /// Open an `AtRule` and its optional `Prelude`, returning its expected body grammar.
@@ -450,36 +539,26 @@ impl ParseArena<'_> {
                         ComponentStep::Trivia => {}
                         step @ (ComponentStep::Function | ComponentStep::SimpleBlock) => {
                             self.open_component_block(step, &token, start, end);
-                            let mut inner_end = end;
-                            let nested: Result<(), ParseError<()>> =
-                                input.parse_nested_block(|inner| {
-                                    let stepped = core::iter::from_fn(|| {
-                                        inner
-                                            .next_including_whitespace_and_comments()
-                                            .ok()
-                                            .map(|_| ())
-                                    })
-                                    .count();
-                                    if stepped > 0_usize {
-                                        inner_end = schemas::parser_pos(inner);
-                                    }
-                                    Ok(())
-                                });
+                            let nested: Result<(), ParseError<SkipBlock>> = input
+                                .parse_nested_block(|_| Err(ParseError::custom(SkipBlock::Done)));
                             let after = schemas::parser_pos(input);
-                            if nested.is_ok()
-                                && let Some(slice) = self.source.0.get(end.0..inner_end.0)
+                            if matches!(
+                                nested,
+                                Err(ParseError {
+                                    kind: ParseErrorKind::Custom(SkipBlock::Done),
+                                    ..
+                                })
+                            ) && let Some(slice) = self.source.0.get(end.0..after.0)
                             {
                                 stack.clear();
+                                stack.push(opening_block_close(&token));
                                 cursor = ComponentCursor::Inner {
                                     parser: schemas::make_parser(slice),
                                     shift: end,
-                                    slice_end: inner_end,
-                                    close_after: after,
+                                    slice_end: after,
                                 };
                             } else {
-                                if nested.is_err() {
-                                    self.record_diagnostic(start, after);
-                                }
+                                self.record_diagnostic(start, after);
                                 self.close_and_mark(after);
                             }
                         }
@@ -492,14 +571,13 @@ impl ParseArena<'_> {
                     parser,
                     shift,
                     slice_end,
-                    close_after,
                 } => {
                     let local_start = schemas::parser_pos(parser);
                     let Ok(token) = parser.next_including_whitespace_and_comments().cloned() else {
                         if stack.pop().is_some() {
-                            self.close_node(*slice_end);
-                        } else {
-                            self.close_and_mark(*close_after);
+                            self.close_and_mark(*slice_end);
+                        }
+                        if stack.is_empty() {
                             cursor = ComponentCursor::Outer;
                         }
                         continue;
@@ -508,10 +586,11 @@ impl ParseArena<'_> {
                         SourcePos(shift.0 + local_start.0),
                         SourcePos(shift.0 + schemas::parser_pos(parser).0),
                     );
-                    if matches_top_close(&token, &stack) == ryo_language::Flag::Raised
-                        && stack.pop().is_some()
-                    {
+                    if matches_top_close(&token, &stack) == Flag::Raised && stack.pop().is_some() {
                         self.close_and_mark(abs_end);
+                        if stack.is_empty() {
+                            cursor = ComponentCursor::Outer;
+                        }
                         continue;
                     }
                     match schemas::component_step(&token) {
@@ -520,12 +599,11 @@ impl ParseArena<'_> {
                             self.open_component_block(step, &token, abs_start, abs_end);
                             stack.push(opening_block_close(&token));
                             *shift = abs_end;
-                            *parser = schemas::make_parser(
-                                self.source
-                                    .0
-                                    .get(shift.0..slice_end.0)
-                                    .map_or("", |sub| sub),
-                            );
+                            let next_slice = match self.source.0.get(shift.0..slice_end.0) {
+                                Some(sub) => sub,
+                                None => EMPTY_SUFFIX,
+                            };
+                            *parser = schemas::make_parser(next_slice);
                         }
                         step @ (ComponentStep::Broken | ComponentStep::Content) => {
                             self.record_component_token(step, abs_start, abs_end);

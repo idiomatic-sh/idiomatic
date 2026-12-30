@@ -1,43 +1,48 @@
 //! Pure local register predicate helpers, inline fact checks, and capture builders.
 
 use super::super::constants::{ASCII_LIMIT, WORD_MASK, WORD_SHIFT};
-use super::super::types::{Cand, KeyNum};
+use super::super::schema::{AsciiBitmap, KeyNum, LiteralWordSet, MatcherAsciiByte};
+use super::super::types::Cand;
+use crate::direct_match::concepts::program_ir::schema::{
+    AncKindsRef, BorrowedTextFact, DirectBoundNode, FactBytes,
+};
 use crate::direct_match::concepts::vm_ir::schema::{
     CompiledFactConst, CompiledFactTest, CompiledNeedle, CompiledRegex, InlineKinds, JoinAffix,
-    KIND_WILDCARD, KindFilter, KindSpec, RequiredNeedle,
+    KIND_WILDCARD, KindFilter, KindSpec, RequiredNeedle, SourceBytes,
 };
-use crate::direct_match::schema::internal::{self, AncKindsRef, DirectBoundNode, FactBytes};
-use crate::direct_match::schema::{BoundSlot, NodeIdentity, SourceBytes};
+use crate::direct_match::schema::{BoundSlot, NodeIdentity};
+use memchr::memmem::{self, Finder};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    Compatibility, ExpressionKey, SyntaxItemKey, SyntaxValue,
+    Compatibility, ExpressionKey, ExpressionKeyPair, SyntaxItemKey, SyntaxValue,
 };
 use ryo_language::{ByteSpan, Count, Flag, KindBits};
 use ryo_plan::pattern_plan::types::Comparison;
 use std::cmp::Ordering;
+use std::str;
 
 /// Borrow only textual comparisons. Numeric predicates require typed ordering.
 #[inline]
-pub(super) const fn borrows_fact(test: &CompiledFactTest) -> Flag {
+pub(super) fn borrows_fact(test: &CompiledFactTest) -> Flag {
     if matches!(test.expected, CompiledFactConst::Number(_)) {
         Flag::Lowered
     } else {
-        internal::is_borrowed_text_fact(test.property)
+        BorrowedTextFact::from(test.property).0
     }
 }
 
 /// Test whether an ASCII byte bit is set in a 2-word 128-bit ASCII bitmap.
 #[inline]
-const fn ascii_mask_has(mask: &[u64; 2], byte: u8) -> Flag {
-    if byte >= ASCII_LIMIT {
+const fn ascii_mask_has(mask: AsciiBitmap<'_>, byte: MatcherAsciiByte) -> Flag {
+    if byte.0 >= ASCII_LIMIT {
         return Flag::Lowered;
     }
-    let word = if (byte >> WORD_SHIFT) == 0 {
-        mask[0]
+    let word = if (byte.0 >> WORD_SHIFT) == 0 {
+        mask.0[0]
     } else {
-        mask[1]
+        mask.0[1]
     };
-    if (word & (1_u64 << (byte & WORD_MASK))) != 0 {
+    if (word & (1_u64 << (byte.0 & WORD_MASK))) != 0 {
         Flag::Raised
     } else {
         Flag::Lowered
@@ -46,7 +51,7 @@ const fn ascii_mask_has(mask: &[u64; 2], byte: u8) -> Flag {
 
 /// Map an ordering comparison outcome according to relational `op`.
 #[inline]
-pub(crate) const fn apply_ord(op: Comparison, ord: Ordering) -> Flag {
+pub(super) const fn apply_ord(op: Comparison, ord: Ordering) -> Flag {
     let matched = match op {
         Comparison::Equal => matches!(ord, Ordering::Equal),
         Comparison::Unequal => !matches!(ord, Ordering::Equal),
@@ -80,6 +85,16 @@ pub(super) fn slice_of(src: SourceBytes<'_>, span: ByteSpan) -> Result<SourceByt
     src.0.get(lo..hi).map(SourceBytes).ok_or(WalkError::Library)
 }
 
+/// Test whether `kind` appears in the sorted/small `stops` kind slice.
+#[inline]
+pub(super) fn stops_contain(stops: &[KindBits], kind: KindBits) -> Flag {
+    if stops.contains(&kind) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
 /// Test whether `kind` satisfies an inline 0/1/2-kind filter.
 #[inline]
 pub(super) fn inline_kinds_matches(kinds: InlineKinds, kind: KindBits) -> Flag {
@@ -96,7 +111,7 @@ pub(super) fn inline_kinds_matches(kinds: InlineKinds, kind: KindBits) -> Flag {
 
 /// Test whether `kind` satisfies a general compiled `KindFilter`.
 #[inline]
-pub(crate) fn kind_filter_matches(filter: &KindFilter, kind: KindBits) -> Flag {
+pub(super) fn kind_filter_matches(filter: &KindFilter, kind: KindBits) -> Flag {
     let matched = match filter {
         KindFilter::Any => true,
         KindFilter::One(first) => kind == *first,
@@ -134,45 +149,46 @@ pub(super) fn needle_is_in(needle: &CompiledNeedle, hay: SourceBytes<'_>) -> Fla
         CompiledNeedle::Empty => true,
         CompiledNeedle::Byte(byte) => memchr::memchr(*byte, hay.0).is_some(),
         CompiledNeedle::NonAscii => !hay.0.is_ascii(),
-        CompiledNeedle::Finder(_, finder) => finder.is_match(hay.0) == Flag::Raised,
+        CompiledNeedle::Finder(_, finder) => Finder::find(&finder.0, hay.0).is_some(),
     };
     if matched { Flag::Raised } else { Flag::Lowered }
 }
 
 /// Test whether compiled fast-path or full regex `regex` matches `hay`.
 #[inline]
-pub(crate) fn regex_is_match(regex: &CompiledRegex, hay: SourceBytes<'_>) -> Flag {
+pub(super) fn regex_is_match(regex: &CompiledRegex, hay: SourceBytes<'_>) -> Flag {
     let matched = match regex {
         CompiledRegex::StartsWith(prefix) => hay.0.starts_with(prefix),
         CompiledRegex::EndsWith(suffix) => hay.0.ends_with(suffix),
         CompiledRegex::ExactOneOf(set) => set.iter().any(|word| word.as_ref() == hay.0),
         CompiledRegex::SingleByteClass(mask) => {
-            matches!(hay.0, [byte] if ascii_mask_has(mask, *byte) == Flag::Raised)
+            matches!(hay.0, [byte] if ascii_mask_has(AsciiBitmap(mask), MatcherAsciiByte(*byte)) == Flag::Raised)
         }
         CompiledRegex::PrefixAsciiClass(data) => hay
             .0
             .strip_prefix(data.prefix.as_ref())
             .is_some_and(|rest| {
                 rest.len() >= usize::from(data.min_rep)
-                    && rest
-                        .iter()
-                        .all(|&byte| ascii_mask_has(&data.class, byte) == Flag::Raised)
+                    && rest.iter().all(|&byte| {
+                        ascii_mask_has(AsciiBitmap(&data.class), MatcherAsciiByte(byte))
+                            == Flag::Raised
+                    })
             }),
         CompiledRegex::AnyAsciiOrWords(data) => {
-            hay.0
+            hay.0.iter().any(|&byte| {
+                ascii_mask_has(AsciiBitmap(&data.mask), MatcherAsciiByte(byte)) == Flag::Raised
+            }) || data
+                .words
                 .iter()
-                .any(|&byte| ascii_mask_has(&data.mask, byte) == Flag::Raised)
-                || data
-                    .words
-                    .iter()
-                    .any(|word| memchr::memmem::find(hay.0, word).is_some())
+                .any(|word| memmem::find(hay.0, word).is_some())
         }
         CompiledRegex::StartsWithOneOf(data) => {
             if hay.0.len() < data.min_len {
                 false
             } else if data.has_first_byte == Flag::Raised
                 && let Some(&byte) = hay.0.first()
-                && ascii_mask_has(&data.first_byte, byte) == Flag::Lowered
+                && ascii_mask_has(AsciiBitmap(&data.first_byte), MatcherAsciiByte(byte))
+                    == Flag::Lowered
             {
                 false
             } else {
@@ -184,11 +200,12 @@ pub(crate) fn regex_is_match(regex: &CompiledRegex, hay: SourceBytes<'_>) -> Fla
                 false
             } else if data.has_first_byte == Flag::Raised
                 && let Some(&byte) = hay.0.first()
-                && ascii_mask_has(&data.first_byte, byte) == Flag::Lowered
+                && ascii_mask_has(AsciiBitmap(&data.first_byte), MatcherAsciiByte(byte))
+                    == Flag::Lowered
             {
                 false
             } else {
-                data.regex.is_match(hay.0) == Flag::Raised
+                data.regex.0.is_match(hay.0)
             }
         }
     };
@@ -197,7 +214,7 @@ pub(crate) fn regex_is_match(regex: &CompiledRegex, hay: SourceBytes<'_>) -> Fla
 
 /// Apply a prefix or suffix strip transform to a join comparison byte slice.
 #[inline]
-pub(crate) fn apply_join_affix<'a>(affix: &JoinAffix, bytes: SourceBytes<'a>) -> SourceBytes<'a> {
+pub(super) fn apply_join_affix<'a>(affix: &JoinAffix, bytes: SourceBytes<'a>) -> SourceBytes<'a> {
     match affix {
         JoinAffix::None | JoinAffix::Add(_) => bytes,
         JoinAffix::StripPrefix(prefix) => {
@@ -212,7 +229,11 @@ pub(crate) fn apply_join_affix<'a>(affix: &JoinAffix, bytes: SourceBytes<'a>) ->
 /// Compare two `ExpressionKey` values respecting structural compatibility.
 #[inline]
 pub(super) fn compare_expr_keys(lhs: &ExpressionKey, rhs: &ExpressionKey) -> Ordering {
-    if Compatibility::from((lhs, rhs)) == Compatibility::Compatible {
+    if Compatibility::from(ExpressionKeyPair {
+        left: lhs,
+        right: rhs,
+    }) == Compatibility::Compatible
+    {
         Ordering::Equal
     } else {
         lhs.cmp(rhs)
@@ -221,7 +242,7 @@ pub(super) fn compare_expr_keys(lhs: &ExpressionKey, rhs: &ExpressionKey) -> Ord
 
 /// Lazily populate and return the 0-based byte offsets of each source line start.
 #[inline]
-pub(crate) fn ensure_line_starts<'a>(
+pub(super) fn ensure_line_starts<'a>(
     src: SourceBytes<'_>,
     line_starts: &'a mut Vec<Count>,
 ) -> &'a [Count] {
@@ -256,7 +277,7 @@ fn any_needle_in(alts: &[CompiledNeedle], hay: SourceBytes<'_>) -> Flag {
 
 /// Test whether every disjunctive needle group in `needles` matches `hay`.
 #[inline]
-pub(crate) fn needles_ok(needles: &[RequiredNeedle], hay: SourceBytes<'_>) -> Flag {
+pub(super) fn needles_ok(needles: &[RequiredNeedle], hay: SourceBytes<'_>) -> Flag {
     for RequiredNeedle::AnyOf(alts) in needles {
         if any_needle_in(alts, hay) == Flag::Lowered {
             return Flag::Lowered;
@@ -267,7 +288,7 @@ pub(crate) fn needles_ok(needles: &[RequiredNeedle], hay: SourceBytes<'_>) -> Fl
 
 /// Evaluate a numeric fact comparison against `val`.
 #[inline]
-pub(crate) fn check_fact_num(val: &SyntaxValue, op: Comparison, expected: KeyNum) -> Flag {
+pub(super) fn check_fact_num(val: &SyntaxValue, op: Comparison, expected: KeyNum) -> Flag {
     match val {
         SyntaxValue::Absent | SyntaxValue::Items(_) => Flag::Lowered,
         SyntaxValue::Number(num) => apply_ord(op, i64::from(*num).cmp(&expected.0)),
@@ -282,7 +303,7 @@ pub(crate) fn check_fact_num(val: &SyntaxValue, op: Comparison, expected: KeyNum
 
 /// Evaluate a byte-slice fact comparison against `val`.
 #[inline]
-pub(crate) fn check_fact_bytes(
+pub(super) fn check_fact_bytes(
     val: &SyntaxValue,
     op: Comparison,
     expected: SourceBytes<'_>,
@@ -307,7 +328,7 @@ pub(crate) fn check_fact_bytes(
         | SyntaxValue::BindingState(_)
         | SyntaxValue::BindingAccess(_)
         | SyntaxValue::Expression(_)
-        | SyntaxValue::FloatOrder { .. } => match internal::syntax_value_bytes(val) {
+        | SyntaxValue::FloatOrder { .. } => match FactBytes::from(val) {
             FactBytes::Bytes(bytes) => apply_ord(op, bytes.cmp(expected.0)),
             FactBytes::Absent => apply_ord(op, Ordering::Greater),
         },
@@ -316,47 +337,29 @@ pub(crate) fn check_fact_bytes(
 
 /// Returns [`Flag::Raised`] if `needle` matches any literal in the compile-time `words` slice.
 #[inline]
-pub(crate) fn word_list_matches(words: &[Box<[u8]>], needle: &[u8]) -> Flag {
-    if words.iter().any(|item| item.as_ref() == needle) {
+pub(super) fn word_list_matches(words: LiteralWordSet<'_>, needle: SourceBytes<'_>) -> Flag {
+    if words.0.iter().any(|item| item.as_ref() == needle.0) {
         Flag::Raised
     } else {
         Flag::Lowered
     }
 }
 
-/// Remaining lowercase-byte prefix cursor for allocation-free Unicode case-insensitive equality.
-struct LowerPrefixCursor<'a> {
-    /// Unmatched trailing bytes of the pre-lowercased target string.
-    rest: &'a [u8],
-}
-
-impl LowerPrefixCursor<'_> {
-    /// Advance `self.rest` past the UTF-8 lowercase expansion of one scalar `ch` (at most 3 chars).
-    #[inline]
-    fn strip_char(&mut self, ch: char) -> Flag {
-        let mut utf8_buf = [0_u8; 4];
-        for lc in ch.to_lowercase() {
-            let encoded = lc.encode_utf8(&mut utf8_buf).as_bytes();
-            let Some(tail) = self.rest.strip_prefix(encoded) else {
-                return Flag::Lowered;
-            };
-            self.rest = tail;
-        }
-        Flag::Raised
-    }
-}
-
-/// Compare UTF-8 `text` case-insensitively (Unicode `to_lowercase`) against pre-lowercased bytes without allocating.
-fn str_eq_lower_bytes(text: &str, expected_lower: &[u8]) -> Flag {
-    let mut cursor = LowerPrefixCursor {
-        rest: expected_lower,
+/// Compare UTF-8 `actual` bytes case-insensitively (Unicode `to_lowercase`) against pre-lowercased bytes without allocating.
+fn utf8_eq_lower_bytes(actual: SourceBytes<'_>, expected_lower: SourceBytes<'_>) -> Flag {
+    let Ok(text) = str::from_utf8(actual.0) else {
+        return Flag::Lowered;
     };
-    for ch in text.chars() {
-        if cursor.strip_char(ch) == Flag::Lowered {
+    let mut rest = expected_lower.0;
+    let mut utf8_buf = [0_u8; 4];
+    for lc in text.chars().flat_map(char::to_lowercase) {
+        let encoded = lc.encode_utf8(&mut utf8_buf).as_bytes();
+        let Some(tail) = rest.strip_prefix(encoded) else {
             return Flag::Lowered;
-        }
+        };
+        rest = tail;
     }
-    if cursor.rest.is_empty() {
+    if rest.is_empty() {
         Flag::Raised
     } else {
         Flag::Lowered
@@ -365,50 +368,47 @@ fn str_eq_lower_bytes(text: &str, expected_lower: &[u8]) -> Flag {
 
 /// Compare `actual` case-insensitively against a pre-lowercased ASCII byte slice.
 #[inline]
-fn bytes_eq_ascii_lower(actual: &[u8], expected_lower_ascii: &[u8]) -> Flag {
-    if actual.is_ascii() {
-        if actual.eq_ignore_ascii_case(expected_lower_ascii) {
+fn bytes_eq_ascii_lower(actual: SourceBytes<'_>, expected_lower_ascii: SourceBytes<'_>) -> Flag {
+    if actual.0.is_ascii() {
+        if actual.0.eq_ignore_ascii_case(expected_lower_ascii.0) {
             Flag::Raised
         } else {
             Flag::Lowered
         }
-    } else if let Ok(text) = std::str::from_utf8(actual) {
-        str_eq_lower_bytes(text, expected_lower_ascii)
     } else {
-        Flag::Lowered
+        utf8_eq_lower_bytes(actual, expected_lower_ascii)
     }
 }
 
 /// Evaluate a compiled fact predicate directly against raw borrowed UTF-8 bytes.
 #[inline]
-pub(crate) fn check_fact_test_bytes(actual: &[u8], test: &CompiledFactTest) -> Flag {
+pub(super) fn check_fact_test_bytes(actual: SourceBytes<'_>, test: &CompiledFactTest) -> Flag {
     let matched = match &test.expected {
         CompiledFactConst::Number(_) => return Flag::Lowered,
         CompiledFactConst::Bytes(expected) => {
-            return apply_ord(test.operator, actual.cmp(expected.as_ref()));
+            return apply_ord(test.operator, actual.0.cmp(expected.as_ref()));
         }
         CompiledFactConst::ByteSet(set) => {
-            set.iter().any(|entry| entry.as_ref() == actual) == (test.operator == Comparison::In)
+            set.iter().any(|entry| entry.as_ref() == actual.0) == (test.operator == Comparison::In)
         }
         CompiledFactConst::BytesCi(expected) => {
-            (bytes_eq_ascii_lower(actual, expected.as_ref()) == Flag::Raised)
+            (bytes_eq_ascii_lower(actual, SourceBytes(expected.as_ref())) == Flag::Raised)
                 == (test.operator == Comparison::Equal)
         }
         CompiledFactConst::ByteSetCi(set) => {
-            if actual.is_ascii() {
+            if actual.0.is_ascii() {
                 set.iter()
-                    .any(|entry| actual.eq_ignore_ascii_case(entry.as_ref()))
+                    .any(|entry| actual.0.eq_ignore_ascii_case(entry.as_ref()))
                     == (test.operator == Comparison::In)
             } else {
-                let hit = std::str::from_utf8(actual).is_ok_and(|text| {
-                    set.iter()
-                        .any(|entry| str_eq_lower_bytes(text, entry.as_ref()) == Flag::Raised)
+                let hit = set.iter().any(|entry| {
+                    utf8_eq_lower_bytes(actual, SourceBytes(entry.as_ref())) == Flag::Raised
                 });
                 hit == (test.operator == Comparison::In)
             }
         }
         CompiledFactConst::Regex(regex) => {
-            (regex_is_match(regex, SourceBytes(actual)) == Flag::Raised)
+            (regex_is_match(regex, actual) == Flag::Raised)
                 == (test.operator == Comparison::Matches)
         }
     };
@@ -416,7 +416,7 @@ pub(crate) fn check_fact_test_bytes(actual: &[u8], test: &CompiledFactTest) -> F
 }
 
 /// Evaluate a compiled fact predicate against a materialized `SyntaxValue`.
-pub(crate) fn check_fact_test(val: &SyntaxValue, test: &CompiledFactTest) -> Flag {
+pub(super) fn check_fact_test(val: &SyntaxValue, test: &CompiledFactTest) -> Flag {
     match &test.expected {
         CompiledFactConst::Number(expected) => {
             check_fact_num(val, test.operator, KeyNum(*expected))
@@ -433,7 +433,7 @@ pub(crate) fn check_fact_test(val: &SyntaxValue, test: &CompiledFactTest) -> Fla
                     let SyntaxItemKey::Text(item_text) = &item.key else {
                         return false;
                     };
-                    check_fact_test_bytes(item_text.as_bytes(), test) == Flag::Raised
+                    check_fact_test_bytes(SourceBytes(item_text.as_bytes()), test) == Flag::Raised
                 }) {
                     Flag::Raised
                 } else {
@@ -447,8 +447,8 @@ pub(crate) fn check_fact_test(val: &SyntaxValue, test: &CompiledFactTest) -> Fla
             | SyntaxValue::BindingState(_)
             | SyntaxValue::BindingAccess(_)
             | SyntaxValue::Expression(_)
-            | SyntaxValue::FloatOrder { .. } => match internal::syntax_value_bytes(val) {
-                FactBytes::Bytes(bytes) => check_fact_test_bytes(bytes, test),
+            | SyntaxValue::FloatOrder { .. } => match FactBytes::from(val) {
+                FactBytes::Bytes(bytes) => check_fact_test_bytes(SourceBytes(bytes), test),
                 FactBytes::Absent => Flag::Lowered,
             },
         },

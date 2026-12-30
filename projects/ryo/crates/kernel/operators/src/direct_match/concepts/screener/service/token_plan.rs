@@ -1,160 +1,94 @@
 //! Per-file indexed token-root scan plan construction for `ScreenerService` (zero `clauses x tokens` scan).
 
-mod owner_precheck;
-
-use self::owner_precheck::{
-    PrecheckDispatchState, PrecheckTokenCtx, TokenHitState, append_precheck_live_chunks,
-    bucket_has_active_line_exact, init_owner_precheck, mark_surviving_owner_clauses,
-    observe_owner_token, precheck_kind_bucket, reset_precheck_scratch,
+use super::super::types::{
+    KindBucketCount, MaxEndOffset, ObservedToken, OwnerBucketPrecheck, OwnerKindWords,
+    OwnerMaskBuilder, PlanState, PrecheckDispatchState, PrecheckState, PrecheckTokenCtx,
+    PrevTokenKind, RawBitMask, TablePrepareCtx, TokenHitState, TokenKindIndex, TokenPlanBuilder,
+    TokenRootPlan, WordIndex,
 };
-use crate::direct_match::concepts::screener::types::{
-    OwnerBucketPrecheck, PrecheckState, ScreenWorkerScratch, TokenRootPlan,
+use super::precheck_bucket;
+use crate::direct_match::concepts::program_ir::schema::{
+    AdjacentSameKind, TokenRootMeta, TokenRootPresence,
 };
-use crate::direct_match::concepts::vm_ir::fused::{LineNumberQuery, resolve_bucket_line_query};
-use crate::direct_match::schema::internal::{AdjacentSameKind, TokenRootMeta, TokenRootPresence};
-use crate::direct_match::schema::{ClauseId, DirectProgram, SourceBytes};
+use crate::direct_match::concepts::vm_fused::schema::{LineNumberQuery, LiveChunkList};
+use crate::direct_match::concepts::vm_ir::schema::{ClauseId, SourceBytes};
+use crate::direct_match::schema::DirectProgram;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, MaskAvailability, SyntaxToken, TokenKindMasks, TokenSelection, TokenSignificance,
+    KindMask, MaskAvailability, TokenKindMasks, TokenSelection, TokenSignificance,
 };
-use ryo_language::{Flag, KindBits, Offset};
+use ryo_language::{Flag, KindBits};
 
 /// Retained capacity cap for `ScreenWorkerScratch::active_token_roots` across files.
 const ACTIVE_TOKEN_ROOTS_RETAIN_CAP: usize = 512;
 /// Retained capacity cap for `tok_precheck` and `active_tok_spans` across files on a worker.
 const TOK_PRECHECK_RETAIN_CAP: usize = 131_072;
+/// Bit shift converting a word index into its base syntax kind / clause index.
+const WORD_SHIFT: u32 = 6;
+/// Bit mask extracting the lane offset inside one 64-bit word.
+const WORD_MASK: usize = 63;
 
-/// Optional previous token kind tracked across `file_tokens(TokenSelection::All)` for adjacency filtering.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PrevTokenKind {
-    /// No preceding token has been observed yet.
-    None,
-    /// Preceding token had this kind.
-    Kind(KindBits),
-}
-
-/// One streamed file token annotated with whether it is immediately preceded by a same-kind token.
-#[derive(Clone, Copy)]
-pub(super) struct ObservedToken {
-    /// Streamed token metadata.
-    pub(super) tok: SyntaxToken,
-    /// Raised when `tok` is immediately preceded by a same-kind token (or significant token).
-    pub(super) adjacent_same_kind: Flag,
-}
-
-/// Test whether `start` is preceded only by horizontal whitespace back to the start of its line.
-#[inline]
-pub(super) fn is_line_head(source: SourceBytes<'_>, start: Offset) -> Flag {
-    let idx = usize::try_from(start.0).unwrap_or(0);
-    let Some(prefix) = source.0.get(..idx) else {
-        return Flag::Raised;
-    };
-    for &byte in prefix.iter().rev() {
-        if byte == b'\n' || byte == b'\r' {
-            return Flag::Raised;
-        }
-        if byte != b' ' && byte != b'\t' && byte != 0x0c {
-            return Flag::Lowered;
-        }
+/// Construct an empty per-file token-root plan accumulator.
+const fn empty_plan_state() -> PlanState {
+    PlanState {
+        check_tokens: Flag::Lowered,
+        tok_mask: KindMask::EMPTY,
+        tok_whole: Flag::Lowered,
+        owner_kind_words: OwnerKindWords([0_u64; 16]),
+        all_owners_eligible: Flag::Lowered,
+        has_flat: Flag::Lowered,
+        flat_mask: KindMask::EMPTY,
+        flat_whole: Flag::Lowered,
+        precheck_mask: KindMask::EMPTY,
+        non_adj_precheck_mask: KindMask::EMPTY,
+        prior_adj_mask: KindMask::EMPTY,
+        any_prior_adj: Flag::Lowered,
+        any_prev_adj: Flag::Lowered,
+        any_non_adj: Flag::Lowered,
+        any_precheck: Flag::Lowered,
+        any_wildcard_precheck: Flag::Lowered,
+        any_bucket_line_exact: Flag::Lowered,
     }
-    Flag::Raised
 }
 
-/// Accumulator converting 16 packed `u64` owner-kind words into a `KindMask`.
-struct OwnerMaskBuilder {
-    /// Accumulated `KindMask` value.
-    mask: KindMask,
+/// Construct an uninitialized empty owner-bucket precheck state.
+const fn empty_owner_precheck() -> OwnerBucketPrecheck {
+    OwnerBucketPrecheck {
+        initialized: Flag::Lowered,
+        has_any: Flag::Lowered,
+        max_any_end: MaxEndOffset(0),
+        has_line_head: Flag::Lowered,
+        max_line_head_end: MaxEndOffset(0),
+        has_adj: Flag::Lowered,
+        max_adj_end: MaxEndOffset(0),
+        has_adj_line_head: Flag::Lowered,
+        max_adj_line_head_end: MaxEndOffset(0),
+        seen_any: Flag::Lowered,
+        min_any_end: MaxEndOffset(u32::MAX),
+        seen_line_head: Flag::Lowered,
+        min_line_head_end: MaxEndOffset(u32::MAX),
+        seen_adj: Flag::Lowered,
+        min_adj_end: MaxEndOffset(u32::MAX),
+        seen_adj_line_head: Flag::Lowered,
+        min_adj_line_head_end: MaxEndOffset(u32::MAX),
+    }
 }
 
 impl OwnerMaskBuilder {
     /// Insert every bit set in `bits` (at `word_idx`) into `self.mask`.
     #[inline]
-    fn add_word(&mut self, word_idx: usize, mut bits: u64) {
-        while bits != 0 {
-            let Ok(bit) = usize::try_from(bits.trailing_zeros()) else {
+    fn add_word(&mut self, word_idx: WordIndex, bits: RawBitMask) {
+        let mut rem = bits.0;
+        while rem != 0 {
+            let Ok(bit) = usize::try_from(rem.trailing_zeros()) else {
                 break;
             };
-            bits &= bits - 1;
-            if let Ok(raw) = u16::try_from((word_idx << 6_u32) | bit) {
+            rem &= rem - 1;
+            if let Ok(raw) = u16::try_from((word_idx.0 << WORD_SHIFT) | bit) {
                 self.mask.extend([KindBits(raw)]);
             }
         }
     }
-}
-
-/// Mutable accumulator tracking AST-owned and flat token-root plan state during screening.
-struct PlanState {
-    /// Raised when at least one AST-owned token-root clause is active.
-    check_tokens: Flag,
-    /// Kind mask required by AST-owned token-root clauses.
-    tok_mask: KindMask,
-    /// Raised when any AST-owned token-root clause requires `TokenSelection::All`.
-    tok_whole: Flag,
-    /// Union of owner AST kinds (packed as 16 words) required by active AST-owned token-root clauses.
-    owner_kind_words: [u64; 16],
-    /// Raised when at least one active AST-owned token-root clause allows any owner kind.
-    all_owners_eligible: Flag,
-    /// Raised when at least one flat token-root clause is active.
-    has_flat: Flag,
-    /// Kind mask required by flat token-root clauses.
-    flat_mask: KindMask,
-    /// Raised when any flat token-root clause requires `TokenSelection::All`.
-    flat_whole: Flag,
-    /// Kind mask of tokens to precheck from the file token stream.
-    precheck_mask: KindMask,
-    /// Subset of `precheck_mask` having at least one active clause WITHOUT `require_adjacent_same_kind`.
-    non_adj_precheck_mask: KindMask,
-    /// Subset of `precheck_mask` having at least one active `AdjacentSameKind::Prior` clause.
-    prior_adj_mask: KindMask,
-    /// Raised when at least one active clause requires `AdjacentSameKind::Prior`.
-    any_prior_adj: Flag,
-    /// Raised when at least one active clause requires `AdjacentSameKind::Prev`.
-    any_prev_adj: Flag,
-    /// Raised when at least one active clause has `AdjacentSameKind::None`.
-    any_non_adj: Flag,
-    /// Raised when at least one AST-owned token-root clause requires prechecking.
-    any_precheck: Flag,
-    /// Raised when at least one active AST-owned token-root clause is a wildcard token root (`kinds.is_empty()`).
-    any_wildcard_precheck: Flag,
-    /// Raised when at least one active wildcard precheck clause is indexed in `node_any_token_dispatch.exact_line`.
-    any_bucket_line_exact: Flag,
-}
-
-impl PlanState {
-    /// Construct an empty per-file token-root plan accumulator.
-    const fn empty() -> Self {
-        Self {
-            check_tokens: Flag::Lowered,
-            tok_mask: KindMask::EMPTY,
-            tok_whole: Flag::Lowered,
-            owner_kind_words: [0_u64; 16],
-            all_owners_eligible: Flag::Lowered,
-            has_flat: Flag::Lowered,
-            flat_mask: KindMask::EMPTY,
-            flat_whole: Flag::Lowered,
-            precheck_mask: KindMask::EMPTY,
-            non_adj_precheck_mask: KindMask::EMPTY,
-            prior_adj_mask: KindMask::EMPTY,
-            any_prior_adj: Flag::Lowered,
-            any_prev_adj: Flag::Lowered,
-            any_non_adj: Flag::Lowered,
-            any_precheck: Flag::Lowered,
-            any_wildcard_precheck: Flag::Lowered,
-            any_bucket_line_exact: Flag::Lowered,
-        }
-    }
-}
-
-/// Cohesive per-file token-root plan builder owning mutable scratch and plan accumulator state.
-struct TokenPlanBuilder<'a> {
-    /// Reusable per-worker screening scratch buffers.
-    scratch: &'a mut ScreenWorkerScratch,
-    /// Compiled pack program.
-    program: &'a DirectProgram,
-    /// Accumulated per-file token-root plan state.
-    state: PlanState,
-    /// Owner-kind precheck summary for `node_any_token_dispatch`.
-    any_owner: OwnerBucketPrecheck,
 }
 
 impl TokenPlanBuilder<'_> {
@@ -165,7 +99,7 @@ impl TokenPlanBuilder<'_> {
             self.state.all_owners_eligible = Flag::Raised;
         } else {
             let owner_words: &[u64; 16] = (*meta.owner_kinds).as_ref();
-            for (dst, &src) in self.state.owner_kind_words.iter_mut().zip(owner_words) {
+            for (dst, &src) in self.state.owner_kind_words.0.iter_mut().zip(owner_words) {
                 *dst |= src;
             }
         }
@@ -181,57 +115,13 @@ impl TokenPlanBuilder<'_> {
         }
     }
 
-    /// Register one admitted token-root clause into `self.state` and `self.scratch` if its token kinds exist in `tree`.
-    fn register_token_root_clause<T>(
+    /// Record one admitted clause with resolved `matched_mask` into flat or AST-owned plan state.
+    fn record_active_clause(
         &mut self,
-        tree: &T,
-        token_masks: &TokenKindMasks,
         cid: ClauseId,
-    ) where
-        T: SyntaxTreeServicePort,
-    {
-        let idx = cid.0;
-        let Some(clause) = self.program.body.clauses.get(idx) else {
-            return;
-        };
-        let TokenRootPresence::Token(meta) = &clause.token_root else {
-            return;
-        };
-        let admitted = self
-            .scratch
-            .admitted_bits
-            .get(idx >> 6_u32)
-            .is_some_and(|word| (word.0 & (1_u64 << (idx & 63))) != 0);
-        if !admitted {
-            return;
-        }
-        let mut active = Flag::Lowered;
-        let mut matched_mask = KindMask::EMPTY;
-        if meta.kinds.is_empty() {
-            active = Flag::Raised;
-        } else {
-            let has_bulk = token_masks.availability == MaskAvailability::Supported;
-            for &kind in &meta.kinds {
-                let present = if meta.require_adjacent_same_kind != AdjacentSameKind::None {
-                    if has_bulk {
-                        token_masks.adjacent[kind]
-                    } else {
-                        tree.has_token_kind(kind)
-                    }
-                } else if has_bulk {
-                    token_masks.present[kind]
-                } else {
-                    tree.has_token_kind(kind)
-                };
-                if present == Flag::Raised {
-                    matched_mask.extend([kind]);
-                    active = Flag::Raised;
-                }
-            }
-        }
-        if active == Flag::Lowered {
-            return;
-        }
+        meta: &TokenRootMeta,
+        matched_mask: KindMask,
+    ) {
         if meta.flat_scope == Flag::Raised {
             self.state.has_flat = Flag::Raised;
             if meta.kinds.is_empty() {
@@ -294,33 +184,29 @@ impl TokenPlanBuilder<'_> {
                 *slot = PrecheckState::Active;
             }
         }
-        let kind_buckets = self.program.body.node_token_dispatch.len();
-        reset_precheck_scratch(self.scratch, kind_buckets);
+        let kind_buckets = KindBucketCount(self.program.body.node_token_dispatch.len());
+        self.scratch.reset_precheck_scratch(kind_buckets);
         if self.state.any_wildcard_precheck == Flag::Raised
-            && self.program.body.node_any_token_dispatch.is_empty() == Flag::Lowered
+            && precheck_bucket::bucket_is_empty(&self.program.body.node_any_token_dispatch)
+                == Flag::Lowered
         {
-            self.state.any_bucket_line_exact = bucket_has_active_line_exact(
-                &self.program.body.node_any_token_dispatch,
-                &self.scratch.tok_clause_precheck,
-            );
-            append_precheck_live_chunks(
-                &self.program.body.node_any_token_dispatch,
-                &self.scratch.tok_clause_precheck,
-                &mut self.scratch.precheck_live_any_chunks,
-            );
-            if self
+            self.state.any_bucket_line_exact = self
+                .scratch
+                .bucket_has_active_line_exact(&self.program.body.node_any_token_dispatch);
+            self.scratch
+                .append_precheck_live_any_chunks(&self.program.body.node_any_token_dispatch);
+            if !self
                 .program
                 .body
                 .node_any_token_dispatch
                 .owner_kind
+                .map
                 .is_empty()
-                == Flag::Lowered
             {
-                init_owner_precheck(
+                self.any_owner.init_from_bucket(
                     &self.program.body.node_any_token_dispatch,
                     self.program,
                     &self.scratch.tok_clause_precheck,
-                    &mut self.any_owner,
                 );
             }
         }
@@ -329,48 +215,51 @@ impl TokenPlanBuilder<'_> {
     /// Evaluate one prechecked token against kind-indexed and wildcard buckets in O(1) + O(matches).
     fn precheck_one_token(&mut self, observed: ObservedToken, source: SourceBytes<'_>) -> Flag {
         let tok = observed.tok;
-        let tk = usize::from(u16::from(tok.kind));
+        let tk = TokenKindIndex(usize::from(u16::from(tok.kind)));
         let has_kind_bucket = self
             .program
             .body
             .node_token_dispatch
-            .get(tk)
-            .is_some_and(|bucket| bucket.is_empty() == Flag::Lowered);
+            .get(tk.0)
+            .is_some_and(|bucket| precheck_bucket::bucket_is_empty(bucket) == Flag::Lowered);
         let has_wild_bucket = self.state.any_wildcard_precheck == Flag::Raised
-            && self.program.body.node_any_token_dispatch.is_empty() == Flag::Lowered;
+            && precheck_bucket::bucket_is_empty(&self.program.body.node_any_token_dispatch)
+                == Flag::Lowered;
         if !has_kind_bucket && !has_wild_bucket {
             return Flag::Lowered;
         }
-        let slice = usize::try_from(tok.span.start.0)
-            .ok()
-            .zip(usize::try_from(tok.span.end.0).ok())
-            .and_then(|(lo, hi)| source.0.get(lo..hi));
-        let Some(tbytes) = slice else {
+        let (Ok(lo), Ok(hi)) = (
+            usize::try_from(tok.span.start.0),
+            usize::try_from(tok.span.end.0),
+        ) else {
+            return Flag::Lowered;
+        };
+        let Some(tbytes) = source.0.get(lo..hi) else {
             return Flag::Lowered;
         };
         let tok_ctx = PrecheckTokenCtx {
             observed,
-            tbytes,
+            tbytes: SourceBytes(tbytes),
             source,
             program: self.program,
         };
         let mut tok_matched = TokenHitState::Unmatched;
         if has_kind_bucket
-            && let Some(bucket) = self.program.body.node_token_dispatch.get(tk)
-            && precheck_kind_bucket(tk, bucket, &tok_ctx, self.scratch) == TokenHitState::Matched
+            && let Some(bucket) = self.program.body.node_token_dispatch.get(tk.0)
+            && self.scratch.precheck_kind_bucket(tk, bucket, &tok_ctx) == TokenHitState::Matched
         {
             tok_matched = TokenHitState::Matched;
         }
         if has_wild_bucket {
             if self.any_owner.initialized == Flag::Raised
-                && observe_owner_token(source, observed, &mut self.any_owner) == Flag::Raised
+                && self.any_owner.observe_token(source, observed) == Flag::Raised
             {
                 tok_matched = TokenHitState::Matched;
             }
             let line_query = if self.state.any_bucket_line_exact == Flag::Raised {
-                resolve_bucket_line_query(
+                precheck_bucket::resolve_bucket_line_query(
                     &self.program.body.node_any_token_dispatch,
-                    source.0,
+                    source,
                     tok.span.start,
                     &mut self.scratch.precheck_line_starts,
                 )
@@ -385,7 +274,7 @@ impl TokenPlanBuilder<'_> {
             dispatch_state.dispatch_bucket(
                 &self.program.body.node_any_token_dispatch,
                 &tok_ctx,
-                &self.scratch.precheck_live_any_chunks,
+                LiveChunkList::Precomputed(&self.scratch.precheck_live_any_chunks),
                 line_query,
             );
             tok_matched = dispatch_state.tok_matched;
@@ -479,18 +368,18 @@ impl TokenPlanBuilder<'_> {
                 continue;
             };
             if let (Some(bucket), Some(&owner_state)) = (
-                self.program.body.node_token_dispatch.get(tk),
-                self.scratch.precheck_owner_by_kind.get(tk),
+                self.program.body.node_token_dispatch.get(tk.0),
+                self.scratch.precheck_owner_by_kind.get(tk.0),
             ) {
-                mark_surviving_owner_clauses(bucket, self.program, owner_state, self.scratch);
+                self.scratch
+                    .mark_surviving_owner_clauses(bucket, self.program, owner_state);
             }
         }
         if self.any_owner.initialized == Flag::Raised {
-            mark_surviving_owner_clauses(
+            self.scratch.mark_surviving_owner_clauses(
                 &self.program.body.node_any_token_dispatch,
                 self.program,
                 self.any_owner,
-                self.scratch,
             );
         }
     }
@@ -553,16 +442,16 @@ impl TokenPlanBuilder<'_> {
                 )
             });
             if !strictly_sorted {
-                super::sort_dedup_spans(&mut self.scratch.active_tok_spans);
+                self.scratch.sort_dedup_active_tok_spans();
             }
             self.scratch.has_exact_tok_spans = Flag::Raised;
         }
         let mut owner_mask = OwnerMaskBuilder {
             mask: KindMask::EMPTY,
         };
-        for (word_idx, word) in self.state.owner_kind_words.into_iter().enumerate() {
+        for (word_idx, word) in self.state.owner_kind_words.0.into_iter().enumerate() {
             if word != 0 {
-                owner_mask.add_word(word_idx, word);
+                owner_mask.add_word(WordIndex(word_idx), RawBitMask(word));
             }
         }
         TokenRootPlan {
@@ -584,45 +473,109 @@ impl TokenPlanBuilder<'_> {
     }
 }
 
-/// Build the per-file `TokenRootPlan` and populate active token-root slices in `scratch`.
-pub(super) fn build_token_root_plan<T>(
-    tree: &T,
-    scratch: &mut ScreenWorkerScratch,
-    program: &DirectProgram,
-    source: SourceBytes<'_>,
-    token_masks: &TokenKindMasks,
-) -> TokenRootPlan
-where
-    T: SyntaxTreeServicePort,
-{
-    scratch.active_token_roots.clear();
-    scratch.active_flat_token_roots.clear();
-    scratch.active_tok_spans.clear();
-    if scratch.active_tok_spans.capacity() > TOK_PRECHECK_RETAIN_CAP {
-        scratch.active_tok_spans.shrink_to(TOK_PRECHECK_RETAIN_CAP);
-    }
-    scratch.tok_precheck.clear();
-    if scratch.tok_precheck.capacity() > TOK_PRECHECK_RETAIN_CAP {
-        scratch.tok_precheck.shrink_to(TOK_PRECHECK_RETAIN_CAP);
-    }
-    let mut builder = TokenPlanBuilder {
-        scratch,
-        program,
-        state: PlanState::empty(),
-        any_owner: OwnerBucketPrecheck::empty(),
-    };
-    if builder.scratch.has_token_roots == Flag::Raised {
-        let queried_masks;
-        let masks = if token_masks.availability == MaskAvailability::Supported {
-            token_masks
-        } else {
-            queried_masks = tree.token_kind_masks();
-            &queried_masks
+impl<T: SyntaxTreeServicePort> TablePrepareCtx<'_, T> {
+    /// Resolve matching token kinds for one admitted token-root clause against `self.tree`.
+    fn register_token_root_clause(
+        &mut self,
+        state: &mut PlanState,
+        program: &DirectProgram,
+        token_masks: &TokenKindMasks,
+        cid: ClauseId,
+    ) {
+        let idx = cid.0;
+        let Some(clause) = program.body.clauses.get(idx) else {
+            return;
         };
-        for &cid in &program.body.token_root_clauses {
-            builder.register_token_root_clause(tree, masks, cid);
+        let TokenRootPresence::Token(meta) = &clause.token_root else {
+            return;
+        };
+        let admitted = self
+            .scratch
+            .admitted_bits
+            .get(idx >> WORD_SHIFT)
+            .is_some_and(|word| (word.0 & (1_u64 << (idx & WORD_MASK))) != 0);
+        if !admitted {
+            return;
         }
-        if builder.state.any_precheck == Flag::Raised {
+        let mut active = Flag::Lowered;
+        let mut matched_mask = KindMask::EMPTY;
+        if meta.kinds.is_empty() {
+            active = Flag::Raised;
+        } else {
+            let has_bulk = token_masks.availability == MaskAvailability::Supported;
+            for &kind in &meta.kinds {
+                let present = if meta.require_adjacent_same_kind != AdjacentSameKind::None {
+                    if has_bulk {
+                        token_masks.adjacent[kind]
+                    } else {
+                        self.tree.has_token_kind(kind)
+                    }
+                } else if has_bulk {
+                    token_masks.present[kind]
+                } else {
+                    self.tree.has_token_kind(kind)
+                };
+                if present == Flag::Raised {
+                    matched_mask.extend([kind]);
+                    active = Flag::Raised;
+                }
+            }
+        }
+        if active == Flag::Raised {
+            let mut builder = TokenPlanBuilder {
+                scratch: self.scratch,
+                program,
+                state: *state,
+                any_owner: empty_owner_precheck(),
+            };
+            builder.record_active_clause(cid, meta, matched_mask);
+            *state = builder.state;
+        }
+    }
+
+    /// Build the per-file `TokenRootPlan` and populate active token-root slices in `self.scratch`.
+    pub(super) fn build_token_root_plan(
+        &mut self,
+        program: &DirectProgram,
+        source: SourceBytes<'_>,
+        token_masks: &TokenKindMasks,
+    ) -> TokenRootPlan {
+        {
+            let scratch = &mut *self.scratch;
+            scratch.active_token_roots.clear();
+            scratch.active_flat_token_roots.clear();
+            scratch.active_tok_spans.clear();
+            if scratch.active_tok_spans.capacity() > TOK_PRECHECK_RETAIN_CAP {
+                scratch.active_tok_spans.shrink_to(TOK_PRECHECK_RETAIN_CAP);
+            }
+            scratch.tok_precheck.clear();
+            if scratch.tok_precheck.capacity() > TOK_PRECHECK_RETAIN_CAP {
+                scratch.tok_precheck.shrink_to(TOK_PRECHECK_RETAIN_CAP);
+            }
+        }
+        let mut state = empty_plan_state();
+        if self.scratch.has_token_roots == Flag::Raised {
+            let queried_masks;
+            let masks = if token_masks.availability == MaskAvailability::Supported {
+                token_masks
+            } else {
+                queried_masks = self.tree.token_kind_masks();
+                &queried_masks
+            };
+            for &cid in &program.body.token_root_clauses {
+                self.register_token_root_clause(&mut state, program, masks, cid);
+            }
+        }
+        let tree = self.tree;
+        let mut builder = TokenPlanBuilder {
+            scratch: self.scratch,
+            program,
+            state,
+            any_owner: empty_owner_precheck(),
+        };
+        if builder.scratch.has_token_roots == Flag::Raised
+            && builder.state.any_precheck == Flag::Raised
+        {
             builder.prepare_precheck_state();
             if builder.state.any_wildcard_precheck == Flag::Raised
                 || builder.state.any_prev_adj == Flag::Raised
@@ -656,6 +609,6 @@ where
             builder.finish_owner_precheck();
             builder.compact_surviving_token_roots();
         }
+        builder.finish()
     }
-    builder.finish()
 }

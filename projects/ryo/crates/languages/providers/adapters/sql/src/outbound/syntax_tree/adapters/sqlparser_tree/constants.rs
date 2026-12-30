@@ -1,5 +1,8 @@
 //! Constants for the `sqlparser` syntax-tree adapter.
 
+/// Behavioral identity digest encoding parser dialect/settings for warm-cache isolation.
+pub(super) const PROVIDER_IDENTITY: &str = "sql:sqlparser_tree";
+
 /// Leading UTF-8 byte order mark stripped before tokenization.
 pub(super) const BOM: char = '\u{feff}';
 
@@ -163,6 +166,241 @@ pub(super) const KW_UNKNOWN: &str = "unknown";
 pub(super) const KW_TRY_CAST: &str = "try_cast";
 /// SQL `SAFE_CAST` keyword.
 pub(super) const KW_SAFE_CAST: &str = "safe_cast";
+/// SQL `FORMAT` keyword inside `CAST(... FORMAT ...)`.
+pub(super) const KW_FORMAT: &str = "format";
+
+/// SQL multi-word `DataType` continuation keywords after `::`.
+pub(super) const KW_PRECISION: &str = "precision";
+/// SQL `VARYING` type tail keyword.
+pub(super) const KW_VARYING: &str = "varying";
+/// SQL `WITH` type tail keyword.
+pub(super) const KW_WITH: &str = "with";
+/// SQL `WITHOUT` type tail keyword.
+pub(super) const KW_WITHOUT: &str = "without";
+/// SQL `TIME` type tail keyword.
+pub(super) const KW_TIME: &str = "time";
+/// SQL `ZONE` type tail keyword.
+pub(super) const KW_ZONE: &str = "zone";
+/// SQL `LOCAL` type tail keyword.
+pub(super) const KW_LOCAL: &str = "local";
+/// SQL `ARRAY` type tail keyword.
+pub(super) const KW_ARRAY: &str = "array";
+/// SQL `UNSIGNED` type tail keyword.
+pub(super) const KW_UNSIGNED: &str = "unsigned";
+/// SQL `SIGNED` type tail keyword.
+pub(super) const KW_SIGNED: &str = "signed";
+/// SQL `CHARACTER` type tail keyword.
+pub(super) const KW_CHARACTER: &str = "character";
+/// SQL `SET` type tail / statement keyword.
+pub(super) const KW_SET: &str = "SET";
+/// SQL `INT` type tail keyword.
+pub(super) const KW_INT: &str = "int";
+/// SQL `INTEGER` type tail keyword.
+pub(super) const KW_INTEGER: &str = "integer";
+
+/// Uppercase SQL statement prefix keywords anchored on `OtherStmt` productions.
+pub(super) const STMT_KW_EXPLAIN: &str = "EXPLAIN";
+/// `DESCRIBE` statement prefix.
+pub(super) const STMT_KW_DESCRIBE: &str = "DESCRIBE";
+/// `DESC` statement prefix.
+pub(super) const STMT_KW_DESC: &str = "DESC";
+/// `CREATE` statement prefix.
+pub(super) const STMT_KW_CREATE: &str = "CREATE";
+/// `ALTER` statement prefix.
+pub(super) const STMT_KW_ALTER: &str = "ALTER";
+/// `DROP` statement prefix.
+pub(super) const STMT_KW_DROP: &str = "DROP";
+/// `MERGE` statement prefix.
+pub(super) const STMT_KW_MERGE: &str = "MERGE";
+/// `DECLARE` statement prefix.
+pub(super) const STMT_KW_DECLARE: &str = "DECLARE";
+/// `COPY` statement prefix.
+pub(super) const STMT_KW_COPY: &str = "COPY";
+/// `INSERT` statement prefix.
+pub(super) const STMT_KW_INSERT: &str = "INSERT";
+/// `CACHE` statement prefix.
+pub(super) const STMT_KW_CACHE: &str = "CACHE";
+/// `UNLOAD` statement prefix.
+pub(super) const STMT_KW_UNLOAD: &str = "UNLOAD";
+/// `EXPORT` statement prefix.
+pub(super) const STMT_KW_EXPORT: &str = "EXPORT";
+/// `ANALYZE` statement prefix.
+pub(super) const STMT_KW_ANALYZE: &str = "ANALYZE";
+/// `TRUNCATE` statement prefix.
+pub(super) const STMT_KW_TRUNCATE: &str = "TRUNCATE";
+/// `ATTACH` statement prefix.
+pub(super) const STMT_KW_ATTACH: &str = "ATTACH";
+/// `OPTIMIZE` statement prefix.
+pub(super) const STMT_KW_OPTIMIZE: &str = "OPTIMIZE";
+/// `LOAD` statement prefix.
+pub(super) const STMT_KW_LOAD: &str = "LOAD";
+/// `PREPARE` statement prefix.
+pub(super) const STMT_KW_PREPARE: &str = "PREPARE";
+/// `EXECUTE` statement prefix.
+pub(super) const STMT_KW_EXECUTE: &str = "EXECUTE";
+/// `ASSERT` statement prefix.
+pub(super) const STMT_KW_ASSERT: &str = "ASSERT";
+/// `CALL` statement prefix.
+pub(super) const STMT_KW_CALL: &str = "CALL";
+/// `SHOW` statement prefix.
+pub(super) const STMT_KW_SHOW: &str = "SHOW";
+/// `CASE` statement prefix.
+pub(super) const STMT_KW_CASE: &str = "CASE";
+/// `IF` statement prefix.
+pub(super) const STMT_KW_IF: &str = "IF";
+/// `WHILE` statement prefix.
+pub(super) const STMT_KW_WHILE: &str = "WHILE";
+/// `BEGIN` statement prefix.
+pub(super) const STMT_KW_BEGIN: &str = "BEGIN";
+/// `START` statement prefix.
+pub(super) const STMT_KW_START: &str = "START";
+/// `RAISE` statement prefix.
+pub(super) const STMT_KW_RAISE: &str = "RAISE";
+/// `RAISERROR` statement prefix.
+pub(super) const STMT_KW_RAISERROR: &str = "RAISERROR";
+/// `THROW` statement prefix.
+pub(super) const STMT_KW_THROW: &str = "THROW";
+/// `PRINT` statement prefix.
+pub(super) const STMT_KW_PRINT: &str = "PRINT";
+/// `WAITFOR` statement prefix.
+pub(super) const STMT_KW_WAITFOR: &str = "WAITFOR";
+/// `RETURN` statement prefix.
+pub(super) const STMT_KW_RETURN: &str = "RETURN";
+/// `COMMENT` statement prefix.
+pub(super) const STMT_KW_COMMENT: &str = "COMMENT";
+/// `UNCACHE` statement prefix.
+pub(super) const STMT_KW_UNCACHE: &str = "UNCACHE";
+/// `PRAGMA` statement prefix.
+pub(super) const STMT_KW_PRAGMA: &str = "PRAGMA";
+/// `PUT` statement prefix.
+pub(super) const STMT_KW_PUT: &str = "PUT";
+/// `INSTALL` statement prefix.
+pub(super) const STMT_KW_INSTALL: &str = "INSTALL";
+/// `DETACH` statement prefix.
+pub(super) const STMT_KW_DETACH: &str = "DETACH";
+/// `FETCH` statement prefix.
+pub(super) const STMT_KW_FETCH: &str = "FETCH";
+/// `DEALLOCATE` statement prefix.
+pub(super) const STMT_KW_DEALLOCATE: &str = "DEALLOCATE";
+/// `SAVEPOINT` statement prefix.
+pub(super) const STMT_KW_SAVEPOINT: &str = "SAVEPOINT";
+/// `RELEASE` statement prefix.
+pub(super) const STMT_KW_RELEASE: &str = "RELEASE";
+/// `LISTEN` statement prefix.
+pub(super) const STMT_KW_LISTEN: &str = "LISTEN";
+/// `UNLISTEN` statement prefix.
+pub(super) const STMT_KW_UNLISTEN: &str = "UNLISTEN";
+/// `NOTIFY` statement prefix.
+pub(super) const STMT_KW_NOTIFY: &str = "NOTIFY";
+/// `ROLLBACK` statement prefix.
+pub(super) const STMT_KW_ROLLBACK: &str = "ROLLBACK";
+/// `END` statement prefix.
+pub(super) const STMT_KW_END: &str = "END";
+/// `COMMIT` statement prefix.
+pub(super) const STMT_KW_COMMIT: &str = "COMMIT";
+/// `MSCK` statement prefix.
+pub(super) const STMT_KW_MSCK: &str = "MSCK";
+/// `OPEN` statement prefix.
+pub(super) const STMT_KW_OPEN: &str = "OPEN";
+/// `CLOSE` statement prefix.
+pub(super) const STMT_KW_CLOSE: &str = "CLOSE";
+/// `FLUSH` statement prefix.
+pub(super) const STMT_KW_FLUSH: &str = "FLUSH";
+/// `DISCARD` statement prefix.
+pub(super) const STMT_KW_DISCARD: &str = "DISCARD";
+/// `USE` statement prefix.
+pub(super) const STMT_KW_USE: &str = "USE";
+/// `GRANT` statement prefix.
+pub(super) const STMT_KW_GRANT: &str = "GRANT";
+/// `DENY` statement prefix.
+pub(super) const STMT_KW_DENY: &str = "DENY";
+/// `REVOKE` statement prefix.
+pub(super) const STMT_KW_REVOKE: &str = "REVOKE";
+/// `KILL` statement prefix.
+pub(super) const STMT_KW_KILL: &str = "KILL";
+/// `LOCK` statement prefix.
+pub(super) const STMT_KW_LOCK: &str = "LOCK";
+/// `UNLOCK` statement prefix.
+pub(super) const STMT_KW_UNLOCK: &str = "UNLOCK";
+/// `RENAME` statement prefix.
+pub(super) const STMT_KW_RENAME: &str = "RENAME";
+/// `LIST` statement prefix.
+pub(super) const STMT_KW_LIST: &str = "LIST";
+/// `REMOVE` statement prefix.
+pub(super) const STMT_KW_REMOVE: &str = "REMOVE";
+/// `VACUUM` statement prefix.
+pub(super) const STMT_KW_VACUUM: &str = "VACUUM";
+/// `RESET` statement prefix.
+pub(super) const STMT_KW_RESET: &str = "RESET";
+/// `REFRESH` statement prefix.
+pub(super) const STMT_KW_REFRESH: &str = "REFRESH";
+
+/// Canonical SQL `DataType` formatting fragments.
+pub(super) const FMT_COMMA_SPACE: &str = ", ";
+/// Single space separator for SQL data types.
+pub(super) const FMT_SPACE: &str = " ";
+/// `ARRAY` type spelling.
+pub(super) const FMT_ARRAY: &str = "ARRAY";
+/// Empty square brackets `[]`.
+pub(super) const FMT_BRACKETS: &str = "[]";
+/// Opening square bracket `[`.
+pub(super) const FMT_LBRACKET: &str = "[";
+/// Closing square bracket `]`.
+pub(super) const FMT_RBRACKET: &str = "]";
+/// Closing angle bracket `>`.
+pub(super) const FMT_RANGLE: &str = ">";
+/// Closing parenthesis `)`.
+pub(super) const FMT_RPAREN: &str = ")";
+/// `ARRAY<` prefix.
+pub(super) const FMT_ARRAY_LANGLE: &str = "ARRAY<";
+/// `Array(` prefix.
+pub(super) const FMT_ARRAY_TITLE_LPAREN: &str = "Array(";
+/// `ARRAY(` prefix.
+pub(super) const FMT_ARRAY_LPAREN: &str = "ARRAY(";
+/// ` NOT NULL)` suffix.
+pub(super) const FMT_NOT_NULL_RPAREN: &str = " NOT NULL)";
+/// ` ARRAY` suffix.
+pub(super) const FMT_SPACE_ARRAY: &str = " ARRAY";
+/// ` ARRAY[` prefix.
+pub(super) const FMT_SPACE_ARRAY_LBRACKET: &str = " ARRAY[";
+/// `ENUM` prefix.
+pub(super) const FMT_ENUM: &str = "ENUM";
+/// `Map(` prefix.
+pub(super) const FMT_MAP_TITLE_LPAREN: &str = "Map(";
+/// `MAP(` prefix.
+pub(super) const FMT_MAP_LPAREN: &str = "MAP(";
+/// `MAP<` prefix.
+pub(super) const FMT_MAP_LANGLE: &str = "MAP<";
+/// `STRUCT` spelling.
+pub(super) const FMT_STRUCT: &str = "STRUCT";
+/// `STRUCT(` prefix.
+pub(super) const FMT_STRUCT_LPAREN: &str = "STRUCT(";
+/// `STRUCT<` prefix.
+pub(super) const FMT_STRUCT_LANGLE: &str = "STRUCT<";
+/// `Tuple(` prefix.
+pub(super) const FMT_TUPLE_LPAREN: &str = "Tuple(";
+/// `UNION(` prefix.
+pub(super) const FMT_UNION_LPAREN: &str = "UNION(";
+/// `TABLE(` prefix.
+pub(super) const FMT_TABLE_LPAREN: &str = "TABLE(";
+/// ` TABLE (` infix.
+pub(super) const FMT_SPACE_TABLE_LPAREN: &str = " TABLE (";
+/// `TABLE` spelling.
+pub(super) const FMT_TABLE: &str = "TABLE";
+/// `Nested(` prefix.
+pub(super) const FMT_NESTED_LPAREN: &str = "Nested(";
+/// `OBJECT(` prefix.
+pub(super) const FMT_OBJECT_LPAREN: &str = "OBJECT(";
+/// ` OPTIONS(` prefix.
+pub(super) const FMT_OPTIONS_LPAREN: &str = " OPTIONS(";
+/// ` ZEROFILL` suffix.
+pub(super) const FMT_ZEROFILL: &str = " ZEROFILL";
+/// ` COLLATE ` infix.
+pub(super) const FMT_COLLATE: &str = " COLLATE ";
+/// `Nullable(` prefix.
+pub(super) const FMT_NULLABLE_LPAREN: &str = "Nullable(";
+/// `LowCardinality(` prefix.
+pub(super) const FMT_LOW_CARD_LPAREN: &str = "LowCardinality(";
 
 /// Canonical SQL set-operation names.
 pub(super) const SET_UNION: &str = "union";

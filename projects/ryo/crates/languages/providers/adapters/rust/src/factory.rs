@@ -17,9 +17,11 @@ where
         fields.clone(),
         FieldsServicePort::vocabulary,
     );
+    let connection = ryo_language::factory::new(instruments.clone());
     let syntax_tree = crate::outbound::syntax_tree::adapters::ra_tree::factory::new(
         instruments.clone(),
         fields,
+        connection,
         |kit: I, root_span: ByteSpan| lexical_scope_factory::new(kit, root_span),
     );
     crate::inbound::use_cases::walk::factory::new(instruments, syntax, syntax_tree)

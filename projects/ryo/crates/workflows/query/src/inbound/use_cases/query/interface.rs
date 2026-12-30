@@ -1,61 +1,75 @@
-//! Inbound batch and streaming query contracts for structural execution.
+//! Public contracts for compiling and executing single-file, streaming, and multi-file queries.
 
 use super::errors::QueryError;
 use super::types::{
-    BatchPath, FileDelivery, FileIndex, LoadedSourceFile, QueryReport, QueryRequest,
-    StreamQueryReport, StreamQueryRequest,
+    BatchPath, CompileMultiRequest, CompilePackRequest, CompiledMultiPack, CompiledPack,
+    FileDelivery, FileHitChunk, FileIndex, LoadedSourceFile, MultiFileReport, MultiFileRequest,
+    QueryReport, QueryRequest, StreamQueryReport, StreamQueryRequest,
 };
-use ryo_operators::direct_match::schema::DirectHit;
 
-/// On-demand per-file loader invoked by workers strictly inside `InFlightByteBudget`.
-pub trait FileLoaderPort: Send + Sync {
-    /// Load raw bytes and file-context metadata for `(index, path)`.
+/// On-demand per-file loader invoked by streaming workers inside the engine's in-flight byte budget.
+pub trait FileLoaderServicePort: Send + Sync {
+    /// Load raw source bytes and file-context metadata for `(index, path)`.
     ///
     /// # Errors
-    /// Return [`QueryError::LoaderFailed`] when the underlying file cannot be loaded.
+    /// Return [`QueryError::LoaderFailed`] to abort batch execution cleanly.
     fn load_file(&self, index: FileIndex, path: &BatchPath)
     -> Result<LoadedSourceFile, QueryError>;
 }
 
-/// Thread-safe per-file streaming sink receiving bounded mid-file hit chunks and completed files.
-pub trait QuerySinkPort: Send + Sync {
+/// Thread-safe per-file streaming findings sink receiving bounded mid-file chunks and completed files.
+pub trait QuerySinkServicePort: Send + Sync {
     /// Consume one bounded mid-file chunk of finalized hits for `file_index` before file completion.
     ///
     /// # Errors
-    /// Return [`QueryError::SinkFailed`] to abort the batch cleanly.
-    fn on_file_chunk(&self, file_index: FileIndex, hits: &[DirectHit]) -> Result<(), QueryError>;
+    /// Return [`QueryError::SinkFailed`] to abort batch execution cleanly.
+    fn on_file_chunk(
+        &self,
+        file_index: FileIndex,
+        hits: FileHitChunk<'_>,
+    ) -> Result<(), QueryError>;
 
     /// Consume one completed file's acceptance, remaining tail hits, diagnostics, and per-file counters.
     ///
     /// # Errors
-    /// Return [`QueryError::SinkFailed`] to abort the batch cleanly.
+    /// Return [`QueryError::SinkFailed`] to abort batch execution cleanly.
     fn on_file(&self, delivery: FileDelivery) -> Result<(), QueryError>;
 }
 
-/// Execute a bound compiled structural pack over a batch of source files.
+/// Primary inbound contract compiling and executing single-file, streaming, and 2-stage queries.
 pub trait QueryUseCase {
-    /// Evaluate every file in `request` in deterministic order.
-    ///
-    /// # Errors
-    /// Returns [`QueryError::EmptyFiles`] when no files are provided, or propagates walk failures other than `WalkError::Rejected`.
-    fn query(&self, request: QueryRequest) -> Result<QueryReport, QueryError>;
-}
+    /// On-demand streaming file loader handle injected at workflow composition.
+    type Loader: FileLoaderServicePort;
+    /// Streaming per-file findings sink handle injected at workflow composition.
+    type Sink: QuerySinkServicePort;
 
-/// Execute a bound compiled structural pack streaming each file's findings immediately to a sink.
-pub trait StreamingQueryUseCase: QueryUseCase {
-    /// Evaluate every file in `request` in parallel with LPT scheduling, bounded in-flight bytes,
-    /// lazy `pread` warm caching, and immediate per-file delivery into `sink`.
+    /// Compile a Stage-1 rule pack or pre-lowered match plans against the bound language provider.
     ///
     /// # Errors
-    /// Returns [`QueryError::EmptyFiles`] when no files are provided, or propagates walk, cache,
-    /// loader, or sink failures deterministically.
-    fn query_stream<L, S>(
-        &self,
-        request: StreamQueryRequest,
-        loader: &L,
-        sink: &S,
-    ) -> Result<StreamQueryReport, QueryError>
-    where
-        L: FileLoaderPort,
-        S: QuerySinkPort;
+    /// Returns [`QueryError`] on invalid specs, planning errors, or compilation errors.
+    fn compile(&self, request: CompilePackRequest) -> Result<CompiledPack, QueryError>;
+
+    /// Compile a 2-stage multi-file pack or pre-lowered query plan against the bound provider.
+    ///
+    /// # Errors
+    /// Returns [`QueryError`] on invalid specs, schema collisions, planning, or compilation errors.
+    fn compile_multi(&self, request: CompileMultiRequest) -> Result<CompiledMultiPack, QueryError>;
+
+    /// Evaluate an in-memory batch of source files against `request.program`.
+    ///
+    /// # Errors
+    /// Returns [`QueryError`] on empty input, walk failure, cache error, or worker panic.
+    fn query(&self, request: QueryRequest) -> Result<QueryReport, QueryError>;
+
+    /// Stream every file's findings through the injected `Sink`, loading bytes via `Loader`.
+    ///
+    /// # Errors
+    /// Returns [`QueryError`] on empty input, loader/sink/walk/cache error, or worker panic.
+    fn query_stream(&self, request: StreamQueryRequest) -> Result<StreamQueryReport, QueryError>;
+
+    /// Execute Stage-1 matching/extraction and Stage-2 cross-file comparison over `request.files`.
+    ///
+    /// # Errors
+    /// Returns [`QueryError`] on hosted validation, Stage-1 walk/panic, or Stage-2 errors.
+    fn query_multi(&self, request: MultiFileRequest) -> Result<MultiFileReport, QueryError>;
 }

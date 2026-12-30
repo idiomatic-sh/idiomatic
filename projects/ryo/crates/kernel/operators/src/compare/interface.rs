@@ -1,10 +1,13 @@
 //! Compilation and execution service port for Stage-1 extraction and Stage-2 multi-file comparison.
 
 use super::errors::{CompareCompileError, CompareExecError};
-use super::schema::{CompareHit, CompareProgram, ExtractProgram, RelationTable};
-use ryo_language::GrammarClosure;
-use ryo_language::walk::concepts::syntax_tree_provider::interface::ProviderCapabilities;
+use super::schema::{
+    CompareHit, CompareProgram, ExtractProgram, ExtractRelationHeader, ExtractedRow, RelationSet,
+};
+use ryo_language::ProviderCapabilities;
+use ryo_language::{Flag, GrammarClosure};
 use ryo_plan::compare_plan::types::{ComparePlan, ExtractPlan};
+use ryo_table::table::types::Count;
 
 /// Compile and execute Stage-1 extraction plans and Stage-2 hash-indexed comparison plans.
 pub trait CompareServicePort: Send + Sync {
@@ -32,6 +35,25 @@ pub trait CompareServicePort: Send + Sync {
     fn execute(
         &self,
         program: &CompareProgram,
-        tables: &[RelationTable],
+        tables: &[RelationSet],
     ) -> Result<Vec<CompareHit>, CompareExecError>;
+
+    /// Report whether `program` contains zero Stage-1 extraction specs.
+    fn extract_is_empty(&self, program: &ExtractProgram) -> Flag;
+
+    /// Borrow the declared output relation headers of `program` in deterministic order.
+    fn extract_relations<'a>(&self, program: &'a ExtractProgram) -> &'a [ExtractRelationHeader];
+
+    /// Partition extracted rows into `RelationSet`s validated against `program`'s declared relation schemas.
+    ///
+    /// # Errors
+    /// Returns `CompareExecError::InvalidRelationIndex` or `CompareExecError::ColumnOutOfBounds`.
+    fn build_relation_sets(
+        &self,
+        program: &ExtractProgram,
+        rows: &[ExtractedRow],
+    ) -> Result<Vec<RelationSet>, CompareExecError>;
+
+    /// Report how many compiled comparison clauses are in `program`.
+    fn clause_count(&self, program: &CompareProgram) -> Count;
 }

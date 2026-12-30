@@ -1,7 +1,9 @@
 //! Pure-Rust Elixir vocabulary mapping, flat-node helpers, and bounded storage management.
 
 use super::constants::COMMENTS_RETAIN_CAP;
-use super::types::{ExNode, ExSourceText, ExTreeStorage, NodeSlot, SingleMatch};
+use super::types::{
+    ExKeyBuffer, ExNode, ExSourceText, ExTreeStorage, NodeSlot, ScratchCap, SingleMatch,
+};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
@@ -9,14 +11,189 @@ use crate::domain::tokens::types::Token;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    FieldChild, KindMask, OperatorTag, SiblingEdges,
+    FieldChild, KindMask, NodeFacts, OperatorTag, SiblingEdges,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
-use ryo_parser::{FlatNode, NO_NODE, ParserStorageServicePort as _, SiblingPosition};
+use ryo_parser::{FlatNode, NO_NODE, SiblingPosition};
 use ryo_parser_elixir::{
     ElixirCommentSpan, ElixirField, ElixirFlag, ElixirNodeKind, ElixirOperator, ElixirParseSummary,
     ElixirParserStorage, ElixirTokenKind, ElixirTokenLookup, ElixirWhitespacePresence,
 };
+
+/// Wire wrapper converting `ElixirNodeKind` into the domain [`Node`] enum.
+struct NodeKindSchema(ElixirNodeKind);
+
+impl From<NodeKindSchema> for Node {
+    fn from(schema: NodeKindSchema) -> Self {
+        match schema.0 {
+            ElixirNodeKind::Source => Self::Source,
+            ElixirNodeKind::AccessCall => Self::AccessCall,
+            ElixirNodeKind::AfterBlock => Self::AfterBlock,
+            ElixirNodeKind::Alias => Self::Alias,
+            ElixirNodeKind::AnonymousFunction => Self::AnonymousFunction,
+            ElixirNodeKind::Arguments => Self::Arguments,
+            ElixirNodeKind::Atom => Self::Atom,
+            ElixirNodeKind::BinaryOperator => Self::BinaryOperator,
+            ElixirNodeKind::Bitstring => Self::Bitstring,
+            ElixirNodeKind::Block => Self::Block,
+            ElixirNodeKind::Body => Self::Body,
+            ElixirNodeKind::Boolean => Self::Boolean,
+            ElixirNodeKind::Call => Self::Call,
+            ElixirNodeKind::CatchBlock => Self::CatchBlock,
+            ElixirNodeKind::Char => Self::Char,
+            ElixirNodeKind::Charlist => Self::Charlist,
+            ElixirNodeKind::DoBlock => Self::DoBlock,
+            ElixirNodeKind::Dot => Self::Dot,
+            ElixirNodeKind::ElseBlock => Self::ElseBlock,
+            ElixirNodeKind::EscapeSequence => Self::EscapeSequence,
+            ElixirNodeKind::Float => Self::Float,
+            ElixirNodeKind::Identifier => Self::Identifier,
+            ElixirNodeKind::Integer => Self::Integer,
+            ElixirNodeKind::Interpolation => Self::Interpolation,
+            ElixirNodeKind::Keyword => Self::Keyword,
+            ElixirNodeKind::Keywords => Self::Keywords,
+            ElixirNodeKind::List => Self::List,
+            ElixirNodeKind::Map => Self::Map,
+            ElixirNodeKind::MapContent => Self::MapContent,
+            ElixirNodeKind::Nil => Self::Nil,
+            ElixirNodeKind::OperatorIdentifier => Self::OperatorIdentifier,
+            ElixirNodeKind::Pair => Self::Pair,
+            ElixirNodeKind::QuotedAtom => Self::QuotedAtom,
+            ElixirNodeKind::QuotedContent => Self::QuotedContent,
+            ElixirNodeKind::QuotedKeyword => Self::QuotedKeyword,
+            ElixirNodeKind::RescueBlock => Self::RescueBlock,
+            ElixirNodeKind::Sigil => Self::Sigil,
+            ElixirNodeKind::SigilModifiers => Self::SigilModifiers,
+            ElixirNodeKind::SigilName => Self::SigilName,
+            ElixirNodeKind::StabClause => Self::StabClause,
+            ElixirNodeKind::String => Self::String,
+            ElixirNodeKind::Struct => Self::Struct,
+            ElixirNodeKind::Tuple => Self::Tuple,
+            ElixirNodeKind::UnaryOperator => Self::UnaryOperator,
+        }
+    }
+}
+
+/// Wire wrapper converting `ElixirTokenKind` into the domain [`Token`] enum.
+struct TokenKindSchema(ElixirTokenKind);
+
+impl From<TokenKindSchema> for Token {
+    fn from(schema: TokenKindSchema) -> Self {
+        match schema.0 {
+            ElixirTokenKind::Comment => Self::Comment,
+            ElixirTokenKind::IdentifierLex => Self::IdentifierLex,
+            ElixirTokenKind::AliasLex => Self::AliasLex,
+            ElixirTokenKind::AtomLex => Self::AtomLex,
+            ElixirTokenKind::KeywordLex => Self::KeywordLex,
+            ElixirTokenKind::IntegerLex => Self::IntegerLex,
+            ElixirTokenKind::FloatLex => Self::FloatLex,
+            ElixirTokenKind::CharLex => Self::CharLex,
+            ElixirTokenKind::BooleanLex => Self::BooleanLex,
+            ElixirTokenKind::NilLex => Self::NilLex,
+            ElixirTokenKind::OperatorIdentifierLex => Self::OperatorIdentifierLex,
+            ElixirTokenKind::QuotedContentLex => Self::QuotedContentLex,
+            ElixirTokenKind::EscapeSequenceLex => Self::EscapeSequenceLex,
+            ElixirTokenKind::SigilNameLex => Self::SigilNameLex,
+            ElixirTokenKind::SigilModifiersLex => Self::SigilModifiersLex,
+            ElixirTokenKind::KwDo => Self::KwDo,
+            ElixirTokenKind::KwEnd => Self::KwEnd,
+            ElixirTokenKind::KwFn => Self::KwFn,
+            ElixirTokenKind::KwAfter => Self::KwAfter,
+            ElixirTokenKind::KwCatch => Self::KwCatch,
+            ElixirTokenKind::KwElse => Self::KwElse,
+            ElixirTokenKind::KwRescue => Self::KwRescue,
+            ElixirTokenKind::KwTrue => Self::KwTrue,
+            ElixirTokenKind::KwFalse => Self::KwFalse,
+            ElixirTokenKind::KwNil => Self::KwNil,
+            ElixirTokenKind::OpPipe => Self::OpPipe,
+            ElixirTokenKind::OpMatch => Self::OpMatch,
+            ElixirTokenKind::OpEq => Self::OpEq,
+            ElixirTokenKind::OpNeq => Self::OpNeq,
+            ElixirTokenKind::OpStrictEq => Self::OpStrictEq,
+            ElixirTokenKind::OpStrictNeq => Self::OpStrictNeq,
+            ElixirTokenKind::OpRegexMatch => Self::OpRegexMatch,
+            ElixirTokenKind::OpLt => Self::OpLt,
+            ElixirTokenKind::OpGt => Self::OpGt,
+            ElixirTokenKind::OpLe => Self::OpLe,
+            ElixirTokenKind::OpGe => Self::OpGe,
+            ElixirTokenKind::OpAnd => Self::OpAnd,
+            ElixirTokenKind::OpOr => Self::OpOr,
+            ElixirTokenKind::OpBitAnd => Self::OpBitAnd,
+            ElixirTokenKind::OpBitOr => Self::OpBitOr,
+            ElixirTokenKind::OpBitXor => Self::OpBitXor,
+            ElixirTokenKind::OpBitNot => Self::OpBitNot,
+            ElixirTokenKind::OpKwAnd => Self::OpKwAnd,
+            ElixirTokenKind::OpKwOr => Self::OpKwOr,
+            ElixirTokenKind::OpKwNot => Self::OpKwNot,
+            ElixirTokenKind::OpBang => Self::OpBang,
+            ElixirTokenKind::OpIn => Self::OpIn,
+            ElixirTokenKind::OpNotIn => Self::OpNotIn,
+            ElixirTokenKind::OpPlus => Self::OpPlus,
+            ElixirTokenKind::OpMinus => Self::OpMinus,
+            ElixirTokenKind::OpStar => Self::OpStar,
+            ElixirTokenKind::OpSlash => Self::OpSlash,
+            ElixirTokenKind::OpPower => Self::OpPower,
+            ElixirTokenKind::OpPlusPlus => Self::OpPlusPlus,
+            ElixirTokenKind::OpMinusMinus => Self::OpMinusMinus,
+            ElixirTokenKind::OpPlus3 => Self::OpPlus3,
+            ElixirTokenKind::OpMinus3 => Self::OpMinus3,
+            ElixirTokenKind::OpConcat => Self::OpConcat,
+            ElixirTokenKind::OpRange => Self::OpRange,
+            ElixirTokenKind::OpStep => Self::OpStep,
+            ElixirTokenKind::OpLeftArrow => Self::OpLeftArrow,
+            ElixirTokenKind::OpArrow => Self::OpArrow,
+            ElixirTokenKind::OpFatArrow => Self::OpFatArrow,
+            ElixirTokenKind::OpDefault => Self::OpDefault,
+            ElixirTokenKind::OpWhen => Self::OpWhen,
+            ElixirTokenKind::OpDoubleColon => Self::OpDoubleColon,
+            ElixirTokenKind::OpBar => Self::OpBar,
+            ElixirTokenKind::OpAmp => Self::OpAmp,
+            ElixirTokenKind::OpAt => Self::OpAt,
+            ElixirTokenKind::OpCaret => Self::OpCaret,
+            ElixirTokenKind::OpDot => Self::OpDot,
+            ElixirTokenKind::OpArrowL3 => Self::OpArrowL3,
+            ElixirTokenKind::OpArrowR3 => Self::OpArrowR3,
+            ElixirTokenKind::OpArrowLTilde => Self::OpArrowLTilde,
+            ElixirTokenKind::OpArrowRTilde => Self::OpArrowRTilde,
+            ElixirTokenKind::OpLtTilde => Self::OpLtTilde,
+            ElixirTokenKind::OpTildeGt => Self::OpTildeGt,
+            ElixirTokenKind::OpLtTildeGt => Self::OpLtTildeGt,
+            ElixirTokenKind::OpChoice => Self::OpChoice,
+            ElixirTokenKind::LParen => Self::LParen,
+            ElixirTokenKind::RParen => Self::RParen,
+            ElixirTokenKind::LBracket => Self::LBracket,
+            ElixirTokenKind::RBracket => Self::RBracket,
+            ElixirTokenKind::LBrace => Self::LBrace,
+            ElixirTokenKind::RBrace => Self::RBrace,
+            ElixirTokenKind::LBitstring => Self::LBitstring,
+            ElixirTokenKind::RBitstring => Self::RBitstring,
+            ElixirTokenKind::InterpStart => Self::InterpStart,
+            ElixirTokenKind::Percent => Self::Percent,
+            ElixirTokenKind::Tilde => Self::Tilde,
+            ElixirTokenKind::Comma => Self::Comma,
+            ElixirTokenKind::Semicolon => Self::Semicolon,
+            ElixirTokenKind::Colon => Self::Colon,
+            ElixirTokenKind::DoubleQuote => Self::DoubleQuote,
+            ElixirTokenKind::SingleQuote => Self::SingleQuote,
+            ElixirTokenKind::PunctLex => Self::PunctLex,
+            ElixirTokenKind::ErrorLex => Self::ErrorLex,
+        }
+    }
+}
+
+/// Wire wrapper converting `SiblingPosition` into Ryo's [`SiblingEdges`].
+struct SiblingSchema(SiblingPosition);
+
+impl From<SiblingSchema> for SiblingEdges {
+    fn from(schema: SiblingSchema) -> Self {
+        match schema.0 {
+            SiblingPosition::Only => Self::Neither,
+            SiblingPosition::First => Self::NoPrev,
+            SiblingPosition::Middle => Self::Both,
+            SiblingPosition::Last => Self::NoNext,
+        }
+    }
+}
 
 /// Construct empty worker-local scratch storage with zero retained heap allocations.
 pub(super) const fn new_storage() -> ExTreeStorage {
@@ -32,6 +209,15 @@ pub(super) fn reset_storage(storage: &mut ExTreeStorage) {
     storage.comments.clear();
     if storage.comments.capacity() > COMMENTS_RETAIN_CAP {
         storage.comments.shrink_to(COMMENTS_RETAIN_CAP);
+    }
+}
+
+/// Clear a reusable text scratch buffer and cap its retained capacity to `cap`.
+#[inline]
+pub(super) fn reset_key_buffer(buf: &mut ExKeyBuffer, cap: ScratchCap) {
+    buf.0.clear();
+    if buf.0.capacity() > cap.0 {
+        buf.0.shrink_to(cap.0);
     }
 }
 
@@ -77,53 +263,8 @@ pub(super) fn u32_to_usize(value: u32) -> usize {
 
 /// Map standalone [`ElixirNodeKind`] directly to the domain [`Node`] enum.
 #[inline]
-pub(super) const fn node_from_kind(kind: ElixirNodeKind) -> Node {
-    match kind {
-        ElixirNodeKind::Source => Node::Source,
-        ElixirNodeKind::AccessCall => Node::AccessCall,
-        ElixirNodeKind::AfterBlock => Node::AfterBlock,
-        ElixirNodeKind::Alias => Node::Alias,
-        ElixirNodeKind::AnonymousFunction => Node::AnonymousFunction,
-        ElixirNodeKind::Arguments => Node::Arguments,
-        ElixirNodeKind::Atom => Node::Atom,
-        ElixirNodeKind::BinaryOperator => Node::BinaryOperator,
-        ElixirNodeKind::Bitstring => Node::Bitstring,
-        ElixirNodeKind::Block => Node::Block,
-        ElixirNodeKind::Body => Node::Body,
-        ElixirNodeKind::Boolean => Node::Boolean,
-        ElixirNodeKind::Call => Node::Call,
-        ElixirNodeKind::CatchBlock => Node::CatchBlock,
-        ElixirNodeKind::Char => Node::Char,
-        ElixirNodeKind::Charlist => Node::Charlist,
-        ElixirNodeKind::DoBlock => Node::DoBlock,
-        ElixirNodeKind::Dot => Node::Dot,
-        ElixirNodeKind::ElseBlock => Node::ElseBlock,
-        ElixirNodeKind::EscapeSequence => Node::EscapeSequence,
-        ElixirNodeKind::Float => Node::Float,
-        ElixirNodeKind::Identifier => Node::Identifier,
-        ElixirNodeKind::Integer => Node::Integer,
-        ElixirNodeKind::Interpolation => Node::Interpolation,
-        ElixirNodeKind::Keyword => Node::Keyword,
-        ElixirNodeKind::Keywords => Node::Keywords,
-        ElixirNodeKind::List => Node::List,
-        ElixirNodeKind::Map => Node::Map,
-        ElixirNodeKind::MapContent => Node::MapContent,
-        ElixirNodeKind::Nil => Node::Nil,
-        ElixirNodeKind::OperatorIdentifier => Node::OperatorIdentifier,
-        ElixirNodeKind::Pair => Node::Pair,
-        ElixirNodeKind::QuotedAtom => Node::QuotedAtom,
-        ElixirNodeKind::QuotedContent => Node::QuotedContent,
-        ElixirNodeKind::QuotedKeyword => Node::QuotedKeyword,
-        ElixirNodeKind::RescueBlock => Node::RescueBlock,
-        ElixirNodeKind::Sigil => Node::Sigil,
-        ElixirNodeKind::SigilModifiers => Node::SigilModifiers,
-        ElixirNodeKind::SigilName => Node::SigilName,
-        ElixirNodeKind::StabClause => Node::StabClause,
-        ElixirNodeKind::String => Node::String,
-        ElixirNodeKind::Struct => Node::Struct,
-        ElixirNodeKind::Tuple => Node::Tuple,
-        ElixirNodeKind::UnaryOperator => Node::UnaryOperator,
-    }
+pub(super) fn node_from_kind(kind: ElixirNodeKind) -> Node {
+    Node::from(NodeKindSchema(kind))
 }
 
 /// Convert [`ElixirNodeKind`] directly to its Ryo [`KindBits`].
@@ -134,19 +275,14 @@ pub(super) fn flat_kind_bits(kind: ElixirNodeKind) -> KindBits {
 
 /// Convert [`ElixirField`] directly to its Ryo [`FieldCode`].
 #[inline]
-pub(super) const fn flat_field_code(field: ElixirField) -> FieldCode {
-    FieldCode(field.code())
+pub(super) fn flat_field_code(field: ElixirField) -> FieldCode {
+    FieldCode(u16::from(field))
 }
 
 /// Convert [`SiblingPosition`] directly to its Ryo [`SiblingEdges`].
 #[inline]
-pub(super) const fn flat_sibling_edges(position: SiblingPosition) -> SiblingEdges {
-    match position {
-        SiblingPosition::Only => SiblingEdges::Neither,
-        SiblingPosition::First => SiblingEdges::NoPrev,
-        SiblingPosition::Middle => SiblingEdges::Both,
-        SiblingPosition::Last => SiblingEdges::NoNext,
-    }
+pub(super) fn flat_sibling_edges(position: SiblingPosition) -> SiblingEdges {
+    SiblingEdges::from(SiblingSchema(position))
 }
 
 /// Whether `kind` is guaranteed to have zero direct child AST productions.
@@ -158,108 +294,25 @@ pub(super) const fn flat_is_leaf(kind: ElixirNodeKind) -> Flag {
     }
 }
 
+/// Build `NodeFacts` for an already-fetched [`FlatNode`] at `node`.
+#[inline]
+pub(super) fn flat_facts(
+    operators: &[ElixirOperator],
+    node: ExNode,
+    flat: FlatNode<ElixirNodeKind, ElixirField>,
+) -> NodeFacts {
+    NodeFacts {
+        kind: flat_kind_bits(flat.kind()),
+        field: flat_field_code(flat.field()),
+        tag: flat_operator_tag(node_op(operators, node)),
+        span: flat_span(flat),
+    }
+}
+
 /// Map standalone [`ElixirTokenKind`] directly to the domain [`Token`] enum.
 #[inline]
-pub(super) const fn token_from_parser(tok: ElixirTokenKind) -> Token {
-    match tok {
-        ElixirTokenKind::Comment => Token::Comment,
-        ElixirTokenKind::IdentifierLex => Token::IdentifierLex,
-        ElixirTokenKind::AliasLex => Token::AliasLex,
-        ElixirTokenKind::AtomLex => Token::AtomLex,
-        ElixirTokenKind::KeywordLex => Token::KeywordLex,
-        ElixirTokenKind::IntegerLex => Token::IntegerLex,
-        ElixirTokenKind::FloatLex => Token::FloatLex,
-        ElixirTokenKind::CharLex => Token::CharLex,
-        ElixirTokenKind::BooleanLex => Token::BooleanLex,
-        ElixirTokenKind::NilLex => Token::NilLex,
-        ElixirTokenKind::OperatorIdentifierLex => Token::OperatorIdentifierLex,
-        ElixirTokenKind::QuotedContentLex => Token::QuotedContentLex,
-        ElixirTokenKind::EscapeSequenceLex => Token::EscapeSequenceLex,
-        ElixirTokenKind::SigilNameLex => Token::SigilNameLex,
-        ElixirTokenKind::SigilModifiersLex => Token::SigilModifiersLex,
-        ElixirTokenKind::KwDo => Token::KwDo,
-        ElixirTokenKind::KwEnd => Token::KwEnd,
-        ElixirTokenKind::KwFn => Token::KwFn,
-        ElixirTokenKind::KwAfter => Token::KwAfter,
-        ElixirTokenKind::KwCatch => Token::KwCatch,
-        ElixirTokenKind::KwElse => Token::KwElse,
-        ElixirTokenKind::KwRescue => Token::KwRescue,
-        ElixirTokenKind::KwTrue => Token::KwTrue,
-        ElixirTokenKind::KwFalse => Token::KwFalse,
-        ElixirTokenKind::KwNil => Token::KwNil,
-        ElixirTokenKind::OpPipe => Token::OpPipe,
-        ElixirTokenKind::OpMatch => Token::OpMatch,
-        ElixirTokenKind::OpEq => Token::OpEq,
-        ElixirTokenKind::OpNeq => Token::OpNeq,
-        ElixirTokenKind::OpStrictEq => Token::OpStrictEq,
-        ElixirTokenKind::OpStrictNeq => Token::OpStrictNeq,
-        ElixirTokenKind::OpRegexMatch => Token::OpRegexMatch,
-        ElixirTokenKind::OpLt => Token::OpLt,
-        ElixirTokenKind::OpGt => Token::OpGt,
-        ElixirTokenKind::OpLe => Token::OpLe,
-        ElixirTokenKind::OpGe => Token::OpGe,
-        ElixirTokenKind::OpAnd => Token::OpAnd,
-        ElixirTokenKind::OpOr => Token::OpOr,
-        ElixirTokenKind::OpBitAnd => Token::OpBitAnd,
-        ElixirTokenKind::OpBitOr => Token::OpBitOr,
-        ElixirTokenKind::OpBitXor => Token::OpBitXor,
-        ElixirTokenKind::OpBitNot => Token::OpBitNot,
-        ElixirTokenKind::OpKwAnd => Token::OpKwAnd,
-        ElixirTokenKind::OpKwOr => Token::OpKwOr,
-        ElixirTokenKind::OpKwNot => Token::OpKwNot,
-        ElixirTokenKind::OpBang => Token::OpBang,
-        ElixirTokenKind::OpIn => Token::OpIn,
-        ElixirTokenKind::OpNotIn => Token::OpNotIn,
-        ElixirTokenKind::OpPlus => Token::OpPlus,
-        ElixirTokenKind::OpMinus => Token::OpMinus,
-        ElixirTokenKind::OpStar => Token::OpStar,
-        ElixirTokenKind::OpSlash => Token::OpSlash,
-        ElixirTokenKind::OpPower => Token::OpPower,
-        ElixirTokenKind::OpPlusPlus => Token::OpPlusPlus,
-        ElixirTokenKind::OpMinusMinus => Token::OpMinusMinus,
-        ElixirTokenKind::OpPlus3 => Token::OpPlus3,
-        ElixirTokenKind::OpMinus3 => Token::OpMinus3,
-        ElixirTokenKind::OpConcat => Token::OpConcat,
-        ElixirTokenKind::OpRange => Token::OpRange,
-        ElixirTokenKind::OpStep => Token::OpStep,
-        ElixirTokenKind::OpLeftArrow => Token::OpLeftArrow,
-        ElixirTokenKind::OpArrow => Token::OpArrow,
-        ElixirTokenKind::OpFatArrow => Token::OpFatArrow,
-        ElixirTokenKind::OpDefault => Token::OpDefault,
-        ElixirTokenKind::OpWhen => Token::OpWhen,
-        ElixirTokenKind::OpDoubleColon => Token::OpDoubleColon,
-        ElixirTokenKind::OpBar => Token::OpBar,
-        ElixirTokenKind::OpAmp => Token::OpAmp,
-        ElixirTokenKind::OpAt => Token::OpAt,
-        ElixirTokenKind::OpCaret => Token::OpCaret,
-        ElixirTokenKind::OpDot => Token::OpDot,
-        ElixirTokenKind::OpArrowL3 => Token::OpArrowL3,
-        ElixirTokenKind::OpArrowR3 => Token::OpArrowR3,
-        ElixirTokenKind::OpArrowLTilde => Token::OpArrowLTilde,
-        ElixirTokenKind::OpArrowRTilde => Token::OpArrowRTilde,
-        ElixirTokenKind::OpLtTilde => Token::OpLtTilde,
-        ElixirTokenKind::OpTildeGt => Token::OpTildeGt,
-        ElixirTokenKind::OpLtTildeGt => Token::OpLtTildeGt,
-        ElixirTokenKind::OpChoice => Token::OpChoice,
-        ElixirTokenKind::LParen => Token::LParen,
-        ElixirTokenKind::RParen => Token::RParen,
-        ElixirTokenKind::LBracket => Token::LBracket,
-        ElixirTokenKind::RBracket => Token::RBracket,
-        ElixirTokenKind::LBrace => Token::LBrace,
-        ElixirTokenKind::RBrace => Token::RBrace,
-        ElixirTokenKind::LBitstring => Token::LBitstring,
-        ElixirTokenKind::RBitstring => Token::RBitstring,
-        ElixirTokenKind::InterpStart => Token::InterpStart,
-        ElixirTokenKind::Percent => Token::Percent,
-        ElixirTokenKind::Tilde => Token::Tilde,
-        ElixirTokenKind::Comma => Token::Comma,
-        ElixirTokenKind::Semicolon => Token::Semicolon,
-        ElixirTokenKind::Colon => Token::Colon,
-        ElixirTokenKind::DoubleQuote => Token::DoubleQuote,
-        ElixirTokenKind::SingleQuote => Token::SingleQuote,
-        ElixirTokenKind::PunctLex => Token::PunctLex,
-        ElixirTokenKind::ErrorLex => Token::ErrorLex,
-    }
+pub(super) fn token_from_parser(tok: ElixirTokenKind) -> Token {
+    Token::from(TokenKindSchema(tok))
 }
 
 /// Convert [`ElixirTokenKind`] directly to its Ryo [`KindBits`].
@@ -289,7 +342,7 @@ pub(super) fn node_op(operators: &[ElixirOperator], node: ExNode) -> ElixirOpera
 /// Project [`ElixirParseSummary`] token bitset and whitespace flag into Ryo's [`KindMask`].
 pub(super) fn token_kinds_mask(summary: ElixirParseSummary) -> KindMask {
     let mut mask = KindMask::EMPTY;
-    let mut bits = summary.tokens.bits();
+    let mut bits = u128::from(summary.tokens);
     while bits != 0_u128 {
         let bit = bits.trailing_zeros();
         bits &= bits.wrapping_sub(1_u128);
@@ -416,6 +469,51 @@ pub(super) fn first_child(
     }
 }
 
+/// Append all direct child node handles of `parent` into `out`.
+#[inline]
+pub(super) fn push_children(
+    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
+    parent: ExNode,
+    out: &mut Vec<ExNode>,
+) {
+    let Some(&flat) = nodes.get(u32_to_usize(parent.0)) else {
+        return;
+    };
+    let end = u32::from(flat.subtree_end());
+    let mut child = parent.0.saturating_add(1_u32);
+    while child < end {
+        out.push(ExNode(child));
+        let Some(&cflat) = nodes.get(u32_to_usize(child)) else {
+            break;
+        };
+        child = u32::from(cflat.subtree_end());
+    }
+}
+
+/// Append all direct child node handles of `parent` matching `field` into `out`.
+#[inline]
+pub(super) fn push_field_children(
+    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
+    parent: ExNode,
+    field: FieldCode,
+    out: &mut Vec<ExNode>,
+) {
+    let Some(&flat) = nodes.get(u32_to_usize(parent.0)) else {
+        return;
+    };
+    let end = u32::from(flat.subtree_end());
+    let mut child = parent.0.saturating_add(1_u32);
+    while child < end {
+        let Some(&cflat) = nodes.get(u32_to_usize(child)) else {
+            break;
+        };
+        if u16::from(cflat.field()) == field.0 {
+            out.push(ExNode(child));
+        }
+        child = u32::from(cflat.subtree_end());
+    }
+}
+
 /// Find the unique direct child of `parent` with matching `field` code.
 #[inline]
 pub(super) fn find_field_child(
@@ -433,7 +531,7 @@ pub(super) fn find_field_child(
         let Some(&cflat) = nodes.get(u32_to_usize(idx)) else {
             break;
         };
-        if cflat.field().code() == field.0 {
+        if u16::from(cflat.field()) == field.0 {
             match found {
                 SingleMatch::Absent => found = SingleMatch::Single(ExNode(idx)),
                 SingleMatch::Single(_) => return FieldChild::Multiple,
@@ -479,5 +577,34 @@ pub(super) fn materialize_comments(
                 end: Offset::from(end_u32),
             },
         });
+    }
+}
+
+#[cfg(test)]
+#[path = "schemas_test.rs"]
+mod tests;
+
+/// Whether `kind` can carry an alias-resolved Elixir `QualifiedName`.
+#[inline]
+pub(super) const fn is_qualified_kind(kind: ElixirNodeKind) -> Flag {
+    if matches!(
+        kind,
+        ElixirNodeKind::Alias
+            | ElixirNodeKind::Dot
+            | ElixirNodeKind::Call
+            | ElixirNodeKind::Identifier
+    ) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Reset `buf` to `cap` and retain whichever buffer has larger capacity in `slot`.
+#[inline]
+pub(super) fn restore_key_buffer(mut buf: ExKeyBuffer, cap: ScratchCap, slot: &mut ExKeyBuffer) {
+    reset_key_buffer(&mut buf, cap);
+    if buf.0.capacity() >= slot.0.capacity() {
+        slot.0 = buf.0;
     }
 }

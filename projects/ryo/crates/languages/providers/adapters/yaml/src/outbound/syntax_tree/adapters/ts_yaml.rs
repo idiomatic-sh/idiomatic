@@ -1,4 +1,4 @@
-//! Zero-copy `SyntaxTreeServicePort` adapter backed by `tree-sitter-yaml`.
+//! Zero-copy `SyntaxTreeServicePort` adapter backed by `ryo_parser_yaml`.
 
 mod adapter;
 mod constants;
@@ -8,8 +8,4 @@ mod schemas;
 mod types;
 
 #[cfg(test)]
-mod adapter_probe_test;
-#[cfg(test)]
 mod adapter_test;
-#[cfg(test)]
-mod round6_test;

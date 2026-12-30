@@ -161,12 +161,10 @@ impl<I: Instruments> LexicalScopeService<I> {
             return AnchorSpan::Absent;
         };
         match self.lookup_from(parent, namespace, name) {
-            LookupHit::Found { symbol, .. } => self
-                .symbols
-                .get(symbol.0)
-                .map_or(AnchorSpan::Absent, |rec| {
-                    AnchorSpan::Found(rec.primary_node)
-                }),
+            LookupHit::Found { symbol, .. } => match self.symbols.get(symbol.0) {
+                Some(rec) => AnchorSpan::Found(rec.primary_node),
+                None => AnchorSpan::Absent,
+            },
             LookupHit::Absent => AnchorSpan::Absent,
         }
     }
@@ -188,29 +186,29 @@ impl<I: Instruments> LexicalScopeService<I> {
             }
             SyntaxProperty::BindingWrites => SyntaxValue::Number(sym.writes.0.into()),
             SyntaxProperty::BindingDepth => {
-                let depth = self
-                    .scopes
-                    .get(sym.scope.0)
-                    .map_or(LexicalScopeDepth(0), |frame| frame.depth);
+                let depth = match self.scopes.get(sym.scope.0) {
+                    Some(frame) => frame.depth,
+                    None => LexicalScopeDepth(0),
+                };
                 SyntaxValue::Number(depth.0.into())
             }
             SyntaxProperty::BindingDeclaration => {
-                let mut items = Vec::with_capacity(1 + sym.additional.len());
-                items.push(SyntaxItem {
+                let primary = SyntaxItem {
                     span: sym.primary,
                     key: SyntaxItemKey::Text(PRIMARY_DECL.into()),
-                });
-                for &extra in &sym.additional {
-                    items.push(SyntaxItem {
+                };
+                let items: Box<[SyntaxItem]> = core::iter::once(primary)
+                    .chain(sym.additional.iter().map(|&extra| SyntaxItem {
                         span: extra,
                         key: SyntaxItemKey::Text(ADDITIONAL_DECL.into()),
-                    });
-                }
-                SyntaxValue::Items(items.into_boxed_slice())
+                    }))
+                    .collect();
+                SyntaxValue::Items(items)
             }
-            SyntaxProperty::ScopeId => {
-                SyntaxValue::Number(i64::try_from(sym.scope.0).unwrap_or(0).into())
-            }
+            SyntaxProperty::ScopeId => match i64::try_from(sym.scope.0) {
+                Ok(id) => SyntaxValue::Number(id.into()),
+                Err(_) => SyntaxValue::Absent,
+            },
             SyntaxProperty::ExpressionKey
             | SyntaxProperty::ExpressionPure
             | SyntaxProperty::NumericRadix
@@ -253,10 +251,10 @@ impl<I: Instruments> LexicalScopeServicePort for LexicalScopeService<I> {
     }
 
     fn push_scope(&mut self, node_span: ByteSpan) -> LexicalScopeId {
-        let parent_depth = self
-            .scopes
-            .get(self.current.0)
-            .map_or(LexicalScopeDepth(0), |frame| frame.depth);
+        let parent_depth = match self.scopes.get(self.current.0) {
+            Some(frame) => frame.depth,
+            None => LexicalScopeDepth(0),
+        };
         let next_id = LexicalScopeId(self.scopes.len());
         self.scopes.push(ScopeFrame {
             parent: ParentScope::Parent(self.current),
@@ -419,7 +417,10 @@ impl<I: Instruments> LexicalScopeServicePort for LexicalScopeService<I> {
             if property == SyntaxProperty::ScopeId
                 && let Some(&scope_id) = self.node_scopes.get(&span)
             {
-                return SyntaxValue::Number(i64::try_from(scope_id.0).unwrap_or(0).into());
+                return match i64::try_from(scope_id.0) {
+                    Ok(id) => SyntaxValue::Number(id.into()),
+                    Err(_) => SyntaxValue::Absent,
+                };
             }
             let Some(&occ) = self.occurrences.get(&span) else {
                 return SyntaxValue::Absent;
@@ -442,10 +443,10 @@ impl<I: Instruments> LexicalScopeServicePort for LexicalScopeService<I> {
                         SyntaxValue::Absent
                     }
                 }
-                SymbolResolution::Symbol(sym_id) => self
-                    .symbols
-                    .get(sym_id.0)
-                    .map_or(SyntaxValue::Absent, |sym| self.query_symbol(sym, property)),
+                SymbolResolution::Symbol(sym_id) => match self.symbols.get(sym_id.0) {
+                    Some(sym) => self.query_symbol(sym, property),
+                    None => SyntaxValue::Absent,
+                },
             }
         })
     }
@@ -457,10 +458,10 @@ impl<I: Instruments> LexicalScopeServicePort for LexicalScopeService<I> {
         match request.edge {
             SemanticEdge::Declaration => occ.decl_node,
             SemanticEdge::Shadowed => match occ.resolution {
-                SymbolResolution::Symbol(sym_id) => self
-                    .symbols
-                    .get(sym_id.0)
-                    .map_or(AnchorSpan::Absent, |sym| sym.shadowed_node),
+                SymbolResolution::Symbol(sym_id) => match self.symbols.get(sym_id.0) {
+                    Some(sym) => sym.shadowed_node,
+                    None => AnchorSpan::Absent,
+                },
                 SymbolResolution::Builtin | SymbolResolution::Unbound => AnchorSpan::Absent,
             },
         }

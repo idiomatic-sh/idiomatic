@@ -3,14 +3,15 @@
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::fixtures::fake::SyntaxTreeFake;
+use crate::settings::{PythonTargetVersion, Settings};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, SyntaxTreeServicePort,
-};
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
@@ -80,6 +81,8 @@ enum Given {
     OpenValid,
     /// Query the published grammar vocabulary.
     Vocabulary,
+    /// Verify `provider_identity` distinguishes Python target versions.
+    Identity,
 }
 
 type Input = Given;
@@ -99,6 +102,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Given::Vocabulary,
         expect: Expect::Value(1),
     },
+    Case {
+        name: CaseName("python_provider_identity_distinguishes_target_versions"),
+        word: Word::Succeeds,
+        input: || Given::Identity,
+        expect: Expect::Value(1),
+    },
 ];
 
 /// Opens one file through any `SyntaxTreeProviderServicePort`.
@@ -111,7 +120,13 @@ where
     P: SyntaxTreeProviderServicePort,
     C: TreeConsumerServicePort,
 {
-    let mut session = P::Session::from((provider, consumer, storage));
+    let mut session = P::Session::from((
+        provider,
+        TreeSessionContext {
+            consumer: consumer,
+            storage: storage,
+        },
+    ));
     session.open_tree(
         NameText::from("sample.py"),
         ByteSlice::from(b"def f():\n    pass\n".as_slice()),
@@ -132,39 +147,39 @@ fn subject(given: Input) -> Result<Value, Failure> {
             Ok(consumer.children)
         }
         Given::Vocabulary => Ok(provider.grammar().roots.len()),
+        Given::Identity => {
+            let py38_a = crate::factory::new(QuietKit, Settings::new(PythonTargetVersion::Py38));
+            let py38_b = crate::factory::new(QuietKit, Settings::new(PythonTargetVersion::Py38));
+            let py312 = crate::factory::new(QuietKit, Settings::new(PythonTargetVersion::Py312));
+            let latest = crate::factory::new(QuietKit, Settings::latest());
+
+            let id_38_a = py38_a.provider_identity();
+            let id_38_b = py38_b.provider_identity();
+            let id_312 = py312.provider_identity();
+            let id_latest = latest.provider_identity();
+
+            assert!(
+                !id_38_a.as_ref().is_empty(),
+                "provider_identity must be non-empty"
+            );
+            assert_eq!(
+                id_38_a, id_38_b,
+                "identical Python settings must produce identical provider_identity"
+            );
+            assert_ne!(
+                id_38_a, id_312,
+                "distinct Python target versions must produce distinct provider_identity"
+            );
+            assert_ne!(
+                id_312, id_latest,
+                "explicit Py312 and Latest must produce distinct provider_identity"
+            );
+            Ok(1)
+        }
     }
 }
 
 #[test]
 fn succeeds() {
     cases::run(CASES, Word::Succeeds, subject);
-}
-
-#[test]
-fn python_provider_identity_distinguishes_target_versions() {
-    use crate::settings::{PythonTargetVersion, Settings};
-
-    let py38_a = crate::factory::new(QuietKit, Settings::new(PythonTargetVersion::Py38));
-    let py38_b = crate::factory::new(QuietKit, Settings::new(PythonTargetVersion::Py38));
-    let py312 = crate::factory::new(QuietKit, Settings::new(PythonTargetVersion::Py312));
-    let latest = crate::factory::new(QuietKit, Settings::latest());
-
-    let id_38_a = py38_a.provider_identity();
-    let id_38_b = py38_b.provider_identity();
-    let id_312 = py312.provider_identity();
-    let id_latest = latest.provider_identity();
-
-    assert!(!id_38_a.is_empty(), "provider_identity must be non-empty");
-    assert_eq!(
-        id_38_a, id_38_b,
-        "identical Python settings must produce identical provider_identity"
-    );
-    assert_ne!(
-        id_38_a, id_312,
-        "distinct Python target versions must produce distinct provider_identity"
-    );
-    assert_ne!(
-        id_312, id_latest,
-        "explicit Py312 and Latest must produce distinct provider_identity"
-    );
 }

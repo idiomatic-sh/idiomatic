@@ -1,10 +1,7 @@
 //! Factory constructing the pure-Rust flat-preorder Elixir syntax-tree adapter.
 
 use super::adapter::{ExTreeReader, ExTreeSession, ExTreeSessionService, SyntaxTreeTsTreeAdapter};
-use super::passes::bindings::ScopeBuilderServicePort;
-use super::types::ExScopeFactory;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use core::marker::PhantomData;
 use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
 use ryo_language::{ByteSpan, Instruments};
 
@@ -15,18 +12,20 @@ where
     F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
     S: LexicalScopeServicePort + 'static,
 {
-    SyntaxTreeTsTreeAdapter::new(instruments, ExScopeFactory(make_scope, PhantomData))
+    SyntaxTreeTsTreeAdapter::new(instruments, make_scope)
 }
 
-impl<I, F, C> ExTreeSession<I, F> for ExTreeSessionService<'_, I, F, C>
+impl<I, F, S, C> ExTreeSession<I, F, S> for ExTreeSessionService<'_, I, F, S, C>
 where
     I: Instruments,
-    F: ScopeBuilderServicePort<I>,
+    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
+    S: LexicalScopeServicePort + 'static,
 {
     type Tree<'ast, 'a>
-        = ExTreeReader<'ast, 'a, I, F>
+        = ExTreeReader<'ast, 'a, I, F, S>
     where
         'ast: 'a,
         I: 'a,
-        F: 'a;
+        F: 'a,
+        S: 'a;
 }

@@ -1,122 +1,26 @@
-//! Contract and adversarial regression proofs for `SyntaxTreeOxcTreeAdapter`.
+//! Contract and core behavioral regression proofs for `SyntaxTreeOxcTreeAdapter`.
 
-mod regressions;
-mod round2;
-mod round3;
-mod round3_matrix;
-mod round4_r2;
-mod round4_r4;
-
+use super::factory;
+use super::passes::adapter_probe_test::{self, NoopLex, PointRecorder, UnitDecoder};
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use ryo_language::author::concepts::decoded::interface::DecodedServicePort;
-use ryo_language::author::concepts::decoded::types::{DecodedText, FloatBits, FloatBuffer};
-use ryo_language::author::concepts::element_reads::types::Elements;
+use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort as _;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, BindingState, FlowEdge, FlowEnd, PatternStatus, SyntaxValue,
 };
-use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, SyntaxTreeServicePort,
-};
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, OperatorTag, TokenSelection};
-use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{
-    ByteSpan, FieldCode, Flag, Instruments, MeasurementCount, NameText, OutcomeName, PointName,
-    Position, PropertyId, SyntaxAcceptance, SyntaxProperty,
-};
-use std::sync::{Arc, Mutex};
-
-/// Simple numeric exactness decoder for unit tests.
-#[derive(Clone, Copy)]
-struct UnitDecoder;
-
-impl DecodedServicePort for UnitDecoder {
-    fn exact_digits(&self, _written: NameText<'_>, _bits: FloatBits) -> Flag {
-        Flag::Raised
-    }
-
-    fn binary64_text<'b>(&self, _bits: FloatBits, _buffer: &'b mut FloatBuffer) -> NameText<'b> {
-        NameText::from("0")
-    }
-
-    fn decoded_at<'e>(&self, _elements: &'e Elements, _position: Position) -> DecodedText<'e> {
-        DecodedText::Unrecorded
-    }
-
-    fn property_at<'e>(
-        &self,
-        _elements: &'e Elements,
-        _position: Position,
-        _property: PropertyId,
-    ) -> DecodedText<'e> {
-        DecodedText::Unrecorded
-    }
-}
-
-/// Recorder capturing entered instrumentation point names.
-#[derive(Clone, Default)]
-struct PointRecorder(Arc<Mutex<Vec<&'static str>>>);
-
-impl Instruments for PointRecorder {
-    type Start = ();
-
-    fn enter(&self, point: PointName) -> Self::Start {
-        self.0
-            .lock()
-            .expect("lock recorder")
-            .push(<&str>::from(point));
-    }
-
-    fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
-
-    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
-}
-
-/// Bind a session through `SyntaxTreeOutboundPort` without naming concrete session types.
-fn open_outbound<P, C>(
-    adapter: &P,
-    consumer: &mut C,
-    storage: &mut P::Storage,
-    file: NameText<'_>,
-    source: ByteSlice<'_>,
-) -> Result<SyntaxAcceptance, WalkError>
-where
-    P: SyntaxTreeOutboundPort,
-    C: TreeConsumerServicePort,
-{
-    let mut session = P::Session::from((adapter, consumer, storage));
-    session.open_tree(file, source)
-}
-
-/// Collect all nodes in preorder with their `NodeFacts`.
-fn collect_nodes<T>(tree: &T) -> Vec<(T::Node, NodeFacts)>
-where
-    T: SyntaxTreeServicePort,
-{
-    let mut stack = vec![tree.root()];
-    let mut children = Vec::new();
-    let mut seen = Vec::new();
-    while let Some(node) = stack.pop() {
-        let facts = tree.node(node);
-        seen.push((node, facts));
-        children.clear();
-        tree.children(node, &mut children);
-        for &child in children.iter().rev() {
-            stack.push(child);
-        }
-    }
-    seen
-}
+use ryo_language::{ByteSpan, FieldCode, NameText, SyntaxAcceptance, SyntaxProperty};
 
 /// Tree consumer exercising template order, purity, shadowed `RegExp`, bindings, and CFG.
 struct DeepCheckConsumer {
@@ -132,31 +36,6 @@ impl<'a, T> From<(&'a mut DeepCheckConsumer, &'a T)> for DeepCheckWalk<'a, T> {
         Self(consumer, tree)
     }
 }
-
-pub(super) struct NoopLex;
-impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLex {
-    fn from((_, _): (&'a mut C, &'a L)) -> Self {
-        Self
-    }
-}
-impl TreeWalkServicePort for NoopLex {
-    fn run(&mut self) -> Result<(), WalkError> {
-        Ok(())
-    }
-}
-
-macro_rules! noop_lexical_walk {
-    () => {
-        type LexicalWalk<
-            'a,
-            L: ryo_language::walk::concepts::syntax_tree::interface::LexicalFileServicePort + 'a,
-        >
-            = super::NoopLex
-        where
-            Self: 'a;
-    };
-}
-pub(super) use noop_lexical_walk;
 
 impl TreeConsumerServicePort for DeepCheckConsumer {
     fn finish_unreported(&mut self) {}
@@ -294,7 +173,7 @@ where
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DeepCheckWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
-        let seen = collect_nodes(self.1);
+        let seen = adapter_probe_test::collect_nodes(self.1);
         verify_templates(self.1, &seen);
         verify_semantics(self.1, &seen)?;
         self.0.summary = String::from("ok");
@@ -361,7 +240,6 @@ where
         }
         let first = tree.node(children[0]);
         let second = tree.node(children[1]);
-        // In `{ r }` (shorthand object literal), query value FIRST, then key: key MUST stay Absent!
         if first.field == FieldCode::from(Field::Key)
             && second.field == FieldCode::from(Field::Value)
             && first.span == second.span
@@ -373,7 +251,6 @@ where
             assert_eq!(key_status, SyntaxValue::Absent);
             checked_shorthand_regex = true;
         }
-        // In `({ x } = obj)`: Key=Identifier (non-binding), Value=Identifier (binding write).
         if first.field == FieldCode::from(Field::Key)
             && second.field == FieldCode::from(Field::Value)
             && first.kind == ident_kind
@@ -390,7 +267,6 @@ where
             );
             checked_destr_plain = true;
         }
-        // In `({ y = 1 } = obj)`: Key=Identifier, Value=AssignmentPattern(Left=Identifier, Right=Literal).
         if first.field == FieldCode::from(Field::Key)
             && second.field == FieldCode::from(Field::Value)
             && second.kind == assign_pat_kind
@@ -441,12 +317,10 @@ where
     let ident_tok = syntax_types::kind_bits(Kind::Token(Token::Identifier));
     assert!(all_tokens.iter().any(|tok| tok.kind == jsx_ident));
     assert!(all_tokens.iter().any(|tok| tok.kind == jsx_text));
-    // `obj.default` refines `default` keyword to Identifier.
     let default_tok = all_tokens.iter().find(|tok| {
         u32::from(tok.span.end) - u32::from(tok.span.start) == 7 && tok.kind == ident_tok
     });
     assert!(default_tok.is_some());
-    // Root direct tokens must NOT flood child-subtree JSX tokens.
     let mut root_tokens = Vec::new();
     tree.tokens(tree.root(), TokenSelection::All, &mut root_tokens);
     assert!(!root_tokens.iter().any(|tok| tok.kind == jsx_ident));
@@ -465,7 +339,7 @@ where
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for AdversarialWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
-        let seen = collect_nodes(self.1);
+        let seen = adapter_probe_test::collect_nodes(self.1);
         verify_shorthand_and_destructuring(self.1, &seen)?;
         verify_tokens_and_cfg(self.1)?;
         self.0.summary = String::from("adversarial_ok");
@@ -524,8 +398,8 @@ type Input = fn() -> Result<&'static str, WalkError>;
 type Value = &'static str;
 type Failure = WalkError;
 
-fn run_deep_facts() -> Result<&'static str, WalkError> {
-    let adapter = super::factory::new(QuietKit, UnitDecoder);
+fn run_deep_facts() -> Result<Value, Failure> {
+    let adapter = factory::new(QuietKit, UnitDecoder);
     let mut storage = adapter.storage();
     let mut consumer = DeepCheckConsumer {
         summary: String::new(),
@@ -551,7 +425,7 @@ function shadow(dyn: string) {
     return 42;
 }
 "#;
-    let status = open_outbound(
+    let status = adapter_probe_test::open_outbound(
         &adapter,
         &mut consumer,
         &mut storage,
@@ -563,8 +437,8 @@ function shadow(dyn: string) {
     Ok("ok")
 }
 
-fn run_adversarial_regressions() -> Result<&'static str, WalkError> {
-    let adapter = super::factory::new(QuietKit, UnitDecoder);
+fn run_adversarial_regressions() -> Result<Value, Failure> {
+    let adapter = factory::new(QuietKit, UnitDecoder);
     let mut storage = adapter.storage();
     let mut consumer = AdversarialConsumer {
         summary: String::new(),
@@ -588,7 +462,7 @@ function cfgCheck(cond: boolean) {
     }
 }
 "#;
-    let status = open_outbound(
+    let status = adapter_probe_test::open_outbound(
         &adapter,
         &mut consumer,
         &mut storage,
@@ -600,13 +474,13 @@ function cfgCheck(cond: boolean) {
     Ok("adversarial_ok")
 }
 
-fn run_lazy_dormancy() -> Result<&'static str, WalkError> {
+fn run_lazy_dormancy() -> Result<Value, Failure> {
     let recorder = PointRecorder::default();
-    let adapter = super::factory::new(recorder.clone(), UnitDecoder);
+    let adapter = factory::new(recorder.clone(), UnitDecoder);
     let mut storage = adapter.storage();
     let mut consumer = DormancyConsumer(0);
     let src = b"export function f(x: number): number { return x + 1; }\n";
-    let status = open_outbound(
+    let status = adapter_probe_test::open_outbound(
         &adapter,
         &mut consumer,
         &mut storage,
@@ -623,11 +497,11 @@ fn run_lazy_dormancy() -> Result<&'static str, WalkError> {
     Ok("dormant")
 }
 
-fn run_syntax_error() -> Result<&'static str, WalkError> {
-    let adapter = super::factory::new(QuietKit, UnitDecoder);
+fn run_syntax_error() -> Result<Value, Failure> {
+    let adapter = factory::new(QuietKit, UnitDecoder);
     let mut storage = adapter.storage();
     let mut consumer = DormancyConsumer(0);
-    match open_outbound(
+    match adapter_probe_test::open_outbound(
         &adapter,
         &mut consumer,
         &mut storage,
@@ -664,67 +538,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value("dormant"),
     },
     Case {
-        name: CaseName("token_ownership_and_contextual_bitset_invariants"),
-        word: Word::Succeeds,
-        input: || regressions::run_token_ownership_regressions,
-        expect: Expect::Value("ownership_ok"),
-    },
-    Case {
         name: CaseName("malformed_typescript_is_rejected"),
         word: Word::Refuses,
         input: || run_syntax_error,
         expect: Expect::Error(WalkError::Rejected),
     },
-    Case {
-        name: CaseName("parse_syntax_errors_rejected_without_eager_semantic"),
-        word: Word::Succeeds,
-        input: || regressions::run_parse_syntax_errors,
-        expect: Expect::Value("parse_syntax_ok"),
-    },
-    Case {
-        name: CaseName("qualified_name_resolves_imports_and_respects_shadowing"),
-        word: Word::Succeeds,
-        input: || regressions::run_qualified_name_imports,
-        expect: Expect::Value("qname_ok"),
-    },
-    Case {
-        name: CaseName("round2_declarations_tokens_holes_and_wide_module"),
-        word: Word::Succeeds,
-        input: || round2::run_round2_declarations_tokens_and_holes,
-        expect: Expect::Value("round2_ok"),
-    },
-    Case {
-        name: CaseName("round2_dormancy_and_preorder_matrix"),
-        word: Word::Succeeds,
-        input: || round2::run_round2_dormancy_and_preorder_matrix,
-        expect: Expect::Value("matrix_ok"),
-    },
-    Case {
-        name: CaseName("round3_token_masks_and_shorthand_ownership"),
-        word: Word::Succeeds,
-        input: || round3::run_round3_token_masks_and_shorthand,
-        expect: Expect::Value("r3_tokens_ok"),
-    },
-    Case {
-        name: CaseName("round3_mapped_types_purity_and_chain_scaling"),
-        word: Word::Succeeds,
-        input: || round3::run_round3_mapped_purity_and_chains,
-        expect: Expect::Value("r3_mapped_chain_ok"),
-    },
-    Case {
-        name: CaseName("round3_early_semantic_accounting_and_consistency_matrix"),
-        word: Word::Succeeds,
-        input: || round3_matrix::run_round3_accounting_and_consistency_matrix,
-        expect: Expect::Value("r3_matrix_ok"),
-    },
 ];
 
 #[test]
 fn succeeds() {
-    crate::outbound::syntax_tree::fixtures::contract::check(&super::factory::new(
-        QuietKit,
-        UnitDecoder,
-    ));
+    crate::outbound::syntax_tree::fixtures::contract::check(&factory::new(QuietKit, UnitDecoder));
     cases::run(CASES, Word::Succeeds, |input| input());
     cases::run(CASES, Word::Refuses, |input| input());
 }

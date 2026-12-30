@@ -1,52 +1,24 @@
 //! Scalar expression evaluation and comparison operators for `evaluator`.
 
-mod compare;
-mod scratch;
-
-pub(super) use self::scratch::CondEvalScratch;
-use self::scratch::{EVAL_FRAMES_RETAIN_CAP, InlineValueStack};
-use super::super::types::{
-    AffixSide, ArithOp, EvalBytes, EvalCtx, EvalInt, EvalReject, Scalar, WinScalar,
+use super::super::schema::{
+    AffixSide, ArithOp, EvalBytes, EvalFrame, EvalInt, EvalReject, RegexSlotIndex, Scalar,
+    ShallowEval, SharedBytes, TupleArity,
 };
+use super::super::types::{
+    CondEvalScratch, EvalByteBuf, EvalCtx, EvalValueStack, ScalarEvaluator, WinScalar,
+};
+use super::condition_compare;
+use super::condition_scratch::{self, EVAL_FRAMES_RETAIN_CAP};
 use super::{prop_eval, scalars};
-use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
-use crate::direct_match::schema::{CompiledCondition, SourceBytes};
+use crate::direct_match::concepts::vm_ir::schema::{CompiledRegex, SourceBytes};
+use crate::direct_match::schema::CompiledCondition;
 use ryo_language::{Count, Flag};
 use ryo_plan::pattern_plan::types::MatchValue;
 use std::borrow::Cow;
 use std::rc::Rc;
 
-/// Outcome of attempting direct 1-level compound evaluation without frame/value stacks.
-enum ShallowEval<'a> {
-    /// Expression was 1-level shallow and evaluated directly.
-    Hit(Scalar<'a>),
-    /// Expression has nesting depth >= 2 and requires iterative stack evaluation.
-    Deep,
-}
-
-/// Post-order stack frame for iterative compound `MatchValue` evaluation (zero recursion).
-pub(super) enum EvalFrame<'a> {
-    /// Evaluate `expr` and push its resulting scalar onto the value stack.
-    Eval(&'a MatchValue),
-    /// Lowercase the top byte scalar.
-    Lower,
-    /// Compute natural-sort key of the top byte scalar.
-    NaturalKey,
-    /// Compute Unicode character length of the top byte scalar.
-    CharLen,
-    /// Count all regex matches using compiled regex `rx_idx`.
-    CountMatches(usize),
-    /// Count distinct regex matches using compiled regex `rx_idx`.
-    DistinctMatches(usize),
-    /// Strip a literal affix from the top byte scalar.
-    StripAffix(&'a [u8], AffixSide),
-    /// Concatenate the top two byte scalars (`lhs` below `rhs`).
-    Concat,
-    /// Apply checked integer arithmetic to the top two numeric scalars.
-    Arith(ArithOp),
-    /// Encode the top `count` scalars into one canonical tuple byte scalar.
-    Tuple(usize),
-}
+/// Initial byte capacity multiplier per tuple item during shallow tuple encoding.
+const TUPLE_BYTES_PER_ITEM: usize = 16;
 
 /// Return `Flag::Raised` when `expr` requires iterative post-order reduction.
 #[inline]
@@ -69,14 +41,6 @@ const fn is_compound_val(expr: &MatchValue) -> Flag {
     } else {
         Flag::Lowered
     }
-}
-
-/// Post-order scalar value stack for reducing compound `MatchValue` frames.
-struct EvalValueStack<'a> {
-    /// Compiled inline regexes referenced by `CountMatches`/`DistinctMatches`.
-    expr_regexes: &'a [CompiledRegex],
-    /// Evaluated operand stack (inline for depth <= 8).
-    values: InlineValueStack<'a>,
 }
 
 impl<'a> EvalValueStack<'a> {
@@ -108,28 +72,27 @@ impl<'a> EvalValueStack<'a> {
                 let Scalar::Bytes(bytes) = self.values.pop()? else {
                     return Err(EvalReject::Undefined);
                 };
-                let compiled = self.expr_regexes.get(idx).ok_or(EvalReject::Undefined)?;
-                let count =
-                    prop_eval::regex_count_matches(compiled, SourceBytes(bytes.0.as_ref())).0;
+                let compiled = self.expr_regexes.get(idx.0).ok_or(EvalReject::Undefined)?;
+                let count = prop_eval::regex_count_matches(compiled, SourceBytes(bytes.0.as_ref()));
                 self.values
-                    .push(Scalar::Number(EvalInt(prop_eval::usize_to_i64(count)?)));
+                    .push(Scalar::Number(prop_eval::count_to_eval_int(count)?));
             }
             EvalFrame::DistinctMatches(idx) => {
                 let Scalar::Bytes(bytes) = self.values.pop()? else {
                     return Err(EvalReject::Undefined);
                 };
-                let compiled = self.expr_regexes.get(idx).ok_or(EvalReject::Undefined)?;
+                let compiled = self.expr_regexes.get(idx.0).ok_or(EvalReject::Undefined)?;
                 let count =
-                    scalars::regex_distinct_matches(compiled, SourceBytes(bytes.0.as_ref())).0;
+                    scalars::regex_distinct_matches(compiled, SourceBytes(bytes.0.as_ref()));
                 self.values
-                    .push(Scalar::Number(EvalInt(prop_eval::usize_to_i64(count)?)));
+                    .push(Scalar::Number(prop_eval::count_to_eval_int(count)?));
             }
             EvalFrame::StripAffix(fix, side) => {
                 let Scalar::Bytes(bytes) = self.values.pop()? else {
                     return Err(EvalReject::Undefined);
                 };
                 self.values
-                    .push(scalars::apply_affix_scalar(bytes, SourceBytes(fix), side)?);
+                    .push(scalars::apply_affix_scalar(bytes, fix, side)?);
             }
             EvalFrame::Concat => {
                 let (Scalar::Bytes(right_bytes), Scalar::Bytes(left_bytes)) =
@@ -158,28 +121,13 @@ impl<'a> EvalValueStack<'a> {
     }
 }
 
-/// Stateful scalar expression evaluator owning cursor offsets over regexes, windows, and child counts.
-struct ScalarEvaluator<'a, N> {
-    /// Borrowed candidate row and file evaluation context.
-    ctx: &'a EvalCtx<'a, N>,
-    /// Compiled inline regexes referenced by `CountMatches`/`DistinctMatches`.
-    expr_regexes: &'a [CompiledRegex],
-    /// Current index into `expr_regexes`.
-    rx_idx: Count,
-    /// Precomputed window aggregate values when evaluating a windowed condition.
-    win_vals: &'a [Result<WinScalar, EvalReject>],
-    /// Current index into `win_vals`.
-    win_idx: Count,
-    /// Current index into `EvalCtx::child_counts`.
-    cc_idx: Count,
-}
-
-impl<'a, N> ScalarEvaluator<'a, N>
+impl<'a, 'c, N> ScalarEvaluator<'a, 'c, '_, N>
 where
+    'a: 'c,
     N: Copy,
 {
     /// Evaluate a non-compound leaf or precomputed window `MatchValue` directly with zero allocation.
-    fn eval_leaf(&mut self, expr: &'a MatchValue) -> Result<Scalar<'a>, EvalReject> {
+    fn eval_leaf(&mut self, expr: &'a MatchValue) -> Result<Scalar<'c>, EvalReject> {
         match expr {
             MatchValue::Bytes(text) => Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(
                 text.as_ref().as_bytes(),
@@ -188,14 +136,14 @@ where
                 Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(&[]))))
             }
             MatchValue::Number(num) => Ok(Scalar::Number(EvalInt(i64::from(*num)))),
-            MatchValue::Read(slot, prop) => prop_eval::eval_read_val(*slot, *prop, self.ctx),
+            MatchValue::Read(slot, prop) => self.ctx.eval_read_val(*slot, *prop),
             MatchValue::Between(left_slot, right_slot) => {
-                prop_eval::eval_between(*left_slot, *right_slot, self.ctx)
+                self.ctx.eval_between(*left_slot, *right_slot)
             }
-            MatchValue::LeadingGap(slot) => prop_eval::eval_leading_gap(*slot, self.ctx),
-            MatchValue::TrailingGap(slot) => prop_eval::eval_trailing_gap(*slot, self.ctx),
+            MatchValue::LeadingGap(slot) => self.ctx.eval_leading_gap(*slot),
+            MatchValue::TrailingGap(slot) => self.ctx.eval_trailing_gap(*slot),
             MatchValue::AncestorCount(slot, kinds) => {
-                prop_eval::eval_ancestor_count(*slot, kinds.as_slice(), self.ctx)
+                self.ctx.eval_ancestor_count(*slot, kinds.as_slice())
             }
             MatchValue::ChildCount(..) => {
                 let idx = self.cc_idx.0;
@@ -224,7 +172,7 @@ where
                     match self.win_vals.get(idx).ok_or(EvalReject::Undefined)? {
                         Ok(WinScalar::Number(num)) => Ok(Scalar::Number(*num)),
                         Ok(WinScalar::Bytes(bytes)) => {
-                            Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(bytes.as_ref()))))
+                            Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(bytes.0.as_ref()))))
                         }
                         Err(err) => Err(*err),
                     }
@@ -245,26 +193,83 @@ where
         }
     }
 
-    /// Evaluate a single shallow leaf byte operand, returning `ShallowEval::Deep` if `inner` is compound.
-    #[inline]
-    fn eval_shallow_bytes(&mut self, inner: &'a MatchValue) -> Result<ShallowEval<'a>, EvalReject> {
-        if is_compound_val(inner) == Flag::Raised {
-            return Ok(ShallowEval::Deep);
-        }
-        let Scalar::Bytes(bytes) = self.eval_leaf(inner)? else {
-            return Err(EvalReject::Undefined);
+    /// Apply the unary transform of `expr` to evaluated `bytes` using `out_buf`.
+    fn apply_shallow_unary<'b>(
+        &self,
+        expr: &'a MatchValue,
+        bytes: EvalBytes<'c>,
+        rx_slot: Count,
+        out_buf: &'b mut EvalByteBuf,
+    ) -> Result<ShallowEval<'b>, EvalReject>
+    where
+        'c: 'b,
+    {
+        let scalar = match expr {
+            MatchValue::Lower(_) => out_buf.lower_scalar_into(bytes),
+            MatchValue::NaturalKey(_) => {
+                out_buf.natural_key_scalar_into(SourceBytes(bytes.0.as_ref()))?
+            }
+            MatchValue::CharLen(_) => scalars::char_len_scalar(SourceBytes(bytes.0.as_ref()))?,
+            MatchValue::StripPrefix(_, fix) => scalars::apply_affix_scalar(
+                bytes,
+                SourceBytes(fix.as_ref().as_bytes()),
+                AffixSide::Prefix,
+            )?,
+            MatchValue::StripSuffix(_, fix) => scalars::apply_affix_scalar(
+                bytes,
+                SourceBytes(fix.as_ref().as_bytes()),
+                AffixSide::Suffix,
+            )?,
+            MatchValue::CountMatches(_, _) => {
+                let compiled = self
+                    .expr_regexes
+                    .get(rx_slot.0)
+                    .ok_or(EvalReject::Undefined)?;
+                let count = prop_eval::regex_count_matches(compiled, SourceBytes(bytes.0.as_ref()));
+                Scalar::Number(prop_eval::count_to_eval_int(count)?)
+            }
+            MatchValue::DistinctMatches(_, _) => {
+                let compiled = self
+                    .expr_regexes
+                    .get(rx_slot.0)
+                    .ok_or(EvalReject::Undefined)?;
+                let count =
+                    scalars::regex_distinct_matches(compiled, SourceBytes(bytes.0.as_ref()));
+                Scalar::Number(prop_eval::count_to_eval_int(count)?)
+            }
+            MatchValue::Path(_)
+            | MatchValue::Bytes(_)
+            | MatchValue::ByteSet(_)
+            | MatchValue::Tuple(_)
+            | MatchValue::TupleSet(_)
+            | MatchValue::Number(_)
+            | MatchValue::Read(..)
+            | MatchValue::Between(..)
+            | MatchValue::LeadingGap(_)
+            | MatchValue::TrailingGap(_)
+            | MatchValue::Concat(..)
+            | MatchValue::AncestorCount(..)
+            | MatchValue::ChildCount(..)
+            | MatchValue::Maximum(_)
+            | MatchValue::DistinctCount(_)
+            | MatchValue::FirstInFile(_)
+            | MatchValue::PrevInFile(_)
+            | MatchValue::PriorCountInFile(_)
+            | MatchValue::CountInFile(_)
+            | MatchValue::Add(..)
+            | MatchValue::Subtract(..) => return Ok(ShallowEval::Deep),
         };
-        Ok(ShallowEval::Hit(Scalar::Bytes(bytes)))
+        Ok(ShallowEval::Hit(scalar))
     }
 
     /// Evaluate a 1-level unary compound expression directly using `out_buf`.
     fn eval_shallow_unary<'b>(
         &mut self,
         expr: &'a MatchValue,
-        out_buf: &'b mut Vec<u8>,
+        out_buf: &'b mut EvalByteBuf,
     ) -> Result<ShallowEval<'b>, EvalReject>
     where
-        'a: 'b,
+        'c: 'b,
     {
         let (inner, kind_is_rx) = match expr {
             MatchValue::Lower(inner)
@@ -297,83 +302,30 @@ where
             | MatchValue::Add(..)
             | MatchValue::Subtract(..) => return Ok(ShallowEval::Deep),
         };
-        let ShallowEval::Hit(Scalar::Bytes(bytes)) = self.eval_shallow_bytes(inner)? else {
+        if is_compound_val(inner) == Flag::Raised {
             return Ok(ShallowEval::Deep);
+        }
+        let Scalar::Bytes(bytes) = self.eval_leaf(inner)? else {
+            return Err(EvalReject::Undefined);
         };
         let rx_slot = if kind_is_rx == Flag::Raised {
-            let idx = self.rx_idx.0;
+            let idx = self.rx_idx;
             self.rx_idx.0 += 1;
             idx
         } else {
-            0
+            Count(0)
         };
-        let scalar = match expr {
-            MatchValue::Lower(_) => scalars::lower_scalar_into(bytes, out_buf),
-            MatchValue::NaturalKey(_) => {
-                scalars::natural_key_scalar_into(SourceBytes(bytes.0.as_ref()), out_buf)?
-            }
-            MatchValue::CharLen(_) => scalars::char_len_scalar(SourceBytes(bytes.0.as_ref()))?,
-            MatchValue::StripPrefix(_, fix) => scalars::apply_affix_scalar(
-                bytes,
-                SourceBytes(fix.as_ref().as_bytes()),
-                AffixSide::Prefix,
-            )?,
-            MatchValue::StripSuffix(_, fix) => scalars::apply_affix_scalar(
-                bytes,
-                SourceBytes(fix.as_ref().as_bytes()),
-                AffixSide::Suffix,
-            )?,
-            MatchValue::CountMatches(_, _) => {
-                let compiled = self
-                    .expr_regexes
-                    .get(rx_slot)
-                    .ok_or(EvalReject::Undefined)?;
-                let count =
-                    prop_eval::regex_count_matches(compiled, SourceBytes(bytes.0.as_ref())).0;
-                Scalar::Number(EvalInt(prop_eval::usize_to_i64(count)?))
-            }
-            MatchValue::DistinctMatches(_, _) => {
-                let compiled = self
-                    .expr_regexes
-                    .get(rx_slot)
-                    .ok_or(EvalReject::Undefined)?;
-                let count =
-                    scalars::regex_distinct_matches(compiled, SourceBytes(bytes.0.as_ref())).0;
-                Scalar::Number(EvalInt(prop_eval::usize_to_i64(count)?))
-            }
-            MatchValue::Path(_)
-            | MatchValue::Bytes(_)
-            | MatchValue::ByteSet(_)
-            | MatchValue::Tuple(_)
-            | MatchValue::TupleSet(_)
-            | MatchValue::Number(_)
-            | MatchValue::Read(..)
-            | MatchValue::Between(..)
-            | MatchValue::LeadingGap(_)
-            | MatchValue::TrailingGap(_)
-            | MatchValue::Concat(..)
-            | MatchValue::AncestorCount(..)
-            | MatchValue::ChildCount(..)
-            | MatchValue::Maximum(_)
-            | MatchValue::DistinctCount(_)
-            | MatchValue::FirstInFile(_)
-            | MatchValue::PrevInFile(_)
-            | MatchValue::PriorCountInFile(_)
-            | MatchValue::CountInFile(_)
-            | MatchValue::Add(..)
-            | MatchValue::Subtract(..) => return Ok(ShallowEval::Deep),
-        };
-        Ok(ShallowEval::Hit(scalar))
+        self.apply_shallow_unary(expr, bytes, rx_slot, out_buf)
     }
 
     /// Evaluate a 1-level binary or tuple compound expression directly using `out_buf`.
-    fn eval_shallow_compound<'b>(
+    fn eval_shallow_binary<'b>(
         &mut self,
         expr: &'a MatchValue,
-        out_buf: &'b mut Vec<u8>,
+        out_buf: &'b mut EvalByteBuf,
     ) -> Result<ShallowEval<'b>, EvalReject>
     where
-        'a: 'b,
+        'c: 'b,
     {
         match expr {
             MatchValue::Add(lhs, rhs) => {
@@ -415,11 +367,9 @@ where
                 else {
                     return Err(EvalReject::Undefined);
                 };
-                Ok(ShallowEval::Hit(scalars::concat_bytes_scalar_into(
-                    &left_bytes,
-                    &right_bytes,
-                    out_buf,
-                )))
+                Ok(ShallowEval::Hit(
+                    out_buf.concat_bytes_scalar_into(&left_bytes, &right_bytes),
+                ))
             }
             MatchValue::Tuple(items) => {
                 if items
@@ -428,14 +378,14 @@ where
                 {
                     return Ok(ShallowEval::Deep);
                 }
-                out_buf.clear();
-                out_buf.reserve(items.len() * 16);
+                out_buf.0.clear();
+                out_buf.0.reserve(items.len() * TUPLE_BYTES_PER_ITEM);
                 for item in items {
                     let val = self.eval_leaf(item)?;
-                    scalars::encode_tuple_element_into(out_buf, val)?;
+                    out_buf.encode_tuple_element(val)?;
                 }
                 Ok(ShallowEval::Hit(Scalar::Bytes(EvalBytes(Cow::Borrowed(
-                    out_buf.as_slice(),
+                    out_buf.0.as_slice(),
                 )))))
             }
             MatchValue::StripPrefix(..)
@@ -444,8 +394,8 @@ where
             | MatchValue::NaturalKey(_)
             | MatchValue::CharLen(_)
             | MatchValue::CountMatches(..)
-            | MatchValue::DistinctMatches(..) => self.eval_shallow_unary(expr, out_buf),
-            MatchValue::Path(_)
+            | MatchValue::DistinctMatches(..)
+            | MatchValue::Path(_)
             | MatchValue::Bytes(_)
             | MatchValue::ByteSet(_)
             | MatchValue::TupleSet(_)
@@ -465,106 +415,79 @@ where
         }
     }
 
-    /// Evaluate one `MatchValue` expression into a `Scalar` using reusable `frames` and `out_buf`.
-    fn eval_val<'b, 'f>(
-        &mut self,
-        expr: &'f MatchValue,
-        frames: &mut Vec<EvalFrame<'f>>,
-        out_buf: &'b mut Vec<u8>,
-    ) -> Result<Scalar<'b>, EvalReject>
-    where
-        'f: 'a,
-        'a: 'b,
-    {
-        if is_compound_val(expr) == Flag::Lowered {
-            return self.eval_leaf(expr);
+    /// Evaluate an arbitrary-depth compound `MatchValue` expression iteratively using `self.frames`.
+    fn eval_deep_val(&mut self, expr: &'a MatchValue) -> Result<Scalar<'c>, EvalReject> {
+        self.frames.clear();
+        if self.frames.capacity() > EVAL_FRAMES_RETAIN_CAP {
+            self.frames.shrink_to(EVAL_FRAMES_RETAIN_CAP);
         }
-        match self.eval_shallow_compound(expr, out_buf)? {
-            ShallowEval::Hit(scalar) => Ok(scalar),
-            ShallowEval::Deep => self.eval_deep_val(expr, frames),
-        }
-    }
-
-    /// Evaluate an arbitrary-depth compound `MatchValue` expression iteratively using `frames`.
-    fn eval_deep_val<'f>(
-        &mut self,
-        expr: &'f MatchValue,
-        frames: &mut Vec<EvalFrame<'f>>,
-    ) -> Result<Scalar<'a>, EvalReject>
-    where
-        'f: 'a,
-    {
-        frames.clear();
-        if frames.capacity() > EVAL_FRAMES_RETAIN_CAP {
-            frames.shrink_to(EVAL_FRAMES_RETAIN_CAP);
-        }
-        frames.push(EvalFrame::Eval(expr));
+        self.frames.push(EvalFrame::Eval(expr));
         let mut stack = EvalValueStack {
             expr_regexes: self.expr_regexes,
-            values: InlineValueStack::new(),
+            values: condition_scratch::empty_inline_stack(),
         };
-        while let Some(frame) = frames.pop() {
+        while let Some(frame) = self.frames.pop() {
             let EvalFrame::Eval(cur) = frame else {
                 stack.apply_frame(&frame)?;
                 continue;
             };
             match cur {
                 MatchValue::Lower(inner) => {
-                    frames.push(EvalFrame::Lower);
-                    frames.push(EvalFrame::Eval(inner));
+                    self.frames.push(EvalFrame::Lower);
+                    self.frames.push(EvalFrame::Eval(inner));
                 }
                 MatchValue::NaturalKey(inner) => {
-                    frames.push(EvalFrame::NaturalKey);
-                    frames.push(EvalFrame::Eval(inner));
+                    self.frames.push(EvalFrame::NaturalKey);
+                    self.frames.push(EvalFrame::Eval(inner));
                 }
                 MatchValue::CharLen(inner) => {
-                    frames.push(EvalFrame::CharLen);
-                    frames.push(EvalFrame::Eval(inner));
+                    self.frames.push(EvalFrame::CharLen);
+                    self.frames.push(EvalFrame::Eval(inner));
                 }
                 MatchValue::CountMatches(inner, _) => {
-                    let idx = self.rx_idx.0;
+                    let idx = RegexSlotIndex(self.rx_idx.0);
                     self.rx_idx.0 += 1;
-                    frames.push(EvalFrame::CountMatches(idx));
-                    frames.push(EvalFrame::Eval(inner));
+                    self.frames.push(EvalFrame::CountMatches(idx));
+                    self.frames.push(EvalFrame::Eval(inner));
                 }
                 MatchValue::DistinctMatches(inner, _) => {
-                    let idx = self.rx_idx.0;
+                    let idx = RegexSlotIndex(self.rx_idx.0);
                     self.rx_idx.0 += 1;
-                    frames.push(EvalFrame::DistinctMatches(idx));
-                    frames.push(EvalFrame::Eval(inner));
+                    self.frames.push(EvalFrame::DistinctMatches(idx));
+                    self.frames.push(EvalFrame::Eval(inner));
                 }
                 MatchValue::StripPrefix(inner, fix) => {
-                    frames.push(EvalFrame::StripAffix(
-                        fix.as_ref().as_bytes(),
+                    self.frames.push(EvalFrame::StripAffix(
+                        SourceBytes(fix.as_ref().as_bytes()),
                         AffixSide::Prefix,
                     ));
-                    frames.push(EvalFrame::Eval(inner));
+                    self.frames.push(EvalFrame::Eval(inner));
                 }
                 MatchValue::StripSuffix(inner, fix) => {
-                    frames.push(EvalFrame::StripAffix(
-                        fix.as_ref().as_bytes(),
+                    self.frames.push(EvalFrame::StripAffix(
+                        SourceBytes(fix.as_ref().as_bytes()),
                         AffixSide::Suffix,
                     ));
-                    frames.push(EvalFrame::Eval(inner));
+                    self.frames.push(EvalFrame::Eval(inner));
                 }
                 MatchValue::Concat(lhs, rhs) => {
-                    frames.push(EvalFrame::Concat);
-                    frames.push(EvalFrame::Eval(rhs));
-                    frames.push(EvalFrame::Eval(lhs));
+                    self.frames.push(EvalFrame::Concat);
+                    self.frames.push(EvalFrame::Eval(rhs));
+                    self.frames.push(EvalFrame::Eval(lhs));
                 }
                 MatchValue::Add(lhs, rhs) => {
-                    frames.push(EvalFrame::Arith(ArithOp::Add));
-                    frames.push(EvalFrame::Eval(rhs));
-                    frames.push(EvalFrame::Eval(lhs));
+                    self.frames.push(EvalFrame::Arith(ArithOp::Add));
+                    self.frames.push(EvalFrame::Eval(rhs));
+                    self.frames.push(EvalFrame::Eval(lhs));
                 }
                 MatchValue::Subtract(lhs, rhs) => {
-                    frames.push(EvalFrame::Arith(ArithOp::Sub));
-                    frames.push(EvalFrame::Eval(rhs));
-                    frames.push(EvalFrame::Eval(lhs));
+                    self.frames.push(EvalFrame::Arith(ArithOp::Sub));
+                    self.frames.push(EvalFrame::Eval(rhs));
+                    self.frames.push(EvalFrame::Eval(lhs));
                 }
                 MatchValue::Tuple(items) => {
-                    frames.push(EvalFrame::Tuple(items.len()));
-                    frames.extend(items.iter().rev().map(EvalFrame::Eval));
+                    self.frames.push(EvalFrame::Tuple(TupleArity(items.len())));
+                    self.frames.extend(items.iter().rev().map(EvalFrame::Eval));
                 }
                 MatchValue::Path(_)
                 | MatchValue::Bytes(_)
@@ -587,67 +510,126 @@ where
         }
         stack.values.pop()
     }
+
+    /// Evaluate one `MatchValue` expression directly into `out_buf` (shallow) or via `self.frames` (deep).
+    pub(super) fn eval_val_into<'b>(
+        &mut self,
+        expr: &'a MatchValue,
+        out_buf: &'b mut EvalByteBuf,
+    ) -> Result<Scalar<'b>, EvalReject>
+    where
+        'c: 'b,
+    {
+        if is_compound_val(expr) == Flag::Lowered {
+            return self.eval_leaf(expr);
+        }
+        let shallow = match expr {
+            MatchValue::StripPrefix(..)
+            | MatchValue::StripSuffix(..)
+            | MatchValue::Lower(_)
+            | MatchValue::NaturalKey(_)
+            | MatchValue::CharLen(_)
+            | MatchValue::CountMatches(..)
+            | MatchValue::DistinctMatches(..) => self.eval_shallow_unary(expr, out_buf)?,
+            MatchValue::Add(..)
+            | MatchValue::Subtract(..)
+            | MatchValue::Concat(..)
+            | MatchValue::Tuple(_) => self.eval_shallow_binary(expr, out_buf)?,
+            MatchValue::Path(_)
+            | MatchValue::Bytes(_)
+            | MatchValue::ByteSet(_)
+            | MatchValue::TupleSet(_)
+            | MatchValue::Number(_)
+            | MatchValue::Read(..)
+            | MatchValue::Between(..)
+            | MatchValue::LeadingGap(_)
+            | MatchValue::TrailingGap(_)
+            | MatchValue::AncestorCount(..)
+            | MatchValue::ChildCount(..)
+            | MatchValue::Maximum(_)
+            | MatchValue::DistinctCount(_)
+            | MatchValue::FirstInFile(_)
+            | MatchValue::PrevInFile(_)
+            | MatchValue::PriorCountInFile(_)
+            | MatchValue::CountInFile(_) => ShallowEval::Deep,
+        };
+        match shallow {
+            ShallowEval::Hit(scalar) => Ok(scalar),
+            ShallowEval::Deep => self.eval_deep_val(expr),
+        }
+    }
 }
 
-/// Evaluate `cond` against `ctx` using precomputed scalar `win_vals` and reusable `scratch`.
-pub(super) fn eval_cond_with_windows<'a, N>(
-    cond: &'a CompiledCondition,
-    ctx: &EvalCtx<'_, N>,
-    win_vals: &[Result<WinScalar, EvalReject>],
-    scratch: &mut CondEvalScratch<'a>,
-) -> Result<(), EvalReject>
-where
-    N: Copy,
-{
-    scratch.reset_frames();
-    scratch.reset_bytes();
-    let mut evaluator = ScalarEvaluator {
-        ctx,
-        expr_regexes: &cond.expr_regexes,
-        rx_idx: Count(0),
-        win_vals,
-        win_idx: Count(0),
-        cc_idx: Count(0),
-    };
-    let lhs = evaluator.eval_val(
-        &cond.condition.left,
-        &mut scratch.frames,
-        &mut scratch.lhs_bytes,
-    )?;
-    let rhs = evaluator.eval_val(
-        &cond.condition.right,
-        &mut scratch.frames,
-        &mut scratch.rhs_bytes,
-    )?;
-    compare::compare_scalars(cond, lhs, rhs)
-}
+impl<'a> CondEvalScratch<'a> {
+    /// Evaluate `cond` against `ctx` without precomputed scalar window values.
+    pub(super) fn eval_cond<'c, N>(
+        &mut self,
+        cond: &'a CompiledCondition,
+        ctx: &'c EvalCtx<'c, N>,
+    ) -> Result<(), EvalReject>
+    where
+        'a: 'c,
+        N: Copy,
+    {
+        self.eval_cond_with_windows(cond, ctx, &[])
+    }
 
-/// Evaluate `expr` to a shared owned `WinScalar` for stream and extraction consumers using reusable `scratch`.
-pub(super) fn eval_scalar_owned<'a, N>(
-    expr: &'a MatchValue,
-    ctx: &EvalCtx<'_, N>,
-    expr_regexes: &[CompiledRegex],
-    rx_idx: &mut Count,
-    scratch: &mut CondEvalScratch<'a>,
-) -> Result<WinScalar, EvalReject>
-where
-    N: Copy,
-{
-    scratch.reset_frames();
-    scratch.reset_bytes();
-    let mut evaluator = ScalarEvaluator {
-        ctx,
-        expr_regexes,
-        rx_idx: *rx_idx,
-        win_vals: &[],
-        win_idx: Count(0),
-        cc_idx: Count(0),
-    };
-    let result = evaluator.eval_val(expr, &mut scratch.frames, &mut scratch.lhs_bytes);
-    *rx_idx = evaluator.rx_idx;
-    match result? {
-        Scalar::Number(num) => Ok(WinScalar::Number(num)),
-        Scalar::Bytes(bytes) => Ok(WinScalar::Bytes(Rc::from(bytes.0.as_ref()))),
-        Scalar::Expression(_) | Scalar::Float(..) => Err(EvalReject::Undefined),
+    /// Evaluate `cond` against `ctx` using precomputed scalar `win_vals`.
+    pub(super) fn eval_cond_with_windows<'c, N>(
+        &mut self,
+        cond: &'a CompiledCondition,
+        ctx: &'c EvalCtx<'c, N>,
+        win_vals: &'c [Result<WinScalar, EvalReject>],
+    ) -> Result<(), EvalReject>
+    where
+        'a: 'c,
+        N: Copy,
+    {
+        self.reset_frames();
+        self.reset_bytes();
+        let mut evaluator = ScalarEvaluator {
+            ctx,
+            expr_regexes: &cond.expr_regexes,
+            rx_idx: Count(0),
+            win_vals,
+            win_idx: Count(0),
+            cc_idx: Count(0),
+            frames: &mut self.frames,
+        };
+        let lhs = evaluator.eval_val_into(&cond.condition.left, &mut self.lhs_bytes)?;
+        let rhs = evaluator.eval_val_into(&cond.condition.right, &mut self.rhs_bytes)?;
+        condition_compare::compare_scalars(cond, lhs, rhs)
+    }
+
+    /// Evaluate `expr` to a shared owned `WinScalar` for stream and extraction consumers.
+    pub(super) fn eval_scalar_owned<'c, N>(
+        &mut self,
+        expr: &'a MatchValue,
+        ctx: &'c EvalCtx<'c, N>,
+        expr_regexes: &'c [CompiledRegex],
+        rx_idx: &mut Count,
+    ) -> Result<WinScalar, EvalReject>
+    where
+        'a: 'c,
+        N: Copy,
+    {
+        self.reset_frames();
+        self.reset_bytes();
+        let mut evaluator = ScalarEvaluator {
+            ctx,
+            expr_regexes,
+            rx_idx: *rx_idx,
+            win_vals: &[],
+            win_idx: Count(0),
+            cc_idx: Count(0),
+            frames: &mut self.frames,
+        };
+        let result = evaluator.eval_val_into(expr, &mut self.lhs_bytes);
+        *rx_idx = evaluator.rx_idx;
+        match result? {
+            Scalar::Number(num) => Ok(WinScalar::Number(num)),
+            Scalar::Bytes(bytes) => Ok(WinScalar::Bytes(SharedBytes(Rc::from(bytes.0.as_ref())))),
+            Scalar::Expression(_) | Scalar::Float(..) => Err(EvalReject::Undefined),
+        }
     }
 }

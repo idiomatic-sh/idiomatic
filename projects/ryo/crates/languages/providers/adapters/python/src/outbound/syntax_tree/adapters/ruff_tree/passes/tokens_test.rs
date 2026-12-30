@@ -1,7 +1,9 @@
 //! Parity unit tests for Python `logical_line_end`.
 
-use super::logical_line_end;
+use super::tokens;
+use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::outbound::syntax_tree::adapters::ruff_tree::types::SourceText;
+use ruff_python_ast::PySourceType;
 use ruff_python_ast::token::{Token as RuffToken, TokenKind};
 use ruff_python_parser::ParseOptions;
 use ruff_text_size::Ranged as _;
@@ -84,8 +86,14 @@ fn reference_logical_line_end(tokens: &[RuffToken], source: &str, offset: Offset
     }
 }
 
-#[test]
-fn logical_line_end_matches_reference_at_every_offset() {
+const CASES: &[Case<(), (), ()>] = &[Case {
+    name: CaseName("logical_line_end_matches_reference_at_every_offset"),
+    word: Word::Succeeds,
+    input: || (),
+    expect: Expect::Value(()),
+}];
+
+fn subject((): ()) -> Result<(), ()> {
     let samples = [
         "x = 1\ny = 2\n",
         "s = \"\"\"line 1\n\nline 3\"\"\"  # tag\nz = 0\n",
@@ -98,19 +106,23 @@ fn logical_line_end_matches_reference_at_every_offset() {
         "",
     ];
     for sample in samples {
-        let parsed = ruff_python_parser::parse_unchecked(
-            sample,
-            ParseOptions::from(ruff_python_ast::PySourceType::Python),
-        );
-        let tokens = parsed.tokens();
+        let parsed =
+            ruff_python_parser::parse_unchecked(sample, ParseOptions::from(PySourceType::Python));
+        let tok_slice = parsed.tokens();
         for pos in 0_usize..=sample.len() {
             let offset = Offset::from(u32::try_from(pos).unwrap_or(u32::MAX));
-            let actual = logical_line_end(tokens, SourceText(sample), offset);
-            let expected = reference_logical_line_end(tokens, sample, offset);
+            let actual = tokens::logical_line_end(tok_slice, SourceText(sample), offset);
+            let expected = reference_logical_line_end(tok_slice, sample, offset);
             assert_eq!(
                 actual, expected,
                 "logical_line_end mismatch at offset {pos} in sample {sample:?}"
             );
         }
     }
+    Ok(())
+}
+
+#[test]
+fn succeeds() {
+    cases::run(CASES, Word::Succeeds, subject);
 }

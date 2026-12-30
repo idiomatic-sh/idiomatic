@@ -1,9 +1,13 @@
 //! Source-line indentation, bracket-depth, and span scanning helpers for comment directives.
 
-use super::super::types::{DisableIndent, EvalSpanKey, StandaloneIndent};
-use crate::direct_match::concepts::vm_ir::search::{CompiledByteCaptures, MatchedByteGroup};
-use crate::direct_match::schema::SourceBytes;
-use crate::direct_match::schema::internal::CaptureGroupSlot;
+use super::super::schema::{
+    AdjacentIndent, DirectiveCommentCursor, DisableIndent, EvalSpanKey, ParsedLinesScope,
+    RawOffsetU32, RawOffsetUsize, StandaloneIndent,
+};
+use super::super::types::BracketScanner;
+use crate::direct_match::concepts::program_ir::schema::CaptureGroupSlot;
+use crate::direct_match::concepts::vm_ir::schema::SourceBytes;
+use crate::direct_match::concepts::vm_search::schema::{CompiledByteCaptures, MatchedByteGroup};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::{Flag, Offset};
@@ -11,43 +15,73 @@ use ryo_table::table::types::Count;
 use std::cmp::Ordering;
 use std::str;
 
-/// Indentation observed on the nearest preceding or following non-comment code line.
-enum AdjacentIndent<'a> {
-    /// No adjacent code line existed in the searched direction.
-    Absent,
-    /// Leading horizontal indentation prefix of the adjacent code line.
-    Indent(SourceBytes<'a>),
+/// UTF-8 byte order mark prefix stripped from the first physical line.
+const UTF8_BOM: &[u8] = &[0xEF_u8, 0xBB_u8, 0xBF_u8];
+/// Line-feed suffix stripped from physical line slices.
+const LF_SUFFIX: &[u8] = &[b'\n'];
+/// Carriage-return suffix stripped from physical line slices.
+const CR_SUFFIX: &[u8] = &[b'\r'];
+
+/// Extract one optional byte capture group from `caps`.
+#[inline]
+pub(super) fn capture_group<'a>(
+    caps: &CompiledByteCaptures<'a>,
+    group: Count,
+) -> MatchedByteGroup<'a> {
+    match caps.0.get(group.0) {
+        Some(matched) => MatchedByteGroup::Matched {
+            start: matched.start(),
+            end: matched.end(),
+            bytes: matched.as_bytes(),
+        },
+        None => MatchedByteGroup::Absent,
+    }
 }
 
-/// Parsed relative line range from a numeric `lines` directive argument.
-pub(super) enum ParsedLinesScope {
-    /// Directive argument could not be parsed or targeted a negative line index.
-    Skip,
-    /// Valid inclusive zero-based line range.
-    Range {
-        /// First suppressed line index.
-        start: Count,
-        /// Last suppressed line index.
-        end: Count,
-    },
+/// Return `Flag::Raised` iff capture group `group` participated in `caps`.
+#[inline]
+pub(super) fn capture_has_group(caps: &CompiledByteCaptures<'_>, group: Count) -> Flag {
+    if caps.0.get(group.0).is_some() {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
 }
 
 /// Convert a `u32` byte offset into `usize` or return `WalkError::Library`.
 #[inline]
-pub(super) fn u32_to_usize(val: u32) -> Result<usize, WalkError> {
-    let Ok(converted) = usize::try_from(val) else {
+pub(super) fn u32_to_usize(val: RawOffsetU32) -> Result<RawOffsetUsize, WalkError> {
+    let Ok(converted) = usize::try_from(val.0) else {
         return Err(WalkError::Library);
     };
-    Ok(converted)
+    Ok(RawOffsetUsize(converted))
 }
 
 /// Convert a `usize` byte offset into `u32` or return `WalkError::Library`.
 #[inline]
-pub(super) fn usize_to_u32(val: usize) -> Result<u32, WalkError> {
-    let Ok(converted) = u32::try_from(val) else {
+pub(super) fn usize_to_u32(val: RawOffsetUsize) -> Result<RawOffsetU32, WalkError> {
+    let Ok(converted) = u32::try_from(val.0) else {
         return Err(WalkError::Library);
     };
-    Ok(converted)
+    Ok(RawOffsetU32(converted))
+}
+
+/// Convert a `u32` byte offset into `usize`, returning `usize::MAX` if wider than `usize`.
+#[inline]
+fn offset_to_usize_sat(off: Offset) -> RawOffsetUsize {
+    match usize::try_from(off.0) {
+        Ok(val) => RawOffsetUsize(val),
+        Err(_) => RawOffsetUsize(usize::MAX),
+    }
+}
+
+/// Convert a `usize` byte offset into `Offset`, clamping to `fallback` if wider than `u32`.
+#[inline]
+fn usize_to_offset_or(val: RawOffsetUsize, fallback: Offset) -> Offset {
+    match u32::try_from(val.0) {
+        Ok(raw) => Offset(raw),
+        Err(_) => fallback,
+    }
 }
 
 /// Return the byte length of `bytes` after trimming trailing horizontal whitespace.
@@ -86,12 +120,12 @@ pub(super) fn directive_standalone<'a>(
     caps: &CompiledByteCaptures<'_>,
     span_slot: CaptureGroupSlot,
 ) -> StandaloneIndent<'a> {
-    let comment_start = usize::try_from(comment.span.start.0).unwrap_or(usize::MAX);
+    let comment_start = offset_to_usize_sat(comment.span.start).0;
     let Some(mut prefix) = src.0.get(line_start.0..comment_start) else {
         return StandaloneIndent::Trailing;
     };
     if line_start.0 == 0
-        && let Some(stripped) = prefix.strip_prefix(b"\xEF\xBB\xBF")
+        && let Some(stripped) = prefix.strip_prefix(UTF8_BOM)
     {
         prefix = stripped;
     }
@@ -102,9 +136,9 @@ pub(super) fn directive_standalone<'a>(
         return StandaloneIndent::Trailing;
     }
     if let CaptureGroupSlot::Group(slot) = span_slot
-        && let MatchedByteGroup::Matched { start, .. } = caps.group(slot.0)
+        && let MatchedByteGroup::Matched { start, .. } = capture_group(caps, slot)
     {
-        let body_start = usize::try_from(comment.body.start.0).unwrap_or(usize::MAX);
+        let body_start = offset_to_usize_sat(comment.body.start).0;
         let before = match src.0.get(body_start..body_start.saturating_add(start)) {
             Some(slice) => slice,
             None => &[],
@@ -119,17 +153,23 @@ pub(super) fn directive_standalone<'a>(
 /// Slice the raw bytes of physical `line` without trailing CR/LF characters.
 #[inline]
 fn line_raw_slice<'a>(src: SourceBytes<'a>, starts: &[Count], line: Count) -> SourceBytes<'a> {
-    let lo = starts.get(line.0).map_or(src.0.len(), |entry| entry.0);
-    let hi = starts.get(line.0 + 1).map_or(src.0.len(), |entry| entry.0);
+    let lo = match starts.get(line.0) {
+        Some(entry) => entry.0,
+        None => src.0.len(),
+    };
+    let hi = match starts.get(line.0 + 1) {
+        Some(entry) => entry.0,
+        None => src.0.len(),
+    };
     let raw = match src.0.get(lo..hi) {
         Some(slice) => slice,
         None => &[],
     };
-    let without_lf = match raw.strip_suffix(b"\n") {
+    let without_lf = match raw.strip_suffix(LF_SUFFIX) {
         Some(rest) => rest,
         None => raw,
     };
-    let without_cr = match without_lf.strip_suffix(b"\r") {
+    let without_cr = match without_lf.strip_suffix(CR_SUFFIX) {
         Some(rest) => rest,
         None => without_lf,
     };
@@ -167,8 +207,12 @@ fn is_code_line(
     if rest.is_empty() {
         return Flag::Lowered;
     }
-    let line_start = starts.get(line.0).map_or(0, |entry| entry.0);
-    let first_non_ws = Offset(u32::try_from(line_start + ind.0.len()).unwrap_or(u32::MAX));
+    let line_start = match starts.get(line.0) {
+        Some(entry) => entry.0,
+        None => 0_usize,
+    };
+    let first_non_ws =
+        usize_to_offset_or(RawOffsetUsize(line_start + ind.0.len()), Offset(u32::MAX));
     if comments
         .binary_search_by_key(&first_non_ws, |comment| comment.span.start)
         .is_ok()
@@ -248,50 +292,28 @@ pub(super) fn implicit_disable_end(
         }
         let ind = leading_indent(line_bytes).0;
         if ind.len() < indent.0.len() {
-            let off = starts.get(fwd).map_or(src.0.len(), |entry| entry.0);
-            return Offset(u32::try_from(off).unwrap_or(end_off.0));
+            let off = match starts.get(fwd) {
+                Some(entry) => entry.0,
+                None => src.0.len(),
+            };
+            return usize_to_offset_or(RawOffsetUsize(off), end_off);
         }
     }
     end_off
 }
 
-/// Monotonic bracket-depth scanner tracking comment cursor and open delimiter depth.
-struct BracketScanner<'a> {
-    /// Raw file source bytes.
-    src: SourceBytes<'a>,
-    /// Sorted comments for the file.
-    comments: &'a [RawComment],
-    /// Monotonic index into `comments`.
-    comment_idx: usize,
-    /// Current unclosed `(` / `[` nesting depth.
-    depth: Count,
-}
-
-impl<'a> BracketScanner<'a> {
-    /// Construct a scanner positioned at the first comment ending after `start_off`.
-    fn at(src: SourceBytes<'a>, comments: &'a [RawComment], start_off: Count) -> Self {
-        let comment_idx = comments.partition_point(|comment| {
-            usize::try_from(comment.span.end.0).unwrap_or(usize::MAX) <= start_off.0
-        });
-        Self {
-            src,
-            comments,
-            comment_idx,
-            depth: Count(0),
-        }
-    }
-
+impl BracketScanner<'_> {
     /// Update parenthesis/bracket nesting depth across `[lo..hi)` while skipping comments and strings.
     fn scan_range(&mut self, lo: Count, hi: Count) {
         let (mut idx, mut quote, mut escaped) = (lo.0, 0_u8, false);
         while idx < hi.0 {
-            if let Some(comment) = self.comments.get(self.comment_idx) {
-                let comment_end = usize::try_from(comment.span.end.0).unwrap_or(usize::MAX);
+            if let Some(comment) = self.comments.get(self.comment_idx.0) {
+                let comment_end = offset_to_usize_sat(comment.span.end).0;
                 if comment_end <= idx {
-                    self.comment_idx += 1;
+                    self.comment_idx.0 += 1;
                     continue;
                 }
-                let comment_start = usize::try_from(comment.span.start.0).unwrap_or(usize::MAX);
+                let comment_start = offset_to_usize_sat(comment.span.start).0;
                 if idx >= comment_start {
                     idx = comment_end.min(hi.0);
                     quote = 0;
@@ -336,7 +358,14 @@ pub(super) fn bracket_line_end(
     let Some(&lo) = starts.get(target_line.0) else {
         return target_line;
     };
-    let mut scanner = BracketScanner::at(src, comments, lo);
+    let comment_idx =
+        comments.partition_point(|comment| offset_to_usize_sat(comment.span.end).0 <= lo.0);
+    let mut scanner = BracketScanner {
+        src,
+        comments,
+        comment_idx: DirectiveCommentCursor(comment_idx),
+        depth: Count(0),
+    };
     let hi = match starts.get(target_line.0 + 1) {
         Some(&next) => next,
         None => Count(src.0.len()),
@@ -373,12 +402,24 @@ pub(super) fn directive_span(
             start: match_start,
             end: match_end,
             ..
-        } = caps.group(slot.0)
+        } = capture_group(caps, slot)
     {
-        let start_delta = u32::try_from(match_start).unwrap_or(0);
-        let end_delta = u32::try_from(match_end).unwrap_or(0);
-        let comment_start = usize::try_from(comment.span.start.0).unwrap_or(0);
-        let body_start = usize::try_from(comment.body.start.0).unwrap_or(comment_start);
+        let start_delta = match u32::try_from(match_start) {
+            Ok(val) => val,
+            Err(_) => 0_u32,
+        };
+        let end_delta = match u32::try_from(match_end) {
+            Ok(val) => val,
+            Err(_) => 0_u32,
+        };
+        let comment_start = match usize::try_from(comment.span.start.0) {
+            Ok(val) => val,
+            Err(_) => 0_usize,
+        };
+        let body_start = match usize::try_from(comment.body.start.0) {
+            Ok(val) => val,
+            Err(_) => comment_start,
+        };
         let leader = match src.0.get(comment_start..body_start) {
             Some(slice) => slice,
             None => &[],
@@ -398,7 +439,10 @@ pub(super) fn directive_span(
                 .get(..trimmed)
                 .is_some_and(|head| head.ends_with(leader))
         {
-            let lead_delta = u32::try_from(trimmed - leader.len()).unwrap_or(start_delta);
+            let lead_delta = match u32::try_from(trimmed - leader.len()) {
+                Ok(val) => val,
+                Err(_) => start_delta,
+            };
             Offset(comment.body.start.0.saturating_add(lead_delta))
         } else {
             Offset(comment.body.start.0.saturating_add(start_delta))
@@ -422,14 +466,15 @@ pub(super) fn next_target_line(
     match standalone {
         StandaloneIndent::Standalone(_) => {
             let mut end_line = line.0;
-            let comment_end = u32_to_usize(
+            let comment_end = u32_to_usize(RawOffsetU32(
                 comment
                     .span
                     .end
                     .0
                     .saturating_sub(1)
                     .max(comment.span.start.0),
-            )?;
+            ))?
+            .0;
             while starts
                 .get(end_line + 1)
                 .is_some_and(|next| next.0 <= comment_end)

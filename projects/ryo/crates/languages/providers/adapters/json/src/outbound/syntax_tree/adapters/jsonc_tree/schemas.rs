@@ -12,16 +12,13 @@ use jsonc_parser::common::Range;
 use jsonc_parser::{CollectOptions, CommentCollectionStrategy, ParseOptions};
 use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
-use ryo_parser::{
-    FlatNode, LeafClass, ParseError, SiblingPosition, SourceOffset, checked_node_index,
-    checked_offset, offset_to_usize,
-};
+use ryo_parser::{FlatNode, LeafClass, ParseError, SiblingPosition, SourceOffset};
 use ryo_parser_json::{JsonField, JsonNodeKind};
 
 /// Convert a `usize` byte offset into an `Offset` shifted by `bom`.
 #[inline]
 pub(super) fn to_offset(byte_pos: usize, bom: Offset) -> Offset {
-    let local = match checked_offset(byte_pos) {
+    let local = match ryo_parser::checked_offset(byte_pos) {
         Ok(offset) => u32::from(offset),
         Err(error) => {
             debug_assert_eq!(
@@ -44,7 +41,7 @@ pub(super) const fn u32_to_offset(byte_pos: u32, bom: Offset) -> Offset {
 /// Convert a `u32` node index or byte offset into `usize`.
 #[inline]
 pub(super) fn u32_to_usize(value: u32) -> usize {
-    match offset_to_usize(SourceOffset::from(value)) {
+    match ryo_parser::offset_to_usize(SourceOffset::from(value)) {
         Ok(wide) => wide,
         Err(error) => {
             debug_assert_eq!(
@@ -60,7 +57,7 @@ pub(super) fn u32_to_usize(value: u32) -> usize {
 /// Convert a `usize` preorder node index into `u32`.
 #[inline]
 pub(super) fn usize_to_u32(value: usize) -> u32 {
-    match checked_node_index(value) {
+    match ryo_parser::checked_node_index(value) {
         Ok(index) => u32::from(index),
         Err(error) => {
             debug_assert_eq!(

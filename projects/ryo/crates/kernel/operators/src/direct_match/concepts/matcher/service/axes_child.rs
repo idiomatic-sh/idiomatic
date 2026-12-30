@@ -1,20 +1,18 @@
 //! General child/field/token/`through` axis navigation (`exec_child_axis`).
 
-use super::super::types::{
-    AncDelta, AxisEval, AxisStep, CachedDirectItem, Cand, ChildMatch, MatchFlow,
-};
-use super::axes_child_through::{AxesChildThroughStage, ChildNodeItem, ThroughCtx};
-use super::checks::ChecksStage;
-use super::{MatcherCore, cache, local};
-use crate::direct_match::concepts::vm_ir::ops::{
+use super::super::interface::MatcherServicePort;
+use super::super::schema::{AncDelta, AxisStep, ChildMatch, MatchFlow};
+use super::super::types::{AxisEval, CachedDirectItem, Cand};
+use super::{ChildNodeItem, MatcherSessionService, ThroughCtx, anc_counts, local};
+use crate::direct_match::concepts::vm_ir::schema::{AncScope, AxisExec, FieldScope, SibPosFilter};
+use crate::direct_match::concepts::vm_ops::schema::{
     ChildAxisData, CompiledChildThrough, DirectItemsGranularity, VmOp,
 };
-use crate::direct_match::concepts::vm_ir::schema::{AncScope, AxisExec, FieldScope, SibPosFilter};
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{FieldChild, TokenSelection};
-use ryo_language::{Count, FieldCode, Flag};
+use ryo_language::{Count, FieldCode, Flag, KindBits};
 use ryo_plan::pattern_plan::types::MatchElement;
 
 /// Test whether `actual` satisfies an optional field restriction `scope`.
@@ -34,7 +32,7 @@ const fn field_allows(scope: FieldScope, actual: FieldCode) -> Flag {
 
 /// Return `Flag::Raised` when a child of kind `child_kind` can match `spec.kinds` or `spec.through`.
 #[inline]
-fn child_kind_may_match(spec: &ChildAxisData, child_kind: ryo_language::KindBits) -> Flag {
+fn child_kind_may_match(spec: &ChildAxisData, child_kind: KindBits) -> Flag {
     if local::kind_filter_matches(&spec.kinds, child_kind) == Flag::Raised {
         return Flag::Raised;
     }
@@ -83,14 +81,9 @@ fn child_match<'a>(spec: &ChildAxisData, body: &'a [VmOp]) -> ChildMatch<'a> {
     ChildMatch::Bind
 }
 
-/// Borrowed execution stage for `axes_child.rs`.
-pub(super) struct AxesChildStage<'m, S> {
-    /// Borrowed matcher session service.
-    pub(super) svc: &'m mut S,
-}
-
-impl<T> AxesChildStage<'_, MatcherCore<'_, T>>
+impl<Owner, T> MatcherSessionService<'_, Owner, T>
 where
+    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
     /// Traverse mixed direct child AST nodes and tokens (`MatchElement::Element`).
@@ -100,24 +93,20 @@ where
         owner_frame: AncestorFrame<T::Node>,
         spec: &ChildAxisData,
     ) -> Result<AxisStep, WalkError> {
-        let sidx = super::sibling_items::SiblingItemsStage { svc: self.svc }
-            .ensure_direct_items_exact(
-                axis.run.step,
-                owner_frame.node,
-                DirectItemsGranularity::AllTokens,
-            );
-        let base = self.svc.state.sib_scratch.len();
-        if let Some(slot) = self.svc.state.direct_items.slots.get(sidx.0) {
-            self.svc
-                .state
-                .sib_scratch
-                .extend_from_slice(&slot.active.items);
+        let sidx = self.ensure_direct_items_exact(
+            axis.run.step,
+            owner_frame.node,
+            DirectItemsGranularity::AllTokens,
+        );
+        let base = Count(self.state.sib_scratch.len());
+        if let Some(slot) = self.state.direct_items.slots.get(sidx.0) {
+            self.state.sib_scratch.extend_from_slice(&slot.active.items);
         }
-        let end = self.svc.state.sib_scratch.len();
+        let end = self.state.sib_scratch.len();
         let mut field_pos = 0_usize;
         let mut step_out = AxisStep::More;
-        for idx in base..end {
-            let Some(&item) = self.svc.state.sib_scratch.get(idx) else {
+        for idx in base.0..end {
+            let Some(&item) = self.state.sib_scratch.get(idx) else {
                 break;
             };
             match item {
@@ -131,11 +120,7 @@ where
                         field_idx: Count(field_pos),
                     };
                     field_pos += 1;
-                    let res = AxesChildThroughStage { svc: self.svc }.eval_through(
-                        axis,
-                        ChildNodeItem { node, facts },
-                        ctx,
-                    )?;
+                    let res = self.eval_through(axis, ChildNodeItem { node, facts }, ctx)?;
                     if res != AxisStep::More {
                         step_out = res;
                         break;
@@ -147,7 +132,7 @@ where
                     let field_idx = Count(field_pos);
                     field_pos += 1;
                     if local::kind_filter_matches(&spec.kinds, token.kind) == Flag::Raised {
-                        let res = super::session::SessionStage { svc: self.svc }.step_cand(
+                        let res = self.step_cand(
                             axis,
                             Cand::Token {
                                 owner: owner_frame,
@@ -165,7 +150,7 @@ where
                 CachedDirectItem::Node { .. } | CachedDirectItem::Token { .. } => {}
             }
         }
-        self.svc.state.truncate_sib_scratch(base);
+        self.state.truncate_sib_scratch(base);
         Ok(step_out)
     }
 
@@ -176,23 +161,20 @@ where
         owner_node: T::Node,
         spec: &ChildAxisData,
     ) -> Result<AxisStep, WalkError> {
-        let node_base = self.svc.state.nodes_buf.len();
+        let node_base = Count(self.state.nodes_buf.len());
         if spec.pos_filter == SibPosFilter::Any
             && let FieldScope::Field(field) = spec.field
         {
-            match self.svc.tree.field_child(owner_node, field) {
+            match self.tree.field_child(owner_node, field) {
                 FieldChild::Absent => return Ok(AxisStep::More),
-                FieldChild::Single(child) => self.svc.state.nodes_buf.push(child),
+                FieldChild::Single(child) => self.state.nodes_buf.push(child),
                 FieldChild::Multiple => {
-                    self.svc
-                        .tree
-                        .field_children(owner_node, field, &mut self.svc.state.nodes_buf);
+                    self.tree
+                        .field_children(owner_node, field, &mut self.state.nodes_buf);
                 }
             }
         } else {
-            self.svc
-                .tree
-                .children(owner_node, &mut self.svc.state.nodes_buf);
+            self.tree.children(owner_node, &mut self.state.nodes_buf);
         }
         let needs_field =
             spec.pos_filter != SibPosFilter::Any && matches!(spec.field, FieldScope::Field(_));
@@ -203,14 +185,14 @@ where
             .get(axis.sess.sub_pc.0..axis.sess.cont_pc.0)
             .ok_or(WalkError::Library)?;
         let operation = child_match(spec, body);
-        let len = self.svc.state.nodes_buf.len() - node_base;
+        let len = self.state.nodes_buf.len() - node_base.0;
         let mut field_pos = 0_usize;
         let mut res = AxisStep::More;
         for offset in 0..len {
-            let Some(&child) = self.svc.state.nodes_buf.get(node_base + offset) else {
+            let Some(&child) = self.state.nodes_buf.get(node_base.0 + offset) else {
                 break;
             };
-            let known = needs_field.then(|| self.svc.tree.node(child));
+            let known = needs_field.then(|| self.tree.node(child));
             if let Some(facts) = known
                 && field_allows(spec.field, facts.field) == Flag::Lowered
             {
@@ -231,7 +213,7 @@ where
             {
                 continue;
             }
-            let kind = known.map_or_else(|| self.svc.tree.node_kind(child), |facts| facts.kind);
+            let kind = known.map_or_else(|| self.tree.node_kind(child), |facts| facts.kind);
             if child_kind_may_match(spec, kind) == Flag::Lowered {
                 continue;
             }
@@ -239,7 +221,7 @@ where
                 ChildMatch::Bind => {
                     let item = ChildNodeItem {
                         node: child,
-                        facts: known.unwrap_or_else(|| self.svc.tree.node(child)),
+                        facts: known.unwrap_or_else(|| self.tree.node(child)),
                     };
                     let ctx = ThroughCtx {
                         kinds: &spec.kinds,
@@ -247,20 +229,16 @@ where
                         anc: spec.anc,
                         field_idx,
                     };
-                    AxesChildThroughStage { svc: self.svc }.eval_through(axis, item, ctx)?
+                    self.eval_through(axis, item, ctx)?
                 }
                 ChildMatch::Kind | ChildMatch::Fact(_) => {
                     if let ChildMatch::Fact(test) = operation
-                        && (ChecksStage { svc: self.svc }).test_borrowed(child, test)?
-                            == Flag::Lowered
+                        && self.test_borrowed(child, test)? == Flag::Lowered
                     {
                         continue;
                     }
-                    if super::session_end_sub::verify_active_key_filter(
-                        self.svc,
-                        axis.run,
-                        self.svc.state.cont_depth.0,
-                    )? == Flag::Lowered
+                    if self.verify_active_key_filter(axis.run, self.state.cont_depth)?
+                        == Flag::Lowered
                     {
                         continue;
                     }
@@ -271,7 +249,7 @@ where
                 break;
             }
         }
-        self.svc.state.truncate_nodes_buf(node_base);
+        self.state.truncate_nodes_buf(node_base);
         Ok(res)
     }
 
@@ -283,14 +261,12 @@ where
         spec: &ChildAxisData,
     ) -> Result<AxisStep, WalkError> {
         let selection = TokenSelection::from(&spec.tok_scope);
-        let tok_base = super::axes::AxesStage { svc: self.svc }
-            .load_toks(axis.run.step, owner_frame.node, selection)
-            .0;
-        let tok_end = self.svc.state.toks_buf.len();
+        let tok_base = self.load_toks(axis.run.step, owner_frame.node, selection);
+        let tok_end = self.state.toks_buf.len();
         let mut field_pos = 0_usize;
         let mut res = AxisStep::More;
-        for idx in tok_base..tok_end {
-            let Some(&tok) = self.svc.state.toks_buf.get(idx) else {
+        for idx in tok_base.0..tok_end {
+            let Some(&tok) = self.state.toks_buf.get(idx) else {
                 break;
             };
             if field_allows(spec.field, tok.field) == Flag::Lowered {
@@ -301,20 +277,20 @@ where
             if local::kind_filter_matches(&spec.kinds, tok.kind) == Flag::Lowered {
                 continue;
             }
-            res = super::session::SessionStage { svc: self.svc }.step_cand(
+            res = self.step_cand(
                 axis,
                 Cand::Token {
                     owner: owner_frame,
                     token: tok,
                     fi: field_idx,
-                    pos: Count(idx - tok_base),
+                    pos: Count(idx - tok_base.0),
                 },
             )?;
             if res != AxisStep::More {
                 break;
             }
         }
-        self.svc.state.truncate_toks_buf(tok_base);
+        self.state.truncate_toks_buf(tok_base);
         Ok(res)
     }
 
@@ -331,8 +307,7 @@ where
             ..
         } = owner
         else {
-            return super::session::SessionStage { svc: self.svc }
-                .finish_axis(axis, AxisStep::More);
+            return self.finish_axis(axis, AxisStep::More);
         };
         let owner_frame = AncestorFrame {
             node: owner_node,
@@ -343,8 +318,8 @@ where
                 saved_extra_len: Count(axis.run.step.extra_ancestors.len()),
             };
             axis.run.step.extra_ancestors.push(owner_frame);
-            cache::anc_counts_add_kind(
-                &mut self.svc.state.anc_query_counts,
+            anc_counts::anc_counts_add_kind(
+                &mut self.state.anc_query_counts,
                 axis.run.anc_count_queries,
                 owner_frame.kind,
             )?;
@@ -360,15 +335,15 @@ where
                 .step
                 .extra_ancestors
                 .truncate(axis.run.step.extra_ancestors.len().saturating_sub(1));
-            let sub_res = cache::anc_counts_sub_kind(
-                &mut self.svc.state.anc_query_counts,
+            let sub_res = anc_counts::anc_counts_sub_kind(
+                &mut self.state.anc_query_counts,
                 axis.run.anc_count_queries,
                 owner_frame.kind,
             );
             let step = step_res?;
             sub_res?;
-            return super::session::SessionStage { svc: self.svc }.finish_axis(axis, step);
+            return self.finish_axis(axis, step);
         }
-        super::session::SessionStage { svc: self.svc }.finish_axis(axis, step_res?)
+        self.finish_axis(axis, step_res?)
     }
 }

@@ -1,20 +1,11 @@
 //! Pure Stage-2 relation, cell, hit, and compiled program data contracts.
 
-mod compiled;
-
-pub(crate) use self::compiled::{
-    CompiledAntijoin, CompiledCompareClause, CompiledCompareComparison, CompiledCompareExpr,
-    CompiledCompareMatcher, CompiledComparePred, CompiledCycleSpec, CompiledEmitField,
-    CompiledGroupCount, CompiledJoinKeyPair, CompiledJoinStep, CompiledSubquery, CycleId,
-    ExistencePolarity, JoinStepMode, RelationId, SubqueryId,
-};
-use super::errors::CompareExecError;
+use super::concepts::ir::schema::CompiledCompareClause;
+use crate::direct_match::concepts::program_ir::schema::FactRead;
 use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
-use crate::direct_match::schema::internal::FactRead;
 use crate::direct_match::schema::{DirectProgram, RuleOrdinal};
-use ryo_language::{ByteSpan, Flag, Offset};
+use ryo_language::{ByteSpan, Offset};
 use ryo_plan::compare_plan::types::{CompareCellType, ExtractExpr};
-use ryo_table::table::types::Count;
 use std::cmp::Ordering;
 
 /// One typed cell stored in a Stage-2 relation row or emitted in a `CompareHit`.
@@ -39,16 +30,16 @@ pub enum CompareCell {
     },
 }
 
-/// One typed row inside a `RelationTable`.
+/// One typed row inside a `RelationSet`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CompareRow {
-    /// Positional cells aligned with `RelationTable::columns`.
+    /// Positional cells aligned with `RelationSet::columns`.
     pub cells: Box<[CompareCell]>,
 }
 
-/// In-memory table of typed rows for one extracted or hosted relation.
+/// In-memory set of typed rows for one extracted or hosted relation.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RelationTable {
+pub struct RelationSet {
     /// Relation name.
     pub name: Box<str>,
     /// Ordered column names.
@@ -149,85 +140,6 @@ pub struct ExtractProgram {
     pub(crate) specs: Box<[CompiledExtractSpec]>,
 }
 
-impl ExtractProgram {
-    /// Construct an empty extraction program backed by an empty `DirectProgram`.
-    #[must_use]
-    pub fn empty(direct: DirectProgram) -> Self {
-        Self {
-            direct,
-            relations: Box::new([]),
-            specs: Box::new([]),
-        }
-    }
-
-    /// Report whether this program contains zero Stage-1 extraction specs.
-    #[must_use]
-    pub fn is_empty(&self) -> Flag {
-        if self.specs.is_empty() {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        }
-    }
-
-    /// Borrow the declared output relation headers in deterministic order.
-    #[must_use]
-    pub fn relations(&self) -> &[ExtractRelationHeader] {
-        &self.relations
-    }
-
-    /// Partition extracted rows (collected across one or more files/workers) into `RelationTable`s.
-    ///
-    /// # Errors
-    /// Returns `CompareExecError::InvalidRelationIndex` if any extracted row targets an
-    /// out-of-bounds relation index, or `CompareExecError::ColumnOutOfBounds` if a row's cell
-    /// count disagrees with the declared relation schema.
-    pub fn build_tables(
-        &self,
-        rows: &[ExtractedRow],
-    ) -> Result<Vec<RelationTable>, CompareExecError> {
-        let mut counts = vec![0_usize; self.relations.len()];
-        for extracted in rows {
-            let Some(count) = counts.get_mut(extracted.relation_index) else {
-                return Err(CompareExecError::InvalidRelationIndex);
-            };
-            *count += 1_usize;
-        }
-        let mut tables: Vec<RelationTable> = self
-            .relations
-            .iter()
-            .enumerate()
-            .map(|(idx, header)| {
-                let cap = match counts.get(idx) {
-                    Some(&count) => count,
-                    None => 0_usize,
-                };
-                RelationTable {
-                    name: Box::from(header.name.as_ref()),
-                    columns: header
-                        .columns
-                        .iter()
-                        .map(|col| Box::from(col.as_ref()))
-                        .collect(),
-                    rows: Vec::with_capacity(cap),
-                }
-            })
-            .collect();
-        for extracted in rows {
-            let Some(table) = tables.get_mut(extracted.relation_index) else {
-                return Err(CompareExecError::InvalidRelationIndex);
-            };
-            if extracted.row.cells.len() != table.columns.len() {
-                return Err(CompareExecError::ColumnOutOfBounds);
-            }
-            table
-                .rows
-                .extend_from_slice(std::slice::from_ref(&extracted.row));
-        }
-        Ok(tables)
-    }
-}
-
 /// Immutable compiled Stage-2 comparison program shared across executions.
 #[derive(Clone, Debug)]
 pub struct CompareProgram {
@@ -235,12 +147,4 @@ pub struct CompareProgram {
     pub(crate) relations: Box<[Box<str>]>,
     /// Compiled comparison clauses across all rules in the pack.
     pub(crate) clauses: Box<[CompiledCompareClause]>,
-}
-
-impl CompareProgram {
-    /// Report how many compiled comparison clauses are in this program.
-    #[must_use]
-    pub fn clause_count(&self) -> Count {
-        Count(self.clauses.len())
-    }
 }

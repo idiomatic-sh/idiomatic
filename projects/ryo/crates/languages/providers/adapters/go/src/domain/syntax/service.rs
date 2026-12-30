@@ -7,6 +7,9 @@ use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::author::types::FixedNames;
+use ryo_language::connection::concepts::vocabulary::schema::{
+    BuiltGrammarClosure, ClosureRowSpec, LeafClosureSpec,
+};
 use ryo_language::connection::concepts::vocabulary::types::{KindRange, WalkVocabulary};
 use ryo_language::{GrammarClosure, Instruments, KindBits, PointName};
 
@@ -132,59 +135,49 @@ fn grammar() -> Vec<GrammarClosure> {
     let node_bits = |node| types::kind_bits(Kind::Node(node));
     let mut rows = Vec::with_capacity(32_usize);
     for leaf in LEAF_NODES {
-        rows.push(WalkVocabulary::build_leaf_closure_row(
-            node_bits(leaf),
-            LEXICAL_RANGE,
-        ));
+        rows.push(leaf_closure_row(node_bits(leaf), LEXICAL_RANGE));
     }
 
-    rows.push(WalkVocabulary::build_closure_row(
+    rows.push(closure_row(
         node_bits(Node::PackageClause),
         &[Node::PackageIdentifier],
         &[Node::PackageIdentifier],
-        node_bits,
         LEXICAL_RANGE,
     ));
-    rows.push(WalkVocabulary::build_closure_row(
+    rows.push(closure_row(
         node_bits(Node::QualifiedType),
         &[Node::PackageIdentifier, Node::TypeIdentifier],
         &[Node::PackageIdentifier, Node::TypeIdentifier],
-        node_bits,
         LEXICAL_RANGE,
     ));
-    rows.push(WalkVocabulary::build_closure_row(
+    rows.push(closure_row(
         node_bits(Node::InterpretedStringLiteral),
         &[Node::EscapeSequence, Node::InterpretedStringLiteralContent],
         &[Node::EscapeSequence, Node::InterpretedStringLiteralContent],
-        node_bits,
         LEXICAL_RANGE,
     ));
-    rows.push(WalkVocabulary::build_closure_row(
+    rows.push(closure_row(
         node_bits(Node::RawStringLiteral),
         &[Node::RawStringLiteralContent],
         &[Node::RawStringLiteralContent],
-        node_bits,
         LEXICAL_RANGE,
     ));
-    rows.push(WalkVocabulary::build_closure_row(
+    rows.push(closure_row(
         node_bits(Node::ImportSpec),
         &IMPORT_SPEC_CHILDREN,
         &IMPORT_SPEC_DESC,
-        node_bits,
         LEXICAL_RANGE,
     ));
-    rows.push(WalkVocabulary::build_closure_row(
+    rows.push(closure_row(
         node_bits(Node::ImportSpecList),
         &[Node::ImportSpec],
         &IMPORT_LIST_DESC,
-        node_bits,
         LEXICAL_RANGE,
     ));
-    rows.push(WalkVocabulary::build_closure_row(
+    rows.push(closure_row(
         node_bits(Node::ImportDeclaration),
         &[Node::ImportSpec, Node::ImportSpecList],
         &IMPORT_DECL_DESC,
-        node_bits,
         LEXICAL_RANGE,
     ));
 
@@ -193,13 +186,40 @@ fn grammar() -> Vec<GrammarClosure> {
         Node::ContinueStatement,
         Node::GotoStatement,
     ] {
-        rows.push(WalkVocabulary::build_closure_row(
+        rows.push(closure_row(
             node_bits(branch),
             &[Node::LabelName],
             &[Node::LabelName],
-            node_bits,
             LEXICAL_RANGE,
         ));
     }
     rows
+}
+
+/// Map a Go AST node variant to its dense vocabulary `KindBits`.
+const fn node_bits(node: Node) -> KindBits {
+    types::kind_bits(Kind::Node(node))
+}
+
+/// Build one non-leaf grammar closure row from node slices and the shared lexical range.
+fn closure_row(
+    root: KindBits,
+    children: &[Node],
+    descendants: &[Node],
+    lexical: KindRange,
+) -> GrammarClosure {
+    let child_bits: Vec<KindBits> = children.iter().copied().map(node_bits).collect();
+    let desc_bits: Vec<KindBits> = descendants.iter().copied().map(node_bits).collect();
+    BuiltGrammarClosure::from(ClosureRowSpec {
+        root,
+        children: &child_bits,
+        descendants: &desc_bits,
+        lexical,
+    })
+    .0
+}
+
+/// Build one leaf grammar closure row over the shared lexical range.
+fn leaf_closure_row(root: KindBits, lexical: KindRange) -> GrammarClosure {
+    BuiltGrammarClosure::from(LeafClosureSpec { root, lexical }).0
 }

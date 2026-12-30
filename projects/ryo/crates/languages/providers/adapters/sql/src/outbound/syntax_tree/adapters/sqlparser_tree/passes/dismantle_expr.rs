@@ -1,6 +1,6 @@
 //! Exhaustive iterative `sqlparser::ast::Expr` and `JsonPath` dismantling helpers.
 
-use super::dismantle::DismantleItem;
+use super::dismantle_item::DismantleItem;
 use super::dismantle_type;
 use sqlparser::ast::{
     AccessExpr, CaseWhen, DictionaryField, Expr as Ex, InTarget, JsonPath, JsonPathElem, MapEntry,
@@ -19,197 +19,188 @@ pub(super) fn dismantle_json_path(path: JsonPath, worklist: &mut Vec<DismantleIt
     }
 }
 
-/// Borrowed worklist wrapper for iterative `Expr` dismantling helpers.
-struct ExprDismantler<'a>(&'a mut Vec<DismantleItem>);
+/// Push one boxed expression onto `wl`.
+pub(super) fn push_box(expr: Box<Ex>, wl: &mut Vec<DismantleItem>) {
+    wl.push(DismantleItem::Expr(expr));
+}
 
-impl ExprDismantler<'_> {
-    /// Push one boxed expression onto `self.0`.
-    fn push_box(&mut self, expr: Box<Ex>) {
-        self.0.push(DismantleItem::Expr(expr));
+/// Push two boxed expressions onto `wl`.
+pub(super) fn push_pair(first: Box<Ex>, second: Box<Ex>, wl: &mut Vec<DismantleItem>) {
+    wl.push(DismantleItem::Expr(first));
+    wl.push(DismantleItem::Expr(second));
+}
+
+/// Push three boxed expressions onto `wl`.
+pub(super) fn push_triple(
+    first: Box<Ex>,
+    second: Box<Ex>,
+    third: Box<Ex>,
+    wl: &mut Vec<DismantleItem>,
+) {
+    wl.push(DismantleItem::Expr(first));
+    wl.push(DismantleItem::Expr(second));
+    wl.push(DismantleItem::Expr(third));
+}
+
+/// Push all unboxed expressions in a `Vec<Expr>` onto `wl`.
+pub(super) fn push_vec(exprs: Vec<Ex>, wl: &mut Vec<DismantleItem>) {
+    for item in exprs {
+        wl.push(DismantleItem::Expr(Box::new(item)));
     }
+}
 
-    /// Push two boxed expressions onto `self.0`.
-    fn push_pair(&mut self, first: Box<Ex>, second: Box<Ex>) {
-        self.0.push(DismantleItem::Expr(first));
-        self.0.push(DismantleItem::Expr(second));
-    }
-
-    /// Push three boxed expressions onto `self.0`.
-    fn push_triple(&mut self, first: Box<Ex>, second: Box<Ex>, third: Box<Ex>) {
-        self.0.push(DismantleItem::Expr(first));
-        self.0.push(DismantleItem::Expr(second));
-        self.0.push(DismantleItem::Expr(third));
-    }
-
-    /// Push all unboxed expressions in a `Vec<Expr>` onto `self.0`.
-    fn push_vec(&mut self, exprs: Vec<Ex>) {
-        for item in exprs {
-            self.0.push(DismantleItem::Expr(Box::new(item)));
-        }
-    }
-
-    /// Push nested expressions from a `CompoundFieldAccess` chain onto `self.0`.
-    fn dismantle_field_access(&mut self, root: Box<Ex>, access_chain: Vec<AccessExpr>) {
-        self.push_box(root);
-        for access in access_chain {
-            match access {
-                AccessExpr::Dot(inner) => self.0.push(DismantleItem::Expr(Box::new(inner))),
-                AccessExpr::Subscript(Subscript::Index { index }) => {
-                    self.0.push(DismantleItem::Expr(Box::new(index)));
+/// Push nested expressions from a `CompoundFieldAccess` chain onto `wl`.
+pub(super) fn dismantle_field_access(
+    root: Box<Ex>,
+    access_chain: Vec<AccessExpr>,
+    wl: &mut Vec<DismantleItem>,
+) {
+    push_box(root, wl);
+    for access in access_chain {
+        match access {
+            AccessExpr::Dot(inner) => wl.push(DismantleItem::Expr(Box::new(inner))),
+            AccessExpr::Subscript(Subscript::Index { index }) => {
+                wl.push(DismantleItem::Expr(Box::new(index)));
+            }
+            AccessExpr::Subscript(Subscript::Slice {
+                lower_bound,
+                upper_bound,
+                stride,
+            }) => {
+                if let Some(low) = lower_bound {
+                    wl.push(DismantleItem::Expr(Box::new(low)));
                 }
-                AccessExpr::Subscript(Subscript::Slice {
-                    lower_bound,
-                    upper_bound,
-                    stride,
-                }) => {
-                    if let Some(low) = lower_bound {
-                        self.0.push(DismantleItem::Expr(Box::new(low)));
-                    }
-                    if let Some(high) = upper_bound {
-                        self.0.push(DismantleItem::Expr(Box::new(high)));
-                    }
-                    if let Some(step) = stride {
-                        self.0.push(DismantleItem::Expr(Box::new(step)));
-                    }
+                if let Some(high) = upper_bound {
+                    wl.push(DismantleItem::Expr(Box::new(high)));
+                }
+                if let Some(step) = stride {
+                    wl.push(DismantleItem::Expr(Box::new(step)));
                 }
             }
         }
     }
+}
 
-    /// Push `Expr::In` operand and target subtrees onto `self.0`.
-    fn dismantle_in(&mut self, expr: Box<Ex>, target: InTarget) {
-        self.push_box(expr);
-        match target {
-            InTarget::List(list) => self.push_vec(list),
-            InTarget::Subquery(subquery) => self.0.push(DismantleItem::Query(subquery)),
-            InTarget::Unnest(inner) => self.push_box(inner),
-            InTarget::Table { .. } => {}
-        }
+/// Push `Expr::In` operand and target subtrees onto `wl`.
+pub(super) fn dismantle_in(expr: Box<Ex>, target: InTarget, wl: &mut Vec<DismantleItem>) {
+    push_box(expr, wl);
+    match target {
+        InTarget::List(list) => push_vec(list, wl),
+        InTarget::Subquery(subquery) => wl.push(DismantleItem::Query(subquery)),
+        InTarget::Unnest(inner) => push_box(inner, wl),
+        InTarget::Table { .. } => {}
     }
+}
 
-    /// Push `Expr::Convert` operand and style expressions onto `self.0`.
-    fn dismantle_convert(&mut self, expr: Box<Ex>, styles: Vec<Ex>) {
-        self.push_box(expr);
-        self.push_vec(styles);
+/// Push `Expr::Dictionary` field values onto `wl`.
+pub(super) fn dismantle_dict(fields: Vec<DictionaryField>, wl: &mut Vec<DismantleItem>) {
+    for field in fields {
+        push_box(field.value, wl);
     }
+}
 
-    /// Push `Expr::JsonAccess` value and path expressions onto `self.0`.
-    fn dismantle_json(&mut self, value: Box<Ex>, path: JsonPath) {
-        self.push_box(value);
-        dismantle_json_path(path, self.0);
+/// Push `Expr::Map` key and value expressions onto `wl`.
+pub(super) fn dismantle_map(entries: Vec<MapEntry>, wl: &mut Vec<DismantleItem>) {
+    for entry in entries {
+        push_pair(entry.key, entry.value, wl);
     }
+}
 
-    /// Push `Expr::Dictionary` field values onto `self.0`.
-    fn dismantle_dict(&mut self, fields: Vec<DictionaryField>) {
-        for field in fields {
-            self.push_box(field.value);
-        }
+/// Push `Expr::GroupingSets`, `Expr::Cube`, or `Expr::Rollup` expressions onto `wl`.
+pub(super) fn dismantle_sets(sets: Vec<Vec<Ex>>, wl: &mut Vec<DismantleItem>) {
+    for group in sets {
+        push_vec(group, wl);
     }
+}
 
-    /// Push `Expr::Map` key and value expressions onto `self.0`.
-    fn dismantle_map(&mut self, entries: Vec<MapEntry>) {
-        for entry in entries {
-            self.push_pair(entry.key, entry.value);
-        }
+/// Push structured multi-field expression variants (`Like`, `Substring`, `Trim`, `Overlay`, `Case`).
+pub(super) fn dismantle_structured(expr: Ex, wl: &mut Vec<DismantleItem>) {
+    if let Ex::Like {
+        expr: target,
+        pattern,
+        escape_char,
+        ..
     }
-
-    /// Push `Expr::GroupingSets`, `Expr::Cube`, or `Expr::Rollup` expressions onto `self.0`.
-    fn dismantle_sets(&mut self, sets: Vec<Vec<Ex>>) {
-        for group in sets {
-            self.push_vec(group);
-        }
+    | Ex::ILike {
+        expr: target,
+        pattern,
+        escape_char,
+        ..
     }
-
-    /// Push structured multi-field expression variants (`Like`, `Substring`, `Trim`, `Overlay`, `Case`).
-    fn dismantle_structured(&mut self, expr: Ex) {
-        if let Ex::Like {
-            expr: target,
-            pattern,
-            escape_char,
-            ..
+    | Ex::SimilarTo {
+        expr: target,
+        pattern,
+        escape_char,
+        ..
+    } = expr
+    {
+        push_pair(target, pattern, wl);
+        if let Some(esc) = escape_char {
+            push_box(esc, wl);
         }
-        | Ex::ILike {
-            expr: target,
-            pattern,
-            escape_char,
-            ..
+    } else if let Ex::Substring {
+        expr: target,
+        substring_from,
+        substring_for,
+        ..
+    } = expr
+    {
+        push_box(target, wl);
+        if let Some(from) = substring_from {
+            push_box(from, wl);
         }
-        | Ex::SimilarTo {
-            expr: target,
-            pattern,
-            escape_char,
-            ..
-        } = expr
-        {
-            self.push_pair(target, pattern);
-            if let Some(esc) = escape_char {
-                self.push_box(esc);
-            }
-        } else if let Ex::Substring {
-            expr: target,
-            substring_from,
-            substring_for,
-            ..
-        } = expr
-        {
-            self.push_box(target);
-            if let Some(from) = substring_from {
-                self.push_box(from);
-            }
-            if let Some(for_len) = substring_for {
-                self.push_box(for_len);
-            }
-        } else if let Ex::Trim {
-            trim_what,
-            expr: target,
-            trim_characters,
-            ..
-        } = expr
-        {
-            self.push_box(target);
-            if let Some(what) = trim_what {
-                self.push_box(what);
-            }
-            if let Some(chars) = trim_characters {
-                self.push_vec(chars);
-            }
-        } else if let Ex::Overlay {
-            expr: target,
-            overlay_what,
-            overlay_from,
-            overlay_for,
-        } = expr
-        {
-            self.push_triple(target, overlay_what, overlay_from);
-            if let Some(for_len) = overlay_for {
-                self.push_box(for_len);
-            }
-        } else if let Ex::Case {
-            operand,
-            conditions,
-            else_result,
-            ..
-        } = expr
-        {
-            if let Some(op) = operand {
-                self.push_box(op);
-            }
-            for CaseWhen { condition, result } in conditions {
-                self.0.push(DismantleItem::Expr(Box::new(condition)));
-                self.0.push(DismantleItem::Expr(Box::new(result)));
-            }
-            if let Some(el) = else_result {
-                self.push_box(el);
-            }
-        } else {
-            // Routed exclusively from the matching arms in `dismantle_expr`.
+        if let Some(for_len) = substring_for {
+            push_box(for_len, wl);
         }
+    } else if let Ex::Trim {
+        trim_what,
+        expr: target,
+        trim_characters,
+        ..
+    } = expr
+    {
+        push_box(target, wl);
+        if let Some(what) = trim_what {
+            push_box(what, wl);
+        }
+        if let Some(chars) = trim_characters {
+            push_vec(chars, wl);
+        }
+    } else if let Ex::Overlay {
+        expr: target,
+        overlay_what,
+        overlay_from,
+        overlay_for,
+    } = expr
+    {
+        push_triple(target, overlay_what, overlay_from, wl);
+        if let Some(for_len) = overlay_for {
+            push_box(for_len, wl);
+        }
+    } else if let Ex::Case {
+        operand,
+        conditions,
+        else_result,
+        ..
+    } = expr
+    {
+        if let Some(op) = operand {
+            push_box(op, wl);
+        }
+        for CaseWhen { condition, result } in conditions {
+            wl.push(DismantleItem::Expr(Box::new(condition)));
+            wl.push(DismantleItem::Expr(Box::new(result)));
+        }
+        if let Some(el) = else_result {
+            push_box(el, wl);
+        }
+    } else {
+        // Routed exclusively from the matching arms in `dismantle_expr`.
     }
 }
 
 /// Exhaustively push all nested AST children of an `Expr` onto `wl`.
 pub(super) fn dismantle_expr(expr: Ex, wl: &mut Vec<DismantleItem>) {
-    let mut dismantler = ExprDismantler(wl);
     match expr {
         Ex::Identifier(_)
         | Ex::CompoundIdentifier(_)
@@ -217,9 +208,7 @@ pub(super) fn dismantle_expr(expr: Ex, wl: &mut Vec<DismantleItem>) {
         | Ex::MatchAgainst { .. }
         | Ex::Wildcard(_)
         | Ex::QualifiedWildcard(_, _) => {}
-        Ex::TypedString(ts) => dismantler
-            .0
-            .push(DismantleItem::DataType(Box::new(ts.data_type))),
+        Ex::TypedString(ts) => wl.push(DismantleItem::DataType(Box::new(ts.data_type))),
         Ex::IsFalse(inner)
         | Ex::IsNotFalse(inner)
         | Ex::IsTrue(inner)
@@ -230,7 +219,7 @@ pub(super) fn dismantle_expr(expr: Ex, wl: &mut Vec<DismantleItem>) {
         | Ex::IsNotUnknown(inner)
         | Ex::Nested(inner)
         | Ex::OuterJoin(inner)
-        | Ex::Prior(inner) => dismantler.push_box(inner),
+        | Ex::Prior(inner) => push_box(inner, wl),
         Ex::IsJson { expr, .. }
         | Ex::IsNormalized { expr, .. }
         | Ex::UnaryOp { expr, .. }
@@ -238,41 +227,39 @@ pub(super) fn dismantle_expr(expr: Ex, wl: &mut Vec<DismantleItem>) {
         | Ex::Ceil { expr, .. }
         | Ex::Floor { expr, .. }
         | Ex::Collate { expr, .. }
-        | Ex::Named { expr, .. } => dismantler.push_box(expr),
+        | Ex::Named { expr, .. } => push_box(expr, wl),
         Ex::Cast {
             expr, data_type, ..
         } => {
-            dismantler.push_box(expr);
-            dismantler
-                .0
-                .push(DismantleItem::DataType(Box::new(data_type)));
+            push_box(expr, wl);
+            wl.push(DismantleItem::DataType(Box::new(data_type)));
         }
-        Ex::Prefixed { value, .. } => dismantler.push_box(value),
-        Ex::Interval(iv) => dismantler.push_box(iv.value),
-        Ex::Lambda(lam) => dismantler.push_box(lam.body),
+        Ex::Prefixed { value, .. } => push_box(value, wl),
+        Ex::Interval(iv) => push_box(iv.value, wl),
+        Ex::Lambda(lam) => push_box(lam.body, wl),
         Ex::IsDistinctFrom(left, right)
         | Ex::IsNotDistinctFrom(left, right)
         | Ex::BinaryOp { left, right, .. }
         | Ex::AnyOp { left, right, .. }
-        | Ex::AllOp { left, right, .. } => dismantler.push_pair(left, right),
-        Ex::RLike { expr, pattern, .. } => dismantler.push_pair(expr, pattern),
+        | Ex::AllOp { left, right, .. } => push_pair(left, right, wl),
+        Ex::RLike { expr, pattern, .. } => push_pair(expr, pattern, wl),
         Ex::AtTimeZone {
             timestamp,
             time_zone,
-        } => dismantler.push_pair(timestamp, time_zone),
-        Ex::Position { expr, r#in } => dismantler.push_pair(expr, r#in),
-        Ex::MemberOf(mem) => dismantler.push_pair(mem.value, mem.array),
-        Ex::In { expr, target, .. } => dismantler.dismantle_in(expr, target),
+        } => push_pair(timestamp, time_zone, wl),
+        Ex::Position { expr, r#in } => push_pair(expr, r#in, wl),
+        Ex::MemberOf(mem) => push_pair(mem.value, mem.array, wl),
+        Ex::In { expr, target, .. } => dismantle_in(expr, target, wl),
         Ex::Between {
             expr, low, high, ..
-        } => dismantler.push_triple(expr, low, high),
+        } => push_triple(expr, low, high, wl),
         Ex::Like { .. }
         | Ex::ILike { .. }
         | Ex::SimilarTo { .. }
         | Ex::Substring { .. }
         | Ex::Trim { .. }
         | Ex::Overlay { .. }
-        | Ex::Case { .. } => dismantler.dismantle_structured(expr),
+        | Ex::Case { .. } => dismantle_structured(expr, wl),
         Ex::Convert {
             expr,
             data_type,
@@ -280,30 +267,32 @@ pub(super) fn dismantle_expr(expr: Ex, wl: &mut Vec<DismantleItem>) {
             ..
         } => {
             if let Some(dt) = data_type {
-                dismantler.0.push(DismantleItem::DataType(Box::new(dt)));
+                wl.push(DismantleItem::DataType(Box::new(dt)));
             }
-            dismantler.dismantle_convert(expr, styles);
+            push_box(expr, wl);
+            push_vec(styles, wl);
         }
         Ex::CompoundFieldAccess { root, access_chain } => {
-            dismantler.dismantle_field_access(root, access_chain);
+            dismantle_field_access(root, access_chain, wl);
         }
-        Ex::JsonAccess { value, path } => dismantler.dismantle_json(value, path),
-        Ex::Function(func) => dismantler.0.push(DismantleItem::Function(Box::new(func))),
+        Ex::JsonAccess { value, path } => {
+            push_box(value, wl);
+            dismantle_json_path(path, wl);
+        }
+        Ex::Function(func) => wl.push(DismantleItem::Function(Box::new(func))),
         Ex::Exists { subquery, .. } | Ex::Subquery(subquery) => {
-            dismantler.0.push(DismantleItem::Query(subquery));
+            wl.push(DismantleItem::Query(subquery));
         }
-        Ex::GroupingSets(sets) | Ex::Cube(sets) | Ex::Rollup(sets) => {
-            dismantler.dismantle_sets(sets);
-        }
-        Ex::Tuple(exprs) => dismantler.push_vec(exprs),
+        Ex::GroupingSets(sets) | Ex::Cube(sets) | Ex::Rollup(sets) => dismantle_sets(sets, wl),
+        Ex::Tuple(exprs) => push_vec(exprs, wl),
         Ex::Struct { values, fields } => {
-            dismantler.push_vec(values);
+            push_vec(values, wl);
             for field in fields {
-                dismantle_type::dismantle_struct_field(field, dismantler.0);
+                dismantle_type::dismantle_struct_field(field, wl);
             }
         }
-        Ex::Array(arr) => dismantler.push_vec(arr.elem),
-        Ex::Dictionary(fields) => dismantler.dismantle_dict(fields),
-        Ex::Map(map) => dismantler.dismantle_map(map.entries),
+        Ex::Array(arr) => push_vec(arr.elem, wl),
+        Ex::Dictionary(fields) => dismantle_dict(fields, wl),
+        Ex::Map(map) => dismantle_map(map.entries, wl),
     }
 }

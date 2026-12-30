@@ -3,8 +3,9 @@
 
 use super::super::constants::{ERROR_LEVELS, SILENT_LEVELS, WARN_LEVEL};
 use super::super::schemas;
-use super::super::types::GreenView;
+use super::super::types::{DirectivePathBuf, GreenChild, GreenView};
 use crate::domain::syntax::constants::WARNINGS;
+use crate::domain::syntax::types::LexemeText;
 use ra_ap_syntax::{NodeOrToken, SyntaxKind};
 use ryo_language::walk::concepts::syntax_tree::schema::{
     DirectiveEffect, DirectiveTarget, ScopedDirective,
@@ -29,8 +30,35 @@ enum GreenLookup<'ast> {
     Absent,
 }
 
+/// Lookup result for a single-segment simple identifier path inside a lint attribute.
+#[derive(Clone, Copy)]
+enum SimplePathName<'ast> {
+    /// Path is multi-segment, generic, or missing an identifier token.
+    Absent,
+    /// Matched single-segment identifier spelling.
+    Found(LexemeText<'ast>),
+}
+
+/// Active traversal frame for single-loop scoped directive scanning.
+struct DirectiveFrame<I> {
+    /// Forward iterator over direct children of the enclosing green node.
+    iter: I,
+    /// Running byte offset of the next child element.
+    cursor: Offset,
+    /// Scope span owned by the enclosing green node.
+    owner_span: ByteSpan,
+}
+
+/// Stateful collector extracting scoped lint directives with a reusable path buffer.
+struct DirectiveCollector<'out> {
+    /// Reusable lint-name path buffer cleared between directives.
+    path_buf: DirectivePathBuf,
+    /// Destination list of extracted scoped directives.
+    out: &'out mut Vec<ScopedDirective>,
+}
+
 /// Extract a single-segment simple identifier text from a `PATH` green node (no `::` or generics).
-fn simple_path_name(path: GreenView<'_>) -> &str {
+fn simple_path_name(path: GreenView<'_>) -> SimplePathName<'_> {
     let mut seg = GreenLookup::Absent;
     for child in path.0.children() {
         match child {
@@ -38,22 +66,22 @@ fn simple_path_name(path: GreenView<'_>) -> &str {
                 let kind = schemas::raw_kind(node.kind().0);
                 if kind == SyntaxKind::PATH_SEGMENT {
                     if matches!(seg, GreenLookup::Found(_)) {
-                        return "";
+                        return SimplePathName::Absent;
                     }
                     seg = GreenLookup::Found(GreenView(node));
                 } else {
-                    return "";
+                    return SimplePathName::Absent;
                 }
             }
             NodeOrToken::Token(tok) => {
                 if !schemas::raw_kind(tok.kind().0).is_trivia() {
-                    return "";
+                    return SimplePathName::Absent;
                 }
             }
         }
     }
     let GreenLookup::Found(seg_node) = seg else {
-        return "";
+        return SimplePathName::Absent;
     };
     let mut name_ref = GreenLookup::Absent;
     for child in seg_node.0.children() {
@@ -64,131 +92,138 @@ fn simple_path_name(path: GreenView<'_>) -> &str {
                 {
                     name_ref = GreenLookup::Found(GreenView(node));
                 } else {
-                    return "";
+                    return SimplePathName::Absent;
                 }
             }
             NodeOrToken::Token(tok) => {
                 if !schemas::raw_kind(tok.kind().0).is_trivia() {
-                    return "";
+                    return SimplePathName::Absent;
                 }
             }
         }
     }
     let GreenLookup::Found(name_node) = name_ref else {
-        return "";
+        return SimplePathName::Absent;
     };
     for child in name_node.0.children() {
         if let NodeOrToken::Token(tok) = child
             && schemas::raw_kind(tok.kind().0) == SyntaxKind::IDENT
         {
-            return tok.text();
+            return SimplePathName::Found(LexemeText(tok.text()));
         }
     }
-    ""
+    SimplePathName::Absent
 }
 
 /// Map a simple Rust lint attribute name to its [`DirectiveEffect`].
 #[inline]
-fn classify_level(name: &str) -> EffectMatch {
-    if name == SILENT_LEVELS[0] || name == SILENT_LEVELS[1] {
+fn classify_level(name: LexemeText<'_>) -> EffectMatch {
+    if name.0 == SILENT_LEVELS[0] || name.0 == SILENT_LEVELS[1] {
         EffectMatch::Found(DirectiveEffect::Suppress)
-    } else if name == WARN_LEVEL {
+    } else if name.0 == WARN_LEVEL {
         EffectMatch::Found(DirectiveEffect::Warn)
-    } else if name == ERROR_LEVELS[0] || name == ERROR_LEVELS[1] {
+    } else if name.0 == ERROR_LEVELS[0] || name.0 == ERROR_LEVELS[1] {
         EffectMatch::Found(DirectiveEffect::Deny)
     } else {
         EffectMatch::None
     }
 }
 
-/// Extract scoped directives from one `SyntaxKind::ATTR` green node without re-parsing.
-fn extract_attr(
-    attr: GreenView<'_>,
-    scope: ByteSpan,
-    path_buf: &mut String,
-    out: &mut Vec<ScopedDirective>,
-) {
-    let mut meta = GreenLookup::Absent;
-    for child in attr.0.children() {
-        if let NodeOrToken::Node(node) = child
-            && schemas::raw_kind(node.kind().0) == SyntaxKind::TOKEN_TREE_META
-        {
-            meta = GreenLookup::Found(GreenView(node));
-            break;
+impl DirectiveCollector<'_> {
+    /// Clear the reusable lint path buffer while bounding its retained heap capacity.
+    #[inline]
+    fn reset_path_buf(&mut self) {
+        self.path_buf.0.clear();
+        if self.path_buf.0.capacity() > 256_usize {
+            self.path_buf.0.shrink_to(256_usize);
         }
     }
-    let GreenLookup::Found(meta_node) = meta else {
-        return;
-    };
-    let mut path_node = GreenLookup::Absent;
-    let mut token_tree = GreenLookup::Absent;
-    for child in meta_node.0.children() {
-        match child {
-            NodeOrToken::Node(node) => {
-                let kind = schemas::raw_kind(node.kind().0);
-                if kind == SyntaxKind::PATH {
-                    path_node = GreenLookup::Found(GreenView(node));
-                } else if kind == SyntaxKind::TOKEN_TREE {
-                    token_tree = GreenLookup::Found(GreenView(node));
-                } else {
-                    // Other meta children.
-                }
-            }
-            NodeOrToken::Token(tok) => {
-                if schemas::raw_kind(tok.kind().0) == SyntaxKind::EQ {
-                    return;
-                }
+
+    /// Extract scoped directives from one `SyntaxKind::ATTR` green node without re-parsing.
+    fn extract_attr(&mut self, attr: GreenView<'_>, scope: ByteSpan) {
+        let mut meta = GreenLookup::Absent;
+        for child in attr.0.children() {
+            if let NodeOrToken::Node(node) = child
+                && schemas::raw_kind(node.kind().0) == SyntaxKind::TOKEN_TREE_META
+            {
+                meta = GreenLookup::Found(GreenView(node));
+                break;
             }
         }
-    }
-    let (GreenLookup::Found(path_green), GreenLookup::Found(tt_green)) = (path_node, token_tree)
-    else {
-        return;
-    };
-    let EffectMatch::Found(effect) = classify_level(simple_path_name(path_green)) else {
-        return;
-    };
-    path_buf.clear();
-    if path_buf.capacity() > 256_usize {
-        path_buf.shrink_to(256_usize);
-    }
-    let mut saw_lparen = Flag::Lowered;
-    for item in tt_green.0.children() {
-        let NodeOrToken::Token(tok) = item else {
-            break;
+        let GreenLookup::Found(meta_node) = meta else {
+            return;
         };
-        let kind = schemas::raw_kind(tok.kind().0);
-        if kind.is_trivia() {
-            continue;
+        let mut path_node = GreenLookup::Absent;
+        let mut token_tree = GreenLookup::Absent;
+        for child in meta_node.0.children() {
+            match child {
+                NodeOrToken::Node(node) => {
+                    let kind = schemas::raw_kind(node.kind().0);
+                    if kind == SyntaxKind::PATH {
+                        path_node = GreenLookup::Found(GreenView(node));
+                    } else if kind == SyntaxKind::TOKEN_TREE {
+                        token_tree = GreenLookup::Found(GreenView(node));
+                    } else {
+                        // Other meta children.
+                    }
+                }
+                NodeOrToken::Token(tok) => {
+                    if schemas::raw_kind(tok.kind().0) == SyntaxKind::EQ {
+                        return;
+                    }
+                }
+            }
         }
-        if saw_lparen == Flag::Lowered {
-            if kind == SyntaxKind::L_PAREN {
-                saw_lparen = Flag::Raised;
+        let (GreenLookup::Found(path_green), GreenLookup::Found(tt_green)) =
+            (path_node, token_tree)
+        else {
+            return;
+        };
+        let SimplePathName::Found(head) = simple_path_name(path_green) else {
+            return;
+        };
+        let EffectMatch::Found(effect) = classify_level(head) else {
+            return;
+        };
+        self.reset_path_buf();
+        let mut saw_lparen = Flag::Lowered;
+        for item in tt_green.0.children() {
+            let NodeOrToken::Token(tok) = item else {
+                break;
+            };
+            let kind = schemas::raw_kind(tok.kind().0);
+            if kind.is_trivia() {
                 continue;
             }
-            return;
-        }
-        if matches!(kind, SyntaxKind::COMMA | SyntaxKind::R_PAREN) {
-            if !path_buf.is_empty() {
-                let target = if path_buf.as_str() == WARNINGS {
-                    path_buf.clear();
-                    DirectiveTarget::AllWarnings
-                } else {
-                    DirectiveTarget::Named(core::mem::take(path_buf))
-                };
-                out.push(ScopedDirective {
-                    scope,
-                    target,
-                    effect,
-                });
+            if saw_lparen == Flag::Lowered {
+                if kind == SyntaxKind::L_PAREN {
+                    saw_lparen = Flag::Raised;
+                    continue;
+                }
+                return;
             }
-        } else if matches!(
-            kind,
-            SyntaxKind::IDENT | SyntaxKind::COLON | SyntaxKind::COLON2
-        ) {
-            path_buf.push_str(tok.text());
-        } else {
-            break;
+            if matches!(kind, SyntaxKind::COMMA | SyntaxKind::R_PAREN) {
+                if !self.path_buf.0.is_empty() {
+                    let target = if self.path_buf.0.as_str() == WARNINGS {
+                        self.reset_path_buf();
+                        DirectiveTarget::AllWarnings
+                    } else {
+                        DirectiveTarget::Named(core::mem::take(&mut self.path_buf.0))
+                    };
+                    self.out.push(ScopedDirective {
+                        scope,
+                        target,
+                        effect,
+                    });
+                }
+            } else if matches!(
+                kind,
+                SyntaxKind::IDENT | SyntaxKind::COLON | SyntaxKind::COLON2
+            ) {
+                self.path_buf.0.push_str(tok.text());
+            } else {
+                break;
+            }
         }
     }
 }
@@ -204,34 +239,42 @@ pub(in super::super) fn collect_scoped_directives(
         start: Offset::from(0_u32),
         end: Offset::from(u32::from(bom).saturating_add(u32::from(root.0.text_len()))),
     };
-    let mut path_buf = String::with_capacity(64_usize);
+    let mut collector = DirectiveCollector {
+        path_buf: DirectivePathBuf(String::with_capacity(64_usize)),
+        out,
+    };
     let mut stack = Vec::with_capacity(32_usize);
-    stack.push((root, bom, root_span));
-    while let Some((node, child_start, owner_span)) = stack.pop() {
-        let mut cursor = u32::from(child_start);
-        let push_base = stack.len();
-        for child in node.0.children() {
-            let len = u32::from(child.text_len());
-            if let NodeOrToken::Node(green) = child {
-                let kind = schemas::raw_kind(green.kind().0);
-                if kind == SyntaxKind::ATTR {
-                    extract_attr(GreenView(green), owner_span, &mut path_buf, out);
-                } else if schemas::is_leaf_kind(kind) == Flag::Lowered {
-                    let child_span = ByteSpan {
-                        start: Offset::from(cursor),
-                        end: Offset::from(cursor.saturating_add(len)),
-                    };
-                    stack.push((GreenView(green), Offset::from(cursor), child_span));
-                } else {
-                    // Leaf nodes contain no nested attributes.
-                }
+    stack.push(DirectiveFrame {
+        iter: schemas::green_children(root),
+        cursor: bom,
+        owner_span: root_span,
+    });
+    while let Some(frame) = stack.last_mut() {
+        let Some(child) = frame.iter.next() else {
+            drop(stack.pop());
+            continue;
+        };
+        let len = schemas::green_child_len(child);
+        let child_start = frame.cursor;
+        let child_end = Offset::from(u32::from(child_start).saturating_add(u32::from(len)));
+        frame.cursor = child_end;
+        let owner_span = frame.owner_span;
+        if let GreenChild::Node { green, .. } = child {
+            let kind = schemas::raw_kind(green.0.kind().0);
+            if kind == SyntaxKind::ATTR {
+                collector.extract_attr(green, owner_span);
+            } else if schemas::is_leaf_kind(kind) == Flag::Lowered {
+                stack.push(DirectiveFrame {
+                    iter: schemas::green_children(green),
+                    cursor: child_start,
+                    owner_span: ByteSpan {
+                        start: child_start,
+                        end: child_end,
+                    },
+                });
+            } else {
+                // Leaf nodes contain no nested attributes.
             }
-            cursor = cursor.saturating_add(len);
-        }
-        if stack.len() > push_base.saturating_add(1_usize)
-            && let Some(pushed) = stack.get_mut(push_base..)
-        {
-            pushed.reverse();
         }
     }
 }

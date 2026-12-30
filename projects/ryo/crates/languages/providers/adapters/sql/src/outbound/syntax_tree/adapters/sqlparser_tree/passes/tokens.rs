@@ -2,10 +2,11 @@
 
 use super::super::schemas;
 use super::super::types::{
-    LazySqlDirectTokens, NodeLink, SqlLexeme, SqlNodeRecord, TokenIndex, TokenRange,
+    ChildSpanEntry, LazySqlDirectTokens, LexemeCursor, NodeLink, SqlLexeme, SqlNode, SqlNodeRecord,
+    SqlTokenIndex, TokenRange,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::{SyntaxToken, TokenSelection};
-use ryo_language::{ByteSpan, FieldCode, Flag};
+use ryo_language::walk::concepts::syntax_tree::schema::{SyntaxToken, TokenProbe, TokenSelection};
+use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
 
 /// Direct token bucketing cursor over `(nodes, lexemes)`.
 struct TokenBucketer<'a> {
@@ -20,10 +21,10 @@ impl TokenBucketer<'_> {
     fn emit_direct_tokens(
         &mut self,
         owner_span: ByteSpan,
-        first_idx: usize,
-        child_spans: &[(u32, ByteSpan)],
+        first_idx: LexemeCursor,
+        child_spans: &[ChildSpanEntry],
     ) {
-        let mut lex_idx = first_idx;
+        let mut lex_idx = first_idx.0;
         let mut child_idx = 0_usize;
         while let Some(&lex) = self.lexemes.get(lex_idx) {
             if lex.span.start >= owner_span.end {
@@ -35,21 +36,23 @@ impl TokenBucketer<'_> {
             }
             if child_spans
                 .get(child_idx)
-                .is_some_and(|&(_, child)| child.end <= lex.span.start)
+                .is_some_and(|entry| entry.span.end <= lex.span.start)
             {
                 child_idx = child_idx.saturating_add(1_usize);
                 continue;
             }
             if let Some(rest) = child_spans.get(child_idx..) {
                 let covering_prefix =
-                    rest.partition_point(|&(_, child)| child.start <= lex.span.start);
-                if let Some(&(_, furthest)) = covering_prefix
+                    rest.partition_point(|entry| entry.span.start <= lex.span.start);
+                if let Some(furthest) = covering_prefix
                     .checked_sub(1_usize)
                     .and_then(|idx| rest.get(idx))
-                    && lex.span.end <= furthest.end
+                    && lex.span.end <= furthest.span.end
                 {
                     let skip = match self.lexemes.get(lex_idx..) {
-                        Some(tail) => tail.partition_point(|item| item.span.end <= furthest.end),
+                        Some(tail) => {
+                            tail.partition_point(|item| item.span.end <= furthest.span.end)
+                        }
                         None => 0_usize,
                     };
                     lex_idx = lex_idx.saturating_add(skip.max(1_usize));
@@ -72,32 +75,35 @@ pub(in super::super) fn bucket_direct_tokens(
     nodes: &[SqlNodeRecord],
     lexemes: &[SqlLexeme],
 ) -> LazySqlDirectTokens {
-    let mut all_child_spans: Vec<(u32, ByteSpan)> = Vec::with_capacity(nodes.len());
+    let mut all_child_spans: Vec<ChildSpanEntry> = Vec::with_capacity(nodes.len());
     for rec in nodes {
         if rec.span.end > rec.span.start
             && let NodeLink::Node(parent_id) = rec.parent
         {
-            all_child_spans.push((parent_id.0, rec.span));
+            all_child_spans.push(ChildSpanEntry {
+                owner: parent_id,
+                span: rec.span,
+            });
         }
     }
     all_child_spans.sort_unstable_by(|left, right| {
-        left.0
-            .cmp(&right.0)
-            .then_with(|| left.1.start.cmp(&right.1.start))
-            .then_with(|| right.1.end.cmp(&left.1.end))
+        left.owner
+            .cmp(&right.owner)
+            .then_with(|| left.span.start.cmp(&right.span.start))
+            .then_with(|| right.span.end.cmp(&left.span.end))
     });
     let mut write = 0_usize;
-    let mut prev_owner = u32::MAX;
-    let mut max_end = ryo_language::Offset::from(0_u32);
+    let mut prev_owner = SqlNode(u32::MAX);
+    let mut max_end = Offset::from(0_u32);
     for read in 0..all_child_spans.len() {
-        let Some(&(owner, span)) = all_child_spans.get(read) else {
+        let Some(&entry) = all_child_spans.get(read) else {
             break;
         };
-        if owner != prev_owner || span.end > max_end {
-            prev_owner = owner;
-            max_end = span.end;
+        if entry.owner != prev_owner || entry.span.end > max_end {
+            prev_owner = entry.owner;
+            max_end = entry.span.end;
             if let Some(dst) = all_child_spans.get_mut(write) {
-                *dst = (owner, span);
+                *dst = entry;
             }
             write = write.saturating_add(1_usize);
         }
@@ -109,16 +115,16 @@ pub(in super::super) fn bucket_direct_tokens(
         direct_tokens: Vec::with_capacity(lexemes.len()),
     };
     let mut ranges = Vec::with_capacity(nodes.len());
-    let mut lex_hint = 0_usize;
+    let mut lex_hint = LexemeCursor(0_usize);
     let mut span_cursor = 0_usize;
     for (owner_idx, rec) in nodes.iter().enumerate() {
-        let owner_u32 = schemas::checked_u32(owner_idx);
+        let owner_id = SqlNode(schemas::checked_u32(owner_idx));
         let rest_spans = match all_child_spans.get(span_cursor..) {
             Some(tail) => tail,
             None => &[],
         };
-        let span_end = span_cursor
-            .saturating_add(rest_spans.partition_point(|&(owner, _)| owner <= owner_u32));
+        let span_end =
+            span_cursor.saturating_add(rest_spans.partition_point(|entry| entry.owner <= owner_id));
         let owner_children = match all_child_spans.get(span_cursor..span_end) {
             Some(slice) => slice,
             None => &[],
@@ -134,8 +140,8 @@ pub(in super::super) fn bucket_direct_tokens(
         }
         let tok_end = schemas::checked_u32(bucketer.direct_tokens.len());
         ranges.push(TokenRange {
-            start: TokenIndex(tok_start),
-            end: TokenIndex(tok_end),
+            start: SqlTokenIndex(tok_start),
+            end: SqlTokenIndex(tok_end),
         });
     }
     LazySqlDirectTokens {
@@ -155,7 +161,11 @@ pub(in super::super) fn filter_slice(
         return;
     }
     for &tok in slice {
-        if selection.accepts(tok.kind, tok.significance) == Flag::Raised {
+        if selection[TokenProbe {
+            kind: tok.kind,
+            significance: tok.significance,
+        }] == Flag::Raised
+        {
             out.push(tok);
         }
     }
@@ -168,7 +178,11 @@ pub(in super::super) fn push_lexemes(
     out: &mut Vec<SyntaxToken>,
 ) {
     for &lex in lexemes {
-        if selection.accepts(lex.kind, lex.significance) == Flag::Raised {
+        if selection[TokenProbe {
+            kind: lex.kind,
+            significance: lex.significance,
+        }] == Flag::Raised
+        {
             out.push(SyntaxToken {
                 kind: lex.kind,
                 field: FieldCode::NO_FIELD,
@@ -200,7 +214,11 @@ pub(in super::super) fn push_span_lexemes(
         if lex.span.start < span.start || lex.span.end > span.end {
             continue;
         }
-        if selection.accepts(lex.kind, lex.significance) == Flag::Raised {
+        if selection[TokenProbe {
+            kind: lex.kind,
+            significance: lex.significance,
+        }] == Flag::Raised
+        {
             out.push(SyntaxToken {
                 kind: lex.kind,
                 field: FieldCode::NO_FIELD,
@@ -213,10 +231,11 @@ pub(in super::super) fn push_span_lexemes(
 
 /// Locate the first lexeme with `span.end > target` using `hint` for O(1) monotonic preorder lookups.
 #[inline]
-fn find_first_lexeme(lexemes: &[SqlLexeme], hint: usize, target: ryo_language::Offset) -> usize {
-    if hint < lexemes.len() && lexemes.get(hint).is_some_and(|lex| lex.span.end <= target) {
-        let mut cursor = hint;
-        let limit = hint.saturating_add(16_usize).min(lexemes.len());
+fn find_first_lexeme(lexemes: &[SqlLexeme], hint: LexemeCursor, target: Offset) -> LexemeCursor {
+    let start = hint.0;
+    if start < lexemes.len() && lexemes.get(start).is_some_and(|lex| lex.span.end <= target) {
+        let mut cursor = start;
+        let limit = start.saturating_add(16_usize).min(lexemes.len());
         while cursor < limit
             && lexemes
                 .get(cursor)
@@ -225,19 +244,21 @@ fn find_first_lexeme(lexemes: &[SqlLexeme], hint: usize, target: ryo_language::O
             cursor = cursor.saturating_add(1_usize);
         }
         if cursor < limit || cursor == lexemes.len() {
-            return cursor;
+            return LexemeCursor(cursor);
         }
         if let Some(rest) = lexemes.get(cursor..) {
-            return cursor.saturating_add(rest.partition_point(|lex| lex.span.end <= target));
+            return LexemeCursor(
+                cursor.saturating_add(rest.partition_point(|lex| lex.span.end <= target)),
+            );
         }
-        return cursor;
+        return LexemeCursor(cursor);
     }
-    if hint > 0_usize
+    if start > 0_usize
         && lexemes
-            .get(hint.saturating_sub(1_usize))
+            .get(start.saturating_sub(1_usize))
             .is_some_and(|lex| lex.span.end <= target)
     {
         return hint;
     }
-    lexemes.partition_point(|lex| lex.span.end <= target)
+    LexemeCursor(lexemes.partition_point(|lex| lex.span.end <= target))
 }

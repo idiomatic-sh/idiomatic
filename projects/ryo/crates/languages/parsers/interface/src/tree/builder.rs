@@ -7,9 +7,18 @@ use super::schema::{
     SourceOffset,
 };
 use super::types::{
-    BufferCapacity, FlatNode, FlatTree, FlatTreeBuilder, NodeCount, OpenFrame, OpenNodeHandle,
-    ParserSource, SiblingLink, SiblingPosition, SourceSpan, ValidatedFlatTree,
+    BufferCapacity, BuilderOpenFrame, FlatNode, FlatTree, FlatTreeBuilder, NodeCount,
+    OpenNodeHandle, ParserSource, SiblingLink, SiblingPosition, SourceSpan, ValidatedFlatTree,
 };
+
+/// Popped builder frame location and finalized exclusive subtree end index.
+#[derive(Clone, Copy, Debug)]
+struct PoppedFrame {
+    /// Slice slot of the closed branch node.
+    pos: NodeCount,
+    /// Exclusive preorder index marking the end of the closed node's subtree.
+    subtree_end: NodeIndex,
+}
 
 impl<K, F> FlatTreeBuilder<K, F>
 where
@@ -266,16 +275,16 @@ where
             next_index,
             position,
         ));
-        self.frames.push(OpenFrame {
+        self.frames.push(BuilderOpenFrame {
             index,
             last_child: SiblingLink::None,
         });
         Ok(OpenNodeHandle { index })
     }
 
-    /// Pop and verify the innermost open frame matches `handle`, returning `(pos, subtree_end)`.
+    /// Pop and verify the innermost open frame matches `handle`, returning its slice slot and `subtree_end`.
     #[inline]
-    fn pop_open_frame(&mut self, handle: OpenNodeHandle) -> Result<(usize, NodeIndex), ParseError> {
+    fn pop_open_frame(&mut self, handle: OpenNodeHandle) -> Result<PoppedFrame, ParseError> {
         let Some(frame) = self.frames.pop() else {
             return Err(ParseError::UnbalancedBuilderFrame {
                 expected: u32::from(NodeIndex::ROOT),
@@ -290,8 +299,8 @@ where
             });
         }
         let subtree_end = NodeIndex::try_from(self.nodes.len())?;
-        let pos = constants::node_index_to_usize(handle.index)?;
-        Ok((pos, subtree_end))
+        let pos = NodeCount::from(constants::node_index_to_usize(handle.index)?);
+        Ok(PoppedFrame { pos, subtree_end })
     }
 
     /// Close the innermost open branch node, patching its exclusive `end` offset and `subtree_end` in O(1).
@@ -305,10 +314,10 @@ where
         handle: OpenNodeHandle,
         end: SourceOffset,
     ) -> Result<NodeIndex, ParseError> {
-        let (pos, subtree_end) = self.pop_open_frame(handle)?;
-        if let Some(node) = self.nodes.get_mut(pos) {
+        let popped = self.pop_open_frame(handle)?;
+        if let Some(node) = self.nodes.get_mut(usize::from(popped.pos)) {
             node.end = end;
-            node.subtree_end = subtree_end;
+            node.subtree_end = popped.subtree_end;
         }
         if self.frames.is_empty() && self.frames.capacity() > DEFAULT_WALK_STACK_CAPACITY {
             self.frames.shrink_to(DEFAULT_WALK_STACK_CAPACITY);
@@ -327,11 +336,11 @@ where
         handle: OpenNodeHandle,
         span: SourceSpan,
     ) -> Result<NodeIndex, ParseError> {
-        let (pos, subtree_end) = self.pop_open_frame(handle)?;
-        if let Some(node) = self.nodes.get_mut(pos) {
+        let popped = self.pop_open_frame(handle)?;
+        if let Some(node) = self.nodes.get_mut(usize::from(popped.pos)) {
             node.start = span.start;
             node.end = span.end;
-            node.subtree_end = subtree_end;
+            node.subtree_end = popped.subtree_end;
         }
         if self.frames.is_empty() && self.frames.capacity() > DEFAULT_WALK_STACK_CAPACITY {
             self.frames.shrink_to(DEFAULT_WALK_STACK_CAPACITY);

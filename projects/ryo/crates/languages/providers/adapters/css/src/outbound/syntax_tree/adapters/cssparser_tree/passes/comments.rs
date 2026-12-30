@@ -1,23 +1,17 @@
 //! Lazy raw comment extraction and CSS logical-line continuation resolution.
 
-use super::super::constants::{COMMENT_CLOSE, COMMENT_OPEN};
+use super::super::constants::{COMMENT_CLOSE, COMMENT_OPEN, EMPTY_SUFFIX};
 use super::super::schemas;
 use super::super::types::{CssSource, SourcePos};
-use cssparser::{Parser, Token};
+use cssparser::Token;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::{ByteSpan, Flag, Offset};
-
-/// Construct one bounded `cssparser::Parser` over a source slice.
-#[inline]
-fn make_parser(slice: &str) -> Parser<'_> {
-    Parser::new(slice)
-}
 
 /// Collect every CSS `/* ... */` comment in byte order using an iterative `cssparser` scan.
 pub(in super::super) fn collect_comments(source: CssSource<'_>, bom: Offset) -> Box<[RawComment]> {
     let mut out = Vec::with_capacity(8_usize);
     let mut shift = SourcePos(0);
-    let mut parser = make_parser(source.0);
+    let mut parser = schemas::make_parser(source.0);
     loop {
         let local_start = schemas::parser_pos(&parser);
         let Ok(token) = parser.next_including_whitespace_and_comments().cloned() else {
@@ -38,7 +32,7 @@ pub(in super::super) fn collect_comments(source: CssSource<'_>, bom: Offset) -> 
                 let Some(rest) = source.0.get(shift.0..) else {
                     break;
                 };
-                parser = make_parser(rest);
+                parser = schemas::make_parser(rest);
             }
             Token::Ident(_)
             | Token::AtKeyword(_)
@@ -82,7 +76,7 @@ fn make_raw_comment(
         start: schemas::file_offset(bom, start),
         end: schemas::file_offset(bom, end),
     };
-    let mut raw = "";
+    let mut raw = EMPTY_SUFFIX;
     if let Some(slice) = source.0.get(start.0..end.0) {
         raw = slice;
     }
@@ -95,7 +89,7 @@ fn make_raw_comment(
     {
         inner_end = inner_end.saturating_sub(COMMENT_CLOSE.len());
     }
-    let mut inner = "";
+    let mut inner = EMPTY_SUFFIX;
     if let Some(slice) = source.0.get(inner_start..inner_end) {
         inner = slice;
     }
@@ -119,11 +113,9 @@ pub(in super::super) fn logical_line_end(
     bom: Offset,
     offset: Offset,
 ) -> Offset {
-    let bom_shift = usize::try_from(u32::from(bom)).unwrap_or(0);
+    let bom_shift = schemas::u32_to_usize(u32::from(bom));
     let bytes = source.0.as_bytes();
-    let mut cursor = usize::try_from(u32::from(offset))
-        .unwrap_or(0)
-        .saturating_sub(bom_shift);
+    let mut cursor = schemas::u32_to_usize(u32::from(offset)).saturating_sub(bom_shift);
     if cursor >= bytes.len() {
         return offset;
     }

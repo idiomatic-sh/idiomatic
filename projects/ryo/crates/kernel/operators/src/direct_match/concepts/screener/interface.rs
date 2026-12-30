@@ -3,13 +3,11 @@
 use super::types::{
     ActiveScreenView, ExcludePlan, LexicalRootPlan, ScreenerScratch, TokenRootPlan,
 };
-use crate::direct_match::schema::{
-    DirectHit, DirectProgram, FileContext, FileScreenFlags, SourceBytes,
-};
+use crate::direct_match::concepts::vm_ir::schema::SourceBytes;
+use crate::direct_match::schema::{DirectHit, DirectProgram, FileContext, FileScreenFlags};
 use ryo_language::Flag;
-use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, SyntaxTreeServicePort,
-};
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 
 /// Per-file table preparation session borrowing one stateless screener, worker scratch, and live tree.
 pub trait ScreenerTableSessionServicePort {
@@ -25,11 +23,27 @@ pub trait ScreenerTableSessionServicePort {
     ) -> ExcludePlan;
 }
 
+/// Per-file lexical table preparation session borrowing one stateless screener, worker scratch, and lexical file.
+pub trait ScreenerLexicalSessionServicePort {
+    /// Filter admitted clauses against the lexical file's token-kind masks and compute flat token selection.
+    fn prepare_lexical_tables(
+        &mut self,
+        program: &DirectProgram,
+        source: SourceBytes<'_>,
+    ) -> LexicalRootPlan;
+}
+
 /// Stateless screener evaluating pre-parse gates and preparing per-file active tables in `ScreenerScratch`.
 pub trait ScreenerServicePort {
     /// Per-file session handle borrowing `&'a Self`, `&'a mut ScreenerScratch`, and `&'a T`.
     type TableSession<'a, T: SyntaxTreeServicePort + 'a>: ScreenerTableSessionServicePort
         + From<(&'a Self, &'a mut ScreenerScratch, &'a T)>
+    where
+        Self: 'a;
+
+    /// Per-file lexical session handle borrowing `&'a Self`, `&'a mut ScreenerScratch`, and `&'a L`.
+    type LexicalSession<'a, L: LexicalFileServicePort + 'a>: ScreenerLexicalSessionServicePort
+        + From<(&'a Self, &'a mut ScreenerScratch, &'a L)>
     where
         Self: 'a;
 
@@ -66,15 +80,4 @@ pub trait ScreenerServicePort {
         program: &DirectProgram,
         hits: &[DirectHit],
     ) -> Flag;
-
-    /// Filter admitted clauses against `lexical`'s token-kind masks and compute flat token selection.
-    fn prepare_lexical_tables<L>(
-        &self,
-        scratch: &mut ScreenerScratch,
-        lexical: &L,
-        program: &DirectProgram,
-        source: SourceBytes<'_>,
-    ) -> LexicalRootPlan
-    where
-        L: LexicalFileServicePort;
 }

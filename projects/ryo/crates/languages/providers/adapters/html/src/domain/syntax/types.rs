@@ -1,11 +1,10 @@
 //! HTML5 `Kind` vocabulary and file dialect recognition.
 
+use super::constants::HTML_EXTENSIONS;
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::NameText;
-use std::ffi::OsStr;
-use std::path::Path;
 
 /// Every element kind in an HTML5 syntax tree: AST production, lexical token, or whitespace extra.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -36,14 +35,16 @@ impl From<NameText<'_>> for HtmlDialect {
             return Self::Unsupported;
         }
         let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
-        let path = Path::new(base);
-        let ext = path.extension().and_then(OsStr::to_str);
-        if ext.is_some_and(|item| {
-            item.eq_ignore_ascii_case("html")
-                || item.eq_ignore_ascii_case("htm")
-                || item.eq_ignore_ascii_case("xhtml")
-                || item.eq_ignore_ascii_case("shtml")
-        }) {
+        let Some((stem, ext)) = base.rsplit_once('.') else {
+            return Self::Unsupported;
+        };
+        if stem.is_empty() {
+            return Self::Unsupported;
+        }
+        if HTML_EXTENSIONS
+            .iter()
+            .any(|candidate| ext.eq_ignore_ascii_case(candidate))
+        {
             Self::Html
         } else {
             Self::Unsupported

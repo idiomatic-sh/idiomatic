@@ -2,11 +2,16 @@
 
 use crate::domain::syntax::interface::SyntaxServicePort;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use crate::outbound::syntax_tree::types::SessionState;
+use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    ProviderCapabilities, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::types::{
+    ProviderIdentity, TreeSessionContext,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 use ryo_language::{Instruments, NameText, SyntaxAcceptance};
@@ -43,14 +48,14 @@ pub(super) struct TreeSessionService<'a, W: SyntaxTreeProviderServicePort, C> {
     consumer: &'a mut C,
 }
 
-impl<'a, W: SyntaxTreeProviderServicePort, C> From<(&'a W, &'a mut C, &'a mut W::Storage)>
+impl<'a, W: SyntaxTreeProviderServicePort, C> From<(&'a W, TreeSessionContext<'a, C, W::Storage>)>
     for TreeSessionService<'a, W, C>
 {
-    fn from((worker, consumer, storage): (&'a W, &'a mut C, &'a mut W::Storage)) -> Self {
+    fn from((worker, context): (&'a W, TreeSessionContext<'a, C, W::Storage>)) -> Self {
         Self {
-            storage,
+            storage: context.storage,
             worker,
-            consumer,
+            consumer: context.consumer,
         }
     }
 }
@@ -83,8 +88,8 @@ where
         self.tree.capabilities()
     }
 
-    fn provider_identity(&self) -> String {
-        self.tree.provider_identity()
+    fn provider_identity(&self) -> ProviderIdentity {
+        ProviderIdentity::from(self.tree.provider_identity())
     }
 
     type Session<'a, C: TreeConsumerServicePort + 'a>
@@ -106,7 +111,13 @@ where
         file: NameText<'_>,
         source: ByteSlice<'_>,
     ) -> Result<SyntaxAcceptance, WalkError> {
-        Tr::Session::from((&self.worker.tree, &mut *self.consumer, &mut *self.storage))
-            .open_tree(file, source)
+        Tr::Session::from((
+            &self.worker.tree,
+            SessionState {
+                consumer: &mut *self.consumer,
+                storage: &mut *self.storage,
+            },
+        ))
+        .open_tree(file, source)
     }
 }

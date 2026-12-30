@@ -1,195 +1,156 @@
 //! Descendant (`contains`) axis adapter with grammar `skip_mask`, `Outside` stops, and needle pre-filters.
 
 use super::super::constants::UNRESOLVED_FI;
-use super::super::types::{
-    AncDelta, AxisEval, AxisStep, Cand, DescCtx, DescWorkItem, MatchFlow, SlotLookup, VmRun,
-};
-use super::{MatcherCore, cache, descendant_keyed, local};
-use crate::direct_match::concepts::vm_ir::ops::{DescAxisData, DescLowerBound, DescUpperBound};
+use super::super::interface::MatcherServicePort;
+use super::super::schema::{AncDelta, AxisStep, BoundSlotLookup, DescCtx, DescWorkItem, MatchFlow};
+use super::super::types::{AxisEval, Cand, DescKeyedEntry, DescSpanWindow, VmRun};
+use super::{MatcherSessionService, anc_counts, local};
 use crate::direct_match::concepts::vm_ir::schema::{DynNeedleTarget, NeedleSlot, SibKeyMode};
+use crate::direct_match::concepts::vm_ops::schema::{DescAxisData, DescLowerBound, DescUpperBound};
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, TokenSelection};
-use ryo_language::{ByteSpan, Count, Flag, KindBits, Offset};
+use ryo_language::{ByteSpan, Count, Flag, Offset};
 use ryo_plan::pattern_plan::types::MatchElement;
 
-/// Resolved byte-offset window pruning descendant traversal.
-#[derive(Clone, Copy)]
-enum DescBounds {
-    /// Window is unsatisfiable (empty); skip descent entirely.
-    Empty,
-    /// Valid inclusive `[min_end_req, max_start_allowed]` pruning window.
-    Window {
-        /// Minimum allowed `span.end` byte offset.
-        min_end_req: u32,
-        /// Maximum allowed `span.start` byte offset.
-        max_start_allowed: u32,
-    },
-}
-
-/// Return `Flag::Raised` when `stops` is non-empty and contains `kind`.
-#[inline]
-pub(super) fn stops_contain(stops: &[KindBits], kind: KindBits) -> Flag {
-    for &stop_kind in stops {
-        if stop_kind == kind {
-            return Flag::Raised;
-        }
-    }
-    Flag::Lowered
-}
-
-/// Resolve lower/upper byte-offset pruning bounds from bound capture slots.
-fn resolve_desc_bounds<T>(
-    session_svc: &MatcherCore<'_, T>,
-    facts: NodeFacts,
-    spec: &DescAxisData,
-) -> DescBounds
+impl<Owner, T> MatcherSessionService<'_, Owner, T>
 where
+    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
-    let min_end_req = match spec.min_bound {
-        DescLowerBound::Unbounded => 0_u32,
-        DescLowerBound::AfterStart(slot) => match session_svc.state.find_slot_for_pruning(slot) {
-            SlotLookup::Found(bound) => bound.start.0.saturating_add(1),
-            SlotLookup::Absent => 0_u32,
-        },
-        DescLowerBound::AtLeastStart(slot) => match session_svc.state.find_slot_for_pruning(slot) {
-            SlotLookup::Found(bound) => bound.start.0,
-            SlotLookup::Absent => 0_u32,
-        },
-        DescLowerBound::AtLeastEnd(slot) => match session_svc.state.find_slot_for_pruning(slot) {
-            SlotLookup::Found(bound) => bound.end.0,
-            SlotLookup::Absent => 0_u32,
-        },
-    };
-    let max_start_allowed = match spec.max_bound {
-        DescUpperBound::Unbounded => u32::MAX,
-        DescUpperBound::BeforeStart(slot) => match session_svc.state.find_slot_for_pruning(slot) {
-            SlotLookup::Found(bound) => {
-                let Some(prev) = bound.start.0.checked_sub(1) else {
-                    return DescBounds::Empty;
-                };
-                prev
-            }
-            SlotLookup::Absent => u32::MAX,
-        },
-        DescUpperBound::AtMostStart(slot) => match session_svc.state.find_slot_for_pruning(slot) {
-            SlotLookup::Found(bound) => bound.start.0,
-            SlotLookup::Absent => u32::MAX,
-        },
-        DescUpperBound::BeforeEnd(slot) => match session_svc.state.find_slot_for_pruning(slot) {
-            SlotLookup::Found(bound) => {
-                let Some(prev) = bound.end.0.checked_sub(1) else {
-                    return DescBounds::Empty;
-                };
-                prev
-            }
-            SlotLookup::Absent => u32::MAX,
-        },
-    };
-    if facts.span.end.0 < min_end_req
-        || facts.span.start.0 > max_start_allowed
-        || min_end_req > max_start_allowed.saturating_add(1)
-    {
-        return DescBounds::Empty;
-    }
-    DescBounds::Window {
-        min_end_req,
-        max_start_allowed,
-    }
-}
-
-/// Evaluate static and dynamic needle pre-filters before entering descendant DFS.
-pub(super) fn check_desc_needles<T>(
-    session_svc: &MatcherCore<'_, T>,
-    run: &VmRun<'_, '_, T::Node>,
-    facts: NodeFacts,
-    spec: &DescAxisData,
-    min_end_req: u32,
-    max_start_allowed: u32,
-) -> Result<Flag, WalkError>
-where
-    T: SyntaxTreeServicePort,
-{
-    if let NeedleSlot::At(idx) = spec.needles_idx {
-        let needles = run
-            .prog
-            .needles
-            .get(usize::from(idx))
-            .ok_or(WalkError::Library)?;
-        if local::needles_ok(needles, local::slice_of(run.step.source, facts.span)?)
-            == Flag::Lowered
-        {
-            return Ok(Flag::Lowered);
-        }
-    }
-    let (needle_slot, clamp_upper) = match spec.dyn_needle {
-        DynNeedleTarget::Absent => return Ok(Flag::Raised),
-        DynNeedleTarget::Root(slot) => (slot, Flag::Raised),
-        DynNeedleTarget::Nested(slot) => (slot, Flag::Lowered),
-    };
-    if let SlotLookup::Found(bound) = session_svc.state.find_slot_for_pruning(needle_slot) {
-        let needle = local::slice_of(
-            run.step.source,
-            ByteSpan {
-                start: bound.start,
-                end: bound.end,
+    /// Resolve lower/upper byte-offset pruning bounds from bound capture slots.
+    fn resolve_desc_bounds(&self, facts: NodeFacts, spec: &DescAxisData) -> DescSpanWindow {
+        let min_end_req = match spec.min_bound {
+            DescLowerBound::Unbounded => 0_u32,
+            DescLowerBound::AfterStart(slot) => match self.state.find_slot_for_pruning(slot) {
+                BoundSlotLookup::Found(bound) => bound.start.0.saturating_add(1),
+                BoundSlotLookup::Absent => 0_u32,
             },
-        )?;
-        if !needle.0.is_empty() {
-            let lo = facts.span.start.0.max(min_end_req);
-            let hi = if clamp_upper == Flag::Raised {
-                let needle_len = u32::try_from(needle.0.len()).unwrap_or(u32::MAX);
-                facts
-                    .span
-                    .end
-                    .0
-                    .min(max_start_allowed.saturating_add(needle_len))
-            } else {
-                facts.span.end.0
-            };
-            if lo > hi {
+            DescLowerBound::AtLeastStart(slot) => match self.state.find_slot_for_pruning(slot) {
+                BoundSlotLookup::Found(bound) => bound.start.0,
+                BoundSlotLookup::Absent => 0_u32,
+            },
+            DescLowerBound::AtLeastEnd(slot) => match self.state.find_slot_for_pruning(slot) {
+                BoundSlotLookup::Found(bound) => bound.end.0,
+                BoundSlotLookup::Absent => 0_u32,
+            },
+        };
+        let max_start_allowed = match spec.max_bound {
+            DescUpperBound::Unbounded => u32::MAX,
+            DescUpperBound::BeforeStart(slot) => match self.state.find_slot_for_pruning(slot) {
+                BoundSlotLookup::Found(bound) => {
+                    let Some(prev) = bound.start.0.checked_sub(1) else {
+                        return DescSpanWindow::Empty;
+                    };
+                    prev
+                }
+                BoundSlotLookup::Absent => u32::MAX,
+            },
+            DescUpperBound::AtMostStart(slot) => match self.state.find_slot_for_pruning(slot) {
+                BoundSlotLookup::Found(bound) => bound.start.0,
+                BoundSlotLookup::Absent => u32::MAX,
+            },
+            DescUpperBound::BeforeEnd(slot) => match self.state.find_slot_for_pruning(slot) {
+                BoundSlotLookup::Found(bound) => {
+                    let Some(prev) = bound.end.0.checked_sub(1) else {
+                        return DescSpanWindow::Empty;
+                    };
+                    prev
+                }
+                BoundSlotLookup::Absent => u32::MAX,
+            },
+        };
+        if facts.span.end.0 < min_end_req
+            || facts.span.start.0 > max_start_allowed
+            || min_end_req > max_start_allowed.saturating_add(1)
+        {
+            return DescSpanWindow::Empty;
+        }
+        DescSpanWindow::Window {
+            min_end_req: Offset(min_end_req),
+            max_start_allowed: Offset(max_start_allowed),
+        }
+    }
+
+    /// Evaluate static and dynamic needle pre-filters before entering descendant DFS.
+    pub(super) fn check_desc_needles(
+        &self,
+        run: &VmRun<'_, '_, T::Node>,
+        facts: NodeFacts,
+        spec: &DescAxisData,
+        min_end_req: Offset,
+        max_start_allowed: Offset,
+    ) -> Result<Flag, WalkError> {
+        if let NeedleSlot::At(idx) = spec.needles_idx {
+            let needles = run
+                .prog
+                .needles
+                .get(usize::from(idx))
+                .ok_or(WalkError::Library)?;
+            if local::needles_ok(needles, local::slice_of(run.step.source, facts.span)?)
+                == Flag::Lowered
+            {
                 return Ok(Flag::Lowered);
             }
-            let hay = local::slice_of(
+        }
+        let (needle_slot, clamp_upper) = match spec.dyn_needle {
+            DynNeedleTarget::Absent => return Ok(Flag::Raised),
+            DynNeedleTarget::Root(slot) => (slot, Flag::Raised),
+            DynNeedleTarget::Nested(slot) => (slot, Flag::Lowered),
+        };
+        if let BoundSlotLookup::Found(bound) = self.state.find_slot_for_pruning(needle_slot) {
+            let needle = local::slice_of(
                 run.step.source,
                 ByteSpan {
-                    start: Offset(lo),
-                    end: Offset(hi),
+                    start: bound.start,
+                    end: bound.end,
                 },
             )?;
-            if memchr::memmem::find(hay.0, needle.0).is_none() {
-                return Ok(Flag::Lowered);
+            if !needle.0.is_empty() {
+                let lo = facts.span.start.0.max(min_end_req.0);
+                let hi = if clamp_upper == Flag::Raised {
+                    match u32::try_from(needle.0.len()) {
+                        Ok(needle_len) => facts
+                            .span
+                            .end
+                            .0
+                            .min(max_start_allowed.0.saturating_add(needle_len)),
+                        Err(_) => facts.span.end.0,
+                    }
+                } else {
+                    facts.span.end.0
+                };
+                if lo > hi {
+                    return Ok(Flag::Lowered);
+                }
+                let hay = local::slice_of(
+                    run.step.source,
+                    ByteSpan {
+                        start: Offset(lo),
+                        end: Offset(hi),
+                    },
+                )?;
+                if memchr::memmem::find(hay.0, needle.0).is_none() {
+                    return Ok(Flag::Lowered);
+                }
             }
         }
+        Ok(Flag::Raised)
     }
-    Ok(Flag::Raised)
-}
 
-/// Borrowed execution stage for `descendant.rs`.
-pub(super) struct DescendantStage<'m, S> {
-    /// Borrowed matcher session service.
-    pub(super) svc: &'m mut S,
-}
-
-impl<T> DescendantStage<'_, MatcherCore<'_, T>>
-where
-    T: SyntaxTreeServicePort,
-{
     /// Push direct children of `node` onto `desc_stack` in reverse order for exact preorder traversal.
     #[inline]
     pub(super) fn push_children_reversed(&mut self, node: T::Node) {
-        let node_base = self.svc.state.nodes_buf.len();
-        self.svc.tree.children(node, &mut self.svc.state.nodes_buf);
-        let node_end = self.svc.state.nodes_buf.len();
-        if let Some(children) = self.svc.state.nodes_buf.get(node_base..node_end) {
-            self.svc
-                .state
+        let node_base = Count(self.state.nodes_buf.len());
+        self.tree.children(node, &mut self.state.nodes_buf);
+        let node_end = self.state.nodes_buf.len();
+        if let Some(children) = self.state.nodes_buf.get(node_base.0..node_end) {
+            self.state
                 .desc_stack
                 .extend(children.iter().rev().copied().map(DescWorkItem::Visit));
         }
-        self.svc.state.truncate_nodes_buf(node_base);
+        self.state.truncate_nodes_buf(node_base);
     }
 
     /// Evaluate direct lexical tokens of `owner_frame` during descendant DFS.
@@ -199,28 +160,26 @@ where
         owner_frame: AncestorFrame<T::Node>,
         dctx: &DescCtx<'_>,
     ) -> Result<AxisStep, WalkError> {
-        let tok_base = super::axes::AxesStage { svc: self.svc }
-            .load_toks(axis.run.step, owner_frame.node, dctx.selection)
-            .0;
-        let tok_end = self.svc.state.toks_buf.len();
+        let tok_base = self.load_toks(axis.run.step, owner_frame.node, dctx.selection);
+        let tok_end = self.state.toks_buf.len();
         let mut step_out = AxisStep::More;
-        for idx in tok_base..tok_end {
-            let Some(&tok) = self.svc.state.toks_buf.get(idx) else {
+        for idx in tok_base.0..tok_end {
+            let Some(&tok) = self.state.toks_buf.get(idx) else {
                 break;
             };
-            if tok.span.end.0 < dctx.min_end_req || tok.span.start.0 > dctx.max_start_allowed {
+            if tok.span.end < dctx.min_end_req || tok.span.start > dctx.max_start_allowed {
                 continue;
             }
             if local::kind_filter_matches(dctx.kinds, tok.kind) == Flag::Lowered {
                 continue;
             }
-            let res = super::session::SessionStage { svc: self.svc }.step_cand(
+            let res = self.step_cand(
                 axis,
                 Cand::Token {
                     owner: owner_frame,
                     token: tok,
-                    fi: Count(idx - tok_base),
-                    pos: Count(idx - tok_base),
+                    fi: Count(idx - tok_base.0),
+                    pos: Count(idx - tok_base.0),
                 },
             )?;
             if res != AxisStep::More {
@@ -228,7 +187,7 @@ where
                 break;
             }
         }
-        self.svc.state.truncate_toks_buf(tok_base);
+        self.state.truncate_toks_buf(tok_base);
         Ok(step_out)
     }
 
@@ -240,20 +199,20 @@ where
         child: T::Node,
         dctx: &DescCtx<'_>,
     ) -> Result<AxisStep, WalkError> {
-        let child_kind = self.svc.tree.node_kind(child);
-        if stops_contain(dctx.stops, child_kind) == Flag::Raised {
+        let child_kind = self.tree.node_kind(child);
+        if local::stops_contain(dctx.stops, child_kind) == Flag::Raised {
             return Ok(AxisStep::More);
         }
-        let child_leaf = self.svc.tree.is_leaf(child);
+        let child_leaf = self.tree.is_leaf(child);
         if child_leaf == Flag::Raised || dctx.skip_mask[child_kind] == Flag::Raised {
             if local::kind_filter_matches(dctx.kinds, child_kind) == Flag::Raised {
-                let child_facts = self.svc.tree.node(child);
-                if child_facts.span.end.0 < dctx.min_end_req
-                    || child_facts.span.start.0 > dctx.max_start_allowed
+                let child_facts = self.tree.node(child);
+                if child_facts.span.end < dctx.min_end_req
+                    || child_facts.span.start > dctx.max_start_allowed
                 {
                     return Ok(AxisStep::More);
                 }
-                return super::session::SessionStage { svc: self.svc }.step_cand(
+                return self.step_cand(
                     axis,
                     Cand::Node {
                         node: child,
@@ -264,14 +223,14 @@ where
             }
             return Ok(AxisStep::More);
         }
-        let child_facts = self.svc.tree.node(child);
-        if child_facts.span.end.0 < dctx.min_end_req
-            || child_facts.span.start.0 > dctx.max_start_allowed
+        let child_facts = self.tree.node(child);
+        if child_facts.span.end < dctx.min_end_req
+            || child_facts.span.start > dctx.max_start_allowed
         {
             return Ok(AxisStep::More);
         }
         if local::kind_filter_matches(dctx.kinds, child_facts.kind) == Flag::Raised {
-            let res = super::session::SessionStage { svc: self.svc }.step_cand(
+            let res = self.step_cand(
                 axis,
                 Cand::Node {
                     node: child,
@@ -287,12 +246,12 @@ where
             node: child,
             kind: child_facts.kind,
         });
-        cache::anc_counts_add_kind(
-            &mut self.svc.state.anc_query_counts,
+        anc_counts::anc_counts_add_kind(
+            &mut self.state.anc_query_counts,
             axis.run.anc_count_queries,
             child_facts.kind,
         )?;
-        self.svc.state.desc_stack.push(DescWorkItem::Leave);
+        self.state.desc_stack.push(DescWorkItem::Leave);
         self.push_children_reversed(child);
         Ok(AxisStep::More)
     }
@@ -305,19 +264,19 @@ where
         child: T::Node,
         dctx: &DescCtx<'_>,
     ) -> Result<AxisStep, WalkError> {
-        let child_facts = self.svc.tree.node(child);
-        if child_facts.span.end.0 < dctx.min_end_req
-            || child_facts.span.start.0 > dctx.max_start_allowed
+        let child_facts = self.tree.node(child);
+        if child_facts.span.end < dctx.min_end_req
+            || child_facts.span.start > dctx.max_start_allowed
         {
             return Ok(AxisStep::More);
         }
-        if stops_contain(dctx.stops, child_facts.kind) == Flag::Raised {
+        if local::stops_contain(dctx.stops, child_facts.kind) == Flag::Raised {
             return Ok(AxisStep::More);
         }
         if dctx.element != MatchElement::Token
             && local::kind_filter_matches(dctx.kinds, child_facts.kind) == Flag::Raised
         {
-            let res = super::session::SessionStage { svc: self.svc }.step_cand(
+            let res = self.step_cand(
                 axis,
                 Cand::Node {
                     node: child,
@@ -329,47 +288,45 @@ where
                 return Ok(res);
             }
         }
-        let is_leaf = self.svc.tree.is_leaf(child);
+        let is_leaf = self.tree.is_leaf(child);
         let owner_frame = AncestorFrame {
             node: child,
             kind: child_facts.kind,
         };
         axis.run.step.extra_ancestors.push(owner_frame);
-        cache::anc_counts_add_kind(
-            &mut self.svc.state.anc_query_counts,
+        anc_counts::anc_counts_add_kind(
+            &mut self.state.anc_query_counts,
             axis.run.anc_count_queries,
             owner_frame.kind,
         )?;
-        self.svc.state.desc_stack.push(DescWorkItem::Leave);
-        let tok_base = super::axes::AxesStage { svc: self.svc }
-            .load_toks(axis.run.step, owner_frame.node, dctx.selection)
-            .0;
-        let tok_end = self.svc.state.toks_buf.len();
+        self.state.desc_stack.push(DescWorkItem::Leave);
+        let tok_base = self.load_toks(axis.run.step, owner_frame.node, dctx.selection);
+        let tok_end = self.state.toks_buf.len();
         let mut tok_step = AxisStep::More;
-        for idx in tok_base..tok_end {
-            let Some(&tok) = self.svc.state.toks_buf.get(idx) else {
+        for idx in tok_base.0..tok_end {
+            let Some(&tok) = self.state.toks_buf.get(idx) else {
                 break;
             };
-            if tok.span.end.0 < dctx.min_end_req || tok.span.start.0 > dctx.max_start_allowed {
+            if tok.span.end < dctx.min_end_req || tok.span.start > dctx.max_start_allowed {
                 continue;
             }
             if local::kind_filter_matches(dctx.kinds, tok.kind) == Flag::Lowered {
                 continue;
             }
-            tok_step = super::session::SessionStage { svc: self.svc }.step_cand(
+            tok_step = self.step_cand(
                 axis,
                 Cand::Token {
                     owner: owner_frame,
                     token: tok,
-                    fi: Count(idx - tok_base),
-                    pos: Count(idx - tok_base),
+                    fi: Count(idx - tok_base.0),
+                    pos: Count(idx - tok_base.0),
                 },
             )?;
             if tok_step != AxisStep::More {
                 break;
             }
         }
-        self.svc.state.truncate_toks_buf(tok_base);
+        self.state.truncate_toks_buf(tok_base);
         if tok_step != AxisStep::More {
             return Ok(tok_step);
         }
@@ -387,64 +344,62 @@ where
         facts: NodeFacts,
         dctx: &DescCtx<'_>,
     ) -> Result<AxisStep, WalkError> {
-        let is_leaf = self.svc.tree.is_leaf(root);
+        let is_leaf = self.tree.is_leaf(root);
         if dctx.element == MatchElement::Node && is_leaf == Flag::Raised {
             return Ok(AxisStep::More);
         }
         let saved_extra_len = axis.run.step.extra_ancestors.len();
-        let saved_counts_pos = self.svc.state.save_anc_counts();
-        let stack_base = self.svc.state.desc_stack.len();
+        let saved_counts_pos = self.state.save_anc_counts();
+        let stack_base = Count(self.state.desc_stack.len());
         let owner_frame = AncestorFrame {
             node: root,
             kind: facts.kind,
         };
         axis.run.step.extra_ancestors.push(owner_frame);
-        let res = (|| -> Result<AxisStep, WalkError> {
-            cache::anc_counts_add_kind(
-                &mut self.svc.state.anc_query_counts,
-                axis.run.anc_count_queries,
-                owner_frame.kind,
-            )?;
-            if dctx.element != MatchElement::Node {
-                let tok_step = self.desc_dfs_tokens(axis, owner_frame, dctx)?;
-                if tok_step != AxisStep::More {
-                    return Ok(tok_step);
-                }
-            }
-            if is_leaf == Flag::Raised {
-                return Ok(AxisStep::More);
-            }
-            self.push_children_reversed(root);
-            while self.svc.state.desc_stack.len() > stack_base
-                && let Some(item) = self.svc.state.desc_stack.pop()
+        let mut res = anc_counts::anc_counts_add_kind(
+            &mut self.state.anc_query_counts,
+            axis.run.anc_count_queries,
+            owner_frame.kind,
+        )
+        .map(|()| AxisStep::More);
+        if matches!(res, Ok(AxisStep::More)) && dctx.element != MatchElement::Node {
+            res = self.desc_dfs_tokens(axis, owner_frame, dctx);
+        }
+        if matches!(res, Ok(AxisStep::More)) && is_leaf == Flag::Lowered {
+            self.push_children_reversed(owner_frame.node);
+            while self.state.desc_stack.len() > stack_base.0
+                && let Some(item) = self.state.desc_stack.pop()
             {
-                match item {
+                let step = match item {
                     DescWorkItem::Leave => {
                         if let Some(popped) = axis.run.step.extra_ancestors.pop() {
-                            cache::anc_counts_sub_kind(
-                                &mut self.svc.state.anc_query_counts,
+                            anc_counts::anc_counts_sub_kind(
+                                &mut self.state.anc_query_counts,
                                 axis.run.anc_count_queries,
                                 popped.kind,
-                            )?;
+                            )
+                            .map(|()| AxisStep::More)
+                        } else {
+                            Ok(AxisStep::More)
                         }
                     }
                     DescWorkItem::Visit(child) => {
-                        let step = if dctx.element == MatchElement::Node {
-                            self.desc_visit_node_only(axis, child, dctx)?
+                        if dctx.element == MatchElement::Node {
+                            self.desc_visit_node_only(axis, child, dctx)
                         } else {
-                            self.desc_visit_mixed(axis, child, dctx)?
-                        };
-                        if step != AxisStep::More {
-                            return Ok(step);
+                            self.desc_visit_mixed(axis, child, dctx)
                         }
                     }
+                };
+                if !matches!(step, Ok(AxisStep::More)) {
+                    res = step;
+                    break;
                 }
             }
-            Ok(AxisStep::More)
-        })();
+        }
         axis.run.step.extra_ancestors.truncate(saved_extra_len);
-        let restore_res = self.svc.state.restore_anc_counts(saved_counts_pos);
-        self.svc.state.truncate_desc_stack(stack_base);
+        let restore_res = self.state.restore_anc_counts(saved_counts_pos);
+        self.state.truncate_desc_stack(stack_base);
         let step = res?;
         restore_res?;
         Ok(step)
@@ -459,43 +414,39 @@ where
         spec: &DescAxisData,
         dctx: &DescCtx<'_>,
     ) -> Result<AxisStep, WalkError> {
-        let tok_base = self.svc.state.toks_buf.len();
-        self.svc.tree.span_tokens(
-            node,
-            facts.span,
-            dctx.selection,
-            &mut self.svc.state.toks_buf,
-        );
-        let tok_end = self.svc.state.toks_buf.len();
+        let tok_base = Count(self.state.toks_buf.len());
+        self.tree
+            .span_tokens(node, facts.span, dctx.selection, &mut self.state.toks_buf);
+        let tok_end = self.state.toks_buf.len();
         let owner_frame = AncestorFrame {
             node,
             kind: facts.kind,
         };
         let mut step_out = AxisStep::More;
-        for idx in tok_base..tok_end {
-            let Some(&tok) = self.svc.state.toks_buf.get(idx) else {
+        for idx in tok_base.0..tok_end {
+            let Some(&tok) = self.state.toks_buf.get(idx) else {
                 break;
             };
-            if tok.span.end.0 < dctx.min_end_req || tok.span.start.0 > dctx.max_start_allowed {
+            if tok.span.end < dctx.min_end_req || tok.span.start > dctx.max_start_allowed {
                 continue;
             }
             if local::kind_filter_matches(&spec.kinds, tok.kind) == Flag::Lowered {
                 continue;
             }
-            step_out = super::session::SessionStage { svc: self.svc }.step_cand(
+            step_out = self.step_cand(
                 axis,
                 Cand::Token {
                     owner: owner_frame,
                     token: tok,
-                    fi: Count(idx - tok_base),
-                    pos: Count(idx - tok_base),
+                    fi: Count(idx - tok_base.0),
+                    pos: Count(idx - tok_base.0),
                 },
             )?;
             if step_out != AxisStep::More {
                 break;
             }
         }
-        self.svc.state.truncate_toks_buf(tok_base);
+        self.state.truncate_toks_buf(tok_base);
         Ok(step_out)
     }
 
@@ -507,21 +458,19 @@ where
         spec: &DescAxisData,
     ) -> Result<MatchFlow, WalkError> {
         let Cand::Node { node, facts, .. } = owner else {
-            return super::session::SessionStage { svc: self.svc }
-                .finish_axis(axis, AxisStep::More);
+            return self.finish_axis(axis, AxisStep::More);
         };
-        let DescBounds::Window {
+        let DescSpanWindow::Window {
             min_end_req,
             max_start_allowed,
-        } = resolve_desc_bounds(self.svc, facts, spec)
+        } = self.resolve_desc_bounds(facts, spec)
         else {
-            return super::session::SessionStage { svc: self.svc }
-                .finish_axis(axis, AxisStep::More);
+            return self.finish_axis(axis, AxisStep::More);
         };
         if !matches!(spec.key_mode, SibKeyMode::Unkeyed) {
-            return descendant_keyed::DescendantKeyedStage { svc: self.svc }.exec_desc_keyed(
+            return self.exec_desc_keyed(
                 axis,
-                descendant_keyed::DescKeyedEntry {
+                DescKeyedEntry {
                     owner_node: node,
                     owner_facts: facts,
                     min_end_req,
@@ -530,17 +479,10 @@ where
                 spec,
             );
         }
-        if check_desc_needles(
-            self.svc,
-            axis.run,
-            facts,
-            spec,
-            min_end_req,
-            max_start_allowed,
-        )? == Flag::Lowered
+        if self.check_desc_needles(axis.run, facts, spec, min_end_req, max_start_allowed)?
+            == Flag::Lowered
         {
-            return super::session::SessionStage { svc: self.svc }
-                .finish_axis(axis, AxisStep::More);
+            return self.finish_axis(axis, AxisStep::More);
         }
         let dctx = DescCtx {
             element: spec.element,
@@ -553,12 +495,12 @@ where
         };
         if spec.flat_tokens == Flag::Raised {
             let res = self.exec_desc_flat_tokens(axis, node, facts, spec, &dctx)?;
-            return super::session::SessionStage { svc: self.svc }.finish_axis(axis, res);
+            return self.finish_axis(axis, res);
         }
         axis.sess.anc_delta = AncDelta::Pushed {
             saved_extra_len: Count(axis.run.step.extra_ancestors.len()),
         };
         let res = self.desc_dfs(axis, node, facts, &dctx)?;
-        super::session::SessionStage { svc: self.svc }.finish_axis(axis, res)
+        self.finish_axis(axis, res)
     }
 }

@@ -3,10 +3,46 @@
 
 use crate::{
     Cli, NativeBatch, PackLanguage, PackRequest, discover_rule_names, load_files_list,
-    load_request_json, load_rules_map, structural, walk_matching_files,
+    load_request_json, load_rules_map, walk_matching_files,
 };
 use instrumentation::Instruments;
+use ryo_sdk::query::{
+    BatchPath, FileDelivery, FileIndex, FileLoaderServicePort, LoadedSourceFile,
+    QuerySinkServicePort, RunError, SdkHitChunk,
+};
 use std::path::{Path, PathBuf};
+
+/// No-op streaming file loader for in-memory SDK runs.
+#[derive(Clone, Copy)]
+pub(crate) struct NoopSdkLoader;
+
+impl FileLoaderServicePort for NoopSdkLoader {
+    fn load_file(
+        &self,
+        _index: FileIndex,
+        _path: &BatchPath,
+    ) -> Result<LoadedSourceFile, RunError> {
+        Err(RunError::LoaderFailed)
+    }
+}
+
+/// No-op streaming sink for in-memory SDK runs.
+#[derive(Clone, Copy)]
+pub(crate) struct NoopSdkSink;
+
+impl QuerySinkServicePort for NoopSdkSink {
+    fn on_file_chunk(
+        &self,
+        _file_index: FileIndex,
+        _hits: SdkHitChunk<'_>,
+    ) -> Result<(), RunError> {
+        Ok(())
+    }
+
+    fn on_file(&self, _delivery: FileDelivery) -> Result<(), RunError> {
+        Ok(())
+    }
+}
 
 /// Static metadata for one canonical linter pack.
 #[derive(Clone, Copy)]
@@ -229,10 +265,10 @@ pub(crate) fn build_generic_request(
 ) -> Result<(PackRequest, usize, usize), String> {
     let spec = spec_for(language);
     let pack = resolve_pack_dir(cli, language);
-    let req_json = load_request_json(cli.request_json.as_deref())?;
+    let mut req_json = load_request_json(cli.request_json.as_deref())?;
 
-    let mut rule_names = match &req_json {
-        Some(r) if !r.selected_rules.is_empty() => r.selected_rules.clone(),
+    let mut rule_names = match req_json.as_mut() {
+        Some(r) if !r.selected_rules.is_empty() => std::mem::take(&mut r.selected_rules),
         _ => discover_rule_names(&pack)?,
     };
     if !cli.exclude_rules.is_empty() {
@@ -244,10 +280,10 @@ pub(crate) fn build_generic_request(
 
     let files = if let Some(list_path) = &cli.files_list {
         load_files_list(&cli.repo_root, list_path)?
-    } else if let Some(r) = &req_json
+    } else if let Some(r) = req_json.as_mut()
         && !r.files.is_empty()
     {
-        r.files.clone()
+        std::mem::take(&mut r.files)
     } else {
         walk_matching_files(&cli.repo_root, cli.subdir.as_deref(), spec.extensions)?
     };
@@ -275,107 +311,104 @@ pub(crate) fn run_extended_language<K: Instruments>(
     let spec = spec_for(language);
     let pack = resolve_pack_dir(cli, language);
     match language {
-        PackLanguage::Go => structural::run_pack(
+        PackLanguage::Go => crate::run_structural_pack!(
             cli,
             request,
-            kit.clone(),
-            (ryo_go::factory::new(kit), "go"),
+            ryo_go::factory::new(kit),
+            "go",
             &pack,
-            spec.fragment_prefix,
+            spec.fragment_prefix
         ),
-        PackLanguage::Css => structural::run_pack(
+        PackLanguage::Css => crate::run_structural_pack!(
             cli,
             request,
-            kit.clone(),
-            (ryo_css::factory::new(kit), "css"),
+            ryo_css::factory::new(kit),
+            "css",
             &pack,
-            spec.fragment_prefix,
+            spec.fragment_prefix
         ),
-        PackLanguage::Sql => structural::run_pack(
+        PackLanguage::Sql => crate::run_structural_pack!(
             cli,
             request,
-            kit.clone(),
-            (ryo_sql::factory::new(kit), "sql"),
+            ryo_sql::factory::new(kit),
+            "sql",
             &pack,
-            spec.fragment_prefix,
+            spec.fragment_prefix
         ),
-        PackLanguage::Html => structural::run_pack(
+        PackLanguage::Html => crate::run_structural_pack!(
             cli,
             request,
-            kit.clone(),
-            (ryo_html::factory::new(kit), "html"),
+            ryo_html::factory::new(kit),
+            "html",
             &pack,
-            spec.fragment_prefix,
+            spec.fragment_prefix
         ),
-        PackLanguage::Markdown | PackLanguage::Vale => structural::run_pack(
+        PackLanguage::Markdown | PackLanguage::Vale => crate::run_structural_pack!(
             cli,
             request,
-            kit.clone(),
-            (ryo_markdown::factory::new(kit), "markdown"),
+            ryo_markdown::factory::new(kit),
+            "markdown",
             &pack,
-            spec.fragment_prefix,
+            spec.fragment_prefix
         ),
-        PackLanguage::Yaml | PackLanguage::YamlVacuum => structural::run_pack(
+        PackLanguage::Yaml | PackLanguage::YamlVacuum => crate::run_structural_pack!(
             cli,
             request,
-            kit.clone(),
-            (ryo_yaml::factory::new(kit), "yaml"),
+            ryo_yaml::factory::new(kit),
+            "yaml",
             &pack,
-            spec.fragment_prefix,
+            spec.fragment_prefix
         ),
-        PackLanguage::Json | PackLanguage::JsonVacuum => structural::run_pack(
+        PackLanguage::Json | PackLanguage::JsonVacuum => crate::run_structural_pack!(
             cli,
             request,
-            kit.clone(),
-            (ryo_json::factory::new(kit), "json"),
+            ryo_json::factory::new(kit),
+            "json",
             &pack,
-            spec.fragment_prefix,
+            spec.fragment_prefix
         ),
-        PackLanguage::Toml => structural::run_pack(
+        PackLanguage::Toml => crate::run_structural_pack!(
             cli,
             request,
-            kit.clone(),
-            (ryo_toml::factory::new(kit), "toml"),
+            ryo_toml::factory::new(kit),
+            "toml",
             &pack,
-            spec.fragment_prefix,
+            spec.fragment_prefix
         ),
-        PackLanguage::Bash => structural::run_pack(
+        PackLanguage::Bash => crate::run_structural_pack!(
             cli,
             request,
-            kit.clone(),
-            (
-                ryo_bash::factory::new(kit, ryo_bash::settings::Settings::latest()),
-                "bash",
-            ),
+            ryo_bash::factory::new(kit, ryo_bash::settings::Settings::latest()),
+            "bash",
             &pack,
-            spec.fragment_prefix,
+            spec.fragment_prefix
         ),
-        PackLanguage::Haskell => structural::run_pack(
+        PackLanguage::Haskell => crate::run_structural_pack!(
             cli,
             request,
-            kit.clone(),
-            (
-                ryo_haskell::factory::new(kit, ryo_haskell::settings::Settings::latest()),
-                "haskell",
-            ),
+            ryo_haskell::factory::new(kit, ryo_haskell::settings::Settings::latest()),
+            "haskell",
             &pack,
-            spec.fragment_prefix,
+            spec.fragment_prefix
         ),
-        PackLanguage::Elixir => structural::run_pack(
+        PackLanguage::Elixir => crate::run_structural_pack!(
             cli,
             request,
-            kit.clone(),
-            (ryo_elixir::factory::new(kit), "elixir"),
+            ryo_elixir::factory::new(kit),
+            "elixir",
             &pack,
-            spec.fragment_prefix,
+            spec.fragment_prefix
         ),
         PackLanguage::Typescript
         | PackLanguage::Rust
         | PackLanguage::Python
-        | PackLanguage::Tastemaker => Err(format!(
-            "internal error: core language {} routed to run_extended_language",
-            spec.mode
-        )),
+        | PackLanguage::Tastemaker => {
+            let mut msg = String::with_capacity(64 + spec.mode.len());
+            msg.push_str("internal error: core language ");
+            msg.push_str(spec.mode);
+            msg.push_str(" routed to run_extended_language");
+            Err(msg)
+        }
     }
 }
 
@@ -384,10 +417,10 @@ mod tests {
     use super::*;
     use crate::module_paths;
     use exclusive::ExclusiveProfiler;
-    use ryo_sdk::query::language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
     use ryo_sdk::query::{
-        BatchBytes, BatchPath, BoundProvider, CompiledQuery, ProfileRecording, ProviderName,
-        QueryModule, QueryPackSpec, RuleSource, RunConfig, RunEntryServicePort as _, RunRequest,
+        BatchBytes, BatchCache, BatchPath, CompiledQuery, ExecutionWorkers, ProfileRecording,
+        ProviderName, QueryModule, QueryPackSpec, RuleSource, RunEntryServicePort, RunRequest,
+        ScreeningPolicy, SdkModuleName, SdkModuleSource, SdkRuleName, SdkRuleSource, SdkSettings,
         SourceFile,
     };
     use serde::Deserialize;
@@ -452,13 +485,10 @@ mod tests {
         line
     }
 
-    fn compile_fused_pack<W: SyntaxTreeProviderServicePort + Send + Sync>(
-        worker: W,
-        language_name: &str,
+    fn load_pack_inputs(
         pack: &Path,
         fragment_prefix: &str,
-        kit: ExclusiveProfiler,
-    ) -> (Vec<String>, CompiledQuery<W>) {
+    ) -> (Vec<String>, Vec<RuleSource>, Vec<QueryModule>) {
         let rules = discover_rule_names(pack)
             .unwrap_or_else(|e| panic!("discover rules in {}: {e}", pack.display()));
         assert!(
@@ -475,8 +505,8 @@ mod tests {
                 let body = fs::read_to_string(&file)
                     .unwrap_or_else(|e| panic!("read {}: {e}", file.display()));
                 modules.push(QueryModule {
-                    name: key,
-                    source: body,
+                    module_name: SdkModuleName(key),
+                    module_source: SdkModuleSource(body),
                 });
             }
         }
@@ -486,56 +516,38 @@ mod tests {
             let query = fs::read_to_string(&query_path)
                 .unwrap_or_else(|e| panic!("read {}: {e}", query_path.display()));
             rule_sources.push(RuleSource {
-                name: name.clone(),
-                source: query,
+                rule_name: SdkRuleName(name.clone()),
+                rule_source: SdkRuleSource(query),
             });
         }
-        let bound = BoundProvider::new(ProviderName(language_name.to_owned()), worker)
-            .expect("bind provider");
-        let compiled = CompiledQuery::compile_with_modules(
-            bound,
-            &QueryPackSpec {
-                rules: rule_sources,
-                settings: Vec::new(),
-            },
-            &modules,
-            kit,
-        )
-        .unwrap_or_else(|e| panic!("{fragment_prefix}: fused compile error: {e}"));
-        assert_eq!(
-            compiled.rule_count(),
-            rules.len(),
-            "{fragment_prefix}: fused program rule count mismatch"
-        );
-        (rules, compiled)
+        (rules, rule_sources, modules)
     }
 
-    fn verify_pack_cases<W: SyntaxTreeProviderServicePort + Clone + Send + Sync>(
-        worker: W,
-        language: PackLanguage,
+    fn verify_pack_with_runner<R: RunEntryServicePort>(
+        runner: &R,
+        pack: &Path,
+        fragment_prefix: &str,
+        rules: &[String],
+        rule_sources: Vec<RuleSource>,
         expectation: ExpectationKind,
         min_rules: usize,
         expected_cases: usize,
-    ) -> (Vec<String>, CompiledQuery<W>) {
-        let spec = spec_for(language);
-        let pack = canonical_pack_dir(spec.language_dir, spec.linter_dir);
-        let kit = ExclusiveProfiler::default();
-        let (rules, compiled) = compile_fused_pack(
-            worker,
-            spec.language_dir,
-            &pack,
-            spec.fragment_prefix,
-            kit.clone(),
+    ) -> CompiledQuery {
+        let compiled = runner
+            .compile(QueryPackSpec {
+                pack_rules: rule_sources,
+                pack_settings: Vec::new(),
+            })
+            .unwrap_or_else(|e| panic!("{fragment_prefix}: fused compile error: {e}"));
+        assert_eq!(
+            compiled.compiled_rule_count.0,
+            rules.len(),
+            "{fragment_prefix}: fused program rule count mismatch"
         );
         assert!(
             rules.len() >= min_rules,
-            "{}: expected >= {min_rules} rules, got {}",
-            spec.fragment_prefix,
+            "{fragment_prefix}: expected >= {min_rules} rules, got {}",
             rules.len()
-        );
-        let runner = ryo_sdk::factory::new(
-            compiled.clone(),
-            RunConfig::single_worker().with_instruments(kit),
         );
         let mut total_cases = 0_usize;
         let mut passed_cases = 0_usize;
@@ -555,6 +567,7 @@ mod tests {
                         let mut case_err = None;
                         for (file, content) in &case.files {
                             match runner.run(RunRequest {
+                                program: compiled.clone(),
                                 files: vec![SourceFile {
                                     path: BatchPath(file.clone()),
                                     source: BatchBytes(content.as_bytes().to_vec()),
@@ -612,6 +625,7 @@ mod tests {
                         let mut case_err = None;
                         for (file, content) in &case.files {
                             match runner.run(RunRequest {
+                                program: compiled.clone(),
                                 files: vec![SourceFile {
                                     path: BatchPath(file.clone()),
                                     source: BatchBytes(content.as_bytes().to_vec()),
@@ -658,37 +672,32 @@ mod tests {
             }
         }
         eprintln!(
-            "{}: {} rules, {passed_cases}/{total_cases} cases passed",
-            spec.fragment_prefix,
+            "{fragment_prefix}: {} rules, {passed_cases}/{total_cases} cases passed",
             rules.len()
         );
         assert!(
             failures.is_empty(),
-            "{}: {} failure(s) ({passed_cases}/{total_cases} passed):\n{}",
-            spec.fragment_prefix,
+            "{fragment_prefix}: {} failure(s) ({passed_cases}/{total_cases} passed):\n{}",
             failures.len(),
             failures.join("\n")
         );
         assert_eq!(
             (passed_cases, total_cases),
             (expected_cases, expected_cases),
-            "{}: case count mismatch",
-            spec.fragment_prefix
+            "{fragment_prefix}: case count mismatch"
         );
-        (rules, compiled)
+        compiled
     }
 
-    fn run_smoke<W: SyntaxTreeProviderServicePort + Send + Sync>(
-        compiled: CompiledQuery<W>,
+    fn run_smoke_with_runner<R: RunEntryServicePort>(
+        runner: &R,
+        compiled: CompiledQuery,
         file: &str,
         bytes: &[u8],
     ) -> Vec<ryo_sdk::query::MatchHit> {
-        let runner = ryo_sdk::factory::new(
-            compiled,
-            RunConfig::single_worker().with_instruments(ExclusiveProfiler::default()),
-        );
         let report = runner
             .run(RunRequest {
+                program: compiled,
                 files: vec![SourceFile {
                     path: BatchPath(file.to_owned()),
                     source: BatchBytes(bytes.to_vec()),
@@ -700,33 +709,64 @@ mod tests {
         report.files.into_iter().flat_map(|f| f.hits).collect()
     }
 
+    macro_rules! verify_pack {
+        ($worker:expr, $lang:expr, $exp:expr, $min_rules:expr, $expected_cases:expr) => {{
+            let spec = spec_for($lang);
+            let pack = canonical_pack_dir(spec.language_dir, spec.linter_dir);
+            let (rules, rule_sources, modules) = load_pack_inputs(&pack, spec.fragment_prefix);
+            let runner = ryo_sdk::factory::new(
+                SdkSettings {
+                    provider_name: ProviderName(spec.language_dir.to_owned()),
+                    workers: ExecutionWorkers::Single,
+                    cache: BatchCache::Off,
+                    screening: ScreeningPolicy::Screened,
+                    modules,
+                },
+                &$worker,
+                NoopSdkLoader,
+                NoopSdkSink,
+            );
+            let compiled = verify_pack_with_runner(
+                &runner,
+                &pack,
+                spec.fragment_prefix,
+                &rules,
+                rule_sources,
+                $exp,
+                $min_rules,
+                $expected_cases,
+            );
+            (rules, runner, compiled)
+        }};
+    }
+
     #[test]
     fn tastemaker_pack_cases() {
         let worker = ryo_rust::factory::new(ExclusiveProfiler::default());
-        let _ = verify_pack_cases(
+        let _ = verify_pack!(
             worker,
             PackLanguage::Tastemaker,
             ExpectationKind::BareSpan,
             56,
-            229,
+            229
         );
     }
 
     #[test]
     fn revive_pack_cases() {
         let worker = ryo_go::factory::new(ExclusiveProfiler::default());
-        let _ = verify_pack_cases(worker, PackLanguage::Go, ExpectationKind::BareSpan, 65, 345);
+        let _ = verify_pack!(worker, PackLanguage::Go, ExpectationKind::BareSpan, 65, 345);
     }
 
     #[test]
     fn stylelint_pack_cases() {
         let worker = ryo_css::factory::new(ExclusiveProfiler::default());
-        let _ = verify_pack_cases(
+        let _ = verify_pack!(
             worker,
             PackLanguage::Css,
             ExpectationKind::BareSpan,
             78,
-            427,
+            427
         );
     }
 
@@ -739,12 +779,12 @@ mod tests {
             rule_applicability: BTreeMap<String, String>,
         }
         let worker = ryo_sql::factory::new(ExclusiveProfiler::default());
-        let (rules, _program) = verify_pack_cases(
+        let (rules, _runner, _program) = verify_pack!(
             worker,
             PackLanguage::Sql,
             ExpectationKind::BareSpan,
             64,
-            302,
+            302
         );
         let pack = canonical_pack_dir("sql", "sqlfluff");
         let manifest: BenchmarkManifest =
@@ -765,14 +805,15 @@ mod tests {
     #[test]
     fn html_validate_pack_cases() {
         let worker = ryo_html::factory::new(ExclusiveProfiler::default());
-        let (_rules, program) = verify_pack_cases(
+        let (_rules, runner, program) = verify_pack!(
             worker,
             PackLanguage::Html,
             ExpectationKind::RuleSpan,
             85,
-            184,
+            184
         );
-        let hits = run_smoke(
+        let hits = run_smoke_with_runner(
+            &runner,
             program,
             "sample.html",
             b"<html><body><img src=\"a.png\"></body></html>",
@@ -783,19 +824,19 @@ mod tests {
     #[test]
     fn markdownlint_pack_cases() {
         let worker = ryo_markdown::factory::new(ExclusiveProfiler::default());
-        let (rules, program) = verify_pack_cases(
+        let (rules, runner, program) = verify_pack!(
             worker,
             PackLanguage::Markdown,
             ExpectationKind::RuleLine,
             47,
-            112,
+            112
         );
         let sample = concat!(
             "# Title.\n\n\n### Skipped Level\n\n",
             "Visit https://example.com and ![](img.png) and [click here]().\n\n",
             "```\n$ echo hi\n```\n",
         );
-        let hits = run_smoke(program, "sample.md", sample.as_bytes());
+        let hits = run_smoke_with_runner(&runner, program, "sample.md", sample.as_bytes());
         assert!(
             hits.len() >= 8,
             "expected >=8 multi-rule findings across {} fused rules, got {}",
@@ -807,12 +848,12 @@ mod tests {
     #[test]
     fn vale_pack_cases() {
         let worker = ryo_markdown::factory::new(ExclusiveProfiler::default());
-        let (rules, program) = verify_pack_cases(
+        let (rules, runner, program) = verify_pack!(
             worker,
             PackLanguage::Vale,
             ExpectationKind::RuleLine,
             46,
-            139,
+            139
         );
         let sample = concat!(
             "# Heading ending with period.\n\n",
@@ -821,7 +862,7 @@ mod tests {
             "See [click here](https://example.com) for 10MB logs.\n\n",
             "```\nWe will not meet at 9am, e.g. tomorrow...\n```\n",
         );
-        let hits = run_smoke(program, "sample.md", sample.as_bytes());
+        let hits = run_smoke_with_runner(&runner, program, "sample.md", sample.as_bytes());
         assert!(
             hits.len() >= 8,
             "expected >=8 multi-rule findings across {} fused Vale rules, got {}",
@@ -840,66 +881,66 @@ mod tests {
     #[test]
     fn yamllint_pack_cases() {
         let worker = ryo_yaml::factory::new(ExclusiveProfiler::default());
-        let (_rules, program) = verify_pack_cases(
+        let (_rules, runner, program) = verify_pack!(
             worker,
             PackLanguage::Yaml,
             ExpectationKind::RuleSpan,
             21,
-            52,
+            52
         );
-        let hits = run_smoke(program, "sample.yaml", b"a: 1\na: 2\n");
+        let hits = run_smoke_with_runner(&runner, program, "sample.yaml", b"a: 1\na: 2\n");
         assert!(!hits.is_empty(), "yamllint must detect duplicate keys");
     }
 
     #[test]
     fn yaml_vacuum_pack_cases() {
         let worker = ryo_yaml::factory::new(ExclusiveProfiler::default());
-        let (_rules, program) = verify_pack_cases(
+        let (_rules, runner, program) = verify_pack!(
             worker,
             PackLanguage::YamlVacuum,
             ExpectationKind::RuleSpan,
             55,
-            163,
+            163
         );
         let sample = b"openapi: '3.0.3'\ninfo:\n  title: Demo\n  version: '1.0'\npaths: {}\n";
-        let hits = run_smoke(program, "openapi.yaml", sample);
+        let hits = run_smoke_with_runner(&runner, program, "openapi.yaml", sample);
         assert!(!hits.is_empty(), "yaml-vacuum must flag incomplete OpenAPI");
     }
 
     #[test]
     fn eslint_json_pack_cases() {
         let worker = ryo_json::factory::new(ExclusiveProfiler::default());
-        let (_rules, program) =
-            verify_pack_cases(worker, PackLanguage::Json, ExpectationKind::RuleSpan, 5, 20);
-        let hits = run_smoke(program, "sample.json", br#"{"a": 1, "a": 2}"#);
+        let (_rules, runner, program) =
+            verify_pack!(worker, PackLanguage::Json, ExpectationKind::RuleSpan, 5, 20);
+        let hits = run_smoke_with_runner(&runner, program, "sample.json", br#"{"a": 1, "a": 2}"#);
         assert!(!hits.is_empty(), "eslint-json must detect duplicate keys");
     }
 
     #[test]
     fn json_vacuum_pack_cases() {
         let worker = ryo_json::factory::new(ExclusiveProfiler::default());
-        let (_rules, program) = verify_pack_cases(
+        let (_rules, runner, program) = verify_pack!(
             worker,
             PackLanguage::JsonVacuum,
             ExpectationKind::RuleSpan,
             43,
-            128,
+            128
         );
         let sample =
             br#"{"openapi": "3.0.3", "info": {"title": "Demo", "version": "1.0"}, "paths": {}}"#;
-        let hits = run_smoke(program, "openapi.json", sample);
+        let hits = run_smoke_with_runner(&runner, program, "openapi.json", sample);
         assert!(!hits.is_empty(), "json-vacuum must flag incomplete OpenAPI");
     }
 
     #[test]
     fn taplo_pack_cases() {
         let worker = ryo_toml::factory::new(ExclusiveProfiler::default());
-        let _ = verify_pack_cases(
+        let _ = verify_pack!(
             worker,
             PackLanguage::Toml,
             ExpectationKind::RuleSpan,
             45,
-            109,
+            109
         );
     }
 
@@ -909,12 +950,12 @@ mod tests {
             ExclusiveProfiler::default(),
             ryo_bash::settings::Settings::latest(),
         );
-        let _ = verify_pack_cases(
+        let _ = verify_pack!(
             worker,
             PackLanguage::Bash,
             ExpectationKind::RuleSpan,
             114,
-            412,
+            412
         );
     }
 
@@ -924,24 +965,24 @@ mod tests {
             ExclusiveProfiler::default(),
             ryo_haskell::settings::Settings::latest(),
         );
-        let _ = verify_pack_cases(
+        let _ = verify_pack!(
             worker,
             PackLanguage::Haskell,
             ExpectationKind::RuleSpan,
             122,
-            490,
+            490
         );
     }
 
     #[test]
     fn credo_pack_cases() {
         let worker = ryo_elixir::factory::new(ExclusiveProfiler::default());
-        let _ = verify_pack_cases(
+        let _ = verify_pack!(
             worker,
             PackLanguage::Elixir,
             ExpectationKind::RuleLine,
             90,
-            274,
+            274
         );
     }
 }

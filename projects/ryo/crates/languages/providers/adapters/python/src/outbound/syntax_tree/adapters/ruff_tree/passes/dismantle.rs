@@ -5,6 +5,7 @@
 //! with AST depth (overflowing an 8 MiB native stack on ~300,000-operator chains). Moving child
 //! nodes onto a heap worklist before dropping parent shells guarantees constant native stack usage.
 
+use super::super::types::{AnnotationIdx, AnnotationOrigin, DecodedAnnotationText, ScopedSpan};
 use ruff_python_ast::{
     Arguments, AtomicNodeIndex, Comprehension, Decorator, ExceptHandler, Expr, ExprNoneLiteral,
     FStringPartMut, InterpolatedStringElement, InterpolatedStringElements, Mod, ModExpression,
@@ -12,7 +13,54 @@ use ruff_python_ast::{
 };
 use ruff_python_parser::Parsed;
 use ruff_text_size::{TextRange, TextSize};
+use rustc_hash::FxHashMap;
+use ryo_language::ByteSpan;
 use ryo_language::connection::errors::WalkError;
+
+/// Source-text backing for one parsed PEP 484 stringized annotation.
+pub(crate) enum AnnotationSource {
+    /// Parsed directly from the main file slice; every `TextRange` is an exact main-file byte offset.
+    Direct,
+    /// Parsed from a decoded/unescaped string; every node reports `outer_span` in the main file.
+    Decoded {
+        /// Decoded Python expression text.
+        text: DecodedAnnotationText,
+        /// Enclosing string literal span in the main file.
+        outer_span: ByteSpan,
+    },
+}
+
+/// One parsed PEP 484 stringized annotation sub-AST owned for the duration of a file walk.
+pub(crate) struct ParsedAnnotation {
+    /// Parsed expression AST and pre-lexed tokens for this annotation.
+    pub(crate) parsed: Parsed<ModExpression>,
+    /// Direct main-file slice vs decoded buffer + outer span mapping.
+    pub(crate) source: AnnotationSource,
+    /// Enclosing tree origin (`Main` or outer `SubAst`) owning the enclosing string literal.
+    pub(crate) parent_origin: AnnotationOrigin,
+    /// Raw byte span of the enclosing string literal within `parent_origin`.
+    pub(crate) parent_span: ByteSpan,
+}
+
+/// Per-file table of parsed PEP 484 stringized annotation sub-ASTs.
+pub(crate) struct StringAnnotations {
+    /// Owned parsed annotation sub-ASTs in discovery order.
+    pub(crate) entries: Vec<ParsedAnnotation>,
+    /// Lookup from enclosing string literal's `(origin, raw_span)` to its parsed sub-AST index.
+    pub(crate) by_span: FxHashMap<ScopedSpan, AnnotationIdx>,
+    /// Top-level main-file annotation indices sorted by `(parent_span.start, parent_span.end)`.
+    pub(crate) main_roots: Vec<AnnotationIdx>,
+    /// Nested child annotation indices per `AnnotationIdx::0`, each sorted by `(parent_span.start, parent_span.end)`.
+    pub(crate) sub_children: Vec<Vec<AnnotationIdx>>,
+}
+
+impl Drop for StringAnnotations {
+    fn drop(&mut self) {
+        for entry in self.entries.drain(..) {
+            dismantle_mod_expr(entry.parsed.into_syntax());
+        }
+    }
+}
 
 /// Heap worklist item dismantled iteratively without native-stack recursion.
 enum DismantleWork {

@@ -4,12 +4,12 @@ use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, SyntaxTreeServicePort,
-};
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
@@ -80,7 +80,13 @@ where
     let mut storage = provider.storage();
     let mut consumer = CountConsumer::default();
     let status = {
-        let mut session = P::Session::from((provider, &mut consumer, &mut storage));
+        let mut session = P::Session::from((
+            provider,
+            TreeSessionContext {
+                consumer: &mut consumer,
+                storage: &mut storage,
+            },
+        ));
         session.open_tree(file, source)?
     };
     Ok((status, consumer.children))

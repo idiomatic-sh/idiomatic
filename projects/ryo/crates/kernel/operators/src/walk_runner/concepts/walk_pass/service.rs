@@ -1,188 +1,67 @@
 //! Stateless `WalkPassServicePort` implementation driving zero-copy preorder, binding-root, and lexical walks.
 
-mod binding_root;
-mod guards;
-mod lexical;
-pub(super) mod lines;
-mod post_walk;
-mod preorder;
-pub(crate) mod stream;
-mod visit;
-
 use super::interface::{WalkPassServicePort, WalkPassSessionServicePort};
-use super::types::{WalkPassInput, WalkPassScratch};
-use crate::direct_match::concepts::decision_dag::interface::{
-    DagResumeHit, DecisionDagSessionServicePort,
+use super::types::{
+    EnterStep, LazyBytes, PassNodeSession, WalkPassInput, WalkPassScratch, WalkPassSessionBind,
+    WalkPassState,
 };
+use crate::direct_match::concepts::decision_dag::interface::{
+    DecisionDagInput, DecisionDagOutput, DecisionDagSessionServicePort, ScopedGuardMask,
+};
+use crate::direct_match::concepts::matched_hits::schema::MatchedHits;
 use crate::direct_match::concepts::matcher::interface::MatcherSessionServicePort;
-use crate::direct_match::concepts::screener::constants::{KF_ACTIVE, KF_DESCEND};
+use crate::direct_match::concepts::matcher::types::{
+    NodeStep, RootTokenCache, TokenRootAnchor, VmMatchTarget,
+};
+use crate::direct_match::concepts::screener::constants::KF_CACHE_TOKS;
 use crate::direct_match::concepts::screener::interface::{
-    ScreenerServicePort, ScreenerTableSessionServicePort as _,
+    ScreenerLexicalSessionServicePort as _, ScreenerServicePort,
+    ScreenerTableSessionServicePort as _,
 };
 use crate::direct_match::concepts::screener::types::{ExcludePlan, TokenRootPlan};
-use crate::direct_match::concepts::token_roots::interface::TokenRootsServicePort;
-use crate::direct_match::schema::hit_slab::HitSlab;
-use crate::direct_match::schema::{
-    ClauseId, DirectHit, DirectProgram, ExecutionObserver, FileContext, FileScreenFlags,
-    KindFlagBits, LexicalNoNode, SourceBytes,
+use crate::direct_match::concepts::token_roots::interface::{
+    FlatTokenInput, TokenRootInput, TokenRootsLexicalSessionServicePort, TokenRootsServicePort,
+    TokenRootsSessionServicePort,
 };
+use crate::direct_match::concepts::vm_ir::schema::{
+    KindFlagBits, LexicalNoNode, Nanos, SourceBytes,
+};
+use crate::direct_match::schema::{DirectHit, DirectProgram, FileContext, FileScreenFlags};
 use crate::direct_walk::schema::AncestorFrame;
 use crate::walk_runner::types::{ActiveDispatch, WalkPhase};
 use instrumentation::{Instruments, PointName};
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
+    PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, NodeFacts, TokenSelection};
-use ryo_language::{ByteSpan, Count, Flag, KindBits};
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, NodeInterest, WalkDecision};
+use ryo_language::walk::concepts::tree_consumer::interface::TreeWalkServicePort;
+use ryo_language::{Count, Flag, KindBits};
 use std::mem;
 
-/// Test whether an ASCII byte is present in a 128-bit ASCII bitset.
-#[inline]
-pub(super) fn ascii_mask_contains(mask: &[u64; 2], byte: u8) -> Flag {
-    if byte < 128 {
-        let word_idx = usize::from(byte >> 6_u8);
-        if let Some(&word) = mask.get(word_idx)
-            && (word & (1_u64 << (byte & 63_u8))) != 0
-        {
-            return Flag::Raised;
-        }
-    }
-    Flag::Lowered
-}
-
-/// Slice a byte span out of `src`, returning `WalkError::Library` if out of bounds.
-#[inline]
-pub(super) fn slice_span(
-    src: SourceBytes<'_>,
-    span: ByteSpan,
-) -> Result<SourceBytes<'_>, WalkError> {
-    let Ok(lo) = usize::try_from(span.start.0) else {
-        return Err(WalkError::Library);
-    };
-    let Ok(hi) = usize::try_from(span.end.0) else {
-        return Err(WalkError::Library);
-    };
-    src.0.get(lo..hi).map(SourceBytes).ok_or(WalkError::Library)
-}
-
-/// Maximum retained capacity for reusable line-start offsets across files.
-pub(super) const LINE_STARTS_RETAIN_CAP: usize = 8_192;
-/// Maximum retained capacity for the active preorder ancestor stack.
-const ANCESTORS_RETAIN_CAP: usize = 64;
-/// Maximum retained capacity for the incremental per-`KindBits` ancestor counter table.
-const ANC_KIND_COUNTS_RETAIN_CAP: usize = 512;
-/// Maximum retained capacity for collected spatial spans per pass.
-const SPATIAL_SPANS_RETAIN_CAP: usize = 16_384;
-/// Maximum retained capacity for active line-clause lists across files.
-const ACTIVE_LINES_RETAIN_CAP: usize = 64;
-/// Maximum retained capacity for reusable per-file line tokens across files.
-const LINE_TOKENS_RETAIN_CAP: usize = 32_768;
-/// Maximum retained capacity for reusable line-bucket live chunk indices across files.
-const LINE_LIVE_CHUNKS_RETAIN_CAP: usize = 64;
-/// Maximum retained capacity for reusable lifetime-free token-root hits across files (8K hits = 256 KB).
-const TOKEN_HITS_RETAIN_CAP: usize = 8_192;
-/// Maximum retained capacity for reusable lexical token buffers across files.
-const LEXICAL_TOKENS_RETAIN_CAP: usize = 16_384;
-/// Maximum retained capacity for reusable candidate-clause buffers across passes.
-const CANDIDATES_RETAIN_CAP: usize = 64;
-/// Maximum retained capacity for reusable DAG-resume buffers across passes.
-const DAG_RESUMES_RETAIN_CAP: usize = 64;
-
-/// Whether a `leave` callback observed an ancestor-stack or depth invariant violation.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum WalkBalanceState {
-    /// All `enter`/`leave` callbacks and ancestor counters remained balanced.
-    Balanced,
-    /// An unbalanced `leave`, mismatched node, or counter underflow occurred.
-    Corrupted,
-}
-
-/// Whether a visited node's span intersects any prechecked active token-root span.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TokenSpanMatch {
-    /// No active token-root span overlaps this node.
-    None,
-    /// At least one active token-root span falls within this node.
-    Overlaps,
-}
-
-/// Map node kind flags and token-root overlap state to an `ActiveDispatch` mode.
-#[inline]
-const fn classify_dispatch(kf: KindFlagBits, tok_match: TokenSpanMatch) -> ActiveDispatch {
-    match ((kf.0 & KF_ACTIVE) != 0, tok_match) {
-        (true, TokenSpanMatch::Overlaps) => ActiveDispatch::Both,
-        (true, TokenSpanMatch::None) => ActiveDispatch::NodeOnly,
-        (false, TokenSpanMatch::Overlaps) => ActiveDispatch::TokenOnly,
-        (false, TokenSpanMatch::None) => ActiveDispatch::ProfileOnly,
-    }
-}
-
-/// Clear and capacity-cap reusable per-pass scratch buffers before starting a pass.
-pub(super) fn reset_pass_scratch(scratch: &mut WalkPassScratch) {
-    scratch.anc_kind_counts.clear();
-    if scratch.anc_kind_counts.capacity() > ANC_KIND_COUNTS_RETAIN_CAP {
-        scratch
-            .anc_kind_counts
-            .shrink_to(ANC_KIND_COUNTS_RETAIN_CAP);
-    }
-    scratch.spatial_spans.clear();
-    if scratch.spatial_spans.capacity() > SPATIAL_SPANS_RETAIN_CAP {
-        scratch.spatial_spans.shrink_to(SPATIAL_SPANS_RETAIN_CAP);
-    }
-    scratch.active_lines.clear();
-    if scratch.active_lines.capacity() > ACTIVE_LINES_RETAIN_CAP {
-        scratch.active_lines.shrink_to(ACTIVE_LINES_RETAIN_CAP);
-    }
-    scratch.line_tokens.clear();
-    if scratch.line_tokens.capacity() > LINE_TOKENS_RETAIN_CAP {
-        scratch.line_tokens.shrink_to(LINE_TOKENS_RETAIN_CAP);
-    }
-    scratch.line_live_cur.clear();
-    if scratch.line_live_cur.capacity() > LINE_LIVE_CHUNKS_RETAIN_CAP {
-        scratch.line_live_cur.shrink_to(LINE_LIVE_CHUNKS_RETAIN_CAP);
-    }
-    scratch.line_live_prev.clear();
-    if scratch.line_live_prev.capacity() > LINE_LIVE_CHUNKS_RETAIN_CAP {
-        scratch
-            .line_live_prev
-            .shrink_to(LINE_LIVE_CHUNKS_RETAIN_CAP);
-    }
-    scratch.line_live_next.clear();
-    if scratch.line_live_next.capacity() > LINE_LIVE_CHUNKS_RETAIN_CAP {
-        scratch
-            .line_live_next
-            .shrink_to(LINE_LIVE_CHUNKS_RETAIN_CAP);
-    }
-    scratch.token_hits.clear();
-    if scratch.token_hits.capacity() > TOKEN_HITS_RETAIN_CAP {
-        scratch.token_hits.shrink_to(TOKEN_HITS_RETAIN_CAP);
-    }
-    scratch.lexical_tokens.clear();
-    if scratch.lexical_tokens.capacity() > LEXICAL_TOKENS_RETAIN_CAP {
-        scratch.lexical_tokens.shrink_to(LEXICAL_TOKENS_RETAIN_CAP);
-    }
-    scratch.candidates.clear();
-    if scratch.candidates.capacity() > CANDIDATES_RETAIN_CAP {
-        scratch.candidates.shrink_to(CANDIDATES_RETAIN_CAP);
-    }
-}
+mod execute_pass;
+mod guards;
+mod lexical_checks;
+mod lexical_run;
+mod lexical_vm;
+mod lines;
+mod local_helpers;
+mod post_walk;
+mod visit_active;
 
 /// Stateless walk-pass service composing screener, token-roots, and instrumentation.
 pub(super) struct WalkPassService<Sc, Tr, I> {
     /// Stateless file and tree-level screener service.
-    pub(super) screener: Sc,
+    screener: Sc,
     /// Stateless token-root prefilter and evaluator service.
-    pub(super) token_roots: Tr,
+    token_roots: Tr,
     /// Performance instrumentation recorder.
-    pub(super) instruments: I,
+    instruments: I,
 }
 
-impl<Sc, Tr, I> WalkPassService<Sc, Tr, I>
-where
-    Sc: ScreenerServicePort,
-    Tr: TokenRootsServicePort,
-    I: Instruments,
+impl<Sc: ScreenerServicePort, Tr: TokenRootsServicePort, I: Instruments>
+    WalkPassService<Sc, Tr, I>
 {
     /// Construct a new stateless walk-pass service bound to `screener`, `token_roots`, and `instruments`.
     pub(super) const fn new(screener: Sc, token_roots: Tr, instruments: I) -> Self {
@@ -192,72 +71,56 @@ where
             instruments,
         }
     }
-
-    /// Resolve descent flags for syntax kinds outside the dense `kind_flags` table.
-    #[cold]
-    #[inline(never)]
-    fn kind_flag_unknown(&self, scratch: &WalkPassScratch, kidx: usize) -> KindFlagBits {
-        let flags = self.screener.file_flags(&scratch.screener);
-        let desc_bit = if kidx < 1024 {
-            flags
-                .file_descend
-                .0
-                .get(kidx >> 6_u32)
-                .is_some_and(|&word| (word & (1_u64 << (kidx & 63))) != 0)
-        } else {
-            flags.descend_unknown == Flag::Raised
-        };
-        KindFlagBits(if desc_bit { KF_DESCEND } else { 0_u8 })
-    }
-
-    /// Look up the combined activity/descent flags for `kind`.
-    #[inline]
-    fn kind_flag(&self, scratch: &WalkPassScratch, kind: KindBits) -> KindFlagBits {
-        let kidx = usize::from(u16::from(kind));
-        let active = self.screener.active_view(&scratch.screener);
-        if let Some(&kf) = active.kind_flags.get(kidx) {
-            return kf;
-        }
-        self.kind_flag_unknown(scratch, kidx)
-    }
-
-    /// Test whether clause `cid` is currently admitted in the active bitset.
-    #[inline]
-    pub(super) fn clause_bit_set(&self, scratch: &WalkPassScratch, cid: ClauseId) -> Flag {
-        let active = self.screener.active_view(&scratch.screener);
-        if active
-            .admitted_bits
-            .get(cid.0 >> 6_u32)
-            .is_some_and(|word| (word.0 & (1_u64 << (cid.0 & 63))) != 0)
-        {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        }
-    }
 }
 
-impl<Sc, Tr, I> WalkPassServicePort for WalkPassService<Sc, Tr, I>
-where
-    Sc: ScreenerServicePort,
-    Tr: TokenRootsServicePort,
-    I: Instruments,
+impl<Sc: ScreenerServicePort, Tr: TokenRootsServicePort, I: Instruments> WalkPassServicePort
+    for WalkPassService<Sc, Tr, I>
 {
+    type Screener = Sc;
+    type TokenRoots = Tr;
+    type Kit = I;
+
     type Session<
         'a,
         'p,
         T: SyntaxTreeServicePort + 'p,
-        O: ExecutionObserver + 'p,
         MS: MatcherSessionServicePort<T::Node> + 'p,
         TDS: DecisionDagSessionServicePort<T::Node> + 'p,
+        F: FnMut(&mut MatchedHits<T::Node>) -> Result<(), WalkError> + 'p,
     >
-        = WalkPassReader<'a, 'p, Self, T, O, MS, TDS>
+        = WalkPassSessionService<'a, 'p, Self, T, MS, TDS, F>
     where
         Self: 'p,
         'a: 'p;
 
+    type LexicalWalk<
+        'a,
+        'p,
+        L: LexicalFileServicePort + 'p,
+        F: FnMut(&mut MatchedHits<LexicalNoNode>) -> Result<(), WalkError> + 'p,
+    >
+        = WalkPassLexicalService<'a, 'p, Self, L, F>
+    where
+        Self: 'p,
+        'a: 'p;
+
+    #[inline]
+    fn screener(&self) -> &Sc {
+        &self.screener
+    }
+
+    #[inline]
+    fn token_roots(&self) -> &Tr {
+        &self.token_roots
+    }
+
+    #[inline]
+    fn pass_kit(&self) -> &I {
+        &self.instruments
+    }
+
     fn new_scratch(&self) -> WalkPassScratch {
-        WalkPassScratch::new(self.screener.new_scratch(), self.token_roots.new_scratch())
+        guards::new_walk_pass_scratch(self.screener.new_scratch(), self.token_roots.new_scratch())
     }
 
     fn screen_file(
@@ -297,182 +160,83 @@ where
         self.screener
             .mark_hit_rules_with_spans(&mut scratch.screener, program, published)
     }
-
-    fn execute_lexical_pass<L, O, F>(
-        &self,
-        scratch: &mut WalkPassScratch,
-        lexical: &L,
-        mut input: WalkPassInput<'_, '_, O>,
-        hits: &mut HitSlab<LexicalNoNode>,
-        on_chunk: F,
-    ) -> Result<(), WalkError>
-    where
-        L: LexicalFileServicePort,
-        O: ExecutionObserver,
-        F: FnMut(&mut HitSlab<LexicalNoNode>) -> Result<(), WalkError>,
-    {
-        lexical::execute_lexical_pass(self, scratch, lexical, &mut input, hits, on_chunk)
-    }
 }
 
-/// Per-pass preorder visitor borrowing stateless `Owner`, worker `scratch`, live syntax `tree`,
-/// matcher session, and trie session, monomorphized over zero-cost `O: ExecutionObserver`.
-pub(super) struct WalkPassReader<'a, 'p, Owner, T: SyntaxTreeServicePort, O, MS, TDS> {
-    /// Immutable borrow of the stateless walk-pass service.
-    pub(super) owner: &'p Owner,
-    /// Mutable borrow of per-worker reusable pass scratch buffers.
-    pub(super) scratch: &'p mut WalkPassScratch,
-    /// Borrow of the live native syntax tree.
-    pub(super) tree: &'p T,
-    /// Active structural matcher session for `tree`.
-    pub(super) matcher: &'p mut MS,
-    /// Active trie dispatch session for `tree`.
-    pub(super) decision_dag: &'p mut TDS,
-    /// Per-pass program, source, and zero-cost observer inputs.
-    pub(super) input: WalkPassInput<'a, 'p, O>,
-    /// Current walk phase (emit or exclude).
-    pub(super) phase: WalkPhase,
-    /// Computed token-root scan plan for the active pass.
-    pub(super) token_plan: TokenRootPlan,
-    /// Raised when any active clause requires maintaining the ancestor stack.
-    needs_ancestors: Flag,
-    /// Raised during Phase-2 exclude walks when subtree span pruning is active.
-    exclude_span_pruned: Flag,
-    /// Accumulated structural hits for the active pass (swapped with caller's `HitSlab`).
-    pub(super) hits: HitSlab<T::Node>,
-    /// Active ancestor stack along the current preorder path.
-    pub(super) ancestors: Vec<AncestorFrame<T::Node>>,
-    /// Raised when `scratch.anc_kind_counts` is actively maintained on ancestor push/pop.
-    track_anc_counts: Flag,
-    /// Scratch ancestor buffer used by matcher semantic-edge lookups.
-    pub(super) extra_anc: Vec<AncestorFrame<T::Node>>,
-    /// Reusable per-node buffer of prefix-proven DAG resume handoffs.
-    pub(super) dag_resumes: Vec<DagResumeHit<T::Node>>,
-    /// Scratch node buffer populated by `tree.binding_nodes` during indexed binding-root dispatch.
-    pub(super) binding_nodes: Vec<T::Node>,
-    /// Current preorder nesting depth.
-    walk_depth: Count,
-    /// Depth at which token-root subtree pruning became active (0 if unpruned).
-    token_pruned_depth: Count,
-    /// Kind mask of AST nodes whose spans are recorded for line spatial filtering.
-    pub(super) active_spatial_mask: KindMask,
-    /// Raised when any active line clause uses a spatial filter.
-    pub(super) has_spatial: Flag,
-    /// Latched release-mode balance state propagated to `WalkError::Library` on corruption.
-    balance: WalkBalanceState,
-    /// Bitmask of scoped ancestor guards used by admitted clauses in the current pass.
-    pub(super) live_guards_mask: u64,
-    /// Kind mask of AST nodes that trigger at least one live scoped ancestor guard.
-    pub(super) guard_trigger_mask: KindMask,
-    /// Bitmask of scoped ancestor guards currently active on the walk ancestor stack.
-    pub(super) active_guards: u64,
-    /// Active nesting depth counter per scoped ancestor guard (`0..64`).
-    pub(super) guard_depths: [u32; 64],
-    /// Unwind stack recording `(walk_depth, guard_id)` pairs to decrement on `leave`.
-    pub(super) guard_undo: Vec<(Count, u8)>,
-    /// Reusable scratch hit slab for evaluating zero-capture scoped ancestor guard VMs.
-    pub(super) guard_hits: HitSlab<T::Node>,
-}
-
-impl<Sc, Tr, I, T, O, MS, TDS> WalkPassReader<'_, '_, WalkPassService<Sc, Tr, I>, T, O, MS, TDS>
-where
+/// Per-pass preorder session borrowing stateless `Owner`, worker `scratch`, live syntax `tree`,
+/// matcher session, trie session, and streaming chunk callback.
+pub(super) struct WalkPassSessionService<
+    'a,
+    'p,
+    Owner: WalkPassServicePort,
     T: SyntaxTreeServicePort,
+    MS,
+    TDS,
+    F,
+> {
+    /// Immutable borrow of the stateless walk-pass service.
+    owner: &'p Owner,
+    /// Borrowed performance instrumentation recorder.
+    instruments: &'p Owner::Kit,
+    /// Mutable borrow of per-worker reusable pass scratch buffers.
+    scratch: &'p mut WalkPassScratch,
+    /// Borrow of the live native syntax tree.
+    tree: &'p T,
+    /// Active structural matcher session for `tree`.
+    matcher: &'p mut MS,
+    /// Active trie dispatch session for `tree`.
+    decision_dag: &'p mut TDS,
+    /// Per-pass program, source, and observer inputs.
+    input: WalkPassInput<'a, 'p>,
+    /// Streaming chunk callback invoked whenever accumulated hits reach `HIT_SLAB_FLUSH_THRESHOLD`.
+    on_chunk: F,
+    /// Current walk phase (emit or exclude).
+    phase: WalkPhase,
+    /// Passive per-pass traversal, ancestor, hit-buffer, and scoped-guard state.
+    state: WalkPassState<T::Node>,
+}
+
+impl<'a, 'p, Owner: WalkPassServicePort, T: SyntaxTreeServicePort, MS, TDS, F>
+    WalkPassSessionService<'a, 'p, Owner, T, MS, TDS, F>
 {
-    /// Push one ancestor frame onto `self.ancestors` and update `scratch.anc_kind_counts` in O(1).
-    #[inline]
-    fn push_ancestor(&mut self, node: T::Node, kind: KindBits) -> Result<(), WalkError> {
-        self.ancestors.push(AncestorFrame { node, kind });
-        if self.track_anc_counts == Flag::Raised {
-            let kidx = usize::from(u16::from(kind));
-            if kidx >= self.scratch.anc_kind_counts.len() {
-                self.scratch.anc_kind_counts.resize(kidx + 1, 0);
-            }
-            let slot = self
-                .scratch
-                .anc_kind_counts
-                .get_mut(kidx)
-                .ok_or(WalkError::Library)?;
-            *slot = slot.checked_add(1).ok_or(WalkError::Library)?;
+    /// Bind a walk-pass session from `instruments` and `WalkPassSessionBind`.
+    pub(super) fn new<Kit: Instruments>(
+        instruments: &'p Kit,
+        bind: WalkPassSessionBind<'a, 'p, Owner, T, MS, TDS, F>,
+    ) -> Self
+    where
+        Owner: WalkPassServicePort<Kit = Kit>,
+    {
+        Self {
+            owner: bind.owner,
+            instruments,
+            scratch: bind.scratch,
+            tree: bind.tree,
+            matcher: bind.matcher,
+            decision_dag: bind.decision_dag,
+            input: bind.input,
+            on_chunk: bind.on_chunk,
+            phase: WalkPhase::Emit,
+            state: guards::empty_walk_pass_state(),
         }
-        Ok(())
     }
 
-    /// Pop the top ancestor frame from `self.ancestors` and decrement `scratch.anc_kind_counts`.
+    /// Capture monotonic timestamp only when profiling is active on `self.input`.
     #[inline]
-    fn pop_ancestor(&mut self, node: T::Node) -> Result<(), WalkError> {
-        let popped = self.ancestors.pop().ok_or(WalkError::Library)?;
-        if popped.node != node {
-            return Err(WalkError::Library);
+    fn prof_now(&self) -> Nanos {
+        if self.input.is_profiled() == Flag::Raised {
+            Nanos(self.instruments.now_ns())
+        } else {
+            Nanos(0)
         }
-        if self.track_anc_counts == Flag::Raised {
-            let kidx = usize::from(u16::from(popped.kind));
-            let slot = self
-                .scratch
-                .anc_kind_counts
-                .get_mut(kidx)
-                .ok_or(WalkError::Library)?;
-            *slot = slot.checked_sub(1).ok_or(WalkError::Library)?;
-        }
-        Ok(())
     }
 }
 
-impl<'a, 'p, Owner, T: SyntaxTreeServicePort, O, MS, TDS>
-    From<(
-        &'p Owner,
-        &'p mut WalkPassScratch,
-        &'p T,
-        &'p mut MS,
-        &'p mut TDS,
-        WalkPassInput<'a, 'p, O>,
-    )> for WalkPassReader<'a, 'p, Owner, T, O, MS, TDS>
+impl<'a, 'p, Owner: WalkPassServicePort, T: SyntaxTreeServicePort, MS, TDS, F>
+    From<WalkPassSessionBind<'a, 'p, Owner, T, MS, TDS, F>>
+    for WalkPassSessionService<'a, 'p, Owner, T, MS, TDS, F>
 {
-    fn from(
-        (owner, scratch, tree, matcher, decision_dag, input): (
-            &'p Owner,
-            &'p mut WalkPassScratch,
-            &'p T,
-            &'p mut MS,
-            &'p mut TDS,
-            WalkPassInput<'a, 'p, O>,
-        ),
-    ) -> Self {
-        Self {
-            owner,
-            scratch,
-            tree,
-            matcher,
-            decision_dag,
-            input,
-            phase: WalkPhase::Emit,
-            token_plan: TokenRootPlan {
-                check_tokens: Flag::Lowered,
-                selection: TokenSelection::Only(KindMask::EMPTY),
-                owner_kind_mask: KindMask::EMPTY,
-                all_owners_eligible: Flag::Lowered,
-                has_flat_tokens: Flag::Lowered,
-                flat_selection: TokenSelection::Only(KindMask::EMPTY),
-            },
-            needs_ancestors: Flag::Lowered,
-            exclude_span_pruned: Flag::Lowered,
-            hits: HitSlab::new(),
-            ancestors: Vec::new(),
-            track_anc_counts: Flag::Lowered,
-            extra_anc: Vec::new(),
-            dag_resumes: Vec::new(),
-            binding_nodes: Vec::new(),
-            walk_depth: Count(0),
-            token_pruned_depth: Count(0),
-            active_spatial_mask: KindMask::EMPTY,
-            has_spatial: Flag::Lowered,
-            balance: WalkBalanceState::Balanced,
-            live_guards_mask: 0,
-            guard_trigger_mask: KindMask::EMPTY,
-            active_guards: 0,
-            guard_depths: [0; 64],
-            guard_undo: Vec::new(),
-            guard_hits: HitSlab::new(),
-        }
+    fn from(bind: WalkPassSessionBind<'a, 'p, Owner, T, MS, TDS, F>) -> Self {
+        Self::new(bind.owner.pass_kit(), bind)
     }
 }
 
@@ -481,28 +245,74 @@ impl<
     Tr: TokenRootsServicePort,
     I: Instruments,
     T: SyntaxTreeServicePort,
-    O: ExecutionObserver,
     MS: MatcherSessionServicePort<T::Node>,
     TDS: DecisionDagSessionServicePort<T::Node>,
+    F: FnMut(&mut MatchedHits<T::Node>) -> Result<(), WalkError>,
+> PreorderVisitorServicePort<T::Node>
+    for WalkPassSessionService<'_, '_, WalkPassService<Sc, Tr, I>, T, MS, TDS, F>
+{
+    #[inline]
+    fn interest(&self, kind: KindBits) -> NodeInterest {
+        if self.state.token_plan.check_tokens == Flag::Raised
+            && self.state.token_pruned_depth.0 == 0
+        {
+            return NodeInterest::Visit;
+        }
+        self.structural_interest(kind)
+    }
+
+    #[inline]
+    fn structural_interest(&self, kind: KindBits) -> NodeInterest {
+        self.compute_structural_interest(kind)
+    }
+
+    #[inline]
+    fn enter(&mut self, node: T::Node, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
+        let step = match self.enter_before_guards(node, facts)? {
+            EnterStep::SkipSubtree => return Ok(WalkDecision::SkipSubtree),
+            EnterStep::Proceed(step) => step,
+        };
+        if self.state.live_guards_mask.0 != 0 {
+            self.run_scoped_guards(node, facts, step.kidx, step.next_depth)?;
+        }
+        self.enter_after_guards(node, facts.kind, step)
+    }
+
+    #[inline]
+    fn enter_ancestor(&mut self, node: T::Node, kind: KindBits) -> Result<WalkDecision, WalkError> {
+        self.enter_ancestor_node(node, kind)
+    }
+
+    #[inline]
+    fn leave(&mut self, node: T::Node) {
+        self.leave_node(node);
+    }
+
+    #[inline]
+    fn visit_leaf(&mut self, node: T::Node, facts: NodeFacts) -> Result<(), WalkError> {
+        self.visit_leaf_node(node, facts)
+    }
+}
+
+impl<
+    Sc: ScreenerServicePort,
+    Tr: TokenRootsServicePort,
+    I: Instruments,
+    T: SyntaxTreeServicePort,
+    MS: MatcherSessionServicePort<T::Node>,
+    TDS: DecisionDagSessionServicePort<T::Node>,
+    F: FnMut(&mut MatchedHits<T::Node>) -> Result<(), WalkError>,
 > WalkPassSessionServicePort<T::Node>
-    for WalkPassReader<'_, '_, WalkPassService<Sc, Tr, I>, T, O, MS, TDS>
+    for WalkPassSessionService<'_, '_, WalkPassService<Sc, Tr, I>, T, MS, TDS, F>
 {
     fn prepare_emit(&mut self, program: &DirectProgram) -> TokenRootPlan {
-        let start = self
-            .owner
-            .instruments
-            .enter(PointName::from(module_path!()));
-        self.owner
-            .token_roots
-            .reset_file(&mut self.scratch.token_roots);
-        self.scratch.line_starts.clear();
-        if self.scratch.line_starts.capacity() > LINE_STARTS_RETAIN_CAP {
-            self.scratch.line_starts.shrink_to(LINE_STARTS_RETAIN_CAP);
-        }
+        let start = self.instruments.enter(PointName::from(module_path!()));
+        TokenRootsServicePort::reset_file(&self.owner.token_roots, &mut self.scratch.token_roots);
+        self.scratch.clear_line_starts();
         let mut tbl =
             Sc::TableSession::from((&self.owner.screener, &mut self.scratch.screener, self.tree));
         let plan = tbl.prepare_tables(program, self.input.source);
-        self.owner.instruments.leave(start, &[]);
+        self.instruments.leave(start, &[]);
         plan
     }
 
@@ -521,19 +331,259 @@ impl<
         kf: KindFlagBits,
         dispatch: ActiveDispatch,
     ) -> Result<(), WalkError> {
-        visit::visit_active(self, node, facts, kidx, kf, dispatch)
+        let started = self.prof_now();
+        self.input.on_visit_enter(kidx);
+        let trie_id = post_walk::select_kind_trie(
+            self.owner.screener.active_view(&self.scratch.screener),
+            kidx,
+            dispatch,
+        );
+        let run_n = local_helpers::trie_is_empty(trie_id) == Flag::Lowered;
+        let chk_t = matches!(dispatch, ActiveDispatch::TokenOnly | ActiveDispatch::Both);
+        let cache_mode = if (kf.0 & KF_CACHE_TOKS) != 0 {
+            RootTokenCache::Cache
+        } else {
+            RootTokenCache::Direct
+        };
+        let (program, source, mut lazy_bytes) =
+            (self.input.program, self.input.source, LazyBytes::Unloaded);
+        let mut hits = self.state.take_pass_hits();
+        let res = (|| -> Result<(), WalkError> {
+            if run_n {
+                let loop_started = self.prof_now();
+                let nbytes = lazy_bytes.ensure(source, facts.span)?;
+                let hits_before = hits.headers.len();
+                let active = self.owner.screener.active_view(&self.scratch.screener);
+                self.decision_dag.dispatch(
+                    active,
+                    DecisionDagInput {
+                        program,
+                        source,
+                        ancestors: &self.state.ancestors,
+                        root: node,
+                        root_facts: facts,
+                        nbytes,
+                        trie_id,
+                        active_guards: ScopedGuardMask(self.state.active_guards.0),
+                    },
+                    DecisionDagOutput {
+                        candidates: &mut self.scratch.candidates,
+                        resumes: &mut self.state.dag_resumes,
+                        hits: &mut hits,
+                    },
+                )?;
+                if self.input.is_profiled() == Flag::Raised
+                    && let Some(new_headers) = hits.headers.get(hits_before..)
+                    && !new_headers.is_empty()
+                {
+                    let now = self.prof_now();
+                    self.input
+                        .record_dag_direct_hits(new_headers, program, kidx, now);
+                }
+                let (mut match_acc_ns, mut sess, resumes_hits_start) =
+                    (Nanos(0), PassNodeSession::Idle, hits.headers.len());
+                for idx in 0..self.state.dag_resumes.len() {
+                    let Some(&resume) = self.state.dag_resumes.get(idx) else {
+                        continue;
+                    };
+                    let Some(clause) = program.body.clauses.get(resume.cid.0) else {
+                        continue;
+                    };
+                    let Some(spec) = program.body.resume_specs.get(usize::from(resume.spec_id.0))
+                    else {
+                        return Err(WalkError::Library);
+                    };
+                    if spec.probe_once == Flag::Raised
+                        && hits.headers.get(resumes_hits_start..).is_some_and(|t| {
+                            lines::headers_contain_clause(t, resume.cid) == Flag::Raised
+                        })
+                    {
+                        continue;
+                    }
+                    if sess == PassNodeSession::Idle {
+                        self.state.clear_extra_anc();
+                        self.matcher.begin_node(node, cache_mode);
+                        sess = PassNodeSession::Begun;
+                    }
+                    self.input.on_clause_start(kidx, clause.rule, resume.cid);
+                    let (before, cs) = (hits.headers.len(), self.prof_now());
+                    let mut nstep = NodeStep {
+                        source,
+                        line_starts: &mut self.scratch.line_starts,
+                        base_ancestors: &self.state.ancestors,
+                        base_anc_counts: &self.scratch.anc_kind_counts,
+                        extra_ancestors: &mut self.state.extra_anc,
+                        line_tokens: &[],
+                    };
+                    self.matcher.match_root_resume(
+                        &mut VmMatchTarget {
+                            step: &mut nstep,
+                            hits: &mut hits,
+                        },
+                        program,
+                        &resume,
+                        node,
+                        facts,
+                        clause,
+                    )?;
+                    match_acc_ns.0 += self
+                        .input
+                        .on_clause_end(
+                            cs,
+                            self.prof_now(),
+                            kidx,
+                            clause.rule,
+                            resume.cid,
+                            Count(hits.headers.len().saturating_sub(before)),
+                        )
+                        .0;
+                }
+                self.state.clear_dag_resumes();
+                for idx in 0..self.scratch.candidates.len() {
+                    let Some(&cid) = self.scratch.candidates.get(idx) else {
+                        continue;
+                    };
+                    let Some(clause) = program.body.clauses.get(cid.0) else {
+                        continue;
+                    };
+                    if post_walk::exclude_skips_node(
+                        self.owner.screener.active_view(&self.scratch.screener),
+                        self.phase,
+                        facts.span,
+                        clause,
+                    ) == Flag::Raised
+                    {
+                        continue;
+                    }
+                    if sess == PassNodeSession::Idle {
+                        self.state.clear_extra_anc();
+                        self.matcher.begin_node(node, cache_mode);
+                        sess = PassNodeSession::Begun;
+                    }
+                    self.input.on_clause_start(kidx, clause.rule, cid);
+                    let (before, cs) = (hits.headers.len(), self.prof_now());
+                    let mut nstep = NodeStep {
+                        source,
+                        line_starts: &mut self.scratch.line_starts,
+                        base_ancestors: &self.state.ancestors,
+                        base_anc_counts: &self.scratch.anc_kind_counts,
+                        extra_ancestors: &mut self.state.extra_anc,
+                        line_tokens: &[],
+                    };
+                    self.matcher.match_root(
+                        &mut VmMatchTarget {
+                            step: &mut nstep,
+                            hits: &mut hits,
+                        },
+                        cid,
+                        node,
+                        facts,
+                        clause,
+                    )?;
+                    match_acc_ns.0 += self
+                        .input
+                        .on_clause_end(
+                            cs,
+                            self.prof_now(),
+                            kidx,
+                            clause.rule,
+                            cid,
+                            Count(hits.headers.len().saturating_sub(before)),
+                        )
+                        .0;
+                }
+                self.scratch.clear_candidates();
+                self.input
+                    .on_node_loop_end(loop_started, self.prof_now(), kidx, match_acc_ns);
+            }
+            if chk_t {
+                let (nbytes, tok_started) =
+                    (lazy_bytes.ensure(source, facts.span)?, self.prof_now());
+                let owner = AncestorFrame {
+                    node,
+                    kind: facts.kind,
+                };
+                let active = self.owner.screener.active_view(&self.scratch.screener);
+                {
+                    let mut tr = Tr::Session::from((
+                        &self.owner.token_roots,
+                        &mut self.scratch.token_roots,
+                        self.tree,
+                    ));
+                    TokenRootsSessionServicePort::eval_node(
+                        &mut tr,
+                        active,
+                        TokenRootInput {
+                            program,
+                            source,
+                            line_starts: &mut self.scratch.line_starts,
+                            token_plan: self.state.token_plan,
+                            node,
+                            facts,
+                            ancestors: &self.state.ancestors,
+                            nbytes,
+                        },
+                        &mut self.scratch.token_hits,
+                    )?;
+                }
+                if !self.scratch.token_hits.is_empty() {
+                    self.state.clear_extra_anc();
+                    for idx in 0..self.scratch.token_hits.len() {
+                        let Some(&hit) = self.scratch.token_hits.get(idx) else {
+                            continue;
+                        };
+                        let Some(clause) = program.body.clauses.get(hit.cid.0) else {
+                            continue;
+                        };
+                        self.input.on_clause_start(kidx, clause.rule, hit.cid);
+                        let (before, hs) = (hits.headers.len(), self.prof_now());
+                        let mut nstep = NodeStep {
+                            source,
+                            line_starts: &mut self.scratch.line_starts,
+                            base_ancestors: &self.state.ancestors,
+                            base_anc_counts: &self.scratch.anc_kind_counts,
+                            extra_ancestors: &mut self.state.extra_anc,
+                            line_tokens: &[],
+                        };
+                        self.matcher.match_token_root(
+                            &mut VmMatchTarget {
+                                step: &mut nstep,
+                                hits: &mut hits,
+                            },
+                            hit.cid,
+                            TokenRootAnchor {
+                                owner,
+                                token: hit.token,
+                                field_index: hit.field_index,
+                            },
+                            clause,
+                        )?;
+                        self.input.record_clause_end(
+                            hs,
+                            self.prof_now(),
+                            kidx,
+                            clause.rule,
+                            hit.cid,
+                            Count(hits.headers.len().saturating_sub(before)),
+                        );
+                    }
+                }
+                self.input.on_tokens_end(tok_started, self.prof_now());
+            }
+            Ok(())
+        })();
+        self.state.put_pass_hits(hits);
+        res?;
+        self.input.on_visit_leave(started, self.prof_now());
+        Ok(())
     }
 
-    fn execute_pass<F>(
+    fn execute_pass(
         &mut self,
         phase: WalkPhase,
         token_plan: TokenRootPlan,
-        hits: &mut HitSlab<T::Node>,
-        mut on_chunk: F,
-    ) -> Result<(), WalkError>
-    where
-        F: FnMut(&mut HitSlab<T::Node>) -> Result<(), WalkError>,
-    {
+        hits: &mut MatchedHits<T::Node>,
+    ) -> Result<(), WalkError> {
         if self
             .owner
             .screener
@@ -543,93 +593,174 @@ impl<
         {
             return Ok(());
         }
+        let program = self.input.program;
         self.phase = phase;
-        self.token_plan = token_plan;
-        reset_pass_scratch(self.scratch);
-        self.ancestors.clear();
-        if self.ancestors.capacity() > ANCESTORS_RETAIN_CAP {
-            self.ancestors.shrink_to(ANCESTORS_RETAIN_CAP);
-        }
-        self.track_anc_counts = self.input.program.body.has_anc_count_queries;
-        self.extra_anc.clear();
-        if self.extra_anc.capacity() > ANCESTORS_RETAIN_CAP {
-            self.extra_anc.shrink_to(ANCESTORS_RETAIN_CAP);
-        }
-        self.dag_resumes.clear();
-        if self.dag_resumes.capacity() > DAG_RESUMES_RETAIN_CAP {
-            self.dag_resumes.shrink_to(DAG_RESUMES_RETAIN_CAP);
-        }
-        self.binding_nodes.clear();
-        self.walk_depth = Count(0);
-        self.token_pruned_depth = Count(0);
-        self.balance = WalkBalanceState::Balanced;
-        self.needs_ancestors = self
-            .owner
-            .screener
-            .file_flags(&self.scratch.screener)
-            .file_needs_ancestors;
-        self.exclude_span_pruned = if matches!(phase, WalkPhase::Exclude)
-            && self
-                .owner
-                .screener
-                .active_view(&self.scratch.screener)
-                .has_exclude_hit_spans
-                == Flag::Raised
-        {
-            Flag::Raised
-        } else {
-            Flag::Lowered
+        self.scratch.reset_for_pass();
+        let mut active_lines = mem::take(&mut self.scratch.active_lines);
+        let (setup, live_guards) = {
+            let active = self.owner.screener.active_view(&self.scratch.screener);
+            let flags = self.owner.screener.file_flags(&self.scratch.screener);
+            let setup = post_walk::prepare_pass_setup(
+                active,
+                flags,
+                program,
+                phase,
+                token_plan,
+                &mut active_lines,
+            );
+            (setup, post_walk::compute_pass_guards(active, program))
         };
-        guards::prepare_live_guards(self);
-        let has_active_lines = post_walk::prepare_active_lines(self);
-        let t_walk = self
-            .input
-            .observer
-            .stamp(|| self.owner.instruments.now_ns());
-        let need_preorder = self.token_plan.check_tokens == Flag::Raised
-            || self.has_spatial == Flag::Raised
-            || self
-                .owner
-                .screener
-                .active_view(&self.scratch.screener)
-                .kind_flags
-                .iter()
-                .any(|kf| (kf.0 & KF_ACTIVE) != 0);
-        mem::swap(&mut self.hits, hits);
-        let walk_res = if need_preorder {
-            let tree = self.tree;
-            let mut visitor = stream::StreamingWalkVisitor {
-                reader: &mut *self,
-                on_chunk: &mut on_chunk,
-            };
-            T::Preorder::from((tree, &mut visitor)).run()
+        self.scratch.active_lines = active_lines;
+        self.state.reset_for_pass(token_plan, live_guards, setup);
+        let t_walk = self.prof_now();
+        self.state.swap_pass_hits(hits);
+        let tree = self.tree;
+        let walk_res = if setup.need_preorder == Flag::Raised {
+            T::Preorder::from((tree, &mut *self)).run()
         } else {
             Ok(())
         };
-        let outcome = match walk_res {
-            Err(err) => Err(err),
-            Ok(()) => {
-                if self.balance == WalkBalanceState::Corrupted
-                    || self.walk_depth.0 != 0
-                    || !self.ancestors.is_empty()
-                {
-                    Err(WalkError::Library)
-                } else {
-                    if matches!(phase, WalkPhase::Emit)
-                        && !self.input.program.body.binding_root_clauses.is_empty()
-                    {
-                        binding_root::run_binding_root_clauses(self, &mut on_chunk)?;
-                    }
-                    post_walk::run_post_walk(self, &token_plan, has_active_lines, &mut on_chunk)
-                }
-            }
-        };
-        mem::swap(&mut self.hits, hits);
+        let outcome = walk_res.and_then(|()| self.run_post_preorder_roots(phase, token_plan));
+        self.state.swap_pass_hits(hits);
         if outcome.is_ok() {
-            self.input
-                .observer
-                .on_total_walk_end(t_walk, || self.owner.instruments.now_ns());
+            self.input.on_total_walk_end(t_walk, self.prof_now());
         }
         outcome
     }
+}
+
+/// Rejected-file lexical walk session streaming syntax-independent clauses without an AST walk.
+pub(super) struct WalkPassLexicalService<'a, 'p, Owner: WalkPassServicePort, L, F> {
+    /// Immutable borrow of the stateless walk-pass service.
+    owner: &'p Owner,
+    /// Borrowed performance instrumentation recorder.
+    instruments: &'p Owner::Kit,
+    /// Mutable borrow of per-worker reusable pass scratch buffers.
+    scratch: &'p mut WalkPassScratch,
+    /// Borrow of the rejected file's `LexicalFileServicePort`.
+    lexical: &'p L,
+    /// Per-pass program, source, and observer inputs.
+    input: WalkPassInput<'a, 'p>,
+    /// Streaming chunk callback invoked on bounded lexical hit chunks and final remainder.
+    on_chunk: F,
+}
+
+impl<'a, 'p, Owner: WalkPassServicePort, L, F> WalkPassLexicalService<'a, 'p, Owner, L, F> {
+    /// Bind a rejected-file lexical walk session.
+    pub(super) fn new<Kit: Instruments>(
+        instruments: &'p Kit,
+        owner: &'p Owner,
+        scratch: &'p mut WalkPassScratch,
+        lexical: &'p L,
+        input: WalkPassInput<'a, 'p>,
+        on_chunk: F,
+    ) -> Self
+    where
+        Owner: WalkPassServicePort<Kit = Kit>,
+    {
+        Self {
+            owner,
+            instruments,
+            scratch,
+            lexical,
+            input,
+            on_chunk,
+        }
+    }
+
+    /// Capture monotonic timestamp only when profiling is active on `self.input`.
+    #[inline]
+    fn lex_prof_now(&self) -> Nanos {
+        if self.input.is_profiled() == Flag::Raised {
+            Nanos(self.instruments.now_ns())
+        } else {
+            Nanos(0)
+        }
+    }
+}
+
+impl<'a, 'p, Owner: WalkPassServicePort, L, F>
+    From<(
+        &'p Owner,
+        &'p mut WalkPassScratch,
+        &'p L,
+        WalkPassInput<'a, 'p>,
+        F,
+    )> for WalkPassLexicalService<'a, 'p, Owner, L, F>
+{
+    fn from(
+        (owner, scratch, lexical, input, on_chunk): (
+            &'p Owner,
+            &'p mut WalkPassScratch,
+            &'p L,
+            WalkPassInput<'a, 'p>,
+            F,
+        ),
+    ) -> Self {
+        Self::new(owner.pass_kit(), owner, scratch, lexical, input, on_chunk)
+    }
+}
+
+impl<
+    Sc: ScreenerServicePort,
+    Tr: TokenRootsServicePort,
+    I: Instruments,
+    L: LexicalFileServicePort,
+    F: FnMut(&mut MatchedHits<LexicalNoNode>) -> Result<(), WalkError>,
+> TreeWalkServicePort for WalkPassLexicalService<'_, '_, WalkPassService<Sc, Tr, I>, L, F>
+{
+    fn run(&mut self) -> Result<(), WalkError> {
+        let start = self.instruments.enter(PointName::from(module_path!()));
+        let outcome = (|| -> Result<(), WalkError> {
+            let (program, source) = (self.input.program, self.input.source);
+            TokenRootsServicePort::reset_file(
+                &self.owner.token_roots,
+                &mut self.scratch.token_roots,
+            );
+            self.scratch.reset_for_lexical_pass();
+            let lex_plan = Sc::LexicalSession::from((
+                &self.owner.screener,
+                &mut self.scratch.screener,
+                self.lexical,
+            ))
+            .prepare_lexical_tables(program, source);
+            if self
+                .owner
+                .screener
+                .active_view(&self.scratch.screener)
+                .has_any_active_clauses
+                == Flag::Lowered
+            {
+                return Ok(());
+            }
+            let t_walk = self.lex_prof_now();
+            if lex_plan.has_flat_tokens == Flag::Raised {
+                let active = self.owner.screener.active_view(&self.scratch.screener);
+                let mut tr_lex = Tr::LexicalSession::from((
+                    &self.owner.token_roots,
+                    &mut self.scratch.token_roots,
+                    self.lexical,
+                ));
+                TokenRootsLexicalSessionServicePort::eval_flat(
+                    &mut tr_lex,
+                    active,
+                    FlatTokenInput {
+                        program,
+                        source,
+                        line_starts: &mut self.scratch.line_starts,
+                        selection: lex_plan.flat_selection,
+                    },
+                    &mut self.scratch.token_hits,
+                )?;
+            }
+            self.run_lexical_tail(lex_plan, t_walk)
+        })();
+        self.instruments.leave(start, &[]);
+        outcome
+    }
+}
+
+#[cfg(test)]
+pub(super) fn assert_spatial_set_cache_dedup() {
+    guards::assert_spatial_set_cache_dedup();
 }

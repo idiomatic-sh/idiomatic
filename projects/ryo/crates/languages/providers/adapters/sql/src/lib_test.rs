@@ -5,12 +5,15 @@ use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, SyntaxTreeServicePort,
-};
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
+use ryo_language::walk::concepts::syntax_tree_provider::schema_test::{
+    self as provider_contract, ProviderContractSpec,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
@@ -82,7 +85,13 @@ where
 {
     let mut storage = provider.storage();
     let mut consumer = NoopConsumer::default();
-    let mut session = P::Session::from((provider, &mut consumer, &mut storage));
+    let mut session = P::Session::from((
+        provider,
+        TreeSessionContext {
+            consumer: &mut consumer,
+            storage: &mut storage,
+        },
+    ));
     session.open_tree(NameText::from(file), ByteSlice::from(bytes))
 }
 
@@ -95,6 +104,8 @@ enum Scenario {
     UnsupportedExtension,
     /// Opening malformed SQL fails with `WalkError::Rejected`.
     MalformedSql,
+    /// Provider invariants and deep-nesting probe pass on canonical SQL provider.
+    ProviderInvariants,
 }
 
 type Input = Scenario;
@@ -119,6 +130,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Refuses,
         input: || Scenario::MalformedSql,
         expect: Expect::Error(WalkError::Rejected),
+    },
+    Case {
+        name: CaseName("provider_invariants_and_deep_nesting"),
+        word: Word::Succeeds,
+        input: || Scenario::ProviderInvariants,
+        expect: Expect::Value("ok"),
     },
 ];
 
@@ -159,27 +176,19 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
                 "ok"
             })
         }
+        Scenario::ProviderInvariants => {
+            check_invariants(&provider);
+            Ok("ok")
+        }
     }
 }
 
-#[test]
-fn succeeds() {
-    cases::run(CASES, Word::Succeeds, subject);
-}
-
-#[test]
-fn refuses() {
-    cases::run(CASES, Word::Refuses, subject);
-}
-
-#[test]
-fn provider_invariants() {
-    use ryo_language::walk::concepts::syntax_tree_provider::contract::{
-        ProviderContractSpec, check_deep_nesting_probe, check_provider_invariants,
-    };
-    let provider = crate::factory::new(QuietKit);
-    check_provider_invariants(
-        &provider,
+fn check_invariants<P>(provider: &P)
+where
+    P: SyntaxTreeProviderServicePort + Clone + Send + Sync,
+{
+    provider_contract::check_provider_invariants(
+        provider,
         ProviderContractSpec {
             file: "query.sql",
             tiny: "SELECT 1;\n",
@@ -206,9 +215,19 @@ fn provider_invariants() {
         deep.push_str(&stmt);
     }
     assert!(deep.len() >= 128_usize * 1024_usize);
-    check_deep_nesting_probe(
-        &provider,
+    provider_contract::check_deep_nesting_probe(
+        provider,
         NameText::from("deep.sql"),
         ByteSlice::from(deep.as_bytes()),
     );
+}
+
+#[test]
+fn succeeds() {
+    cases::run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    cases::run(CASES, Word::Refuses, subject);
 }

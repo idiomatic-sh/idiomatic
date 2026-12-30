@@ -1,7 +1,5 @@
 //! Typed contracts for parameter bindings, Stage-1 `ExtractPlan`, Stage-2 `ComparePlan`, and `ValidatedQuery`.
 
-mod lifecycle;
-
 use crate::pattern_plan::types::{Comparison, MatchClause, MatchPlan, MatchValue};
 use ryo_relations::cells::types::Integer;
 use ryo_ryoql::pattern::types::ParamDefinition;
@@ -25,46 +23,6 @@ pub enum ParamValue {
 /// Caller-supplied static bindings for declared `param` entries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParameterBindings(pub BTreeMap<WordText, ParamValue>);
-
-impl ParameterBindings {
-    /// Create an empty set of parameter bindings.
-    #[must_use]
-    pub const fn empty() -> Self {
-        Self(BTreeMap::new())
-    }
-
-    /// Bind a `text` parameter.
-    pub fn bind_text(&mut self, name: &str, value: &str) {
-        drop(self.0.insert(
-            WordText::from(name),
-            ParamValue::Text(WordText::from(value)),
-        ));
-    }
-
-    /// Bind a `number` parameter.
-    pub fn bind_number(&mut self, name: &str, value: i64) {
-        drop(self.0.insert(
-            WordText::from(name),
-            ParamValue::Number(Integer::from(value)),
-        ));
-    }
-
-    /// Bind a `list<text>` parameter.
-    pub fn bind_text_list(&mut self, name: &str, values: &[&str]) {
-        drop(self.0.insert(
-            WordText::from(name),
-            ParamValue::TextList(values.iter().map(|item| WordText::from(*item)).collect()),
-        ));
-    }
-
-    /// Bind a `list<number>` parameter.
-    pub fn bind_number_list(&mut self, name: &str, values: &[i64]) {
-        drop(self.0.insert(
-            WordText::from(name),
-            ParamValue::NumberList(values.iter().copied().map(Integer::from).collect()),
-        ));
-    }
-}
 
 /// Closed cell domain for Stage-1 extracted columns and hosted relation columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -139,17 +97,6 @@ pub struct ExtractPlan {
     pub schemas: Vec<RelationSchema>,
 }
 
-impl ExtractPlan {
-    /// Create an empty extraction plan with no clauses or schemas.
-    #[must_use]
-    pub const fn empty() -> Self {
-        Self {
-            clauses: Vec::new(),
-            schemas: Vec::new(),
-        }
-    }
-}
-
 /// Resolved `(binding_index, column_index, cell_type)` coordinate inside a `CompareClause`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CompareColumnRef {
@@ -202,11 +149,22 @@ pub enum CompareExpr {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CompareComparison {
     /// Left operand.
-    pub left: CompareExpr,
+    pub left_expr: CompareExpr,
     /// Comparison operator.
-    pub comparison: Comparison,
+    pub operator: Comparison,
     /// Right operand.
-    pub right: CompareExpr,
+    pub right_expr: CompareExpr,
+}
+
+/// Classification of one scalar equality pair relative to `joined` bindings and `next_binding`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScalarEquiDir {
+    /// Does not form a non-constant scalar equi-join key between `joined` and `next_binding`.
+    None,
+    /// Left expression probes `joined`, right expression builds on `next_binding`.
+    LeftProbeRightBuild,
+    /// Right expression probes `joined`, left expression builds on `next_binding`.
+    RightProbeLeftBuild,
 }
 
 /// Distinct-column selector inside a lowered `count(...)` predicate.
@@ -318,16 +276,6 @@ pub struct ComparePlan {
     pub clauses: Vec<CompareClause>,
 }
 
-impl ComparePlan {
-    /// Create an empty comparison plan with no clauses.
-    #[must_use]
-    pub const fn empty() -> Self {
-        Self {
-            clauses: Vec::new(),
-        }
-    }
-}
-
 /// Presence of a lowered Stage-1 `MatchPlan` inside a `QueryPlan`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum StageOneMatch {
@@ -363,16 +311,4 @@ pub struct ValidatedQuery {
     pub extracted_relations: Vec<WordText>,
     /// Relation names referenced by Stage-2 `compare` clauses.
     pub referenced_relations: Vec<WordText>,
-}
-
-impl Drop for CompareExpr {
-    fn drop(&mut self) {
-        lifecycle::drop_compare_expr(self);
-    }
-}
-
-impl Drop for ComparePredicate {
-    fn drop(&mut self) {
-        lifecycle::drop_compare_predicate(self);
-    }
 }

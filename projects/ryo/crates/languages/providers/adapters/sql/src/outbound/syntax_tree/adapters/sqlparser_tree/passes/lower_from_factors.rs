@@ -1,19 +1,20 @@
-//! Iterative `TableFactor` dispatch across all `sqlparser::ast::TableFactor` variants.
+//! Iterative `TableFactor` dispatch and `TableAlias` lowering across all `sqlparser::ast::TableFactor` variants.
 
-use super::super::types::{DecodedRange, LowerError, ObjectNames, SqlNode};
-use super::builder::LowerCtx;
-use super::lower_driver::{LowerStep, Lowerer};
-use super::lower_expr::{ExprStep, OptionalExpr};
-use super::lower_from::{FromStep, OptionalTableAlias, attach_optional_alias};
-use super::lower_query::QueryStep;
-use super::lower_query_clauses::ClauseStep;
+use super::super::constants::KW_AS;
+use super::super::types::{
+    DecodedRange, LowerError, ObjectNames, SpanLookup, SqlLabel, SqlNode, SqlSlice,
+};
+use super::builder::SqlLowerCtx;
+use super::lower_state::{
+    ClauseStep, ExprStep, FromStep, LowerStep, Lowerer, OptionalExpr, OptionalTableAlias, QueryStep,
+};
 use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
 use ryo_language::ByteSpan;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeOperator;
 use sqlparser::ast::{
     Expr, ExprWithAlias, FunctionArg, Ident, Measure, ObjectName, OrderByExpr, PivotValueSource,
-    Query, SymbolDefinition, TableFactor as Tf, TableWithJoins, XmlNamespaceDefinition,
+    Query, SymbolDefinition, TableAlias, TableFactor as Tf, TableWithJoins, XmlNamespaceDefinition,
     XmlPassingClause,
 };
 
@@ -30,6 +31,39 @@ enum OptionalFnArgs<'a> {
     Absent,
     /// Table reference carries function arguments.
     Present(&'a [FunctionArg]),
+}
+
+/// Lower a `TableAlias` (`[AS] name [(cols)]`).
+pub(super) fn lower_table_alias(lo: &mut Lowerer<'_, '_, '_>, alias: &TableAlias) -> SqlNode {
+    let mut span = lo.ctx.table_alias_span(alias);
+    if alias.explicit
+        && let SpanLookup::Found(as_kw) = lo.ctx.find_prev_keyword(span.start, SqlLabel(KW_AS))
+    {
+        span = SqlLowerCtx::union_spans(as_kw, span);
+    }
+    let name = lo.ctx.intern_text(SqlSlice(alias.name.value.as_str()));
+    lo.ctx.alloc_node(
+        Node::TableAlias,
+        Role::Alias,
+        span,
+        NodeOperator::Absent,
+        name,
+        DecodedRange::Absent,
+    )
+}
+
+/// Attach an optional `TableAlias` directly onto `node` and union its span.
+pub(super) fn attach_optional_alias(
+    lo: &mut Lowerer<'_, '_, '_>,
+    node: SqlNode,
+    alias: OptionalTableAlias<'_>,
+) {
+    if let OptionalTableAlias::Present(tbl_alias) = alias {
+        let alias_node = lower_table_alias(lo, tbl_alias);
+        let span = SqlLowerCtx::union_spans(lo.ctx.node_span(node), lo.ctx.node_span(alias_node));
+        lo.ctx.set_span(node, span);
+        lo.ctx.attach_child(node, alias_node);
+    }
 }
 
 /// Borrowed lowering context for `TableFactor` variants.
@@ -481,7 +515,7 @@ pub(super) fn enter_table_factor<'a>(
         } => {
             let mut span = factor_lo.lowerer.ctx.raw_span(value_alias.span);
             if let Some(attr) = attribute_alias.as_ref() {
-                span = LowerCtx::union_spans(span, factor_lo.lowerer.ctx.raw_span(attr.span));
+                span = SqlLowerCtx::union_spans(span, factor_lo.lowerer.ctx.raw_span(attr.span));
             }
             factor_lo.enter_single_expr(span, expression, OptionalTableAlias::Absent);
         }

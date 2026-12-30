@@ -14,5 +14,27 @@ autotests = false
 [lib]
 name = "ryo_table"
 
+[dependencies]
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
+
+[dev-dependencies]
+dhat.workspace = true
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../../tools/perf/instrumentation/interface", version = "0.1.0", features = ["recording"] }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
+
+[[bench]]
+name = "performance"
+path = "benches/performance.rs"
+harness = false
+
+[[test]]
+name = "contracts"
+path = "tests/contracts.rs"
+
+[[test]]
+name = "allocations"
+path = "tests/allocations.rs"
+harness = false
+
 [lints]
 workspace = true

@@ -1,14 +1,23 @@
 //! Comprehensive unit and integration tests for Stage-2 comparison and Stage-1 extraction.
 
+use super::concepts::compare_compiler::factory as compare_compiler_factory;
+use super::concepts::compare_executor::factory as compare_executor_factory;
+use super::concepts::compare_executor::interface::CompareExecutorServicePort as _;
+use super::errors::CompareExecError;
 use super::factory as compare_factory;
-use super::interface::CompareServicePort as _;
-use super::schema::{CompareCell, CompareRow, HitSpan, RelationTable};
-
-mod end_to_end;
-mod extract_eval;
-mod regressions;
-mod regressions_round3;
-use crate::direct_match::schema::RuleOrdinal;
+use super::interface::CompareServicePort;
+use super::schema::{
+    CompareCell, CompareHit, CompareProgram, CompareRow, CompiledExtractSpec, ExtractedRow,
+    HitSpan, RelationSet,
+};
+use crate::direct_match::concepts::compiler::factory as direct_compiler_factory;
+use crate::direct_match::concepts::evaluator::interface::{
+    EvalStreamInput, EvaluatorServicePort, EvaluatorStreamServicePort as _, EvaluatorStreamTarget,
+    ExtractStreamInput,
+};
+use crate::direct_match::concepts::matched_hits::schema::MatchedHits;
+use crate::direct_match::concepts::vm_ir::schema::SourceBytes;
+use crate::direct_match::schema::{DirectHit, DirectProgram, FileContext, RuleOrdinal};
 use instrumentation::Off;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
@@ -18,17 +27,24 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
+    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
     NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxToken, TokenSelection, WalkDecision,
+    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
-    ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxTreeProviderServicePort,
-    SyntaxTreeSessionServicePort,
+    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
+use ryo_language::walk::concepts::syntax_tree_provider::types::{
+    ProviderIdentity, TreeSessionContext,
+};
+use ryo_language::walk::concepts::token_collector::factory as token_collector_factory;
+use ryo_language::walk::concepts::token_collector::interface::TokenCollectorServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
+};
+use ryo_language::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
+    ProviderCapabilities, RawNameNormalization, StringDecodedSource,
 };
 use ryo_language::{
     ByteSpan, Count, FieldCode, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty,
@@ -43,6 +59,124 @@ use ryo_relations::description::types::{
 };
 use ryo_ryoql::pattern::types::PatternLibrary;
 use ryo_ryoql::query_tokens::types::WordText;
+
+mod end_to_end;
+mod extract_eval;
+mod regressions;
+mod regressions_round3;
+
+fn check(service: &impl CompareServicePort) {
+    let prog = service.compile(&[]).expect("empty plan compiles");
+    let hits = service.execute(&prog, &[]).expect("empty program executes");
+    assert!(hits.is_empty());
+}
+
+pub(self) fn make_compare_service() -> impl CompareServicePort {
+    compare_factory::new(
+        direct_compiler_factory::new(Off),
+        compare_compiler_factory::new(
+            ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(
+                ryo_plan::pattern_lower::factory::new(
+                    ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
+                    Off,
+                ),
+                Off,
+            ),
+            Off,
+        ),
+        compare_executor_factory::new(Off),
+        Off,
+    )
+}
+
+#[test]
+fn compare_service_contract_smoke() {
+    check(&make_compare_service());
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(self) struct ExecStats {
+    pub(self) subquery_builds: usize,
+    pub(self) key_probes: usize,
+    pub(self) bucket_probes: usize,
+}
+
+pub(self) fn execute_program_with_stats(
+    program: &CompareProgram,
+    tables: &[RelationSet],
+) -> Result<(Vec<CompareHit>, ExecStats), CompareExecError> {
+    let outcome = compare_executor_factory::new(Off).execute_program_with_stats(program, tables)?;
+    Ok((
+        outcome.hits,
+        ExecStats {
+            subquery_builds: outcome.subquery_builds.0,
+            key_probes: outcome.key_probes.0,
+            bucket_probes: outcome.bucket_probes.0,
+        },
+    ))
+}
+
+pub(self) fn eval_direct_hits<E, T>(
+    eval: &E,
+    tree: &T,
+    program: &DirectProgram,
+    file: FileContext<'_>,
+    source: SourceBytes<'_>,
+    hits: &mut MatchedHits<T::Node>,
+) -> Result<Vec<DirectHit>, WalkError>
+where
+    E: EvaluatorServicePort,
+    T: SyntaxTreeServicePort,
+{
+    let mut collected = Vec::new();
+    let outcome = {
+        let mut on_hits = |chunk: &[DirectHit]| -> Result<(), WalkError> {
+            collected.extend_from_slice(chunk);
+            Ok(())
+        };
+        let stream = E::Stream::from((
+            eval,
+            tree,
+            EvaluatorStreamTarget::Evaluate(EvalStreamInput {
+                program,
+                file,
+                source,
+            }),
+            &mut on_hits,
+        ));
+        stream.finish_eval(hits)?
+    };
+    collected.extend(outcome.hits);
+    Ok(collected)
+}
+
+pub(self) fn extract_direct_rows<E, T>(
+    eval: &E,
+    tree: &T,
+    program: &DirectProgram,
+    specs: &[CompiledExtractSpec],
+    file: FileContext<'_>,
+    source: SourceBytes<'_>,
+    hits: &mut MatchedHits<T::Node>,
+) -> Result<Vec<ExtractedRow>, WalkError>
+where
+    E: EvaluatorServicePort,
+    T: SyntaxTreeServicePort,
+{
+    let mut on_hits = |_: &[DirectHit]| -> Result<(), WalkError> { Ok(()) };
+    let stream = E::Stream::from((
+        eval,
+        tree,
+        EvaluatorStreamTarget::Extract(ExtractStreamInput {
+            program,
+            specs,
+            file,
+            source,
+        }),
+        &mut on_hits,
+    ));
+    stream.finish_extract(hits)
+}
 
 fn sample_vocab() -> KindVocabulary {
     KindVocabulary {
@@ -97,7 +231,17 @@ fn plan_compare(
 ) -> ComparePlan {
     let tokens = ryo_ryoql::query_tokens::factory::new(Off);
     let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
-    let planner = plan_factory::new(parser, Off);
+    let planner = plan_factory::new(
+        parser,
+        ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(
+            ryo_plan::pattern_lower::factory::new(
+                ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
+                Off,
+            ),
+            Off,
+        ),
+        Off,
+    );
     let vocab = sample_vocab();
     planner
         .plan_query_with_capabilities(
@@ -134,8 +278,8 @@ fn span_cell(file: &str, start: u32, end: u32) -> CompareCell {
     }
 }
 
-fn table(name: &str, cols: &[&str], rows: Vec<CompareRow>) -> RelationTable {
-    RelationTable {
+fn table(name: &str, cols: &[&str], rows: Vec<CompareRow>) -> RelationSet {
+    RelationSet {
         name: Box::from(name),
         columns: cols.iter().map(|col| Box::from(*col)).collect(),
         rows,
@@ -159,7 +303,7 @@ fn cross_file_duplicate_body_equi_join_and_determinism() {
         emit left.loc (other_file = right.file, other_name = right.name);
     ";
     let plan = plan_compare(query, &schemas, &ParameterBindings::empty());
-    let svc = compare_factory::new(Off);
+    let svc = make_compare_service();
     let prog = svc.compile(&[plan]).expect("compile equi-join");
 
     let base_rows = vec![
@@ -270,7 +414,7 @@ fn cross_file_not_exists_antijoin_and_exists_semijoin() {
         emit exp.file (missing_sym = exp.sym);
     ";
     let plan = plan_compare(query, &schemas, &ParameterBindings::empty());
-    let svc = compare_factory::new(Off);
+    let svc = make_compare_service();
     let prog = svc.compile(&[plan]).expect("compile antijoin");
 
     let tables = [
@@ -320,7 +464,7 @@ fn cross_file_group_count_exact_zero_greater_and_distinct() {
     let q_dist = "compare d in decls where count(u in uses distinct file where u.target = d.name) = 2; emit d;";
 
     let empty = ParameterBindings::empty();
-    let svc = compare_factory::new(Off);
+    let svc = make_compare_service();
     let prog = svc
         .compile(&[
             plan_compare(q_eq_1, &schemas, &empty),
@@ -373,81 +517,6 @@ fn cross_file_group_count_exact_zero_greater_and_distinct() {
         (hits[3].rule, hits[3].file.as_ref()),
         (RuleOrdinal(3_usize), "hot.rs"),
         "distinct file count = 2"
-    );
-}
-
-#[test]
-fn directed_cycles_handle_small_cycles_dags_and_thousand_node_chains() {
-    let schemas = [rel_schema(
-        "edges",
-        &[
-            ("file", CompareCellType::File),
-            ("src", CompareCellType::Text),
-            ("dst", CompareCellType::Text),
-        ],
-    )];
-    let query = "
-        compare edge in edges
-        where cyclic(edges, src, dst, edge.src, edge.dst);
-        emit edge.file (from = edge.src, to = edge.dst);
-    ";
-    let plan = plan_compare(query, &schemas, &ParameterBindings::empty());
-    let svc = compare_factory::new(Off);
-    let prog = svc.compile(&[plan]).expect("compile cyclic rule");
-
-    // 2-node cycle (a<->b), 3-node cycle (c->d->e->c), self-loop (s->s), and DAG (x->y->z).
-    let mixed = table(
-        "edges",
-        &["file", "src", "dst"],
-        vec![
-            row(vec![file_cell("a.rs"), text("a"), text("b")]),
-            row(vec![file_cell("b.rs"), text("b"), text("a")]),
-            row(vec![file_cell("c.rs"), text("c"), text("d")]),
-            row(vec![file_cell("d.rs"), text("d"), text("e")]),
-            row(vec![file_cell("e.rs"), text("e"), text("c")]),
-            row(vec![file_cell("s.rs"), text("s"), text("s")]),
-            row(vec![file_cell("x.rs"), text("x"), text("y")]),
-            row(vec![file_cell("y.rs"), text("y"), text("z")]),
-        ],
-    );
-    let hits = svc.execute(&prog, &[mixed]).expect("execute mixed cycles");
-    let files: Vec<&str> = hits.iter().map(|hit| hit.file.as_ref()).collect();
-    assert_eq!(
-        files,
-        vec!["a.rs", "b.rs", "c.rs", "d.rs", "e.rs", "s.rs"],
-        "cycles detected, DAG excluded"
-    );
-
-    // 1,000-node DAG chain — must complete without stack overflow and emit 0 hits.
-    let chain_rows: Vec<CompareRow> = (0_usize..1000_usize)
-        .map(|idx| {
-            let from = format!("n{idx}");
-            let to = format!("n{}", idx + 1_usize);
-            let fname = format!("f{idx}.rs");
-            row(vec![file_cell(&fname), text(&from), text(&to)])
-        })
-        .collect();
-    let chain_hits = svc
-        .execute(
-            &prog,
-            &[table("edges", &["file", "src", "dst"], chain_rows.clone())],
-        )
-        .expect("execute 1000-node chain");
-    assert!(
-        chain_hits.is_empty(),
-        "acyclic 1000-node chain has zero cycles"
-    );
-
-    // Close the 1,000-node chain into a 1,001-node ring — all 1,001 edges are cyclic without stack overflow!
-    let mut ring_rows = chain_rows;
-    ring_rows.push(row(vec![file_cell("f1000.rs"), text("n1000"), text("n0")]));
-    let ring_hits = svc
-        .execute(&prog, &[table("edges", &["file", "src", "dst"], ring_rows)])
-        .expect("execute 1001-node ring");
-    assert_eq!(
-        ring_hits.len(),
-        1001_usize,
-        "every edge in 1001-node ring is cyclic"
     );
 }
 
@@ -574,12 +643,11 @@ impl SyntaxTreeServicePort for MiniTree<'_> {
     fn fact(&self, _node: Self::Node, _prop: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         Err(WalkError::Unsupported)
     }
-    fn with_fact_bytes<R>(
+    fn fact_bytes(
         &self,
         _node: Self::Node,
-        _prop: SyntaxProperty,
-        _inspect: impl FnMut(&[u8]) -> R,
-    ) -> Result<FactBytesMatch<R>, WalkError> {
+        _property: SyntaxProperty,
+    ) -> Result<SyntaxFactBytes<'_>, WalkError> {
         Err(WalkError::Unsupported)
     }
     fn token_fact(
@@ -621,27 +689,28 @@ impl SyntaxTreeServicePort for MiniTree<'_> {
         selection: TokenSelection,
         out: &mut Vec<SyntaxToken>,
     ) {
-        ryo_language::walk::concepts::syntax_tree::service::collect_span_tokens(
-            self, node, selection, out,
+        TokenCollectorServicePort::collect_span_tokens(
+            &token_collector_factory::new(Off, self),
+            node,
+            selection,
+            out,
         );
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        ryo_language::walk::concepts::syntax_tree::service::collect_file_tokens(
-            self, selection, out,
+        TokenCollectorServicePort::collect_file_tokens(
+            &token_collector_factory::new(Off, self),
+            selection,
+            out,
         );
     }
 
-    fn absent_node_mask(
-        &self,
-    ) -> ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask {
-        ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask::Unsupported
+    fn absent_node_mask(&self) -> AbsentNodeMask {
+        AbsentNodeMask::Unsupported
     }
 
-    fn token_kind_masks(
-        &self,
-    ) -> ryo_language::walk::concepts::syntax_tree::schema::TokenKindMasks {
-        ryo_language::walk::concepts::syntax_tree::schema::TokenKindMasks::UNSUPPORTED
+    fn token_kind_masks(&self) -> TokenKindMasks {
+        TokenKindMasks::UNSUPPORTED
     }
 
     fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> {
@@ -664,8 +733,16 @@ impl SyntaxTreeServicePort for MiniTree<'_> {
 
 struct MiniSession<'a, C>(&'a MiniProvider, &'a mut C);
 
-impl<'a, C> From<(&'a MiniProvider, &'a mut C, &'a mut ())> for MiniSession<'a, C> {
-    fn from((provider, consumer, ()): (&'a MiniProvider, &'a mut C, &'a mut ())) -> Self {
+impl<'a, C> From<(&'a MiniProvider, TreeSessionContext<'a, C, ()>)> for MiniSession<'a, C> {
+    fn from(
+        (
+            provider,
+            TreeSessionContext {
+                consumer,
+                storage: _,
+            },
+        ): (&'a MiniProvider, TreeSessionContext<'a, C, ()>),
+    ) -> Self {
         Self(provider, consumer)
     }
 }
@@ -690,8 +767,8 @@ impl SyntaxTreeProviderServicePort for MiniProvider {
         Self: 'a;
 
     fn storage(&self) -> Self::Storage {}
-    fn provider_identity(&self) -> String {
-        String::from("compare-mini-test-provider")
+    fn provider_identity(&self) -> ProviderIdentity {
+        ProviderIdentity::from("compare-mini-test-provider")
     }
     fn grammar(&self) -> WalkVocabulary {
         WalkVocabulary::empty()

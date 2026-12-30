@@ -11,7 +11,7 @@ use ryo_operators::direct_match::concepts::{
     compiler, decision_dag, evaluator, flow_reachability, matcher, screener, token_roots,
 };
 use ryo_operators::direct_match::interface::DirectMatchServicePort as _;
-use ryo_operators::direct_match::schema::{FileContext, ScreenMode};
+use ryo_operators::direct_match::schema::FileContext;
 use ryo_operators::walk_runner;
 
 #[test]
@@ -41,16 +41,13 @@ fn direct_match_executes_node_and_token_clauses_end_to_end() {
         eval,
         Off,
     );
-    let exec = ryo_operators::factory::new(&provider, runner, Off);
-    let mut scratch = exec.new_scratch();
+    let mut exec = ryo_operators::factory::new(&provider, runner, Off);
 
     let hits = exec
         .execute(
-            &mut scratch,
             &program,
             FileContext::from("sample.rs"),
             ByteSlice::from(source.as_bytes()),
-            ScreenMode::Screened,
         )
         .expect("direct_match executes")
         .hits;
@@ -66,4 +63,8 @@ fn flow_reachability_projects_captured_witness_span() {
         .paths(&flow, Count(0), &query, owner)
         .expect("flow graph walks cleanly");
     assert_eq!(spans.len(), 1);
+    let calls_provider = composition::build_calls_provider(owner, &[owner]);
+    assert_eq!(calls_provider.parses.get(), 0);
+    let tokens_provider = composition::build_ident_tokens_provider(owner, &[owner]);
+    assert_eq!(tokens_provider.parses.get(), 0);
 }

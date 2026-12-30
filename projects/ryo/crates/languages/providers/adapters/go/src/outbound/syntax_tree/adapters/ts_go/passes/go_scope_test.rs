@@ -2,7 +2,7 @@
 
 use super::super::super::{
     factory as ts_go_factory, schemas,
-    types::{GoNode, QualifiedParts, QualifiedQuery, SourceText},
+    types::{GoNode, QualifiedParts, QualifiedQuery, QualifiedTarget, SourceText},
 };
 use super::super::qualified;
 use crate::domain::nodes::types::Node;
@@ -10,21 +10,23 @@ use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::fixtures::contract::NoopLexicalWalk;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use crate::outbound::syntax_tree::types::GoSessionState;
 use core::fmt::Write as _;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_stream::schema::{BindingAccess, SyntaxValue};
-use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, SyntaxTreeServicePort,
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    BindingAccess, BindingState, SyntaxItem, SyntaxItemKey, SyntaxValue,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::{FactBytesMatch, NodeLookup, SemanticEdge};
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeLookup, SemanticEdge};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{ByteSpan, KindBits, NameText, SyntaxAcceptance, SyntaxProperty};
-use ryo_parser::{ParserServicePort as _, ParserSessionServicePort as _, ParserSource};
-use ryo_parser_go::{GoParser, GoParserSession};
+use ryo_parser::ParserSource;
+use ryo_parser_go::GoParserStorage;
 
 /// Observed Go AST node facts captured for assertions in scope regression tests.
 #[derive(Debug)]
@@ -212,7 +214,7 @@ where
     P: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort,
 {
-    let mut session = P::Session::from((adapter, consumer, storage));
+    let mut session = P::Session::from((adapter, GoSessionState { consumer, storage }));
     session.open_tree(NameText::from("scope.go"), ByteSlice::from(source))
 }
 
@@ -418,10 +420,9 @@ fn measure_grouped_var_scans(count: usize) -> (usize, usize, usize) {
     }
     src.push_str("    )\n    _ = pkg\n}\n");
 
-    let mut parser_storage = GoParser.storage();
+    let mut parser_storage = GoParserStorage::empty();
     let summary = {
-        let mut session = GoParserSession::from((&GoParser, &mut parser_storage));
-        session
+        parser_storage
             .parse(ParserSource::from(src.as_str()))
             .expect("parse grouped var")
             .extra
@@ -444,7 +445,7 @@ fn measure_grouped_var_scans(count: usize) -> (usize, usize, usize) {
         if let QualifiedParts::Parts { pkg, member } =
             qualified::extract_parts(nodes, node, SourceText(&src))
         {
-            match qualified::with_qualified_bytes(
+            match qualified::resolve_qualified(
                 &state,
                 QualifiedQuery {
                     nodes,
@@ -455,19 +456,22 @@ fn measure_grouped_var_scans(count: usize) -> (usize, usize, usize) {
                     member,
                     source: SourceText(&src),
                 },
-                |bytes| bytes == b"example.com/pkg.F",
             ) {
-                FactBytesMatch::Found(matched) => {
-                    assert!(matched, "expected example.com/pkg.F");
+                QualifiedTarget::Found {
+                    import_path,
+                    member: found_member,
+                } => {
+                    assert_eq!(import_path.0.as_ref(), "example.com/pkg");
+                    assert_eq!(found_member.0, "F");
                     resolved_count += 1_usize;
                 }
-                FactBytesMatch::Absent => {
+                QualifiedTarget::Absent => {
                     shadowed_count += 1_usize;
                 }
             }
         }
     }
-    (state.scanned_items.get(), resolved_count, shadowed_count)
+    (state.scanned_items.get().0, resolved_count, shadowed_count)
 }
 
 #[test]
@@ -601,9 +605,6 @@ impl TreeConsumerServicePort for ReuseConsumer {
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ReuseWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
-        use ryo_language::walk::concepts::syntax_stream::schema::{
-            BindingState, SyntaxItem, SyntaxItemKey,
-        };
         let ident_kind = syntax_types::kind_bits(Kind::Node(Node::Identifier));
         let mut stack = vec![self.1.root()];
         let mut children = Vec::new();

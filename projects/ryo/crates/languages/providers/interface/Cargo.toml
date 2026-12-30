@@ -6,6 +6,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+autotests = false
 autobenches = false
 keywords = ["ryo", "language", "ast", "query", "analysis"]
 categories = ["development-tools"]
@@ -25,7 +26,17 @@ rustc-hash.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+dhat.workspace = true
 idiomatic-sh-ryo-replay = { path = "../../../../../../tools/perf/runners/replay" }
+
+[[test]]
+name = "contracts"
+path = "tests/contracts.rs"
+
+[[test]]
+name = "allocations"
+path = "tests/allocations.rs"
+harness = false
 
 [[bench]]
 name = "performance"

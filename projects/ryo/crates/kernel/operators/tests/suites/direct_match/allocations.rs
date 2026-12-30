@@ -4,18 +4,15 @@ use crate::composition::{self, FixtureProvider};
 use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
 use ryo_language::author::types::ByteSlice;
-use ryo_language::walk::concepts::syntax_tree::schema::{
-    NodeFacts, OperatorTag, SyntaxToken, TokenSignificance,
-};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort as _;
-use ryo_language::{ByteSpan, Count, FieldCode, Offset};
+use ryo_language::{ByteSpan, Count, Offset};
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use ryo_operators::direct_match::concepts::flow_reachability::interface::FlowReachabilityServicePort as _;
 use ryo_operators::direct_match::concepts::{
     compiler, decision_dag, evaluator, flow_reachability, matcher, screener, token_roots,
 };
-use ryo_operators::direct_match::interface::DirectMatchServicePort as _;
-use ryo_operators::direct_match::schema::{FileContext, ScreenMode};
+use ryo_operators::direct_match::interface::DirectMatchServicePort;
+use ryo_operators::direct_match::schema::{DirectProgram, FileContext};
 use ryo_operators::walk_runner;
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause,
@@ -23,8 +20,44 @@ use ryo_plan::pattern_plan::types::{
     Seal, StructuralEdge, StructuralMatch, StructuralTest,
 };
 use ryo_ryoql::query_tokens::types::WordText;
-use std::cell::Cell;
 use std::hint;
+
+/// Compile `plans` and build a pre-warmed `DirectMatchServicePort` over `provider`.
+fn prepare_warm_executor<'a>(
+    provider: &'a FixtureProvider,
+    plans: &[MatchPlan],
+    source: &str,
+    expected_hits: usize,
+) -> (DirectProgram, impl DirectMatchServicePort + 'a) {
+    let program = compiler::factory::new(Off)
+        .compile_with_capabilities(&[], provider.capabilities(), plans)
+        .expect("allocation test pack compiles");
+    let sc_eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
+    let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
+    let pass = walk_runner::concepts::walk_pass::factory::new(
+        screener::factory::new(sc_eval, Off),
+        token_roots::factory::new(Off),
+        Off,
+    );
+    let runner = walk_runner::factory::new(
+        pass,
+        matcher::factory::new(Off),
+        decision_dag::factory::new(Off),
+        eval,
+        Off,
+    );
+    let mut exec = ryo_operators::factory::new(provider, runner, Off);
+    let warm_hits = exec
+        .execute(
+            &program,
+            FileContext::from("sample.rs"),
+            ByteSlice::from(source.as_bytes()),
+        )
+        .expect("warm execute")
+        .hits;
+    assert_eq!(warm_hits.len(), expected_hits);
+    (program, exec)
+}
 
 /// Measure steady-state execution of a compiled pack on a pre-warmed `DirectMatchService`.
 fn measure_direct_match() {
@@ -48,19 +81,15 @@ fn measure_direct_match() {
         eval,
         Off,
     );
-    let exec = ryo_operators::factory::new(&provider, runner, Off);
-    let mut scratch = exec.new_scratch();
+    let mut exec = ryo_operators::factory::new(&provider, runner, Off);
     let (flow, query, owner) = composition::build_sample_flow();
     let reach = flow_reachability::factory::new(Off);
 
-    // Warm reusable internal scratch buffers once before measuring steady-state per-file execution.
     let warm_hits = exec
         .execute(
-            &mut scratch,
             &program,
             FileContext::from("sample.rs"),
             ByteSlice::from(source.as_bytes()),
-            ScreenMode::Screened,
         )
         .expect("warm execute")
         .hits;
@@ -71,11 +100,9 @@ fn measure_direct_match() {
     {
         let hits = hint::black_box(
             exec.execute(
-                &mut scratch,
                 hint::black_box(&program),
                 FileContext::from("sample.rs"),
                 ByteSlice::from(source.as_bytes()),
-                ScreenMode::Screened,
             )
             .expect("measured execute")
             .hits,
@@ -98,90 +125,28 @@ fn measure_direct_match() {
     );
 }
 
-/// Measure steady-state execution across 200 matching nodes on a pre-warmed `DirectMatchService`,
-/// proving flat `HitSlab` + `MatcherWorkerScratch` + `WalkPassService` reuse avoids per-hit heap allocations.
+/// Measure steady-state execution across 200 matching nodes on a pre-warmed `DirectMatchService`.
 fn measure_direct_match_200_hits() {
     let source = include_str!("../../fixtures/direct_match/projection/input.txt").trim();
-    let (grammar, plans) = composition::build_sample_pack(source);
+    let (_, plans) = composition::build_sample_pack(source);
     let end = Offset(u32::try_from(source.len()).unwrap_or(0));
     let span = ByteSpan {
         start: Offset(0),
         end,
     };
-    let mut nodes = Vec::with_capacity(201);
-    let mut children = Vec::with_capacity(200);
-    for idx in 1..=200_usize {
-        children.push(idx);
-    }
-    nodes.push(composition::FixtureNode {
-        facts: NodeFacts {
-            kind: composition::KIND_ROOT,
-            field: FieldCode::NO_FIELD,
-            tag: OperatorTag::Absent,
-            span,
-        },
-        children,
-    });
-    for _ in 0..200_usize {
-        nodes.push(composition::FixtureNode {
-            facts: NodeFacts {
-                kind: composition::KIND_CALL,
-                field: FieldCode::NO_FIELD,
-                tag: OperatorTag::Absent,
-                span,
-            },
-            children: Vec::new(),
-        });
-    }
-    let provider = FixtureProvider {
-        nodes,
-        tokens: Vec::new(),
-        parses: Cell::new(0),
-    };
-    let program = compiler::factory::new(Off)
-        .compile_with_capabilities(&grammar, provider.capabilities(), &plans)
-        .expect("sample pack compiles");
-    let sc_eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
-    let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
-    let pass = walk_runner::concepts::walk_pass::factory::new(
-        screener::factory::new(sc_eval, Off),
-        token_roots::factory::new(Off),
-        Off,
-    );
-    let runner = walk_runner::factory::new(
-        pass,
-        matcher::factory::new(Off),
-        decision_dag::factory::new(Off),
-        eval,
-        Off,
-    );
-    let exec = ryo_operators::factory::new(&provider, runner, Off);
-    let mut scratch = exec.new_scratch();
-
-    let warm_hits = exec
-        .execute(
-            &mut scratch,
-            &program,
-            FileContext::from("sample.rs"),
-            ByteSlice::from(source.as_bytes()),
-            ScreenMode::Screened,
-        )
-        .expect("warm 200-hit execute")
-        .hits;
-    assert_eq!(warm_hits.len(), 200);
-
+    let spans = vec![span; 200];
+    let provider = composition::build_calls_provider(span, &spans);
+    let (program, mut exec) = prepare_warm_executor(&provider, &plans, source, 200);
     let profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();
     {
         let hits = hint::black_box(
             exec.execute(
-                &mut scratch,
                 hint::black_box(&program),
                 FileContext::from("sample.rs"),
                 ByteSlice::from(source.as_bytes()),
-                ScreenMode::Screened,
             )
-            .expect("measured 200-hit execute")
+            .expect("measured execute")
             .hits,
         );
         assert_eq!(hits.len(), 200);
@@ -189,115 +154,22 @@ fn measure_direct_match_200_hits() {
     let after = HeapStats::get();
     drop(profiler);
     assert_eq!(after.curr_bytes, before.curr_bytes);
-    let delta_blocks = after.total_blocks - before.total_blocks;
     assert!(
-        delta_blocks <= 24,
-        "200-hit steady-state direct_match exceeded flat-slab budget: {delta_blocks} blocks (expected <= 24, zero per-hit allocs)"
+        after.total_blocks - before.total_blocks <= 24,
+        "direct_match 200-hit exceeded budget: {} blocks",
+        after.total_blocks - before.total_blocks
     );
 }
 
-/// Warm a fresh `DirectMatchService` once and assert steady-state execution stays within `max_blocks`.
-fn assert_steady_state_budget(
-    provider: &FixtureProvider,
-    plans: &[MatchPlan],
-    source: &str,
-    expected_hits: usize,
-    max_blocks: u64,
-    label: &str,
-) {
-    let program = compiler::factory::new(Off)
-        .compile_with_capabilities(&[], provider.capabilities(), plans)
-        .expect("allocation test pack compiles");
-    let sc_eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
-    let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
-    let pass = walk_runner::concepts::walk_pass::factory::new(
-        screener::factory::new(sc_eval, Off),
-        token_roots::factory::new(Off),
-        Off,
-    );
-    let runner = walk_runner::factory::new(
-        pass,
-        matcher::factory::new(Off),
-        decision_dag::factory::new(Off),
-        eval,
-        Off,
-    );
-    let exec = ryo_operators::factory::new(provider, runner, Off);
-    let mut scratch = exec.new_scratch();
-
-    let warm_hits = exec
-        .execute(
-            &mut scratch,
-            &program,
-            FileContext::from("sample.rs"),
-            ByteSlice::from(source.as_bytes()),
-            ScreenMode::Screened,
-        )
-        .expect("warm execute")
-        .hits;
-    assert_eq!(warm_hits.len(), expected_hits);
-
-    let profiler = Profiler::builder().testing().build();
-    let before = HeapStats::get();
-    {
-        let hits = hint::black_box(
-            exec.execute(
-                &mut scratch,
-                hint::black_box(&program),
-                FileContext::from("sample.rs"),
-                ByteSlice::from(source.as_bytes()),
-                ScreenMode::Screened,
-            )
-            .expect("measured execute")
-            .hits,
-        );
-        assert_eq!(hits.len(), expected_hits);
-    }
-    let after = HeapStats::get();
-    drop(profiler);
-    assert_eq!(after.curr_bytes, before.curr_bytes);
-    let delta_blocks = after.total_blocks - before.total_blocks;
-    assert!(
-        delta_blocks <= max_blocks,
-        "{label} steady-state exceeded budget: {delta_blocks} blocks (expected <= {max_blocks})"
-    );
-}
-
-/// Measure steady-state execution of compound evaluator expressions (`Lower`, `Subtract`, `NaturalKey`,
-/// `Line`, `ChildCount`) across 200 hits, proving zero per-hit condition/expression heap allocations.
+/// Measure steady-state execution of compound evaluator expressions across 200 hits.
 fn measure_compound_evaluator_200_hits() {
     let source = "call()\n";
     let span = ByteSpan {
         start: Offset(0),
         end: Offset(6),
     };
-    let mut nodes = Vec::with_capacity(201);
-    let children: Vec<usize> = (1..=200_usize).collect();
-    nodes.push(composition::FixtureNode {
-        facts: NodeFacts {
-            kind: composition::KIND_ROOT,
-            field: FieldCode::NO_FIELD,
-            tag: OperatorTag::Absent,
-            span,
-        },
-        children,
-    });
-    for _ in 0..200_usize {
-        nodes.push(composition::FixtureNode {
-            facts: NodeFacts {
-                kind: composition::KIND_CALL,
-                field: FieldCode::NO_FIELD,
-                tag: OperatorTag::Absent,
-                span,
-            },
-            children: Vec::new(),
-        });
-    }
-    let provider = FixtureProvider {
-        nodes,
-        tokens: Vec::new(),
-        parses: Cell::new(0),
-    };
+    let spans = vec![span; 200];
+    let provider = composition::build_calls_provider(span, &spans);
     let plan = MatchPlan {
         first: MatchClause {
             root: StructuralMatch {
@@ -345,18 +217,32 @@ fn measure_compound_evaluator_200_hits() {
         },
         alternatives: Vec::new(),
     };
-    assert_steady_state_budget(
-        &provider,
-        &[plan],
-        source,
-        200,
-        32,
-        "compound evaluator 200-hit",
+    let (program, mut exec) = prepare_warm_executor(&provider, &[plan], source, 200);
+    let profiler = Profiler::builder().testing().build();
+    let before = HeapStats::get();
+    {
+        let hits = hint::black_box(
+            exec.execute(
+                hint::black_box(&program),
+                FileContext::from("sample.rs"),
+                ByteSlice::from(source.as_bytes()),
+            )
+            .expect("measured execute")
+            .hits,
+        );
+        assert_eq!(hits.len(), 200);
+    }
+    let after = HeapStats::get();
+    drop(profiler);
+    assert_eq!(after.curr_bytes, before.curr_bytes);
+    assert!(
+        after.total_blocks - before.total_blocks <= 32,
+        "compound evaluator 200-hit exceeded budget: {} blocks",
+        after.total_blocks - before.total_blocks
     );
 }
 
-/// Measure steady-state keyed sibling execution with 40 duplicate buckets (sizes 1, 2, 3, and 5),
-/// proving flat CSR `SiblingBucket` + recycled `bucket_entries` performs zero per-bucket allocations.
+/// Measure steady-state keyed sibling execution with 40 duplicate buckets.
 fn measure_keyed_sibling_duplicates() {
     let mut source = String::new();
     let mut spans = Vec::new();
@@ -375,37 +261,11 @@ fn measure_keyed_sibling_duplicates() {
             }
         }
     }
-    let total_end = Offset(u32::try_from(source.len()).unwrap_or(0));
-    let mut nodes = Vec::with_capacity(spans.len() + 1);
-    let children: Vec<usize> = (1..=spans.len()).collect();
-    nodes.push(composition::FixtureNode {
-        facts: NodeFacts {
-            kind: composition::KIND_ROOT,
-            field: FieldCode::NO_FIELD,
-            tag: OperatorTag::Absent,
-            span: ByteSpan {
-                start: Offset(0),
-                end: total_end,
-            },
-        },
-        children,
-    });
-    for span in spans {
-        nodes.push(composition::FixtureNode {
-            facts: NodeFacts {
-                kind: composition::KIND_CALL,
-                field: FieldCode::NO_FIELD,
-                tag: OperatorTag::Absent,
-                span,
-            },
-            children: Vec::new(),
-        });
-    }
-    let provider = FixtureProvider {
-        nodes,
-        tokens: Vec::new(),
-        parses: Cell::new(0),
+    let root_span = ByteSpan {
+        start: Offset(0),
+        end: Offset(u32::try_from(source.len()).unwrap_or(0)),
     };
+    let provider = composition::build_calls_provider(root_span, &spans);
     let plan = MatchPlan {
         first: MatchClause {
             root: StructuralMatch {
@@ -444,53 +304,47 @@ fn measure_keyed_sibling_duplicates() {
         },
         alternatives: Vec::new(),
     };
-    assert_steady_state_budget(
-        &provider,
-        &[plan],
-        &source,
-        85,
-        32,
-        "keyed sibling duplicates",
+    let (program, mut exec) = prepare_warm_executor(&provider, &[plan], &source, 85);
+    let profiler = Profiler::builder().testing().build();
+    let before = HeapStats::get();
+    {
+        let hits = hint::black_box(
+            exec.execute(
+                hint::black_box(&program),
+                FileContext::from("sample.rs"),
+                ByteSlice::from(source.as_bytes()),
+            )
+            .expect("measured execute")
+            .hits,
+        );
+        assert_eq!(hits.len(), 85);
+    }
+    let after = HeapStats::get();
+    drop(profiler);
+    assert_eq!(after.curr_bytes, before.curr_bytes);
+    assert!(
+        after.total_blocks - before.total_blocks <= 32,
+        "keyed sibling duplicates exceeded budget: {} blocks",
+        after.total_blocks - before.total_blocks
     );
 }
 
-/// Measure steady-state flat token-root execution across 200 matching tokens, proving recycled
-/// `WalkPassService::token_hits` avoids per-file and per-hit heap allocations.
+/// Measure steady-state flat token-root execution across 200 matching tokens.
 fn measure_token_roots_200_hits() {
     let mut source = String::new();
-    let mut tokens = Vec::with_capacity(200);
+    let mut spans = Vec::with_capacity(200);
     for _ in 0..200_usize {
         let start = Offset(u32::try_from(source.len()).unwrap_or(0));
         source.push_str("tok");
         let end = Offset(u32::try_from(source.len()).unwrap_or(0));
         source.push(' ');
-        tokens.push((
-            0_usize,
-            SyntaxToken {
-                kind: composition::KIND_IDENT,
-                field: FieldCode::NO_FIELD,
-                span: ByteSpan { start, end },
-                significance: TokenSignificance::Significant,
-            },
-        ));
+        spans.push(ByteSpan { start, end });
     }
-    let total_end = Offset(u32::try_from(source.len()).unwrap_or(0));
-    let provider = FixtureProvider {
-        nodes: vec![composition::FixtureNode {
-            facts: NodeFacts {
-                kind: composition::KIND_ROOT,
-                field: FieldCode::NO_FIELD,
-                tag: OperatorTag::Absent,
-                span: ByteSpan {
-                    start: Offset(0),
-                    end: total_end,
-                },
-            },
-            children: Vec::new(),
-        }],
-        tokens,
-        parses: Cell::new(0),
+    let root_span = ByteSpan {
+        start: Offset(0),
+        end: Offset(u32::try_from(source.len()).unwrap_or(0)),
     };
+    let provider = composition::build_ident_tokens_provider(root_span, &spans);
     let plan = MatchPlan {
         first: MatchClause {
             root: StructuralMatch {
@@ -508,14 +362,35 @@ fn measure_token_roots_200_hits() {
         },
         alternatives: Vec::new(),
     };
-    assert_steady_state_budget(&provider, &[plan], &source, 200, 24, "token roots 200-hit");
+    let (program, mut exec) = prepare_warm_executor(&provider, &[plan], &source, 200);
+    let profiler = Profiler::builder().testing().build();
+    let before = HeapStats::get();
+    {
+        let hits = hint::black_box(
+            exec.execute(
+                hint::black_box(&program),
+                FileContext::from("sample.rs"),
+                ByteSlice::from(source.as_bytes()),
+            )
+            .expect("measured execute")
+            .hits,
+        );
+        assert_eq!(hits.len(), 200);
+    }
+    let after = HeapStats::get();
+    drop(profiler);
+    assert_eq!(after.curr_bytes, before.curr_bytes);
+    assert!(
+        after.total_blocks - before.total_blocks <= 24,
+        "token roots 200-hit exceeded budget: {} blocks",
+        after.total_blocks - before.total_blocks
+    );
 }
 
-/// Measure steady-state multi-clause fused regex chunk execution across 200 matching flat tokens,
-/// proving `ChunkVisitor::dispatch_chunk` performs zero per-token `SetMatches` heap allocations.
+/// Measure steady-state multi-clause fused regex chunk execution across 200 matching flat tokens.
 fn measure_multi_clause_regex_token_roots_200_hits() {
     let mut source = String::new();
-    let mut tokens = Vec::with_capacity(200);
+    let mut spans = Vec::with_capacity(200);
     for idx in 0..200_usize {
         let start = Offset(u32::try_from(source.len()).unwrap_or(0));
         let text = match idx % 3 {
@@ -526,33 +401,13 @@ fn measure_multi_clause_regex_token_roots_200_hits() {
         source.push_str(text);
         let end = Offset(u32::try_from(source.len()).unwrap_or(0));
         source.push(' ');
-        tokens.push((
-            0_usize,
-            SyntaxToken {
-                kind: composition::KIND_IDENT,
-                field: FieldCode::NO_FIELD,
-                span: ByteSpan { start, end },
-                significance: TokenSignificance::Significant,
-            },
-        ));
+        spans.push(ByteSpan { start, end });
     }
-    let total_end = Offset(u32::try_from(source.len()).unwrap_or(0));
-    let provider = FixtureProvider {
-        nodes: vec![composition::FixtureNode {
-            facts: NodeFacts {
-                kind: composition::KIND_ROOT,
-                field: FieldCode::NO_FIELD,
-                tag: OperatorTag::Absent,
-                span: ByteSpan {
-                    start: Offset(0),
-                    end: total_end,
-                },
-            },
-            children: Vec::new(),
-        }],
-        tokens,
-        parses: Cell::new(0),
+    let root_span = ByteSpan {
+        start: Offset(0),
+        end: Offset(u32::try_from(source.len()).unwrap_or(0)),
     };
+    let provider = composition::build_ident_tokens_provider(root_span, &spans);
     let make_rx_plan = |pat: &str| MatchPlan {
         first: MatchClause {
             root: StructuralMatch {
@@ -575,13 +430,28 @@ fn measure_multi_clause_regex_token_roots_200_hits() {
         make_rx_plan("^beta[0-9]+$"),
         make_rx_plan("^gamma[0-9]+$"),
     ];
-    assert_steady_state_budget(
-        &provider,
-        &plans,
-        &source,
-        200,
-        24,
-        "multi-clause regex token roots 200-hit",
+    let (program, mut exec) = prepare_warm_executor(&provider, &plans, &source, 200);
+    let profiler = Profiler::builder().testing().build();
+    let before = HeapStats::get();
+    {
+        let hits = hint::black_box(
+            exec.execute(
+                hint::black_box(&program),
+                FileContext::from("sample.rs"),
+                ByteSlice::from(source.as_bytes()),
+            )
+            .expect("measured execute")
+            .hits,
+        );
+        assert_eq!(hits.len(), 200);
+    }
+    let after = HeapStats::get();
+    drop(profiler);
+    assert_eq!(after.curr_bytes, before.curr_bytes);
+    assert!(
+        after.total_blocks - before.total_blocks <= 24,
+        "multi-clause regex token roots 200-hit exceeded budget: {} blocks",
+        after.total_blocks - before.total_blocks
     );
 }
 
@@ -589,19 +459,19 @@ ryo_replay::allocation_cases! {
     fn steady_state_direct_match_fits_allocation_budget() {
         measure_direct_match();
     }
-    fn steady_state_direct_match_200_hits_avoids_per_hit_allocations() {
+    fn steady_state_direct_match_200_hits_fits_allocation_budget() {
         measure_direct_match_200_hits();
     }
-    fn steady_state_compound_evaluator_200_hits_avoids_per_hit_allocations() {
+    fn steady_state_compound_evaluator_200_hits_fits_allocation_budget() {
         measure_compound_evaluator_200_hits();
     }
-    fn steady_state_keyed_sibling_duplicates_avoids_per_bucket_allocations() {
+    fn steady_state_keyed_sibling_duplicates_fits_allocation_budget() {
         measure_keyed_sibling_duplicates();
     }
-    fn steady_state_token_roots_200_hits_avoids_per_hit_allocations() {
+    fn steady_state_token_roots_200_hits_fits_allocation_budget() {
         measure_token_roots_200_hits();
     }
-    fn steady_state_multi_clause_regex_token_roots_200_hits_avoids_per_hit_allocations() {
+    fn steady_state_multi_clause_regex_token_roots_200_hits_fits_allocation_budget() {
         measure_multi_clause_regex_token_roots_200_hits();
     }
 }

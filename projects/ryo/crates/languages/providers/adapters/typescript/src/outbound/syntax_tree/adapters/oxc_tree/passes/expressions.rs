@@ -1,19 +1,10 @@
 //! Live-AST expression purity, canonical `ExpressionKey`, `StaticName`, and numeric literal facts.
 
-pub(in super::super) use super::expressions_key::{
-    ExprKeyBuffers, HashTask, expression_key_digest, expression_key_with,
-};
-
 use super::super::constants::{LITERAL_FALSE, LITERAL_NULL, LITERAL_TRUE};
-use super::super::schemas;
-use super::super::types::{
-    DeferredFacts, LexicalContext, NodeForm, OxcExpressionEffect, OxcKind, OxcNode, SourceText,
-    TagBits,
-};
-use super::children;
-use crate::domain::fields::types::Field;
-use crate::domain::nodes::types::Node;
-use core::fmt::Write as _;
+use super::super::types::{OxcExpressionEffect, OxcKind, OxcNode, SourceText};
+use super::expressions_key::HashTask;
+use super::{child_emit, children};
+use core::fmt::{Result as FmtResult, Write};
 use oxc_allocator::{Address, GetAddress as _};
 use oxc_ast::AstKind;
 use oxc_ast::ast::{ClassElement, Decorator, PropertyKey, UnaryOperator};
@@ -21,27 +12,25 @@ use oxc_span::GetSpan as _;
 use oxc_syntax::number::{BigintBase, NumberBase};
 use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
-use ryo_language::{FieldCode, Flag, Offset, SyntaxProperty};
+use ryo_language::{Flag, Offset, SyntaxProperty};
 
-/// Build a temporary `OxcNode` wrapper for traversing a live `AstKind`.
-pub(super) fn wrap_ast_node(kind: AstKind<'_>) -> OxcNode<'_> {
-    let node = match schemas::map_node_kind(kind) {
-        NodeForm::Emit(emitted) => emitted,
-        NodeForm::Transparent => Node::Identifier,
-    };
-    OxcNode {
-        kind: OxcKind::Native(kind),
-        node,
-        field: FieldCode::from(Field::None),
-        span: schemas::byte_span(kind.span()),
-        tag_raw: TagBits(u16::MAX),
-        context: LexicalContext::Normal,
-        leaf: Flag::Lowered,
-        sib_edges: SiblingEdges::Both,
-        facts_state: DeferredFacts::Materialized,
-    }
-}
+/// Index into `EffectEvaluator::scratch`.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+pub(in super::super) struct ScratchPos(usize);
+
+/// Fixed 32-byte ASCII buffer for stack-allocated `f64` formatting.
+struct StackFmtBytes([u8; 32]);
+
+/// Written byte count inside `StackFmtBytes`.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+struct StackFmtLen(usize);
+
+/// Numeric floating-point literal value wrapped for typed formatting.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+pub(in super::super) struct NumericFloatValue(pub f64);
 
 /// Terminal vs composite classification inside the single canonical expression-effect evaluator.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -112,11 +101,11 @@ pub(in super::super) enum EffectTask<'ast> {
     /// Remaining children stored in `scratch[start..end]`, starting at `cursor`.
     ScratchRange {
         /// Base offset to truncate `scratch` back to once finished.
-        start: usize,
+        start: ScratchPos,
         /// Next child index in `scratch` to evaluate.
-        cursor: usize,
+        cursor: ScratchPos,
         /// Exclusive end offset in `scratch`.
-        end: usize,
+        end: ScratchPos,
     },
     /// All children of composite node `Address` completed pure; record `Pure` in cache.
     FinishComposite(Address),
@@ -254,13 +243,13 @@ impl<'ast> EffectEvaluator<'_, 'ast> {
                 .push(EffectTask::Kind(AstKind::from_expression(expr)));
         } else {
             let start = self.scratch.len();
-            children::push_children(wrap_ast_node(kind), self.len, self.scratch);
+            children::push_children(child_emit::wrap_ast_node(kind), self.len, self.scratch);
             let end = self.scratch.len();
             if start < end {
                 self.stack.push(EffectTask::ScratchRange {
-                    start,
-                    cursor: start,
-                    end,
+                    start: ScratchPos(start),
+                    cursor: ScratchPos(start),
+                    end: ScratchPos(end),
                 });
             }
         }
@@ -317,19 +306,19 @@ pub(in super::super) fn expression_effect<'ast>(
                 }
             }
             EffectTask::ScratchRange { start, cursor, end } => {
-                if cursor < end {
-                    if let Some(&child) = eval.scratch.get(cursor) {
+                if cursor.0 < end.0 {
+                    if let Some(&child) = eval.scratch.get(cursor.0) {
                         eval.stack.push(EffectTask::ScratchRange {
                             start,
-                            cursor: cursor + 1,
+                            cursor: ScratchPos(cursor.0 + 1),
                             end,
                         });
                         eval.stack.push(EffectTask::Node(child));
                     } else {
-                        eval.scratch.truncate(start);
+                        eval.scratch.truncate(start.0);
                     }
                 } else {
-                    eval.scratch.truncate(start);
+                    eval.scratch.truncate(start.0);
                 }
             }
             EffectTask::Node(node) => {
@@ -341,9 +330,9 @@ pub(in super::super) fn expression_effect<'ast>(
                     let end = eval.scratch.len();
                     if start < end {
                         eval.stack.push(EffectTask::ScratchRange {
-                            start,
-                            cursor: start,
-                            end,
+                            start: ScratchPos(start),
+                            cursor: ScratchPos(start),
+                            end: ScratchPos(end),
                         });
                     }
                 }
@@ -372,20 +361,20 @@ pub(in super::super) fn expression_effect<'ast>(
 /// Fixed-capacity stack UTF-8 formatter avoiding heap allocation for `i64`-bounded `f64` checks.
 struct StackFmtBuf {
     /// Inline ASCII byte storage.
-    bytes: [u8; 32],
+    bytes: StackFmtBytes,
     /// Number of written bytes.
-    len: usize,
+    len: StackFmtLen,
     /// Raised if formatted output exceeded `32` bytes.
     overflow: Flag,
 }
 
-impl core::fmt::Write for StackFmtBuf {
-    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+impl Write for StackFmtBuf {
+    fn write_str(&mut self, s: &str) -> FmtResult {
         let raw = s.as_bytes();
-        let next = self.len.saturating_add(raw.len());
-        if let Some(dest) = self.bytes.get_mut(self.len..next) {
+        let next = self.len.0.saturating_add(raw.len());
+        if let Some(dest) = self.bytes.0.get_mut(self.len.0..next) {
             dest.copy_from_slice(raw);
-            self.len = next;
+            self.len = StackFmtLen(next);
         } else {
             self.overflow = Flag::Raised;
         }
@@ -394,23 +383,28 @@ impl core::fmt::Write for StackFmtBuf {
 }
 
 /// Parse an `f64` literal's exact Display string as `i64` without heap allocation.
-fn parse_f64_display_i64(value: f64) -> SyntaxValue {
-    if !value.is_finite() || value.fract() != 0.0_f64 {
+fn parse_f64_display_i64(value: NumericFloatValue) -> SyntaxValue {
+    if !value.0.is_finite() || value.0.fract() != 0.0_f64 {
         return SyntaxValue::Absent;
     }
     let mut buf = StackFmtBuf {
-        bytes: [0_u8; 32],
-        len: 0_usize,
+        bytes: StackFmtBytes([0_u8; 32]),
+        len: StackFmtLen(0_usize),
         overflow: Flag::Lowered,
     };
-    if write!(buf, "{value}").is_err() || buf.overflow == Flag::Raised {
+    if write!(buf, "{}", value.0).is_err() || buf.overflow == Flag::Raised {
         return SyntaxValue::Absent;
     }
-    buf.bytes
-        .get(..buf.len)
-        .and_then(|slice| core::str::from_utf8(slice).ok())
-        .and_then(|digits| digits.parse::<i64>().ok())
-        .map_or(SyntaxValue::Absent, |val| SyntaxValue::Number(val.into()))
+    let Some(slice) = buf.bytes.0.get(..buf.len.0) else {
+        return SyntaxValue::Absent;
+    };
+    let Ok(digits) = core::str::from_utf8(slice) else {
+        return SyntaxValue::Absent;
+    };
+    match digits.parse::<i64>() {
+        Ok(val) => SyntaxValue::Number(val.into()),
+        Err(_) => SyntaxValue::Absent,
+    }
 }
 
 /// Answer `StaticName` and non-exact `Numeric*` facts directly from a live AST node.
@@ -435,7 +429,7 @@ pub(in super::super) fn literal_or_name_fact(
                 .into(),
             )
         } else if property == SyntaxProperty::NumericValue {
-            parse_f64_display_i64(lit.value)
+            parse_f64_display_i64(NumericFloatValue(lit.value))
         } else {
             SyntaxValue::Absent
         };
@@ -462,66 +456,62 @@ pub(in super::super) fn literal_or_name_fact(
     SyntaxValue::Absent
 }
 
-/// Outcome of resolving `StaticName` bytes before optional `f64` scratch formatting.
-pub(in super::super) enum StaticNameLookup<R> {
+/// Outcome of resolving `StaticName` before optional `f64` scratch formatting.
+pub(in super::super) enum StaticNameLookup<'a> {
     /// Node does not carry a static name text value.
     Absent,
-    /// Callback executed on borrowed UTF-8 bytes and produced `R`.
-    Found(R),
+    /// Borrowed UTF-8 text directly from the source, arena, or static constant.
+    Borrowed(SourceText<'a>),
     /// Node carries an `f64` numeric static name requiring caller scratch formatting.
-    Numeric(f64),
+    Numeric(NumericFloatValue),
 }
 
-/// Inspect `StaticName` as borrowed UTF-8 bytes without heap allocation on common AST kinds.
+/// Resolve `StaticName` as borrowed UTF-8 text without heap allocation on common AST kinds.
 #[inline]
-pub(in super::super) fn with_static_name_bytes<R>(
-    kind: AstKind<'_>,
-    source: SourceText<'_>,
-    mut inspect: impl FnMut(&[u8]) -> R,
-) -> StaticNameLookup<R> {
+pub(in super::super) fn lookup_static_name<'a>(
+    kind: AstKind<'a>,
+    source: SourceText<'a>,
+) -> StaticNameLookup<'a> {
     if let AstKind::IdentifierName(ident) = kind {
-        return StaticNameLookup::Found(inspect(ident.name.as_str().as_bytes()));
+        return StaticNameLookup::Borrowed(SourceText(ident.name.as_str()));
     }
     if let AstKind::IdentifierReference(ident) = kind {
-        return StaticNameLookup::Found(inspect(ident.name.as_str().as_bytes()));
+        return StaticNameLookup::Borrowed(SourceText(ident.name.as_str()));
     }
     if let AstKind::BindingIdentifier(ident) = kind {
-        return StaticNameLookup::Found(inspect(ident.name.as_str().as_bytes()));
+        return StaticNameLookup::Borrowed(SourceText(ident.name.as_str()));
     }
     if let AstKind::LabelIdentifier(ident) = kind {
-        return StaticNameLookup::Found(inspect(ident.name.as_str().as_bytes()));
+        return StaticNameLookup::Borrowed(SourceText(ident.name.as_str()));
     }
     if let AstKind::StringLiteral(lit) = kind {
-        return StaticNameLookup::Found(inspect(lit.value.as_str().as_bytes()));
+        return StaticNameLookup::Borrowed(SourceText(lit.value.as_str()));
     }
     if let AstKind::ObjectProperty(prop) = kind {
         if prop.computed && matches!(prop.key, PropertyKey::Identifier(_)) {
             return StaticNameLookup::Absent;
         }
         if let PropertyKey::StaticIdentifier(id) = &prop.key {
-            return StaticNameLookup::Found(inspect(id.name.as_str().as_bytes()));
+            return StaticNameLookup::Borrowed(SourceText(id.name.as_str()));
         }
         if let PropertyKey::StringLiteral(lit) = &prop.key {
-            return StaticNameLookup::Found(inspect(lit.value.as_str().as_bytes()));
+            return StaticNameLookup::Borrowed(SourceText(lit.value.as_str()));
         }
         if let PropertyKey::BigIntLiteral(lit) = &prop.key {
-            return StaticNameLookup::Found(inspect(lit.value.as_str().as_bytes()));
+            return StaticNameLookup::Borrowed(SourceText(lit.value.as_str()));
         }
         if let PropertyKey::BooleanLiteral(lit) = &prop.key {
-            return StaticNameLookup::Found(inspect(
-                if lit.value {
-                    LITERAL_TRUE
-                } else {
-                    LITERAL_FALSE
-                }
-                .as_bytes(),
-            ));
+            return StaticNameLookup::Borrowed(SourceText(if lit.value {
+                LITERAL_TRUE
+            } else {
+                LITERAL_FALSE
+            }));
         }
         if let PropertyKey::NullLiteral(_) = &prop.key {
-            return StaticNameLookup::Found(inspect(LITERAL_NULL.as_bytes()));
+            return StaticNameLookup::Borrowed(SourceText(LITERAL_NULL));
         }
         if let PropertyKey::RegExpLiteral(re) = &prop.key {
-            return StaticNameLookup::Found(inspect(re.span.source_text(source.0).as_bytes()));
+            return StaticNameLookup::Borrowed(SourceText(re.span.source_text(source.0)));
         }
         if let PropertyKey::TemplateLiteral(tpl) = &prop.key
             && tpl.is_no_substitution_template()
@@ -531,22 +521,22 @@ pub(in super::super) fn with_static_name_bytes<R>(
                 .first()
                 .and_then(|quasi| quasi.value.cooked)
                 .map_or(StaticNameLookup::Absent, |cooked| {
-                    StaticNameLookup::Found(inspect(cooked.as_str().as_bytes()))
+                    StaticNameLookup::Borrowed(SourceText(cooked.as_str()))
                 });
         }
         if let PropertyKey::NumericLiteral(lit) = &prop.key {
-            return StaticNameLookup::Numeric(lit.value);
+            return StaticNameLookup::Numeric(NumericFloatValue(lit.value));
         }
         return StaticNameLookup::Absent;
     }
     if let AstKind::BigIntLiteral(lit) = kind {
-        return StaticNameLookup::Found(inspect(lit.value.as_str().as_bytes()));
+        return StaticNameLookup::Borrowed(SourceText(lit.value.as_str()));
     }
     if matches!(
         kind,
         AstKind::BooleanLiteral(_) | AstKind::NullLiteral(_) | AstKind::RegExpLiteral(_)
     ) {
-        return StaticNameLookup::Found(inspect(kind.span().source_text(source.0).as_bytes()));
+        return StaticNameLookup::Borrowed(SourceText(kind.span().source_text(source.0)));
     }
     if let AstKind::TemplateLiteral(tpl) = kind
         && tpl.is_no_substitution_template()
@@ -556,11 +546,11 @@ pub(in super::super) fn with_static_name_bytes<R>(
             .first()
             .and_then(|quasi| quasi.value.cooked)
             .map_or(StaticNameLookup::Absent, |val| {
-                StaticNameLookup::Found(inspect(val.as_str().as_bytes()))
+                StaticNameLookup::Borrowed(SourceText(val.as_str()))
             });
     }
     if let AstKind::NumericLiteral(lit) = kind {
-        return StaticNameLookup::Numeric(lit.value);
+        return StaticNameLookup::Numeric(NumericFloatValue(lit.value));
     }
     StaticNameLookup::Absent
 }

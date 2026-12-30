@@ -4,7 +4,6 @@ content = '''
 //! Configuration supplied by the caller to the provider factory.
 
 /// Select the provider's behavior for all workers.
-#[derive(Default)]
 pub struct Settings {
 {% if scaffold | default(false) %}
     // tastemaker-delete: Add the named values that vary for this provider.
@@ -20,7 +19,7 @@ file = "src/settings.rs"
 [[scenarios]]
 id = "selected"
 scenario = "The provider declares its own values."
-given.files.'src/settings.rs' = '#[derive(Debug, Clone, Default, PartialEq)] pub struct Settings { mode: Mode }'
+given.files.'src/settings.rs' = '#[derive(Debug, Clone, PartialEq)] pub struct Settings { mode: Mode }'
 
 [[scenarios]]
 id = "missing"

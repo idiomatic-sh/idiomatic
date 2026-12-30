@@ -44,13 +44,13 @@ impl From<DirectCompileError> for CompareCompileError {
 /// Runtime failure during Stage-2 `CompareProgram` execution.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum CompareExecError {
-    /// Column index exceeded the row width of a supplied `RelationTable`.
+    /// Column index exceeded the row width of a supplied `RelationSet`.
     #[error("column index out of bounds in relation table")]
     ColumnOutOfBounds,
     /// Emit anchor column contained an incompatible cell variant.
     #[error("invalid anchor cell type")]
     InvalidAnchorCell,
-    /// Caller supplied two `RelationTable`s with the same relation name.
+    /// Caller supplied two `RelationSet`s with the same relation name.
     #[error("duplicate relation table supplied to compare executor")]
     DuplicateRelation,
     /// Caller omitted a relation table required by the compiled `CompareProgram`.

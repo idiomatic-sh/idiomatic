@@ -1,7 +1,6 @@
 //! Allocation budget check for `ryo_engine::factory::new`.
 
 use dhat::{HeapStats, Profiler};
-use ryo_engine::execute::interface::ExecuteServicePort as _;
 use ryo_engine::execute::types::FileInput;
 use ryo_language::NameText;
 use ryo_language::author::types::ByteSlice;
@@ -9,15 +8,17 @@ use std::hint;
 
 /// Verify that `ExecuteService` adds zero heap allocations and retains zero bytes per file.
 fn measure_execute() {
-    let engine = crate::composition::engine();
-    let mut scratch = engine.new_scratch();
+    let mut engine = crate::composition::engine();
     let input = FileInput {
         path: NameText::from("empty.txt"),
         source: ByteSlice::from(b"body".as_slice()),
     };
     let profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();
-    let result = hint::black_box(engine.execute(&mut scratch, hint::black_box(input)));
+    let result = hint::black_box(crate::composition::run_quiet(
+        &mut engine,
+        hint::black_box(input),
+    ));
     let live = HeapStats::get();
     drop(result);
     let after = HeapStats::get();

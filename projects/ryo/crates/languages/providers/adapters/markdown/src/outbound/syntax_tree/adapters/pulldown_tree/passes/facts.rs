@@ -1,12 +1,13 @@
 //! Pure node-local and token-local Markdown syntax facts.
 
+use super::super::schemas;
 use super::super::types::{
     FactMiss, MdNodeRecord, MdSlice, MdSource, NumericFact, ReadCount, TextRange,
 };
 use crate::domain::fields::types::Field;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::schema::SyntaxToken;
-use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+use ryo_language::{
     BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
@@ -28,9 +29,9 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
         .into_iter()
         .collect::<SyntaxPropertyMask>();
     let mut multi_valued_fields = MultiValuedFields::EMPTY;
-    multi_valued_fields.insert(FieldCode::from(Field::Row));
-    multi_valued_fields.insert(FieldCode::from(Field::Cell));
-    multi_valued_fields.insert(FieldCode::from(Field::Item));
+    multi_valued_fields |= FieldCode::from(Field::Row);
+    multi_valued_fields |= FieldCode::from(Field::Cell);
+    multi_valued_fields |= FieldCode::from(Field::Item);
     ProviderCapabilities {
         supported_properties,
         token_properties,
@@ -104,11 +105,11 @@ pub(in super::super) fn node_fact(
         SyntaxProperty::QualifiedName => read_text(rec.qualified_name, text_buf),
         SyntaxProperty::NumericValue => match rec.numeric_value {
             NumericFact::Absent => Err(FactMiss::Inapplicable),
-            NumericFact::Value(val) => Ok(SyntaxValue::Number(val.into())),
+            NumericFact::Value(val) => Ok(SyntaxValue::Number(val.0.into())),
         },
         SyntaxProperty::BindingReads => match rec.binding_reads {
             ReadCount::Absent => Err(FactMiss::Inapplicable),
-            ReadCount::Count(count) => Ok(SyntaxValue::Number(count.into())),
+            ReadCount::Count(count) => Ok(SyntaxValue::Number(count.0.into())),
         },
         SyntaxProperty::StringRaw
         | SyntaxProperty::StringEscaped
@@ -159,13 +160,9 @@ pub(in super::super) fn token_fact(
     if property != SyntaxProperty::StaticName {
         return Err(FactMiss::Inapplicable);
     }
-    let shift = usize::try_from(u32::from(bom)).unwrap_or(0_usize);
-    let start = usize::try_from(u32::from(token.span.start))
-        .unwrap_or(0_usize)
-        .saturating_sub(shift);
-    let end = usize::try_from(u32::from(token.span.end))
-        .unwrap_or(0_usize)
-        .saturating_sub(shift);
+    let shift = schemas::u32_to_usize(u32::from(bom));
+    let start = schemas::u32_to_usize(u32::from(token.span.start)).saturating_sub(shift);
+    let end = schemas::u32_to_usize(u32::from(token.span.end)).saturating_sub(shift);
     source
         .0
         .get(start..end)
@@ -176,7 +173,7 @@ pub(in super::super) fn token_fact(
 /// Zero-copy borrowed text resolution outcome for `with_fact_bytes`.
 pub(in super::super) enum BorrowedMdFact<'a> {
     /// Property resolved directly to a borrowed UTF-8 text slice.
-    Text(&'a str),
+    Text(MdSlice<'a>),
     /// Property resolved to a non-text value (`NumericValue` or `BindingReads`).
     NonText,
     /// Property is absent on this node.
@@ -240,15 +237,15 @@ pub(in super::super) fn borrowed_node_fact<'a>(
     }
 }
 
-/// Slice an interned `TextRange` out of `text_buf` as a zero-copy borrowed `&str`.
+/// Slice an interned `TextRange` out of `text_buf` as a zero-copy borrowed `MdSlice`.
 fn read_text_slice(range: TextRange, text_buf: MdSlice<'_>) -> BorrowedMdFact<'_> {
     let TextRange::Present { start, end } = range else {
         return BorrowedMdFact::Absent;
     };
-    let start_idx = usize::try_from(start.0).unwrap_or(0_usize);
-    let end_idx = usize::try_from(end.0).unwrap_or(0_usize);
+    let start_idx = schemas::u32_to_usize(start.0);
+    let end_idx = schemas::u32_to_usize(end.0);
     match text_buf.0.get(start_idx..end_idx) {
-        Some(slice) => BorrowedMdFact::Text(slice),
+        Some(slice) => BorrowedMdFact::Text(MdSlice(slice)),
         None => BorrowedMdFact::Absent,
     }
 }
@@ -258,8 +255,8 @@ fn read_text(range: TextRange, text_buf: MdSlice<'_>) -> Result<SyntaxValue, Fac
     let TextRange::Present { start, end } = range else {
         return Err(FactMiss::Inapplicable);
     };
-    let start_idx = usize::try_from(start.0).unwrap_or(0_usize);
-    let end_idx = usize::try_from(end.0).unwrap_or(0_usize);
+    let start_idx = schemas::u32_to_usize(start.0);
+    let end_idx = schemas::u32_to_usize(end.0);
     text_buf
         .0
         .get(start_idx..end_idx)

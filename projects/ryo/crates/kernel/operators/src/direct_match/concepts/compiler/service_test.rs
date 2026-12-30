@@ -1,12 +1,13 @@
 //! Unit proofs for `CompilerService` lowering, pushdown, and static `EXPLAIN` profiling.
 
-mod capabilities;
-mod exec_parity;
-mod trie_and_screening;
-
 use super::factory;
 use super::interface::CompilerServicePort;
-use crate::direct_match::concepts::vm_ir::trie::{SplitKey, TrieNode};
+use crate::direct_match::concepts::vm_ir::schema::EdgeId;
+use crate::direct_match::concepts::vm_ops::schema::VmOp;
+use crate::direct_match::concepts::vm_search::schema::{
+    ByteNeedles, CompiledAsciiCiMultiNeedle, SearchBuildError,
+};
+use crate::direct_match::concepts::vm_trie::schema::{SplitKey, TrieNode};
 use crate::direct_match::errors::DirectCompileError;
 use instrumentation::Off;
 use ryo_language::{FieldCode, KindBits, SyntaxProperty};
@@ -22,6 +23,10 @@ use ryo_relations::description::types::{
 };
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
+
+mod capabilities;
+mod exec_parity;
+mod trie_and_screening;
 
 const fn normalized_caps() -> ProviderCapabilities {
     ProviderCapabilities {
@@ -358,9 +363,6 @@ fn reset_to_root_unlocks_multi_step_parent_ascend_split() -> Result<(), DirectCo
 #[test]
 fn single_kind_parent_probe_memoizes_and_retains_static_name_screen_in_unscreened_pack()
 -> Result<(), DirectCompileError> {
-    use crate::direct_match::concepts::vm_ir::ops::VmOp;
-    use crate::direct_match::concepts::vm_ir::schema::EdgeId;
-
     let compiler = factory::new(Off);
     let sibling = node_shape(1, Vec::new(), Vec::new(), CaptureMode::Operand(Count(1)));
     let parent_with_child = node_shape(
@@ -414,53 +416,44 @@ fn single_kind_parent_probe_memoizes_and_retains_static_name_screen_in_unscreene
 }
 
 #[test]
-fn r2_23_compiled_multi_needle_requires_teddy_and_fails_loudly_without_fallback() {
-    use crate::direct_match::concepts::vm_ir::search::{
-        CompiledAsciiCiMultiNeedle, CompiledMultiNeedle, MultiNeedleMatch, SearchBuildError,
-    };
-
+fn r2_23_compiled_multi_needle_requires_teddy_and_refuses_without_fallback() {
     // Valid 1-pattern and multi-pattern case-sensitive sets succeed with mandatory Teddy.
-    let one = CompiledMultiNeedle::build_standard_case_sensitive(&[b"needle_one"])
+    let one = super::service::build_multi_needle_for_test(ByteNeedles(&[b"needle_one"]))
         .expect("single pattern builds mandatory Teddy searcher");
-    assert_eq!(
-        one.find_first(b"prefix needle_one suffix"),
-        MultiNeedleMatch::Found {
-            pattern: 0,
-            resume_at: 7,
-        }
-    );
+    let found_one = one
+        .teddy
+        .find(b"prefix needle_one suffix")
+        .expect("matches");
+    assert_eq!((found_one.pattern().as_usize(), found_one.start()), (0, 7));
 
-    let multi = CompiledMultiNeedle::build_standard_case_sensitive(&[b"alpha_beta", b"beta_gamma"])
-        .expect("multi-pattern chunk builds mandatory Teddy searcher");
+    let multi =
+        super::service::build_multi_needle_for_test(ByteNeedles(&[b"alpha_beta", b"beta_gamma"]))
+            .expect("multi-pattern chunk builds mandatory Teddy searcher");
     let hay = b"xx alpha_beta_gamma yy";
-    let MultiNeedleMatch::Found { pattern, resume_at } = multi.find_first(hay) else {
-        panic!("expected leftmost match");
-    };
+    let found_multi = multi.teddy.find(hay).expect("expected leftmost match");
+    let (pattern, resume_at) = (found_multi.pattern().as_usize(), found_multi.start());
     assert_eq!((pattern, resume_at), (0, 3));
-    assert_eq!(
-        multi.pattern_matches(1, &hay[resume_at..]),
-        ryo_language::Flag::Raised
-    );
+    assert!(multi.finders[1].0.find(&hay[resume_at..]).is_some());
 
     // 10-pattern chunk builds 2-level 8-needle sub-chunk Teddies and finds patterns across sub-chunks.
     let ten_owned: Vec<String> = (0_usize..10_usize)
         .map(|idx| format!("needle_item_{idx:02}"))
         .collect();
     let ten_refs: Vec<&[u8]> = ten_owned.iter().map(String::as_bytes).collect();
-    let ten = CompiledMultiNeedle::build_standard_case_sensitive(&ten_refs)
+    let ten = super::service::build_multi_needle_for_test(ByteNeedles(&ten_refs))
         .expect("10-pattern chunk builds 2-level Teddy searcher");
-    assert_eq!(ten.sub_chunk_count(), 2);
+    assert_eq!(ten.sub_teddies.len(), 2);
+    let found_sub = ten.sub_teddies[1]
+        .find(b"zz needle_item_09 zz")
+        .expect("sub matches");
     assert_eq!(
-        ten.find_sub_first(1, b"zz needle_item_09 zz"),
-        MultiNeedleMatch::Found {
-            pattern: 9,
-            resume_at: 3,
-        }
+        (8 + found_sub.pattern().as_usize(), found_sub.start()),
+        (9, 3)
     );
 
     // Invalid empty or >64 pattern sets fail loudly (zero fallback to automaton).
     assert_eq!(
-        CompiledMultiNeedle::build_standard_case_sensitive(&[]).err(),
+        super::service::build_multi_needle_for_test(ByteNeedles(&[])).err(),
         Some(SearchBuildError::MultiNeedle)
     );
     let owned_65: Vec<String> = (0_usize..65_usize)
@@ -468,11 +461,12 @@ fn r2_23_compiled_multi_needle_requires_teddy_and_fails_loudly_without_fallback(
         .collect();
     let refs_65: Vec<&[u8]> = owned_65.iter().map(String::as_bytes).collect();
     assert_eq!(
-        CompiledMultiNeedle::build_standard_case_sensitive(&refs_65).err(),
+        super::service::build_multi_needle_for_test(ByteNeedles(&refs_65)).err(),
         Some(SearchBuildError::MultiNeedle)
     );
 
     // ASCII case-insensitive matcher is its own concrete type with zero fallback enum.
-    let ci = CompiledAsciiCiMultiNeedle::build(&[b"AbCdEf"]).expect("CI automaton builds");
-    assert_eq!(ci.is_match(b"xx abcdef yy"), ryo_language::Flag::Raised);
+    let ci = CompiledAsciiCiMultiNeedle::try_from(ByteNeedles(&[b"AbCdEf"]))
+        .expect("CI automaton builds");
+    assert!(ci.0.is_match(b"xx abcdef yy"));
 }

@@ -2,13 +2,14 @@
 
 use super::super::constants::{PATH_SEPARATOR, RAW_PREFIX};
 use super::super::schemas;
-use super::super::types::{AttrKey, FactMiss, GreenView};
+use super::super::types::{AttrKey, FactMiss, GreenView, PrefixLen};
 use ra_ap_syntax::ast::{Attr, Expr, Meta, String as StringToken, TokenTree};
 use ra_ap_syntax::{
     AstNode as _, AstToken as _, NodeOrToken, SyntaxElement, SyntaxKind, SyntaxNode, TextRange,
+    TextSize,
 };
 use ryo_language::walk::concepts::syntax_stream::schema::{SyntaxItem, SyntaxItemKey, SyntaxValue};
-use ryo_language::{ByteSpan, Flag, SyntaxProperty};
+use ryo_language::{ByteSpan, Count, Flag, SyntaxProperty};
 
 /// Attribute payload variant when reading `DecorationItem` entries.
 #[derive(Clone, Copy)]
@@ -24,7 +25,7 @@ struct AttrFrame {
     /// Non-trivia elements inside a parenthesized token tree in reverse source order (without outer parens).
     children: Vec<SyntaxElement>,
     /// Length of the shared key buffer representing this frame's parent path prefix.
-    prefix_len: usize,
+    prefix_len: PrefixLen,
 }
 
 /// State machine stepping across `::`-separated path segments inside an attribute member.
@@ -35,7 +36,7 @@ enum PathStep {
     /// Expecting `::` before the next segment.
     ColonFirst,
     /// Saw the first `:`; expecting an immediately adjacent second `:`.
-    ColonSecond(ra_ap_syntax::TextSize),
+    ColonSecond(TextSize),
     /// Saw `::`; expecting an identifier token.
     Segment,
 }
@@ -135,13 +136,13 @@ impl DecorationCollector {
     }
 
     /// Start index of the trailing comma-separated segment in a reversed `children` buffer.
-    fn trailing_segment_start(children: &[SyntaxElement]) -> usize {
+    fn trailing_segment_start(children: &[SyntaxElement]) -> Count {
         for (idx, part) in children.iter().enumerate().rev() {
             if part.kind() == SyntaxKind::COMMA {
-                return idx.saturating_add(1_usize);
+                return Count::from(idx.saturating_add(1_usize));
             }
         }
-        0_usize
+        Count::from(0_usize)
     }
 
     /// Extract non-trivia children inside a parenthesized token tree in reverse source order.
@@ -168,16 +169,16 @@ impl DecorationCollector {
         let mut stack = Vec::with_capacity(4_usize);
         stack.push(AttrFrame {
             children: root_children,
-            prefix_len: self.key.0.len(),
+            prefix_len: PrefixLen(self.key.0.len()),
         });
         while let Some(frame) = stack.last_mut() {
             if frame.children.is_empty() {
                 drop(stack.pop());
                 continue;
             }
-            let seg_start = Self::trailing_segment_start(&frame.children);
+            let seg_start = usize::from(Self::trailing_segment_start(&frame.children));
             let next_len = seg_start.saturating_sub(1_usize);
-            let prefix_len = frame.prefix_len;
+            let prefix_len = frame.prefix_len.0;
             let Some(parts) = frame.children.get(seg_start..) else {
                 frame.children.truncate(next_len);
                 continue;
@@ -233,7 +234,7 @@ impl DecorationCollector {
                     frame.children.truncate(next_len);
                     stack.push(AttrFrame {
                         children: nested,
-                        prefix_len: self.key.0.len(),
+                        prefix_len: PrefixLen(self.key.0.len()),
                     });
                 }
                 path => {

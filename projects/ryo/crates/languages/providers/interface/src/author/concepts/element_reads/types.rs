@@ -25,22 +25,14 @@ pub(crate) struct ElementPropertyKey {
     pub property: PropertyId,
 }
 
+/// Shared UTF-8 byte arena storing decoded token texts and node properties.
+type DecodedTextArena = Vec<u8>;
+
 /// Decoded token and scalar property buffer carried for element reads.
 #[derive(Debug)]
 pub struct Elements {
     /// Sorted list of decoded token texts and node properties.
     pub(crate) decoded: Vec<DecodedProperty>,
     /// Shared byte arena for decoded token texts and node properties.
-    pub(crate) decoded_text: Vec<u8>,
-}
-
-impl Elements {
-    /// Create an empty element table.
-    #[must_use]
-    pub const fn empty() -> Self {
-        Self {
-            decoded: Vec::new(),
-            decoded_text: Vec::new(),
-        }
-    }
+    pub(crate) decoded_text: DecodedTextArena,
 }

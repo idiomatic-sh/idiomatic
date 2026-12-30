@@ -1,15 +1,18 @@
 //! Unit proof for `WalkPassServicePort`.
 
-mod token_pruning;
-
 use super::factory;
 use super::interface::{WalkPassServicePort, WalkPassSessionServicePort as _};
-use super::types::WalkPassInput;
+use super::service;
+use super::types::{WalkPassInput, WalkPassScratch, WalkPassSessionBind};
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
+use crate::direct_match::concepts::decision_dag::interface::DecisionDagServicePort;
+use crate::direct_match::concepts::matched_hits::schema::MatchedHits;
+use crate::direct_match::concepts::matcher::interface::MatcherServicePort;
+use crate::direct_match::concepts::vm_ir::schema::SourceBytes;
 use crate::direct_match::concepts::{
     compiler, decision_dag, evaluator, flow_reachability, matcher, screener, token_roots,
 };
-use crate::direct_match::schema::{FileContext, QuietObserver, SourceBytes};
+use crate::direct_match::schema::{DirectProgram, FileContext, WalkObserver};
 use crate::walk_runner::types::WalkPhase;
 use instrumentation::Off;
 use ryo_language::connection::errors::WalkError;
@@ -18,11 +21,11 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts,
-    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxToken, TokenKindMasks, TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeLookup,
+    NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxFactBytes,
+    SyntaxToken, TokenKindMasks, TokenSelection, WalkDecision,
 };
-use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+use ryo_language::{
     BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
@@ -34,6 +37,8 @@ use ryo_plan::pattern_plan::types::{
     StructuralEdge, StructuralMatch,
 };
 use ryo_relations::cells::types::Integer;
+
+mod token_pruning;
 
 fn check(subject: &impl WalkPassServicePort) {
     let comp = compiler::factory::new(Off);
@@ -59,7 +64,7 @@ fn check(subject: &impl WalkPassServicePort) {
         subject.screen_file(
             &mut scratch,
             &program,
-            FileContext::from("a.rs"),
+            FileContext::from("a.src"),
             SourceBytes(b""),
         ),
         Flag::Lowered
@@ -106,10 +111,7 @@ impl<V: PreorderVisitorServicePort<usize>> PreorderWalkServicePort for FaultyWal
     fn run(self) -> Result<(), WalkError> {
         let root_facts = self.tree.node(0);
         let decision = self.visitor.enter(0, root_facts)?;
-        assert_eq!(
-            decision,
-            ryo_language::walk::concepts::syntax_tree::schema::WalkDecision::Descend
-        );
+        assert_eq!(decision, WalkDecision::Descend);
         match self.tree.mode {
             FaultyWalkMode::ExtraLeave => {
                 self.visitor.leave(0);
@@ -147,13 +149,12 @@ impl SyntaxTreeServicePort for FaultyTree {
     fn node_kind(&self, _node: usize) -> KindBits {
         KindBits(1)
     }
-    fn with_fact_bytes<R>(
+    fn fact_bytes(
         &self,
         _node: usize,
         _property: SyntaxProperty,
-        _inspect: impl FnMut(&[u8]) -> R,
-    ) -> Result<FactBytesMatch<R>, WalkError> {
-        Ok(FactBytesMatch::Absent)
+    ) -> Result<SyntaxFactBytes<'_>, WalkError> {
+        Ok(SyntaxFactBytes::Absent)
     }
     fn is_leaf(&self, _node: usize) -> Flag {
         Flag::Lowered
@@ -232,41 +233,46 @@ impl SyntaxTreeServicePort for FaultyTree {
 
 fn drive_faulty_pass<P, M, Td>(
     pass_svc: &P,
-    pass_scratch: &mut super::types::WalkPassScratch,
+    pass_scratch: &mut WalkPassScratch,
     matcher_svc: &M,
     trie_svc: &Td,
-    program: &crate::direct_match::schema::DirectProgram,
+    program: &DirectProgram,
     tree: &FaultyTree,
 ) -> Result<(), WalkError>
 where
     P: WalkPassServicePort,
-    M: matcher::interface::MatcherServicePort,
-    Td: decision_dag::interface::DecisionDagServicePort,
+    M: MatcherServicePort,
+    Td: DecisionDagServicePort,
 {
     let mut matcher_scratch = matcher_svc.new_scratch();
     let mut matcher_sess = M::Session::from((matcher_svc, &mut matcher_scratch, tree));
     let mut trie_scratch = trie_svc.new_scratch();
     let mut trie_sess = Td::Session::from((trie_svc, &mut trie_scratch, tree));
-    let mut observer = QuietObserver;
-    let mut sess = P::Session::from((
-        pass_svc,
-        pass_scratch,
+    let mut observer = WalkObserver::Quiet;
+    let mut flushed_hits = 0_usize;
+    let mut sess = P::Session::from(WalkPassSessionBind {
+        owner: pass_svc,
+        scratch: pass_scratch,
         tree,
-        &mut matcher_sess,
-        &mut trie_sess,
-        WalkPassInput {
+        matcher: &mut matcher_sess,
+        decision_dag: &mut trie_sess,
+        input: WalkPassInput {
             program,
             source: SourceBytes(b"abcd"),
             observer: &mut observer,
         },
-    ));
+        on_chunk: |chunk: &mut MatchedHits<usize>| {
+            flushed_hits += chunk.headers.len();
+            Ok(())
+        },
+    });
     let tok_plan = sess.prepare_emit(program);
-    let mut hits = crate::direct_match::schema::hit_slab::HitSlab::new();
-    let mut flushed_hits = 0_usize;
-    sess.execute_pass(WalkPhase::Emit, tok_plan, &mut hits, |chunk| {
-        flushed_hits += chunk.len();
-        Ok(())
-    })
+    let mut hits = MatchedHits {
+        headers: Vec::new(),
+        bindings: Vec::new(),
+        anc_counts: Vec::new(),
+    };
+    sess.execute_pass(WalkPhase::Emit, tok_plan, &mut hits)
 }
 
 fn run_faulty_walk(mode: FaultyWalkMode) -> Result<(), WalkError> {
@@ -331,7 +337,7 @@ fn run_faulty_walk(mode: FaultyWalkMode) -> Result<(), WalkError> {
         pass_svc.screen_file(
             &mut pass_scratch,
             &program,
-            FileContext::from("f.rs"),
+            FileContext::from("f.src"),
             SourceBytes(b"abcd"),
         ),
         Flag::Raised
@@ -361,4 +367,9 @@ fn r6_15_walk_pass_unbalanced_leave_and_mismatched_ancestor_fail_loudly_in_relea
         Err(WalkError::Library),
         "R6.15: leave with mismatched node must return Err(WalkError::Library)"
     );
+}
+
+#[test]
+fn spatial_set_cache_borrows_single_present_kind_zero_copy_and_dedups_active_subsets() {
+    service::assert_spatial_set_cache_dedup();
 }

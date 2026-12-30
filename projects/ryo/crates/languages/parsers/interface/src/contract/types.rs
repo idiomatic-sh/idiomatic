@@ -5,18 +5,18 @@ use crate::tree::types::{BufferCapacity, ParserSource};
 /// Typed nesting depth used to label bounded-stack deep-nesting probes.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct NestingDepth(usize);
+pub struct ProbeNestingDepth(usize);
 
-impl From<usize> for NestingDepth {
+impl From<usize> for ProbeNestingDepth {
     #[inline]
     fn from(depth: usize) -> Self {
         Self(depth)
     }
 }
 
-impl From<NestingDepth> for usize {
+impl From<ProbeNestingDepth> for usize {
     #[inline]
-    fn from(depth: NestingDepth) -> Self {
+    fn from(depth: ProbeNestingDepth) -> Self {
         depth.0
     }
 }
@@ -59,7 +59,7 @@ pub struct ParserContractSamples<'a> {
     pub huge_valid_sample: ParserSource<'a>,
     /// Small valid input parsed after `reset_storage` to prove bounded capacity retention.
     pub small_valid_sample: ParserSource<'a>,
-    /// Maximum allowed [`crate::parser::interface::ParserStorageServicePort::retained_capacity`]
+    /// Maximum allowed [`crate::parser::interface::ParserSessionServicePort::retained_capacity`]
     /// immediately after `reset_storage`.
     pub max_retained_capacity: BufferCapacity,
 }

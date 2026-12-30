@@ -1,6 +1,6 @@
 //! Factory constructing the pure-Rust flat-preorder Bash syntax-tree adapter.
 
-use super::adapter::SyntaxTreeFlatAdapter;
+use super::adapter::SyntaxTreeFlatTreeAdapter;
 use crate::domain::node::interface::NodeServicePort;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use crate::settings::Settings;
@@ -20,5 +20,5 @@ where
     F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
     S: LexicalScopeServicePort + 'static,
 {
-    SyntaxTreeFlatAdapter::new(settings, instruments, nodes, make_scope)
+    SyntaxTreeFlatTreeAdapter::new(settings, instruments, nodes, make_scope)
 }

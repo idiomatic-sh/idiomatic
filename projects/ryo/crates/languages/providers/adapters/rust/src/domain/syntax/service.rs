@@ -10,6 +10,9 @@ use ryo_language::Instruments;
 use ryo_language::KindBits;
 use ryo_language::PointName;
 use ryo_language::author::types::FixedNames;
+use ryo_language::connection::concepts::vocabulary::schema::{
+    BuiltGrammarClosure, ClosureRowSpec, LeafClosureSpec,
+};
 use ryo_language::connection::concepts::vocabulary::types::{
     FieldNames, KindRange, WalkVocabulary,
 };
@@ -79,19 +82,15 @@ const fn node_bits(node: Node) -> KindBits {
 /// Static bounds for the native grammar. Include trivia and contextual tokens
 /// independently of the enclosing node's spelling.
 fn grammar() -> Vec<GrammarClosure> {
-    let mut rows = Vec::new();
+    let mut rows = Vec::with_capacity(12_usize);
     for node in [Node::Name, Node::NameRef, Node::Lifetime, Node::Abi] {
-        rows.push(WalkVocabulary::build_leaf_closure_row(
-            node_bits(node),
-            LEXICAL_KINDS,
-        ));
+        rows.push(leaf_closure_row(node_bits(node), LEXICAL_KINDS));
     }
     let mut closed = |root, children: &[Node], descendants: &[Node]| {
-        rows.push(WalkVocabulary::build_closure_row(
+        rows.push(closure_row(
             node_bits(root),
             children,
             descendants,
-            node_bits,
             LEXICAL_KINDS,
         ));
     };
@@ -141,4 +140,27 @@ fn grammar() -> Vec<GrammarClosure> {
         &nested,
     );
     rows
+}
+
+/// Build one non-leaf grammar closure row from node slices and the shared lexical range.
+fn closure_row(
+    root: KindBits,
+    children: &[Node],
+    descendants: &[Node],
+    lexical: KindRange,
+) -> GrammarClosure {
+    let child_bits: Vec<KindBits> = children.iter().copied().map(node_bits).collect();
+    let desc_bits: Vec<KindBits> = descendants.iter().copied().map(node_bits).collect();
+    BuiltGrammarClosure::from(ClosureRowSpec {
+        root,
+        children: &child_bits,
+        descendants: &desc_bits,
+        lexical,
+    })
+    .0
+}
+
+/// Build one leaf grammar closure row over the shared lexical range.
+fn leaf_closure_row(root: KindBits, lexical: KindRange) -> GrammarClosure {
+    BuiltGrammarClosure::from(LeafClosureSpec { root, lexical }).0
 }

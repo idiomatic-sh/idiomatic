@@ -10,10 +10,9 @@ use jsonc_parser::common::Range;
 use jsonc_parser::tokens::Token as Scanned;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, SyntaxToken, TokenSelection, TokenSignificance,
+    KindMask, SyntaxToken, TokenProbe, TokenSelection, TokenSignificance,
 };
-use ryo_language::walk::concepts::syntax_tree::service::slice_tokens_in_span;
-use ryo_language::{ByteSpan, FieldCode, KindBits, Offset};
+use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
 use ryo_parser::FlatNode;
 use ryo_parser_json::{JsonField, JsonNodeKind};
 
@@ -133,31 +132,93 @@ pub(in super::super) fn direct_tokens(
             };
             let child_span = schemas::flat_node_span(child_flat, bom, source_len);
             if child_span.start > cursor {
-                slice_tokens_in_span(
+                out.extend(slice_tokens_in_span(
                     tokens,
                     ByteSpan {
                         start: cursor,
                         end: child_span.start.min(span.end),
                     },
                     selection,
-                    out,
-                );
+                ));
             }
             cursor = cursor.max(child_span.end);
             child = u32::from(child_flat.subtree_end());
         }
     }
     if cursor < span.end {
-        slice_tokens_in_span(
+        out.extend(slice_tokens_in_span(
             tokens,
             ByteSpan {
                 start: cursor,
                 end: span.end,
             },
             selection,
-            out,
-        );
+        ));
     }
+}
+
+/// Yield all tokens from a span-sorted `tokens` slice contained within `span` and accepted by
+/// `selection` in `O(log T + k)` time using `partition_point`.
+fn slice_tokens_in_span(
+    tokens: &[SyntaxToken],
+    span: ByteSpan,
+    selection: TokenSelection,
+) -> impl Iterator<Item = SyntaxToken> + '_ {
+    let tail = if span.start < span.end {
+        let first_idx = tokens.partition_point(|token| token.span.start < span.start);
+        match tokens.get(first_idx..) {
+            Some(slice) => slice,
+            None => &[],
+        }
+    } else {
+        &[]
+    };
+    tail.iter()
+        .copied()
+        .take_while(move |token| token.span.start < span.end)
+        .filter(move |token| {
+            token.span.end <= span.end
+                && selection[TokenProbe {
+                    kind: token.kind,
+                    significance: token.significance,
+                }] == Flag::Raised
+        })
+}
+
+/// Collect all file tokens matching `selection` into `out`.
+pub(in super::super) fn push_file_tokens(
+    tokens: &[SyntaxToken],
+    selection: TokenSelection,
+    out: &mut Vec<SyntaxToken>,
+) {
+    for &tok in tokens {
+        if selection[TokenProbe {
+            kind: tok.kind,
+            significance: tok.significance,
+        }] == Flag::Raised
+        {
+            out.push(tok);
+        }
+    }
+}
+
+/// Collect tokens within `span` (or `node`'s full span when `span` is empty) matching `selection`.
+pub(in super::super) fn push_span_tokens(
+    nodes: &[FlatNode<JsonNodeKind, JsonField>],
+    node: JsonNode,
+    tokens: &[SyntaxToken],
+    span: ByteSpan,
+    bom: Offset,
+    source_len: Offset,
+    selection: TokenSelection,
+    out: &mut Vec<SyntaxToken>,
+) {
+    let target = if span.start < span.end {
+        span
+    } else {
+        schemas::node_span(nodes, node, bom, source_len)
+    };
+    out.extend(slice_tokens_in_span(tokens, target, selection));
 }
 
 /// Lazily scan JSONC line and block comments in byte order using `jsonc_parser::Scanner`.

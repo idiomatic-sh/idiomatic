@@ -1,26 +1,42 @@
 //! Compact flat arena storing Python scopes, bindings, and intrusive shadow chains without per-scope `HashMap`s.
 
-mod resolve;
-
-use super::super::types::IdentSlice;
+use super::super::constants::{
+    BUILTIN_WINDOWS_ERROR, DUNDER_ANNOTATE, DUNDER_ANNOTATIONS, DUNDER_BUILTINS, DUNDER_CACHED,
+    DUNDER_FILE, DUNDER_WARNING_REGISTRY,
+};
+use super::super::types::{AccessCount, IdentSlice};
 use super::semantic_types::{
     ArenaBinding, ArenaBindingKind, ArenaHandleError, ArenaScope, ArenaScopeKind, ArenaSnapshot,
-    ImportPrefixEntry, ModulePrefixId, OptBinding, OptBranchId, OptHeadIdx, OptModulePrefix,
-    OptScopeId, QualPrefix, SemanticAnchor,
+    BranchId, GlobalDeclCount, GlobalDeclIdx, HeadIdx, ImportPrefixEntry, ImportPrefixIdx,
+    MemberName, ModulePrefixId, ModulePrefixText, OptBinding, OptBranchId, OptHeadIdx,
+    OptModulePrefix, OptScopeId, QualPrefix, SemanticAnchor,
 };
 use compact_str::CompactString;
-use ruff_python_ast::{PySourceType, PythonVersion, Stmt};
+use ruff_python_ast::{PySourceType, PythonVersion};
 use ruff_python_semantic::{BindingFlags, BindingId, ScopeId, SemanticModelFlags};
 use ruff_python_stdlib::builtins;
 use ruff_text_size::TextRange;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::Flag;
+use std::collections::hash_map::Entry;
 
-pub(super) use self::resolve::{ArenaReadResult, ArenaSymbol, NonlocalLookup};
+/// Composite lookup key indexing `SemanticArena::name_table` without bare tuples.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct ScopeNameKey<'ast> {
+    /// Owning lexical scope.
+    scope: ScopeId,
+    /// Bound identifier slice borrowed from the AST.
+    name: IdentSlice<'ast>,
+}
 
-/// Typed index into [`SemanticArena::scope_heads`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct HeadIdx(pub(super) u32);
+/// Composite interner key deduplicating `(OptModulePrefix, member)` import entries.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct ImportInternKey<'ast> {
+    /// Optional shared module prefix (`None` for whole-module imports).
+    module: OptModulePrefix,
+    /// Module or member identifier slice borrowed from the AST.
+    member: IdentSlice<'ast>,
+}
 
 /// Borrowed optional identifier slice (zero bare `Option` in production structs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,14 +44,14 @@ pub(super) enum OptIdent<'ast> {
     /// No identifier recorded.
     None,
     /// Borrowed AST identifier slice.
-    Some(&'ast str),
+    Some(IdentSlice<'ast>),
 }
 
 /// Borrowed submodule-alias metadata stored only for `Import` / `SubmoduleImport` bindings.
 #[derive(Clone, Copy)]
 pub(super) struct ImportMeta<'ast> {
     /// Top-level module name (`pyarrow` in `import pyarrow as pa` or `import pyarrow.csv`).
-    pub(super) module: &'ast str,
+    pub(super) module: IdentSlice<'ast>,
     /// Final module segment for `Import` alias lookup (`OptIdent::None` for `SubmoduleImport`).
     pub(super) last_segment: OptIdent<'ast>,
 }
@@ -44,11 +60,20 @@ pub(super) struct ImportMeta<'ast> {
 #[derive(Clone, Copy)]
 pub(super) struct ScopeHead<'ast> {
     /// Bound identifier text borrowed directly from the AST.
-    pub(super) name: &'ast str,
+    pub(super) name: IdentSlice<'ast>,
     /// Most recent `BindingId` bound to `name` in this scope.
     pub(super) head: BindingId,
     /// Intrusive linked-list pointer to the previous unique name head in the same scope.
     pub(super) next: OptHeadIdx,
+}
+
+/// One unique `(name, head)` entry yielded by [`SemanticArena::scope_bindings`].
+#[derive(Clone, Copy)]
+pub(super) struct ScopeBindingEntry<'ast> {
+    /// Bound identifier text borrowed directly from the AST.
+    pub(super) name: IdentSlice<'ast>,
+    /// Most recent `BindingId` bound to `name` in the scope.
+    pub(super) head: BindingId,
 }
 
 /// Reusable worker-local buffers lent into [`SemanticArena::new`].
@@ -58,7 +83,7 @@ pub(super) struct ArenaBuffers<'s> {
     /// Reusable flat binding arena.
     pub(super) bindings: &'s mut Vec<ArenaBinding>,
     /// Deduplicated module-prefix strings shared directly with `PySemantic::module_prefixes`.
-    pub(super) module_prefixes: &'s mut Vec<Box<str>>,
+    pub(super) module_prefixes: &'s mut Vec<ModulePrefixText>,
     /// Compact `O(K + L)` import prefix entries shared directly with `PySemantic::import_prefixes`.
     pub(super) import_prefixes: &'s mut Vec<ImportPrefixEntry>,
 }
@@ -67,7 +92,7 @@ pub(super) struct ArenaBuffers<'s> {
 #[derive(Clone, Copy)]
 pub(super) struct GlobalDecl<'ast> {
     /// Declared global identifier slice borrowed from the AST.
-    pub(super) name: &'ast str,
+    pub(super) name: IdentSlice<'ast>,
     /// Source byte range of the `global` identifier.
     pub(super) range: TextRange,
 }
@@ -87,25 +112,25 @@ pub(super) struct SemanticArena<'ast, 's> {
     /// Active branch identifier for O(1) sibling-branch alias checks.
     pub(super) branch_id: OptBranchId,
     /// Monotonic allocator for unique branch IDs.
-    next_branch_id: u32,
+    next_branch_id: BranchId,
     /// Reusable flat binding arena indexed by `BindingId::index()`.
     pub(super) bindings: &'s mut Vec<ArenaBinding>,
     /// Sparse map of `BindingId -> ImportMeta` populated only for `Import` / `SubmoduleImport` (~5/file).
-    import_meta: FxHashMap<BindingId, ImportMeta<'ast>>,
+    pub(super) import_meta: FxHashMap<BindingId, ImportMeta<'ast>>,
     /// Flat unique-name chain heads across all scopes.
     pub(super) scope_heads: Vec<ScopeHead<'ast>>,
     /// Single flat lookup table mapping `(ScopeId, name)` -> `HeadIdx` (zero per-scope `HashMap`s).
-    name_table: FxHashMap<(ScopeId, &'ast str), HeadIdx>,
+    name_table: FxHashMap<ScopeNameKey<'ast>, HeadIdx>,
     /// Flat array of `global` statement declarations referenced by `ArenaScope::globals_start..len`.
-    scope_globals: Vec<GlobalDecl<'ast>>,
+    pub(super) scope_globals: Vec<GlobalDecl<'ast>>,
     /// Deduplicated module-prefix strings shared directly with `PySemantic::module_prefixes`.
-    pub(super) module_prefixes: &'s mut Vec<Box<str>>,
+    pub(super) module_prefixes: &'s mut Vec<ModulePrefixText>,
     /// Compact `O(K + L)` import prefix entries shared directly with `PySemantic::import_prefixes`.
     pub(super) import_prefixes: &'s mut Vec<ImportPrefixEntry>,
     /// Borrowed interner deduplicating module prefix strings in O(L) with zero key clones.
-    module_intern: FxHashMap<&'ast str, ModulePrefixId>,
+    module_intern: FxHashMap<IdentSlice<'ast>, ModulePrefixId>,
     /// Borrowed interner deduplicating `(OptModulePrefix, member)` import entries in O(K).
-    import_intern: FxHashMap<(OptModulePrefix, &'ast str), u32>,
+    import_intern: FxHashMap<ImportInternKey<'ast>, ImportPrefixIdx>,
 }
 
 /// Whether `name` is a version-appropriate Python builtin or magic global.
@@ -118,9 +143,13 @@ pub(in super::super) fn is_builtin_name(
     let minor = target_version.minor;
     let is_magic_global = matches!(
         name.0,
-        "WindowsError" | "__annotations__" | "__builtins__" | "__warningregistry__" | "__file__"
-    ) || (minor < 15 && name.0 == "__cached__")
-        || (minor >= 14 && name.0 == "__annotate__");
+        BUILTIN_WINDOWS_ERROR
+            | DUNDER_ANNOTATIONS
+            | DUNDER_BUILTINS
+            | DUNDER_WARNING_REGISTRY
+            | DUNDER_FILE
+    ) || (minor < 15 && name.0 == DUNDER_CACHED)
+        || (minor >= 14 && name.0 == DUNDER_ANNOTATE);
     if is_magic_global || builtins::is_python_builtin(name.0, minor, source_type.is_ipynb()) {
         Flag::Raised
     } else {
@@ -146,8 +175,8 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
             kind: ArenaScopeKind::Module,
             parent: OptScopeId::None,
             uses_star_imports: Flag::Lowered,
-            globals_start: 0,
-            globals_len: 0,
+            globals_start: GlobalDeclIdx(0),
+            globals_len: GlobalDeclCount(0),
             head_list: OptHeadIdx::None,
         });
         bindings.clear();
@@ -165,7 +194,7 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
             scope_id: ScopeId::global(),
             flags,
             branch_id: OptBranchId::None,
-            next_branch_id: 0,
+            next_branch_id: BranchId(0),
             bindings,
             import_meta: FxHashMap::with_hasher(FxBuildHasher),
             scope_heads: Vec::with_capacity(64),
@@ -179,63 +208,78 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
     }
 
     /// Intern a shared module prefix string once (`O(L)` total storage across all imported members).
-    pub(super) fn intern_module_prefix(&mut self, module: &'ast str) -> ModulePrefixId {
-        if let Some(&id) = self.module_intern.get(module) {
-            return id;
+    pub(super) fn intern_module_prefix(
+        &mut self,
+        module: IdentSlice<'ast>,
+    ) -> Result<ModulePrefixId, ArenaHandleError> {
+        if let Some(&id) = self.module_intern.get(&module) {
+            return Ok(id);
         }
         let Ok(raw) = u32::try_from(self.module_prefixes.len()) else {
-            return ModulePrefixId(u32::MAX);
+            return Err(ArenaHandleError::CapacityOverflow);
         };
         let id = ModulePrefixId(raw);
-        self.module_prefixes.push(Box::from(module));
+        self.module_prefixes
+            .push(ModulePrefixText(Box::from(module.0)));
         let prev = self.module_intern.insert(module, id);
         debug_assert!(prev.is_none(), "freshly interned module prefix is unique");
-        id
+        Ok(id)
     }
 
     /// Intern a whole-module import prefix (`import pkg` / `import pkg.sub as ps`) in `O(L)`.
-    pub(super) fn intern_module_import(&mut self, module: &'ast str) -> QualPrefix {
-        let key = (OptModulePrefix::None, module);
-        if let Some(&idx) = self.import_intern.get(&key) {
-            return QualPrefix::import(idx);
-        }
-        let module_id = self.intern_module_prefix(module);
-        if module_id.0 == u32::MAX {
-            return QualPrefix::NONE;
-        }
-        let Ok(idx) = u32::try_from(self.import_prefixes.len()) else {
-            return QualPrefix::NONE;
+    pub(super) fn intern_module_import(
+        &mut self,
+        module: IdentSlice<'ast>,
+    ) -> Result<QualPrefix, ArenaHandleError> {
+        let key = ImportInternKey {
+            module: OptModulePrefix::None,
+            member: module,
         };
+        if let Some(&idx) = self.import_intern.get(&key) {
+            return Ok(QualPrefix::import(idx));
+        }
+        let module_id = self.intern_module_prefix(module)?;
+        let Ok(raw) = u32::try_from(self.import_prefixes.len()) else {
+            return Err(ArenaHandleError::CapacityOverflow);
+        };
+        if raw >= u32::MAX - 1 {
+            return Err(ArenaHandleError::CapacityOverflow);
+        }
+        let idx = ImportPrefixIdx(raw);
         self.import_prefixes
             .push(ImportPrefixEntry::Module(module_id));
         let prev = self.import_intern.insert(key, idx);
         debug_assert!(prev.is_none(), "freshly interned module import is unique");
-        QualPrefix::import(idx)
+        Ok(QualPrefix::import(idx))
     }
 
     /// Intern a `from <module> import <member>` prefix sharing `module_id` in `O(1)` extra bytes per member.
     pub(super) fn intern_from_import(
         &mut self,
         module_id: ModulePrefixId,
-        member: &'ast str,
-    ) -> QualPrefix {
-        if module_id.0 == u32::MAX {
-            return QualPrefix::NONE;
-        }
-        let key = (OptModulePrefix::Some(module_id), member);
-        if let Some(&idx) = self.import_intern.get(&key) {
-            return QualPrefix::import(idx);
-        }
-        let Ok(idx) = u32::try_from(self.import_prefixes.len()) else {
-            return QualPrefix::NONE;
+        member: IdentSlice<'ast>,
+    ) -> Result<QualPrefix, ArenaHandleError> {
+        let key = ImportInternKey {
+            module: OptModulePrefix::Some(module_id),
+            member,
         };
+        if let Some(&idx) = self.import_intern.get(&key) {
+            return Ok(QualPrefix::import(idx));
+        }
+        let Ok(raw) = u32::try_from(self.import_prefixes.len()) else {
+            return Err(ArenaHandleError::CapacityOverflow);
+        };
+        if raw >= u32::MAX - 1 {
+            return Err(ArenaHandleError::CapacityOverflow);
+        }
+        let idx = ImportPrefixIdx(raw);
         self.import_prefixes.push(ImportPrefixEntry::FromMember {
             module: module_id,
-            member: CompactString::from(member),
+            member: MemberName(CompactString::from(member.0)),
         });
         let prev = self.import_intern.insert(key, idx);
         debug_assert!(prev.is_none(), "freshly interned from-import is unique");
-        QualPrefix::import(idx)
+        Ok(QualPrefix::import(idx))
     }
 
     /// Capture current scope, branch, and flag state for deferred body/expression visiting.
@@ -261,7 +305,7 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
     pub(super) fn push_branch(&mut self) -> OptBranchId {
         let prev = self.branch_id;
         let id = self.next_branch_id;
-        self.next_branch_id = self.next_branch_id.saturating_add(1);
+        self.next_branch_id = BranchId(self.next_branch_id.0.saturating_add(1));
         self.branch_id = OptBranchId::Some(id);
         prev
     }
@@ -273,19 +317,21 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
     }
 
     /// Push a new child scope under the current scope and switch into it.
-    pub(super) fn push_scope(&mut self, kind: ArenaScopeKind) -> ScopeId {
-        let next_raw = u32::try_from(self.scopes.len()).unwrap_or(u32::MAX);
+    pub(super) fn push_scope(&mut self, kind: ArenaScopeKind) -> Result<ScopeId, ArenaHandleError> {
+        let Ok(next_raw) = u32::try_from(self.scopes.len()) else {
+            return Err(ArenaHandleError::CapacityOverflow);
+        };
         let id = ScopeId::from_u32(next_raw);
         self.scopes.push(ArenaScope {
             kind,
             parent: OptScopeId::Some(self.scope_id),
             uses_star_imports: Flag::Lowered,
-            globals_start: 0,
-            globals_len: 0,
+            globals_start: GlobalDeclIdx(0),
+            globals_len: GlobalDeclCount(0),
             head_list: OptHeadIdx::None,
         });
         self.scope_id = id;
-        id
+        Ok(id)
     }
 
     /// Return to the parent of the current scope, failing loudly if `scope_id` is invalid.
@@ -297,71 +343,6 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
             .ok_or(ArenaHandleError::InvalidScope(self.scope_id))?;
         if let OptScopeId::Some(parent) = scope.parent {
             self.scope_id = parent;
-        }
-        Ok(())
-    }
-
-    /// Collect all `global` declarations directly inside `body` iteratively (zero native recursion),
-    /// synthesizing module-scope bindings in non-top-level scopes matching `SemanticModel::set_globals`.
-    pub(super) fn collect_globals_from_body(
-        &mut self,
-        body: &'ast [Stmt],
-    ) -> Result<(), ArenaHandleError> {
-        let start = self.scope_globals.len();
-        let mut stack: Vec<&'ast Stmt> = Vec::with_capacity(body.len());
-        stack.extend(body.iter().rev());
-        while let Some(stmt) = stack.pop() {
-            self.step_collect_global_stmt(stmt, &mut stack);
-        }
-        let end = self.scope_globals.len();
-        let len = end.saturating_sub(start);
-        if len == 0 {
-            return Ok(());
-        }
-        let scope = self
-            .scopes
-            .get_mut(self.scope_id.index())
-            .ok_or(ArenaHandleError::InvalidScope(self.scope_id))?;
-        scope.globals_start = u32::try_from(start).unwrap_or(u32::MAX);
-        scope.globals_len = u32::try_from(len).unwrap_or(u32::MAX);
-        if !self.scope_id.is_global() {
-            for idx in (start..end).rev() {
-                let Some(&decl) = self.scope_globals.get(idx) else {
-                    continue;
-                };
-                let should_synthesize = match self.scope_get(ScopeId::global(), decl.name)? {
-                    OptBinding::Some(existing) => self.binding(existing)?.is_unbound(),
-                    OptBinding::None => {
-                        if self.is_builtin_name(IdentSlice(decl.name)) == Flag::Raised {
-                            Flag::Lowered
-                        } else {
-                            Flag::Raised
-                        }
-                    }
-                };
-                if should_synthesize == Flag::Raised {
-                    let raw = u32::try_from(self.bindings.len()).unwrap_or(u32::MAX);
-                    let id = BindingId::from_u32(raw);
-                    self.bindings.push(ArenaBinding {
-                        range: decl.range,
-                        scope: ScopeId::global(),
-                        kind: ArenaBindingKind::Assignment,
-                        flags: BindingFlags::empty(),
-                        branch: self.branch_id,
-                        shadowed_in_scope: OptBinding::None,
-                        all_reads: 0,
-                        value_reads: 0,
-                        extra_writes: 0,
-                        qual_prefix: QualPrefix::NONE,
-                        decl_node: SemanticAnchor::Absent,
-                    });
-                    let prev = self.scope_add(ScopeId::global(), decl.name, id)?;
-                    debug_assert!(
-                        matches!(prev, OptBinding::None | OptBinding::Some(_)),
-                        "synthesized global binding added"
-                    );
-                }
-            }
         }
         Ok(())
     }
@@ -405,20 +386,24 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
     pub(super) fn scope_get(
         &self,
         scope_id: ScopeId,
-        name: &str,
+        name: IdentSlice<'_>,
     ) -> Result<OptBinding, ArenaHandleError> {
         if self.scopes.get(scope_id.index()).is_none() {
             return Err(ArenaHandleError::InvalidScope(scope_id));
         }
-        match self.name_table.get(&(scope_id, name)) {
+        let key = ScopeNameKey {
+            scope: scope_id,
+            name,
+        };
+        match self.name_table.get(&key) {
             Some(&hidx) => {
                 let Ok(pos) = usize::try_from(hidx.0) else {
-                    return Err(ArenaHandleError::InvalidHead(hidx.0));
+                    return Err(ArenaHandleError::InvalidHead(hidx));
                 };
                 let entry = self
                     .scope_heads
                     .get(pos)
-                    .ok_or(ArenaHandleError::InvalidHead(hidx.0))?;
+                    .ok_or(ArenaHandleError::InvalidHead(hidx))?;
                 Ok(OptBinding::Some(entry.head))
             }
             None => Ok(OptBinding::None),
@@ -429,17 +414,21 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
     pub(super) fn scope_has_global(
         &self,
         scope_id: ScopeId,
-        name: &str,
+        name: IdentSlice<'_>,
     ) -> Result<Flag, ArenaHandleError> {
         let scope = self
             .scopes
             .get(scope_id.index())
             .ok_or(ArenaHandleError::InvalidScope(scope_id))?;
-        if scope.globals_len == 0 {
+        if scope.globals_len.0 == 0 {
             return Ok(Flag::Lowered);
         }
-        let start = usize::try_from(scope.globals_start).unwrap_or(0);
-        let len = usize::try_from(scope.globals_len).unwrap_or(0);
+        let Ok(start) = usize::try_from(scope.globals_start.0) else {
+            return Err(ArenaHandleError::CapacityOverflow);
+        };
+        let Ok(len) = usize::try_from(scope.globals_len.0) else {
+            return Err(ArenaHandleError::CapacityOverflow);
+        };
         if self
             .scope_globals
             .get(start..start.saturating_add(len))
@@ -461,8 +450,10 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
         qual_prefix: QualPrefix,
         import_module: OptIdent<'ast>,
         import_last_segment: OptIdent<'ast>,
-    ) -> BindingId {
-        let raw = u32::try_from(self.bindings.len()).unwrap_or(u32::MAX);
+    ) -> Result<BindingId, ArenaHandleError> {
+        let Ok(raw) = u32::try_from(self.bindings.len()) else {
+            return Err(ArenaHandleError::CapacityOverflow);
+        };
         let id = BindingId::from_u32(raw);
         self.bindings.push(ArenaBinding {
             range,
@@ -471,9 +462,9 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
             flags,
             branch: self.branch_id,
             shadowed_in_scope: OptBinding::None,
-            all_reads: 0,
-            value_reads: 0,
-            extra_writes: 0,
+            all_reads: AccessCount(0),
+            value_reads: AccessCount(0),
+            extra_writes: AccessCount(0),
             qual_prefix,
             decl_node: SemanticAnchor::Absent,
         });
@@ -486,33 +477,36 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
                 },
             )]);
         }
-        id
+        Ok(id)
     }
 
     /// Bind `bid` under `name` inside `scope_id`, returning any prior shadowed binding in that scope.
     pub(super) fn scope_add(
         &mut self,
         scope_id: ScopeId,
-        name: &'ast str,
+        name: IdentSlice<'ast>,
         bid: BindingId,
     ) -> Result<OptBinding, ArenaHandleError> {
-        use std::collections::hash_map::Entry;
         if self.scopes.get(scope_id.index()).is_none() {
             return Err(ArenaHandleError::InvalidScope(scope_id));
         }
         if self.bindings.get(bid.index()).is_none() {
             return Err(ArenaHandleError::InvalidBinding(bid));
         }
-        match self.name_table.entry((scope_id, name)) {
+        let key = ScopeNameKey {
+            scope: scope_id,
+            name,
+        };
+        match self.name_table.entry(key) {
             Entry::Occupied(occ) => {
-                let raw_head = occ.get().0;
-                let Ok(pos) = usize::try_from(raw_head) else {
-                    return Err(ArenaHandleError::InvalidHead(raw_head));
+                let hidx = *occ.get();
+                let Ok(pos) = usize::try_from(hidx.0) else {
+                    return Err(ArenaHandleError::InvalidHead(hidx));
                 };
                 let entry = self
                     .scope_heads
                     .get_mut(pos)
-                    .ok_or(ArenaHandleError::InvalidHead(raw_head))?;
+                    .ok_or(ArenaHandleError::InvalidHead(hidx))?;
                 let prev = entry.head;
                 entry.head = bid;
                 let binding = self
@@ -523,7 +517,10 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
                 Ok(OptBinding::Some(prev))
             }
             Entry::Vacant(vac) => {
-                let hidx = HeadIdx(u32::try_from(self.scope_heads.len()).unwrap_or(u32::MAX));
+                let Ok(raw_head) = u32::try_from(self.scope_heads.len()) else {
+                    return Err(ArenaHandleError::CapacityOverflow);
+                };
+                let hidx = HeadIdx(raw_head);
                 let scope = self
                     .scopes
                     .get_mut(scope_id.index())
@@ -567,8 +564,8 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
             .bindings
             .get_mut(bid.index())
             .ok_or(ArenaHandleError::InvalidBinding(bid))?;
-        binding.all_reads = binding.all_reads.saturating_add(1);
-        binding.value_reads = binding.value_reads.saturating_add(1);
+        binding.all_reads.0 = binding.all_reads.0.saturating_add(1);
+        binding.value_reads.0 = binding.value_reads.0.saturating_add(1);
         Ok(())
     }
 
@@ -579,7 +576,7 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
             .bindings
             .get_mut(bid.index())
             .ok_or(ArenaHandleError::InvalidBinding(bid))?;
-        binding.all_reads = binding.all_reads.saturating_add(1);
+        binding.all_reads.0 = binding.all_reads.0.saturating_add(1);
         Ok(())
     }
 
@@ -590,8 +587,8 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
             .bindings
             .get_mut(bid.index())
             .ok_or(ArenaHandleError::InvalidBinding(bid))?;
-        binding.all_reads = binding.all_reads.saturating_sub(1);
-        binding.value_reads = binding.value_reads.saturating_sub(1);
+        binding.all_reads.0 = binding.all_reads.0.saturating_sub(1);
+        binding.value_reads.0 = binding.value_reads.0.saturating_sub(1);
         Ok(())
     }
 
@@ -602,7 +599,7 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
             .bindings
             .get_mut(bid.index())
             .ok_or(ArenaHandleError::InvalidBinding(bid))?;
-        binding.extra_writes = binding.extra_writes.saturating_add(1);
+        binding.extra_writes.0 = binding.extra_writes.0.saturating_add(1);
         Ok(())
     }
 
@@ -638,26 +635,31 @@ impl<'ast, 's> SemanticArena<'ast, 's> {
     pub(super) fn scope_bindings(
         &self,
         scope_id: ScopeId,
-    ) -> impl Iterator<Item = (&'ast str, BindingId)> + '_ {
+    ) -> impl Iterator<Item = ScopeBindingEntry<'ast>> + '_ {
         let first = match self.scopes.get(scope_id.index()) {
             Some(scope) => scope.head_list,
             None => OptHeadIdx::None,
         };
         core::iter::successors(
             match first {
-                OptHeadIdx::Some(hidx) => self
-                    .scope_heads
-                    .get(usize::try_from(hidx.0).unwrap_or(usize::MAX)),
+                OptHeadIdx::Some(hidx) => match usize::try_from(hidx.0) {
+                    Ok(pos) => self.scope_heads.get(pos),
+                    Err(_) => None,
+                },
                 OptHeadIdx::None => None,
             },
             |entry| match entry.next {
-                OptHeadIdx::Some(next) => self
-                    .scope_heads
-                    .get(usize::try_from(next.0).unwrap_or(usize::MAX)),
+                OptHeadIdx::Some(next) => match usize::try_from(next.0) {
+                    Ok(pos) => self.scope_heads.get(pos),
+                    Err(_) => None,
+                },
                 OptHeadIdx::None => None,
             },
         )
-        .map(|entry| (entry.name, entry.head))
+        .map(|entry| ScopeBindingEntry {
+            name: entry.name,
+            head: entry.head,
+        })
     }
 
     /// Whether `name` is a version-appropriate Python builtin or magic global.

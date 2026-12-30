@@ -1,12 +1,15 @@
 //! Literal compatibility depends on both peers.
 use super::schema::{
-    BindingAccess, BindingState, CharacterEscape, CommentDemand, Compatibility, ExpressionKey,
-    FloatPrecision, FlowEdge, FlowEnd, FlowKind, FlowOperator, LiteralKey, ParsedEnum,
-    PatternClass, PatternReference, PatternSequence, PatternStatus, SyntaxItemKey, SyntaxValue,
-    UnknownFlowOperator, encode_float_order, encode_i128_order, encode_int_order,
+    BINDING_ACCESS_COUNT, BINDING_STATE_COUNT, BindingAccess, BindingState, CharacterEscape,
+    CommentDemand, Compatibility, ExpressionKey, ExpressionKeyPair, FloatOrderValue,
+    FloatPrecision, FlowEdge, FlowEnd, FlowKind, IntOrderInput, LiteralKey, OrderSign, ParsedEnum,
+    PatternClass, PatternReference, PatternSequence, PatternStatus, SignedIntOrder, StreamCount,
+    StreamTotals, SyntaxItemKey, SyntaxValue,
 };
-use super::schema::{StreamCount, StreamTotals};
-use crate::{Flag, KindBits, MeasurementCount, NameText};
+use crate::{
+    FlowOperator, FlowOperatorSpelling, KindBits, MeasurementCount, NameText,
+    OptionalFlowOperatorSpelling, UnknownFlowOperator,
+};
 
 #[test]
 fn inferred_precision_rounds_independently_for_each_peer() {
@@ -17,16 +20,26 @@ fn inferred_precision_rounds_independently_for_each_peer() {
     let inferred = key(LiteralKey::Inferred(7, 3));
     for peer in [key(LiteralKey::Single(3)), key(LiteralKey::Double(7))] {
         assert_eq!(
-            Compatibility::from((&inferred, &peer)),
+            Compatibility::from(ExpressionKeyPair {
+                left: &inferred,
+                right: &peer,
+            }),
             Compatibility::Compatible
         );
         assert_eq!(
-            Compatibility::from((&peer, &inferred)),
+            Compatibility::from(ExpressionKeyPair {
+                left: &peer,
+                right: &inferred,
+            }),
             Compatibility::Compatible
         );
     }
+    let mismatched = key(LiteralKey::Double(3));
     assert_eq!(
-        Compatibility::from((&inferred, &key(LiteralKey::Double(3)))),
+        Compatibility::from(ExpressionKeyPair {
+            left: &inferred,
+            right: &mismatched,
+        }),
         Compatibility::Distinct
     );
 }
@@ -161,22 +174,33 @@ fn flow_operator_domain_is_closed_and_round_trips() {
         FlowOperator::Increment,
         FlowOperator::Decrement,
     ];
-    assert_eq!(FlowOperator::Absent.as_str(), "");
-    assert_eq!(FlowOperator::from_spelling(""), Ok(FlowOperator::Absent));
-    assert_eq!(FlowOperator::try_from(""), Err(UnknownFlowOperator));
-    assert_eq!(FlowOperator::parse(""), Err(UnknownFlowOperator));
     assert_eq!(
-        FlowOperator::from_spelling("arbitrary"),
+        FlowOperatorSpelling::from(FlowOperator::Absent).as_ref(),
+        ""
+    );
+    assert_eq!(
+        FlowOperator::try_from(OptionalFlowOperatorSpelling::from("")),
+        Ok(FlowOperator::Absent)
+    );
+    assert_eq!(
+        FlowOperator::try_from(FlowOperatorSpelling::from("")),
         Err(UnknownFlowOperator)
     );
     assert_eq!(
-        FlowOperator::try_from("arbitrary"),
+        FlowOperator::try_from(OptionalFlowOperatorSpelling::from("arbitrary")),
+        Err(UnknownFlowOperator)
+    );
+    assert_eq!(
+        FlowOperator::try_from(FlowOperatorSpelling::from("arbitrary")),
         Err(UnknownFlowOperator)
     );
     for op in all {
-        let spelling = op.as_str();
-        assert_ne!(spelling, "");
-        assert_eq!(FlowOperator::from_spelling(spelling), Ok(op));
+        let spelling = FlowOperatorSpelling::from(op);
+        assert_ne!(spelling.as_ref(), "");
+        assert_eq!(
+            FlowOperator::try_from(OptionalFlowOperatorSpelling::from(spelling.as_ref())),
+            Ok(op)
+        );
         assert_eq!(FlowOperator::try_from(spelling), Ok(op));
     }
 }
@@ -227,18 +251,21 @@ fn binding_state_round_trips_and_dense_indices_are_contiguous() {
             3_usize,
         ),
     ];
-    assert_eq!(BindingState::COUNT, all.len());
+    assert_eq!(BINDING_STATE_COUNT, all.len());
     for (variant, spelling, idx) in all {
-        assert_eq!(variant.as_str(), spelling);
+        assert_eq!(<&str>::from(variant), spelling);
         assert_eq!(<&str>::from(NameText::from(variant)), spelling);
-        assert_eq!(variant.dense_index(), idx);
+        assert_eq!(usize::from(variant), idx);
         assert_eq!(
-            BindingState::from_bytes(spelling.as_bytes()),
+            ParsedEnum::<BindingState>::from(spelling.as_bytes()),
             ParsedEnum::Matched(variant)
         );
     }
     for unknown in [b"".as_slice(), b"Builtin", b"unknown", b"read"] {
-        assert_eq!(BindingState::from_bytes(unknown), ParsedEnum::Unknown);
+        assert_eq!(
+            ParsedEnum::<BindingState>::from(unknown),
+            ParsedEnum::Unknown
+        );
     }
 }
 
@@ -251,18 +278,21 @@ fn binding_access_round_trips_and_dense_indices_are_contiguous() {
         (BindingAccess::Type, "type", 3_usize),
         (BindingAccess::Declaration, "declaration", 4_usize),
     ];
-    assert_eq!(BindingAccess::COUNT, all.len());
+    assert_eq!(BINDING_ACCESS_COUNT, all.len());
     for (variant, spelling, idx) in all {
-        assert_eq!(variant.as_str(), spelling);
+        assert_eq!(<&str>::from(variant), spelling);
         assert_eq!(<&str>::from(NameText::from(variant)), spelling);
-        assert_eq!(variant.dense_index(), idx);
+        assert_eq!(usize::from(variant), idx);
         assert_eq!(
-            BindingAccess::from_bytes(spelling.as_bytes()),
+            ParsedEnum::<BindingAccess>::from(spelling.as_bytes()),
             ParsedEnum::Matched(variant)
         );
     }
     for unknown in [b"".as_slice(), b"Read", b"unknown", b"builtin"] {
-        assert_eq!(BindingAccess::from_bytes(unknown), ParsedEnum::Unknown);
+        assert_eq!(
+            ParsedEnum::<BindingAccess>::from(unknown),
+            ParsedEnum::Unknown
+        );
     }
 }
 
@@ -276,46 +306,61 @@ fn expect_order_text(value: SyntaxValue) -> String {
 #[test]
 fn encode_int_and_i128_order_preserve_total_order_and_normalize_zero() {
     assert_eq!(
-        encode_int_order(Flag::Raised, 0_u128),
-        encode_int_order(Flag::Lowered, 0_u128)
+        SyntaxValue::from(IntOrderInput {
+            sign: OrderSign::Negative,
+            magnitude: 0_u128,
+        }),
+        SyntaxValue::from(IntOrderInput {
+            sign: OrderSign::NonNegative,
+            magnitude: 0_u128,
+        })
     );
     assert_eq!(
-        encode_int_order(Flag::Lowered, 0_u128),
-        encode_i128_order(0)
+        SyntaxValue::from(IntOrderInput {
+            sign: OrderSign::NonNegative,
+            magnitude: 0_u128,
+        }),
+        SyntaxValue::from(SignedIntOrder(0))
     );
     assert_eq!(
-        expect_order_text(encode_i128_order(i128::MIN)),
+        expect_order_text(SyntaxValue::from(SignedIntOrder(i128::MIN))),
         "i07fffffffffffffffffffffffffffffff"
     );
     assert_eq!(
-        expect_order_text(encode_i128_order(-1)),
+        expect_order_text(SyntaxValue::from(SignedIntOrder(-1))),
         "i0fffffffffffffffffffffffffffffffe"
     );
     assert_eq!(
-        expect_order_text(encode_i128_order(0)),
+        expect_order_text(SyntaxValue::from(SignedIntOrder(0))),
         "i100000000000000000000000000000000"
     );
     assert_eq!(
-        expect_order_text(encode_i128_order(1)),
+        expect_order_text(SyntaxValue::from(SignedIntOrder(1))),
         "i100000000000000000000000000000001"
     );
     assert_eq!(
-        expect_order_text(encode_i128_order(i128::MAX)),
+        expect_order_text(SyntaxValue::from(SignedIntOrder(i128::MAX))),
         "i17fffffffffffffffffffffffffffffff"
     );
 
     let ordered = [
-        expect_order_text(encode_int_order(Flag::Raised, u128::MAX)),
-        expect_order_text(encode_i128_order(i128::MIN)),
-        expect_order_text(encode_i128_order(-1_000)),
-        expect_order_text(encode_i128_order(-2)),
-        expect_order_text(encode_i128_order(-1)),
-        expect_order_text(encode_i128_order(0)),
-        expect_order_text(encode_i128_order(1)),
-        expect_order_text(encode_i128_order(2)),
-        expect_order_text(encode_i128_order(1_000)),
-        expect_order_text(encode_i128_order(i128::MAX)),
-        expect_order_text(encode_int_order(Flag::Lowered, u128::MAX)),
+        expect_order_text(SyntaxValue::from(IntOrderInput {
+            sign: OrderSign::Negative,
+            magnitude: u128::MAX,
+        })),
+        expect_order_text(SyntaxValue::from(SignedIntOrder(i128::MIN))),
+        expect_order_text(SyntaxValue::from(SignedIntOrder(-1_000))),
+        expect_order_text(SyntaxValue::from(SignedIntOrder(-2))),
+        expect_order_text(SyntaxValue::from(SignedIntOrder(-1))),
+        expect_order_text(SyntaxValue::from(SignedIntOrder(0))),
+        expect_order_text(SyntaxValue::from(SignedIntOrder(1))),
+        expect_order_text(SyntaxValue::from(SignedIntOrder(2))),
+        expect_order_text(SyntaxValue::from(SignedIntOrder(1_000))),
+        expect_order_text(SyntaxValue::from(SignedIntOrder(i128::MAX))),
+        expect_order_text(SyntaxValue::from(IntOrderInput {
+            sign: OrderSign::NonNegative,
+            magnitude: u128::MAX,
+        })),
     ];
     for [left, right] in ordered.array_windows::<2>() {
         assert!(left < right, "expected {left} < {right}");
@@ -326,28 +371,34 @@ fn encode_int_and_i128_order_preserve_total_order_and_normalize_zero() {
 
 #[test]
 fn encode_float_order_normalizes_neg_zero_handles_nan_and_preserves_order() {
-    assert_eq!(encode_float_order(f64::NAN), SyntaxValue::Absent);
-    assert_eq!(encode_float_order(-f64::NAN), SyntaxValue::Absent);
     assert_eq!(
-        encode_float_order(-0.0_f64),
-        encode_float_order(0.0_f64),
+        SyntaxValue::from(FloatOrderValue(f64::NAN)),
+        SyntaxValue::Absent
+    );
+    assert_eq!(
+        SyntaxValue::from(FloatOrderValue(-f64::NAN)),
+        SyntaxValue::Absent
+    );
+    assert_eq!(
+        SyntaxValue::from(FloatOrderValue(-0.0_f64)),
+        SyntaxValue::from(FloatOrderValue(0.0_f64)),
         "-0.0 must normalize to +0.0"
     );
     assert_eq!(
-        expect_order_text(encode_float_order(0.0_f64)),
+        expect_order_text(SyntaxValue::from(FloatOrderValue(0.0_f64))),
         "f8000000000000000"
     );
 
     let ordered = [
-        expect_order_text(encode_float_order(f64::NEG_INFINITY)),
-        expect_order_text(encode_float_order(-f64::MAX)),
-        expect_order_text(encode_float_order(-1.0_f64)),
-        expect_order_text(encode_float_order(-f64::MIN_POSITIVE)),
-        expect_order_text(encode_float_order(-0.0_f64)),
-        expect_order_text(encode_float_order(f64::MIN_POSITIVE)),
-        expect_order_text(encode_float_order(1.0_f64)),
-        expect_order_text(encode_float_order(f64::MAX)),
-        expect_order_text(encode_float_order(f64::INFINITY)),
+        expect_order_text(SyntaxValue::from(FloatOrderValue(f64::NEG_INFINITY))),
+        expect_order_text(SyntaxValue::from(FloatOrderValue(-f64::MAX))),
+        expect_order_text(SyntaxValue::from(FloatOrderValue(-1.0_f64))),
+        expect_order_text(SyntaxValue::from(FloatOrderValue(-f64::MIN_POSITIVE))),
+        expect_order_text(SyntaxValue::from(FloatOrderValue(-0.0_f64))),
+        expect_order_text(SyntaxValue::from(FloatOrderValue(f64::MIN_POSITIVE))),
+        expect_order_text(SyntaxValue::from(FloatOrderValue(1.0_f64))),
+        expect_order_text(SyntaxValue::from(FloatOrderValue(f64::MAX))),
+        expect_order_text(SyntaxValue::from(FloatOrderValue(f64::INFINITY))),
     ];
     for [left, right] in ordered.array_windows::<2>() {
         assert!(left < right, "expected {left} < {right}");

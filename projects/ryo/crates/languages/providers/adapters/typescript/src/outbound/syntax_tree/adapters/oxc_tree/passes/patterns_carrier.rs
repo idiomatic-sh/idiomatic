@@ -6,7 +6,8 @@ use super::super::constants::{
 use super::super::types::{
     OxcFactMiss, OxcPatternBody, OxcPatternCarrier, OxcPatternInput, ResolveCtx, SourceText,
 };
-use super::{semantics, semantics_locate};
+use super::semantics;
+use super::semantics_locate::{self, LocateCache};
 use oxc_ast::AstKind;
 use oxc_ast::ast::{Argument, Expression};
 use oxc_regular_expression::Options;
@@ -206,7 +207,7 @@ pub(in super::super) fn constructor_pattern_input<'a>(
     ctx: ResolveCtx<'_, 'a>,
     source: SourceText<'a>,
     kind: AstKind<'a>,
-    cache: &mut semantics_locate::LocateCache<'a>,
+    cache: &mut LocateCache<'a>,
 ) -> Result<OxcPatternInput<'a>, OxcFactMiss> {
     if let AstKind::RegExpLiteral(lit) = kind {
         return literal_pattern_input(source, lit.span);

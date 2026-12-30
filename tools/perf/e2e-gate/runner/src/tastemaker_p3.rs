@@ -1,6 +1,7 @@
 //! Canonical P3 Tastemaker multi-language, parameterized, 2-stage (`match`/`extract` + `compare`)
 //! execution adapter delegating compilation and execution strictly through `ryo_sdk`.
 
+use crate::all_packs::{NoopSdkLoader, NoopSdkSink};
 use crate::{
     ChunkHits, Cli, FileHitChunk, NativeBatch, PackRequest, ensure_unique_paths, load_request_json,
     module_paths, normalize_rel_path, python_target,
@@ -8,19 +9,23 @@ use crate::{
 use cpu_time::ProcessTime;
 use instrumentation::Instruments;
 use ryo_sdk::query::{
-    BatchBytes, BatchPath, BoundProvider, CompareHitSpan, CompiledMultiFileQuery, CorpusFileMeta,
-    ExecutionWorkers, HostedCell, HostedCellType, HostedColumnSchema, HostedRelationSchema,
-    HostedRow, HostedTable, MultiFilePackSpec, MultiFileRuleSpec, MultiFileRunConfig,
-    MultiFileRunEntryServicePort as _, MultiFileRunRequest, ProfileRecording, ProviderName,
-    QueryModule, QueryParamBinding, QueryParamValue, RejectedFilePolicy, SourceFile,
-    count_logical_lines,
+    BatchBytes, BatchCache, BatchPath, CompareHitSpan, CorpusFileMeta, ExecutionWorkers,
+    HostedCell, HostedCellType, HostedColumnNullability, HostedColumnSpec, HostedRelationSpec,
+    HostedRow, HostedTable, MultiFilePackSpec, MultiFileRuleSpec, MultiFileRunRequest,
+    ProfileRecording, ProviderName, QueryModule, QueryParamBinding, QueryParamValue,
+    RejectedFilePolicy, RunEntryServicePort as _, ScreeningPolicy, SdkCellNumber, SdkCellText,
+    SdkColumnName, SdkCorpusBytes, SdkLineCount, SdkModuleName, SdkModuleSource, SdkParamName,
+    SdkRelationName, SdkRuleName, SdkRuleSource, SdkSettings, SourceFile,
 };
 use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::fs;
 use std::num::NonZeroUsize;
 use std::path::Path;
 use std::time::Instant;
+
+const MAX_FILE_BYTES: u64 = 128 * 1024 * 1024;
 
 /// Exported Tastemaker rule entry inside a pack JSON file.
 #[derive(Clone, Debug, Deserialize)]
@@ -73,9 +78,7 @@ pub(crate) struct TastemakerPackMeta {
     pub(crate) placed: Vec<ExportedPlacedRow>,
 }
 
-/// Fail loudly with an explicit diagnostic if a query uses legacy pre-P3 relational syntax
-/// (`let <ident> = ...`) instead of canonical P3 structural/compare RyoQL.
-pub(crate) fn reject_legacy_relational_query(rule_id: &str, query: &str) -> Result<(), String> {
+fn is_legacy_relational_query(query: &str) -> bool {
     let mut rest = query;
     loop {
         rest = rest.trim_start();
@@ -89,17 +92,73 @@ pub(crate) fn reject_legacy_relational_query(rule_id: &str, query: &str) -> Resu
         }
         break;
     }
-    if let Some(after_let) = rest.strip_prefix("let")
-        && after_let
-            .chars()
-            .next()
-            .is_some_and(|ch| ch.is_ascii_whitespace())
-    {
-        return Err(format!(
-            "{rule_id}: legacy pre-P3 relational RyoQL (`let ... = select ...`) is unsupported on the canonical P3 engine; lift the rule to P3 structural (`match ...; emit ...`) or 2-stage (`extract ...; compare ...; emit ...`) RyoQL"
+    rest.strip_prefix("let")
+        .and_then(|after_let| after_let.chars().next())
+        .is_some_and(|ch| ch.is_ascii_whitespace())
+}
+
+fn json_array_to_param_value(
+    rule_id: &str,
+    name: &str,
+    items: &[serde_json::Value],
+) -> Result<QueryParamValue, String> {
+    let Some(first) = items.first() else {
+        return Ok(QueryParamValue::TextList(Vec::new()));
+    };
+    if first.is_string() {
+        let strs = items
+            .iter()
+            .map(|item| {
+                item.as_str().map(str::to_owned).ok_or_else(|| {
+                    let mut msg = String::new();
+                    if write!(
+                        &mut msg,
+                        "{rule_id}: parameter `{name}` array must contain uniform strings or integers"
+                    )
+                    .is_err()
+                    {
+                        unreachable!("writing to String cannot fail");
+                    }
+                    msg
+                })
+            })
+            .collect::<Result<Vec<String>, String>>()?;
+        return Ok(QueryParamValue::TextList(
+            strs.into_iter().map(SdkCellText).collect(),
         ));
     }
-    Ok(())
+    if first.is_i64() {
+        let nums = items
+            .iter()
+            .map(|item| {
+                item.as_i64().ok_or_else(|| {
+                    let mut msg = String::new();
+                    if write!(
+                        &mut msg,
+                        "{rule_id}: parameter `{name}` array must contain uniform strings or integers"
+                    )
+                    .is_err()
+                    {
+                        unreachable!("writing to String cannot fail");
+                    }
+                    msg
+                })
+            })
+            .collect::<Result<Vec<i64>, String>>()?;
+        return Ok(QueryParamValue::NumberList(
+            nums.into_iter().map(SdkCellNumber).collect(),
+        ));
+    }
+    let mut msg = String::new();
+    if write!(
+        &mut msg,
+        "{rule_id}: parameter `{name}` array must contain uniform strings or integers"
+    )
+    .is_err()
+    {
+        unreachable!("writing to String cannot fail");
+    }
+    Err(msg)
 }
 
 /// Convert JSON `"parameters"` map into typed SDK `QueryParamBinding`s (fail closed on unsupported types).
@@ -107,76 +166,48 @@ fn json_params_to_sdk_bindings(
     rule_id: &str,
     params: &BTreeMap<String, serde_json::Value>,
 ) -> Result<Vec<QueryParamBinding>, String> {
-    let mut out = Vec::with_capacity(params.len());
-    for (name, val) in params {
-        let value = match val {
-            serde_json::Value::String(s) => QueryParamValue::Text(s.clone()),
-            serde_json::Value::Number(n) => {
-                let i = n.as_i64().ok_or_else(|| {
-                    format!("{rule_id}: parameter `{name}` must be an integer, got `{n}`")
-                })?;
-                QueryParamValue::Number(i)
-            }
-            serde_json::Value::Array(items) => {
-                if items.is_empty() {
-                    QueryParamValue::TextList(Vec::new())
-                } else if items.iter().all(serde_json::Value::is_string) {
-                    let strs: Vec<String> = items
-                        .iter()
-                        .filter_map(|v| v.as_str().map(str::to_owned))
-                        .collect();
-                    QueryParamValue::TextList(strs)
-                } else if items.iter().all(serde_json::Value::is_i64) {
-                    let nums: Vec<i64> =
-                        items.iter().filter_map(serde_json::Value::as_i64).collect();
-                    QueryParamValue::NumberList(nums)
-                } else {
-                    return Err(format!(
-                        "{rule_id}: parameter `{name}` array must contain uniform strings or integers"
-                    ));
+    params
+        .iter()
+        .map(|(name, val)| {
+            let value = match val {
+                serde_json::Value::String(s) => {
+                    QueryParamValue::Text(SdkCellText(s.as_str().to_owned()))
                 }
-            }
-            other => {
-                return Err(format!(
-                    "{rule_id}: unsupported parameter `{name}` value type: `{other}`"
-                ));
-            }
-        };
-        out.push(QueryParamBinding {
-            name: name.clone(),
-            value,
-        });
-    }
-    Ok(out)
-}
-
-/// Match a single path segment against a glob segment containing `*` and `?` wildcards.
-fn glob_segment_matches(pattern: &str, text: &str) -> bool {
-    let p: Vec<char> = pattern.chars().collect();
-    let t: Vec<char> = text.chars().collect();
-    let (mut pi, mut ti) = (0_usize, 0_usize);
-    let mut star_pi: Option<usize> = None;
-    let mut star_ti = 0_usize;
-    while ti < t.len() {
-        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
-            pi += 1;
-            ti += 1;
-        } else if pi < p.len() && p[pi] == '*' {
-            star_pi = Some(pi);
-            pi += 1;
-            star_ti = ti;
-        } else if let Some(sp) = star_pi {
-            pi = sp + 1;
-            star_ti += 1;
-            ti = star_ti;
-        } else {
-            return false;
-        }
-    }
-    while pi < p.len() && p[pi] == '*' {
-        pi += 1;
-    }
-    pi == p.len()
+                serde_json::Value::Number(n) => {
+                    let i = n.as_i64().ok_or_else(|| {
+                        let mut msg = String::new();
+                        if write!(
+                            &mut msg,
+                            "{rule_id}: parameter `{name}` must be an integer, got `{n}`"
+                        )
+                        .is_err()
+                        {
+                            unreachable!("writing to String cannot fail");
+                        }
+                        msg
+                    })?;
+                    QueryParamValue::Number(SdkCellNumber(i))
+                }
+                serde_json::Value::Array(items) => json_array_to_param_value(rule_id, name, items)?,
+                other => {
+                    let mut msg = String::new();
+                    if write!(
+                        &mut msg,
+                        "{rule_id}: unsupported parameter `{name}` value type: `{other}`"
+                    )
+                    .is_err()
+                    {
+                        unreachable!("writing to String cannot fail");
+                    }
+                    return Err(msg);
+                }
+            };
+            Ok(QueryParamBinding {
+                param_name: SdkParamName(name.as_str().to_owned()),
+                param_value: value,
+            })
+        })
+        .collect()
 }
 
 /// Match a normalized repository-relative POSIX path against a glob pattern supporting `**`, `*`, `?`.
@@ -187,116 +218,218 @@ pub(crate) fn glob_matches(pattern: &str, path: &str) -> bool {
     }
     let pat_segs: Vec<&str> = pat.split('/').filter(|s| !s.is_empty()).collect();
     let path_segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-    let mut dp = vec![false; path_segs.len() + 1];
-    dp[0] = true;
-    for pseg in pat_segs {
-        if pseg == "**" {
-            for idx in 1..=path_segs.len() {
-                dp[idx] = dp[idx] || dp[idx - 1];
+    let (mut pi, mut ti) = (0_usize, 0_usize);
+    let mut globstar_pi: Option<usize> = None;
+    let mut globstar_ti = 0_usize;
+    let mut in_seg = false;
+    let mut seg_pat = "";
+    let mut seg_txt = "";
+    let mut seg_star_pat: Option<&str> = None;
+    let mut seg_star_txt = "";
+
+    while ti < path_segs.len() || in_seg {
+        if !in_seg {
+            if pi < pat_segs.len() && pat_segs[pi] == "**" {
+                globstar_pi = Some(pi);
+                pi += 1;
+                globstar_ti = ti;
+                continue;
             }
-        } else {
-            let mut next = vec![false; path_segs.len() + 1];
-            for idx in 0..path_segs.len() {
-                if dp[idx] && glob_segment_matches(pseg, path_segs[idx]) {
-                    next[idx + 1] = true;
+            if pi < pat_segs.len() {
+                in_seg = true;
+                seg_pat = pat_segs[pi];
+                seg_txt = path_segs[ti];
+                seg_star_pat = None;
+                seg_star_txt = "";
+                continue;
+            }
+            let Some(sp) = globstar_pi else {
+                return false;
+            };
+            pi = sp + 1;
+            globstar_ti += 1;
+            ti = globstar_ti;
+            continue;
+        }
+
+        if let Some(tc) = seg_txt.chars().next() {
+            let mut p_chars = seg_pat.chars();
+            match p_chars.next() {
+                Some('*') => {
+                    seg_star_pat = Some(p_chars.as_str());
+                    seg_pat = p_chars.as_str();
+                    seg_star_txt = seg_txt;
+                }
+                Some(pc) if pc == '?' || pc == tc => {
+                    seg_pat = p_chars.as_str();
+                    seg_txt = &seg_txt[tc.len_utf8()..];
+                }
+                _ => {
+                    if let Some(sp) = seg_star_pat
+                        && let Some(sc) = seg_star_txt.chars().next()
+                    {
+                        seg_star_txt = &seg_star_txt[sc.len_utf8()..];
+                        seg_txt = seg_star_txt;
+                        seg_pat = sp;
+                    } else {
+                        in_seg = false;
+                        let Some(sp) = globstar_pi else {
+                            return false;
+                        };
+                        pi = sp + 1;
+                        globstar_ti += 1;
+                        ti = globstar_ti;
+                    }
                 }
             }
-            dp = next;
+        } else if seg_pat.trim_start_matches('*').is_empty() {
+            in_seg = false;
+            pi += 1;
+            ti += 1;
+        } else {
+            in_seg = false;
+            let Some(sp) = globstar_pi else {
+                return false;
+            };
+            pi = sp + 1;
+            globstar_ti += 1;
+            ti = globstar_ti;
         }
     }
-    dp[path_segs.len()]
+    while pi < pat_segs.len() && pat_segs[pi] == "**" {
+        pi += 1;
+    }
+    pi == pat_segs.len()
 }
 
 /// Check whether `path` satisfies a rule's `include` and `exclude` glob filters.
 pub(crate) fn path_allowed_by_globs(path: &str, include: &[String], exclude: &[String]) -> bool {
-    let included = include.is_empty() || include.iter().any(|pat| glob_matches(pat, path));
-    if !included {
-        return false;
+    if !include.is_empty() {
+        let mut matched = false;
+        for pat in include {
+            if glob_matches(pat, path) {
+                matched = true;
+                break;
+            }
+        }
+        if !matched {
+            return false;
+        }
     }
-    !exclude.iter().any(|pat| glob_matches(pat, path))
+    for pat in exclude {
+        if glob_matches(pat, path) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Hosted `tastemaker.placed` relation schema visible to Stage-2 `compare` clauses.
-fn placed_hosted_schema() -> HostedRelationSchema {
-    HostedRelationSchema {
-        name: String::from("tastemaker.placed"),
-        columns: vec![
-            HostedColumnSchema::non_null("path", HostedCellType::File),
-            HostedColumnSchema::non_null("entry", HostedCellType::Text),
-            HostedColumnSchema::non_null("package", HostedCellType::Text),
-            HostedColumnSchema::non_null("template", HostedCellType::Text),
-            HostedColumnSchema::non_null("version", HostedCellType::Text),
-            HostedColumnSchema::non_null("spec", HostedCellType::Text),
+fn placed_hosted_schema() -> HostedRelationSpec {
+    let non_null = |name: &str, cell_type: HostedCellType| HostedColumnSpec {
+        col_name: SdkColumnName(name.to_owned()),
+        cell_type,
+        nullability: HostedColumnNullability::NonNull,
+    };
+    HostedRelationSpec {
+        rel_name: SdkRelationName(String::from("tastemaker.placed")),
+        rel_columns: vec![
+            non_null("path", HostedCellType::File),
+            non_null("entry", HostedCellType::Text),
+            non_null("package", HostedCellType::Text),
+            non_null("template", HostedCellType::Text),
+            non_null("version", HostedCellType::Text),
+            non_null("spec", HostedCellType::Text),
         ],
     }
 }
 
 fn build_placed_hosted_table(placed: &[ExportedPlacedRow]) -> Result<HostedTable, String> {
-    let mut rows = Vec::with_capacity(placed.len());
-    for entry in placed {
-        let norm = normalize_rel_path(&entry.path)?;
-        rows.push(HostedRow {
-            cells: vec![
-                HostedCell::File(norm),
-                HostedCell::Text(entry.entry.clone()),
-                HostedCell::Text(entry.package.clone()),
-                HostedCell::Text(entry.template.clone()),
-                HostedCell::Text(entry.version.clone()),
-                HostedCell::Text(entry.spec.clone()),
-            ],
-        });
-    }
+    let rows = placed
+        .iter()
+        .map(|entry| {
+            let norm = normalize_rel_path(&entry.path)?;
+            Ok(HostedRow {
+                cells: vec![
+                    HostedCell::File(BatchPath(norm)),
+                    HostedCell::Text(SdkCellText(entry.entry.as_str().to_owned())),
+                    HostedCell::Text(SdkCellText(entry.package.as_str().to_owned())),
+                    HostedCell::Text(SdkCellText(entry.template.as_str().to_owned())),
+                    HostedCell::Text(SdkCellText(entry.version.as_str().to_owned())),
+                    HostedCell::Text(SdkCellText(entry.spec.as_str().to_owned())),
+                ],
+            })
+        })
+        .collect::<Result<Vec<HostedRow>, String>>()?;
     Ok(HostedTable {
-        name: String::from("tastemaker.placed"),
-        columns: vec![
-            String::from("path"),
-            String::from("entry"),
-            String::from("package"),
-            String::from("template"),
-            String::from("version"),
-            String::from("spec"),
+        table_name: SdkRelationName(String::from("tastemaker.placed")),
+        table_columns: vec![
+            SdkColumnName(String::from("path")),
+            SdkColumnName(String::from("entry")),
+            SdkColumnName(String::from("package")),
+            SdkColumnName(String::from("template")),
+            SdkColumnName(String::from("version")),
+            SdkColumnName(String::from("spec")),
         ],
-        rows,
+        table_rows: rows,
     })
 }
 
 /// Supported target language identifiers for P3 Tastemaker rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
 enum TmLang {
-    Rust,
-    Typescript,
-    Python,
-    Go,
-    Toml,
-    Json,
-    Html,
-    Css,
-    Markdown,
-    Yaml,
-    Sql,
-    Bash,
-    Haskell,
-    Elixir,
+    Rust = 0,
+    Typescript = 1,
+    Python = 2,
+    Go = 3,
+    Toml = 4,
+    Json = 5,
+    Html = 6,
+    Css = 7,
+    Markdown = 8,
+    Yaml = 9,
+    Sql = 10,
+    Bash = 11,
+    Haskell = 12,
+    Elixir = 13,
 }
 
 impl TmLang {
-    fn parse(name: &str) -> Result<Self, String> {
+    const ALL: [Self; 14] = [
+        Self::Rust,
+        Self::Typescript,
+        Self::Python,
+        Self::Go,
+        Self::Toml,
+        Self::Json,
+        Self::Html,
+        Self::Css,
+        Self::Markdown,
+        Self::Yaml,
+        Self::Sql,
+        Self::Bash,
+        Self::Haskell,
+        Self::Elixir,
+    ];
+
+    fn parse(name: &str) -> Option<Self> {
         match name {
-            "rust" | "rs" => Ok(Self::Rust),
-            "typescript" | "ts" | "javascript" | "js" => Ok(Self::Typescript),
-            "python" | "py" => Ok(Self::Python),
-            "go" => Ok(Self::Go),
-            "toml" => Ok(Self::Toml),
-            "json" => Ok(Self::Json),
-            "html" => Ok(Self::Html),
-            "css" => Ok(Self::Css),
-            "markdown" | "md" => Ok(Self::Markdown),
-            "yaml" | "yml" => Ok(Self::Yaml),
-            "sql" => Ok(Self::Sql),
-            "bash" | "sh" => Ok(Self::Bash),
-            "haskell" | "hs" => Ok(Self::Haskell),
-            "elixir" | "ex" => Ok(Self::Elixir),
-            other => Err(format!("unsupported tastemaker rule language `{other}`")),
+            "rust" | "rs" => Some(Self::Rust),
+            "typescript" | "ts" | "javascript" | "js" => Some(Self::Typescript),
+            "python" | "py" => Some(Self::Python),
+            "go" => Some(Self::Go),
+            "toml" => Some(Self::Toml),
+            "json" => Some(Self::Json),
+            "html" => Some(Self::Html),
+            "css" => Some(Self::Css),
+            "markdown" | "md" => Some(Self::Markdown),
+            "yaml" | "yml" => Some(Self::Yaml),
+            "sql" => Some(Self::Sql),
+            "bash" | "sh" => Some(Self::Bash),
+            "haskell" | "hs" => Some(Self::Haskell),
+            "elixir" | "ex" => Some(Self::Elixir),
+            _ => None,
         }
     }
 
@@ -319,36 +452,135 @@ impl TmLang {
         }
     }
 
-    fn matches_extension(self, ext: &str) -> bool {
-        match self {
-            Self::Rust => ext == "rs",
-            Self::Typescript => {
-                matches!(
-                    ext,
-                    "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs"
-                )
-            }
-            Self::Python => matches!(ext, "py" | "pyi"),
-            Self::Go => ext == "go",
-            Self::Toml => ext == "toml",
-            Self::Json => matches!(ext, "json" | "jsonc"),
-            Self::Html => matches!(ext, "html" | "htm"),
-            Self::Css => ext == "css",
-            Self::Markdown => matches!(ext, "md" | "markdown"),
-            Self::Yaml => matches!(ext, "yaml" | "yml"),
-            Self::Sql => ext == "sql",
-            Self::Bash => matches!(ext, "sh" | "bash"),
-            Self::Haskell => ext == "hs",
-            Self::Elixir => matches!(ext, "ex" | "exs"),
+    fn from_extension(ext: &str) -> Option<Self> {
+        match ext {
+            "rs" => Some(Self::Rust),
+            "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" => Some(Self::Typescript),
+            "py" | "pyi" => Some(Self::Python),
+            "go" => Some(Self::Go),
+            "toml" => Some(Self::Toml),
+            "json" | "jsonc" => Some(Self::Json),
+            "html" | "htm" => Some(Self::Html),
+            "css" => Some(Self::Css),
+            "md" | "markdown" => Some(Self::Markdown),
+            "yaml" | "yml" => Some(Self::Yaml),
+            "sql" => Some(Self::Sql),
+            "sh" | "bash" => Some(Self::Bash),
+            "hs" => Some(Self::Haskell),
+            "ex" | "exs" => Some(Self::Elixir),
+            _ => None,
         }
     }
+
+    fn from_path(rel: &str) -> Option<Self> {
+        Path::new(rel)
+            .extension()
+            .and_then(|e| e.to_str())
+            .and_then(Self::from_extension)
+    }
+
+    fn bit(self) -> u16 {
+        1_u16 << (self as u8)
+    }
+}
+
+fn has_p3_stage_keyword(query: &str) -> bool {
+    let bytes = query.as_bytes();
+    let mut i = 0_usize;
+    while i < bytes.len() {
+        let rest = &bytes[i..];
+        if (rest[0] == b'e' && rest.starts_with(b"extract "))
+            || (rest[0] == b'c' && rest.starts_with(b"compare "))
+            || (rest[0] == b'p' && rest.starts_with(b"param "))
+        {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn rule_lang_mask(spec: Option<&TastemakerRuleSpec>) -> Result<u16, &str> {
+    let Some(spec) = spec else {
+        return Ok(TmLang::Rust.bit());
+    };
+    if spec.languages.is_empty() {
+        return Ok(TmLang::Rust.bit());
+    }
+    let mut mask = 0_u16;
+    for lang_name in &spec.languages {
+        let Some(lang) = TmLang::parse(lang_name) else {
+            return Err(lang_name.as_str());
+        };
+        mask |= lang.bit();
+    }
+    Ok(mask)
+}
+
+fn load_file_bytes(root: &Path, rel: &str, beside: Option<&str>) -> Result<Vec<u8>, String> {
+    if let Some(edited) = beside {
+        return Ok(Vec::from(edited.as_bytes()));
+    }
+    let full = root.join(rel);
+    let meta = fs::metadata(&full).map_err(|err| {
+        let mut msg = String::new();
+        if write!(&mut msg, "{rel}: {err}").is_err() {
+            unreachable!("writing to String cannot fail");
+        }
+        msg
+    })?;
+    if meta.len() > MAX_FILE_BYTES {
+        let mut msg = String::new();
+        if write!(&mut msg, "{rel}: exceeds {MAX_FILE_BYTES} bytes").is_err() {
+            unreachable!("writing to String cannot fail");
+        }
+        return Err(msg);
+    }
+    fs::read(&full).map_err(|err| {
+        let mut msg = String::new();
+        if write!(&mut msg, "{rel}: {err}").is_err() {
+            unreachable!("writing to String cannot fail");
+        }
+        msg
+    })
+}
+
+fn count_logical_lines(bytes: &[u8]) -> Result<u64, String> {
+    let nl = bytes.iter().filter(|&&b| b == b'\n').count();
+    let lines = match bytes.last() {
+        None => 0_usize,
+        Some(&b'\n') => nl,
+        Some(_) => nl.saturating_add(1_usize),
+    };
+    u64::try_from(lines).map_err(|_| String::from("line count exceeds u64::MAX"))
+}
+
+fn measure_file_stats(
+    root: &Path,
+    rel: &str,
+    beside: Option<&str>,
+) -> Result<(u64, usize), String> {
+    let bytes = load_file_bytes(root, rel, beside)?;
+    Ok((count_logical_lines(&bytes)?, bytes.len()))
 }
 
 /// Check whether a Tastemaker request can run on the fast single-file Rust structural path
 /// (with warm cache), OR requires full P3 multi-language / parameterized / 2-stage execution.
 pub(crate) fn requires_p3_multi_stage(request: &PackRequest) -> Result<bool, String> {
+    let mut err_buf = String::new();
     for (rule_id, query) in &request.rules {
-        reject_legacy_relational_query(rule_id, query)?;
+        if is_legacy_relational_query(query) {
+            err_buf.clear();
+            if write!(
+                &mut err_buf,
+                "{rule_id}: legacy pre-P3 relational RyoQL (`let ... = select ...`) is unsupported on the canonical P3 engine; lift the rule to P3 structural (`match ...; emit ...`) or 2-stage (`extract ...; compare ...; emit ...`) RyoQL"
+            )
+            .is_err()
+            {
+                unreachable!("writing to String cannot fail");
+            }
+            return Err(err_buf);
+        }
     }
     let Some(meta) = request.tastemaker_meta.as_ref() else {
         return Ok(false);
@@ -356,25 +588,242 @@ pub(crate) fn requires_p3_multi_stage(request: &PackRequest) -> Result<bool, Str
     if !meta.placed.is_empty() {
         return Ok(true);
     }
-    for spec in meta.rule_specs.values() {
-        if !spec.parameters.is_empty() || !spec.include.is_empty() || !spec.exclude.is_empty() {
-            return Ok(true);
-        }
-        if !spec.languages.is_empty()
-            && spec
-                .languages
-                .iter()
-                .any(|lang| !matches!(lang.as_str(), "rust" | "rs"))
-        {
-            return Ok(true);
-        }
+    if meta.rule_specs.values().any(|spec| {
+        !spec.parameters.is_empty() || !spec.include.is_empty() || !spec.exclude.is_empty()
+    }) {
+        return Ok(true);
+    }
+    if meta
+        .rule_specs
+        .values()
+        .flat_map(|spec| spec.languages.iter())
+        .any(|lang| !matches!(lang.as_str(), "rust" | "rs"))
+    {
+        return Ok(true);
     }
     for query in request.rules.values() {
-        if query.contains("extract ") || query.contains("compare ") || query.contains("param ") {
+        if has_p3_stage_keyword(query) {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+struct P3PackExecutor<'a, K: Instruments> {
+    request: &'a PackRequest,
+    rule_names: &'a [String],
+    rule_queries: &'a [&'a str],
+    rule_specs: &'a [Option<&'a TastemakerRuleSpec>],
+    rule_bindings: &'a [Vec<QueryParamBinding>],
+    query_modules: &'a [QueryModule],
+    placed_rows: &'a [ExportedPlacedRow],
+    beside_by_path: BTreeMap<&'a str, &'a str>,
+    file_stats: Vec<(u64, usize)>,
+    file_langs: Vec<Option<TmLang>>,
+    file_index_by_path: BTreeMap<&'a str, usize>,
+    exec_workers: ExecutionWorkers,
+    py_ver: ryo_python::settings::PythonTargetVersion,
+    kit: K,
+    flat_hits: Vec<(usize, usize, u32, u32, u32)>,
+    all_rejected: BTreeSet<String>,
+}
+
+impl<K: Instruments> P3PackExecutor<'_, K> {
+    fn run_language(&mut self, lang: TmLang, rule_indices: &[usize]) -> Result<(), String> {
+        let target_global_indices: Vec<usize> = self
+            .file_langs
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, file_lang)| (*file_lang == Some(lang)).then_some(idx))
+            .collect();
+        let target_files: Vec<SourceFile> = target_global_indices
+            .iter()
+            .map(|&idx| {
+                let rel = self.request.files[idx].as_str();
+                let bytes = load_file_bytes(
+                    &self.request.root,
+                    rel,
+                    self.beside_by_path.get(rel).copied(),
+                )?;
+                Ok(SourceFile {
+                    path: BatchPath(rel.to_owned()),
+                    source: BatchBytes(bytes),
+                })
+            })
+            .collect::<Result<Vec<SourceFile>, String>>()?;
+        let additional_files: Vec<CorpusFileMeta> = self
+            .file_langs
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, file_lang)| {
+                if *file_lang == Some(lang) {
+                    return None;
+                }
+                let (lines, bytes) = self.file_stats[idx];
+                Some(CorpusFileMeta {
+                    corpus_path: BatchPath(self.request.files[idx].as_str().to_owned()),
+                    corpus_lines: SdkLineCount(lines),
+                    corpus_bytes: SdkCorpusBytes(bytes),
+                })
+            })
+            .collect();
+
+        let pack_spec = MultiFilePackSpec {
+            multi_rules: rule_indices
+                .iter()
+                .map(|&global_idx| MultiFileRuleSpec {
+                    multi_rule_name: SdkRuleName(self.rule_names[global_idx].as_str().to_owned()),
+                    multi_rule_source: SdkRuleSource(self.rule_queries[global_idx].to_owned()),
+                    multi_rule_params: Vec::from(self.rule_bindings[global_idx].as_slice()),
+                })
+                .collect(),
+            hosted_specs: vec![placed_hosted_schema()],
+        };
+        let sdk_modules: Vec<QueryModule> = self.query_modules.to_vec();
+        let placed_table = build_placed_hosted_table(self.placed_rows)?;
+        let lang_name = lang.as_str();
+        let mut err_buf = String::new();
+
+        macro_rules! run_sdk_multi {
+            ($provider_expr:expr) => {{
+                let provider = $provider_expr;
+                let runner = ryo_sdk::factory::new(
+                    SdkSettings {
+                        provider_name: ProviderName(lang_name.to_owned()),
+                        workers: self.exec_workers,
+                        cache: BatchCache::Off,
+                        screening: ScreeningPolicy::Diagnosed,
+                        modules: sdk_modules,
+                    },
+                    &provider,
+                    NoopSdkLoader,
+                    NoopSdkSink,
+                );
+                let compiled = runner.compile_multi(pack_spec).map_err(|err| {
+                    let mut msg = String::new();
+                    if write!(&mut msg, "compile {lang_name}: {err}").is_err() {
+                        unreachable!("writing to String cannot fail");
+                    }
+                    msg
+                })?;
+                runner
+                    .run_multi(MultiFileRunRequest {
+                        multi_program: compiled,
+                        multi_files: target_files,
+                        additional_files,
+                        hosted_tables: vec![placed_table],
+                        multi_recording: ProfileRecording::Off,
+                        rejected_policy: RejectedFilePolicy::ExcludeFromComparison,
+                    })
+                    .map_err(|err| {
+                        let mut msg = String::new();
+                        if write!(&mut msg, "execute {lang_name}: {err}").is_err() {
+                            unreachable!("writing to String cannot fail");
+                        }
+                        msg
+                    })?
+            }};
+        }
+
+        let report = match lang {
+            TmLang::Rust => run_sdk_multi!(ryo_rust::factory::new(self.kit.clone())),
+            TmLang::Typescript => run_sdk_multi!(ryo_typescript::factory::new(self.kit.clone())),
+            TmLang::Python => run_sdk_multi!(ryo_python::factory::new(
+                self.kit.clone(),
+                ryo_python::settings::Settings::new(self.py_ver),
+            )),
+            TmLang::Go => run_sdk_multi!(ryo_go::factory::new(self.kit.clone())),
+            TmLang::Toml => run_sdk_multi!(ryo_toml::factory::new(self.kit.clone())),
+            TmLang::Json => run_sdk_multi!(ryo_json::factory::new(self.kit.clone())),
+            TmLang::Html => run_sdk_multi!(ryo_html::factory::new(self.kit.clone())),
+            TmLang::Css => run_sdk_multi!(ryo_css::factory::new(self.kit.clone())),
+            TmLang::Markdown => run_sdk_multi!(ryo_markdown::factory::new(self.kit.clone())),
+            TmLang::Yaml => run_sdk_multi!(ryo_yaml::factory::new(self.kit.clone())),
+            TmLang::Sql => run_sdk_multi!(ryo_sql::factory::new(self.kit.clone())),
+            TmLang::Bash => run_sdk_multi!(ryo_bash::factory::new(
+                self.kit.clone(),
+                ryo_bash::settings::Settings::latest(),
+            )),
+            TmLang::Haskell => run_sdk_multi!(ryo_haskell::factory::new(
+                self.kit.clone(),
+                ryo_haskell::settings::Settings::latest(),
+            )),
+            TmLang::Elixir => run_sdk_multi!(ryo_elixir::factory::new(self.kit.clone())),
+        };
+
+        for rej in report.multi_rejected_files {
+            self.all_rejected.insert(rej.rejected_path.0);
+        }
+        for (global_file_idx, hit) in report.multi_findings.into_iter().flat_map(|file_findings| {
+            let global_file_idx = target_global_indices[file_findings.file_index.0];
+            file_findings
+                .hits
+                .into_iter()
+                .map(move |hit| (global_file_idx, hit))
+        }) {
+            let path = &self.request.files[global_file_idx];
+            let global_rule = rule_indices[hit.rule.0];
+            if let Some(spec) = self.rule_specs[global_rule]
+                && !path_allowed_by_globs(path, &spec.include, &spec.exclude)
+            {
+                continue;
+            }
+            let rule_u32 = match u32::try_from(global_rule) {
+                Ok(v) => v,
+                Err(_) => {
+                    err_buf.clear();
+                    if write!(&mut err_buf, "rule index exceeds u32::MAX").is_err() {
+                        unreachable!("writing to String cannot fail");
+                    }
+                    return Err(err_buf);
+                }
+            };
+            let seq = self.flat_hits.len();
+            self.flat_hits
+                .push((global_file_idx, seq, rule_u32, hit.start.0, hit.end.0));
+        }
+        for hit in report.compare_hits {
+            let global_rule = rule_indices[hit.compare_rule.0];
+            let hit_file = hit.compare_file.0.as_str();
+            if let Some(spec) = self.rule_specs[global_rule]
+                && !path_allowed_by_globs(hit_file, &spec.include, &spec.exclude)
+            {
+                continue;
+            }
+            let Some(&file_idx) = self.file_index_by_path.get(hit_file) else {
+                err_buf.clear();
+                if write!(
+                    &mut err_buf,
+                    "Stage-2 compare hit referenced file `{hit_file}` outside corpus"
+                )
+                .is_err()
+                {
+                    unreachable!("writing to String cannot fail");
+                }
+                return Err(err_buf);
+            };
+            let (s, e) = match hit.compare_span {
+                CompareHitSpan::Range {
+                    range_start,
+                    range_end,
+                } => (range_start.0, range_end.0),
+                CompareHitSpan::FileOnly => (0_u32, 0_u32),
+            };
+            let rule_u32 = match u32::try_from(global_rule) {
+                Ok(v) => v,
+                Err(_) => {
+                    err_buf.clear();
+                    if write!(&mut err_buf, "rule index exceeds u32::MAX").is_err() {
+                        unreachable!("writing to String cannot fail");
+                    }
+                    return Err(err_buf);
+                }
+            };
+            let seq = self.flat_hits.len();
+            self.flat_hits.push((file_idx, seq, rule_u32, s, e));
+        }
+        Ok(())
+    }
 }
 
 /// Execute a full P3 Tastemaker pack via `ryo_sdk::query::CompiledMultiFileQuery` +
@@ -399,15 +848,52 @@ pub(crate) fn run_tastemaker_p3<K: Instruments>(
         ExecutionWorkers::Parallel(NonZeroUsize::new(workers).expect("workers > 1"))
     };
     let overrides = load_request_json(cli.request_json.as_deref())?;
-    let mut query_modules = Vec::new();
-    for (name, path) in module_paths(
+    let mod_entries = module_paths(
         pack,
         overrides.as_ref().and_then(|r| r.query_modules.as_ref()),
         Some("rust/tastemaker"),
-    )? {
+    )?;
+    let mut query_modules = Vec::with_capacity(mod_entries.len());
+    let mut err_buf = String::new();
+    for (name, path) in mod_entries {
         let file = pack.join(path);
-        let body = fs::read_to_string(&file).map_err(|err| format!("{} {err}", file.display()))?;
-        query_modules.push(QueryModule { name, source: body });
+        let meta_info = match fs::metadata(&file) {
+            Ok(info) => info,
+            Err(err) => {
+                err_buf.clear();
+                if write!(&mut err_buf, "{} {err}", file.display()).is_err() {
+                    unreachable!("writing to String cannot fail");
+                }
+                return Err(err_buf);
+            }
+        };
+        if meta_info.len() > MAX_FILE_BYTES {
+            err_buf.clear();
+            if write!(
+                &mut err_buf,
+                "{} exceeds {MAX_FILE_BYTES} bytes",
+                file.display()
+            )
+            .is_err()
+            {
+                unreachable!("writing to String cannot fail");
+            }
+            return Err(err_buf);
+        }
+        let body = match fs::read_to_string(&file) {
+            Ok(body) => body,
+            Err(err) => {
+                err_buf.clear();
+                if write!(&mut err_buf, "{} {err}", file.display()).is_err() {
+                    unreachable!("writing to String cannot fail");
+                }
+                return Err(err_buf);
+            }
+        };
+        query_modules.push(QueryModule {
+            module_name: SdkModuleName(name),
+            module_source: SdkModuleSource(body),
+        });
     }
 
     let start = Instant::now();
@@ -420,207 +906,143 @@ pub(crate) fn run_tastemaker_p3<K: Instruments>(
         .iter()
         .map(|name| meta.and_then(|m| m.rule_specs.get(name)))
         .collect();
-    let mut rule_bindings = Vec::with_capacity(rule_names.len());
-    let mut lang_to_rules: BTreeMap<TmLang, Vec<usize>> = BTreeMap::new();
+
+    let mut rule_lang_masks: Vec<u16> = Vec::with_capacity(rule_names.len());
+    let mut active_langs_mask = 0_u16;
     for (idx, name) in rule_names.iter().enumerate() {
-        reject_legacy_relational_query(name, rule_queries[idx])?;
-        let bindings = match rule_specs[idx] {
-            Some(spec) => json_params_to_sdk_bindings(name, &spec.parameters)?,
-            None => Vec::new(),
-        };
-        rule_bindings.push(bindings);
-        let langs: Vec<TmLang> = match rule_specs[idx] {
-            Some(spec) if !spec.languages.is_empty() => spec
-                .languages
-                .iter()
-                .map(|l| TmLang::parse(l))
-                .collect::<Result<Vec<_>, _>>()?,
-            _ => vec![TmLang::Rust],
-        };
-        for lang in langs {
-            lang_to_rules.entry(lang).or_default().push(idx);
+        if is_legacy_relational_query(rule_queries[idx]) {
+            err_buf.clear();
+            if write!(
+                &mut err_buf,
+                "{name}: legacy pre-P3 relational RyoQL (`let ... = select ...`) is unsupported on the canonical P3 engine; lift the rule to P3 structural (`match ...; emit ...`) or 2-stage (`extract ...; compare ...; emit ...`) RyoQL"
+            )
+            .is_err()
+            {
+                unreachable!("writing to String cannot fail");
+            }
+            return Err(err_buf);
         }
+        let mask = match rule_lang_mask(rule_specs[idx]) {
+            Ok(m) => m,
+            Err(other) => {
+                err_buf.clear();
+                if write!(
+                    &mut err_buf,
+                    "unsupported tastemaker rule language `{other}`"
+                )
+                .is_err()
+                {
+                    unreachable!("writing to String cannot fail");
+                }
+                return Err(err_buf);
+            }
+        };
+        active_langs_mask |= mask;
+        rule_lang_masks.push(mask);
     }
+
+    let rule_bindings: Vec<Vec<QueryParamBinding>> = rule_names
+        .iter()
+        .enumerate()
+        .map(|(idx, name)| match rule_specs[idx] {
+            Some(spec) => json_params_to_sdk_bindings(name, &spec.parameters),
+            None => Ok(Vec::new()),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
 
     let py_ver = python_target(py_target)?;
     let placed_rows = meta.map_or(&[][..], |m| m.placed.as_slice());
-    let placed_table = build_placed_hosted_table(placed_rows)?;
-    let hosted_schemas = vec![placed_hosted_schema()];
 
-    let mut file_bytes: Vec<Vec<u8>> = Vec::with_capacity(request.files.len());
-    let mut files_meta: Vec<CorpusFileMeta> = Vec::with_capacity(request.files.len());
-    let mut file_index_by_path: HashMap<&str, usize> = HashMap::with_capacity(request.files.len());
+    let beside_by_path: BTreeMap<&str, &str> = request
+        .beside
+        .iter()
+        .map(|(p, body)| (p.as_str(), body.as_str()))
+        .collect();
+    let file_stats: Vec<(u64, usize)> = request
+        .files
+        .iter()
+        .map(|rel| {
+            measure_file_stats(
+                &request.root,
+                rel,
+                beside_by_path.get(rel.as_str()).copied(),
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let file_langs: Vec<Option<TmLang>> = request
+        .files
+        .iter()
+        .map(|rel| TmLang::from_path(rel))
+        .collect();
+    let file_index_by_path: BTreeMap<&str, usize> = request
+        .files
+        .iter()
+        .enumerate()
+        .map(|(idx, rel)| (rel.as_str(), idx))
+        .collect();
+
     let mut source_bytes = 0_u64;
-    for (idx, rel) in request.files.iter().enumerate() {
-        let bytes = if let Some((_, edited)) = request.beside.iter().find(|(p, _)| p == rel) {
-            edited.as_bytes().to_vec()
-        } else {
-            let full = request.root.join(rel);
-            fs::read(&full).map_err(|err| format!("{rel}: {err}"))?
-        };
-        let byte_len = bytes.len();
-        source_bytes = source_bytes.saturating_add(u64::try_from(byte_len).unwrap_or(u64::MAX));
-        let lines = count_logical_lines(&bytes);
-        files_meta.push(CorpusFileMeta {
-            path: BatchPath(rel.clone()),
-            lines,
-            bytes: byte_len,
-        });
-        file_bytes.push(bytes);
-        file_index_by_path.insert(rel.as_str(), idx);
-    }
-
-    let mut per_file_hits_map: BTreeMap<usize, Vec<(u32, u32, u32)>> = BTreeMap::new();
-    let mut all_rejected: BTreeSet<String> = BTreeSet::new();
-
-    for (lang, rule_indices) in &lang_to_rules {
-        let mut target_files = Vec::new();
-        let mut target_global_indices = Vec::new();
-        let mut additional_files = Vec::new();
-        for (idx, rel) in request.files.iter().enumerate() {
-            let matches_lang = Path::new(rel)
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|ext| lang.matches_extension(ext));
-            if matches_lang {
-                target_global_indices.push(idx);
-                target_files.push(SourceFile {
-                    path: BatchPath(rel.clone()),
-                    source: BatchBytes(file_bytes[idx].clone()),
-                });
-            } else {
-                additional_files.push(files_meta[idx].clone());
+    for &(_, byte_len) in &file_stats {
+        let len_u64 = match u64::try_from(byte_len) {
+            Ok(v) => v,
+            Err(_) => {
+                err_buf.clear();
+                if write!(&mut err_buf, "file byte length exceeds u64::MAX").is_err() {
+                    unreachable!("writing to String cannot fail");
+                }
+                return Err(err_buf);
             }
-        }
-
-        let pack_spec = MultiFilePackSpec {
-            rules: rule_indices
-                .iter()
-                .map(|&global_idx| MultiFileRuleSpec {
-                    name: rule_names[global_idx].clone(),
-                    source: rule_queries[global_idx].to_owned(),
-                    params: rule_bindings[global_idx].clone(),
-                })
-                .collect(),
-            modules: query_modules.clone(),
-            hosted_schemas: hosted_schemas.clone(),
         };
-
-        macro_rules! run_sdk_multi {
-            ($provider_expr:expr) => {{
-                let bound =
-                    BoundProvider::new(ProviderName(lang.as_str().to_owned()), $provider_expr)
-                        .map_err(|err| format!("bind {}: {err}", lang.as_str()))?;
-                let compiled = CompiledMultiFileQuery::compile_pack_with_instruments(
-                    bound,
-                    &pack_spec,
-                    kit.clone(),
-                )
-                .map_err(|err| format!("compile {}: {err}", lang.as_str()))?;
-                let runner = ryo_sdk::factory::new_multi_file(
-                    compiled,
-                    MultiFileRunConfig::single_worker()
-                        .with_workers(exec_workers)
-                        .with_instruments(kit.clone()),
-                );
-                let report = runner
-                    .run_multi_with_corpus(
-                        MultiFileRunRequest {
-                            files: target_files,
-                            hosted_tables: vec![placed_table.clone()],
-                            recording: ProfileRecording::Off,
-                            rejected_policy: RejectedFilePolicy::ExcludeFromComparison,
-                        },
-                        additional_files,
-                    )
-                    .map_err(|err| format!("execute {}: {err}", lang.as_str()))?;
-
-                for rej in report.rejected_files {
-                    all_rejected.insert(rej.path.0);
-                }
-                for file_findings in report.files {
-                    let global_file_idx = target_global_indices[file_findings.file_index.0];
-                    let path = &request.files[global_file_idx];
-                    for hit in file_findings.hits {
-                        let global_rule = rule_indices[hit.rule.0];
-                        if let Some(spec) = rule_specs[global_rule]
-                            && !path_allowed_by_globs(path, &spec.include, &spec.exclude)
-                        {
-                            continue;
-                        }
-                        let rule_u32 = u32::try_from(global_rule)
-                            .map_err(|_| String::from("rule index exceeds u32::MAX"))?;
-                        per_file_hits_map.entry(global_file_idx).or_default().push((
-                            rule_u32,
-                            hit.start.0,
-                            hit.end.0,
-                        ));
-                    }
-                }
-                for hit in report.compare_hits {
-                    let global_rule = rule_indices[hit.rule.0];
-                    let hit_file = hit.file.as_str();
-                    if let Some(spec) = rule_specs[global_rule]
-                        && !path_allowed_by_globs(hit_file, &spec.include, &spec.exclude)
-                    {
-                        continue;
-                    }
-                    let Some(&file_idx) = file_index_by_path.get(hit_file) else {
-                        return Err(format!(
-                            "Stage-2 compare hit referenced file `{hit_file}` outside corpus"
-                        ));
-                    };
-                    let (s, e) = match hit.span {
-                        CompareHitSpan::Range { start, end } => (start.0, end.0),
-                        CompareHitSpan::FileOnly => (0_u32, 0_u32),
-                    };
-                    let rule_u32 = u32::try_from(global_rule)
-                        .map_err(|_| String::from("rule index exceeds u32::MAX"))?;
-                    per_file_hits_map
-                        .entry(file_idx)
-                        .or_default()
-                        .push((rule_u32, s, e));
-                }
-            }};
-        }
-
-        match lang {
-            TmLang::Rust => run_sdk_multi!(ryo_rust::factory::new(kit.clone())),
-            TmLang::Typescript => run_sdk_multi!(ryo_typescript::factory::new(kit.clone())),
-            TmLang::Python => run_sdk_multi!(ryo_python::factory::new(
-                kit.clone(),
-                ryo_python::settings::Settings::new(py_ver),
-            )),
-            TmLang::Go => run_sdk_multi!(ryo_go::factory::new(kit.clone())),
-            TmLang::Toml => run_sdk_multi!(ryo_toml::factory::new(kit.clone())),
-            TmLang::Json => run_sdk_multi!(ryo_json::factory::new(kit.clone())),
-            TmLang::Html => run_sdk_multi!(ryo_html::factory::new(kit.clone())),
-            TmLang::Css => run_sdk_multi!(ryo_css::factory::new(kit.clone())),
-            TmLang::Markdown => run_sdk_multi!(ryo_markdown::factory::new(kit.clone())),
-            TmLang::Yaml => run_sdk_multi!(ryo_yaml::factory::new(kit.clone())),
-            TmLang::Sql => run_sdk_multi!(ryo_sql::factory::new(kit.clone())),
-            TmLang::Bash => run_sdk_multi!(ryo_bash::factory::new(
-                kit.clone(),
-                ryo_bash::settings::Settings::latest(),
-            )),
-            TmLang::Haskell => run_sdk_multi!(ryo_haskell::factory::new(
-                kit.clone(),
-                ryo_haskell::settings::Settings::latest(),
-            )),
-            TmLang::Elixir => run_sdk_multi!(ryo_elixir::factory::new(kit.clone())),
-        }
+        source_bytes = source_bytes.saturating_add(len_u64);
     }
 
-    drop(file_bytes);
+    let mut executor = P3PackExecutor {
+        request,
+        rule_names: &rule_names,
+        rule_queries: &rule_queries,
+        rule_specs: &rule_specs,
+        rule_bindings: &rule_bindings,
+        query_modules: &query_modules,
+        placed_rows,
+        beside_by_path,
+        file_stats,
+        file_langs,
+        file_index_by_path,
+        exec_workers,
+        py_ver,
+        kit,
+        flat_hits: Vec::new(),
+        all_rejected: BTreeSet::new(),
+    };
 
-    let mut chunks: Vec<FileHitChunk> = Vec::with_capacity(per_file_hits_map.len());
-    for (file_idx, hits) in per_file_hits_map {
-        if !hits.is_empty() {
-            let file_idx_u32 =
-                u32::try_from(file_idx).map_err(|_| String::from("file index exceeds u32::MAX"))?;
-            chunks.push((file_idx_u32, ChunkHits::Owned(hits)));
-        }
+    let active_langs: Vec<TmLang> = TmLang::ALL
+        .into_iter()
+        .filter(|lang| (active_langs_mask & lang.bit()) != 0)
+        .collect();
+    for lang in active_langs {
+        let lang_bit = lang.bit();
+        let rule_indices: Vec<usize> = rule_lang_masks
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, &mask)| ((mask & lang_bit) != 0).then_some(idx))
+            .collect();
+        executor.run_language(lang, &rule_indices)?;
     }
+
+    let mut flat_hits = executor.flat_hits;
+    let all_rejected = executor.all_rejected;
+
+    flat_hits.sort_unstable_by_key(|&(file_idx, seq, _, _, _)| (file_idx, seq));
+    let chunks: Vec<FileHitChunk> = flat_hits
+        .chunk_by(|a, b| a.0 == b.0)
+        .map(|group| {
+            let file_idx_u32 = u32::try_from(group[0].0)
+                .map_err(|_| String::from("file index exceeds u32::MAX"))?;
+            let hits: Vec<(u32, u32, u32)> =
+                group.iter().map(|&(_, _, r, s, e)| (r, s, e)).collect();
+            Ok((file_idx_u32, ChunkHits::Owned(hits)))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
 
     let mut processed_paths = request.files.clone();
     processed_paths.sort_unstable();

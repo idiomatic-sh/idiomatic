@@ -5,6 +5,7 @@ use super::super::constants::{
     ESCAPED_DOUBLE_QUOTE, ESCAPED_SINGLE_QUOTE, RAW_LOWER_PREFIX, RAW_UPPER_PREFIX,
     SINGLE_QUOTE_TEXT, SQL_DECIMAL_RADIX,
 };
+use super::super::schemas;
 use super::super::types::{
     DecodedLookup, DecodedRange, FactMiss, NodeLink, ShapeBuffer, SqlDecodedText, SqlNode,
     SqlNodeRecord, SqlNumberForm, SqlSlice, SqlSource,
@@ -13,22 +14,16 @@ use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token as SqlToken;
-use core::cell::RefCell;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    ExpressionKey, SyntaxValue, encode_float_order, encode_i128_order,
+    ExpressionKey, FloatOrderValue, SignedIntOrder, SyntaxValue,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::{
-    FactBytesMatch, NodeOperator, SyntaxToken,
-};
-use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeOperator, SyntaxToken};
+use ryo_language::{
     BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, Offset, SyntaxProperty};
-
-/// Maximum retained capacity for the per-file `ExpressionKey` scratch buffer.
-const EXPR_KEY_SCRATCH_CAP: usize = 4_096_usize;
 
 /// Report whether `property` is supported for lexical token facts in SQL.
 #[inline]
@@ -81,25 +76,25 @@ pub(in super::super) const fn is_supported_token_property(property: SyntaxProper
 /// Immutable capability contract for the SQL `sqlparser` adapter.
 pub(in super::super) fn capabilities() -> ProviderCapabilities {
     let supported_properties = SyntaxPropertyMask::ALL
-        .without(SyntaxProperty::NumericSuffix)
-        .without(SyntaxProperty::NumericExact)
-        .without(SyntaxProperty::RangeStart)
-        .without(SyntaxProperty::RangeEnd)
-        .without(SyntaxProperty::DecorationTarget)
-        .without(SyntaxProperty::DecorationArguments)
-        .without(SyntaxProperty::DecorationItem)
-        .without(SyntaxProperty::BindingTarget)
-        .without(SyntaxProperty::ConstantKey)
-        .without(SyntaxProperty::FlowReachable)
-        .without(SyntaxProperty::FlowImplicitReturn)
-        .without(SyntaxProperty::FlowPath)
-        .without(SyntaxProperty::PatternStatus)
-        .without(SyntaxProperty::PatternFlags)
-        .without(SyntaxProperty::PatternCharacter)
-        .without(SyntaxProperty::PatternClass)
-        .without(SyntaxProperty::PatternSequence)
-        .without(SyntaxProperty::PatternIssue)
-        .without(SyntaxProperty::PatternReference);
+        - SyntaxProperty::NumericSuffix
+        - SyntaxProperty::NumericExact
+        - SyntaxProperty::RangeStart
+        - SyntaxProperty::RangeEnd
+        - SyntaxProperty::DecorationTarget
+        - SyntaxProperty::DecorationArguments
+        - SyntaxProperty::DecorationItem
+        - SyntaxProperty::BindingTarget
+        - SyntaxProperty::ConstantKey
+        - SyntaxProperty::FlowReachable
+        - SyntaxProperty::FlowImplicitReturn
+        - SyntaxProperty::FlowPath
+        - SyntaxProperty::PatternStatus
+        - SyntaxProperty::PatternFlags
+        - SyntaxProperty::PatternCharacter
+        - SyntaxProperty::PatternClass
+        - SyntaxProperty::PatternSequence
+        - SyntaxProperty::PatternIssue
+        - SyntaxProperty::PatternReference;
     let token_properties = [
         SyntaxProperty::StaticName,
         SyntaxProperty::StringDecoded,
@@ -116,7 +111,7 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
         token_properties,
         static_name_raw_bytes: RawNameNormalization::Normalized,
         string_decoded_source: StringDecodedSource::LocalSpan,
-        multi_valued_fields: MultiValuedFields::EMPTY.with(FieldCode::from(Role::Argument)),
+        multi_valued_fields: MultiValuedFields::EMPTY | FieldCode::from(Role::Argument),
         escape_introducers: EscapeIntroducers::DoubledQuote,
         binding_target_source: BindingTargetSource::Verbatim,
         scoped_directives: DirectiveSupport::Unsupported,
@@ -132,7 +127,7 @@ pub(in super::super) fn borrowed_text_fact<'a>(
     decoded_text: SqlSlice<'a>,
     property: SyntaxProperty,
 ) -> DecodedLookup<'a> {
-    let Some(record) = nodes.get(usize::try_from(node.0).unwrap_or(usize::MAX)) else {
+    let Some(record) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return DecodedLookup::Absent;
     };
     match property {
@@ -206,7 +201,7 @@ pub(in super::super) fn node_local_fact(
     bom: Offset,
     property: SyntaxProperty,
 ) -> Result<SyntaxValue, FactMiss> {
-    let Some(record) = nodes.get(usize::try_from(node.0).unwrap_or(usize::MAX)) else {
+    let Some(record) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return Err(FactMiss::Inapplicable);
     };
     match property {
@@ -354,8 +349,8 @@ pub(in super::super) fn decoded_slice(
     match range {
         DecodedRange::Absent => DecodedLookup::Absent,
         DecodedRange::Present { start, end } => {
-            let low = usize::try_from(start.0).unwrap_or(0_usize);
-            let high = usize::try_from(end.0).unwrap_or(low);
+            let low = schemas::u32_to_usize(start.0);
+            let high = schemas::u32_to_usize(end.0);
             match decoded_text.0.get(low..high) {
                 Some(slice) => DecodedLookup::Found(SqlSlice(slice)),
                 None => DecodedLookup::Absent,
@@ -370,14 +365,10 @@ pub(in super::super) fn raw_slice(
     source: SqlSource<'_>,
     bom: Offset,
 ) -> SqlSlice<'_> {
-    let shift = usize::try_from(u32::from(bom)).unwrap_or(0_usize);
-    let low = usize::try_from(u32::from(span.start))
-        .unwrap_or(0_usize)
-        .saturating_sub(shift);
-    let high = usize::try_from(u32::from(span.end))
-        .unwrap_or(0_usize)
-        .saturating_sub(shift);
-    let mut text = "";
+    let shift = schemas::u32_to_usize(u32::from(bom));
+    let low = schemas::u32_to_usize(u32::from(span.start)).saturating_sub(shift);
+    let high = schemas::u32_to_usize(u32::from(span.end)).saturating_sub(shift);
+    let mut text = EMPTY_TEXT;
     if let Some(sub) = source.0.get(low..high) {
         text = sub;
     }
@@ -489,7 +480,7 @@ fn numeric_order_key(raw: SqlSlice<'_>, form: SqlNumberForm) -> Result<SyntaxVal
                 debug_assert!(!err.to_string().is_empty(), "parse error must be non-empty");
                 FactMiss::Overflow
             })?;
-            Ok(encode_i128_order(signed))
+            Ok(SyntaxValue::from(SignedIntOrder(signed)))
         }
         SqlNumberForm::Float => {
             let parsed = raw.0.parse::<f64>().map_err(|err| {
@@ -499,7 +490,7 @@ fn numeric_order_key(raw: SqlSlice<'_>, form: SqlNumberForm) -> Result<SyntaxVal
             if parsed.is_nan() {
                 return Err(FactMiss::Inapplicable);
             }
-            Ok(encode_float_order(parsed))
+            Ok(SyntaxValue::from(FloatOrderValue(parsed)))
         }
     }
 }
@@ -537,57 +528,23 @@ enum CanonicalStep {
     CloseParen,
 }
 
-/// Zero-alloc `with_fact_bytes` path for `SyntaxProperty::ExpressionKey` using a reusable scratch buffer.
-pub(in super::super) fn with_expression_key_bytes<R>(
-    root: SqlNode,
-    nodes: &[SqlNodeRecord],
-    decoded_text: SqlSlice<'_>,
-    source: SqlSource<'_>,
-    bom: Offset,
-    scratch: &RefCell<ShapeBuffer>,
-    mut inspect: impl FnMut(&[u8]) -> R,
-) -> FactBytesMatch<R> {
-    if nodes
-        .get(usize::try_from(root.0).unwrap_or(usize::MAX))
-        .is_none()
-    {
-        return FactBytesMatch::Absent;
-    }
-    let mut buf = {
-        let mut slot = scratch.borrow_mut();
-        core::mem::take(&mut slot.0)
-    };
-    buf.clear();
-    write_expression_key(root, nodes, decoded_text, source, bom, &mut buf);
-    let outcome = FactBytesMatch::Found(inspect(buf.as_bytes()));
-    if buf.capacity() > EXPR_KEY_SCRATCH_CAP {
-        buf.clear();
-        buf.shrink_to(EXPR_KEY_SCRATCH_CAP);
-    }
-    let mut slot = scratch.borrow_mut();
-    if buf.capacity() >= slot.0.capacity() {
-        slot.0 = buf;
-    }
-    outcome
-}
-
 /// Format the canonical SQL structural key for `root` into `out`.
-fn write_expression_key(
+pub(in super::super) fn write_expression_key(
     root: SqlNode,
     nodes: &[SqlNodeRecord],
     decoded_text: SqlSlice<'_>,
     source: SqlSource<'_>,
     bom: Offset,
-    out: &mut String,
+    out: &mut ShapeBuffer,
 ) {
     let mut stack = Vec::with_capacity(16_usize);
     stack.push(CanonicalStep::Node(root));
     while let Some(step) = stack.pop() {
         match step {
-            CanonicalStep::Space => out.push(' '),
-            CanonicalStep::CloseParen => out.push(')'),
+            CanonicalStep::Space => out.0.push(' '),
+            CanonicalStep::CloseParen => out.0.push(')'),
             CanonicalStep::ChildNext(child) => {
-                if let Some(child_rec) = nodes.get(usize::try_from(child.0).unwrap_or(usize::MAX))
+                if let Some(child_rec) = nodes.get(schemas::u32_to_usize(child.0))
                     && let NodeLink::Node(next) = child_rec.next_sibling
                 {
                     stack.push(CanonicalStep::ChildNext(next));
@@ -596,30 +553,30 @@ fn write_expression_key(
                 stack.push(CanonicalStep::Space);
             }
             CanonicalStep::Node(node) => {
-                let Some(record) = nodes.get(usize::try_from(node.0).unwrap_or(usize::MAX)) else {
+                let Some(record) = nodes.get(schemas::u32_to_usize(node.0)) else {
                     continue;
                 };
-                out.push('(');
-                out.push_str(<&str>::from(record.kind));
+                out.0.push('(');
+                out.0.push_str(<&str>::from(record.kind));
                 if let DecodedLookup::Found(name) = decoded_slice(record.name, decoded_text) {
-                    out.push(':');
-                    let start = out.len();
-                    out.push_str(name.0);
-                    if let Some(appended) = out.get_mut(start..) {
+                    out.0.push(':');
+                    let start = out.0.len();
+                    out.0.push_str(name.0);
+                    if let Some(appended) = out.0.get_mut(start..) {
                         appended.make_ascii_lowercase();
                     }
                 }
                 if let DecodedLookup::Found(qual) = decoded_slice(record.qualified, decoded_text) {
-                    out.push('@');
-                    let start = out.len();
-                    out.push_str(qual.0);
-                    if let Some(appended) = out.get_mut(start..) {
+                    out.0.push('@');
+                    let start = out.0.len();
+                    out.0.push_str(qual.0);
+                    if let Some(appended) = out.0.get_mut(start..) {
                         appended.make_ascii_lowercase();
                     }
                 }
                 if let NodeOperator::Present { span, .. } = record.operator {
-                    out.push('#');
-                    out.push_str(raw_slice(span, source, bom).0);
+                    out.0.push('#');
+                    out.0.push_str(raw_slice(span, source, bom).0);
                 }
                 stack.push(CanonicalStep::CloseParen);
                 if let NodeLink::Node(first) = record.first_child {
@@ -639,7 +596,7 @@ fn expression_key(
     bom: Offset,
 ) -> SyntaxValue {
     let mut out = ShapeBuffer(String::with_capacity(32_usize));
-    write_expression_key(root, nodes, decoded_text, source, bom, &mut out.0);
+    write_expression_key(root, nodes, decoded_text, source, bom, &mut out);
     SyntaxValue::Expression(ExpressionKey {
         shape: out.0.into_boxed_str(),
         literals: Vec::new().into_boxed_slice(),

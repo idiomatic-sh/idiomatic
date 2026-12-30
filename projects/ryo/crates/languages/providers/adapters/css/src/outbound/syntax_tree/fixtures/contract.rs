@@ -1,13 +1,14 @@
 //! Shared independent behavioral contract for every `SyntaxTreeOutboundPort` implementation.
 
 use super::super::interface::SyntaxTreeOutboundPort;
+use super::super::types::CssSessionState;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
+use ryo_language::SyntaxPropertyMask;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, SyntaxTreeServicePort,
-};
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::TokenSelection;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -101,12 +102,16 @@ where
     P: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort,
 {
-    let mut session = P::Session::from((adapter, consumer, storage));
+    let mut session = P::Session::from((adapter, CssSessionState { consumer, storage }));
     session.open_tree(file, source)
 }
 
 /// Verify that any `SyntaxTreeOutboundPort` satisfies the shared CSS language-fact contract.
 pub(crate) fn check(adapter: &impl SyntaxTreeOutboundPort) {
+    let capabilities = adapter.capabilities();
+    assert_ne!(capabilities.supported_properties, SyntaxPropertyMask::EMPTY);
+    let identity = adapter.provider_identity();
+    assert!(!<&str>::from(identity).is_empty());
     let mut storage = adapter.storage();
     let mut consumer = ProbeConsumer::default();
     let sample = b"/* hello */\nbody { color: red; }\n@media screen { a {} }\n";

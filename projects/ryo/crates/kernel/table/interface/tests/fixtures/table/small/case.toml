@@ -1,0 +1,19 @@
+format = 1
+corpus = "table.byte_span"
+corpus_revision = "0000000000000000000000000000000000000000"
+engine_revision = "0000000000000000000000000000000000000000"
+workload = "Canonical table primitive span construction replay."
+
+[[files]]
+path = "answer.txt"
+roles = ["expected"]
+sha256 = "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+
+[components]
+"table.byte_span" = "src/table/service.rs"
+
+[operations]
+"table.byte_span" = 1
+
+[expected_outputs]
+"table.byte_span" = ["width"]

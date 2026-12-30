@@ -8,6 +8,9 @@ use crate::domain::labels::interface::LabelsServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::author::types::FixedNames;
+use ryo_language::connection::concepts::vocabulary::schema::{
+    BuiltGrammarClosure, LeafClosureSpec,
+};
 use ryo_language::connection::concepts::vocabulary::types::{KindRange, WalkVocabulary};
 use ryo_language::{GrammarClosure, Instruments, KindBits, NameText, PointName};
 
@@ -89,10 +92,15 @@ fn grammar() -> Vec<GrammarClosure> {
     ];
     let mut rows = Vec::with_capacity(leaf_nodes.len());
     for node in leaf_nodes {
-        rows.push(WalkVocabulary::build_leaf_closure_row(
+        rows.push(leaf_closure_row(
             types::kind_bits(Kind::Node(node)),
             lexical,
         ));
     }
     rows
+}
+
+/// Build one leaf grammar closure row over the shared lexical range.
+fn leaf_closure_row(root: KindBits, lexical: KindRange) -> GrammarClosure {
+    BuiltGrammarClosure::from(LeafClosureSpec { root, lexical }).0
 }

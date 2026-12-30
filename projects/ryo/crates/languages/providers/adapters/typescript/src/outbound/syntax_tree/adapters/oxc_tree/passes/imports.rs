@@ -1,40 +1,51 @@
-//! Pure-AST ES import table construction and lazy `QualifiedName` resolution without eager `Scoping`.
+//! Pure-AST ES import map construction and lazy `QualifiedName` resolution without eager `Scoping`.
 
-use super::super::types::{ImportTable, ModuleSpecId, StaticNameBytes};
+use super::super::constants::DEFAULT_EXPORT_SUFFIX;
+use super::super::types::{SourceText, StaticNameBytes, TextScratch};
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
     BindingIdentifier, Expression, IdentifierReference, ImportDeclarationSpecifier, Program,
     Statement,
 };
 use oxc_semantic::SymbolId;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 
-/// Next entry index in `ImportTable::entries` sharing the same local identifier name.
+/// Local ES import identifier name used as key in `ImportBindings`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub(in super::super) struct LocalImportName<'a>(pub &'a str);
+
+/// Dense entry index in `ImportBindings::entries`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub(in super::super) struct ImportEntryIdx(pub u32);
+
+/// Next entry index in `ImportBindings::entries` sharing the same local identifier name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in super::super) enum ImportNext {
     /// Last import entry for this local identifier name.
     End,
-    /// Dense index of the next import entry in `ImportTable::entries`.
-    Index(u32),
+    /// Dense index of the next import entry in `ImportBindings::entries`.
+    Index(ImportEntryIdx),
 }
 
 /// Export selector for an ES import binding without duplicating the module specifier prefix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in super::super) enum ImportExportName<'ast> {
     /// Named ES import specifier (`import { imported as local } from "mod"`).
-    Named(&'ast str),
+    Named(SourceText<'ast>),
     /// Default ES import specifier (`import local from "mod"` -> `<mod>.default`).
     Default,
     /// Namespace ES import specifier (`import * as ns from "mod"` -> `<mod>`).
     Namespace,
 }
 
-/// Compact ES import target referencing one shared module specifier in `ImportTable::modules`.
+/// Compact ES import target referencing one shared module specifier in `ImportBindings::modules`.
 #[derive(Clone, Copy)]
 pub(in super::super) struct ImportTarget<'ast> {
     /// Borrowed local binding identifier whose `symbol_id` cell tracks the active `Scoping`.
     pub local: &'ast BindingIdentifier<'ast>,
-    /// Shared module specifier index in `ImportTable::modules`.
+    /// Shared module specifier index in `ImportBindings::modules`.
     pub module: ModuleSpecId,
     /// Imported export selector (`Named`, `Default`, or `Namespace`).
     pub export: ImportExportName<'ast>,
@@ -42,19 +53,34 @@ pub(in super::super) struct ImportTarget<'ast> {
     pub next: ImportNext,
 }
 
-/// Outcome of probing `ImportTable` by local identifier name without invoking `oxc_semantic`.
+/// Dense index into `ImportBindings::modules` for O(1) shared module-specifier lookup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub(in super::super) struct ModuleSpecId(pub u32);
+
+/// Shared-prefix ES import map (`O(K + L)` memory, pure AST, zero `oxc_semantic` dependency).
+pub(in super::super) struct ImportBindings<'ast> {
+    /// Deduplicated module specifier slices borrowed directly from the Oxc arena.
+    pub modules: Vec<SourceText<'ast>>,
+    /// Flat pool of import specifier entries.
+    pub entries: Vec<ImportTarget<'ast>>,
+    /// Head entry index in `entries` keyed by local identifier name.
+    pub by_name: FxHashMap<LocalImportName<'ast>, ImportEntryIdx>,
+}
+
+/// Outcome of probing `ImportBindings` by local identifier name without invoking `oxc_semantic`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in super::super) enum ImportNameLookup {
     /// No top-level ES import declaration binds this local identifier name.
     Absent,
-    /// Head index in `ImportTable::entries` for this local identifier name.
-    Head(u32),
+    /// Head index in `ImportBindings::entries` for this local identifier name.
+    Head(ImportEntryIdx),
 }
 
-/// Outcome of resolving a specific `SymbolId` against `ImportTable`.
+/// Outcome of resolving a specific `SymbolId` against `ImportBindings`.
 #[derive(Clone, Copy)]
 pub(in super::super) enum ImportSymbolMatch<'ast> {
-    /// Symbol is not an ES import specifier in `ImportTable`.
+    /// Symbol is not an ES import specifier in `ImportBindings`.
     Absent,
     /// Symbol matches a concrete ES import specifier.
     Found(ImportTarget<'ast>),
@@ -66,27 +92,27 @@ pub(in super::super) const QNAME_PARTS_RETAIN_CAP: usize = 64_usize;
 /// Check in O(1) whether any top-level ES import binds `local_name` (zero `oxc_semantic`).
 #[inline]
 pub(in super::super) fn lookup_import_name(
-    table: &ImportTable<'_>,
-    local_name: &str,
+    table: &ImportBindings<'_>,
+    local_name: LocalImportName<'_>,
 ) -> ImportNameLookup {
-    table
-        .by_name
-        .get(local_name)
-        .copied()
-        .map_or(ImportNameLookup::Absent, ImportNameLookup::Head)
+    if let Some(&head) = table.by_name.get(&local_name) {
+        ImportNameLookup::Head(head)
+    } else {
+        ImportNameLookup::Absent
+    }
 }
 
 /// Resolve `sym` along the same-name chain starting at `cursor`.
 pub(in super::super) fn match_import_symbol<'ast>(
-    table: &ImportTable<'ast>,
+    table: &ImportBindings<'ast>,
     mut cursor: ImportNext,
     sym: SymbolId,
 ) -> ImportSymbolMatch<'ast> {
     while let ImportNext::Index(idx) = cursor {
-        let Some(&entry) = table
-            .entries
-            .get(usize::try_from(idx).unwrap_or(usize::MAX))
-        else {
+        let Ok(slot) = usize::try_from(idx.0) else {
+            break;
+        };
+        let Some(&entry) = table.entries.get(slot) else {
             break;
         };
         if entry.local.symbol_id.get() == Some(sym) {
@@ -97,16 +123,16 @@ pub(in super::super) fn match_import_symbol<'ast>(
     ImportSymbolMatch::Absent
 }
 
-/// Cohesive builder collecting top-level ES import specifiers into an `ImportTable`.
+/// Cohesive builder collecting top-level ES import specifiers into an `ImportBindings`.
 struct ImportCollector<'ast> {
     /// Interned unique module specifier strings.
-    modules: Vec<&'ast str>,
+    modules: Vec<SourceText<'ast>>,
     /// Lookup from module specifier string to its dense `ModuleSpecId`.
-    module_ids: FxHashMap<&'ast str, ModuleSpecId>,
+    module_ids: FxHashMap<SourceText<'ast>, ModuleSpecId>,
     /// Collected import binding entries.
     entries: Vec<ImportTarget<'ast>>,
     /// Head index in `entries` per local identifier name.
-    by_name: FxHashMap<&'ast str, u32>,
+    by_name: FxHashMap<LocalImportName<'ast>, ImportEntryIdx>,
 }
 
 impl<'ast> ImportCollector<'ast> {
@@ -120,7 +146,7 @@ impl<'ast> ImportCollector<'ast> {
             let (local, export) = match spec {
                 ImportDeclarationSpecifier::ImportSpecifier(item) => (
                     &item.local,
-                    ImportExportName::Named(item.imported.name().as_str()),
+                    ImportExportName::Named(SourceText(item.imported.name().as_str())),
                 ),
                 ImportDeclarationSpecifier::ImportDefaultSpecifier(item) => {
                     (&item.local, ImportExportName::Default)
@@ -129,14 +155,15 @@ impl<'ast> ImportCollector<'ast> {
                     (&item.local, ImportExportName::Namespace)
                 }
             };
-            let Ok(idx) = u32::try_from(self.entries.len()) else {
+            let Ok(raw_idx) = u32::try_from(self.entries.len()) else {
                 continue;
             };
-            let name = local.name.as_str();
-            let next = self
-                .by_name
-                .insert(name, idx)
-                .map_or(ImportNext::End, ImportNext::Index);
+            let idx = ImportEntryIdx(raw_idx);
+            let name = LocalImportName(local.name.as_str());
+            let next = match self.by_name.insert(name, idx) {
+                Some(prev) => ImportNext::Index(prev),
+                None => ImportNext::End,
+            };
             self.entries.push(ImportTarget {
                 local,
                 module,
@@ -147,13 +174,15 @@ impl<'ast> ImportCollector<'ast> {
     }
 }
 
-/// Collect ES import declarations into an O(K + L) shared-prefix `ImportTable` (pure AST, zero `oxc_semantic`).
-pub(in super::super) fn collect_imports<'ast>(program: &'ast Program<'ast>) -> ImportTable<'ast> {
+/// Collect ES import declarations into an O(K + L) shared-prefix `ImportBindings` (pure AST, zero `oxc_semantic`).
+pub(in super::super) fn collect_imports<'ast>(
+    program: &'ast Program<'ast>,
+) -> ImportBindings<'ast> {
     let mut collector = ImportCollector {
         modules: Vec::with_capacity(8),
-        module_ids: FxHashMap::default(),
+        module_ids: FxHashMap::with_hasher(FxBuildHasher),
         entries: Vec::with_capacity(8),
-        by_name: FxHashMap::default(),
+        by_name: FxHashMap::with_hasher(FxBuildHasher),
     };
     for stmt in &program.body {
         let Statement::ImportDeclaration(decl) = stmt else {
@@ -165,8 +194,8 @@ pub(in super::super) fn collect_imports<'ast>(program: &'ast Program<'ast>) -> I
         if specs.is_empty() {
             continue;
         }
-        let spec_str = decl.source.value.as_str();
-        let mod_id = if let Some(&existing) = collector.module_ids.get(spec_str) {
+        let spec_str = SourceText(decl.source.value.as_str());
+        let mod_id = if let Some(&existing) = collector.module_ids.get(&spec_str) {
             existing
         } else {
             let Ok(raw_id) = u32::try_from(collector.modules.len()) else {
@@ -179,7 +208,7 @@ pub(in super::super) fn collect_imports<'ast>(program: &'ast Program<'ast>) -> I
         };
         collector.collect_decl_specifiers(mod_id, specs);
     }
-    ImportTable {
+    ImportBindings {
         modules: collector.modules,
         entries: collector.entries,
         by_name: collector.by_name,
@@ -198,21 +227,21 @@ pub(in super::super) enum QNameRoot<'ast> {
 /// Extract the syntactic root identifier and reversed static member names without `Scoping`.
 pub(in super::super) fn extract_qname_root<'ast>(
     kind: AstKind<'ast>,
-    parts: &mut Vec<&'ast str>,
+    parts: &mut Vec<SourceText<'ast>>,
 ) -> QNameRoot<'ast> {
     parts.clear();
     if let AstKind::IdentifierReference(ident) = kind {
         return QNameRoot::Ident(ident);
     }
     if let AstKind::StaticMemberExpression(member) = kind {
-        parts.push(member.property.name.as_str());
+        parts.push(SourceText(member.property.name.as_str()));
         let mut cur = member.object.without_parentheses();
         loop {
             if let Expression::Identifier(ident) = cur {
                 return QNameRoot::Ident(ident.as_ref());
             }
             if let Expression::StaticMemberExpression(inner) = cur {
-                parts.push(inner.property.name.as_str());
+                parts.push(SourceText(inner.property.name.as_str()));
                 cur = inner.object.without_parentheses();
                 continue;
             }
@@ -227,51 +256,49 @@ pub(in super::super) fn extract_qname_root<'ast>(
 pub(in super::super) fn direct_qualified_name_str<'a>(
     root: &'a IdentifierReference<'a>,
     import_match: ImportSymbolMatch<'a>,
-    imports: &ImportTable<'a>,
-) -> StaticNameBytes<&'a str> {
+    imports: &ImportBindings<'a>,
+) -> StaticNameBytes<SourceText<'a>> {
     match import_match {
         ImportSymbolMatch::Found(entry) => {
             if matches!(entry.export, ImportExportName::Namespace)
-                && let Some(&module) = imports
-                    .modules
-                    .get(usize::try_from(entry.module.0).unwrap_or(usize::MAX))
+                && let Ok(slot) = usize::try_from(entry.module.0)
+                && let Some(&module) = imports.modules.get(slot)
             {
                 return StaticNameBytes::Found(module);
             }
             StaticNameBytes::Absent
         }
-        ImportSymbolMatch::Absent => StaticNameBytes::Found(root.name.as_str()),
+        ImportSymbolMatch::Absent => StaticNameBytes::Found(SourceText(root.name.as_str())),
     }
 }
 
 /// Write scope-aware `QualifiedName` into `scratch` without invoking caller callbacks under a borrow.
 pub(in super::super) fn write_qualified_name_str(
     root: &IdentifierReference<'_>,
-    parts: &[&str],
+    parts: &[SourceText<'_>],
     import_match: ImportSymbolMatch<'_>,
-    imports: &ImportTable<'_>,
-    scratch: &mut String,
+    imports: &ImportBindings<'_>,
+    scratch: &mut TextScratch,
 ) {
-    scratch.clear();
+    scratch.0.clear();
     if let ImportSymbolMatch::Found(entry) = import_match
-        && let Some(&module) = imports
-            .modules
-            .get(usize::try_from(entry.module.0).unwrap_or(usize::MAX))
+        && let Ok(slot) = usize::try_from(entry.module.0)
+        && let Some(&module) = imports.modules.get(slot)
     {
-        scratch.push_str(module);
+        scratch.0.push_str(module.0);
         match entry.export {
             ImportExportName::Named(exported) => {
-                scratch.push('.');
-                scratch.push_str(exported);
+                scratch.0.push('.');
+                scratch.0.push_str(exported.0);
             }
-            ImportExportName::Default => scratch.push_str(".default"),
+            ImportExportName::Default => scratch.0.push_str(DEFAULT_EXPORT_SUFFIX),
             ImportExportName::Namespace => {}
         }
     } else {
-        scratch.push_str(root.name.as_str());
+        scratch.0.push_str(root.name.as_str());
     }
     for part in parts.iter().rev() {
-        scratch.push('.');
-        scratch.push_str(part);
+        scratch.0.push('.');
+        scratch.0.push_str(part.0);
     }
 }

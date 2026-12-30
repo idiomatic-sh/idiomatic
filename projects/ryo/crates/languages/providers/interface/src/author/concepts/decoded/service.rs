@@ -7,6 +7,7 @@ use super::interface::DecodedServicePort;
 use super::types::{DecodedText, FloatBits, FloatBuffer};
 use crate::author::concepts::element_reads::types::{ElementPropertyKey, Elements};
 use crate::author::types::ByteSlice;
+use crate::connection::concepts::vocabulary::constants::EMPTY_STR;
 use instrumentation::{Instruments, PointName};
 use ryo_relations::cells::types::Flag;
 use ryo_relations::description::types::PropertyId;
@@ -100,8 +101,12 @@ impl<I: Instruments> DecodedServicePort for DecodedService<I> {
         let Some(entry) = properties.get(index) else {
             return DecodedText::Unrecorded;
         };
-        let from = usize::try_from(u32::from(entry.from)).unwrap_or(usize::MAX);
-        let to = usize::try_from(u32::from(entry.to)).unwrap_or(usize::MAX);
+        let Ok(from) = usize::try_from(u32::from(entry.from)) else {
+            return DecodedText::Unrecorded;
+        };
+        let Ok(to) = usize::try_from(u32::from(entry.to)) else {
+            return DecodedText::Unrecorded;
+        };
         let Some(bytes) = text.get(from..to) else {
             return DecodedText::Unrecorded;
         };
@@ -112,10 +117,21 @@ impl<I: Instruments> DecodedServicePort for DecodedService<I> {
     }
 }
 
+impl Elements {
+    /// Create an empty element table.
+    #[must_use = "discarding the empty element table drops the initialized storage"]
+    pub const fn empty() -> Self {
+        Self {
+            decoded: Vec::new(),
+            decoded_text: Vec::new(),
+        }
+    }
+}
+
 impl FloatBuffer {
     /// Create a zeroed decimal float formatting scratch buffer.
     #[inline]
-    #[must_use]
+    #[must_use = "discarding the empty float buffer drops the scratch storage"]
     pub const fn empty() -> Self {
         Self([0_u8; FLOAT_TEXT_CAPACITY])
     }
@@ -133,7 +149,7 @@ impl FloatBuffer {
             }
         };
         let Some(spelling) = storage.get(..written) else {
-            return NameText::from("");
+            return NameText::from(EMPTY_STR);
         };
         let needs_suffix = value.is_finite()
             && !spelling
@@ -147,7 +163,7 @@ impl FloatBuffer {
         }
         match storage.get(..written).map(std::str::from_utf8) {
             Some(Ok(text)) => NameText::from(text),
-            Some(Err(_)) | None => NameText::from(""),
+            Some(Err(_)) | None => NameText::from(EMPTY_STR),
         }
     }
 }

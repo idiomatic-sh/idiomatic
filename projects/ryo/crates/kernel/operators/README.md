@@ -6,7 +6,7 @@ Zero-copy file-walk operators for Ryo covering pre-parse file screening, fused `
 
 ```rust
 use instrumentation::Off;
-use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+use ryo_language::{
     BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,

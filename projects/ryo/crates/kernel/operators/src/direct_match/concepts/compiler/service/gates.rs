@@ -1,16 +1,25 @@
 //! Grammar descent bitmasks, first-byte masks, max-end bounds, and required root needles.
 
-mod needles;
-
-use self::needles::NeedleLifter;
-use super::super::constants::{ASCII_LIMIT, KIND_MASK_BITS, WORD_MASK, WORD_SHIFT};
-use super::super::types::{
-    DraftClause, FactSpanCmpKey, FirstByteMask, NeedlesAndMask, RootFactSpanCmp,
+use super::gates_needles;
+use crate::direct_match::concepts::compiler::types::DraftClause;
+use crate::direct_match::concepts::compiler_screening::types::{
+    BindingRootSlice, GrammarReachIndex,
 };
-use crate::direct_match::concepts::vm_ir::schema::{CapturePattern, CompiledRegex, RequiredNeedle};
-use crate::direct_match::concepts::vm_ir::trie::SpanBound;
-use crate::direct_match::schema::internal::{CompiledEdge, CompiledShape, MaxByteOffset};
-use crate::direct_match::schema::{CompiledCondition, DescendBits};
+use crate::direct_match::concepts::compiler_shape::constants::{
+    ASCII_LIMIT, KIND_MASK_BITS, WORD_MASK, WORD_SHIFT,
+};
+use crate::direct_match::concepts::compiler_shape::types::{
+    CompilerByte, FactSpanCmpKey, FirstByteInfo, FirstByteMask, NeedlesAndMask, RootFactSpanCmp,
+    WordSlice,
+};
+use crate::direct_match::concepts::program_ir::schema::{
+    CompiledEdge, CompiledShape, MaxByteOffset,
+};
+use crate::direct_match::concepts::vm_ir::schema::{
+    CapturePattern, CompiledRegex, DESCEND_BITS_EMPTY, DescendBits, RequiredNeedle,
+};
+use crate::direct_match::concepts::vm_trie::schema::TrieSpanBound;
+use crate::direct_match::schema::CompiledCondition;
 use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Count, Flag, GrammarClosure, KindBits, Offset};
@@ -22,97 +31,85 @@ use ryo_relations::description::types::ProviderCapabilities;
 /// Retained stack capacity cap for reusable edge-traversal worklists.
 const MAX_EDGE_STACK_CAP: usize = 64;
 
-/// Mutable 128-bit ASCII first-byte allow-mask builder.
-struct FirstByteBuilder([u64; 2]);
+/// Intersects `current` with the union of first ASCII bytes across `words`.
+fn intersect_word_set(current: FirstByteMask, words: WordSlice<'_>) -> FirstByteMask {
+    let mut mask = [0_u64; 2];
+    for word in words.0 {
+        match word.first().copied() {
+            Some(byte) if byte < ASCII_LIMIT => {
+                if let Some(slot) = mask.get_mut(usize::from(byte >> WORD_SHIFT)) {
+                    *slot |= 1_u64 << (byte & WORD_MASK);
+                }
+            }
+            _ => return current,
+        }
+    }
+    FirstByteMask([current.0[0] & mask[0], current.0[1] & mask[1]])
+}
 
-impl FirstByteBuilder {
-    /// Intersects `self` with the union of first ASCII bytes across `words`.
-    fn intersect_word_set(&mut self, words: &[Box<[u8]>]) {
+/// Intersects `current` with a single-byte ASCII constraint when `byte < ASCII_LIMIT`.
+fn intersect_single_ascii(current: FirstByteMask, byte: CompilerByte) -> FirstByteMask {
+    if byte.0 < ASCII_LIMIT {
         let mut mask = [0_u64; 2];
-        for word in words {
-            match word.first().copied() {
-                Some(byte) if byte < ASCII_LIMIT => {
-                    if let Some(slot) = mask.get_mut(usize::from(byte >> WORD_SHIFT)) {
-                        *slot |= 1_u64 << (byte & WORD_MASK);
-                    }
-                }
-                _ => return,
-            }
+        let idx = usize::from(byte.0 >> WORD_SHIFT);
+        if let Some(slot) = mask.get_mut(idx) {
+            *slot |= 1_u64 << (byte.0 & WORD_MASK);
         }
-        self.0[0] &= mask[0];
-        self.0[1] &= mask[1];
-    }
-
-    /// Intersects `self` with a single-byte ASCII constraint when `byte < ASCII_LIMIT`.
-    fn intersect_single_ascii(&mut self, byte: u8) {
-        if byte < ASCII_LIMIT {
-            let mut mask = [0_u64; 2];
-            if let Some(slot) = mask.get_mut(usize::from(byte >> WORD_SHIFT)) {
-                *slot |= 1_u64 << (byte & WORD_MASK);
-            }
-            self.0[0] &= mask[0];
-            self.0[1] &= mask[1];
-        }
-    }
-
-    /// Intersects `self` with the first-byte constraints of all positive regexes on `shape`.
-    fn intersect_regexes(&mut self, matches: &[CompiledRegex]) {
-        for re in matches {
-            match re {
-                CompiledRegex::StartsWith(prefix) => {
-                    if let Some(&byte) = prefix.first() {
-                        self.intersect_single_ascii(byte);
-                    }
-                }
-                CompiledRegex::SingleByteClass(mask) => {
-                    self.0[0] &= mask[0];
-                    self.0[1] &= mask[1];
-                }
-                CompiledRegex::PrefixAsciiClass(data) => {
-                    if let Some(&byte) = data.prefix.first() {
-                        self.intersect_single_ascii(byte);
-                    } else if data.min_rep > 0 {
-                        self.0[0] &= data.class[0];
-                        self.0[1] &= data.class[1];
-                    } else {
-                        // Empty prefix with zero minimum repetition places no first-byte bound.
-                    }
-                }
-                CompiledRegex::ExactOneOf(alts) => {
-                    if !alts.is_empty() {
-                        self.intersect_word_set(alts);
-                    }
-                }
-                CompiledRegex::StartsWithOneOf(data) => {
-                    if data.has_first_byte == Flag::Raised {
-                        self.0[0] &= data.first_byte[0];
-                        self.0[1] &= data.first_byte[1];
-                    }
-                }
-                CompiledRegex::Full(data) => {
-                    if data.has_first_byte == Flag::Raised {
-                        self.0[0] &= data.first_byte[0];
-                        self.0[1] &= data.first_byte[1];
-                    }
-                }
-                CompiledRegex::AnyAsciiOrWords(_) | CompiledRegex::EndsWith(_) => {}
-            }
-        }
+        FirstByteMask([current.0[0] & mask[0], current.0[1] & mask[1]])
+    } else {
+        current
     }
 }
 
-/// First-byte allow-mask paired with whether non-ASCII or empty source slices remain possible.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct FirstByteInfo {
-    /// 128-bit ASCII first-byte allow mask.
-    pub(super) mask: FirstByteMask,
-    /// Raised when restriction came only from negative ASCII prefixes (`not starts_with`).
-    pub(super) allows_non_ascii_or_empty: Flag,
+/// Intersects `current` with the first-byte constraints of all positive regexes on `shape`.
+fn intersect_regexes(mut current: FirstByteMask, matches: &[CompiledRegex]) -> FirstByteMask {
+    for re in matches {
+        match re {
+            CompiledRegex::StartsWith(prefix) => {
+                if let Some(&byte) = prefix.first() {
+                    current = intersect_single_ascii(current, CompilerByte(byte));
+                }
+            }
+            CompiledRegex::SingleByteClass(mask) => {
+                current.0[0] &= mask[0];
+                current.0[1] &= mask[1];
+            }
+            CompiledRegex::PrefixAsciiClass(data) => {
+                if let Some(&byte) = data.prefix.first() {
+                    current = intersect_single_ascii(current, CompilerByte(byte));
+                } else if data.min_rep > 0 {
+                    current.0[0] &= data.class[0];
+                    current.0[1] &= data.class[1];
+                } else {
+                    // Empty prefix with zero minimum repetition places no first-byte bound.
+                }
+            }
+            CompiledRegex::ExactOneOf(alts) => {
+                if !alts.is_empty() {
+                    current = intersect_word_set(current, WordSlice(alts));
+                }
+            }
+            CompiledRegex::StartsWithOneOf(data) => {
+                if data.has_first_byte == Flag::Raised {
+                    current.0[0] &= data.first_byte[0];
+                    current.0[1] &= data.first_byte[1];
+                }
+            }
+            CompiledRegex::Full(data) => {
+                if data.has_first_byte == Flag::Raised {
+                    current.0[0] &= data.first_byte[0];
+                    current.0[1] &= data.first_byte[1];
+                }
+            }
+            CompiledRegex::AnyAsciiOrWords(_) | CompiledRegex::EndsWith(_) => {}
+        }
+    }
+    current
 }
 
 /// Computes the 128-bit ASCII first-byte allow-mask and non-ASCII/empty eligibility of `shape`.
 pub(super) fn shape_first_byte_info(shape: &CompiledShape) -> FirstByteInfo {
-    let mut fb = FirstByteBuilder([u64::MAX; 2]);
+    let mut fb = FirstByteMask([u64::MAX; 2]);
     for set in &shape.source_one_of {
         if set.is_empty() {
             return FirstByteInfo {
@@ -120,9 +117,9 @@ pub(super) fn shape_first_byte_info(shape: &CompiledShape) -> FirstByteInfo {
                 allows_non_ascii_or_empty: Flag::Lowered,
             };
         }
-        fb.intersect_word_set(set);
+        fb = intersect_word_set(fb, WordSlice(set));
     }
-    fb.intersect_regexes(&shape.matches);
+    fb = intersect_regexes(fb, &shape.matches);
     let allows_non_ascii_or_empty = if fb.0 == [u64::MAX; 2] {
         Flag::Raised
     } else {
@@ -138,7 +135,7 @@ pub(super) fn shape_first_byte_info(shape: &CompiledShape) -> FirstByteInfo {
         }
     }
     FirstByteInfo {
-        mask: FirstByteMask(fb.0),
+        mask: fb,
         allows_non_ascii_or_empty,
     }
 }
@@ -199,7 +196,7 @@ pub(super) fn extract_root_fact_cmp_span(
                 return RootFactSpanCmp::Found(FactSpanCmpKey {
                     property: *prop,
                     op,
-                    bound: SpanBound::Start,
+                    bound: TrieSpanBound::Start,
                 });
             }
             (
@@ -209,7 +206,7 @@ pub(super) fn extract_root_fact_cmp_span(
                 return RootFactSpanCmp::Found(FactSpanCmpKey {
                     property: *prop,
                     op,
-                    bound: SpanBound::End,
+                    bound: TrieSpanBound::End,
                 });
             }
             (
@@ -219,7 +216,7 @@ pub(super) fn extract_root_fact_cmp_span(
                 return RootFactSpanCmp::Found(FactSpanCmpKey {
                     property: *prop,
                     op: flip_cmp(op),
-                    bound: SpanBound::Start,
+                    bound: TrieSpanBound::Start,
                 });
             }
             (
@@ -229,13 +226,28 @@ pub(super) fn extract_root_fact_cmp_span(
                 return RootFactSpanCmp::Found(FactSpanCmpKey {
                     property: *prop,
                     op: flip_cmp(op),
-                    bound: SpanBound::End,
+                    bound: TrieSpanBound::End,
                 });
             }
             _ => {}
         }
     }
     RootFactSpanCmp::Absent
+}
+
+/// Tightens `best` with a candidate `MaxByteOffset` bound.
+const fn tighten_max_end(best: MaxByteOffset, candidate: MaxByteOffset) -> MaxByteOffset {
+    match (best, candidate) {
+        (MaxByteOffset::Unbounded, other) => other,
+        (other, MaxByteOffset::Unbounded) => other,
+        (MaxByteOffset::AtMost(prev), MaxByteOffset::AtMost(next)) => {
+            if next.0 < prev.0 {
+                MaxByteOffset::AtMost(next)
+            } else {
+                MaxByteOffset::AtMost(prev)
+            }
+        }
+    }
 }
 
 /// Extracts the tightest compile-time upper bound on the root slot's `.end` byte offset.
@@ -250,7 +262,7 @@ pub(super) fn extract_max_end(root: &CompiledShape, conds: &[CompiledCondition])
     };
     let mut best = MaxByteOffset::Unbounded;
     for cond in conds {
-        let lim = match (
+        let candidate = match (
             &cond.condition.left,
             cond.condition.comparison,
             &cond.condition.right,
@@ -259,282 +271,248 @@ pub(super) fn extract_max_end(root: &CompiledShape, conds: &[CompiledCondition])
                 MatchValue::Read(read_slot, MatchProperty::End),
                 Comparison::AtMost | Comparison::Equal,
                 MatchValue::Number(num),
-            ) if *read_slot == slot => u32::try_from(i64::from(*num)).ok(),
+            )
+            | (
+                MatchValue::Number(num),
+                Comparison::AtLeast | Comparison::Equal,
+                MatchValue::Read(read_slot, MatchProperty::End),
+            ) if *read_slot == slot => {
+                if let Ok(bound) = u32::try_from(i64::from(*num)) {
+                    MaxByteOffset::AtMost(Offset(bound))
+                } else {
+                    MaxByteOffset::Unbounded
+                }
+            }
             (
                 MatchValue::Read(read_slot, MatchProperty::End),
                 Comparison::Less,
                 MatchValue::Number(num),
-            ) if *read_slot == slot => i64::from(*num)
-                .checked_sub(1)
-                .and_then(|val| u32::try_from(val).ok()),
-            (
-                MatchValue::Number(num),
-                Comparison::AtLeast | Comparison::Equal,
-                MatchValue::Read(read_slot, MatchProperty::End),
-            ) if *read_slot == slot => u32::try_from(i64::from(*num)).ok(),
-            (
+            )
+            | (
                 MatchValue::Number(num),
                 Comparison::Greater,
                 MatchValue::Read(read_slot, MatchProperty::End),
-            ) if *read_slot == slot => i64::from(*num)
-                .checked_sub(1)
-                .and_then(|val| u32::try_from(val).ok()),
-            _ => None,
+            ) if *read_slot == slot => {
+                if let Some(sub) = i64::from(*num).checked_sub(1)
+                    && let Ok(bound) = u32::try_from(sub)
+                {
+                    MaxByteOffset::AtMost(Offset(bound))
+                } else {
+                    MaxByteOffset::Unbounded
+                }
+            }
+            _ => MaxByteOffset::Unbounded,
         };
-        if let Some(bound) = lim {
-            best = match best {
-                MaxByteOffset::Unbounded => MaxByteOffset::AtMost(Offset(bound)),
-                MaxByteOffset::AtMost(prev) => MaxByteOffset::AtMost(Offset(prev.0.min(bound))),
-            };
-        }
+        best = tighten_max_end(best, candidate);
     }
     best
 }
 
-/// Precomputed inverted grammar reachability index from descendant kind to ancestor root bitsets.
-struct GrammarReachIndex {
-    /// Bitset of grammar root kinds present in the grammar table (for kinds `< KIND_MASK_BITS`).
-    defined_roots: DescendBits,
-    /// Map from descendant kind code to the bitset of grammar roots that can reach it.
-    can_reach: FxHashMap<u16, DescendBits>,
-    /// Whether the input grammar table was empty.
-    has_grammar: Flag,
-}
-
-impl GrammarReachIndex {
-    /// Records `root_code` as able to reach every kind in `descendants`.
-    fn index_descendants(&mut self, root_code: usize, descendants: &[u16]) {
-        let word_idx = root_code >> u32::from(WORD_SHIFT);
-        let bit = 1_u64 << (root_code & usize::from(WORD_MASK));
-        for &desc in descendants {
-            let entry = self
-                .can_reach
-                .entry(desc)
-                .or_insert_with(DescendBits::empty);
-            if let Some(word) = entry.0.get_mut(word_idx) {
-                *word |= bit;
-            }
-        }
-    }
-
-    /// Builds the inverted grammar reachability index once per compiled pack.
-    fn from_grammar(grammar: &[GrammarClosure]) -> Self {
-        let mut index = Self {
-            defined_roots: DescendBits::empty(),
-            can_reach: FxHashMap::default(),
-            has_grammar: if grammar.is_empty() {
-                Flag::Lowered
-            } else {
-                Flag::Raised
-            },
-        };
-        for closure in grammar {
+/// Builds the inverted grammar reachability index once per compiled pack.
+fn build_grammar_reach_index(grammar: &[GrammarClosure]) -> GrammarReachIndex {
+    let mut index = GrammarReachIndex {
+        defined_roots: DESCEND_BITS_EMPTY,
+        can_reach: FxHashMap::default(),
+        has_grammar: if grammar.is_empty() {
+            Flag::Lowered
+        } else {
+            Flag::Raised
+        },
+    };
+    let mut closure_idx = 0_usize;
+    let mut desc_idx = 0_usize;
+    let mut active_word_idx = 0_usize;
+    let mut active_bit = 0_u64;
+    while let Some(closure) = grammar.get(closure_idx) {
+        if desc_idx == 0 {
             let root_code = usize::from(closure.root);
             let word_idx = root_code >> u32::from(WORD_SHIFT);
             let bit = 1_u64 << (root_code & usize::from(WORD_MASK));
-            if root_code < KIND_MASK_BITS
-                && let Some(word) = index.defined_roots.0.get_mut(word_idx)
-                && (*word & bit) == 0
-            {
-                *word |= bit;
-                index.index_descendants(root_code, &closure.descendants);
+            if root_code >= KIND_MASK_BITS {
+                closure_idx += 1;
+                continue;
             }
-        }
-        index
-    }
-
-    /// Computes the `skip_descend_mask` for a descendant edge targeting `target_kinds`.
-    fn compute_skip_mask(&self, target_kinds: &[KindBits]) -> KindMask {
-        let mut reach = [0_u64; 16];
-        for &kind in target_kinds {
-            if let Some(roots) = self.can_reach.get(&u16::from(kind)) {
-                let words = &roots.0;
-                reach[0] |= words[0];
-                reach[1] |= words[1];
-                reach[2] |= words[2];
-                reach[3] |= words[3];
-                reach[4] |= words[4];
-                reach[5] |= words[5];
-                reach[6] |= words[6];
-                reach[7] |= words[7];
-                reach[8] |= words[8];
-                reach[9] |= words[9];
-                reach[10] |= words[10];
-                reach[11] |= words[11];
-                reach[12] |= words[12];
-                reach[13] |= words[13];
-                reach[14] |= words[14];
-                reach[15] |= words[15];
-            }
-        }
-        let def = &self.defined_roots.0;
-        let skip = [
-            def[0] & !reach[0],
-            def[1] & !reach[1],
-            def[2] & !reach[2],
-            def[3] & !reach[3],
-            def[4] & !reach[4],
-            def[5] & !reach[5],
-            def[6] & !reach[6],
-            def[7] & !reach[7],
-            def[8] & !reach[8],
-            def[9] & !reach[9],
-            def[10] & !reach[10],
-            def[11] & !reach[11],
-            def[12] & !reach[12],
-            def[13] & !reach[13],
-            def[14] & !reach[14],
-            def[15] & !reach[15],
-        ];
-        let mut mask = KindMask::EMPTY;
-        for raw in 0_u16..1024_u16 {
-            if let Some(&word) = skip.get(usize::from(raw >> 6_u16))
-                && (word & (1_u64 << (raw & 63_u16))) != 0
-            {
-                mask.extend([KindBits(raw)]);
-            }
-        }
-        mask
-    }
-
-    /// Computes the `DescendBits` mask for a clause targeting `target_kinds`.
-    fn compute_clause_descend_bits(&self, target_kinds: &[KindBits]) -> DescendBits {
-        let mut reach = [0_u64; 16];
-        for &kind in target_kinds {
-            if let Some(roots) = self.can_reach.get(&u16::from(kind)) {
-                let words = &roots.0;
-                reach[0] |= words[0];
-                reach[1] |= words[1];
-                reach[2] |= words[2];
-                reach[3] |= words[3];
-                reach[4] |= words[4];
-                reach[5] |= words[5];
-                reach[6] |= words[6];
-                reach[7] |= words[7];
-                reach[8] |= words[8];
-                reach[9] |= words[9];
-                reach[10] |= words[10];
-                reach[11] |= words[11];
-                reach[12] |= words[12];
-                reach[13] |= words[13];
-                reach[14] |= words[14];
-                reach[15] |= words[15];
-            }
-        }
-        let def = &self.defined_roots.0;
-        DescendBits([
-            (!def[0]) | reach[0],
-            (!def[1]) | reach[1],
-            (!def[2]) | reach[2],
-            (!def[3]) | reach[3],
-            (!def[4]) | reach[4],
-            (!def[5]) | reach[5],
-            (!def[6]) | reach[6],
-            (!def[7]) | reach[7],
-            (!def[8]) | reach[8],
-            (!def[9]) | reach[9],
-            (!def[10]) | reach[10],
-            (!def[11]) | reach[11],
-            (!def[12]) | reach[12],
-            (!def[13]) | reach[13],
-            (!def[14]) | reach[14],
-            (!def[15]) | reach[15],
-        ])
-    }
-}
-
-/// Reusable iterative filler populating per-edge `skip_descend_mask` across all draft shapes.
-struct SkipMaskFiller<'idx, 'drafts> {
-    /// Precomputed grammar reachability index.
-    index: &'idx GrammarReachIndex,
-    /// Reusable explicit edge traversal stack.
-    stack: Vec<&'drafts mut [CompiledEdge]>,
-}
-
-impl<'drafts> SkipMaskFiller<'_, 'drafts> {
-    /// Iteratively populates per-edge `skip_descend_mask` for `root`.
-    fn fill(&mut self, root: &'drafts mut CompiledShape) {
-        if self.index.has_grammar == Flag::Lowered {
-            return;
-        }
-        self.stack.clear();
-        self.stack.shrink_to(MAX_EDGE_STACK_CAP);
-        if !root.edges.is_empty() {
-            self.stack.push(&mut root.edges);
-        }
-        while let Some(edges) = self.stack.pop() {
-            let Some((edge, rest)) = edges.split_first_mut() else {
+            let Some(word) = index.defined_roots.0.get_mut(word_idx) else {
+                closure_idx += 1;
                 continue;
             };
-            if !rest.is_empty() {
-                self.stack.push(rest);
+            if (*word & bit) != 0 {
+                closure_idx += 1;
+                continue;
             }
-            if edge.navigation == Navigation::Descendant
-                && edge.target.element == MatchElement::Node
-                && !edge.target.kinds.is_empty()
-            {
-                edge.skip_descend_mask = self.index.compute_skip_mask(&edge.target.kinds);
+            *word |= bit;
+            active_word_idx = word_idx;
+            active_bit = bit;
+        }
+        if let Some(&desc) = closure.descendants.get(desc_idx) {
+            let entry = index
+                .can_reach
+                .entry(KindBits(desc))
+                .or_insert(DESCEND_BITS_EMPTY);
+            if let Some(target_word) = entry.0.get_mut(active_word_idx) {
+                *target_word |= active_bit;
             }
-            if !edge.target.edges.is_empty() {
-                self.stack.push(&mut edge.target.edges);
-            }
+            desc_idx += 1;
+        } else {
+            closure_idx += 1;
+            desc_idx = 0;
         }
     }
+    index
+}
+
+/// Computes the union of grammar root reachability bitsets across `target_kinds`.
+fn union_reach_bits(index: &GrammarReachIndex, target_kinds: &[KindBits]) -> DescendBits {
+    let mut reach = [0_u64; 16];
+    for &kind in target_kinds {
+        if let Some(roots) = index.can_reach.get(&kind) {
+            let words = &roots.0;
+            reach[0] |= words[0];
+            reach[1] |= words[1];
+            reach[2] |= words[2];
+            reach[3] |= words[3];
+            reach[4] |= words[4];
+            reach[5] |= words[5];
+            reach[6] |= words[6];
+            reach[7] |= words[7];
+            reach[8] |= words[8];
+            reach[9] |= words[9];
+            reach[10] |= words[10];
+            reach[11] |= words[11];
+            reach[12] |= words[12];
+            reach[13] |= words[13];
+            reach[14] |= words[14];
+            reach[15] |= words[15];
+        }
+    }
+    DescendBits(reach)
+}
+
+/// Computes the `skip_descend_mask` for a descendant edge targeting `target_kinds`.
+fn compute_skip_mask(index: &GrammarReachIndex, target_kinds: &[KindBits]) -> KindMask {
+    let reach = union_reach_bits(index, target_kinds).0;
+    let def = &index.defined_roots.0;
+    let skip = [
+        def[0] & !reach[0],
+        def[1] & !reach[1],
+        def[2] & !reach[2],
+        def[3] & !reach[3],
+        def[4] & !reach[4],
+        def[5] & !reach[5],
+        def[6] & !reach[6],
+        def[7] & !reach[7],
+        def[8] & !reach[8],
+        def[9] & !reach[9],
+        def[10] & !reach[10],
+        def[11] & !reach[11],
+        def[12] & !reach[12],
+        def[13] & !reach[13],
+        def[14] & !reach[14],
+        def[15] & !reach[15],
+    ];
+    let mut mask = KindMask::EMPTY;
+    for raw in 0_u16..1024_u16 {
+        if let Some(&word) = skip.get(usize::from(raw >> 6_u16))
+            && (word & (1_u64 << (raw & 63_u16))) != 0
+        {
+            mask.extend([KindBits(raw)]);
+        }
+    }
+    mask
+}
+
+/// Computes the `DescendBits` mask for a clause targeting `target_kinds`.
+fn compute_clause_descend_bits(
+    index: &GrammarReachIndex,
+    target_kinds: &[KindBits],
+) -> DescendBits {
+    let reach = union_reach_bits(index, target_kinds).0;
+    let def = &index.defined_roots.0;
+    DescendBits([
+        (!def[0]) | reach[0],
+        (!def[1]) | reach[1],
+        (!def[2]) | reach[2],
+        (!def[3]) | reach[3],
+        (!def[4]) | reach[4],
+        (!def[5]) | reach[5],
+        (!def[6]) | reach[6],
+        (!def[7]) | reach[7],
+        (!def[8]) | reach[8],
+        (!def[9]) | reach[9],
+        (!def[10]) | reach[10],
+        (!def[11]) | reach[11],
+        (!def[12]) | reach[12],
+        (!def[13]) | reach[13],
+        (!def[14]) | reach[14],
+        (!def[15]) | reach[15],
+    ])
 }
 
 /// Computes grammar-based descent bitsets and descendant skip masks for every draft clause.
 pub(super) fn build_descent(
     grammar: &[GrammarClosure],
     max_k: Count,
-    binding_root_flags: &[Flag],
+    binding_roots: BindingRootSlice<'_>,
     drafts: &mut [DraftClause],
 ) {
-    let index = GrammarReachIndex::from_grammar(grammar);
-    let mut filler = SkipMaskFiller {
-        index: &index,
-        stack: Vec::with_capacity(16),
-    };
+    let index = build_grammar_reach_index(grammar);
+    let mut stack: Vec<&mut [CompiledEdge]> =
+        Vec::with_capacity(drafts.len().min(MAX_EDGE_STACK_CAP));
     for (idx, draft) in drafts.iter_mut().enumerate() {
-        if binding_root_flags.get(idx).copied() == Some(Flag::Raised) {
-            draft.clause.descend_bits = DescendBits::empty();
-            draft.clause.descend_unknown = Flag::Lowered;
-            filler.fill(&mut draft.root);
-            continue;
-        }
+        let is_binding = binding_roots.0.get(idx).copied() == Some(Flag::Raised);
         let spatial_kinds: &[KindBits] = match &draft.clause.line_spatial {
             LineSpatialFilter::Outside(ks) | LineSpatialFilter::Inside(ks) => ks.as_slice(),
             LineSpatialFilter::Any => &[],
         };
-        if matches!(draft.root.element, MatchElement::Token | MatchElement::File)
+        if is_binding
+            || matches!(draft.root.element, MatchElement::Token | MatchElement::File)
             || (draft.root.element == MatchElement::Line && spatial_kinds.is_empty())
         {
-            draft.clause.descend_bits = DescendBits::empty();
+            draft.clause.descend_bits = DESCEND_BITS_EMPTY;
             draft.clause.descend_unknown = Flag::Lowered;
-            filler.fill(&mut draft.root);
-            continue;
+        } else {
+            let target_kinds: &[KindBits] = if draft.root.element == MatchElement::Line {
+                spatial_kinds
+            } else {
+                &draft.root.kinds
+            };
+            let wild = target_kinds.is_empty()
+                || !matches!(
+                    draft.root.element,
+                    MatchElement::Node | MatchElement::Element | MatchElement::Line
+                )
+                || index.has_grammar == Flag::Lowered;
+            draft.clause.descend_bits = if wild {
+                DescendBits([u64::MAX; 16])
+            } else {
+                compute_clause_descend_bits(&index, target_kinds)
+            };
+            draft.clause.descend_unknown = if wild || max_k.0 > KIND_MASK_BITS {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            };
         }
-        let target_kinds: &[KindBits] = if draft.root.element == MatchElement::Line {
-            spatial_kinds
-        } else {
-            &draft.root.kinds
+        if index.has_grammar == Flag::Raised && !draft.root.edges.is_empty() {
+            stack.push(&mut draft.root.edges);
+        }
+    }
+    while let Some(edges) = stack.pop() {
+        let Some((edge, rest)) = edges.split_first_mut() else {
+            continue;
         };
-        let wild = target_kinds.is_empty()
-            || !matches!(
-                draft.root.element,
-                MatchElement::Node | MatchElement::Element | MatchElement::Line
-            )
-            || index.has_grammar == Flag::Lowered;
-        draft.clause.descend_bits = if wild {
-            DescendBits([u64::MAX; 16])
-        } else {
-            index.compute_clause_descend_bits(target_kinds)
-        };
-        draft.clause.descend_unknown = if wild || max_k.0 > KIND_MASK_BITS {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        };
-        filler.fill(&mut draft.root);
+        if !rest.is_empty() {
+            stack.push(rest);
+        }
+        if edge.navigation == Navigation::Descendant
+            && edge.target.element == MatchElement::Node
+            && !edge.target.kinds.is_empty()
+        {
+            edge.skip_descend_mask = compute_skip_mask(&index, &edge.target.kinds);
+        }
+        if !edge.target.edges.is_empty() {
+            stack.push(&mut edge.target.edges);
+        }
     }
 }
 
@@ -625,18 +603,34 @@ pub(super) fn root_is_nonempty(root: &CompiledShape) -> Flag {
     Flag::Lowered
 }
 
+/// Reports whether `target` can only match syntax nodes (never raw tokens).
+#[inline]
+fn is_node_only_target(target: &CompiledShape, node_kinds: KindMask) -> Flag {
+    if target.element == MatchElement::Node {
+        return Flag::Raised;
+    }
+    if target.element != MatchElement::Element || target.kinds.is_empty() {
+        return Flag::Lowered;
+    }
+    for &kind in &target.kinds {
+        if node_kinds[kind] == Flag::Lowered {
+            return Flag::Lowered;
+        }
+    }
+    Flag::Raised
+}
+
 /// Lifts required substring needles into `root` and derives root token and first-byte flags.
 pub(super) fn derive_needles_and_flags(
     root: &mut CompiledShape,
     node_kinds: KindMask,
     capabilities: ProviderCapabilities,
 ) -> NeedlesAndMask {
-    let mut lifter = NeedleLifter::new(capabilities);
-    lifter.lift_root(root);
+    gates_needles::lift_root_needles(root, capabilities);
     let mut toks = Flag::Lowered;
     for edge in &root.edges {
         if matches!(edge.navigation, Navigation::Child | Navigation::Field(_))
-            && super::trie_select::is_node_only_target(&edge.target, node_kinds) == Flag::Lowered
+            && is_node_only_target(&edge.target, node_kinds) == Flag::Lowered
         {
             toks = Flag::Raised;
         }

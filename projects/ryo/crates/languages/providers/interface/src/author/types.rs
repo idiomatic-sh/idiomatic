@@ -1,7 +1,7 @@
 //! Shared value types owned by the language interface (`ByteSlice`, `ValidatedSource`,
 //! `SourcePath`, `FixedWord`, `FixedNames`).
 
-use ryo_table::table::types::NameText;
+use ryo_table::table::types::{ByteSpan, NameText};
 use std::borrow::Cow;
 use std::slice::Iter;
 
@@ -14,12 +14,7 @@ type SourceIndex = usize;
 
 /// A borrowed slice of source bytes.
 #[derive(Clone, Copy, Debug, Eq)]
-pub struct ByteSlice<'a>(pub(super) SourceBytes<'a>, pub(super) ValidationState<'a>);
-
-impl ByteSlice<'_> {
-    /// Empty borrowed byte slice.
-    pub const EMPTY: Self = Self(&[], ValidationState::Raw);
-}
+pub struct ByteSlice<'a>(pub(crate) SourceBytes<'a>, pub(crate) ValidationState<'a>);
 
 /// Nonempty valid text following one or more malformed UTF-8 sequences.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,18 +29,27 @@ pub struct SourceRun<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub struct ValidatedSource<'a> {
     /// Original input including invalid suffixes.
-    pub(super) bytes: SourceBytes<'a>,
+    pub(crate) bytes: SourceBytes<'a>,
     /// Longest valid prefix, normally the entire file.
-    pub(super) prefix: SourceText<'a>,
+    pub(crate) prefix: SourceText<'a>,
     /// Valid runs after the prefix, indexed by original byte offset.
-    pub(super) recovery: SourceRuns<'a>,
+    pub(crate) recovery: SourceRuns<'a>,
     /// Widths in diagnostic order. All omitted trailing widths are one byte.
-    pub(super) widths: Cow<'a, [InvalidWidth]>,
+    pub(crate) widths: Cow<'a, [InvalidWidth]>,
+}
+
+/// Borrowed validated source paired with a byte span to project into `SymbolText`.
+#[derive(Clone, Copy, Debug)]
+pub struct ValidatedSpan<'r, 'a> {
+    /// Validated source bytes.
+    pub source: &'r ValidatedSource<'a>,
+    /// Half-open byte span within `source`.
+    pub span: ByteSpan,
 }
 
 /// Validation owns recovery ranges until the end of the visit.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum SourceRuns<'a> {
+pub(crate) enum SourceRuns<'a> {
     /// First validation of a file.
     Owned(Vec<SourceRun<'a>>),
     /// A subsequent reader borrowing the same ranges.
@@ -54,7 +58,7 @@ pub(super) enum SourceRuns<'a> {
 
 /// A malformed UTF-8 sequence occupies at most three bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct InvalidWidth(pub(super) u8);
+pub(crate) struct InvalidWidth(pub(crate) u8);
 
 /// One original byte range per UTF-8 diagnostic, including adjacent errors.
 #[derive(Debug)]
@@ -121,17 +125,9 @@ impl From<FixedWord> for u32 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FixedNames(pub Vec<NameText<'static>>);
 
-impl FixedNames {
-    /// Create an empty fixed-name list.
-    #[must_use]
-    pub const fn empty() -> Self {
-        Self(Vec::new())
-    }
-}
-
 /// Status of UTF-8 validation on a borrowed input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ValidationState<'a> {
+pub(crate) enum ValidationState<'a> {
     /// Original bytes supplied directly by the caller.
     Raw,
     /// Borrow the previously computed recovery information.

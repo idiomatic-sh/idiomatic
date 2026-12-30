@@ -1,8 +1,11 @@
 //! Instruction-selector matching over CFG flow sites for `BoundPathQuery::Count`.
 
+use super::super::types::{
+    BlockEvent, EndOrderedSpan, SelectorMatcher, SiteIndex, StepOperatorFilter,
+};
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, FlowKind, FlowOperator};
-use ryo_language::{Count, KindBits, Offset};
+use ryo_language::walk::concepts::syntax_stream::schema::{FileFlow, FlowKind};
+use ryo_language::{Count, KindBits};
 use ryo_plan::pattern_plan::types::BoundInstructionSelector;
 use ryo_ryoql::pattern::types::WitnessSelection;
 use std::mem;
@@ -10,44 +13,16 @@ use std::mem;
 /// Maximum retained capacity for selector-matching scratch buffers.
 const MATCH_SCRATCH_RETAIN_CAP: usize = 256;
 
-/// Deduplicated span key ordered by `(end, start)` to match canonical witness ordering.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct EndOrderedSpan {
-    /// Span end offset (primary sort key).
-    pub(super) end: Offset,
-    /// Span start offset (secondary sort key).
-    pub(super) start: Offset,
-}
-
-/// Optional operator filter for one instruction selector step.
-#[derive(Clone, Copy)]
-enum StepOperatorFilter {
-    /// Any operator matches this step.
-    Any,
-    /// Site operator must match this exact flow operator.
-    Exact(FlowOperator),
-}
-
-/// Reusable scratch matcher collecting deduplicated `(block, EndOrderedSpan)` events.
-pub(super) struct SelectorMatcher {
-    /// Current instruction-selector step matches.
-    matched: Vec<usize>,
-    /// Next instruction-selector step matches.
-    next_matched: Vec<usize>,
-    /// Flat list of matched `(block_idx, EndOrderedSpan)` events before final sort/dedup.
-    events: Vec<(Count, EndOrderedSpan)>,
+/// Construct an empty reusable selector matcher.
+pub(super) const fn empty_matcher() -> SelectorMatcher {
+    SelectorMatcher {
+        matched: Vec::new(),
+        next_matched: Vec::new(),
+        events: Vec::new(),
+    }
 }
 
 impl SelectorMatcher {
-    /// Construct an empty reusable selector matcher.
-    pub(super) const fn new() -> Self {
-        Self {
-            matched: Vec::new(),
-            next_matched: Vec::new(),
-            events: Vec::new(),
-        }
-    }
-
     /// Match every selector against one instruction `root` inside `block_idx`.
     pub(super) fn scan_root(
         &mut self,
@@ -62,8 +37,8 @@ impl SelectorMatcher {
         Ok(())
     }
 
-    /// Sort, deduplicate, and return all collected `(block, span)` events.
-    pub(super) fn finish(mut self) -> Vec<(Count, EndOrderedSpan)> {
+    /// Sort, deduplicate, and return all collected block events.
+    pub(super) fn finish(mut self) -> Vec<BlockEvent> {
         self.events.sort_unstable();
         self.events.dedup();
         self.events
@@ -84,11 +59,10 @@ impl SelectorMatcher {
         let Some(&first_kind) = selector.kinds.first() else {
             return Ok(());
         };
-        let first_op = selector
-            .operators
-            .get(&Count(0))
-            .copied()
-            .map_or(StepOperatorFilter::Any, StepOperatorFilter::Exact);
+        let first_op = match selector.operators.get(&Count(0)) {
+            Some(&op) => StepOperatorFilter::Exact(op),
+            None => StepOperatorFilter::Any,
+        };
         let root_site = graph.sites.get(root.0).ok_or(WalkError::Library)?;
         let first_op_ok = match first_op {
             StepOperatorFilter::Any => true,
@@ -97,14 +71,13 @@ impl SelectorMatcher {
         if root_site.kind != FlowKind::Kind(first_kind) || !first_op_ok {
             return Ok(());
         }
-        self.matched.push(root.0);
+        self.matched.push(SiteIndex(root.0));
         for (offset, &kind) in selector.kinds.iter().skip(1).enumerate() {
-            let step = offset + 1;
-            let expected_op = selector
-                .operators
-                .get(&step.into())
-                .copied()
-                .map_or(StepOperatorFilter::Any, StepOperatorFilter::Exact);
+            let step = Count(offset + 1);
+            let expected_op = match selector.operators.get(&step) {
+                Some(&op) => StepOperatorFilter::Exact(op),
+                None => StepOperatorFilter::Any,
+            };
             self.expand_children(graph, kind, expected_op)?;
             if self.matched.is_empty() {
                 return Ok(());
@@ -117,7 +90,7 @@ impl SelectorMatcher {
             {
                 continue;
             }
-            let node = graph.sites.get(site_idx).ok_or(WalkError::Library)?;
+            let node = graph.sites.get(site_idx.0).ok_or(WalkError::Library)?;
             let occurrence = if selector.kinds.len() == 1 {
                 node
             } else {
@@ -128,13 +101,13 @@ impl SelectorMatcher {
             } else {
                 occurrence.block
             };
-            self.events.push((
-                event_block,
-                EndOrderedSpan {
+            self.events.push(BlockEvent {
+                block: event_block,
+                span: EndOrderedSpan {
                     end: occurrence.span.end,
                     start: occurrence.span.start,
                 },
-            ));
+            });
         }
         Ok(())
     }
@@ -151,21 +124,23 @@ impl SelectorMatcher {
             self.next_matched.shrink_to(MATCH_SCRATCH_RETAIN_CAP);
         }
         for &parent_idx in &self.matched {
-            let parent = graph.sites.get(parent_idx).ok_or(WalkError::Library)?;
+            let parent = graph.sites.get(parent_idx.0).ok_or(WalkError::Library)?;
             self.next_matched.extend(
                 graph
                     .sites
                     .iter()
                     .enumerate()
-                    .skip(parent_idx + 1)
+                    .skip(parent_idx.0 + 1)
                     .take_while(|(_, node)| node.span.start < parent.span.end)
                     .filter_map(|(idx, node)| {
                         let op_ok = match expected_op {
                             StepOperatorFilter::Any => true,
                             StepOperatorFilter::Exact(op) => node.operator == op,
                         };
-                        (node.parent.0 == parent_idx && node.kind == FlowKind::Kind(kind) && op_ok)
-                            .then_some(idx)
+                        (node.parent.0 == parent_idx.0
+                            && node.kind == FlowKind::Kind(kind)
+                            && op_ok)
+                            .then_some(SiteIndex(idx))
                     }),
             );
         }

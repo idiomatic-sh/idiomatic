@@ -1,5 +1,11 @@
-//! Unit and contract tests for `SyntaxTreeCssparserAdapter`.
+//! Unit, contract, and laziness/bounded-storage probe tests for `SyntaxTreeCssparserTreeAdapter`.
 
+use super::adapter::{CssSessionService, SyntaxTreeCssparserTreeAdapter};
+use super::constants::{
+    SOFT_CAP_EXPR_DELIMS, SOFT_CAP_EXPR_KEY_BYTES, SOFT_CAP_EXPR_KEY_SLOTS, SOFT_CAP_NODES,
+    SOFT_CAP_TEXT_BYTES,
+};
+use super::types::{CloseDelim, CssNodeRecord, CssStorage, ExprKeyScratch, OpenFrame};
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
@@ -7,23 +13,38 @@ use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token as Lexeme;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use crate::outbound::syntax_tree::types::CssSessionState;
+use core::sync::atomic::{AtomicUsize, Ordering};
+use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, PreorderVisitorServicePort, PreorderWalkServicePort as _,
-    SyntaxTreeServicePort,
+    PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    FactBytesMatch, FieldChild, NodeFacts, NodeInterest, NodeOperator, TokenSelection, WalkDecision,
+    FieldChild, NodeFacts, NodeInterest, NodeOperator, SyntaxFactBytesView, TokenSelection,
+    WalkDecision,
 };
-use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::schema_test::{
+    self as provider_contract, ProviderContractSpec, ProviderTelemetryProbe, StorageTelemetry,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::types::{
+    ProviderIdentity, TreeSessionContext,
+};
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{
-    ByteSpan, FieldCode, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty,
+    ByteSpan, FieldCode, Flag, Instruments, KindBits, MeasurementCount, NameText, Offset,
+    OutcomeName, PointName, SyntaxAcceptance, SyntaxProperty,
 };
+use std::sync::Arc;
 
 #[derive(Default)]
 struct InspectConsumer {
@@ -217,60 +238,17 @@ where
     P: SyntaxTreeOutboundPort,
 {
     let mut storage = adapter.storage();
-    let mut session = P::Session::from((adapter, consumer, &mut storage));
+    let mut session = P::Session::from((
+        adapter,
+        CssSessionState {
+            consumer,
+            storage: &mut storage,
+        },
+    ));
     session.open_tree(
         NameText::from("style.css"),
         ByteSlice::from(source.as_bytes()),
     )
-}
-
-type Input = &'static str;
-type Value = (&'static str, usize, usize);
-type Failure = WalkError;
-
-const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("parses_css_rules_declarations_functions_units_and_comments"),
-    word: Word::Succeeds,
-    input: || {
-        "/* top */\n\
-         a[href=\"x\"] { margin: 1.23456rem !important; color: rgb(1, 2, 3); }\n\
-         @media (min-width: 10px) { /* inner */ .btn { padding: 0px; } }\n"
-    },
-    expect: Expect::Value((
-        "margin,color,padding|rgb|media|rem,px|1.23456,0",
-        1_usize,
-        2_usize,
-    )),
-}];
-
-fn subject(source: Input) -> Result<Value, Failure> {
-    let adapter = super::factory::new(QuietKit);
-    let mut consumer = InspectConsumer::default();
-    let status = open_inspect(&adapter, &mut consumer, source)?;
-    assert_eq!(status, SyntaxAcceptance::Accepted);
-    assert_eq!(
-        consumer.simple_block_ops,
-        vec![
-            syntax_types::kind_bits(Kind::Token(Lexeme::LeftSquare)),
-            syntax_types::kind_bits(Kind::Token(Lexeme::LeftParenthesis)),
-        ]
-    );
-    let summary = format!(
-        "{}|{}|{}|{}|{}",
-        consumer.decl_names.join(","),
-        consumer.fn_names.join(","),
-        consumer.at_names.join(","),
-        consumer.dim_units.join(","),
-        consumer.dim_digits.join(","),
-    );
-    let leaked: &'static str = Box::leak(summary.into_boxed_str());
-    Ok((leaked, consumer.important_count, consumer.comments.len()))
-}
-
-#[test]
-fn succeeds() {
-    crate::outbound::syntax_tree::fixtures::contract::check(&super::factory::new(QuietKit));
-    cases::run(CASES, Word::Succeeds, subject);
 }
 
 struct ExprKeyReuseConsumer {
@@ -322,35 +300,28 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ExprKeyReuseWalk<'_, T> {
         }
         for &node in &decl_nodes {
             let owned = self.1.fact(node, SyntaxProperty::ExpressionKey)?;
-            let matched = self
-                .1
-                .with_fact_bytes(node, SyntaxProperty::ExpressionKey, |bytes| {
+            let matched = self.1.fact_bytes(node, SyntaxProperty::ExpressionKey)?;
+            match (SyntaxFactBytesView::from(&matched), owned) {
+                (SyntaxFactBytesView::Bytes(bytes), SyntaxValue::Expression(expr_key)) => {
+                    let raw = <&[u8]>::from(bytes);
                     let text =
-                        core::str::from_utf8(bytes).map_or_else(|_| String::new(), str::to_owned);
-                    (text, bytes.as_ptr().addr())
-                })?;
-            match (matched, owned) {
-                (FactBytesMatch::Found((text, ptr)), SyntaxValue::Expression(expr_key)) => {
+                        core::str::from_utf8(raw).map_or_else(|_| String::new(), str::to_owned);
                     assert_eq!(text.as_str(), expr_key.shape.as_ref());
-                    self.0.observed.push((text, ptr));
+                    self.0.observed.push((text, raw.as_ptr().addr()));
                 }
                 _ => {
-                    panic!("expected matching ExpressionKey from both fact() and with_fact_bytes()")
+                    panic!("expected matching ExpressionKey from both fact() and fact_bytes()")
                 }
             }
         }
         if let (Some(&first), Some(&second)) = (decl_nodes.first(), decl_nodes.get(1)) {
-            let nested = self
-                .1
-                .with_fact_bytes(first, SyntaxProperty::ExpressionKey, |lhs| {
-                    self.1
-                        .with_fact_bytes(second, SyntaxProperty::ExpressionKey, |rhs| {
-                            (lhs.to_vec(), rhs.to_vec())
-                        })
-                })?;
-            if let FactBytesMatch::Found(Ok(FactBytesMatch::Found((lhs, rhs)))) = nested
-                && lhs == b"rgb(1, 2, 3)"
-                && rhs == b"10px 20px"
+            let lhs_fact = self.1.fact_bytes(first, SyntaxProperty::ExpressionKey)?;
+            let rhs_fact = self.1.fact_bytes(second, SyntaxProperty::ExpressionKey)?;
+            if let (SyntaxFactBytesView::Bytes(lhs), SyntaxFactBytesView::Bytes(rhs)) = (
+                SyntaxFactBytesView::from(&lhs_fact),
+                SyntaxFactBytesView::from(&rhs_fact),
+            ) && <&[u8]>::from(lhs) == b"rgb(1, 2, 3)"
+                && <&[u8]>::from(rhs) == b"10px 20px"
             {
                 self.0.reentrant_ok = Flag::Raised;
             }
@@ -359,9 +330,191 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ExprKeyReuseWalk<'_, T> {
     }
 }
 
-#[test]
-fn expression_key_with_fact_bytes_reuses_worker_scratch_across_queries_and_files() {
-    let adapter = super::adapter::SyntaxTreeCssparserTreeAdapter::new(QuietKit);
+#[derive(Clone)]
+struct LazyCountingKit(Arc<AtomicUsize>);
+
+impl Instruments for LazyCountingKit {
+    type Start = ();
+
+    fn enter(&self, point: PointName) -> Self::Start {
+        let leaf = <&str>::from(point).rsplit('.').next();
+        if matches!(leaf, Some("comments" | "tokens")) {
+            let prev = self.0.fetch_add(1_usize, Ordering::Relaxed);
+            assert!(prev < usize::MAX);
+        }
+    }
+
+    fn leave(&self, (): Self::Start, _: &[MeasurementCount]) {}
+
+    fn outcome(&self, _: PointName, _: OutcomeName) {}
+}
+
+struct CssAdapterProvider<P>(P);
+
+struct CssProbeSession<'a, P: SyntaxTreeOutboundPort, C: TreeConsumerServicePort + 'a>(
+    P::Session<'a, C>,
+);
+
+impl<'a, P: SyntaxTreeOutboundPort, C: TreeConsumerServicePort + 'a>
+    From<(
+        &'a CssAdapterProvider<P>,
+        TreeSessionContext<'a, C, P::Storage>,
+    )> for CssProbeSession<'a, P, C>
+{
+    fn from(
+        (provider, context): (
+            &'a CssAdapterProvider<P>,
+            TreeSessionContext<'a, C, P::Storage>,
+        ),
+    ) -> Self {
+        Self(P::Session::from((
+            &provider.0,
+            CssSessionState {
+                consumer: context.consumer,
+                storage: context.storage,
+            },
+        )))
+    }
+}
+
+impl<P: SyntaxTreeOutboundPort, C: TreeConsumerServicePort> SyntaxTreeSessionServicePort
+    for CssProbeSession<'_, P, C>
+{
+    fn open_tree(
+        &mut self,
+        file: NameText<'_>,
+        source: ByteSlice<'_>,
+    ) -> Result<SyntaxAcceptance, WalkError> {
+        self.0.open_tree(file, source)
+    }
+}
+
+impl<P: SyntaxTreeOutboundPort> SyntaxTreeProviderServicePort for CssAdapterProvider<P> {
+    type Storage = P::Storage;
+
+    fn storage(&self) -> Self::Storage {
+        self.0.storage()
+    }
+
+    fn grammar(&self) -> WalkVocabulary {
+        let mut vocab = WalkVocabulary::empty();
+        vocab.kinds.0.push(NameText::from("stylesheet"));
+        vocab
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        self.0.capabilities()
+    }
+
+    fn provider_identity(&self) -> ProviderIdentity {
+        ProviderIdentity::from(self.0.provider_identity())
+    }
+
+    type Session<'a, C: TreeConsumerServicePort + 'a>
+        = CssProbeSession<'a, P, C>
+    where
+        Self: 'a;
+}
+
+struct CssStorageProbe {
+    lazy_calls: Arc<AtomicUsize>,
+    cap_bytes: usize,
+}
+
+impl ProviderTelemetryProbe<CssStorage> for CssStorageProbe {
+    fn sample(&self, storage: &CssStorage) -> StorageTelemetry {
+        let mut retained_bytes = storage
+            .nodes
+            .capacity()
+            .saturating_mul(size_of::<CssNodeRecord>())
+            .saturating_add(storage.decoded_text.0.capacity())
+            .saturating_add(
+                storage
+                    .open_stack
+                    .capacity()
+                    .saturating_mul(size_of::<OpenFrame>()),
+            )
+            .saturating_add(
+                storage
+                    .diagnostics
+                    .capacity()
+                    .saturating_mul(size_of::<ByteSpan>()),
+            )
+            .saturating_add(
+                storage
+                    .expr_key_pool
+                    .capacity()
+                    .saturating_mul(size_of::<ExprKeyScratch>()),
+            );
+        for scratch in &storage.expr_key_pool {
+            retained_bytes = retained_bytes
+                .saturating_add(scratch.buf.0.capacity())
+                .saturating_add(
+                    scratch
+                        .delims
+                        .capacity()
+                        .saturating_mul(size_of::<CloseDelim>()),
+                );
+        }
+        StorageTelemetry {
+            retained_bytes,
+            lazy_pass_calls: self.lazy_calls.load(Ordering::Relaxed),
+        }
+    }
+
+    fn max_retained_after_tiny(&self) -> usize {
+        self.cap_bytes
+    }
+}
+
+/// Scenarios exercised on `SyntaxTreeCssparserTreeAdapter`.
+#[derive(Clone, Copy)]
+enum Scenario {
+    /// Parse rules, declarations, functions, units, `!important`, and comments.
+    ParseCss(&'static str),
+    /// Reuse worker-local expression-key normalization scratch across queries and files.
+    ExprKeyScratchReuse,
+    /// Verify laziness and bounded worker storage under telemetry probing.
+    ProbedLazinessAndBoundedStorage,
+}
+
+type Input = Scenario;
+type Value = (&'static str, usize, usize);
+type Failure = WalkError;
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("parses_css_rules_declarations_functions_units_and_comments"),
+        word: Word::Succeeds,
+        input: || {
+            Scenario::ParseCss(
+                "/* top */\n\
+                 a[href=\"x\"] { margin: 1.23456rem !important; color: rgb(1, 2, 3); }\n\
+                 @media (min-width: 10px) { /* inner */ .btn { padding: 0px; } }\n",
+            )
+        },
+        expect: Expect::Value((
+            "margin,color,padding|rgb|media|rem,px|1.23456,0",
+            1_usize,
+            2_usize,
+        )),
+    },
+    Case {
+        name: CaseName("expression_key_with_fact_bytes_reuses_worker_scratch"),
+        word: Word::Succeeds,
+        input: || Scenario::ExprKeyScratchReuse,
+        expect: Expect::Value(("ok", 3_usize, 2_usize)),
+    },
+    Case {
+        name: CaseName("css_adapter_satisfies_probed_laziness_and_bounded_storage"),
+        word: Word::Succeeds,
+        input: || Scenario::ProbedLazinessAndBoundedStorage,
+        expect: Expect::Value(("ok", 0_usize, 0_usize)),
+    },
+];
+
+fn run_expr_key_reuse() -> Result<Value, Failure> {
+    let adapter = SyntaxTreeCssparserTreeAdapter::new(QuietKit);
     let mut storage = adapter.storage();
     let css_a =
         "a { color: rgb(1, /* c */ 2, 3) !important; margin: 10px   20px; padding: 4px; }\n";
@@ -371,37 +524,117 @@ fn expression_key_with_fact_bytes_reuses_worker_scratch_across_queries_and_files
         observed: Vec::new(),
         reentrant_ok: Flag::Lowered,
     };
-    let status_a =
-        super::adapter::CssSessionService::from((&adapter, &mut consumer_a, &mut storage))
-            .open_tree(NameText::from("a.css"), ByteSlice::from(css_a.as_bytes()));
-    assert_eq!(status_a, Ok(SyntaxAcceptance::Accepted));
+    let status_a = CssSessionService::from((
+        &adapter,
+        CssSessionState {
+            consumer: &mut consumer_a,
+            storage: &mut storage,
+        },
+    ))
+    .open_tree(NameText::from("a.css"), ByteSlice::from(css_a.as_bytes()))?;
+    assert_eq!(status_a, SyntaxAcceptance::Accepted);
     assert_eq!(consumer_a.reentrant_ok, Flag::Raised);
     assert_eq!(consumer_a.observed.len(), 3_usize);
     assert!(!storage.expr_key_pool.is_empty());
-    let cap_after_a = storage.expr_key_pool[0].buf.capacity();
-    let ptr_after_a = storage.expr_key_pool[0].buf.as_ptr();
+    let cap_after_a = storage.expr_key_pool[0].buf.0.capacity();
+    let ptr_after_a = storage.expr_key_pool[0].buf.0.as_ptr();
     assert!(cap_after_a >= 16_usize);
 
-    // Steady-state reuse across a second file on the same worker storage keeps the pooled buffer.
     let mut consumer_b = ExprKeyReuseConsumer {
         observed: Vec::new(),
         reentrant_ok: Flag::Lowered,
     };
-    let status_b =
-        super::adapter::CssSessionService::from((&adapter, &mut consumer_b, &mut storage))
-            .open_tree(NameText::from("b.css"), ByteSlice::from(css_b.as_bytes()));
-    assert_eq!(status_b, Ok(SyntaxAcceptance::Accepted));
+    let status_b = CssSessionService::from((
+        &adapter,
+        CssSessionState {
+            consumer: &mut consumer_b,
+            storage: &mut storage,
+        },
+    ))
+    .open_tree(NameText::from("b.css"), ByteSlice::from(css_b.as_bytes()))?;
+    assert_eq!(status_b, SyntaxAcceptance::Accepted);
     assert_eq!(consumer_b.observed.len(), 2_usize);
     assert_eq!(consumer_b.observed[0].0, "1px solid #fff");
     assert_eq!(consumer_b.observed[1].0, "calc(100% - 2px)");
     assert!(!storage.expr_key_pool.is_empty());
     assert!(storage.expr_key_pool.len() <= 2_usize);
-    // The pooled scratch buffer must be reused in place without reallocating on smaller strings.
     assert!(
         storage
             .expr_key_pool
             .iter()
-            .any(|slot| slot.buf.as_ptr() == ptr_after_a && slot.buf.capacity() == cap_after_a),
+            .any(|slot| slot.buf.0.as_ptr() == ptr_after_a && slot.buf.0.capacity() == cap_after_a),
         "expected worker expr_key scratch buffer to be reused across files without reallocation"
     );
+    Ok(("ok", consumer_a.observed.len(), consumer_b.observed.len()))
+}
+
+fn run_probed_laziness() -> Value {
+    let lazy_calls = Arc::new(AtomicUsize::new(0_usize));
+    let adapter = SyntaxTreeCssparserTreeAdapter::new(LazyCountingKit(Arc::clone(&lazy_calls)));
+    let provider = CssAdapterProvider(adapter);
+    let cap_bytes = SOFT_CAP_NODES
+        .saturating_mul(size_of::<CssNodeRecord>())
+        .saturating_add(SOFT_CAP_TEXT_BYTES)
+        .saturating_add(64_usize.saturating_mul(size_of::<OpenFrame>()))
+        .saturating_add(64_usize.saturating_mul(size_of::<ByteSpan>()))
+        .saturating_add(SOFT_CAP_EXPR_KEY_SLOTS.saturating_mul(size_of::<ExprKeyScratch>()))
+        .saturating_add(SOFT_CAP_EXPR_KEY_SLOTS.saturating_mul(SOFT_CAP_EXPR_KEY_BYTES))
+        .saturating_add(
+            SOFT_CAP_EXPR_KEY_SLOTS
+                .saturating_mul(SOFT_CAP_EXPR_DELIMS)
+                .saturating_mul(size_of::<CloseDelim>()),
+        );
+    let probe = CssStorageProbe {
+        lazy_calls,
+        cap_bytes,
+    };
+    provider_contract::check_provider_invariants_with_probe(
+        &provider,
+        ProviderContractSpec {
+            file: "style.css",
+            tiny: "a { color: red; }\n",
+            prefix: "",
+            unit: "/* note */\n.box { margin: 10px; color: rgb(1, 2, 3); }\n",
+            separator: "\n",
+            suffix: "",
+        },
+        &probe,
+    );
+    ("ok", 0_usize, 0_usize)
+}
+
+fn subject(scenario: Input) -> Result<Value, Failure> {
+    match scenario {
+        Scenario::ParseCss(source) => {
+            let adapter = super::factory::new(QuietKit);
+            let mut consumer = InspectConsumer::default();
+            let status = open_inspect(&adapter, &mut consumer, source)?;
+            assert_eq!(status, SyntaxAcceptance::Accepted);
+            assert_eq!(
+                consumer.simple_block_ops,
+                vec![
+                    syntax_types::kind_bits(Kind::Token(Lexeme::LeftSquare)),
+                    syntax_types::kind_bits(Kind::Token(Lexeme::LeftParenthesis)),
+                ]
+            );
+            let summary = format!(
+                "{}|{}|{}|{}|{}",
+                consumer.decl_names.join(","),
+                consumer.fn_names.join(","),
+                consumer.at_names.join(","),
+                consumer.dim_units.join(","),
+                consumer.dim_digits.join(","),
+            );
+            let leaked: &'static str = Box::leak(summary.into_boxed_str());
+            Ok((leaked, consumer.important_count, consumer.comments.len()))
+        }
+        Scenario::ExprKeyScratchReuse => run_expr_key_reuse(),
+        Scenario::ProbedLazinessAndBoundedStorage => Ok(run_probed_laziness()),
+    }
+}
+
+#[test]
+fn succeeds() {
+    crate::outbound::syntax_tree::fixtures::contract::check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, subject);
 }

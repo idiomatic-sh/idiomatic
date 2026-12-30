@@ -10,69 +10,38 @@ use oxc_ast::ast::{
 };
 use oxc_ast::{AstKind, AstType};
 use oxc_cfg::BlockNodeId;
-use oxc_parser::ParserReturn;
 use oxc_regular_expression::Options;
-use oxc_semantic::{Semantic, SymbolId};
+use oxc_semantic::{Scoping, Semantic, SymbolId};
 use oxc_span::Span;
-use rustc_hash::FxHashMap;
 use ryo_language::author::concepts::decoded::types::FloatBits;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    BindingAccess, CharacterEscape, FlowEdge, FlowRegion, PatternClass, PatternReference,
-    PatternSequence, PatternStatus,
+    BindingAccess, CharacterEscape, FlowEdge, PatternClass, PatternReference, PatternSequence,
+    PatternStatus,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, NodeInterest, SiblingEdges};
-use ryo_language::{ByteSpan, Count, FieldCode, Flag, Offset, PointName};
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeInterest, SemanticEdge, SiblingEdges};
+use ryo_language::{ByteSpan, Count, FieldCode, Flag, KindBits, Offset, PointName};
 use strum::EnumCount as _;
 
-/// Reusable non-`'ast` worker-local buffers retained and capped across files.
-pub(crate) struct OxcTreeScratch {
-    /// Bounded reusable UTF-8 scratch buffer for `QualifiedName`, `StaticName`, and `BindingTarget`.
-    pub text_scratch: String,
-    /// Memoized per-symbol read/write totals for the active `Scoping`.
-    pub access_counts: AccessCounts,
-    /// Sorted non-empty child byte ranges for `push_node_tokens`.
-    pub child_spans: Vec<OxcSpanBounds>,
-    /// Contextual lexical refinement ranges for `push_node_tokens`.
-    pub contexts: Vec<ContextRange>,
-    /// Comment and hashbang trivia buffer for `push_node_tokens`.
-    pub trivia: Vec<TriviaEntry>,
-    /// Memoized `ExpressionPure` verdicts keyed by arena address.
-    pub pure_cache: FxHashMap<Address, OxcExpressionEffect>,
-    /// Per-node parsed regular-expression cache keyed by `(AstType, Address)`.
-    pub regex_cache: FxHashMap<NodeKey, CachedPattern>,
-    /// Per-region lazy projected `FlowRegion` cache keyed by entry `NodeIdx`.
-    pub flow_regions: FxHashMap<NodeIdx, FlowRegion>,
-}
-
-/// Reusable per-worker Oxc parser arena and scratch buffers capped across files.
-pub(crate) struct OxcTreeStorage {
-    /// Arena reset and capped after every file parse.
-    pub allocator: Allocator,
-    /// Worker-local non-`'ast` buffers reused across files.
-    pub scratch: OxcTreeScratch,
-}
+/// Bounded reusable UTF-8 scratch buffer for `QualifiedName`, `StaticName`, and `BindingTarget`.
+pub(super) struct TextScratch(pub String);
 
 /// Borrowed UTF-8 source text slice.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
 pub(super) struct SourceText<'a>(pub &'a str);
+
+/// Exact single-token classification for an opaque leaf AST node.
+#[derive(Clone, Copy)]
+pub(super) enum LeafTokenKind {
+    /// Leaf emits exactly one lexical token of this kind spanning the node's byte range.
+    Exact(Kind),
+    /// Leaf is not an opaque single-token node (requires child/gap token scanning).
+    General,
+}
 
 /// Owned UTF-8 regular-expression flags text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct OwnedFlags(pub String);
-
-/// Dense index into `ImportTable::modules` for O(1) shared module-specifier lookup.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct ModuleSpecId(pub u32);
-
-/// Shared-prefix ES import table (`O(K + L)` memory, pure AST, zero `oxc_semantic` dependency).
-pub(super) struct ImportTable<'ast> {
-    /// Deduplicated module specifier slices borrowed directly from the Oxc arena.
-    pub modules: Vec<&'ast str>,
-    /// Flat pool of import specifier entries.
-    pub entries: Vec<super::passes::imports::ImportTarget<'ast>>,
-    /// Head entry index in `entries` keyed by local identifier name.
-    pub by_name: FxHashMap<&'ast str, u32>,
-}
 
 /// Precomputed `OperatorTag` storage (`u16::MAX` = `Absent`, else `KindBits(raw)`).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -116,15 +85,15 @@ pub(super) struct LocalBlockIdx(pub usize);
 
 /// Byte position inside the source file.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct BytePos(pub u32);
+pub(super) struct OxcBytePos(pub u32);
 
 /// Half-open byte span `[start, end)` inside the source file.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct OxcSpanBounds {
     /// Inclusive start byte offset.
-    pub start: BytePos,
+    pub start: OxcBytePos,
     /// Exclusive end byte offset.
-    pub end: BytePos,
+    pub end: OxcBytePos,
 }
 
 /// Priority rank for contextual token overrides on identical spans.
@@ -304,30 +273,14 @@ impl Hash for OxcNode<'_> {
     }
 }
 
-/// Borrowed inputs used to construct a live read-only `OxcTreeReader`.
-pub(super) struct OxcTreeInput<'ast, I, D> {
-    /// Parsed Oxc program and optional tokens.
-    pub parsed: &'ast ParserReturn<'ast>,
-    /// Live Oxc arena (used for regex ASTs when queried).
-    pub arena: &'ast Allocator,
-    /// Validated UTF-8 source text.
-    pub source: SourceText<'ast>,
-    /// Source byte length.
-    pub source_len: Offset,
-    /// Sound absent-node bitmask fused into `early_syntax::collect`.
-    pub absent_nodes: KindMask,
-    /// Disjoint recorder.
-    pub instruments: &'ast I,
-    /// Numeric literal exactness decoder.
-    pub decoder: &'ast D,
-    /// Worker-local reusable non-`'ast` scratch buffers lent for this file walk.
-    pub scratch: &'ast mut OxcTreeScratch,
-}
-
 /// Disjoint measurement points owned by the Oxc tree adapter.
 pub(super) enum OxcTreePoint {
     /// Per-worker storage allocation.
     Storage,
+    /// Provider capabilities projection.
+    Capabilities,
+    /// Provider identity projection.
+    Identity,
     /// File path dialect resolution.
     Dialect,
     /// Source parsing into the reusable Oxc arena.
@@ -347,6 +300,12 @@ impl From<OxcTreePoint> for PointName {
         match point {
             OxcTreePoint::Storage => {
                 concat!(module_path!(), stringify!(.), stringify!(storage)).into()
+            }
+            OxcTreePoint::Capabilities => {
+                concat!(module_path!(), stringify!(.), stringify!(capabilities)).into()
+            }
+            OxcTreePoint::Identity => {
+                concat!(module_path!(), stringify!(.), stringify!(identity)).into()
             }
             OxcTreePoint::Dialect => {
                 concat!(module_path!(), stringify!(.), stringify!(dialect)).into()
@@ -558,6 +517,20 @@ pub(super) struct CachedItem<K> {
     pub key: K,
 }
 
+/// Unicode scalar code point value stored in a parsed regex character item.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub(super) struct CodePoint(pub u32);
+
+/// Parsed regex character escape paired with its Unicode code point.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct PatternCharEntry {
+    /// Escape classification of the regex character.
+    pub escape: CharacterEscape,
+    /// Unicode code point of the character.
+    pub code_point: CodePoint,
+}
+
 /// Cached regex parse outcome per carrier node.
 pub(super) struct CachedPattern {
     /// Static vs dynamic body marker so dynamic bodies never fabricate `PatternStatus::Valid`.
@@ -567,7 +540,7 @@ pub(super) struct CachedPattern {
     /// Decoded flags text.
     pub flags: OwnedFlags,
     /// Parsed character items.
-    pub characters: Box<[CachedItem<(CharacterEscape, u32)>]>,
+    pub characters: Box<[CachedItem<PatternCharEntry>]>,
     /// Parsed character-class items.
     pub classes: Box<[CachedItem<PatternClass>]>,
     /// Parsed backreference items.
@@ -638,10 +611,39 @@ pub(super) enum FieldFilter {
     Only(FieldCode),
 }
 
+/// Pre-classified enter/leave frame for iterative preorder traversal with zero AST-depth recursion.
+pub(super) enum WalkFrame<'ast> {
+    /// Terminal leaf node interested in `visit_leaf`.
+    VisitLeaf(OxcNode<'ast>),
+    /// Non-leaf node interested in `enter` / `leave`.
+    EnterBranch(OxcNode<'ast>),
+    /// Non-leaf ancestor node interested in `enter_ancestor` / `leave`.
+    EnterAncestor {
+        /// Borrowed AST node handle.
+        node: OxcNode<'ast>,
+        /// Precomputed vocabulary kind bits.
+        kind: KindBits,
+    },
+    /// Non-leaf node skipped by visitor callbacks whose descendants must still be visited.
+    Descend(OxcNode<'ast>),
+    /// Post-order notification closing an entered non-leaf `OxcNode`.
+    Leave(OxcNode<'ast>),
+    /// Post-order notification closing a `DescendStructuralOnly` non-leaf `OxcNode`.
+    LeaveStructural(OxcNode<'ast>),
+}
+
+/// Concrete zero-trait destination for child enumeration.
+pub(super) enum ChildSink<'a, 'ast> {
+    /// Append direct children into a caller-provided node vector.
+    Nodes(&'a mut Vec<OxcNode<'ast>>),
+    /// Append pre-classified frames onto the iterative preorder walk stack.
+    Frames(&'a mut Vec<WalkFrame<'ast>>),
+}
+
 /// Zero-overhead plain data output buffer for child enumeration.
-pub(super) struct ChildCollector<'a, S> {
-    /// Destination child sink (vector or direct preorder walker).
-    pub out: &'a mut S,
+pub(super) struct ChildCollector<'a, 'ast> {
+    /// Destination child sink (vector or iterative preorder frame stack).
+    pub out: ChildSink<'a, 'ast>,
     /// Optional preorder interest pruning table.
     pub interest: InterestFilter<'a>,
     /// Field selection filter for emitted children.
@@ -733,7 +735,7 @@ pub(super) struct SemanticEdgeQuery<'ast> {
     /// Source byte length.
     pub source_len: Offset,
     /// Target semantic edge (`Declaration` or `Shadowed`).
-    pub edge: ryo_language::walk::concepts::syntax_tree::schema::SemanticEdge,
+    pub edge: SemanticEdge,
     /// Whether to populate the ancestor chain vector.
     pub track_ancestors: Flag,
 }
@@ -742,7 +744,7 @@ pub(super) struct SemanticEdgeQuery<'ast> {
 #[derive(Clone, Copy)]
 pub(super) struct ResolveCtx<'a, 'ast> {
     /// Active scoping table.
-    pub scopes: &'a oxc_semantic::Scoping,
+    pub scopes: &'a Scoping,
     /// Program root node.
     pub root: OxcNode<'ast>,
     /// Source byte length.
@@ -770,5 +772,5 @@ pub(super) enum ScopingRef<'a> {
     /// Program is empty and has no scoping table.
     Absent,
     /// Active scoping table ready for O(1) symbol/reference queries.
-    Present(&'a oxc_semantic::Scoping),
+    Present(&'a Scoping),
 }

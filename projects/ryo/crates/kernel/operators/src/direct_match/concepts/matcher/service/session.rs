@@ -1,12 +1,14 @@
 //! Unified `Seal` quantifier state machine (`AxisSession`).
 
-use super::super::types::{
-    AncDelta, AxisEval, AxisSession, AxisStep, Cand, CollectKeysBase, EndFrame, MatchFlow, PcPos,
-    RegIdx, SnapEnd, SubLen,
+use super::super::interface::MatcherServicePort;
+use super::super::schema::{
+    AncDelta, AxisStep, CollectKeysBase, EndFrame, MatchFlow, MatchLimit, PcPos, RegIdx, SnapEnd,
+    SubLen,
 };
-use super::MatcherCore;
+use super::super::types::{AxisEval, AxisSession, Cand};
+use super::MatcherSessionService;
+use crate::direct_match::concepts::program_ir::schema::AncKindsRef;
 use crate::direct_match::concepts::vm_ir::schema::AxisExec;
-use crate::direct_match::schema::internal::AncKindsRef;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{Count, Flag};
@@ -20,12 +22,12 @@ impl AxisSession {
             AxisExec::ProbeAbsent => return AxisStep::Abort,
             AxisExec::ProbeExists => return AxisStep::Done,
             AxisExec::ProbeCount(limit)
-                if count_exceeds(self.cand_count.0, limit) == Flag::Raised =>
+                if count_exceeds(self.cand_count, MatchLimit(limit)) == Flag::Raised =>
             {
                 return AxisStep::Abort;
             }
             AxisExec::ProbeMoreThan(limit)
-                if count_exceeds(self.cand_count.0, limit) == Flag::Raised =>
+                if count_exceeds(self.cand_count, MatchLimit(limit)) == Flag::Raised =>
             {
                 return AxisStep::Done;
             }
@@ -57,34 +59,29 @@ impl AxisSession {
     }
 }
 
-/// Test whether `count` strictly exceeds a `u32` cardinality bound without `as` casts.
+/// Test whether `count` strictly exceeds a `MatchLimit` cardinality bound without `as` casts.
 #[inline]
-fn count_exceeds(count: usize, limit: u32) -> Flag {
-    if usize::try_from(limit).is_ok_and(|bound| count > bound) {
+fn count_exceeds(count: Count, limit: MatchLimit) -> Flag {
+    if usize::try_from(limit.0).is_ok_and(|bound| count.0 > bound) {
         Flag::Raised
     } else {
         Flag::Lowered
     }
 }
 
-/// Test whether `count` equals a `u32` cardinality bound without `as` casts.
+/// Test whether `count` equals a `MatchLimit` cardinality bound without `as` casts.
 #[inline]
-fn count_equals(count: usize, limit: u32) -> Flag {
-    if usize::try_from(limit).is_ok_and(|bound| count == bound) {
+fn count_equals(count: Count, limit: MatchLimit) -> Flag {
+    if usize::try_from(limit.0).is_ok_and(|bound| count.0 == bound) {
         Flag::Raised
     } else {
         Flag::Lowered
     }
 }
 
-/// Borrowed execution stage for `session.rs`.
-pub(super) struct SessionStage<'m, S> {
-    /// Borrowed matcher session service.
-    pub(super) svc: &'m mut S,
-}
-
-impl<T> SessionStage<'_, MatcherCore<'_, T>>
+impl<Owner, T> MatcherSessionService<'_, Owner, T>
 where
+    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
     /// Initialize a new `AxisSession` frame at instruction `pc`.
@@ -95,24 +92,27 @@ where
         pc: Count,
         sub_len: SubLen,
         exec: AxisExec,
-    ) -> AxisSession {
+    ) -> Result<AxisSession, WalkError> {
         let cont_pc = pc.0 + usize::from(sub_len.0);
-        let saved_anc_counts = self.svc.state.save_anc_counts();
-        AxisSession {
+        let Ok(end_raw) = u16::try_from(cont_pc.saturating_sub(1)) else {
+            return Err(WalkError::Library);
+        };
+        let saved_anc_counts = self.state.save_anc_counts();
+        Ok(AxisSession {
             dst: Count(usize::from(dst.0)),
             sub_pc: Count(pc.0 + 1),
             cont_pc: Count(cont_pc),
-            end_pc: PcPos(u16::try_from(cont_pc.saturating_sub(1)).unwrap_or(u16::MAX)),
+            end_pc: PcPos(end_raw),
             exec,
-            saved_slots: Count(self.svc.state.slots.len()),
-            saved_anc_pool: Count(self.svc.state.anc_pool.len()),
+            saved_slots: self.state.slots.len(),
+            saved_anc_pool: Count(self.state.anc_pool.len()),
             saved_anc_counts,
             cand_count: Count(0),
-            snap_base_slots: Count(self.svc.state.snap_slots.len()),
-            snap_base_ends: Count(self.svc.state.snap_ends.len()),
+            snap_base_slots: Count(self.state.snap_slots.len()),
+            snap_base_ends: Count(self.state.snap_ends.len()),
             anc_delta: AncDelta::Unchanged,
             key_pushed: Flag::Lowered,
-        }
+        })
     }
 
     /// Evaluate one candidate under a `Probe*` quantifier frame.
@@ -120,27 +120,25 @@ where
     fn step_cand_probe(
         &mut self,
         axis: &mut AxisEval<'_, '_, '_, T::Node>,
-        depth: usize,
+        depth: Count,
     ) -> Result<AxisStep, WalkError> {
-        let cand_anc_pool = self.svc.state.anc_pool.len();
+        let cand_anc_pool = Count(self.state.anc_pool.len());
         let frame_slot = self
-            .svc
             .state
             .conts
-            .get_mut(depth)
+            .get_mut(depth.0)
             .ok_or(WalkError::Library)?;
         *frame_slot = EndFrame::Probe { hit: Flag::Lowered };
-        self.svc.state.cont_depth = Count(depth + 1);
-        let exec_res =
-            super::dispatch::DispatchStage { svc: self.svc }.exec_ops(axis.run, axis.sess.sub_pc);
-        self.svc.state.cont_depth = Count(depth);
-        self.svc.state.truncate_slots(axis.sess.saved_slots.0);
-        self.svc.state.unwind_anc_pool(cand_anc_pool);
+        self.state.cont_depth = Count(depth.0 + 1);
+        let exec_res = self.exec_ops(axis.run, axis.sess.sub_pc);
+        self.state.cont_depth = depth;
+        self.state.truncate_slots(axis.sess.saved_slots);
+        self.state.unwind_anc_pool(cand_anc_pool);
         match exec_res? {
             MatchFlow::Continue | MatchFlow::Stop => {}
         }
         if matches!(
-            self.svc.state.conts.get(depth),
+            self.state.conts.get(depth.0),
             Some(EndFrame::Probe { hit: Flag::Raised })
         ) {
             return Ok(axis.sess.record_probe_hit());
@@ -153,21 +151,20 @@ where
     fn step_cand_stream(
         &mut self,
         axis: &mut AxisEval<'_, '_, '_, T::Node>,
-        depth: usize,
+        depth: Count,
     ) -> Result<AxisStep, WalkError> {
-        let cand_anc_pool = self.svc.state.anc_pool.len();
-        let prev_ckb = self.svc.state.collect_keys_base;
+        let cand_anc_pool = Count(self.state.anc_pool.len());
+        let prev_ckb = self.state.collect_keys_base;
         let restore_ckb = if axis.sess.exec == AxisExec::StreamFirst {
-            self.svc.state.collect_keys_base = CollectKeysBase::Inactive;
+            self.state.collect_keys_base = CollectKeysBase::Inactive;
             prev_ckb
         } else {
             CollectKeysBase::Inactive
         };
         let frame_slot = self
-            .svc
             .state
             .conts
-            .get_mut(depth)
+            .get_mut(depth.0)
             .ok_or(WalkError::Library)?;
         *frame_slot = EndFrame::Stream {
             cont_pc: axis.sess.cont_pc,
@@ -176,16 +173,15 @@ where
             restore_ckb,
             saved_anc_counts: axis.sess.saved_anc_counts,
         };
-        self.svc.state.cont_depth = Count(depth + 1);
-        let flow_res =
-            super::dispatch::DispatchStage { svc: self.svc }.exec_ops(axis.run, axis.sess.sub_pc);
-        self.svc.state.collect_keys_base = prev_ckb;
-        self.svc.state.cont_depth = Count(depth);
-        self.svc.state.truncate_slots(axis.sess.saved_slots.0);
-        self.svc.state.unwind_anc_pool(cand_anc_pool);
+        self.state.cont_depth = Count(depth.0 + 1);
+        let flow_res = self.exec_ops(axis.run, axis.sess.sub_pc);
+        self.state.collect_keys_base = prev_ckb;
+        self.state.cont_depth = depth;
+        self.state.truncate_slots(axis.sess.saved_slots);
+        self.state.unwind_anc_pool(cand_anc_pool);
         let flow = flow_res?;
         if matches!(
-            self.svc.state.conts.get(depth),
+            self.state.conts.get(depth.0),
             Some(EndFrame::Stream {
                 cand_hit: Flag::Raised,
                 ..
@@ -210,42 +206,42 @@ where
     fn replace_collect_last_snapshot(
         &mut self,
         sess: &AxisSession,
-        cand_snap_slots: usize,
-        cand_snap_ends: usize,
-        cand_anc_pool: usize,
+        cand_snap_slots: Count,
+        cand_snap_ends: Count,
+        cand_anc_pool: Count,
     ) -> Result<(), WalkError> {
-        let new_slot_end = self.svc.state.snap_slots.len();
+        let new_slot_end = self.state.snap_slots.len();
         let slot_delta = cand_snap_slots
+            .0
             .checked_sub(sess.snap_base_slots.0)
             .ok_or(WalkError::Library)?;
         let new_slot_len = new_slot_end
-            .checked_sub(cand_snap_slots)
+            .checked_sub(cand_snap_slots.0)
             .ok_or(WalkError::Library)?;
-        self.svc
-            .state
+        self.state
             .snap_slots
-            .copy_within(cand_snap_slots..new_slot_end, sess.snap_base_slots.0);
+            .copy_within(cand_snap_slots.0..new_slot_end, sess.snap_base_slots.0);
         let outer_pin = sess
             .snap_base_ends
             .0
             .checked_sub(1)
-            .and_then(|idx| self.svc.state.snap_ends.get(idx))
+            .and_then(|idx| self.state.snap_ends.get(idx))
             .map_or(0, |end| end.anc_end.0);
         let base_anc = sess.saved_anc_pool.0.max(outer_pin);
-        let anc_delta = cand_anc_pool.saturating_sub(base_anc);
-        let new_anc_end = self.svc.state.anc_pool.len();
-        let new_anc_len = new_anc_end.saturating_sub(cand_anc_pool);
-        if anc_delta > 0 && new_anc_end >= cand_anc_pool {
-            self.svc
-                .state
+        let anc_delta = cand_anc_pool.0.saturating_sub(base_anc);
+        let new_anc_end = self.state.anc_pool.len();
+        let new_anc_len = new_anc_end.saturating_sub(cand_anc_pool.0);
+        if anc_delta > 0 && new_anc_end >= cand_anc_pool.0 {
+            self.state
                 .anc_pool
-                .copy_within(cand_anc_pool..new_anc_end, base_anc);
-            let anc_delta_u32 = u32::try_from(anc_delta).ok().ok_or(WalkError::Library)?;
-            let cand_anc_u32 = u32::try_from(cand_anc_pool)
-                .ok()
-                .ok_or(WalkError::Library)?;
+                .copy_within(cand_anc_pool.0..new_anc_end, base_anc);
+            let Ok(anc_delta_u32) = u32::try_from(anc_delta) else {
+                return Err(WalkError::Library);
+            };
+            let Ok(cand_anc_u32) = u32::try_from(cand_anc_pool.0) else {
+                return Err(WalkError::Library);
+            };
             let dst_slots = self
-                .svc
                 .state
                 .snap_slots
                 .get_mut(sess.snap_base_slots.0..sess.snap_base_slots.0 + new_slot_len)
@@ -263,22 +259,19 @@ where
             }
         }
         let count = self
-            .svc
             .state
             .snap_ends
             .len()
-            .checked_sub(cand_snap_ends)
+            .checked_sub(cand_snap_ends.0)
             .ok_or(WalkError::Library)?;
         for offset in 0..count {
             let src_end = self
-                .svc
                 .state
                 .snap_ends
-                .get(cand_snap_ends + offset)
+                .get(cand_snap_ends.0 + offset)
                 .copied()
                 .ok_or(WalkError::Library)?;
             let dst_end = self
-                .svc
                 .state
                 .snap_ends
                 .get_mut(sess.snap_base_ends.0 + offset)
@@ -288,7 +281,7 @@ where
                 .0
                 .checked_sub(slot_delta)
                 .ok_or(WalkError::Library)?;
-            let shifted_anc = if src_end.anc_end.0 >= cand_anc_pool {
+            let shifted_anc = if src_end.anc_end.0 >= cand_anc_pool.0 {
                 src_end
                     .anc_end
                     .0
@@ -302,12 +295,12 @@ where
                 anc_end: Count(shifted_anc),
             };
         }
-        self.svc.state.truncate_snaps(
-            sess.snap_base_slots.0 + new_slot_len,
-            sess.snap_base_ends.0 + count,
+        self.state.truncate_snaps(
+            Count(sess.snap_base_slots.0 + new_slot_len),
+            Count(sess.snap_base_ends.0 + count),
         );
-        if anc_delta > 0 && new_anc_end >= cand_anc_pool {
-            self.svc.state.unwind_anc_pool(base_anc + new_anc_len);
+        if anc_delta > 0 && new_anc_end >= cand_anc_pool.0 {
+            self.state.unwind_anc_pool(Count(base_anc + new_anc_len));
         }
         Ok(())
     }
@@ -317,38 +310,36 @@ where
     fn step_cand_collect(
         &mut self,
         axis: &mut AxisEval<'_, '_, '_, T::Node>,
-        depth: usize,
+        depth: Count,
     ) -> Result<AxisStep, WalkError> {
-        let cand_snap_slots = self.svc.state.snap_slots.len();
-        let cand_snap_ends = self.svc.state.snap_ends.len();
-        let cand_anc_pool = self.svc.state.anc_pool.len();
+        let cand_snap_slots = Count(self.state.snap_slots.len());
+        let cand_snap_ends = Count(self.state.snap_ends.len());
+        let cand_anc_pool = Count(self.state.anc_pool.len());
         let frame_slot = self
-            .svc
             .state
             .conts
-            .get_mut(depth)
+            .get_mut(depth.0)
             .ok_or(WalkError::Library)?;
         *frame_slot = EndFrame::Collect {
             base_slot_len: axis.sess.saved_slots,
             cand_hit: Flag::Lowered,
         };
-        self.svc.state.cont_depth = Count(depth + 1);
-        let prev_ckb = self.svc.state.collect_keys_base;
-        self.svc.state.collect_keys_base = CollectKeysBase::Inactive;
-        let exec_res =
-            super::dispatch::DispatchStage { svc: self.svc }.exec_ops(axis.run, axis.sess.sub_pc);
-        self.svc.state.collect_keys_base = prev_ckb;
-        self.svc.state.cont_depth = Count(depth);
-        self.svc.state.truncate_slots(axis.sess.saved_slots.0);
+        self.state.cont_depth = Count(depth.0 + 1);
+        let prev_ckb = self.state.collect_keys_base;
+        self.state.collect_keys_base = CollectKeysBase::Inactive;
+        let exec_res = self.exec_ops(axis.run, axis.sess.sub_pc);
+        self.state.collect_keys_base = prev_ckb;
+        self.state.cont_depth = depth;
+        self.state.truncate_slots(axis.sess.saved_slots);
         let cand_matched = matches!(
-            self.svc.state.conts.get(depth),
+            self.state.conts.get(depth.0),
             Some(EndFrame::Collect {
                 cand_hit: Flag::Raised,
                 ..
             })
         );
         if !cand_matched {
-            self.svc.state.unwind_anc_pool(cand_anc_pool);
+            self.state.unwind_anc_pool(cand_anc_pool);
         }
         match exec_res? {
             MatchFlow::Continue | MatchFlow::Stop => {}
@@ -356,7 +347,7 @@ where
         if cand_matched {
             axis.sess.cand_count.0 += 1;
             if axis.sess.exec == AxisExec::CollectLast
-                && cand_snap_ends > axis.sess.snap_base_ends.0
+                && cand_snap_ends.0 > axis.sess.snap_base_ends.0
             {
                 self.replace_collect_last_snapshot(
                     &axis.sess,
@@ -366,7 +357,7 @@ where
                 )?;
             }
             if let AxisExec::CollectCount(limit) = axis.sess.exec
-                && count_exceeds(axis.sess.cand_count.0, limit) == Flag::Raised
+                && count_exceeds(axis.sess.cand_count, MatchLimit(limit)) == Flag::Raised
             {
                 return Ok(AxisStep::Abort);
             }
@@ -381,14 +372,13 @@ where
         axis: &mut AxisEval<'_, '_, '_, T::Node>,
         cand: Cand<T::Node>,
     ) -> Result<AxisStep, WalkError> {
-        self.svc.state.set_reg(axis.sess.dst, cand);
-        self.svc.state.truncate_slots(axis.sess.saved_slots.0);
-        let depth = self.svc.state.cont_depth.0;
+        self.state.set_reg(axis.sess.dst, cand);
+        self.state.truncate_slots(axis.sess.saved_slots);
+        let depth = self.state.cont_depth;
         let end_slot = self
-            .svc
             .state
             .cont_end_pc
-            .get_mut(depth)
+            .get_mut(depth.0)
             .ok_or(WalkError::Library)?;
         *end_slot = axis.sess.end_pc;
         match axis.sess.exec {
@@ -406,39 +396,37 @@ where
     /// Preserve snapshots appended by an enclosing `Collect*` axis during inner snapshot replay.
     fn compact_outer_replayed_snapshots(
         &mut self,
-        my_slots_base: usize,
-        my_slots_end: usize,
-        my_ends_base: usize,
-        my_ends_end: usize,
+        my_slots_base: Count,
+        my_slots_end: Count,
+        my_ends_base: Count,
+        my_ends_end: Count,
     ) -> Result<(), WalkError> {
-        let after_slots = self.svc.state.snap_slots.len();
-        let after_ends = self.svc.state.snap_ends.len();
+        let after_slots = self.state.snap_slots.len();
+        let after_ends = self.state.snap_ends.len();
         let outer_slots_len = after_slots
-            .checked_sub(my_slots_end)
+            .checked_sub(my_slots_end.0)
             .ok_or(WalkError::Library)?;
         let slot_shift = my_slots_end
-            .checked_sub(my_slots_base)
+            .0
+            .checked_sub(my_slots_base.0)
             .ok_or(WalkError::Library)?;
-        self.svc
-            .state
+        self.state
             .snap_slots
-            .copy_within(my_slots_end..after_slots, my_slots_base);
+            .copy_within(my_slots_end.0..after_slots, my_slots_base.0);
         let outer_ends_len = after_ends
-            .checked_sub(my_ends_end)
+            .checked_sub(my_ends_end.0)
             .ok_or(WalkError::Library)?;
         for offset in 0..outer_ends_len {
             let src = self
-                .svc
                 .state
                 .snap_ends
-                .get(my_ends_end + offset)
+                .get(my_ends_end.0 + offset)
                 .copied()
                 .ok_or(WalkError::Library)?;
             let dst = self
-                .svc
                 .state
                 .snap_ends
-                .get_mut(my_ends_base + offset)
+                .get_mut(my_ends_base.0 + offset)
                 .ok_or(WalkError::Library)?;
             let shifted_slots = src
                 .slots_end
@@ -450,9 +438,9 @@ where
                 anc_end: src.anc_end,
             };
         }
-        self.svc.state.truncate_snaps(
-            my_slots_base + outer_slots_len,
-            my_ends_base + outer_ends_len,
+        self.state.truncate_snaps(
+            Count(my_slots_base.0 + outer_slots_len),
+            Count(my_ends_base.0 + outer_ends_len),
         );
         Ok(())
     }
@@ -465,10 +453,10 @@ where
         let ok = match axis.sess.exec {
             AxisExec::CollectLast => axis.sess.cand_count.0 > 0,
             AxisExec::CollectCount(limit) => {
-                count_equals(axis.sess.cand_count.0, limit) == Flag::Raised
+                count_equals(axis.sess.cand_count, MatchLimit(limit)) == Flag::Raised
             }
             AxisExec::CollectMoreThan(limit) => {
-                count_exceeds(axis.sess.cand_count.0, limit) == Flag::Raised
+                count_exceeds(axis.sess.cand_count, MatchLimit(limit)) == Flag::Raised
             }
             AxisExec::ProbeExists
             | AxisExec::ProbeAbsent
@@ -477,18 +465,17 @@ where
             | AxisExec::StreamExists
             | AxisExec::StreamFirst => false,
         };
-        let my_slots_base = axis.sess.snap_base_slots.0;
-        let my_slots_end = self.svc.state.snap_slots.len();
-        let my_ends_base = axis.sess.snap_base_ends.0;
-        let my_ends_end = self.svc.state.snap_ends.len();
+        let my_slots_base = axis.sess.snap_base_slots;
+        let my_slots_end = Count(self.state.snap_slots.len());
+        let my_ends_base = axis.sess.snap_base_ends;
+        let my_ends_end = Count(self.state.snap_ends.len());
         let mut flow = MatchFlow::Continue;
         if ok {
-            for snap_idx in my_ends_base..my_ends_end {
-                let lo = if snap_idx == my_ends_base {
-                    my_slots_base
+            for snap_idx in my_ends_base.0..my_ends_end.0 {
+                let lo = if snap_idx == my_ends_base.0 {
+                    my_slots_base.0
                 } else {
-                    self.svc
-                        .state
+                    self.state
                         .snap_ends
                         .get(snap_idx.saturating_sub(1))
                         .copied()
@@ -497,7 +484,6 @@ where
                         .0
                 };
                 let hi = self
-                    .svc
                     .state
                     .snap_ends
                     .get(snap_idx)
@@ -505,26 +491,24 @@ where
                     .ok_or(WalkError::Library)?
                     .slots_end
                     .0;
-                let replay_anc_base = self.svc.state.anc_pool.len();
-                self.svc.state.truncate_slots(axis.sess.saved_slots.0);
+                let replay_anc_base = Count(self.state.anc_pool.len());
+                self.state.truncate_slots(axis.sess.saved_slots);
                 let slice = self
-                    .svc
                     .state
                     .snap_slots
                     .get(lo..hi)
                     .ok_or(WalkError::Library)?;
-                self.svc.state.slots.extend_from_slice(slice);
-                let replay_res = super::dispatch::DispatchStage { svc: self.svc }
-                    .exec_ops(axis.run, axis.sess.cont_pc);
-                self.svc.state.truncate_slots(axis.sess.saved_slots.0);
-                self.svc.state.unwind_anc_pool(replay_anc_base);
+                self.state.slots.extend_from_slice(slice);
+                let replay_res = self.exec_ops(axis.run, axis.sess.cont_pc);
+                self.state.truncate_slots(axis.sess.saved_slots);
+                self.state.unwind_anc_pool(replay_anc_base);
                 flow = replay_res?;
                 if flow == MatchFlow::Stop {
                     break;
                 }
             }
         }
-        if self.svc.state.snap_ends.len() > my_ends_end {
+        if self.state.snap_ends.len() > my_ends_end.0 {
             self.compact_outer_replayed_snapshots(
                 my_slots_base,
                 my_slots_end,
@@ -532,9 +516,9 @@ where
                 my_ends_end,
             )?;
         } else {
-            self.svc.state.truncate_snaps(my_slots_base, my_ends_base);
+            self.state.truncate_snaps(my_slots_base, my_ends_base);
         }
-        self.svc.state.unwind_anc_pool(axis.sess.saved_anc_pool.0);
+        self.state.unwind_anc_pool(axis.sess.saved_anc_pool);
         Ok(flow)
     }
 
@@ -545,58 +529,49 @@ where
         axis: &mut AxisEval<'_, '_, '_, T::Node>,
         step_res: AxisStep,
     ) -> Result<MatchFlow, WalkError> {
-        let restore_res = self
-            .svc
-            .state
-            .restore_anc_counts(axis.sess.saved_anc_counts);
+        let restore_res = self.state.restore_anc_counts(axis.sess.saved_anc_counts);
         if axis.sess.key_pushed == Flag::Raised {
-            drop(self.svc.state.key_stack.pop());
+            drop(self.state.key_stack.pop());
         }
         restore_res?;
         if step_res == AxisStep::PropagateStop {
-            self.svc
-                .state
-                .truncate_snaps(axis.sess.snap_base_slots.0, axis.sess.snap_base_ends.0);
-            self.svc.state.unwind_anc_pool(axis.sess.saved_anc_pool.0);
+            self.state
+                .truncate_snaps(axis.sess.snap_base_slots, axis.sess.snap_base_ends);
+            self.state.unwind_anc_pool(axis.sess.saved_anc_pool);
             return Ok(MatchFlow::Stop);
         }
         if step_res == AxisStep::Abort {
-            self.svc
-                .state
-                .truncate_snaps(axis.sess.snap_base_slots.0, axis.sess.snap_base_ends.0);
-            self.svc.state.unwind_anc_pool(axis.sess.saved_anc_pool.0);
+            self.state
+                .truncate_snaps(axis.sess.snap_base_slots, axis.sess.snap_base_ends);
+            self.state.unwind_anc_pool(axis.sess.saved_anc_pool);
             return Ok(MatchFlow::Continue);
         }
         match axis.sess.exec {
             AxisExec::StreamExists | AxisExec::StreamFirst => Ok(MatchFlow::Continue),
             AxisExec::ProbeExists => {
                 if axis.sess.cand_count.0 > 0 {
-                    super::dispatch::DispatchStage { svc: self.svc }
-                        .exec_ops(axis.run, axis.sess.cont_pc)
+                    self.exec_ops(axis.run, axis.sess.cont_pc)
                 } else {
                     Ok(MatchFlow::Continue)
                 }
             }
             AxisExec::ProbeAbsent => {
                 if axis.sess.cand_count.0 == 0 {
-                    super::dispatch::DispatchStage { svc: self.svc }
-                        .exec_ops(axis.run, axis.sess.cont_pc)
+                    self.exec_ops(axis.run, axis.sess.cont_pc)
                 } else {
                     Ok(MatchFlow::Continue)
                 }
             }
             AxisExec::ProbeCount(limit) => {
-                if count_equals(axis.sess.cand_count.0, limit) == Flag::Raised {
-                    super::dispatch::DispatchStage { svc: self.svc }
-                        .exec_ops(axis.run, axis.sess.cont_pc)
+                if count_equals(axis.sess.cand_count, MatchLimit(limit)) == Flag::Raised {
+                    self.exec_ops(axis.run, axis.sess.cont_pc)
                 } else {
                     Ok(MatchFlow::Continue)
                 }
             }
             AxisExec::ProbeMoreThan(limit) => {
-                if count_exceeds(axis.sess.cand_count.0, limit) == Flag::Raised {
-                    super::dispatch::DispatchStage { svc: self.svc }
-                        .exec_ops(axis.run, axis.sess.cont_pc)
+                if count_exceeds(axis.sess.cand_count, MatchLimit(limit)) == Flag::Raised {
+                    self.exec_ops(axis.run, axis.sess.cont_pc)
                 } else {
                     Ok(MatchFlow::Continue)
                 }

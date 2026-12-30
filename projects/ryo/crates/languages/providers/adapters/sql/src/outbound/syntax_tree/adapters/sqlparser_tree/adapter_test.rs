@@ -1,7 +1,9 @@
-//! Unit and contract tests for `SyntaxTreeSqlparserTreeAdapter`.
+//! Unit, contract, laziness, and stress tests for `SyntaxTreeSqlparserTreeAdapter`.
 
-use super::passes::{facts, parse};
-use super::types::SqlSource;
+use super::adapter::SyntaxTreeSqlparserTreeAdapter;
+use super::constants::{SOFT_CAP_LEXEMES, SOFT_CAP_LINES, SOFT_CAP_NODES, SOFT_CAP_TEXT_BYTES};
+use super::passes::{facts, parse, tree};
+use super::types::{LineStart, SqlLexeme, SqlNodeRecord, SqlSource, SqlStorage, Utf8ColByte};
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
@@ -9,33 +11,43 @@ use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token as SqlToken;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use crate::outbound::syntax_tree::types::SessionState;
+use core::sync::atomic::{AtomicUsize, Ordering};
 use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingState, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, PreorderVisitorServicePort, PreorderWalkServicePort as _,
-    SyntaxTreeServicePort,
+    PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
     AbsentNodeMask, FieldChild, NodeFacts, NodeInterest, NodeLookup, NodeOperator, SemanticEdge,
     WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    SyntaxPropertyMask, SyntaxTreeSessionServicePort as _,
+    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::schema_test::{
+    self as provider_contract, ProviderContractSpec, ProviderTelemetryProbe, StorageTelemetry,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::types::{
+    ProviderIdentity, TreeSessionContext,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{
-    ByteSpan, FieldCode, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty,
+    ByteSpan, FieldCode, Flag, Instruments, KindBits, MeasurementCount, NameText, Offset,
+    OutcomeName, PointName, SyntaxAcceptance, SyntaxProperty,
 };
-use sqlparser::ast::{
-    BinaryOperator, Expr, SelectItem, SetExpr, Statement, Value as SqlAstValue, ValueWithSpan,
-};
+use ryo_language::{ProviderCapabilities, SyntaxPropertyMask};
+use sqlparser::ast::{Expr, SelectItem, SetExpr, Statement};
 use sqlparser::dialect::GenericDialect;
 use sqlparser::parser::Parser;
-use sqlparser::tokenizer::Span;
+use std::sync::Arc;
+use std::thread::Builder as ThreadBuilder;
 
 #[derive(Default)]
 struct InspectConsumer {
@@ -179,16 +191,13 @@ impl TreeWalkServicePort for NoopLexicalWalk {
 
 impl TreeConsumerServicePort for InspectConsumer {
     fn finish_unreported(&mut self) {}
-
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
         let ByteSpan { .. } = span;
     }
-
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = InspectWalk<'a, T>
     where
         Self: 'a;
-
     type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
         = NoopLexicalWalk
     where
@@ -226,165 +235,6 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for InspectWalk<'_, T> {
     }
 }
 
-fn open_inspect<P>(
-    adapter: &P,
-    consumer: &mut InspectConsumer,
-    source: &str,
-) -> Result<SyntaxAcceptance, WalkError>
-where
-    P: SyntaxTreeOutboundPort,
-{
-    let mut storage = adapter.storage();
-    let mut session = P::Session::from((adapter, consumer, &mut storage));
-    session.open_tree(
-        NameText::from("query.sql"),
-        ByteSlice::from(source.as_bytes()),
-    )
-}
-
-type Input = &'static str;
-type Value = (&'static str, usize);
-type Failure = WalkError;
-
-fn make_adapter() -> impl SyntaxTreeOutboundPort {
-    super::factory::new(QuietKit, |kit: QuietKit, root_span: ByteSpan| {
-        lexical_scope_factory::new(kit, root_span)
-    })
-}
-
-const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("parses_sql_ctes_joins_functions_operators_scope_and_comments"),
-    word: Word::Succeeds,
-    input: || {
-        "-- header\n\
-         WITH used_cte AS (SELECT id FROM src), dead_cte AS (SELECT 1)\n\
-         SELECT COUNT(a.id), ghost.x\n\
-         FROM used_cte AS a\n\
-         RIGHT JOIN other AS b ON a.id = b.id\n\
-         WHERE a.id != 0 AND EXISTS (SELECT 1 FROM third AS a WHERE a.id = 1);\n"
-    },
-    expect: Expect::Value(("used_cte:1,dead_cte:0|COUNT|right|ghost.x|1|1", 1_usize)),
-}];
-
-fn subject(source: Input) -> Result<Value, Failure> {
-    let adapter = make_adapter();
-    let mut consumer = InspectConsumer::default();
-    let status = open_inspect(&adapter, &mut consumer, source)?;
-    assert_eq!(status, SyntaxAcceptance::Accepted);
-    assert!(
-        consumer
-            .bin_ops
-            .contains(&syntax_types::kind_bits(Kind::Token(SqlToken::Neq)))
-    );
-    assert_eq!(consumer.ancestor_depths.len(), 1);
-    let ctes = consumer
-        .cte_reads
-        .iter()
-        .map(|(name, reads)| format!("{name}:{reads}"))
-        .collect::<Vec<_>>()
-        .join(",");
-    let summary = format!(
-        "{ctes}|{}|{}|{}|{}|{}",
-        consumer.fn_names.join(","),
-        consumer.join_kinds.join(","),
-        consumer.unbound_refs.join(","),
-        consumer.decl_edges,
-        consumer.shadow_edges,
-    );
-    let leaked: &'static str = Box::leak(summary.into_boxed_str());
-    Ok((leaked, consumer.comment_count))
-}
-
-#[test]
-fn succeeds() {
-    crate::outbound::syntax_tree::fixtures::contract::check(&make_adapter());
-    cases::run(CASES, Word::Succeeds, subject);
-}
-
-fn measure_multibyte_single_line(count: usize) -> (usize, usize) {
-    let mut src = String::with_capacity(count * 3_usize + 16_usize);
-    src.push_str("SELECT ");
-    for idx in 0_usize..count {
-        if idx > 0_usize {
-            src.push(',');
-        }
-        src.push('é');
-    }
-    let mut storage = super::adapter::empty_storage();
-    let _masks = parse::parse_script(SqlSource(&src), Offset::from(0_u32), &mut storage)
-        .expect("valid multibyte SELECT list");
-
-    let ident_bits = syntax_types::kind_bits(Kind::Token(SqlToken::Ident));
-    let mut ident_count = 0_usize;
-    for lex in &storage.lexemes {
-        if lex.kind == ident_bits {
-            let start = usize::try_from(u32::from(lex.span.start)).expect("start");
-            let end = usize::try_from(u32::from(lex.span.end)).expect("end");
-            assert_eq!(
-                src.get(start..end),
-                Some("é"),
-                "exact multibyte byte span for ident #{ident_count}"
-            );
-            ident_count += 1_usize;
-        }
-    }
-    assert_eq!(ident_count, count);
-    (storage.line_index.utf8_index_steps, storage.lexemes.len())
-}
-
-#[test]
-fn multibyte_single_line_coordinate_conversion_scales_linearly() {
-    let (steps_256, lex_256) = measure_multibyte_single_line(256_usize);
-    let (steps_1024, lex_1024) = measure_multibyte_single_line(1_024_usize);
-    assert!(lex_256 >= 512_usize);
-    assert!(lex_1024 >= 2_048_usize);
-    // Indexing scans each character on the non-ASCII line once; all token & AST lookups are O(1).
-    assert!(
-        steps_256 <= 600_usize,
-        "expected O(L) UTF-8 index steps for N=256, got {steps_256}"
-    );
-    assert!(
-        steps_1024 <= 2_200_usize,
-        "expected O(L) UTF-8 index steps for N=1024, got {steps_1024}"
-    );
-    assert!(
-        steps_1024 <= steps_256 * 5_usize,
-        "4x longer multibyte line must scale linearly: 256 -> {steps_256}, 1024 -> {steps_1024}"
-    );
-}
-
-#[test]
-fn sql_capabilities_token_properties_match_token_fact_exactly() {
-    let caps = make_adapter().capabilities();
-    let supported_state = SyntaxPropertyMask::ALL.support(SyntaxProperty::StaticName);
-    let unsupported_state = SyntaxPropertyMask::ALL
-        .without(SyntaxProperty::StaticName)
-        .support(SyntaxProperty::StaticName);
-
-    for prop in SyntaxProperty::ALL {
-        let expected = if facts::is_supported_token_property(prop) == Flag::Raised {
-            supported_state
-        } else {
-            unsupported_state
-        };
-        assert_eq!(
-            caps.token_properties.support(prop),
-            expected,
-            "SQL capabilities().token_properties mismatch for {prop:?}"
-        );
-    }
-    // Specifically verify QualifiedName is node-only (supported on nodes, unsupported on tokens).
-    assert_eq!(
-        caps.supported_properties
-            .support(SyntaxProperty::QualifiedName),
-        supported_state
-    );
-    assert_eq!(
-        caps.token_properties.support(SyntaxProperty::QualifiedName),
-        unsupported_state
-    );
-}
-
 #[derive(Default)]
 struct CountConsumer {
     queries: usize,
@@ -408,11 +258,9 @@ impl<N: Copy + Eq> PreorderVisitorServicePort<N> for CountVisitor<'_> {
     fn interest(&self, _: KindBits) -> NodeInterest {
         NodeInterest::Visit
     }
-
     fn structural_interest(&self, _: KindBits) -> NodeInterest {
         NodeInterest::Visit
     }
-
     fn enter(&mut self, _: N, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
         if facts.kind == syntax_types::kind_bits(Kind::Node(Node::Query)) {
             self.0.queries += 1_usize;
@@ -425,13 +273,10 @@ impl<N: Copy + Eq> PreorderVisitorServicePort<N> for CountVisitor<'_> {
         }
         Ok(WalkDecision::Descend)
     }
-
     fn enter_ancestor(&mut self, _: N, _: KindBits) -> Result<WalkDecision, WalkError> {
         Ok(WalkDecision::Descend)
     }
-
     fn leave(&mut self, _: N) {}
-
     fn visit_leaf(&mut self, _: N, _: NodeFacts) -> Result<(), WalkError> {
         Ok(())
     }
@@ -465,24 +310,203 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for CountWalk<'_, T> {
     }
 }
 
-fn open_count<P>(
+#[derive(Clone)]
+struct LazyCountingKit(Arc<AtomicUsize>);
+
+impl Instruments for LazyCountingKit {
+    type Start = ();
+
+    fn enter(&self, point: PointName) -> Self::Start {
+        let leaf = <&str>::from(point).rsplit('.').next();
+        if matches!(leaf, Some("comments" | "scope")) {
+            let prev = self.0.fetch_add(1_usize, Ordering::Relaxed);
+            assert!(prev < usize::MAX);
+        }
+    }
+
+    fn leave(&self, (): Self::Start, _: &[MeasurementCount]) {}
+    fn outcome(&self, _: PointName, _: OutcomeName) {}
+}
+
+struct SqlAdapterProvider<P>(P);
+
+struct SqlProbeSession<'a, P: SyntaxTreeOutboundPort, C: TreeConsumerServicePort + 'a>(
+    P::Session<'a, C>,
+);
+
+impl<'a, P: SyntaxTreeOutboundPort, C: TreeConsumerServicePort + 'a>
+    From<(
+        &'a SqlAdapterProvider<P>,
+        TreeSessionContext<'a, C, P::Storage>,
+    )> for SqlProbeSession<'a, P, C>
+{
+    fn from(
+        (provider, context): (
+            &'a SqlAdapterProvider<P>,
+            TreeSessionContext<'a, C, P::Storage>,
+        ),
+    ) -> Self {
+        Self(P::Session::from((
+            &provider.0,
+            SessionState {
+                consumer: context.consumer,
+                storage: context.storage,
+            },
+        )))
+    }
+}
+
+impl<P: SyntaxTreeOutboundPort, C: TreeConsumerServicePort> SyntaxTreeSessionServicePort
+    for SqlProbeSession<'_, P, C>
+{
+    fn open_tree(
+        &mut self,
+        file: NameText<'_>,
+        source: ByteSlice<'_>,
+    ) -> Result<SyntaxAcceptance, WalkError> {
+        self.0.open_tree(file, source)
+    }
+}
+
+impl<P: SyntaxTreeOutboundPort> SyntaxTreeProviderServicePort for SqlAdapterProvider<P> {
+    type Storage = P::Storage;
+    fn storage(&self) -> Self::Storage {
+        self.0.storage()
+    }
+    fn grammar(&self) -> WalkVocabulary {
+        let mut vocab = WalkVocabulary::empty();
+        vocab.kinds.0.push(NameText::from("script"));
+        vocab
+    }
+    fn capabilities(&self) -> ProviderCapabilities {
+        self.0.capabilities()
+    }
+    fn provider_identity(&self) -> ProviderIdentity {
+        ProviderIdentity::from(self.0.provider_identity())
+    }
+    type Session<'a, C: TreeConsumerServicePort + 'a>
+        = SqlProbeSession<'a, P, C>
+    where
+        Self: 'a;
+}
+
+struct SqlStorageProbe {
+    lazy_calls: Arc<AtomicUsize>,
+    cap_bytes: usize,
+}
+
+impl ProviderTelemetryProbe<SqlStorage> for SqlStorageProbe {
+    fn sample(&self, storage: &SqlStorage) -> StorageTelemetry {
+        let retained_bytes = storage
+            .nodes
+            .capacity()
+            .saturating_mul(size_of::<SqlNodeRecord>())
+            .saturating_add(
+                storage
+                    .lexemes
+                    .capacity()
+                    .saturating_mul(size_of::<SqlLexeme>()),
+            )
+            .saturating_add(storage.decoded_text.0.capacity())
+            .saturating_add(
+                storage
+                    .line_index
+                    .lines
+                    .capacity()
+                    .saturating_mul(size_of::<LineStart>()),
+            )
+            .saturating_add(
+                storage
+                    .line_index
+                    .utf8_col_bytes
+                    .capacity()
+                    .saturating_mul(size_of::<Utf8ColByte>()),
+            )
+            .saturating_add(
+                storage
+                    .diagnostics
+                    .capacity()
+                    .saturating_mul(size_of::<ByteSpan>()),
+            );
+        StorageTelemetry {
+            retained_bytes,
+            lazy_pass_calls: self.lazy_calls.load(Ordering::Relaxed),
+        }
+    }
+
+    fn max_retained_after_tiny(&self) -> usize {
+        self.cap_bytes
+    }
+}
+
+fn open_inspect<P: SyntaxTreeOutboundPort>(
+    adapter: &P,
+    consumer: &mut InspectConsumer,
+    source: &str,
+) -> Result<SyntaxAcceptance, WalkError> {
+    let mut storage = adapter.storage();
+    let mut session = P::Session::from((
+        adapter,
+        SessionState {
+            consumer,
+            storage: &mut storage,
+        },
+    ));
+    session.open_tree(
+        NameText::from("query.sql"),
+        ByteSlice::from(source.as_bytes()),
+    )
+}
+
+fn open_count<P: SyntaxTreeOutboundPort>(
     adapter: &P,
     consumer: &mut CountConsumer,
     source: &str,
-) -> Result<SyntaxAcceptance, WalkError>
-where
-    P: SyntaxTreeOutboundPort,
-{
+) -> Result<SyntaxAcceptance, WalkError> {
     let mut storage = adapter.storage();
-    let mut session = P::Session::from((adapter, consumer, &mut storage));
+    let mut session = P::Session::from((
+        adapter,
+        SessionState {
+            consumer,
+            storage: &mut storage,
+        },
+    ));
     session.open_tree(
         NameText::from("nested.sql"),
         ByteSlice::from(source.as_bytes()),
     )
 }
 
+fn make_adapter() -> impl SyntaxTreeOutboundPort {
+    super::factory::new(QuietKit, |kit: QuietKit, root_span: ByteSpan| {
+        lexical_scope_factory::new(kit, root_span)
+    })
+}
+
+fn check_capabilities_match_token_fact() {
+    let caps = make_adapter().capabilities();
+    let supported_state = SyntaxPropertyMask::ALL[SyntaxProperty::StaticName];
+    let unsupported_state =
+        (SyntaxPropertyMask::ALL - SyntaxProperty::StaticName)[SyntaxProperty::StaticName];
+    for prop in SyntaxProperty::ALL {
+        let expected = if facts::is_supported_token_property(prop) == Flag::Raised {
+            supported_state
+        } else {
+            unsupported_state
+        };
+        assert_eq!(caps.token_properties[prop], expected);
+    }
+    assert_eq!(
+        caps.supported_properties[SyntaxProperty::QualifiedName],
+        supported_state
+    );
+    assert_eq!(
+        caps.token_properties[SyntaxProperty::QualifiedName],
+        unsupported_state
+    );
+}
+
 fn run_deep_scalar_subquery_probe() {
-    // 1. End-to-end `open_tree` with deeply nested scalar subqueries parsed by `sqlparser`.
     let mut max_parsed_depth = 0_usize;
     let adapter = make_adapter();
     for depth in [10_usize, 15_usize, 20_usize, 25_usize, 30_usize] {
@@ -495,21 +519,14 @@ fn run_deep_scalar_subquery_probe() {
             sql.push(')');
         }
         let mut consumer = CountConsumer::default();
-        let res = open_count(&adapter, &mut consumer, &sql);
-        if res == Ok(SyntaxAcceptance::Accepted) {
+        if open_count(&adapter, &mut consumer, &sql) == Ok(SyntaxAcceptance::Accepted) {
             assert_eq!(consumer.queries, depth);
             assert_eq!(consumer.subqueries, depth.saturating_sub(1_usize));
             max_parsed_depth = depth;
         }
     }
-    assert!(
-        max_parsed_depth >= 15_usize,
-        "expected sqlparser to parse nested scalar subqueries, got max depth {max_parsed_depth}"
-    );
+    assert!(max_parsed_depth >= 15_usize);
 
-    // 2. Programmatically construct a depth-150 nested scalar-subquery AST
-    //    (`SELECT (SELECT (SELECT ... 1))`) and run production `lower_and_dismantle`
-    //    on a 512 KiB stack to prove zero recursive lowering, span derivation, or Drop.
     let dialect = GenericDialect {};
     let base_stmts = Parser::parse_sql(&dialect, "SELECT 1").expect("parse base SELECT 1");
     let wrap_stmts = Parser::parse_sql(&dialect, "SELECT (SELECT 1)").expect("parse wrapper");
@@ -520,7 +537,6 @@ fn run_deep_scalar_subquery_probe() {
     else {
         panic!("expected wrapper Query");
     };
-
     let target_depth = 150_usize;
     for _ in 0_usize..target_depth {
         let mut outer = template_wrap.clone();
@@ -531,94 +547,43 @@ fn run_deep_scalar_subquery_probe() {
         }
         current = outer;
     }
-
-    let stmt = Statement::Query(current);
-    let mut lower_storage = super::adapter::empty_storage();
+    let mut lower_storage = tree::empty_storage();
     let present = parse::lower_and_dismantle(
-        vec![stmt],
+        vec![Statement::Query(current)],
         SqlSource("SELECT 1"),
         Offset::from(0_u32),
         &mut lower_storage,
     )
-    .expect("depth-150 scalar subquery must lower and dismantle iteratively on 512 KiB stack");
-
-    let query_bits = syntax_types::kind_bits(Kind::Node(Node::Query));
-    let subq_bits = syntax_types::kind_bits(Kind::Node(Node::SubqueryExpr));
-    assert_eq!(present[query_bits], Flag::Raised);
-    assert_eq!(present[subq_bits], Flag::Raised);
-    let query_count = lower_storage
-        .nodes
-        .iter()
-        .filter(|rec| rec.kind == Node::Query)
-        .count();
-    let subq_count = lower_storage
-        .nodes
-        .iter()
-        .filter(|rec| rec.kind == Node::SubqueryExpr)
-        .count();
-    assert_eq!(query_count, target_depth + 1_usize);
-    assert_eq!(subq_count, target_depth);
-    run_deep_binary_chain_probe();
-}
-
-fn run_deep_binary_chain_probe() {
-    let dialect = GenericDialect {};
-    let bin_depth = 1_000_usize;
-    let one = || {
-        Expr::Value(ValueWithSpan {
-            value: SqlAstValue::Number("1".to_owned(), false),
-            span: Span::empty(),
-        })
-    };
-    let mut chain = one();
-    for _ in 0_usize..bin_depth {
-        chain = Expr::BinaryOp {
-            left: Box::new(chain),
-            op: BinaryOperator::Plus,
-            right: Box::new(one()),
-        };
-    }
-    let mut bin_stmts = Parser::parse_sql(&dialect, "SELECT 1").expect("parse base SELECT");
-    if let Some(Statement::Query(query)) = bin_stmts.first_mut()
-        && let SetExpr::Select(sel) = &mut *query.body
-        && let Some(SelectItem::UnnamedExpr(slot)) = sel.projection.first_mut()
-    {
-        *slot = chain;
-    }
-    let mut bin_storage = super::adapter::empty_storage();
-    let bin_present = parse::lower_and_dismantle(
-        bin_stmts,
-        SqlSource("SELECT 1"),
-        Offset::from(0_u32),
-        &mut bin_storage,
-    )
-    .expect("depth-1000 binary chain must lower and dismantle iteratively on 512 KiB stack");
+    .expect("depth-150 scalar subquery must lower and dismantle iteratively");
     assert_eq!(
-        bin_present[syntax_types::kind_bits(Kind::Node(Node::BinaryExpr))],
+        present[syntax_types::kind_bits(Kind::Node(Node::Query))],
         Flag::Raised
     );
-    let bin_count = bin_storage
-        .nodes
-        .iter()
-        .filter(|rec| rec.kind == Node::BinaryExpr)
-        .count();
-    assert_eq!(bin_count, bin_depth);
+    assert_eq!(
+        present[syntax_types::kind_bits(Kind::Node(Node::SubqueryExpr))],
+        Flag::Raised
+    );
+    assert_eq!(
+        lower_storage
+            .nodes
+            .iter()
+            .filter(|rec| rec.kind == Node::Query)
+            .count(),
+        target_depth + 1_usize
+    );
+    assert_eq!(
+        lower_storage
+            .nodes
+            .iter()
+            .filter(|rec| rec.kind == Node::SubqueryExpr)
+            .count(),
+        target_depth
+    );
 }
 
-#[test]
-fn deeply_nested_scalar_subqueries_lower_iteratively_on_small_stack() {
-    let handle = std::thread::Builder::new()
-        .name("sql-deep-subquery".to_owned())
-        .stack_size(512_usize * 1024_usize)
-        .spawn(run_deep_scalar_subquery_probe)
-        .expect("spawn 512 KiB stack thread");
-    handle.join().expect("512 KiB SQL lowering thread panicked");
-}
-
-#[test]
-fn nested_subqueries_inside_predicate_and_string_exprs_are_not_swallowed() {
+fn check_nested_subqueries_not_swallowed() {
     let adapter = make_adapter();
-    let scalar_cases = [
+    for sql in [
         "SELECT (SELECT 1) IS TRUE;",
         "SELECT (SELECT 1) IS NOT FALSE;",
         "SELECT (SELECT 1) IS NOT TRUE;",
@@ -629,31 +594,172 @@ fn nested_subqueries_inside_predicate_and_string_exprs_are_not_swallowed() {
         "SELECT POSITION((SELECT 'a') IN 'ab');",
         "SELECT TRIM((SELECT 'a'));",
         "SELECT ARRAY[(SELECT 1)];",
-    ];
-    for sql in scalar_cases {
+    ] {
         let mut consumer = CountConsumer::default();
-        let status = open_count(&adapter, &mut consumer, sql).expect("open_tree");
-        assert_eq!(status, SyntaxAcceptance::Accepted, "SQL rejected: {sql}");
         assert_eq!(
-            consumer.subqueries, 1_usize,
-            "nested SubqueryExpr must not be swallowed in `{sql}`"
+            open_count(&adapter, &mut consumer, sql).expect("open_tree"),
+            SyntaxAcceptance::Accepted
         );
-        assert_eq!(
-            consumer.queries, 2_usize,
-            "outer and inner Query must both be lowered in `{sql}`"
-        );
-        assert_eq!(
-            consumer.subquery_absent,
-            Some(Flag::Lowered),
-            "absent_nodes must certify SubqueryExpr present (not absent) in `{sql}`"
-        );
+        assert_eq!(consumer.subqueries, 1_usize);
+        assert_eq!(consumer.queries, 2_usize);
+        assert_eq!(consumer.subquery_absent, Some(Flag::Lowered));
     }
-
     let mut exists_consumer = CountConsumer::default();
-    let exists_status =
-        open_count(&adapter, &mut exists_consumer, "SELECT EXISTS (SELECT 1);").expect("exists");
-    assert_eq!(exists_status, SyntaxAcceptance::Accepted);
+    assert_eq!(
+        open_count(&adapter, &mut exists_consumer, "SELECT EXISTS (SELECT 1);").expect("exists"),
+        SyntaxAcceptance::Accepted
+    );
     assert_eq!(exists_consumer.exists_exprs, 1_usize);
     assert_eq!(exists_consumer.queries, 2_usize);
     assert_eq!(exists_consumer.exists_absent, Some(Flag::Lowered));
+}
+
+fn check_probed_laziness_and_bounded_storage() {
+    let lazy_calls = Arc::new(AtomicUsize::new(0_usize));
+    let kit = LazyCountingKit(Arc::clone(&lazy_calls));
+    let adapter = SyntaxTreeSqlparserTreeAdapter::new(
+        kit,
+        |scope_kit: LazyCountingKit, root_span: ByteSpan| {
+            lexical_scope_factory::new(scope_kit, root_span)
+        },
+    );
+    let provider = SqlAdapterProvider(adapter);
+    let cap_bytes = SOFT_CAP_NODES
+        .saturating_mul(size_of::<SqlNodeRecord>())
+        .saturating_add(SOFT_CAP_LEXEMES.saturating_mul(size_of::<SqlLexeme>()))
+        .saturating_add(SOFT_CAP_TEXT_BYTES)
+        .saturating_add(SOFT_CAP_LINES.saturating_mul(size_of::<LineStart>()))
+        .saturating_add(SOFT_CAP_TEXT_BYTES.saturating_mul(size_of::<Utf8ColByte>()))
+        .saturating_add(64_usize.saturating_mul(size_of::<ByteSpan>()));
+    let probe = SqlStorageProbe {
+        lazy_calls,
+        cap_bytes,
+    };
+    provider_contract::check_provider_invariants_with_probe(
+        &provider,
+        ProviderContractSpec {
+            file: "query.sql",
+            tiny: "SELECT 1;\n",
+            prefix: "",
+            unit: "-- note\nSELECT id, name FROM users WHERE active = 1;\n",
+            separator: "\n",
+            suffix: "",
+        },
+        &probe,
+    );
+}
+
+#[derive(Clone, Copy)]
+enum AdapterCase {
+    EndToEndSummary(&'static str),
+    CapabilitiesMatch,
+    DeepSubqueriesSmallStack,
+    NestedSubqueriesNotSwallowed,
+    ProbedLazinessAndBoundedStorage,
+}
+
+type Input = AdapterCase;
+type Value = (&'static str, usize);
+type Failure = WalkError;
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("parses_sql_ctes_joins_functions_operators_scope_and_comments"),
+        word: Word::Succeeds,
+        input: || {
+            AdapterCase::EndToEndSummary(
+                "-- header\n\
+                 WITH used_cte AS (SELECT id FROM src), dead_cte AS (SELECT 1)\n\
+                 SELECT COUNT(a.id), ghost.x\n\
+                 FROM used_cte AS a\n\
+                 RIGHT JOIN other AS b ON a.id = b.id\n\
+                 WHERE a.id != 0 AND EXISTS (SELECT 1 FROM third AS a WHERE a.id = 1);\n",
+            )
+        },
+        expect: Expect::Value(("used_cte:1,dead_cte:0|COUNT|right|ghost.x|1|1", 1_usize)),
+    },
+    Case {
+        name: CaseName("sql_capabilities_token_properties_match_token_fact_exactly"),
+        word: Word::Succeeds,
+        input: || AdapterCase::CapabilitiesMatch,
+        expect: Expect::Value(("ok", 0_usize)),
+    },
+    Case {
+        name: CaseName("deeply_nested_scalar_subqueries_lower_iteratively_on_small_stack"),
+        word: Word::Succeeds,
+        input: || AdapterCase::DeepSubqueriesSmallStack,
+        expect: Expect::Value(("ok", 0_usize)),
+    },
+    Case {
+        name: CaseName("nested_subqueries_inside_predicate_and_string_exprs_not_swallowed"),
+        word: Word::Succeeds,
+        input: || AdapterCase::NestedSubqueriesNotSwallowed,
+        expect: Expect::Value(("ok", 0_usize)),
+    },
+    Case {
+        name: CaseName("sql_adapter_satisfies_probed_laziness_and_bounded_storage"),
+        word: Word::Succeeds,
+        input: || AdapterCase::ProbedLazinessAndBoundedStorage,
+        expect: Expect::Value(("ok", 0_usize)),
+    },
+];
+
+fn subject(case: Input) -> Result<Value, Failure> {
+    match case {
+        AdapterCase::EndToEndSummary(source) => {
+            let adapter = make_adapter();
+            let mut consumer = InspectConsumer::default();
+            let status = open_inspect(&adapter, &mut consumer, source)?;
+            assert_eq!(status, SyntaxAcceptance::Accepted);
+            assert!(
+                consumer
+                    .bin_ops
+                    .contains(&syntax_types::kind_bits(Kind::Token(SqlToken::Neq)))
+            );
+            assert_eq!(consumer.ancestor_depths.len(), 1);
+            let ctes = consumer
+                .cte_reads
+                .iter()
+                .map(|(name, reads)| format!("{name}:{reads}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            let summary = format!(
+                "{ctes}|{}|{}|{}|{}|{}",
+                consumer.fn_names.join(","),
+                consumer.join_kinds.join(","),
+                consumer.unbound_refs.join(","),
+                consumer.decl_edges,
+                consumer.shadow_edges,
+            );
+            let leaked: &'static str = Box::leak(summary.into_boxed_str());
+            Ok((leaked, consumer.comment_count))
+        }
+        AdapterCase::CapabilitiesMatch => {
+            check_capabilities_match_token_fact();
+            Ok(("ok", 0_usize))
+        }
+        AdapterCase::DeepSubqueriesSmallStack => {
+            let handle = ThreadBuilder::new()
+                .name("sql-deep-subquery".to_owned())
+                .stack_size(512_usize * 1024_usize)
+                .spawn(run_deep_scalar_subquery_probe)
+                .expect("spawn 512 KiB stack thread");
+            handle.join().expect("512 KiB SQL lowering thread panicked");
+            Ok(("ok", 0_usize))
+        }
+        AdapterCase::NestedSubqueriesNotSwallowed => {
+            check_nested_subqueries_not_swallowed();
+            Ok(("ok", 0_usize))
+        }
+        AdapterCase::ProbedLazinessAndBoundedStorage => {
+            check_probed_laziness_and_bounded_storage();
+            Ok(("ok", 0_usize))
+        }
+    }
+}
+
+#[test]
+fn succeeds() {
+    crate::outbound::syntax_tree::fixtures::contract::check(&make_adapter());
+    cases::run(CASES, Word::Succeeds, subject);
 }

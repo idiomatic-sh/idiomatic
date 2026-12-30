@@ -1,5 +1,11 @@
 //! Lexical, binding, and worker-storage retention constants for the pure-Rust flat Go adapter.
 
+/// Behavioral identity string for the pure-Rust flat Go syntax-tree adapter.
+pub(super) const PROVIDER_IDENTITY: &str = "go:ts_go";
+
+/// Empty text fallback constant for out-of-bounds node text queries.
+pub(super) const EMPTY_TEXT: &str = "";
+
 /// Hexadecimal integer literal lowercase prefix.
 pub(super) const HEX_LOWER: &str = "0x";
 
@@ -43,6 +49,54 @@ pub(super) const PRIMARY_DECL: &str = "primary";
 
 /// Additional declaration item key for `SyntaxProperty::BindingDeclaration`.
 pub(super) const ADDITIONAL_DECL: &str = "additional";
+
+/// Sorted list of Go universe-block predeclared identifiers (Go 1.21+).
+pub(super) const GO_BUILTINS: &[&str] = &[
+    "any",
+    "append",
+    "bool",
+    "byte",
+    "cap",
+    "clear",
+    "close",
+    "comparable",
+    "complex",
+    "complex128",
+    "complex64",
+    "copy",
+    "delete",
+    "error",
+    "false",
+    "float32",
+    "float64",
+    "imag",
+    "int",
+    "int16",
+    "int32",
+    "int64",
+    "int8",
+    "iota",
+    "len",
+    "make",
+    "max",
+    "min",
+    "new",
+    "nil",
+    "panic",
+    "print",
+    "println",
+    "real",
+    "recover",
+    "rune",
+    "string",
+    "true",
+    "uint",
+    "uint16",
+    "uint32",
+    "uint64",
+    "uint8",
+    "uintptr",
+];
 
 /// Retained symbol capacity cap in worker-local `GoBindingsBuf`.
 pub(super) const BINDING_SYMBOLS_RETAIN_CAP: usize = 512_usize;

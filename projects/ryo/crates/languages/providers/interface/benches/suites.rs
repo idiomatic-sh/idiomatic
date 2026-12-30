@@ -1,3 +1,3 @@
-//! Replay suites for the language interface.
+//! Replay suites for top-level language contract services.
 
-pub(crate) mod lexical_scope;
+pub(crate) mod connection;

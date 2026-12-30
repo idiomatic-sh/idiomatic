@@ -1,14 +1,14 @@
 //! Event-stream parsing pass populating `TomlTreeArena` directly from `toml_parser`.
 
-use super::super::constants::MAX_NESTING_DEPTH;
+use super::super::constants::{EMPTY_TEXT, MAX_NESTING_DEPTH};
 use super::super::schemas;
 use super::super::types::{
-    AstNode, BoolValue, NodeDetail, NodeLink, SourceText, StringForm, TableHeaderPhase, TextSlice,
-    TomlNodeId, TomlTreeStorage,
+    AstNode, AstNodeLookup, BoolValue, NodeDetail, NodeLink, SourceText, StringForm,
+    TableHeaderPhase, TextByteLen, TextSlice, TomlIntValue, TomlNodeId, TomlText, TomlTreeStorage,
 };
 use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
-use ryo_language::{ByteSpan, Offset};
+use ryo_language::{ByteSpan, Flag, Offset};
 use toml::value::Datetime;
 use toml_parser::decoder::ScalarKind;
 use toml_parser::parser::{self, Event, EventKind, RecursionGuard};
@@ -46,19 +46,21 @@ impl ArenaBuilder<'_, '_> {
             .last()
             .copied()
             .unwrap_or(TomlNodeId(0_u32));
-        self.storage
-            .arena
-            .nodes
-            .get(usize::try_from(id.0).unwrap_or(0_usize))
-            .map_or(Node::Document, |node| node.kind)
+        if let AstNodeLookup::Found(node) = schemas::node_at(&self.storage.arena, id) {
+            node.kind
+        } else {
+            Node::Document
+        }
     }
 
     /// Append `storage.decode_buf` into `arena.decoded_text` without cloning and return its handle.
     fn intern_decode_buf(&mut self) -> TextSlice {
-        let text = self.storage.decode_buf.as_str();
-        let start = u32::try_from(self.storage.arena.decoded_text.len()).unwrap_or(u32::MAX);
-        self.storage.arena.decoded_text.push_str(text);
-        let len = u32::try_from(text.len()).unwrap_or(u32::MAX);
+        let text = self.storage.decode_buf.0.as_str();
+        let start = Offset::from(schemas::usize_to_u32(
+            self.storage.arena.decoded_text.0.len(),
+        ));
+        self.storage.arena.decoded_text.0.push_str(text);
+        let len = TextByteLen(schemas::usize_to_u32(text.len()));
         TextSlice { start, len }
     }
 
@@ -71,14 +73,13 @@ impl ArenaBuilder<'_, '_> {
         span: ByteSpan,
         detail: NodeDetail,
     ) -> TomlNodeId {
-        let new_id = TomlNodeId(u32::try_from(self.storage.arena.nodes.len()).unwrap_or(u32::MAX));
-        let parent_idx = usize::try_from(parent.0).unwrap_or(0_usize);
-        let prev_last = self
-            .storage
-            .arena
-            .nodes
-            .get(parent_idx)
-            .map_or(NodeLink::Absent, |node| node.last_child);
+        let new_id = TomlNodeId(schemas::usize_to_u32(self.storage.arena.nodes.len()));
+        let parent_idx = schemas::u32_to_usize(parent.0);
+        let prev_last = if let Some(node) = self.storage.arena.nodes.get(parent_idx) {
+            node.last_child
+        } else {
+            NodeLink::Absent
+        };
         self.storage.arena.nodes.push(AstNode {
             kind,
             field,
@@ -96,7 +97,7 @@ impl ArenaBuilder<'_, '_> {
                 .storage
                 .arena
                 .nodes
-                .get_mut(usize::try_from(prev_id.0).unwrap_or(0_usize))
+                .get_mut(schemas::u32_to_usize(prev_id.0))
         {
             prev_node.next_sibling = NodeLink::Node(new_id);
         }
@@ -120,7 +121,7 @@ impl ArenaBuilder<'_, '_> {
             .storage
             .arena
             .nodes
-            .get_mut(usize::try_from(node_id.0).unwrap_or(0_usize))
+            .get_mut(schemas::u32_to_usize(node_id.0))
             && end > node.span.end
         {
             node.span.end = end;
@@ -133,12 +134,13 @@ impl ArenaBuilder<'_, '_> {
             return;
         }
         if let Some(closed_id) = self.storage.open_stack.pop() {
-            let closed_end = self
-                .storage
-                .arena
-                .nodes
-                .get(usize::try_from(closed_id.0).unwrap_or(0_usize))
-                .map_or(Offset::from(0_u32), |node| node.span.end);
+            let closed_end = if let AstNodeLookup::Found(node) =
+                schemas::node_at(&self.storage.arena, closed_id)
+            {
+                node.span.end
+            } else {
+                Offset::from(0_u32)
+            };
             let parent = self
                 .storage
                 .open_stack
@@ -150,7 +152,7 @@ impl ArenaBuilder<'_, '_> {
                     .storage
                     .arena
                     .nodes
-                    .get_mut(usize::try_from(parent.0).unwrap_or(0_usize))
+                    .get_mut(schemas::u32_to_usize(parent.0))
                 && closed_end > node.span.end
             {
                 node.span.end = closed_end;
@@ -240,16 +242,17 @@ impl ArenaBuilder<'_, '_> {
     /// Decode and append one key segment, opening `Pair`/`Key` nodes as needed.
     fn on_simple_key(&mut self, span: Span, form: StringForm) {
         let byte_span = schemas::span_to_bytes(span, self.bom);
-        let mut raw_slice = "";
-        if let Some(sub) = self.source.0.get(span.start()..span.end()) {
-            raw_slice = sub;
-        }
-        self.storage.decode_buf.clear();
-        self.storage.decode_buf.shrink_to(1_024_usize);
+        let raw_slice = if let Some(sub) = self.source.0.get(span.start()..span.end()) {
+            TomlText(sub)
+        } else {
+            TomlText(EMPTY_TEXT)
+        };
+        self.storage.decode_buf.0.clear();
+        self.storage.decode_buf.0.shrink_to(1_024_usize);
         let raw = schemas::raw_from_form(raw_slice, form, span);
         let mut decode_errors: Vec<ByteSpan> = Vec::new();
         let bom = self.bom;
-        raw.decode_key(&mut self.storage.decode_buf, &mut |err: ParseError| {
+        raw.decode_key(&mut self.storage.decode_buf.0, &mut |err: ParseError| {
             let loc = err.unexpected().or_else(|| err.context()).unwrap_or(span);
             decode_errors.push(schemas::span_to_bytes(loc, bom));
         });
@@ -301,19 +304,21 @@ impl ArenaBuilder<'_, '_> {
             }
             return;
         }
-        let mut raw_slice = "";
-        if let Some(sub) = self.source.0.get(span.start()..span.end()) {
-            raw_slice = sub;
-        }
-        self.storage.decode_buf.clear();
-        self.storage.decode_buf.shrink_to(1_024_usize);
+        let raw_slice = if let Some(sub) = self.source.0.get(span.start()..span.end()) {
+            TomlText(sub)
+        } else {
+            TomlText(EMPTY_TEXT)
+        };
+        self.storage.decode_buf.0.clear();
+        self.storage.decode_buf.0.shrink_to(1_024_usize);
         let raw = schemas::raw_from_form(raw_slice, form, span);
         let mut decode_errors: Vec<ByteSpan> = Vec::new();
         let bom = self.bom;
-        let classified = raw.decode_scalar(&mut self.storage.decode_buf, &mut |err: ParseError| {
-            let loc = err.unexpected().or_else(|| err.context()).unwrap_or(span);
-            decode_errors.push(schemas::span_to_bytes(loc, bom));
-        });
+        let classified =
+            raw.decode_scalar(&mut self.storage.decode_buf.0, &mut |err: ParseError| {
+                let loc = err.unexpected().or_else(|| err.context()).unwrap_or(span);
+                decode_errors.push(schemas::span_to_bytes(loc, bom));
+            });
         self.storage.errors.extend(decode_errors);
 
         let parent = self.current_parent();
@@ -324,13 +329,17 @@ impl ArenaBuilder<'_, '_> {
         };
 
         if form == StringForm::Bare {
-            match classify_bare_scalar(classified, raw_slice, &self.storage.decode_buf) {
+            match classify_bare_scalar(
+                classified,
+                raw_slice,
+                TomlText(self.storage.decode_buf.0.as_str()),
+            ) {
                 BareScalarOutcome::Emit {
                     kind,
                     detail,
                     valid,
                 } => {
-                    if valid == ryo_language::Flag::Lowered {
+                    if valid == Flag::Lowered {
                         self.storage.errors.push(byte_span);
                     }
                     let node_id = self.append_node(parent, kind, field, byte_span, detail);
@@ -367,7 +376,7 @@ enum BareScalarOutcome {
         /// Decoded scalar metadata.
         detail: NodeDetail,
         /// Whether the bare scalar passed strict range/calendar validation.
-        valid: ryo_language::Flag,
+        valid: Flag,
     },
     /// Invalid bare scalar: record a diagnostic without emitting a node.
     ErrorOnly,
@@ -376,8 +385,8 @@ enum BareScalarOutcome {
 /// Pure classifier for bare TOML scalars (`Boolean`, `Integer`, `Float`, `DateTime`).
 fn classify_bare_scalar(
     classified: ScalarKind,
-    raw_slice: &str,
-    decode_buf: &str,
+    raw_slice: TomlText<'_>,
+    decode_buf: TomlText<'_>,
 ) -> BareScalarOutcome {
     match classified {
         ScalarKind::Boolean(val) => BareScalarOutcome::Emit {
@@ -387,34 +396,34 @@ fn classify_bare_scalar(
             } else {
                 BoolValue::False
             }),
-            valid: ryo_language::Flag::Raised,
+            valid: Flag::Raised,
         },
         ScalarKind::Integer(radix) => {
             let radix_kind = schemas::read_radix(radix);
-            if let Ok(value) = i64::from_str_radix(decode_buf, radix.value()) {
+            if let Ok(value) = i64::from_str_radix(decode_buf.0, radix.value()) {
                 BareScalarOutcome::Emit {
                     kind: Node::Integer,
                     detail: NodeDetail::Integer {
                         radix: radix_kind,
-                        value,
+                        value: TomlIntValue(value),
                     },
-                    valid: ryo_language::Flag::Raised,
+                    valid: Flag::Raised,
                 }
             } else {
                 BareScalarOutcome::ErrorOnly
             }
         }
         ScalarKind::Float => {
-            let mut cleaned = String::with_capacity(raw_slice.len());
-            for ch in raw_slice.chars() {
+            let mut cleaned = String::with_capacity(raw_slice.0.len());
+            for ch in raw_slice.0.chars() {
                 if ch != '_' {
                     cleaned.push(ch);
                 }
             }
             let valid = if cleaned.parse::<f64>().is_ok() {
-                ryo_language::Flag::Raised
+                Flag::Raised
             } else {
-                ryo_language::Flag::Lowered
+                Flag::Lowered
             };
             BareScalarOutcome::Emit {
                 kind: Node::Float,
@@ -423,10 +432,10 @@ fn classify_bare_scalar(
             }
         }
         ScalarKind::DateTime => {
-            let valid = if raw_slice.parse::<Datetime>().is_ok() {
-                ryo_language::Flag::Raised
+            let valid = if raw_slice.0.parse::<Datetime>().is_ok() {
+                Flag::Raised
             } else {
-                ryo_language::Flag::Lowered
+                Flag::Lowered
             };
             BareScalarOutcome::Emit {
                 kind: Node::Datetime,
@@ -446,9 +455,9 @@ pub(in super::super) fn parse_into_storage(
     storage: &mut TomlTreeStorage,
 ) {
     storage.arena.nodes.clear();
-    storage.arena.decoded_text.clear();
+    storage.arena.decoded_text.0.clear();
     storage.errors.clear();
-    storage.decode_buf.clear();
+    storage.decode_buf.0.clear();
     storage.open_stack.clear();
 
     storage.arena.nodes.push(AstNode {

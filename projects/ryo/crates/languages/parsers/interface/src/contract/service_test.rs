@@ -4,10 +4,8 @@
 use super::connections;
 use super::constants::{DEEP_NESTING_DEPTH, SHALLOW_NESTING_DEPTH};
 use super::errors::ContractError;
-use super::types::{ContractVerifier, NestingDepth, ParserContractSamples, StackByteBudget};
-use crate::parser::interface::{
-    ParserServicePort, ParserSessionServicePort, ParserStorageServicePort,
-};
+use super::types::{ContractVerifier, ParserContractSamples, ProbeNestingDepth, StackByteBudget};
+use crate::parser::interface::{ParserServicePort, ParserSessionServicePort};
 use crate::tree::constants as tree_constants;
 use crate::tree::errors::{ParseError, TreeInvariantError};
 use crate::tree::schema::{NodeIndex, SourceOffset};
@@ -42,7 +40,7 @@ struct BracketStorage {
     leaky_reset: bool,
 }
 
-impl ParserStorageServicePort for BracketStorage {
+impl BracketStorage {
     fn retained_capacity(&self) -> BufferCapacity {
         let builder_cap = usize::from(self.builder.retained_capacity());
         let handles_cap = self.open_handles.capacity();
@@ -185,6 +183,14 @@ impl ParserSessionServicePort<BracketKind, BracketField, ()> for BracketSession<
         source: ParserSource<'a>,
     ) -> Result<ParsedTree<'a, BracketKind, BracketField, ()>, ParseError> {
         parse_brackets(source, self.storage)
+    }
+
+    fn retained_capacity(&self) -> BufferCapacity {
+        self.storage.retained_capacity()
+    }
+
+    fn reset_storage(&mut self) {
+        self.storage.reset_storage();
     }
 }
 
@@ -369,6 +375,14 @@ impl ParserSessionServicePort<BracketKind, BracketField, ()> for FaultySession<'
             }
             _ => parse_brackets(source, self.storage),
         }
+    }
+
+    fn retained_capacity(&self) -> BufferCapacity {
+        self.storage.retained_capacity()
+    }
+
+    fn reset_storage(&mut self) {
+        self.storage.reset_storage();
     }
 }
 
@@ -682,9 +696,9 @@ fn rejects_deep_probe_and_resilience_violations() {
         "deep unclosed probe returning non-Syntax overflow error must be rejected"
     );
     assert_eq!(
-        usize::from(NestingDepth::from(250_usize)),
+        usize::from(ProbeNestingDepth::from(250_usize)),
         250_usize,
-        "NestingDepth round-trips"
+        "ProbeNestingDepth round-trips"
     );
     assert_eq!(
         usize::from(StackByteBudget::from(1024_usize)),

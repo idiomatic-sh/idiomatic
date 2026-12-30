@@ -1,6 +1,6 @@
 //! Unit tests verifying stateless `&self` `ParserServicePort` ergonomics and storage reuse.
 
-use super::interface::{ParserServicePort, ParserSessionServicePort, ParserStorageServicePort};
+use super::interface::{ParserServicePort, ParserSessionServicePort};
 use crate::tree::constants;
 use crate::tree::errors::ParseError;
 use crate::tree::schema::SourceOffset;
@@ -26,7 +26,7 @@ struct WordStorage {
     builder: FlatTreeBuilder<AtomKind, AtomField>,
 }
 
-impl ParserStorageServicePort for WordStorage {
+impl WordStorage {
     fn retained_capacity(&self) -> BufferCapacity {
         self.builder.retained_capacity()
     }
@@ -74,6 +74,14 @@ impl ParserSessionServicePort<AtomKind, AtomField, ()> for WordSession<'_> {
         let tree = self.storage.builder.finish()?;
         validation::validate_flat_tree(tree, source)?;
         Ok(ParsedTree { tree, extra: () })
+    }
+
+    fn retained_capacity(&self) -> BufferCapacity {
+        self.storage.retained_capacity()
+    }
+
+    fn reset_storage(&mut self) {
+        self.storage.reset_storage();
     }
 }
 

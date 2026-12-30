@@ -1,18 +1,15 @@
 //! Pure language-fact data returned by a native syntax tree view.
 
+use crate::author::types::ByteSlice;
 use crate::{ByteSpan, FieldCode, Flag, KindBits};
+use compact_str::CompactString;
 use core::ops::Index;
 
 /// Fixed 1,024-bit vocabulary kind membership set (matching the kernel vocabulary limit).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct KindMask {
     /// Sixteen 64-bit words covering kind codes `0..1024`.
-    words: [u64; 16],
-}
-
-impl KindMask {
-    /// Empty kind membership mask with all 1,024 bits cleared.
-    pub const EMPTY: Self = Self { words: [0_u64; 16] };
+    pub(crate) words: [u64; 16],
 }
 
 /// File-level guaranteed-absent AST production kind mask when supported by an adapter.
@@ -42,25 +39,6 @@ pub struct TokenKindMasks {
     pub present: KindMask,
     /// Lexical token kinds appearing as two consecutive significant tokens in the file.
     pub adjacent: KindMask,
-}
-
-impl TokenKindMasks {
-    /// Sentinel value for adapters that do not precompute file-level token kind masks.
-    pub const UNSUPPORTED: Self = Self {
-        availability: MaskAvailability::Unsupported,
-        present: KindMask::EMPTY,
-        adjacent: KindMask::EMPTY,
-    };
-
-    /// Construct populated file-level present and adjacent lexical token kind masks.
-    #[must_use]
-    pub const fn supported(present: KindMask, adjacent: KindMask) -> Self {
-        Self {
-            availability: MaskAvailability::Supported,
-            present,
-            adjacent,
-        }
-    }
 }
 
 impl Extend<KindBits> for KindMask {
@@ -192,18 +170,27 @@ pub enum TokenSelection {
     Only(KindMask),
 }
 
-impl TokenSelection {
-    /// Report whether this selection accepts a token with `kind` and `significance`.
+/// Key identifying a candidate lexical token checked against a [`TokenSelection`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct TokenProbe {
+    /// Vocabulary kind of the candidate token.
+    pub kind: KindBits,
+    /// Whether the candidate token is significant or trivia.
+    pub significance: TokenSignificance,
+}
+
+impl Index<TokenProbe> for TokenSelection {
+    type Output = Flag;
+
     #[inline]
-    #[must_use = "discarding token selection acceptance drops the filter decision"]
-    pub fn accepts(self, kind: KindBits, significance: TokenSignificance) -> Flag {
+    fn index(&self, probe: TokenProbe) -> &Self::Output {
         match self {
-            Self::All => Flag::Raised,
-            Self::SignificantOnly => match significance {
-                TokenSignificance::Significant => Flag::Raised,
-                TokenSignificance::Trivia => Flag::Lowered,
+            Self::All => &Flag::Raised,
+            Self::SignificantOnly => match probe.significance {
+                TokenSignificance::Significant => &Flag::Raised,
+                TokenSignificance::Trivia => &Flag::Lowered,
             },
-            Self::Only(mask) => mask[kind],
+            Self::Only(mask) => &mask[probe.kind],
         }
     }
 }
@@ -266,82 +253,49 @@ pub struct ScopedDirective {
 
 /// File-level bitmask summarizing semantic and control-flow facts present in a file.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub struct SemanticSummaryMask(u32);
+pub struct SemanticSummaryMask(pub(crate) u32);
 
-impl SemanticSummaryMask {
-    /// Empty summary mask with no semantic flags raised.
-    pub const EMPTY: Self = Self(0_u32);
-    /// File contains at least one binding with zero total reads.
-    pub const HAS_ZERO_READ_BINDING: Self = Self(1_u32 << 0_u32);
-    /// File contains at least one binding with zero value-position reads.
-    pub const HAS_ZERO_VALUE_READ_BINDING: Self = Self(1_u32 << 1_u32);
-    /// File contains at least one binding with a single read.
-    pub const HAS_SINGLE_READ_BINDING: Self = Self(1_u32 << 2_u32);
-    /// File contains at least one unbound identifier reference.
-    pub const HAS_UNBOUND_NAME: Self = Self(1_u32 << 3_u32);
-    /// File contains at least one binding with multiple alternative declarations.
-    pub const HAS_ALT_DECL_BINDING: Self = Self(1_u32 << 4_u32);
-    /// File contains at least one binding shadowing an enclosing-scope binding.
-    pub const HAS_SHADOWED_BINDING: Self = Self(1_u32 << 5_u32);
-    /// File contains at least one unreachable control-flow block.
-    pub const HAS_UNREACHABLE_FLOW: Self = Self(1_u32 << 6_u32);
-    /// File contains at least one control-flow block with an implicit return.
-    pub const HAS_IMPLICIT_RETURN: Self = Self(1_u32 << 7_u32);
-    /// File contains at least one binding write without a corresponding read.
-    pub const HAS_WRITE_WITHOUT_READ: Self = Self(1_u32 << 8_u32);
+/// Empty summary mask with no semantic flags raised.
+pub const SEMANTIC_SUMMARY_EMPTY: SemanticSummaryMask = SemanticSummaryMask(0_u32);
+/// File contains at least one binding with zero total reads.
+pub const SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING: SemanticSummaryMask =
+    SemanticSummaryMask(1_u32 << 0_u32);
+/// File contains at least one binding with zero value-position reads.
+pub const SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING: SemanticSummaryMask =
+    SemanticSummaryMask(1_u32 << 1_u32);
+/// File contains at least one binding with a single read.
+pub const SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING: SemanticSummaryMask =
+    SemanticSummaryMask(1_u32 << 2_u32);
+/// File contains at least one unbound identifier reference.
+pub const SEMANTIC_SUMMARY_HAS_UNBOUND_NAME: SemanticSummaryMask =
+    SemanticSummaryMask(1_u32 << 3_u32);
+/// File contains at least one binding with multiple alternative declarations.
+pub const SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING: SemanticSummaryMask =
+    SemanticSummaryMask(1_u32 << 4_u32);
+/// File contains at least one binding shadowing an enclosing-scope binding.
+pub const SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING: SemanticSummaryMask =
+    SemanticSummaryMask(1_u32 << 5_u32);
+/// File contains at least one unreachable control-flow block.
+pub const SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW: SemanticSummaryMask =
+    SemanticSummaryMask(1_u32 << 6_u32);
+/// File contains at least one control-flow block with an implicit return.
+pub const SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN: SemanticSummaryMask =
+    SemanticSummaryMask(1_u32 << 7_u32);
+/// File contains at least one binding write without a corresponding read.
+pub const SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ: SemanticSummaryMask =
+    SemanticSummaryMask(1_u32 << 8_u32);
 
-    /// Return a mask with `flag` added.
+impl From<SemanticSummaryMask> for u32 {
     #[inline]
-    #[must_use]
-    pub const fn with(self, flag: Self) -> Self {
-        Self(self.0 | flag.0)
+    fn from(mask: SemanticSummaryMask) -> Self {
+        mask.0
     }
+}
 
-    /// Return the bitwise union of `self` and `other`.
+impl From<u32> for SemanticSummaryMask {
     #[inline]
-    #[must_use]
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    /// Report whether every bit in `required` is raised in `self`.
-    #[inline]
-    #[must_use]
-    pub const fn contains(self, required: Self) -> Flag {
-        if (self.0 & required.0) == required.0 {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        }
-    }
-
-    /// Report whether `self` and `other` share at least one raised bit.
-    #[inline]
-    #[must_use]
-    pub const fn intersects(self, other: Self) -> Flag {
-        if (self.0 & other.0) != 0_u32 {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        }
-    }
-
-    /// Report whether zero summary bits are raised in `self`.
-    #[inline]
-    #[must_use]
-    pub const fn is_empty(self) -> Flag {
-        if self.0 == 0_u32 {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        }
-    }
-
-    /// Return the raw 32-bit representation of this summary mask.
-    #[inline]
-    #[must_use]
-    pub const fn bits(self) -> u32 {
-        self.0
+    fn from(bits: u32) -> Self {
+        Self(bits)
     }
 }
 
@@ -388,34 +342,63 @@ pub struct NodeFacts {
     pub span: ByteSpan,
 }
 
-/// Outcome of inspecting a single-value textual language fact as borrowed UTF-8 bytes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FactBytesMatch<R> {
-    /// Fact was absent or non-textual; the inspection closure did not run.
-    Absent,
-    /// Fact yielded borrowed UTF-8 bytes and the inspection closure produced this value.
-    Found(R),
-}
+/// Owned byte payload for a computed fact whose lifetime is not tied to the tree or source.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SyntaxFactOwnedBytes(pub Box<[u8]>);
 
-impl<R> FactBytesMatch<R> {
-    /// Return the inspected value when present, or `default` when absent.
+impl AsRef<[u8]> for SyntaxFactOwnedBytes {
     #[inline]
-    pub fn unwrap_or(self, default: R) -> R {
-        match self {
-            Self::Found(value) => value,
-            Self::Absent => default,
-        }
+    fn as_ref(&self) -> &[u8] {
+        &self.0
     }
 }
 
-#[cfg(test)]
-mod fact_bytes_match_test {
-    use super::FactBytesMatch;
+/// Single-value textual or structural key language fact returned without heap allocation
+/// on borrowed source/AST slices and short inline UTF-8 keys (`<= 24` bytes via `CompactString`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SyntaxFactBytes<'a> {
+    /// Fact was absent or non-textual on this node.
+    Absent,
+    /// Zero-allocation byte slice borrowed directly from source bytes or parsed tree storage.
+    Borrowed(ByteSlice<'a>),
+    /// Computed UTF-8 text (inline up to 24 bytes with zero heap allocation via `CompactString`).
+    Text(CompactString),
+    /// Owned byte payload for computed non-UTF-8 or raw byte facts.
+    Owned(SyntaxFactOwnedBytes),
+}
 
-    #[test]
-    fn fact_bytes_match_unwrap_or() {
-        assert_eq!(FactBytesMatch::Found(7_u8).unwrap_or(0), 7);
-        assert_eq!(FactBytesMatch::<u8>::Absent.unwrap_or(9), 9);
+impl From<&str> for SyntaxFactBytes<'static> {
+    #[inline]
+    fn from(value: &str) -> Self {
+        Self::Text(CompactString::new(value))
+    }
+}
+
+impl From<String> for SyntaxFactBytes<'static> {
+    #[inline]
+    fn from(value: String) -> Self {
+        Self::Text(value.into())
+    }
+}
+
+/// Borrowed byte view extracted from a [`SyntaxFactBytes`] value without allocating.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyntaxFactBytesView<'a> {
+    /// Fact was absent or non-textual.
+    Absent,
+    /// Borrowed UTF-8 or raw byte slice.
+    Bytes(ByteSlice<'a>),
+}
+
+impl<'b, 'a: 'b> From<&'b SyntaxFactBytes<'a>> for SyntaxFactBytesView<'b> {
+    #[inline]
+    fn from(value: &'b SyntaxFactBytes<'a>) -> Self {
+        match value {
+            SyntaxFactBytes::Absent => Self::Absent,
+            SyntaxFactBytes::Borrowed(slice) => Self::Bytes(*slice),
+            SyntaxFactBytes::Text(text) => Self::Bytes(ByteSlice::from(text.as_bytes())),
+            SyntaxFactBytes::Owned(owned) => Self::Bytes(ByteSlice::from(owned.0.as_ref())),
+        }
     }
 }
 

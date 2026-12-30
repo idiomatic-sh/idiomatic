@@ -1,1 +1,1 @@
-imports-allow = ["html5gum::*"]
+imports-allow = ["html5gum::*", "rustc_hash::*"]

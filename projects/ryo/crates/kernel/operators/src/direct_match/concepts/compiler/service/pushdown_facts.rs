@@ -1,289 +1,258 @@
 //! Single-slot fact and field-index predicate extraction and OR-group pushdown.
 
-/// Anchored case-insensitive ASCII word extraction for regex fact pushdown.
-mod ci_words;
-
-use self::ci_words::{
-    byte_set_is_ascii_no_upper, extract_lower_fact_const, extract_regex_fact_const,
-    is_ascii_no_upper,
+use super::{classify, pushdown_facts_ci_words};
+use crate::direct_match::concepts::compiler_shape::constants::{
+    MAX_OR_GROUP_BRANCHES, MAX_OR_UNION_WORDS, RETAIN_CAP_MEDIUM,
 };
-use super::super::types::local::{FactConstMatch, FieldIndexCmp, ShapeSlotMut};
-use super::classify;
+use crate::direct_match::concepts::compiler_shape::schema::{
+    BranchSlotPropKey, ByteSetChoice, ConstByteConstraint, ConstBytePayload, FactConstMatch,
+    FieldIndexCmp, OrUnionPush, OrUnionScratch, SlotProp,
+};
+use crate::direct_match::concepts::compiler_shape::types::{
+    CompilerBytes, CompilerStr, ShapeSlotMut, WordList,
+};
+use crate::direct_match::concepts::program_ir::schema::{CompiledShape, ConditionRegex, FactRead};
 use crate::direct_match::concepts::vm_ir::schema::{
     CapturePattern, CompiledFactConst, CompiledFactTest, CompiledFieldIndexTest, CompiledRegex,
     SlotTarget,
 };
-use crate::direct_match::schema::internal::{CompiledShape, ConditionRegex, FactRead};
 use crate::direct_match::schema::{CompiledCondition, CompiledOrGroup};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{Flag, SyntaxProperty};
+use ryo_language::{Count, Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{Comparison, MatchProperty, MatchValue};
-use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 use std::collections::BTreeSet;
 
-/// Borrowed byte-literal payload extracted from an OR-group branch condition.
-#[derive(Clone, Copy)]
-enum ConstBytePayload<'a> {
-    /// Single constant byte slice from an equality condition.
-    Single(&'a [u8]),
-    /// Non-empty set of constant strings from an `in` condition.
-    Set(&'a [WordText]),
-}
-
-/// Constant byte equality or membership constraint extracted from an OR-group branch condition.
-enum ConstByteConstraint<'a> {
-    /// Condition does not yield a pushable non-empty byte-set constraint.
-    None,
-    /// Extracted slot, property, and candidate byte values.
-    Found {
-        /// Capture slot constrained by the condition.
-        slot: Count,
-        /// Property constrained by the condition.
-        prop: MatchProperty,
-        /// Non-empty byte literals allowed by the condition.
-        payload: ConstBytePayload<'a>,
-    },
-}
-
-impl<'a> ConstByteConstraint<'a> {
-    /// Extracts a constant equality or `in` byte constraint on text or indexable string facts.
-    fn from_condition(cond: &'a CompiledCondition) -> Self {
-        let (slot, prop, payload) = match (
-            &cond.condition.left,
-            cond.condition.comparison,
-            &cond.condition.right,
-        ) {
-            (MatchValue::Read(slot, prop), Comparison::Equal, MatchValue::Bytes(bytes))
-            | (MatchValue::Bytes(bytes), Comparison::Equal, MatchValue::Read(slot, prop)) => (
-                *slot,
-                *prop,
-                ConstBytePayload::Single(bytes.as_ref().as_bytes()),
-            ),
-            (MatchValue::Read(slot, prop), Comparison::In, MatchValue::ByteSet(byte_set))
-                if !byte_set.is_empty() =>
-            {
-                (*slot, *prop, ConstBytePayload::Set(byte_set.as_slice()))
-            }
-            _ => return Self::None,
-        };
-        let supported = matches!(
-            prop,
-            MatchProperty::Text
-                | MatchProperty::Fact(
-                    SyntaxProperty::StaticName
-                        | SyntaxProperty::QualifiedName
-                        | SyntaxProperty::BindingKind
-                        | SyntaxProperty::BindingState
-                        | SyntaxProperty::BindingAccess
-                        | SyntaxProperty::BindingTarget
-                )
-        );
-        let mut non_empty = true;
-        match payload {
-            ConstBytePayload::Single(bytes) => {
-                if bytes.is_empty() {
-                    non_empty = false;
-                }
-            }
-            ConstBytePayload::Set(items) => {
-                for item in items {
-                    if item.as_ref().is_empty() {
-                        non_empty = false;
-                        break;
-                    }
-                }
-            }
-        }
-        if supported && non_empty {
-            Self::Found {
-                slot,
-                prop,
-                payload,
-            }
-        } else {
-            Self::None
-        }
-    }
-}
-
-/// Stateful scratch workspace for pushing necessary OR-group byte-set unions onto a root shape.
-struct OrUnionPusher<'a, 'b> {
-    /// Root shape mutated with pushed necessary unions.
-    root: &'a mut CompiledShape,
-    /// Collection-expanded slots excluded from pushdown.
-    col_slots: &'a BTreeSet<Count>,
-    /// Deduplication set for `(slot, prop)` candidates in the current group.
-    seen_candidates: FxHashSet<(Count, MatchProperty)>,
-    /// Candidate `(slot, prop)` pairs extracted from the first branch.
-    candidates: Vec<(Count, MatchProperty)>,
-    /// First constant byte constraint per `(branch_idx, slot, prop)` in the current group.
-    branch_constraints: FxHashMap<(usize, Count, MatchProperty), ConstBytePayload<'b>>,
-    /// Deduplication set for union byte slices in the current candidate.
-    seen_vals: FxHashSet<&'b [u8]>,
-    /// Accumulated union byte slices for the current candidate.
-    union: Vec<&'b [u8]>,
-}
-
-impl<'a, 'b> OrUnionPusher<'a, 'b> {
-    /// Creates an OR-union pusher with reusable scratch collections.
-    fn new(root: &'a mut CompiledShape, col_slots: &'a BTreeSet<Count>) -> Self {
-        Self {
-            root,
-            col_slots,
-            seen_candidates: FxHashSet::default(),
-            candidates: Vec::new(),
-            branch_constraints: FxHashMap::default(),
-            seen_vals: FxHashSet::default(),
-            union: Vec::new(),
-        }
-    }
-
-    /// Collects deduplicated candidate `(slot, prop)` pairs from the first branch of an OR-group.
-    fn collect_candidates(&mut self, first_branch: &'b [CompiledCondition]) {
-        const RETAIN_CAP: usize = 64;
-        self.seen_candidates.clear();
-        if self.seen_candidates.capacity() > RETAIN_CAP {
-            self.seen_candidates.shrink_to(RETAIN_CAP);
-        }
-        self.candidates.clear();
-        if self.candidates.capacity() > RETAIN_CAP {
-            self.candidates.shrink_to(RETAIN_CAP);
-        }
-        self.branch_constraints.clear();
-        if self.branch_constraints.capacity() > RETAIN_CAP * 4 {
-            self.branch_constraints.shrink_to(RETAIN_CAP * 4);
-        }
-        for cond in first_branch {
-            if let ConstByteConstraint::Found {
-                slot,
-                prop,
-                payload,
-            } = ConstByteConstraint::from_condition(cond)
-                && !self.col_slots.contains(&slot)
-                && self.seen_candidates.insert((slot, prop))
-            {
-                self.candidates.push((slot, prop));
-                self.branch_constraints.extend([((0, slot, prop), payload)]);
-            }
-        }
-    }
-
-    /// Indexes the first constant byte constraint per candidate `(slot, prop)` in `branch`.
-    fn index_branch(&mut self, branch_idx: usize, branch: &'b [CompiledCondition]) {
-        for cond in branch {
-            if let ConstByteConstraint::Found {
-                slot,
-                prop,
-                payload,
-            } = ConstByteConstraint::from_condition(cond)
-                && self.seen_candidates.contains(&(slot, prop))
-                && !self
-                    .branch_constraints
-                    .contains_key(&(branch_idx, slot, prop))
-            {
-                self.branch_constraints
-                    .extend([((branch_idx, slot, prop), payload)]);
-            }
-        }
-    }
-
-    /// Appends unique byte slices from `payload` into `self.union`.
-    fn extend_unique_payload(&mut self, payload: ConstBytePayload<'b>) {
-        match payload {
-            ConstBytePayload::Single(bytes) => {
-                if self.seen_vals.insert(bytes) {
-                    self.union.push(bytes);
-                }
-            }
-            ConstBytePayload::Set(items) => {
-                for item in items {
-                    let bytes = item.as_ref().as_bytes();
-                    if self.seen_vals.insert(bytes) {
-                        self.union.push(bytes);
-                    }
-                }
-            }
-        }
-    }
-
-    /// Attempts to push one candidate `(slot, prop)` union across all branches onto `self.root`.
-    fn push_candidate_union(&mut self, branch_count: usize, slot: Count, prop: MatchProperty) {
-        const RETAIN_CAP: usize = 64;
-        self.seen_vals.clear();
-        if self.seen_vals.capacity() > RETAIN_CAP {
-            self.seen_vals.shrink_to(RETAIN_CAP);
-        }
-        self.union.clear();
-        if self.union.capacity() > RETAIN_CAP {
-            self.union.shrink_to(RETAIN_CAP);
-        }
-        for branch_idx in 0..branch_count {
-            let Some(&payload) = self.branch_constraints.get(&(branch_idx, slot, prop)) else {
-                return;
-            };
-            self.extend_unique_payload(payload);
-            if self.union.len() > 64 {
-                return;
-            }
-        }
-        if self.union.is_empty() {
-            return;
-        }
-        if let ShapeSlotMut::Found(shape) = classify::unique_exists_slot_mut(self.root, slot)
-            && matches!(shape.capture_pattern, CapturePattern::Whole)
+/// Extracts a constant equality or `in` byte constraint on text or indexable string facts.
+fn extract_const_byte_constraint(cond: &CompiledCondition) -> ConstByteConstraint<'_> {
+    let (slot, prop, payload) = match (
+        &cond.condition.left,
+        cond.condition.comparison,
+        &cond.condition.right,
+    ) {
+        (MatchValue::Read(slot, prop), Comparison::Equal, MatchValue::Bytes(bytes))
+        | (MatchValue::Bytes(bytes), Comparison::Equal, MatchValue::Read(slot, prop)) => (
+            *slot,
+            *prop,
+            ConstBytePayload::Single(CompilerBytes(bytes.as_ref().as_bytes())),
+        ),
+        (MatchValue::Read(slot, prop), Comparison::In, MatchValue::ByteSet(byte_set))
+            if !byte_set.is_empty() =>
         {
-            let boxed: Box<[Box<[u8]>]> = self.union.iter().map(|&bytes| bytes.into()).collect();
-            match prop {
-                MatchProperty::Text => {
-                    classify::push_boxed(&mut shape.source_one_of, boxed);
+            (*slot, *prop, ConstBytePayload::Set(byte_set.as_slice()))
+        }
+        _ => return ConstByteConstraint::None,
+    };
+    let supported = matches!(
+        prop,
+        MatchProperty::Text
+            | MatchProperty::Fact(
+                SyntaxProperty::StaticName
+                    | SyntaxProperty::QualifiedName
+                    | SyntaxProperty::BindingKind
+                    | SyntaxProperty::BindingState
+                    | SyntaxProperty::BindingAccess
+                    | SyntaxProperty::BindingTarget
+            )
+    );
+    let mut non_empty = true;
+    match payload {
+        ConstBytePayload::Single(bytes) => {
+            if bytes.0.is_empty() {
+                non_empty = false;
+            }
+        }
+        ConstBytePayload::Set(items) => {
+            for item in items {
+                if item.as_ref().is_empty() {
+                    non_empty = false;
+                    break;
                 }
-                MatchProperty::Fact(fact_prop) => {
-                    classify::push_boxed(
-                        &mut shape.fact_tests,
-                        CompiledFactTest {
-                            property: fact_prop,
-                            operator: Comparison::In,
-                            expected: CompiledFactConst::ByteSet(boxed),
-                        },
-                    );
-                }
-                MatchProperty::File
-                | MatchProperty::FileLines
-                | MatchProperty::FileExecutable
-                | MatchProperty::FileModule
-                | MatchProperty::FileReadable
-                | MatchProperty::Op
-                | MatchProperty::FieldIndex
-                | MatchProperty::Start
-                | MatchProperty::End
-                | MatchProperty::Line
-                | MatchProperty::EndLine
-                | MatchProperty::Column => {}
             }
         }
     }
+    if supported && non_empty {
+        ConstByteConstraint::Found {
+            target: SlotProp { slot, prop },
+            payload,
+        }
+    } else {
+        ConstByteConstraint::None
+    }
+}
 
-    /// Deduces necessary single-slot byte-set unions for one disjunctive `or` group.
-    fn push_group(&mut self, group: &'b CompiledOrGroup) {
-        if group.0.len() < 2 || group.0.len() > 16 {
-            return;
+/// Collects deduplicated candidate `(slot, prop)` pairs from the first branch of an OR-group.
+pub(super) fn collect_or_candidates<'b>(
+    scratch: &mut OrUnionScratch<'b>,
+    first_branch: &'b [CompiledCondition],
+    col_slots: &BTreeSet<Count>,
+) {
+    scratch.seen_candidates.clear();
+    if scratch.seen_candidates.capacity() > RETAIN_CAP_MEDIUM {
+        scratch.seen_candidates.shrink_to(RETAIN_CAP_MEDIUM);
+    }
+    scratch.candidates.clear();
+    if scratch.candidates.capacity() > RETAIN_CAP_MEDIUM {
+        scratch.candidates.shrink_to(RETAIN_CAP_MEDIUM);
+    }
+    scratch.branch_constraints.clear();
+    if scratch.branch_constraints.capacity() > RETAIN_CAP_MEDIUM * 4 {
+        scratch.branch_constraints.shrink_to(RETAIN_CAP_MEDIUM * 4);
+    }
+    for cond in first_branch {
+        if let ConstByteConstraint::Found { target, payload } = extract_const_byte_constraint(cond)
+            && !col_slots.contains(&target.slot)
+            && scratch.seen_candidates.insert(target)
+        {
+            scratch.candidates.push(target);
+            scratch.branch_constraints.extend([(
+                BranchSlotPropKey {
+                    branch_idx: Count(0),
+                    target,
+                },
+                payload,
+            )]);
         }
-        let Some(first_branch) = group.0.first() else {
-            return;
-        };
-        self.collect_candidates(first_branch);
-        if self.candidates.is_empty() {
-            return;
-        }
-        for (offset, branch) in group.0.iter().skip(1).enumerate() {
-            self.index_branch(offset + 1, branch);
-        }
-        let branch_count = group.0.len();
-        for idx in 0..self.candidates.len() {
-            if let Some(&(slot, prop)) = self.candidates.get(idx) {
-                self.push_candidate_union(branch_count, slot, prop);
+    }
+}
+
+/// Indexes the first constant byte constraint per candidate `(slot, prop)` in `branch`.
+pub(super) fn index_or_branch<'b>(
+    scratch: &mut OrUnionScratch<'b>,
+    branch_idx: Count,
+    branch: &'b [CompiledCondition],
+) {
+    for cond in branch {
+        if let ConstByteConstraint::Found { target, payload } = extract_const_byte_constraint(cond)
+        {
+            let key = BranchSlotPropKey { branch_idx, target };
+            if scratch.seen_candidates.contains(&target)
+                && !scratch.branch_constraints.contains_key(&key)
+            {
+                scratch.branch_constraints.extend([(key, payload)]);
             }
+        }
+    }
+}
+
+/// Appends unique byte slices from `payload` into `scratch.union`.
+pub(super) fn extend_unique_payload<'b>(
+    scratch: &mut OrUnionScratch<'b>,
+    payload: ConstBytePayload<'b>,
+) {
+    match payload {
+        ConstBytePayload::Single(bytes) => {
+            if scratch.seen_vals.insert(bytes) {
+                scratch.union.push(bytes);
+            }
+        }
+        ConstBytePayload::Set(items) => {
+            for item in items {
+                let bytes = CompilerBytes(item.as_ref().as_bytes());
+                if scratch.seen_vals.insert(bytes) {
+                    scratch.union.push(bytes);
+                }
+            }
+        }
+    }
+}
+
+/// Builds a bounded byte-set union across all branches for `cand`, if every branch constrains it.
+pub(super) fn build_candidate_union(
+    scratch: &mut OrUnionScratch<'_>,
+    branch_count: Count,
+    cand: SlotProp,
+) -> ByteSetChoice {
+    scratch.seen_vals.clear();
+    if scratch.seen_vals.capacity() > RETAIN_CAP_MEDIUM {
+        scratch.seen_vals.shrink_to(RETAIN_CAP_MEDIUM);
+    }
+    scratch.union.clear();
+    if scratch.union.capacity() > RETAIN_CAP_MEDIUM {
+        scratch.union.shrink_to(RETAIN_CAP_MEDIUM);
+    }
+    for branch_idx in 0..branch_count.0 {
+        let key = BranchSlotPropKey {
+            branch_idx: Count(branch_idx),
+            target: cand,
+        };
+        let Some(&payload) = scratch.branch_constraints.get(&key) else {
+            return ByteSetChoice::Absent;
+        };
+        extend_unique_payload(scratch, payload);
+        if scratch.union.len() > MAX_OR_UNION_WORDS {
+            return ByteSetChoice::Absent;
+        }
+    }
+    if scratch.union.is_empty() {
+        return ByteSetChoice::Absent;
+    }
+    let boxed: Box<[Box<[u8]>]> = scratch.union.iter().map(|bytes| bytes.0.into()).collect();
+    ByteSetChoice::Set(WordList(boxed))
+}
+
+/// Deduces necessary single-slot byte-set unions for one disjunctive `or` group into `scratch.pending`.
+pub(super) fn collect_group_unions<'b>(
+    scratch: &mut OrUnionScratch<'b>,
+    group: &'b CompiledOrGroup,
+    col_slots: &BTreeSet<Count>,
+) {
+    if group.0.len() < 2 || group.0.len() > MAX_OR_GROUP_BRANCHES {
+        return;
+    }
+    let Some(first_branch) = group.0.first() else {
+        return;
+    };
+    collect_or_candidates(scratch, first_branch, col_slots);
+    if scratch.candidates.is_empty() {
+        return;
+    }
+    for (offset, branch) in group.0.iter().skip(1).enumerate() {
+        index_or_branch(scratch, Count(offset + 1), branch);
+    }
+    let branch_count = Count(group.0.len());
+    for idx in 0..scratch.candidates.len() {
+        if let Some(&cand) = scratch.candidates.get(idx)
+            && let ByteSetChoice::Set(words) = build_candidate_union(scratch, branch_count, cand)
+        {
+            scratch.pending.push(OrUnionPush {
+                target: cand,
+                words,
+            });
+        }
+    }
+}
+
+/// Pushes one deduced necessary byte-set union onto `root` when its target slot is uniquely bound.
+pub(super) fn apply_candidate_union(root: &mut CompiledShape, target: SlotProp, words: WordList) {
+    if let ShapeSlotMut::Found(shape) = classify::unique_exists_slot_mut(root, target.slot)
+        && matches!(shape.capture_pattern, CapturePattern::Whole)
+    {
+        match target.prop {
+            MatchProperty::Text => {
+                classify::push_boxed(&mut shape.source_one_of, words.0);
+            }
+            MatchProperty::Fact(fact_prop) => {
+                classify::push_boxed(
+                    &mut shape.fact_tests,
+                    CompiledFactTest {
+                        property: fact_prop,
+                        operator: Comparison::In,
+                        expected: CompiledFactConst::ByteSet(words.0),
+                    },
+                );
+            }
+            MatchProperty::File
+            | MatchProperty::FileLines
+            | MatchProperty::FileExecutable
+            | MatchProperty::FileModule
+            | MatchProperty::FileReadable
+            | MatchProperty::Op
+            | MatchProperty::FieldIndex
+            | MatchProperty::Start
+            | MatchProperty::End
+            | MatchProperty::Line
+            | MatchProperty::EndLine
+            | MatchProperty::Column => {}
         }
     }
 }
@@ -296,9 +265,19 @@ pub(super) fn push_or_group_necessary_unions(
     or_groups: &[CompiledOrGroup],
     col_slots: &BTreeSet<Count>,
 ) {
-    let mut pusher = OrUnionPusher::new(root, col_slots);
+    let mut scratch = OrUnionScratch {
+        seen_candidates: FxHashSet::default(),
+        candidates: Vec::new(),
+        branch_constraints: FxHashMap::default(),
+        seen_vals: FxHashSet::default(),
+        union: Vec::new(),
+        pending: Vec::with_capacity(or_groups.len()),
+    };
     for group in or_groups {
-        pusher.push_group(group);
+        collect_group_unions(&mut scratch, group, col_slots);
+    }
+    for push in scratch.pending {
+        apply_candidate_union(root, push.target, push.words);
     }
 }
 
@@ -358,7 +337,7 @@ pub(super) fn try_push_fact_test(root: &mut CompiledShape, cond: &CompiledCondit
         property,
         operator,
         expected,
-    } = FactConstExtractor::extract(cond)
+    } = extract_fact_const(cond)
     else {
         return Flag::Lowered;
     };
@@ -407,7 +386,7 @@ pub(super) fn push_single_slot_or_groups(
             if reads_binding_target(&cond.reads) == Flag::Raised {
                 return true;
             }
-            let SlotTarget::Slot(slot) = FactConstExtractor::eligible_slot(cond) else {
+            let SlotTarget::Slot(slot) = eligible_fact_slot(cond) else {
                 return true;
             };
             let slot_conflict = matches!(target_slot, SlotTarget::Slot(prev) if prev != slot);
@@ -427,7 +406,7 @@ pub(super) fn push_single_slot_or_groups(
             let [cond] = branch.as_ref() else {
                 return Err(());
             };
-            match FactConstExtractor::extract(cond) {
+            match extract_fact_const(cond) {
                 FactConstMatch::Found {
                     property,
                     operator,
@@ -495,9 +474,9 @@ fn extract_affix_fact_const(
     slot: Count,
     prop: SyntaxProperty,
     cmp: Comparison,
-    bytes: &str,
+    bytes: CompilerStr<'_>,
 ) -> FactConstMatch {
-    let raw: Box<[u8]> = bytes.as_bytes().into();
+    let raw: Box<[u8]> = bytes.0.as_bytes().into();
     let (operator, compiled) = match cmp {
         Comparison::StartsWith => (Comparison::Matches, CompiledRegex::StartsWith(raw)),
         Comparison::NotStartsWith => (Comparison::Excludes, CompiledRegex::StartsWith(raw)),
@@ -524,159 +503,157 @@ fn extract_affix_fact_const(
     }
 }
 
-/// Stateless extractor lowering single-slot constant/regex fact predicates.
-struct FactConstExtractor;
-
-impl FactConstExtractor {
-    /// Returns the constrained slot if `cond` can be lowered as a single-slot constant/regex fact test.
-    fn eligible_slot(cond: &CompiledCondition) -> SlotTarget {
-        match (
-            &cond.condition.left,
-            cond.condition.comparison,
-            &cond.condition.right,
-        ) {
-            (
-                MatchValue::Read(slot, MatchProperty::Fact(prop)),
-                cmp,
-                MatchValue::Number(_) | MatchValue::Bytes(_),
-            )
-            | (
-                MatchValue::Number(_) | MatchValue::Bytes(_),
-                cmp,
-                MatchValue::Read(slot, MatchProperty::Fact(prop)),
-            ) if is_pushable_fact(*prop) == Flag::Raised && is_ord_cmp(cmp) == Flag::Raised => {
-                SlotTarget::Slot(*slot)
-            }
-            (
-                MatchValue::Read(slot, MatchProperty::Fact(prop)),
-                Comparison::In | Comparison::NotIn,
-                MatchValue::ByteSet(_),
-            )
-            | (
-                MatchValue::Read(slot, MatchProperty::Fact(prop)),
-                Comparison::StartsWith
-                | Comparison::NotStartsWith
-                | Comparison::EndsWith
-                | Comparison::NotEndsWith,
-                MatchValue::Bytes(_),
-            ) if is_pushable_fact(*prop) == Flag::Raised => SlotTarget::Slot(*slot),
-            (
-                MatchValue::Read(slot, MatchProperty::Fact(prop)),
-                Comparison::Matches | Comparison::Excludes,
-                _,
-            ) if is_pushable_fact(*prop) == Flag::Raised
-                && matches!(cond.regex, ConditionRegex::Pattern(_)) =>
-            {
-                SlotTarget::Slot(*slot)
-            }
-            (
-                MatchValue::Lower(inner),
-                Comparison::Equal | Comparison::Unequal,
-                MatchValue::Bytes(bytes),
-            )
-            | (
-                MatchValue::Bytes(bytes),
-                Comparison::Equal | Comparison::Unequal,
-                MatchValue::Lower(inner),
-            ) if let MatchValue::Read(slot, MatchProperty::Fact(prop)) = inner.as_ref()
-                && is_pushable_fact(*prop) == Flag::Raised
-                && is_ascii_no_upper(bytes.as_ref().as_bytes()) == Flag::Raised =>
-            {
-                SlotTarget::Slot(*slot)
-            }
-            (
-                MatchValue::Lower(inner),
-                Comparison::In | Comparison::NotIn,
-                MatchValue::ByteSet(byte_set),
-            ) if let MatchValue::Read(slot, MatchProperty::Fact(prop)) = inner.as_ref()
-                && is_pushable_fact(*prop) == Flag::Raised
-                && byte_set_is_ascii_no_upper(byte_set.as_slice()) == Flag::Raised =>
-            {
-                SlotTarget::Slot(*slot)
-            }
-            _ => SlotTarget::Absent,
+/// Returns the constrained slot if `cond` can be lowered as a single-slot constant/regex fact test.
+fn eligible_fact_slot(cond: &CompiledCondition) -> SlotTarget {
+    match (
+        &cond.condition.left,
+        cond.condition.comparison,
+        &cond.condition.right,
+    ) {
+        (
+            MatchValue::Read(slot, MatchProperty::Fact(prop)),
+            cmp,
+            MatchValue::Number(_) | MatchValue::Bytes(_),
+        )
+        | (
+            MatchValue::Number(_) | MatchValue::Bytes(_),
+            cmp,
+            MatchValue::Read(slot, MatchProperty::Fact(prop)),
+        ) if is_pushable_fact(*prop) == Flag::Raised && is_ord_cmp(cmp) == Flag::Raised => {
+            SlotTarget::Slot(*slot)
         }
+        (
+            MatchValue::Read(slot, MatchProperty::Fact(prop)),
+            Comparison::In | Comparison::NotIn,
+            MatchValue::ByteSet(_),
+        )
+        | (
+            MatchValue::Read(slot, MatchProperty::Fact(prop)),
+            Comparison::StartsWith
+            | Comparison::NotStartsWith
+            | Comparison::EndsWith
+            | Comparison::NotEndsWith,
+            MatchValue::Bytes(_),
+        ) if is_pushable_fact(*prop) == Flag::Raised => SlotTarget::Slot(*slot),
+        (
+            MatchValue::Read(slot, MatchProperty::Fact(prop)),
+            Comparison::Matches | Comparison::Excludes,
+            _,
+        ) if is_pushable_fact(*prop) == Flag::Raised
+            && matches!(cond.regex, ConditionRegex::Pattern(_)) =>
+        {
+            SlotTarget::Slot(*slot)
+        }
+        (
+            MatchValue::Lower(inner),
+            Comparison::Equal | Comparison::Unequal,
+            MatchValue::Bytes(bytes),
+        )
+        | (
+            MatchValue::Bytes(bytes),
+            Comparison::Equal | Comparison::Unequal,
+            MatchValue::Lower(inner),
+        ) if let MatchValue::Read(slot, MatchProperty::Fact(prop)) = inner.as_ref()
+            && is_pushable_fact(*prop) == Flag::Raised
+            && pushdown_facts_ci_words::is_ascii_no_upper(CompilerBytes(
+                bytes.as_ref().as_bytes(),
+            )) == Flag::Raised =>
+        {
+            SlotTarget::Slot(*slot)
+        }
+        (
+            MatchValue::Lower(inner),
+            Comparison::In | Comparison::NotIn,
+            MatchValue::ByteSet(byte_set),
+        ) if let MatchValue::Read(slot, MatchProperty::Fact(prop)) = inner.as_ref()
+            && is_pushable_fact(*prop) == Flag::Raised
+            && pushdown_facts_ci_words::byte_set_is_ascii_no_upper(byte_set.as_slice())
+                == Flag::Raised =>
+        {
+            SlotTarget::Slot(*slot)
+        }
+        _ => SlotTarget::Absent,
     }
+}
 
-    /// Extracts a pushable constant or regex comparison against a single slot's syntax fact.
-    fn extract(cond: &CompiledCondition) -> FactConstMatch {
-        match (
-            &cond.condition.left,
-            cond.condition.comparison,
-            &cond.condition.right,
-        ) {
-            (MatchValue::Read(slot, MatchProperty::Fact(prop)), cmp, MatchValue::Number(num))
-                if is_pushable_fact(*prop) == Flag::Raised && is_ord_cmp(cmp) == Flag::Raised =>
-            {
-                FactConstMatch::Found {
-                    slot: *slot,
-                    property: *prop,
-                    operator: cmp,
-                    expected: CompiledFactConst::Number(i64::from(*num)),
-                }
-            }
-            (MatchValue::Number(num), cmp, MatchValue::Read(slot, MatchProperty::Fact(prop)))
-                if is_pushable_fact(*prop) == Flag::Raised && is_ord_cmp(cmp) == Flag::Raised =>
-            {
-                FactConstMatch::Found {
-                    slot: *slot,
-                    property: *prop,
-                    operator: classify::flip_comparison(cmp),
-                    expected: CompiledFactConst::Number(i64::from(*num)),
-                }
-            }
-            (MatchValue::Read(slot, MatchProperty::Fact(prop)), cmp, MatchValue::Bytes(bytes))
-                if is_pushable_fact(*prop) == Flag::Raised && is_ord_cmp(cmp) == Flag::Raised =>
-            {
-                FactConstMatch::Found {
-                    slot: *slot,
-                    property: *prop,
-                    operator: cmp,
-                    expected: CompiledFactConst::Bytes(bytes.as_ref().as_bytes().into()),
-                }
-            }
-            (MatchValue::Bytes(bytes), cmp, MatchValue::Read(slot, MatchProperty::Fact(prop)))
-                if is_pushable_fact(*prop) == Flag::Raised && is_ord_cmp(cmp) == Flag::Raised =>
-            {
-                FactConstMatch::Found {
-                    slot: *slot,
-                    property: *prop,
-                    operator: classify::flip_comparison(cmp),
-                    expected: CompiledFactConst::Bytes(bytes.as_ref().as_bytes().into()),
-                }
-            }
-            (
-                MatchValue::Read(slot, MatchProperty::Fact(prop)),
-                cmp @ (Comparison::In | Comparison::NotIn),
-                MatchValue::ByteSet(byte_set),
-            ) if is_pushable_fact(*prop) == Flag::Raised => FactConstMatch::Found {
+/// Extracts a pushable constant or regex comparison against a single slot's syntax fact.
+fn extract_fact_const(cond: &CompiledCondition) -> FactConstMatch {
+    match (
+        &cond.condition.left,
+        cond.condition.comparison,
+        &cond.condition.right,
+    ) {
+        (MatchValue::Read(slot, MatchProperty::Fact(prop)), cmp, MatchValue::Number(num))
+            if is_pushable_fact(*prop) == Flag::Raised && is_ord_cmp(cmp) == Flag::Raised =>
+        {
+            FactConstMatch::Found {
                 slot: *slot,
                 property: *prop,
                 operator: cmp,
-                expected: CompiledFactConst::ByteSet(Box::from_iter(
-                    byte_set
-                        .iter()
-                        .map(|bytes| bytes.as_ref().as_bytes().into()),
-                )),
-            },
-            (
-                MatchValue::Read(slot, MatchProperty::Fact(prop)),
-                cmp @ (Comparison::StartsWith
-                | Comparison::NotStartsWith
-                | Comparison::EndsWith
-                | Comparison::NotEndsWith),
-                MatchValue::Bytes(bytes),
-            ) if is_pushable_fact(*prop) == Flag::Raised => {
-                extract_affix_fact_const(*slot, *prop, cmp, bytes.as_ref())
+                expected: CompiledFactConst::Number(i64::from(*num)),
             }
-            (
-                MatchValue::Read(slot, MatchProperty::Fact(prop)),
-                cmp @ (Comparison::Matches | Comparison::Excludes),
-                _,
-            ) if is_pushable_fact(*prop) == Flag::Raised => {
-                extract_regex_fact_const(*slot, *prop, cmp, &cond.regex)
-            }
-            _ => extract_lower_fact_const(cond),
         }
+        (MatchValue::Number(num), cmp, MatchValue::Read(slot, MatchProperty::Fact(prop)))
+            if is_pushable_fact(*prop) == Flag::Raised && is_ord_cmp(cmp) == Flag::Raised =>
+        {
+            FactConstMatch::Found {
+                slot: *slot,
+                property: *prop,
+                operator: classify::flip_comparison(cmp),
+                expected: CompiledFactConst::Number(i64::from(*num)),
+            }
+        }
+        (MatchValue::Read(slot, MatchProperty::Fact(prop)), cmp, MatchValue::Bytes(bytes))
+            if is_pushable_fact(*prop) == Flag::Raised && is_ord_cmp(cmp) == Flag::Raised =>
+        {
+            FactConstMatch::Found {
+                slot: *slot,
+                property: *prop,
+                operator: cmp,
+                expected: CompiledFactConst::Bytes(bytes.as_ref().as_bytes().into()),
+            }
+        }
+        (MatchValue::Bytes(bytes), cmp, MatchValue::Read(slot, MatchProperty::Fact(prop)))
+            if is_pushable_fact(*prop) == Flag::Raised && is_ord_cmp(cmp) == Flag::Raised =>
+        {
+            FactConstMatch::Found {
+                slot: *slot,
+                property: *prop,
+                operator: classify::flip_comparison(cmp),
+                expected: CompiledFactConst::Bytes(bytes.as_ref().as_bytes().into()),
+            }
+        }
+        (
+            MatchValue::Read(slot, MatchProperty::Fact(prop)),
+            cmp @ (Comparison::In | Comparison::NotIn),
+            MatchValue::ByteSet(byte_set),
+        ) if is_pushable_fact(*prop) == Flag::Raised => FactConstMatch::Found {
+            slot: *slot,
+            property: *prop,
+            operator: cmp,
+            expected: CompiledFactConst::ByteSet(Box::from_iter(
+                byte_set
+                    .iter()
+                    .map(|bytes| bytes.as_ref().as_bytes().into()),
+            )),
+        },
+        (
+            MatchValue::Read(slot, MatchProperty::Fact(prop)),
+            cmp @ (Comparison::StartsWith
+            | Comparison::NotStartsWith
+            | Comparison::EndsWith
+            | Comparison::NotEndsWith),
+            MatchValue::Bytes(bytes),
+        ) if is_pushable_fact(*prop) == Flag::Raised => {
+            extract_affix_fact_const(*slot, *prop, cmp, CompilerStr(bytes.as_ref()))
+        }
+        (
+            MatchValue::Read(slot, MatchProperty::Fact(prop)),
+            cmp @ (Comparison::Matches | Comparison::Excludes),
+            _,
+        ) if is_pushable_fact(*prop) == Flag::Raised => {
+            pushdown_facts_ci_words::extract_regex_fact_const(*slot, *prop, cmp, &cond.regex)
+        }
+        _ => pushdown_facts_ci_words::extract_lower_fact_const(cond),
     }
 }

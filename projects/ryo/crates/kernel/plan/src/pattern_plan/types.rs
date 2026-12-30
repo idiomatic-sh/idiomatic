@@ -1,13 +1,9 @@
 //! Typed, file-local shapes with provider positions substituted for words.
 
-mod lifecycle;
-
 use ryo_relations::cells::types::Integer;
-use ryo_relations::description::types::{FlowOperator, SyntaxProperty};
-
-use ryo_relations::description::types::{FieldCode, KindBits};
-use ryo_ryoql::pattern::types::PatternError;
-use ryo_ryoql::pattern::types::{OccurrenceTest, WitnessSelection};
+use ryo_relations::description::schema::FlowOperator;
+use ryo_relations::description::types::{FieldCode, KindBits, SyntaxProperty};
+use ryo_ryoql::pattern::types::{OccurrenceTest, PatternError, WitnessSelection};
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
@@ -158,7 +154,7 @@ pub enum EdgeKey {
 }
 
 /// Correlated nested match.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 pub struct StructuralEdge {
     /// Target relation in the nested stream.
     pub navigation: Navigation,
@@ -548,27 +544,6 @@ pub struct PlanProfile {
     pub regex_predicates: Count,
 }
 
-impl PlanProfile {
-    /// Create a zeroed static plan profile.
-    #[must_use]
-    pub const fn empty() -> Self {
-        Self {
-            clauses: Count::ZERO,
-            token_root_clauses: Count::ZERO,
-            descendant_edges: Count::ZERO,
-            ancestor_edges: Count::ZERO,
-            unkeyed_sibling_edges: Count::ZERO,
-            keyed_sibling_edges: Count::ZERO,
-            token_edges: Count::ZERO,
-            semantic_conditions: Count::ZERO,
-            flow_conditions: Count::ZERO,
-            window_conditions: Count::ZERO,
-            or_groups: Count::ZERO,
-            regex_predicates: Count::ZERO,
-        }
-    }
-}
-
 /// Bound comparison operator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Comparison {
@@ -615,22 +590,4 @@ pub struct MatchCondition {
     pub comparison: Comparison,
     /// Right operand.
     pub right: MatchValue,
-}
-
-impl Drop for StructuralMatch {
-    fn drop(&mut self) {
-        lifecycle::drop_structural_match(self);
-    }
-}
-
-impl Drop for MatchValue {
-    fn drop(&mut self) {
-        lifecycle::drop_match_value(self);
-    }
-}
-
-impl Drop for Series {
-    fn drop(&mut self) {
-        lifecycle::drop_series(self);
-    }
 }

@@ -3,24 +3,46 @@
 use crate::composition::{self, FixtureProvider};
 use instrumentation::{Instruments, Off};
 use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort as _;
-use ryo_language::{Count, Flag, NameText};
+use ryo_language::{ByteSpan, Count, Flag, NameText, Offset};
+use ryo_operators::compare::schema::{ExtractProgram, ExtractedRow};
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort;
 use ryo_operators::direct_match::concepts::evaluator::interface::EvaluatorServicePort;
 use ryo_operators::direct_match::concepts::flow_reachability::interface::FlowReachabilityServicePort;
 use ryo_operators::direct_match::concepts::screener::interface::ScreenerServicePort;
+use ryo_operators::direct_match::concepts::vm_ir::schema::SourceBytes;
 use ryo_operators::direct_match::concepts::{
     compiler, decision_dag, evaluator, flow_reachability, matcher, screener, token_roots,
 };
-use ryo_operators::direct_match::interface::DirectMatchServicePort;
+use ryo_operators::direct_match::interface::{
+    DirectHitSinkServicePort, DirectMatchServicePort, DirectMatchStreamServicePort,
+};
 use ryo_operators::direct_match::schema::{
-    DirectProgram, ExecutionProfile, FileContext, ScreenMode, SourceBytes,
+    DirectHit, DirectProgram, ExecutionProfile, FileContext,
+};
+use ryo_operators::direct_match::types::{
+    DirectExtractPlan, DirectMatchStreamBind, ProfiledStreamExecutionRequest,
+    StreamExecutionRequest,
 };
 use ryo_operators::direct_walk::schema::WalkAction;
 use ryo_operators::walk_runner;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
+
+/// Counting hit sink writer used to verify streaming `DirectMatchStreamServicePort` surfaces.
+struct BenchHitSinkWriter {
+    /// Total streamed hit count observed across chunks.
+    count: usize,
+}
+
+impl DirectHitSinkServicePort for BenchHitSinkWriter {
+    fn on_hits(&mut self, hits: &[DirectHit]) -> Result<(), WalkError> {
+        self.count += hits.len();
+        Ok(())
+    }
+}
 
 /// Shared prepared state for executing a compiled `DirectProgram` against the frozen fixture.
 pub(crate) struct CompiledFixture {
@@ -82,6 +104,70 @@ pub(crate) fn verify_count(
     checks.check(label, verdict);
 }
 
+/// Exercise all `DirectMatchStreamServicePort` streaming entry points on `exec`.
+fn verify_streaming_surface<E: DirectMatchServicePort>(
+    exec: &mut E,
+    program: &DirectProgram,
+    source: &str,
+    profile: &mut ExecutionProfile,
+) -> Result<(), ReplayError> {
+    let mut sink = BenchHitSinkWriter { count: 0 };
+    DirectHitSinkServicePort::on_hits(&mut sink, &[])
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+    let mut stream = E::StreamSession::from(DirectMatchStreamBind {
+        service: exec,
+        sink: &mut sink,
+    });
+    let s1 = DirectMatchStreamServicePort::execute_and_extract_streaming(
+        &mut stream,
+        StreamExecutionRequest {
+            program,
+            extract: DirectExtractPlan::None,
+            file: FileContext::from("sample.rs"),
+            source: ByteSlice::from(source.as_bytes()),
+        },
+    )
+    .map_err(|error| ReplayError::new(error.to_string()))?;
+    let s2 = DirectMatchStreamServicePort::execute_and_extract_diagnosed_streaming(
+        &mut stream,
+        StreamExecutionRequest {
+            program,
+            extract: DirectExtractPlan::None,
+            file: FileContext::from("sample.rs"),
+            source: ByteSlice::from(source.as_bytes()),
+        },
+    )
+    .map_err(|error| ReplayError::new(error.to_string()))?;
+    let s3 = DirectMatchStreamServicePort::execute_and_extract_profiled_streaming(
+        &mut stream,
+        ProfiledStreamExecutionRequest {
+            program,
+            extract: DirectExtractPlan::None,
+            file: FileContext::from("sample.rs"),
+            source: ByteSlice::from(source.as_bytes()),
+            profile,
+        },
+    )
+    .map_err(|error| ReplayError::new(error.to_string()))?;
+    let s4 = DirectMatchStreamServicePort::execute_and_extract_diagnosed_profiled_streaming(
+        &mut stream,
+        ProfiledStreamExecutionRequest {
+            program,
+            extract: DirectExtractPlan::None,
+            file: FileContext::from("sample.rs"),
+            source: ByteSlice::from(source.as_bytes()),
+            profile,
+        },
+    )
+    .map_err(|error| ReplayError::new(error.to_string()))?;
+    if s1.hits.len() != 2 || s2.hits.len() != 2 || s3.hits.len() != 2 || s4.hits.len() != 2 {
+        return Err(ReplayError::new(
+            "unexpected streaming direct_match hit count",
+        ));
+    }
+    Ok(())
+}
+
 /// Exercise all remaining `direct_match`, `screener`, and `evaluator` contract entry points.
 pub(crate) fn verify_surface() -> Result<(), ReplayError> {
     let source = "target";
@@ -90,37 +176,43 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
     let caps = FixtureProvider::for_source(source.as_bytes()).capabilities();
     let program = CompilerServicePort::compile_with_capabilities(&comp, &grammar, caps, &plans)
         .map_err(|error| ReplayError::new(error.to_string()))?;
+    let empty_direct = CompilerServicePort::compile_with_capabilities(&comp, &grammar, caps, &[])
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+    let empty_extract = ExtractProgram::empty(empty_direct);
     let provider = FixtureProvider::for_source(source.as_bytes());
+    let sample_span = ByteSpan {
+        start: Offset(0),
+        end: Offset(6),
+    };
+    let _calls_provider = composition::build_calls_provider(sample_span, &[sample_span]);
+    let _tokens_provider = composition::build_ident_tokens_provider(sample_span, &[sample_span]);
 
     let eval_guard = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
-    let held = EvaluatorServicePort::file_guards_hold(
-        &eval_guard,
-        &[],
-        &[],
-        FileContext::from("sample.rs"),
-    );
-    if held != Flag::Raised {
+    if EvaluatorServicePort::file_guards_hold(&eval_guard, &[], &[], FileContext::from("sample.rs"))
+        != Flag::Raised
+    {
         return Err(ReplayError::new("expected empty file guards to hold"));
     }
 
     let scr = screener::factory::new(eval_guard, Off);
     let mut scr_scratch = ScreenerServicePort::new_scratch(&scr);
-    let admitted = ScreenerServicePort::screen_file(
+    if ScreenerServicePort::screen_file(
         &scr,
         &mut scr_scratch,
         &program,
         FileContext::from("sample.rs"),
         SourceBytes::from(source.as_bytes()),
-    );
-    if admitted != Flag::Raised {
+    ) != Flag::Raised
+    {
         return Err(ReplayError::new("expected screener admission"));
     }
-    let flags = ScreenerServicePort::file_flags(&scr, &scr_scratch);
-    if flags.has_token_roots != Flag::Raised {
+    if ScreenerServicePort::file_flags(&scr, &scr_scratch).has_token_roots != Flag::Raised {
         return Err(ReplayError::new("expected token-root demand flag"));
     }
-    let has_ex = ScreenerServicePort::mark_hit_rules(&scr, &mut scr_scratch, &program, &[]);
-    if has_ex != Flag::Lowered {
+    if ScreenerServicePort::mark_hit_rules(&scr, &mut scr_scratch, &program, &[]) != Flag::Lowered
+        || ScreenerServicePort::mark_hit_rules_with_spans(&scr, &mut scr_scratch, &program, &[])
+            != Flag::Lowered
+    {
         return Err(ReplayError::new("expected no exclude rules for empty hits"));
     }
 
@@ -138,38 +230,82 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
         eval,
         Off,
     );
-    let exec = ryo_operators::factory::new(&provider, runner, Off);
-    let mut scratch = DirectMatchServicePort::new_scratch(&exec);
-
-    let dir_action =
-        DirectMatchServicePort::enter_directory(&exec, &program, NameText::from("src"))
-            .map_err(|error| ReplayError::new(error.to_string()))?;
-    if dir_action != WalkAction::Descend {
+    let mut exec = ryo_operators::factory::new(&provider, runner, Off);
+    if DirectMatchServicePort::enter_directory(&exec, &program, NameText::from("src"))
+        .map_err(|error| ReplayError::new(error.to_string()))?
+        != WalkAction::Descend
+    {
         return Err(ReplayError::new("expected directory descent"));
     }
     let mut profile = ExecutionProfile::from(&program);
     let profiled = DirectMatchServicePort::execute_profiled(
-        &exec,
-        &mut scratch,
+        &mut exec,
         &program,
         FileContext::from("sample.rs"),
         ByteSlice::from(source.as_bytes()),
         &mut profile,
     )
     .map_err(|error| ReplayError::new(error.to_string()))?;
-    let diagnosed = DirectMatchServicePort::execute(
-        &exec,
-        &mut scratch,
+    let diagnosed = DirectMatchServicePort::execute_diagnosed(
+        &mut exec,
         &program,
         FileContext::from("sample.rs"),
         ByteSlice::from(source.as_bytes()),
-        ScreenMode::Diagnosed,
     )
     .map_err(|error| ReplayError::new(error.to_string()))?;
-    if profiled.hits.len() != 2 || diagnosed.hits.len() != 2 || !diagnosed.diagnostics.is_empty() {
+    let mut rows: Vec<ExtractedRow> = Vec::new();
+    DirectMatchServicePort::extract_rows(
+        &mut exec,
+        &empty_extract,
+        FileContext::from("sample.rs"),
+        ByteSlice::from(source.as_bytes()),
+        &mut rows,
+    )
+    .map_err(|error| ReplayError::new(error.to_string()))?;
+    let e1 = DirectMatchServicePort::execute_and_extract(
+        &mut exec,
+        &program,
+        DirectExtractPlan::None,
+        FileContext::from("sample.rs"),
+        ByteSlice::from(source.as_bytes()),
+    )
+    .map_err(|error| ReplayError::new(error.to_string()))?;
+    let e2 = DirectMatchServicePort::execute_and_extract_diagnosed(
+        &mut exec,
+        &program,
+        DirectExtractPlan::None,
+        FileContext::from("sample.rs"),
+        ByteSlice::from(source.as_bytes()),
+    )
+    .map_err(|error| ReplayError::new(error.to_string()))?;
+    let e3 = DirectMatchServicePort::execute_and_extract_profiled(
+        &mut exec,
+        &program,
+        DirectExtractPlan::None,
+        FileContext::from("sample.rs"),
+        ByteSlice::from(source.as_bytes()),
+        &mut profile,
+    )
+    .map_err(|error| ReplayError::new(error.to_string()))?;
+    let e4 = DirectMatchServicePort::execute_and_extract_diagnosed_profiled(
+        &mut exec,
+        &program,
+        DirectExtractPlan::None,
+        FileContext::from("sample.rs"),
+        ByteSlice::from(source.as_bytes()),
+        &mut profile,
+    )
+    .map_err(|error| ReplayError::new(error.to_string()))?;
+    if profiled.hits.len() != 2
+        || diagnosed.hits.len() != 2
+        || e1.hits.len() != 2
+        || e2.hits.len() != 2
+        || e3.hits.len() != 2
+        || e4.hits.len() != 2
+    {
         return Err(ReplayError::new("unexpected direct_match surface result"));
     }
-    Ok(())
+    verify_streaming_surface(&mut exec, &program, source, &mut profile)
 }
 
 /// Per-component instrumentation slots for `direct_match` replays.
@@ -217,15 +353,12 @@ where
         eval,
         Off,
     );
-    let exec = ryo_operators::factory::new(&provider, runner, kits.direct);
-    let mut scratch = DirectMatchServicePort::new_scratch(&exec);
+    let mut exec = ryo_operators::factory::new(&provider, runner, kits.direct);
     let outcome = DirectMatchServicePort::execute(
-        &exec,
-        &mut scratch,
+        &mut exec,
         program,
         FileContext::from("sample.rs"),
         ByteSlice::from(source.as_bytes()),
-        ScreenMode::Screened,
     )
     .map_err(|error| ReplayError::new(error.to_string()))?;
     Ok(outcome.hits.len())

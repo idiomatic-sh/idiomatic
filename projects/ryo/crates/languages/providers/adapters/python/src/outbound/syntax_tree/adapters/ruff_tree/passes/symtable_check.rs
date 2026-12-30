@@ -6,11 +6,12 @@
 //! `global`/`nonlocal`, comprehension/type-param/postponed-annotation walrus targets, lazy
 //! `__future__` imports, and mismatched `match` OR-pattern bindings).
 
-mod expr;
-
-use super::super::constants::FUTURE_MODULE;
-use super::super::schemas;
-use super::symtable_decls::{self, BlockKind, ScopeDecls};
+use super::super::constants::{FUTURE_MODULE, SEMANTIC_AUX_SOFT_CAP};
+use super::super::types::IdentSlice;
+use super::symtable_check_expr::{SymtableChecker, WalrusRule};
+use super::symtable_decls::{
+    self, BlockKind, CompTargetStack, NormIdent, OwnedNormIdent, ScopeDecls,
+};
 use ruff_python_ast::{
     ExceptHandler, Expr, MatchCase, Mod, Parameters, Pattern, Stmt, StmtClassDef, StmtFunctionDef,
     TypeParam, TypeParams,
@@ -18,23 +19,18 @@ use ruff_python_ast::{
 use ruff_text_size::{Ranged as _, TextRange};
 use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_language::{ByteSpan, Flag};
-use std::borrow::Cow;
 
-/// Reason a walrus (`:=`) expression is disallowed in the current AST subtree.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum WalrusRule {
-    /// Walrus expressions are allowed (subject to enclosing comprehension target checks).
-    Allowed,
-    /// Inside a postponed annotation (`from __future__ import annotations`) or PEP 695 type param/alias.
-    Forbidden,
-}
+/// Count of alternative branches belonging to one `MatchOr` pattern node.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+struct AltCount(usize);
 
 /// Reusable binding-set stacks for iterative `match` pattern validation.
 struct PatternBindings {
     /// Active stack of bound identifier sets for enclosing `MatchOr` branches.
-    names_stack: Vec<FxHashSet<String>>,
+    names_stack: Vec<FxHashSet<OwnedNormIdent>>,
     /// Recycled empty sets reused across `match` cases and `MatchOr` branches.
-    free_sets: Vec<FxHashSet<String>>,
+    free_sets: Vec<FxHashSet<OwnedNormIdent>>,
 }
 
 impl PatternBindings {
@@ -53,6 +49,9 @@ impl PatternBindings {
             None => FxHashSet::with_hasher(FxBuildHasher),
         };
         set.clear();
+        if set.capacity() > SEMANTIC_AUX_SOFT_CAP {
+            set.shrink_to(SEMANTIC_AUX_SOFT_CAP);
+        }
         self.names_stack.push(set);
     }
 
@@ -60,20 +59,23 @@ impl PatternBindings {
     fn exit_root(&mut self) {
         if let Some(mut set) = self.names_stack.pop() {
             set.clear();
+            if set.capacity() > SEMANTIC_AUX_SOFT_CAP {
+                set.shrink_to(SEMANTIC_AUX_SOFT_CAP);
+            }
             self.free_sets.push(set);
         }
     }
 
     /// Record one NFKC-normalized bound identifier into the active alternative's set.
-    fn bind_ident(&mut self, raw: &str) {
+    fn bind_ident(&mut self, raw: IdentSlice<'_>) {
         if let Some(top) = self.names_stack.last_mut() {
-            top.extend(core::iter::once(schemas::nfkc_ident(raw).into_owned()));
+            top.extend(core::iter::once(NormIdent::from_raw(raw).into_owned()));
         }
     }
 
     /// Compare all `alt_count` alternative sets, merge them into the enclosing set, and report mismatch.
-    fn finish_or(&mut self, alt_count: usize) -> Flag {
-        let start = self.names_stack.len().saturating_sub(alt_count);
+    fn finish_or(&mut self, alt_count: AltCount) -> Flag {
+        let start = self.names_stack.len().saturating_sub(alt_count.0);
         let mut mismatch = Flag::Lowered;
         if let Some(alts) = self.names_stack.get(start..)
             && let Some((first, rest)) = alts.split_first()
@@ -95,6 +97,9 @@ impl PatternBindings {
         }
         for mut set in self.names_stack.drain(start..) {
             set.clear();
+            if set.capacity() > SEMANTIC_AUX_SOFT_CAP {
+                set.shrink_to(SEMANTIC_AUX_SOFT_CAP);
+            }
             self.free_sets.push(set);
         }
         mismatch
@@ -126,7 +131,7 @@ enum SymStmtWork<'a> {
     /// Restore enclosing comprehension targets and walrus rule after leaving a nested scope.
     RestoreScope {
         /// Saved comprehension target stack.
-        comp_targets: Vec<FxHashSet<String>>,
+        comp_targets: CompTargetStack,
         /// Saved walrus legality rule.
         walrus: WalrusRule,
     },
@@ -137,7 +142,7 @@ enum SymStmtWork<'a> {
     /// Validate one nested `match` `Pattern` node.
     VisitPattern(&'a Pattern),
     /// Record one bound identifier name into the active pattern alternative's binding set.
-    BindPatIdent(&'a str),
+    BindPatIdent(IdentSlice<'a>),
     /// Push a fresh binding set onto `pat_bindings` for the next `MatchOr` branch.
     EnterPatAlt,
     /// Compare all `alt_count` alternative sets and merge them into the enclosing set.
@@ -145,7 +150,7 @@ enum SymStmtWork<'a> {
         /// Span of the `MatchOr` node for mismatch diagnostics.
         range: TextRange,
         /// Number of alternative branches pushed on `names_stack`.
-        alt_count: usize,
+        alt_count: AltCount,
     },
     /// Pop and recycle the root binding set for a completed `match` case pattern.
     ExitPatRoot,
@@ -169,28 +174,45 @@ impl<'a> StmtWorklist<'a> {
     }
 }
 
+/// Top-level statement, scope-declaration, and match-pattern symtable driver.
+struct SymtableDriver<'ast, 'out> {
+    /// Expression, parameter, comprehension, and walrus checker.
+    checker: SymtableChecker<'ast, 'out>,
+    /// Reusable binding stacks for iterative `match` pattern validation.
+    pat_bindings: PatternBindings,
+    /// Reusable same-scope declaration collector reset before each scope check.
+    scope_decls: ScopeDecls<'ast>,
+}
+
 /// Collect pure `CPython` symtable and compile-time syntax diagnostics into `out`.
 pub(in super::super) fn collect(module: &Mod, out: &mut Vec<ByteSpan>) {
     match module {
         Mod::Module(mod_body) => {
-            let mut checker = SymtableChecker::new(
-                symtable_decls::module_has_future_annotations(&mod_body.body),
-                out,
-            );
-            checker.check_scope_decls(&mod_body.body, BlockKind::Module, ScopeParams::None);
+            let checker =
+                if symtable_decls::module_has_future_annotations(&mod_body.body) == Flag::Raised {
+                    SymtableChecker::new_postponed(out)
+                } else {
+                    SymtableChecker::new_eager(out)
+                };
+            let mut driver = SymtableDriver {
+                checker,
+                pat_bindings: PatternBindings::new(),
+                scope_decls: ScopeDecls::empty(),
+            };
+            driver.check_scope_decls(&mod_body.body, BlockKind::Module, ScopeParams::None);
             let mut work = StmtWorklist(Vec::with_capacity(mod_body.body.len()));
             work.push_stmts(&mod_body.body);
             while let Some(item) = work.0.pop() {
                 match item {
                     SymStmtWork::Stmt(stmt) => match stmt {
-                        Stmt::FunctionDef(func) => checker.queue_function_def(func, &mut work),
-                        Stmt::ClassDef(cls) => checker.queue_class_def(cls, &mut work),
+                        Stmt::FunctionDef(func) => driver.queue_function_def(func, &mut work),
+                        Stmt::ClassDef(cls) => driver.queue_class_def(cls, &mut work),
                         Stmt::For(_)
                         | Stmt::While(_)
                         | Stmt::If(_)
                         | Stmt::With(_)
                         | Stmt::Match(_)
-                        | Stmt::Try(_) => checker.queue_control_stmt(stmt, &mut work),
+                        | Stmt::Try(_) => driver.queue_control_stmt(stmt, &mut work),
                         other @ (Stmt::Return(_)
                         | Stmt::Delete(_)
                         | Stmt::TypeAlias(_)
@@ -207,17 +229,20 @@ pub(in super::super) fn collect(module: &Mod, out: &mut Vec<ByteSpan>) {
                         | Stmt::Pass(_)
                         | Stmt::Break(_)
                         | Stmt::Continue(_)
-                        | Stmt::IpyEscapeCommand(_)) => checker.step_simple_stmt(other),
+                        | Stmt::IpyEscapeCommand(_)) => driver.step_simple_stmt(other),
                     },
                     SymStmtWork::EnterScope {
                         body,
                         block,
                         params,
                     } => {
-                        let saved_comps = std::mem::take(&mut checker.comp_targets);
-                        let saved_walrus = checker.walrus;
-                        checker.walrus = WalrusRule::Allowed;
-                        checker.check_scope_decls(body, block, params);
+                        let saved_comps = std::mem::replace(
+                            &mut driver.checker.comp_targets,
+                            CompTargetStack::new(),
+                        );
+                        let saved_walrus = driver.checker.walrus;
+                        driver.checker.walrus = WalrusRule::Allowed;
+                        driver.check_scope_decls(body, block, params);
                         work.0.push(SymStmtWork::RestoreScope {
                             comp_targets: saved_comps,
                             walrus: saved_walrus,
@@ -228,118 +253,38 @@ pub(in super::super) fn collect(module: &Mod, out: &mut Vec<ByteSpan>) {
                         comp_targets,
                         walrus,
                     } => {
-                        checker.comp_targets = comp_targets;
-                        checker.walrus = walrus;
+                        driver.checker.comp_targets = comp_targets;
+                        driver.checker.walrus = walrus;
                     }
-                    SymStmtWork::CheckExpr(target) => expr::check_expr(&mut checker, target),
+                    SymStmtWork::CheckExpr(target) => driver.checker.check_expr(target),
                     SymStmtWork::CheckMatchCase(case) => {
                         if let Some(guard_expr) = &case.guard {
                             work.0.push(SymStmtWork::CheckExpr(guard_expr));
                         }
                         work.0.push(SymStmtWork::ExitPatRoot);
                         work.0.push(SymStmtWork::VisitPattern(&case.pattern));
-                        checker.pat_bindings.enter_alt();
+                        driver.pat_bindings.enter_alt();
                     }
-                    SymStmtWork::VisitPattern(pat) => checker.step_pattern(pat, &mut work),
-                    SymStmtWork::BindPatIdent(raw) => checker.pat_bindings.bind_ident(raw),
-                    SymStmtWork::EnterPatAlt => checker.pat_bindings.enter_alt(),
+                    SymStmtWork::VisitPattern(pat) => driver.step_pattern(pat, &mut work),
+                    SymStmtWork::BindPatIdent(raw) => driver.pat_bindings.bind_ident(raw),
+                    SymStmtWork::EnterPatAlt => driver.pat_bindings.enter_alt(),
                     SymStmtWork::FinishPatOr { range, alt_count } => {
-                        if checker.pat_bindings.finish_or(alt_count) == Flag::Raised {
-                            checker.out.push(symtable_decls::span_of(range));
+                        if driver.pat_bindings.finish_or(alt_count) == Flag::Raised {
+                            driver.checker.out.push(symtable_decls::span_of(range));
                         }
                     }
-                    SymStmtWork::ExitPatRoot => checker.pat_bindings.exit_root(),
+                    SymStmtWork::ExitPatRoot => driver.pat_bindings.exit_root(),
                 }
             }
         }
         Mod::Expression(expr_mod) => {
-            let mut checker = SymtableChecker::new(Flag::Lowered, out);
-            expr::check_expr(&mut checker, &expr_mod.body);
+            let mut checker = SymtableChecker::new_eager(out);
+            checker.check_expr(&expr_mod.body);
         }
     }
 }
 
-/// Check `global` and `nonlocal` declarations against function parameters without per-function sets.
-fn check_param_decl_conflicts<'ast>(
-    decls: &ScopeDecls<'ast>,
-    params: &'ast Parameters,
-    globals: &FxHashSet<&str>,
-    ident_seen: &mut FxHashSet<Cow<'ast, str>>,
-    out: &mut Vec<ByteSpan>,
-) {
-    let param_count = expr::parameter_count(params);
-    if param_count == 0 {
-        return;
-    }
-    if param_count <= expr::SMALL_IDENT_SCAN_LIMIT {
-        for (name, range) in &decls.global_occurrences {
-            if expr::params_contain_nfkc(params, name.as_ref()) == Flag::Raised {
-                out.push(symtable_decls::span_of(*range));
-            }
-        }
-        for (name, range) in &decls.nonlocal_occurrences {
-            if expr::params_contain_nfkc(params, name.as_ref()) == Flag::Raised
-                && symtable_decls::has_name(globals, name.as_ref()) == Flag::Lowered
-            {
-                out.push(symtable_decls::span_of(*range));
-            }
-        }
-    } else {
-        ident_seen.clear();
-        expr::collect_param_nfkc_names(params, ident_seen);
-        for (name, range) in &decls.global_occurrences {
-            if symtable_decls::has_name(ident_seen, name.as_ref()) == Flag::Raised {
-                out.push(symtable_decls::span_of(*range));
-            }
-        }
-        for (name, range) in &decls.nonlocal_occurrences {
-            if symtable_decls::has_name(ident_seen, name.as_ref()) == Flag::Raised
-                && symtable_decls::has_name(globals, name.as_ref()) == Flag::Lowered
-            {
-                out.push(symtable_decls::span_of(*range));
-            }
-        }
-    }
-}
-
-/// Stateful iterative AST walker verifying `CPython` symtable and compile-time constraints.
-struct SymtableChecker<'ast, 'out> {
-    /// Whether module-prologue `from __future__ import annotations` is active.
-    future_annotations: Flag,
-    /// Active comprehension iteration variable name sets from enclosing comprehensions.
-    comp_targets: Vec<FxHashSet<String>>,
-    /// Active walrus expression legality for the current subtree.
-    walrus: WalrusRule,
-    /// Reusable binding stacks for iterative `match` pattern validation.
-    pat_bindings: PatternBindings,
-    /// Reusable LIFO expression worklist stack shared across the entire file.
-    expr_stack: Vec<expr::ExprCheckWork<'ast>>,
-    /// Reusable NFKC identifier set for large (`> 8`) keyword and parameter checks.
-    ident_seen: FxHashSet<Cow<'ast, str>>,
-    /// Reusable same-scope declaration collector cleared before each scope check.
-    scope_decls: ScopeDecls<'ast>,
-    /// Reusable statement traversal stack for `ScopeDecls::collect`.
-    decls_stack: Vec<&'ast Stmt>,
-    /// Destination buffer for emitted diagnostic spans.
-    out: &'out mut Vec<ByteSpan>,
-}
-
-impl<'ast, 'out> SymtableChecker<'ast, 'out> {
-    /// Construct a fresh per-file symtable checker with empty reusable scratch buffers.
-    fn new(future_annotations: Flag, out: &'out mut Vec<ByteSpan>) -> Self {
-        Self {
-            future_annotations,
-            comp_targets: Vec::new(),
-            walrus: WalrusRule::Allowed,
-            pat_bindings: PatternBindings::new(),
-            expr_stack: Vec::new(),
-            ident_seen: FxHashSet::with_hasher(FxBuildHasher),
-            scope_decls: ScopeDecls::empty(),
-            decls_stack: Vec::new(),
-            out,
-        }
-    }
-
+impl<'ast> SymtableDriver<'ast, '_> {
     /// Validate all `global`/`nonlocal`/annotated declaration conflicts inside one scope body.
     fn check_scope_decls(
         &mut self,
@@ -347,50 +292,43 @@ impl<'ast, 'out> SymtableChecker<'ast, 'out> {
         block: BlockKind,
         params: ScopeParams<'ast>,
     ) {
-        self.scope_decls.clear();
-        self.scope_decls
-            .collect(body, block, &mut self.decls_stack, self.out);
+        self.scope_decls.reset();
+        self.scope_decls.collect(body, block, self.checker.out);
         if self.scope_decls.global_occurrences.is_empty()
             && self.scope_decls.nonlocal_occurrences.is_empty()
         {
             return;
         }
-        let globals: FxHashSet<&str> = self
+        let globals: FxHashSet<IdentSlice<'_>> = self
             .scope_decls
             .global_occurrences
             .iter()
-            .map(|(name, _)| name.as_ref())
+            .map(|occ| occ.name.as_slice())
             .collect();
-        let nonlocals: FxHashSet<&str> = self
+        let nonlocals: FxHashSet<IdentSlice<'_>> = self
             .scope_decls
             .nonlocal_occurrences
             .iter()
-            .map(|(name, _)| name.as_ref())
+            .map(|occ| occ.name.as_slice())
             .collect();
 
         if block != BlockKind::Module {
-            for (name, range) in &self.scope_decls.nonlocal_occurrences {
-                if symtable_decls::has_name(&globals, name.as_ref()) == Flag::Raised {
-                    self.out.push(symtable_decls::span_of(*range));
+            for occ in &self.scope_decls.nonlocal_occurrences {
+                if globals.get(&occ.name.as_slice()).is_some() {
+                    self.checker.out.push(symtable_decls::span_of(occ.range));
                 }
             }
-            for (name, range) in &self.scope_decls.annotated_targets {
-                if symtable_decls::has_name(&globals, name.as_ref()) == Flag::Raised
-                    || symtable_decls::has_name(&nonlocals, name.as_ref()) == Flag::Raised
-                {
-                    self.out.push(symtable_decls::span_of(*range));
+            for occ in &self.scope_decls.annotated_targets {
+                let slice = occ.name.as_slice();
+                if globals.get(&slice).is_some() || nonlocals.get(&slice).is_some() {
+                    self.checker.out.push(symtable_decls::span_of(occ.range));
                 }
             }
         }
 
         if let ScopeParams::Function(fn_params) = params {
-            check_param_decl_conflicts(
-                &self.scope_decls,
-                fn_params,
-                &globals,
-                &mut self.ident_seen,
-                self.out,
-            );
+            self.checker
+                .check_param_decl_conflicts(&self.scope_decls, fn_params, &globals);
         }
     }
 
@@ -399,58 +337,59 @@ impl<'ast, 'out> SymtableChecker<'ast, 'out> {
         match stmt {
             Stmt::ImportFrom(imp) => {
                 if imp.is_lazy && imp.level == 0 && imp.module.as_deref() == Some(FUTURE_MODULE) {
-                    self.out.push(symtable_decls::span_of(imp.range()));
+                    self.checker.out.push(symtable_decls::span_of(imp.range()));
                 }
             }
             Stmt::Assign(asg) => {
                 for target in &asg.targets {
-                    self.check_bare_starred(target);
-                    expr::check_expr(self, target);
+                    self.checker.check_bare_starred(target);
+                    self.checker.check_expr(target);
                 }
-                expr::check_expr(self, &asg.value);
+                self.checker.check_expr(&asg.value);
             }
             Stmt::AnnAssign(ann) => {
-                expr::check_expr(self, &ann.target);
-                expr::check_annotation(self, &ann.annotation);
+                self.checker.check_expr(&ann.target);
+                self.checker.check_annotation(&ann.annotation);
                 if let Some(val) = &ann.value {
-                    expr::check_expr(self, val);
+                    self.checker.check_expr(val);
                 }
             }
             Stmt::AugAssign(aug) => {
-                expr::check_expr(self, &aug.target);
-                expr::check_expr(self, &aug.value);
+                self.checker.check_expr(&aug.target);
+                self.checker.check_expr(&aug.value);
             }
             Stmt::TypeAlias(alias) => {
                 if let Some(tp) = &alias.type_params {
                     self.check_type_params(tp);
                 }
-                expr::check_expr_with_walrus(self, &alias.value, WalrusRule::Forbidden);
+                self.checker
+                    .check_expr_with_walrus(&alias.value, WalrusRule::Forbidden);
             }
             Stmt::Return(ret) => {
                 if let Some(val) = &ret.value {
-                    expr::check_expr(self, val);
+                    self.checker.check_expr(val);
                 }
             }
             Stmt::Delete(del) => {
                 for target in &del.targets {
-                    expr::check_expr(self, target);
+                    self.checker.check_expr(target);
                 }
             }
             Stmt::Raise(raise) => {
                 if let Some(exc) = &raise.exc {
-                    expr::check_expr(self, exc);
+                    self.checker.check_expr(exc);
                 }
                 if let Some(cause) = &raise.cause {
-                    expr::check_expr(self, cause);
+                    self.checker.check_expr(cause);
                 }
             }
             Stmt::Assert(stmt_assert) => {
-                expr::check_expr(self, &stmt_assert.test);
+                self.checker.check_expr(&stmt_assert.test);
                 if let Some(msg) = &stmt_assert.msg {
-                    expr::check_expr(self, msg);
+                    self.checker.check_expr(msg);
                 }
             }
-            Stmt::Expr(expr_stmt) => expr::check_expr(self, &expr_stmt.value),
+            Stmt::Expr(expr_stmt) => self.checker.check_expr(&expr_stmt.value),
             Stmt::FunctionDef(_)
             | Stmt::ClassDef(_)
             | Stmt::For(_)
@@ -472,17 +411,17 @@ impl<'ast, 'out> SymtableChecker<'ast, 'out> {
     /// Queue branching/loop/with/match/try statement bodies and expressions onto `work`.
     fn queue_control_stmt(&mut self, stmt: &'ast Stmt, work: &mut StmtWorklist<'ast>) {
         if let Stmt::For(stmt_for) = stmt {
-            self.check_bare_starred(&stmt_for.target);
-            expr::check_expr(self, &stmt_for.target);
-            expr::check_expr(self, &stmt_for.iter);
+            self.checker.check_bare_starred(&stmt_for.target);
+            self.checker.check_expr(&stmt_for.target);
+            self.checker.check_expr(&stmt_for.iter);
             work.push_stmts(&stmt_for.orelse);
             work.push_stmts(&stmt_for.body);
         } else if let Stmt::While(stmt_while) = stmt {
-            expr::check_expr(self, &stmt_while.test);
+            self.checker.check_expr(&stmt_while.test);
             work.push_stmts(&stmt_while.orelse);
             work.push_stmts(&stmt_while.body);
         } else if let Stmt::If(stmt_if) = stmt {
-            expr::check_expr(self, &stmt_if.test);
+            self.checker.check_expr(&stmt_if.test);
             for clause in stmt_if.elif_else_clauses.iter().rev() {
                 work.push_stmts(&clause.body);
                 if let Some(test) = &clause.test {
@@ -492,15 +431,15 @@ impl<'ast, 'out> SymtableChecker<'ast, 'out> {
             work.push_stmts(&stmt_if.body);
         } else if let Stmt::With(stmt_with) = stmt {
             for item in &stmt_with.items {
-                expr::check_expr(self, &item.context_expr);
+                self.checker.check_expr(&item.context_expr);
                 if let Some(vars) = &item.optional_vars {
-                    self.check_bare_starred(vars);
-                    expr::check_expr(self, vars);
+                    self.checker.check_bare_starred(vars);
+                    self.checker.check_expr(vars);
                 }
             }
             work.push_stmts(&stmt_with.body);
         } else if let Stmt::Match(stmt_match) = stmt {
-            expr::check_expr(self, &stmt_match.subject);
+            self.checker.check_expr(&stmt_match.subject);
             for case in stmt_match.cases.iter().rev() {
                 work.push_stmts(&case.body);
                 work.0.push(SymStmtWork::CheckMatchCase(case));
@@ -524,14 +463,14 @@ impl<'ast, 'out> SymtableChecker<'ast, 'out> {
     /// Validate a function header and queue its body scope onto `work`.
     fn queue_function_def(&mut self, func: &'ast StmtFunctionDef, work: &mut StmtWorklist<'ast>) {
         for dec in &func.decorator_list {
-            expr::check_expr(self, &dec.expression);
+            self.checker.check_expr(&dec.expression);
         }
         if let Some(tp) = &func.type_params {
             self.check_type_params(tp);
         }
-        expr::check_parameters(self, &func.parameters);
+        self.checker.check_parameters(&func.parameters);
         if let Some(ret) = &func.returns {
-            expr::check_annotation(self, ret);
+            self.checker.check_annotation(ret);
         }
         work.0.push(SymStmtWork::EnterScope {
             body: &func.body,
@@ -543,13 +482,13 @@ impl<'ast, 'out> SymtableChecker<'ast, 'out> {
     /// Validate a class header and queue its body scope onto `work`.
     fn queue_class_def(&mut self, cls: &'ast StmtClassDef, work: &mut StmtWorklist<'ast>) {
         for dec in &cls.decorator_list {
-            expr::check_expr(self, &dec.expression);
+            self.checker.check_expr(&dec.expression);
         }
         if let Some(tp) = &cls.type_params {
             self.check_type_params(tp);
         }
         if let Some(args) = &cls.arguments {
-            expr::check_arguments(self, args);
+            self.checker.check_arguments(args);
         }
         work.0.push(SymStmtWork::EnterScope {
             body: &cls.body,
@@ -564,37 +503,34 @@ impl<'ast, 'out> SymtableChecker<'ast, 'out> {
             match param {
                 TypeParam::TypeVar(tv) => {
                     if let Some(bound) = &tv.bound {
-                        expr::check_expr_with_walrus(self, bound, WalrusRule::Forbidden);
+                        self.checker
+                            .check_expr_with_walrus(bound, WalrusRule::Forbidden);
                     }
                     if let Some(default) = &tv.default {
-                        expr::check_expr_with_walrus(self, default, WalrusRule::Forbidden);
+                        self.checker
+                            .check_expr_with_walrus(default, WalrusRule::Forbidden);
                     }
                 }
                 TypeParam::TypeVarTuple(tvt) => {
                     if let Some(default) = &tvt.default {
-                        expr::check_expr_with_walrus(self, default, WalrusRule::Forbidden);
+                        self.checker
+                            .check_expr_with_walrus(default, WalrusRule::Forbidden);
                     }
                 }
                 TypeParam::ParamSpec(ps) => {
                     if let Some(default) = &ps.default {
-                        expr::check_expr_with_walrus(self, default, WalrusRule::Forbidden);
+                        self.checker
+                            .check_expr_with_walrus(default, WalrusRule::Forbidden);
                     }
                 }
             }
         }
     }
 
-    /// Emit a diagnostic if `target` is a bare starred expression outside a tuple/list.
-    fn check_bare_starred(&mut self, target: &Expr) {
-        if matches!(target, Expr::Starred(_)) {
-            self.out.push(symtable_decls::span_of(target.range()));
-        }
-    }
-
     /// Validate one `match` pattern node and queue its sub-patterns onto `work`.
     fn step_pattern(&mut self, pat: &'ast Pattern, work: &mut StmtWorklist<'ast>) {
         match pat {
-            Pattern::MatchValue(node) => expr::check_expr(self, &node.value),
+            Pattern::MatchValue(node) => self.checker.check_expr(&node.value),
             Pattern::MatchSingleton(_) => {}
             Pattern::MatchSequence(node) => {
                 work.0
@@ -602,16 +538,17 @@ impl<'ast, 'out> SymtableChecker<'ast, 'out> {
             }
             Pattern::MatchMapping(node) => {
                 for key in &node.keys {
-                    expr::check_expr(self, key);
+                    self.checker.check_expr(key);
                 }
                 if let Some(rest) = &node.rest {
-                    work.0.push(SymStmtWork::BindPatIdent(rest.as_str()));
+                    work.0
+                        .push(SymStmtWork::BindPatIdent(IdentSlice(rest.as_str())));
                 }
                 work.0
                     .extend(node.patterns.iter().rev().map(SymStmtWork::VisitPattern));
             }
             Pattern::MatchClass(node) => {
-                expr::check_expr(self, &node.cls);
+                self.checker.check_expr(&node.cls);
                 work.0.extend(
                     node.arguments
                         .keywords
@@ -629,12 +566,14 @@ impl<'ast, 'out> SymtableChecker<'ast, 'out> {
             }
             Pattern::MatchStar(node) => {
                 if let Some(name) = &node.name {
-                    work.0.push(SymStmtWork::BindPatIdent(name.as_str()));
+                    work.0
+                        .push(SymStmtWork::BindPatIdent(IdentSlice(name.as_str())));
                 }
             }
             Pattern::MatchAs(node) => {
                 if let Some(name) = &node.name {
-                    work.0.push(SymStmtWork::BindPatIdent(name.as_str()));
+                    work.0
+                        .push(SymStmtWork::BindPatIdent(IdentSlice(name.as_str())));
                 }
                 if let Some(inner) = &node.pattern {
                     work.0.push(SymStmtWork::VisitPattern(inner));
@@ -643,7 +582,7 @@ impl<'ast, 'out> SymtableChecker<'ast, 'out> {
             Pattern::MatchOr(node) => {
                 work.0.push(SymStmtWork::FinishPatOr {
                     range: node.range(),
-                    alt_count: node.patterns.len(),
+                    alt_count: AltCount(node.patterns.len()),
                 });
                 work.push_or_pattern_alts(&node.patterns);
             }

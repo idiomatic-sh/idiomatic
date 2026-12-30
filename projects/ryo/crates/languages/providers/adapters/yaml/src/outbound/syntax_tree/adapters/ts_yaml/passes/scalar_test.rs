@@ -2,26 +2,26 @@
 
 use super::super::super::factory as ts_yaml_factory;
 use super::super::super::schemas;
-use super::super::super::types::{ScalarText, SourceText};
-use super::super::facts;
+use super::super::super::types::{FlagBits, ScalarText, SourceText, YamlNode, YamlSlice};
+use super::super::scalar;
+use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use crate::outbound::syntax_tree::types::YamlSessionState;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, SyntaxTreeServicePort,
-};
-use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::SyntaxFactBytesView;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{ByteSpan, NameText, SyntaxAcceptance, SyntaxProperty};
-use ryo_parser::{ParserSessionServicePort as _, ParserSource};
-use ryo_parser_yaml::{YamlParser, YamlSession};
+use ryo_language::{ByteSpan, FieldCode, NameText, SyntaxAcceptance, SyntaxProperty};
+use ryo_parser::ParserSource;
 
 fn open_with_storage<P, C>(
     adapter: &P,
@@ -34,7 +34,7 @@ where
     P: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort,
 {
-    let mut session = P::Session::from((adapter, consumer, storage));
+    let mut session = P::Session::from((adapter, YamlSessionState { consumer, storage }));
     session.open_tree(NameText::from(file), ByteSlice::from(yaml))
 }
 
@@ -43,8 +43,10 @@ fn single_line_plain_scalar_borrows_without_allocating() {
     let yaml = "key: hello\n";
     let mut storage = schemas::new_storage();
     {
-        let mut session = YamlSession::from((&YamlParser, &mut storage.parser));
-        let _parsed = session.parse(ParserSource::from(yaml)).expect("parse yaml");
+        let _parsed = storage
+            .parser
+            .parse(ParserSource::from(yaml))
+            .expect("parse yaml");
     }
     let parsed = storage.parser.view();
     let pos = u32::try_from(yaml.find("hello").expect("hello offset")).expect("u32");
@@ -58,16 +60,16 @@ fn single_line_plain_scalar_borrows_without_allocating() {
         .find(|(_, flat)| u32::from(flat.start()) == pos && u32::from(flat.end()) == end)
         .map(|(i, _)| u32::try_from(i).expect("u32"))
         .expect("plain scalar node");
-    let decoded = facts::decode_scalar(
+    let decoded = scalar::decode_scalar(
         parsed.tree.as_slice(),
-        parsed.node_flag_bits,
+        FlagBits(parsed.node_flag_bits),
         parsed.block_scalars,
-        idx,
+        YamlNode(idx),
         SourceText(yaml),
     )
     .expect("decode plain");
     assert!(
-        matches!(decoded, ScalarText::Borrowed("hello")),
+        matches!(decoded, ScalarText::Borrowed(YamlSlice("hello"))),
         "single-line plain scalar must borrow directly without allocation, got {decoded:?}"
     );
 }
@@ -117,7 +119,7 @@ impl TreeConsumerServicePort for PlainConsumer {
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for PlainWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let pair_kind = syntax_types::kind_bits(Kind::Node(Node::BlockMappingPair));
-        let val_field = ryo_language::FieldCode::from(crate::domain::fields::types::Field::Value);
+        let val_field = FieldCode::from(Field::Value);
         let mut stack = vec![self.1.root()];
         let mut kids = Vec::new();
         while let Some(node) = stack.pop() {
@@ -130,23 +132,25 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for PlainWalk<'_, T> {
                 else {
                     panic!("expected StringDecoded text");
                 };
-                let FactBytesMatch::Found(bytes_text) =
-                    self.1
-                        .with_fact_bytes(val, SyntaxProperty::StringDecoded, |bytes| {
-                            str::from_utf8(bytes).expect("utf8").to_owned()
-                        })?
+                let decoded_fact = self.1.fact_bytes(val, SyntaxProperty::StringDecoded)?;
+                let SyntaxFactBytesView::Bytes(decoded_bytes) =
+                    SyntaxFactBytesView::from(&decoded_fact)
                 else {
-                    panic!("expected with_fact_bytes Found");
+                    panic!("expected fact_bytes Bytes");
                 };
+                let bytes_text = str::from_utf8(<&[u8]>::from(decoded_bytes))
+                    .expect("utf8")
+                    .to_owned();
                 assert_eq!(fact_text.as_str(), bytes_text.as_str());
-                let FactBytesMatch::Found(static_text) =
-                    self.1
-                        .with_fact_bytes(val, SyntaxProperty::StaticName, |bytes| {
-                            str::from_utf8(bytes).expect("utf8").to_owned()
-                        })?
+                let static_fact = self.1.fact_bytes(val, SyntaxProperty::StaticName)?;
+                let SyntaxFactBytesView::Bytes(static_bytes) =
+                    SyntaxFactBytesView::from(&static_fact)
                 else {
-                    panic!("expected StaticName Found");
+                    panic!("expected StaticName Bytes");
                 };
+                let static_text = str::from_utf8(<&[u8]>::from(static_bytes))
+                    .expect("utf8")
+                    .to_owned();
                 assert_eq!(fact_text.as_str(), static_text.as_str());
                 self.0.decoded.push(bytes_text);
             }
@@ -195,7 +199,7 @@ fn multiline_plain_scalars_fold_per_yaml_1_2_spec() {
         );
     }
     assert_eq!(
-        super::fold_plain_scalar("hello   \n\t  world  \n  \n  again"),
+        super::fold_plain_scalar(YamlSlice("hello   \n\t  world  \n  \n  again")).0,
         "hello world\nagain"
     );
 }
@@ -231,7 +235,7 @@ impl TreeConsumerServicePort for ReentrantConsumer {
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ReentrantWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let pair_kind = syntax_types::kind_bits(Kind::Node(Node::BlockMappingPair));
-        let val_field = ryo_language::FieldCode::from(crate::domain::fields::types::Field::Value);
+        let val_field = FieldCode::from(Field::Value);
         let mut pairs = Vec::new();
         let mut stack = vec![self.1.root()];
         let mut kids = Vec::new();
@@ -252,43 +256,28 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ReentrantWalk<'_, T> {
         }
 
         let mut results = Vec::new();
-        let outer = self
-            .1
-            .with_fact_bytes(vals[0], SyntaxProperty::StringDecoded, |b0| {
-                results.push(str::from_utf8(b0).expect("utf8").to_owned());
-                let _r1 = self
-                    .1
-                    .with_fact_bytes(vals[1], SyntaxProperty::StringDecoded, |b1| {
-                        results.push(str::from_utf8(b1).expect("utf8").to_owned());
-                        let _r2 = self
-                            .1
-                            .with_fact_bytes(vals[2], SyntaxProperty::StringDecoded, |b2| {
-                                results.push(str::from_utf8(b2).expect("utf8").to_owned());
-                                let _r3 = self
-                                    .1
-                                    .with_fact_bytes(vals[3], SyntaxProperty::StringDecoded, |b3| {
-                                        results.push(str::from_utf8(b3).expect("utf8").to_owned());
-                                    })
-                                    .expect("reentrant multiline plain");
-                            })
-                            .expect("reentrant block scalar");
-                    })
-                    .expect("reentrant single quoted");
-            })?;
-        assert!(matches!(outer, FactBytesMatch::Found(())));
-
-        let ptr_outer = self
-            .1
-            .with_fact_bytes(pairs[0], SyntaxProperty::QualifiedName, |p0| {
-                results.push(str::from_utf8(p0).expect("utf8").to_owned());
-                let _p1 = self
-                    .1
-                    .with_fact_bytes(pairs[1], SyntaxProperty::QualifiedName, |p1| {
-                        results.push(str::from_utf8(p1).expect("utf8").to_owned());
-                    })
-                    .expect("reentrant QualifiedName");
-            })?;
-        assert!(matches!(ptr_outer, FactBytesMatch::Found(())));
+        for node in [vals[0], vals[1], vals[2], vals[3]] {
+            let fact = self.1.fact_bytes(node, SyntaxProperty::StringDecoded)?;
+            let SyntaxFactBytesView::Bytes(bytes) = SyntaxFactBytesView::from(&fact) else {
+                panic!("expected StringDecoded fact_bytes");
+            };
+            results.push(
+                str::from_utf8(<&[u8]>::from(bytes))
+                    .expect("utf8")
+                    .to_owned(),
+            );
+        }
+        for pair in [pairs[0], pairs[1]] {
+            let fact = self.1.fact_bytes(pair, SyntaxProperty::QualifiedName)?;
+            let SyntaxFactBytesView::Bytes(bytes) = SyntaxFactBytesView::from(&fact) else {
+                panic!("expected QualifiedName fact_bytes");
+            };
+            results.push(
+                str::from_utf8(<&[u8]>::from(bytes))
+                    .expect("utf8")
+                    .to_owned(),
+            );
+        }
 
         self.0.observed = results;
         Ok(())

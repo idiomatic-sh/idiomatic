@@ -1,7 +1,8 @@
-//! Private sub-concepts for structural plan lowering and static profiling.
-pub(crate) mod conditions;
-pub(super) mod expand;
-pub(super) mod invert;
-pub(super) mod invert_facts;
-pub(super) mod profile;
-pub(super) mod properties;
+//! Sub-concepts for structural plan lowering, iterative lifecycle, and static profiling.
+
+pub(crate) mod expanded_shape;
+pub(crate) mod lifecycle;
+pub(crate) mod lifecycle_frames;
+pub(crate) mod lowerer_invert;
+pub(crate) mod lowerer_keys;
+pub mod pattern_lowerer;

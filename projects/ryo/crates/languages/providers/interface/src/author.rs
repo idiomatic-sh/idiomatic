@@ -4,7 +4,9 @@ pub mod concepts;
 pub mod errors;
 #[cfg(test)]
 mod errors_test;
-mod service;
+mod schema;
+#[cfg(test)]
+mod schema_test;
 pub mod types;
 #[cfg(test)]
 mod types_test;

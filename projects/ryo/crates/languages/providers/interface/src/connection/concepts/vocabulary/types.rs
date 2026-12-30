@@ -18,25 +18,9 @@ pub struct KindRange {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WalkKinds(pub Vec<NameText<'static>>);
 
-impl WalkKinds {
-    /// Create an empty kind-name list.
-    #[must_use]
-    pub const fn empty() -> Self {
-        Self(Vec::new())
-    }
-}
-
 /// Names of every grammar field a language's file trees use, indexed by `FieldCode`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FieldNames(pub Vec<NameText<'static>>);
-
-impl FieldNames {
-    /// Create an empty field-name list.
-    #[must_use]
-    pub const fn empty() -> Self {
-        Self(Vec::new())
-    }
-}
 
 /// Static names declared once for a language: kinds, fields, and fixed words.
 #[derive(Clone, Debug, PartialEq, Eq)]

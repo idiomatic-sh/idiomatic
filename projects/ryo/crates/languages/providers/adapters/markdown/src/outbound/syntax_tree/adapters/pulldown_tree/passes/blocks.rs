@@ -1,8 +1,12 @@
 //! Specialized block and inline construct lowering helpers for `ArenaBuilder`.
 
+use super::super::constants::EMPTY_TEXT;
 use super::super::schemas;
-use super::super::types::{MdNode, NumericFact, SourcePos, VerbatimMode, VerbatimSpan};
-use super::parse::{self, ArenaBuilder};
+use super::super::types::{
+    DelimLen, ListOrdinal, MdNode, MdSlice, NumericFact, NumericVal, RefCount, SourcePos,
+    VerbatimMode, VerbatimSpan,
+};
+use super::arena::{self, ArenaBuilder};
 use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
@@ -18,9 +22,9 @@ pub(super) struct LinkOpen<'a> {
     /// `CommonMark` link syntactic form.
     pub(super) link_type: LinkType,
     /// Destination URL.
-    pub(super) dest_url: &'a str,
+    pub(super) dest_url: MdSlice<'a>,
     /// Reference identifier label.
-    pub(super) id: &'a str,
+    pub(super) id: MdSlice<'a>,
     /// Inclusive start byte offset in BOM-stripped source.
     pub(super) start: SourcePos,
     /// Exclusive end byte offset in BOM-stripped source.
@@ -33,14 +37,14 @@ pub(super) enum ListStart {
     /// Unordered bullet list.
     Unordered,
     /// Ordered list beginning at this numeric value.
-    Ordered(u64),
+    Ordered(ListOrdinal),
 }
 
 /// Open a `Heading` node, setting ATX/Setext operator, level, and raw inner text.
 pub(super) fn open_heading(
     builder: &mut ArenaBuilder<'_>,
     parent: MdNode,
-    level: i64,
+    level: NumericVal,
     start: SourcePos,
     end: SourcePos,
 ) {
@@ -49,14 +53,14 @@ pub(super) fn open_heading(
         start.0,
         end.0,
     ));
-    let mut raw = "";
+    let mut raw = EMPTY_TEXT;
     if let Some(slice) = builder.source.0.get(start.0..trim_end.0) {
         raw = slice;
     }
     if raw.trim_start_matches(' ').starts_with('#') {
-        BlockLower(builder).open_atx_heading(parent, level, start, trim_end);
+        open_atx_heading(builder, parent, level, start, trim_end);
     } else {
-        BlockLower(builder).open_setext_heading(parent, level, start, trim_end);
+        open_setext_heading(builder, parent, level, start, trim_end);
     }
 }
 
@@ -70,151 +74,150 @@ pub(super) fn open_code_block(
 ) {
     match kind {
         CodeBlockKind::Fenced(info) => {
-            BlockLower(builder).open_fenced_code_block(parent, info.as_ref(), start, end);
+            open_fenced_code_block(builder, parent, MdSlice(info.as_ref()), start, end);
         }
-        CodeBlockKind::Indented => BlockLower(builder).open_indented_code_block(parent, start, end),
+        CodeBlockKind::Indented => open_indented_code_block(builder, parent, start, end),
     }
 }
 
-/// Module-local block lowering cursor wrapping `ArenaBuilder` without splitting inherent impls.
-struct BlockLower<'a, 'src>(&'a mut ArenaBuilder<'src>);
+/// Lower one ATX heading (`# ...` or `# ... #`).
+pub(super) fn open_atx_heading(
+    builder: &mut ArenaBuilder<'_>,
+    parent: MdNode,
+    level: NumericVal,
+    start: SourcePos,
+    trim_end: SourcePos,
+) {
+    let span = schemas::file_span(builder.bom, start, trim_end);
+    let mut rec = arena::empty_record(Node::Heading, FieldCode::NO_FIELD, span);
+    rec.numeric_value = NumericFact::Value(level);
 
-impl BlockLower<'_, '_> {
-    /// Lower one ATX heading (`# ...` or `# ... #`).
-    fn open_atx_heading(
-        &mut self,
-        parent: MdNode,
-        level: i64,
-        start: SourcePos,
-        trim_end: SourcePos,
-    ) {
-        let span = schemas::file_span(self.0.bom, start, trim_end);
-        let mut rec = parse::empty_record(Node::Heading, FieldCode::NO_FIELD, span);
-        rec.numeric_value = NumericFact::Value(level);
-
-        let parts = schemas::split_atx_heading(self.0.source, start.0, trim_end.0);
-        let mut inner = "";
-        if let Some(slice) = self
-            .0
-            .source
-            .0
-            .get(parts.content_start.0..parts.content_end.0)
-        {
-            inner = slice;
-        }
-        rec.decoded_text = self.0.intern(inner);
-        rec.operator = if parts.close_end.0 > parts.close_start.0 {
-            NodeOperator::Present {
-                kind: schemas::token_bits(Token::AtxClose),
-                field: FieldCode::NO_FIELD,
-                span: schemas::file_span(self.0.bom, parts.close_start, parts.close_end),
-            }
-        } else {
-            NodeOperator::Present {
-                kind: schemas::token_bits(Token::AtxOpen),
-                field: FieldCode::NO_FIELD,
-                span: schemas::file_span(self.0.bom, parts.open_start, parts.open_end),
-            }
-        };
-        let node = self.0.push_child(parent, rec);
-        self.0.push_frame(node, Node::Heading);
+    let parts = schemas::split_atx_heading(builder.source, start.0, trim_end.0);
+    let mut inner = EMPTY_TEXT;
+    if let Some(slice) = builder
+        .source
+        .0
+        .get(parts.content_start.0..parts.content_end.0)
+    {
+        inner = slice;
     }
-
-    /// Lower one Setext heading (`text\n===` or `text\n---`).
-    fn open_setext_heading(
-        &mut self,
-        parent: MdNode,
-        level: i64,
-        start: SourcePos,
-        trim_end: SourcePos,
-    ) {
-        let span = schemas::file_span(self.0.bom, start, trim_end);
-        let mut rec = parse::empty_record(Node::Heading, FieldCode::NO_FIELD, span);
-        rec.numeric_value = NumericFact::Value(level);
-
-        let (u_start, u_end) = schemas::find_setext_underline(self.0.source, start.0, trim_end.0);
-        let text_end = schemas::trim_trailing_newlines(self.0.source, start.0, u_start.0);
-        let mut inner = "";
-        if let Some(slice) = self.0.source.0.get(start.0..text_end) {
-            inner = slice.trim();
-        }
-        rec.decoded_text = self.0.intern(inner);
-        rec.operator = NodeOperator::Present {
-            kind: schemas::token_bits(Token::SetextUnderline),
+    rec.decoded_text = builder.intern(MdSlice(inner));
+    rec.operator = if parts.close_end.0 > parts.close_start.0 {
+        NodeOperator::Present {
+            kind: schemas::token_bits(Token::AtxClose),
             field: FieldCode::NO_FIELD,
-            span: schemas::file_span(self.0.bom, u_start, u_end),
-        };
-        let node = self.0.push_child(parent, rec);
-        self.0.push_frame(node, Node::Heading);
-    }
-
-    /// Lower one `FencedCodeBlock` with opening fence metadata and info string.
-    fn open_fenced_code_block(
-        &mut self,
-        parent: MdNode,
-        info: &str,
-        start: SourcePos,
-        end: SourcePos,
-    ) {
-        let trim_end = SourcePos(schemas::trim_trailing_newlines(
-            self.0.source,
-            start.0,
-            end.0,
-        ));
-        let span = schemas::file_span(self.0.bom, start, trim_end);
-        let parts = schemas::split_fence_open(self.0.source, start.0, trim_end.0);
-        let mut rec = parse::empty_record(Node::FencedCodeBlock, FieldCode::NO_FIELD, span);
-        let fence_len = parts.fence_end.0.saturating_sub(parts.fence_start.0);
-        rec.numeric_value = NumericFact::Value(i64::try_from(fence_len).unwrap_or(0_i64));
-        if parts.fence_end.0 > parts.fence_start.0 {
-            rec.operator = NodeOperator::Present {
-                kind: schemas::token_bits(Token::CodeFence),
-                field: FieldCode::NO_FIELD,
-                span: schemas::file_span(
-                    self.0.bom,
-                    parts.fence_start,
-                    SourcePos(parts.fence_start.0.saturating_add(1_usize)),
-                ),
-            };
+            span: schemas::file_span(builder.bom, parts.close_start, parts.close_end),
         }
-        let trimmed_info = info.trim();
-        if !trimmed_info.is_empty() {
-            rec.static_name = self.0.intern(trimmed_info);
-            if let Some(first_word) = trimmed_info.split_whitespace().next() {
-                rec.decoded_text = self.0.intern(first_word);
-            }
+    } else {
+        NodeOperator::Present {
+            kind: schemas::token_bits(Token::AtxOpen),
+            field: FieldCode::NO_FIELD,
+            span: schemas::file_span(builder.bom, parts.open_start, parts.open_end),
         }
-        let node = self.0.push_child(parent, rec);
-        self.0
-            .storage
-            .verbatim_spans
-            .push(VerbatimSpan { start, end });
-        self.0.verbatim = VerbatimMode::CodeBlock;
-        self.0.push_frame(node, Node::FencedCodeBlock);
-    }
+    };
+    let node = builder.push_child(parent, rec);
+    builder.push_frame(node, Node::Heading);
+}
 
-    /// Lower one `IndentedCodeBlock` leaf node.
-    fn open_indented_code_block(&mut self, parent: MdNode, start: SourcePos, end: SourcePos) {
-        let trim_indented = SourcePos(schemas::trim_trailing_blank_lines(
-            self.0.source,
-            start.0,
-            end.0,
-        ));
-        let indented_span = schemas::file_span(self.0.bom, start, trim_indented);
-        let rec = parse::empty_record(Node::IndentedCodeBlock, FieldCode::NO_FIELD, indented_span);
-        let node = self.0.push_child(parent, rec);
-        self.0.storage.verbatim_spans.push(VerbatimSpan {
-            start,
-            end: SourcePos(
-                trim_indented
-                    .0
-                    .saturating_add(1_usize)
-                    .min(self.0.source.0.len()),
+/// Lower one Setext heading (`text\n===` or `text\n---`).
+pub(super) fn open_setext_heading(
+    builder: &mut ArenaBuilder<'_>,
+    parent: MdNode,
+    level: NumericVal,
+    start: SourcePos,
+    trim_end: SourcePos,
+) {
+    let span = schemas::file_span(builder.bom, start, trim_end);
+    let mut rec = arena::empty_record(Node::Heading, FieldCode::NO_FIELD, span);
+    rec.numeric_value = NumericFact::Value(level);
+
+    let (u_start, u_end) = schemas::find_setext_underline(builder.source, start.0, trim_end.0);
+    let text_end = schemas::trim_trailing_newlines(builder.source, start.0, u_start.0);
+    let mut inner = EMPTY_TEXT;
+    if let Some(slice) = builder.source.0.get(start.0..text_end) {
+        inner = slice.trim();
+    }
+    rec.decoded_text = builder.intern(MdSlice(inner));
+    rec.operator = NodeOperator::Present {
+        kind: schemas::token_bits(Token::SetextUnderline),
+        field: FieldCode::NO_FIELD,
+        span: schemas::file_span(builder.bom, u_start, u_end),
+    };
+    let node = builder.push_child(parent, rec);
+    builder.push_frame(node, Node::Heading);
+}
+
+/// Lower one `FencedCodeBlock` with opening fence metadata and info string.
+pub(super) fn open_fenced_code_block(
+    builder: &mut ArenaBuilder<'_>,
+    parent: MdNode,
+    info: MdSlice<'_>,
+    start: SourcePos,
+    end: SourcePos,
+) {
+    let trim_end = SourcePos(schemas::trim_trailing_newlines(
+        builder.source,
+        start.0,
+        end.0,
+    ));
+    let span = schemas::file_span(builder.bom, start, trim_end);
+    let parts = schemas::split_fence_open(builder.source, start.0, trim_end.0);
+    let mut rec = arena::empty_record(Node::FencedCodeBlock, FieldCode::NO_FIELD, span);
+    let fence_len = parts.fence_end.0.saturating_sub(parts.fence_start.0);
+    rec.numeric_value = NumericFact::Value(NumericVal(schemas::usize_to_i64(fence_len)));
+    if parts.fence_end.0 > parts.fence_start.0 {
+        rec.operator = NodeOperator::Present {
+            kind: schemas::token_bits(Token::CodeFence),
+            field: FieldCode::NO_FIELD,
+            span: schemas::file_span(
+                builder.bom,
+                parts.fence_start,
+                SourcePos(parts.fence_start.0.saturating_add(1_usize)),
             ),
-        });
-        self.0.verbatim = VerbatimMode::CodeBlock;
-        self.0.push_frame(node, Node::IndentedCodeBlock);
+        };
     }
+    let trimmed_info = info.0.trim();
+    if !trimmed_info.is_empty() {
+        rec.static_name = builder.intern(MdSlice(trimmed_info));
+        if let Some(first_word) = trimmed_info.split_whitespace().next() {
+            rec.decoded_text = builder.intern(MdSlice(first_word));
+        }
+    }
+    let node = builder.push_child(parent, rec);
+    builder
+        .storage
+        .verbatim_spans
+        .push(VerbatimSpan { start, end });
+    builder.verbatim = VerbatimMode::CodeBlock;
+    builder.push_frame(node, Node::FencedCodeBlock);
+}
+
+/// Lower one `IndentedCodeBlock` leaf node.
+pub(super) fn open_indented_code_block(
+    builder: &mut ArenaBuilder<'_>,
+    parent: MdNode,
+    start: SourcePos,
+    end: SourcePos,
+) {
+    let trim_indented = SourcePos(schemas::trim_trailing_blank_lines(
+        builder.source,
+        start.0,
+        end.0,
+    ));
+    let indented_span = schemas::file_span(builder.bom, start, trim_indented);
+    let rec = arena::empty_record(Node::IndentedCodeBlock, FieldCode::NO_FIELD, indented_span);
+    let node = builder.push_child(parent, rec);
+    builder.storage.verbatim_spans.push(VerbatimSpan {
+        start,
+        end: SourcePos(
+            trim_indented
+                .0
+                .saturating_add(1_usize)
+                .min(builder.source.0.len()),
+        ),
+    });
+    builder.verbatim = VerbatimMode::CodeBlock;
+    builder.push_frame(node, Node::IndentedCodeBlock);
 }
 
 /// Open a `List` container node.
@@ -231,9 +234,9 @@ pub(super) fn open_list(
         end.0,
     ));
     let span = schemas::file_span(builder.bom, start, trim_end);
-    let mut rec = parse::empty_record(Node::List, FieldCode::NO_FIELD, span);
+    let mut rec = arena::empty_record(Node::List, FieldCode::NO_FIELD, span);
     if let ListStart::Ordered(first_num) = ordered_start {
-        rec.numeric_value = NumericFact::Value(i64::try_from(first_num).unwrap_or(i64::MAX));
+        rec.numeric_value = NumericFact::Value(schemas::u64_to_numeric(first_num.0));
     }
     let node = builder.push_child(parent, rec);
     builder.push_frame(node, Node::List);
@@ -252,7 +255,7 @@ pub(super) fn open_list_item(
         end.0,
     ));
     let span = schemas::file_span(builder.bom, start, trim_end);
-    let mut rec = parse::empty_record(Node::ListItem, FieldCode::from(Field::Item), span);
+    let mut rec = arena::empty_record(Node::ListItem, FieldCode::from(Field::Item), span);
 
     let bytes = builder.source.0.as_bytes();
     let mut line_end = start.0.min(trim_end.0);
@@ -275,7 +278,7 @@ pub(super) fn open_list_item(
         if let Some(digits) = builder.source.0.get(marker_start..pos)
             && let Ok(num) = digits.parse::<i64>()
         {
-            rec.numeric_value = NumericFact::Value(num);
+            rec.numeric_value = NumericFact::Value(NumericVal(num));
         }
         let delim_start = pos;
         if pos < line_end && matches!(bytes.get(pos), Some(b'.' | b')')) {
@@ -291,7 +294,7 @@ pub(super) fn open_list_item(
 
     if marker_end > marker_start {
         if let Some(marker_text) = builder.source.0.get(marker_start..marker_end) {
-            rec.static_name = builder.intern(marker_text);
+            rec.static_name = builder.intern(MdSlice(marker_text));
         }
         let op_span = schemas::file_span(builder.bom, SourcePos(op_start), SourcePos(op_end));
         rec.operator = NodeOperator::Present {
@@ -299,7 +302,7 @@ pub(super) fn open_list_item(
             field: FieldCode::NO_FIELD,
             span: op_span,
         };
-        let parent_idx = usize::try_from(parent.0).unwrap_or(usize::MAX);
+        let parent_idx = schemas::u32_to_usize(parent.0);
         if let Some(list_rec) = builder.storage.nodes.get_mut(parent_idx)
             && list_rec.kind == Node::List
             && list_rec.operator == NodeOperator::Absent
@@ -319,13 +322,13 @@ pub(super) fn open_delimited_inline(
     parent: MdNode,
     node_kind: Node,
     delim_kind: Token,
-    delim_len: usize,
+    delim_len: DelimLen,
     start: SourcePos,
     end: SourcePos,
 ) {
     let span = schemas::file_span(builder.bom, start, end);
-    let mut rec = parse::empty_record(node_kind, FieldCode::NO_FIELD, span);
-    let open_end = start.0.saturating_add(delim_len).min(end.0);
+    let mut rec = arena::empty_record(node_kind, FieldCode::NO_FIELD, span);
+    let open_end = start.0.saturating_add(delim_len.0).min(end.0);
     if open_end > start.0 {
         let delim_span = schemas::file_span(builder.bom, start, SourcePos(open_end));
         rec.operator = NodeOperator::Present {
@@ -334,7 +337,7 @@ pub(super) fn open_delimited_inline(
             span: delim_span,
         };
         if let Some(slice) = builder.source.0.get(start.0..open_end) {
-            rec.static_name = builder.intern(slice);
+            rec.static_name = builder.intern(MdSlice(slice));
         }
     }
     let node = builder.push_child(parent, rec);
@@ -348,7 +351,7 @@ pub(super) fn open_link_or_image(
     open: LinkOpen<'_>,
 ) {
     let span = schemas::file_span(builder.bom, open.start, open.end);
-    let mut rec = parse::empty_record(open.kind, FieldCode::NO_FIELD, span);
+    let mut rec = arena::empty_record(open.kind, FieldCode::NO_FIELD, span);
     rec.static_name = builder.intern(open.dest_url);
     let form_tok = schemas::link_type_token(open.link_type);
     let op_end = open.start.0.saturating_add(1_usize).min(open.end.0);
@@ -365,11 +368,16 @@ pub(super) fn open_link_or_image(
             | LinkType::CollapsedUnknown
             | LinkType::Shortcut
             | LinkType::ShortcutUnknown
-    ) && !open.id.is_empty()
+    ) && !open.id.0.is_empty()
     {
-        let norm = schemas::normalize_label(open.id);
-        rec.qualified_name = builder.intern(&norm);
-        *builder.storage.link_ref_counts.entry(norm).or_insert(0_i64) += 1_i64;
+        let norm = schemas::normalize_label(open.id.0);
+        rec.qualified_name = builder.intern(MdSlice(&norm.0));
+        let count = builder
+            .storage
+            .link_ref_counts
+            .entry(norm)
+            .or_insert(RefCount(0_i64));
+        count.0 += 1_i64;
     }
     let node = builder.push_child(parent, rec);
     builder.push_frame(node, open.kind);

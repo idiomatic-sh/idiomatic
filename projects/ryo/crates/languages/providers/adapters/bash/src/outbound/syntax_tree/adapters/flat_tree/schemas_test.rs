@@ -53,7 +53,7 @@ fn subject(input: Given) -> Seen {
 
 #[test]
 fn succeeds() {
-    let storage = schemas::new_storage();
+    let storage = schemas::new_storage::<()>();
     assert_eq!(storage.nodes.capacity(), 0_usize);
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

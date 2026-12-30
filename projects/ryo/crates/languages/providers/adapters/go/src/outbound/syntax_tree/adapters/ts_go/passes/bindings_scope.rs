@@ -1,13 +1,14 @@
-//! Compact flat Go binding table queries, scoped active-symbol table, and O(depth) anchor lookup.
+//! Compact flat Go binding table queries, scoped active-symbol tracking, and O(depth) anchor lookup.
 
 use super::super::constants::{
     ADDITIONAL_DECL, BINDING_EXTRA_DECLS_RETAIN_CAP, BINDING_OCCURRENCES_RETAIN_CAP,
-    BINDING_SCOPES_RETAIN_CAP, BINDING_STACK_RETAIN_CAP, BINDING_SYMBOLS_RETAIN_CAP, PRIMARY_DECL,
+    BINDING_SCOPES_RETAIN_CAP, BINDING_STACK_RETAIN_CAP, BINDING_SYMBOLS_RETAIN_CAP, GO_BUILTINS,
+    PRIMARY_DECL,
 };
 use super::super::schemas;
 use super::super::types::{
-    BindingNodeAction, GoBindingKind, GoBindingsBuf, GoFlatNode, GoNode, GoOccurrence, GoSymbol,
-    IdentSlice, NodeSlot, ShadowedSymbol,
+    BindingNodeAction, GoBindingKind, GoBindingsBuf, GoLocalName, GoNode, GoOccurrence, GoScopeId,
+    GoSymbol, GoSymbolId, GoUndoMark, IdentSlice, NodeSlot, ShadowedSymbol,
 };
 use super::go_scope::{self, NodeKindLookup};
 use core::num::NonZeroU32;
@@ -17,12 +18,15 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, BindingState, SyntaxItem, SyntaxItemKey, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    BindingNodeFilter, NodeLookup, SemanticEdge, SemanticSummaryMask,
+    BindingNodeFilter, NodeLookup, SEMANTIC_SUMMARY_EMPTY, SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING,
+    SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING, SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING,
+    SEMANTIC_SUMMARY_HAS_UNBOUND_NAME, SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ,
+    SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING, SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING,
+    SemanticEdge, SemanticSummaryMask,
 };
 use ryo_language::{Flag, SyntaxProperty};
-use ryo_parser::NodeIndex;
+use ryo_parser::{FlatNode, NodeIndex};
 use ryo_parser_go::{GoField, GoNodeKind};
-use std::borrow::Cow;
 
 /// Initial active-symbol map capacity during a Go binding pass.
 const ACTIVE_MAP_INIT_CAP: usize = 32_usize;
@@ -81,9 +85,9 @@ pub(super) enum VisitAction {
 #[derive(Clone, Copy)]
 pub(super) struct ActiveBinding {
     /// Dense symbol ordinal inside [`GoBindingsBuf::symbols`].
-    pub sym: u32,
+    pub sym: GoSymbolId,
     /// Lexical scope id in which `sym` was declared.
-    pub scope: u32,
+    pub scope: GoScopeId,
 }
 
 /// Previous active binding saved on the undo log before overwriting a name in a nested scope.
@@ -95,16 +99,24 @@ enum PrevBinding {
     Existing(ActiveBinding),
 }
 
-/// Outcome of registering a declaration name in [`ActiveScopeTable`].
+/// Single undo-log record pushed when declaring a binding in a nested lexical scope.
+struct GoUndoEntry<'ast> {
+    /// Bound identifier name.
+    name: GoLocalName<'ast>,
+    /// Previous binding state restored upon exiting the nested scope.
+    prev: PrevBinding,
+}
+
+/// Outcome of registering a declaration name in [`GoActiveScope`].
 #[derive(Clone, Copy)]
 pub(super) enum ActiveDeclOutcome {
     /// Name was already declared in the current scope (redeclaration of `existing_sym`).
-    Redeclared(u32),
+    Redeclared(GoSymbolId),
     /// Newly declared in the current scope, optionally shadowing an outer symbol.
     Primary(ShadowedSymbol),
 }
 
-/// Lookup result for resolving one identifier spelling in [`ActiveScopeTable`].
+/// Lookup result for resolving one identifier spelling in [`GoActiveScope`].
 #[derive(Clone, Copy)]
 pub(super) enum ActiveLookup {
     /// Resolved to the innermost enclosing active binding.
@@ -114,15 +126,15 @@ pub(super) enum ActiveLookup {
 }
 
 /// Flat O(1) scoped symbol map with an undo log replacing per-block hash maps.
-pub(super) struct ActiveScopeTable<'ast> {
+pub(super) struct GoActiveScope<'ast> {
     /// Currently visible identifier spelling -> innermost `(sym_id, scope_id)`.
-    active: FxHashMap<Cow<'ast, str>, ActiveBinding>,
+    active: FxHashMap<GoLocalName<'ast>, ActiveBinding>,
     /// Undo entries pushed when declaring inside nested scopes (`scope != 0`).
-    undo_log: Vec<(Cow<'ast, str>, PrevBinding)>,
+    undo_log: Vec<GoUndoEntry<'ast>>,
 }
 
-impl<'ast> ActiveScopeTable<'ast> {
-    /// Construct a fresh active-scope table for one file walk.
+impl<'ast> GoActiveScope<'ast> {
+    /// Construct a fresh active-scope tracker for one file walk.
     pub(super) fn new() -> Self {
         Self {
             active: FxHashMap::with_capacity_and_hasher(ACTIVE_MAP_INIT_CAP, FxBuildHasher),
@@ -132,14 +144,14 @@ impl<'ast> ActiveScopeTable<'ast> {
 
     /// Current undo-log watermark saved when entering a nested lexical scope.
     #[inline]
-    pub(super) fn mark(&self) -> usize {
-        self.undo_log.len()
+    pub(super) fn mark(&self) -> GoUndoMark {
+        GoUndoMark(self.undo_log.len())
     }
 
     /// Look up the innermost active binding for `name` in O(1) with zero allocation.
     #[inline]
-    pub(super) fn lookup(&self, name: &str) -> ActiveLookup {
-        match self.active.get(name) {
+    pub(super) fn lookup(&self, name: IdentSlice<'ast>) -> ActiveLookup {
+        match self.active.get(&go_scope::local_name(name)) {
             Some(&binding) => ActiveLookup::Found(binding),
             None => ActiveLookup::Absent,
         }
@@ -147,16 +159,18 @@ impl<'ast> ActiveScopeTable<'ast> {
 
     /// Unwind declarations pushed since `mark` when exiting a nested scope.
     #[inline]
-    pub(super) fn unwind_to(&mut self, mark: usize) {
-        while self.undo_log.len() > mark {
-            if let Some((name, prev)) = self.undo_log.pop() {
-                match prev {
-                    PrevBinding::Absent => match self.active.remove(name.as_ref()) {
+    pub(super) fn unwind_to(&mut self, mark: GoUndoMark) {
+        while self.undo_log.len() > mark.0 {
+            if let Some(entry) = self.undo_log.pop() {
+                match entry.prev {
+                    PrevBinding::Absent => match self.active.remove(&entry.name) {
                         Some(_) | None => {}
                     },
-                    PrevBinding::Existing(binding) => match self.active.insert(name, binding) {
-                        Some(_) | None => {}
-                    },
+                    PrevBinding::Existing(binding) => {
+                        match self.active.insert(entry.name, binding) {
+                            Some(_) | None => {}
+                        }
+                    }
                 }
             }
         }
@@ -166,11 +180,11 @@ impl<'ast> ActiveScopeTable<'ast> {
     #[inline]
     pub(super) fn bind(
         &mut self,
-        name: Cow<'ast, str>,
-        new_sym: u32,
-        cur_scope: u32,
+        name: GoLocalName<'ast>,
+        new_sym: GoSymbolId,
+        cur_scope: GoScopeId,
     ) -> ActiveDeclOutcome {
-        if let Some(slot) = self.active.get_mut(name.as_ref()) {
+        if let Some(slot) = self.active.get_mut(&name) {
             if slot.scope == cur_scope {
                 return ActiveDeclOutcome::Redeclared(slot.sym);
             }
@@ -179,13 +193,19 @@ impl<'ast> ActiveScopeTable<'ast> {
                 sym: new_sym,
                 scope: cur_scope,
             };
-            if cur_scope != 0_u32 {
-                self.undo_log.push((name, PrevBinding::Existing(prev)));
+            if cur_scope.0 != 0_u32 {
+                self.undo_log.push(GoUndoEntry {
+                    name,
+                    prev: PrevBinding::Existing(prev),
+                });
             }
             return ActiveDeclOutcome::Primary(shadowed_from_index(prev.sym));
         }
-        if cur_scope != 0_u32 {
-            self.undo_log.push((name.clone(), PrevBinding::Absent));
+        if cur_scope.0 != 0_u32 {
+            self.undo_log.push(GoUndoEntry {
+                name: name.clone(),
+                prev: PrevBinding::Absent,
+            });
         }
         match self.active.insert(
             name,
@@ -202,8 +222,8 @@ impl<'ast> ActiveScopeTable<'ast> {
 
 /// Encode a 0-based symbol ordinal into a 4-byte [`ShadowedSymbol`].
 #[inline]
-fn shadowed_from_index(sym_id: u32) -> ShadowedSymbol {
-    match NonZeroU32::new(sym_id.saturating_add(1_u32)) {
+fn shadowed_from_index(sym_id: GoSymbolId) -> ShadowedSymbol {
+    match NonZeroU32::new(sym_id.0.saturating_add(1_u32)) {
         Some(nz) => ShadowedSymbol::Symbol(nz),
         None => ShadowedSymbol::None,
     }
@@ -248,34 +268,57 @@ pub(in super::super) fn reset_bindings_buf(buf: &mut GoBindingsBuf) {
     *has_unbound = Flag::Lowered;
 }
 
+/// Resolve `SyntaxProperty::ScopeId` in O(depth) by walking `parents`.
+#[inline]
+pub(in super::super) fn resolve_scope_id(
+    parents: &[NodeIndex],
+    table: &GoBindingsBuf,
+    node: GoNode,
+) -> SyntaxValue {
+    let mut curr = node;
+    loop {
+        if let Some(&scope_id) = table.scope_by_node.get(&curr) {
+            return SyntaxValue::Number(i64::from(scope_id.0).into());
+        }
+        if curr.0 == 0_u32 {
+            break;
+        }
+        let Some(&parent) = parents.get(schemas::u32_to_usize(curr.0)) else {
+            break;
+        };
+        curr = GoNode(u32::from(parent));
+    }
+    SyntaxValue::Number(0_i64.into())
+}
+
 /// Compute the sound file-level [`SemanticSummaryMask`] lazily over flat [`GoBindingsBuf`] tables.
 pub(in super::super) fn compute_semantic_summary(buf: &GoBindingsBuf) -> SemanticSummaryMask {
     let mut summary = if buf.has_unbound == Flag::Raised {
-        SemanticSummaryMask::HAS_UNBOUND_NAME
+        SEMANTIC_SUMMARY_HAS_UNBOUND_NAME
     } else {
-        SemanticSummaryMask::EMPTY
+        SEMANTIC_SUMMARY_EMPTY
     };
     let sym_len = buf.symbols.len();
     for sym in &buf.symbols {
-        if sym.reads == 0_u32 {
+        if sym.reads.0 == 0_u32 {
             summary = summary
-                .with(SemanticSummaryMask::HAS_ZERO_READ_BINDING)
-                .with(SemanticSummaryMask::HAS_ZERO_VALUE_READ_BINDING);
-            if sym.writes > 0_u32 {
-                summary = summary.with(SemanticSummaryMask::HAS_WRITE_WITHOUT_READ);
+                | SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING
+                | SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING;
+            if sym.writes.0 > 0_u32 {
+                summary = summary | SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ;
             }
-        } else if sym.reads == 1_u32 {
-            summary = summary.with(SemanticSummaryMask::HAS_SINGLE_READ_BINDING);
+        } else if sym.reads.0 == 1_u32 {
+            summary = summary | SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING;
         } else {
             // Two or more reads.
         }
         if sym.has_additional == Flag::Raised {
-            summary = summary.with(SemanticSummaryMask::HAS_ALT_DECL_BINDING);
+            summary = summary | SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING;
         }
         if let ShadowedSymbol::Symbol(nz) = sym.shadowed
             && schemas::u32_to_usize(nz.get().saturating_sub(1_u32)) < sym_len
         {
-            summary = summary.with(SemanticSummaryMask::HAS_SHADOWED_BINDING);
+            summary = summary | SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING;
         }
     }
     summary
@@ -299,19 +342,19 @@ fn occ_matches_filter(buf: &GoBindingsBuf, occ: GoOccurrence, filter: BindingNod
             let GoOccurrence::Symbol { id, .. } = occ else {
                 return Flag::Lowered;
             };
-            let Some(sym) = buf.symbols.get(schemas::u32_to_usize(id)) else {
+            let Some(sym) = buf.symbols.get(schemas::u32_to_usize(id.0)) else {
                 return Flag::Lowered;
             };
             match filter {
                 BindingNodeFilter::ZeroRead | BindingNodeFilter::ZeroValueRead => {
-                    if sym.reads == 0_u32 {
+                    if sym.reads.0 == 0_u32 {
                         Flag::Raised
                     } else {
                         Flag::Lowered
                     }
                 }
                 BindingNodeFilter::SingleRead => {
-                    if sym.reads == 1_u32 {
+                    if sym.reads.0 == 1_u32 {
                         Flag::Raised
                     } else {
                         Flag::Lowered
@@ -328,7 +371,7 @@ fn occ_matches_filter(buf: &GoBindingsBuf, occ: GoOccurrence, filter: BindingNod
                     ShadowedSymbol::None | ShadowedSymbol::Symbol(_) => Flag::Lowered,
                 },
                 BindingNodeFilter::WriteWithoutRead => {
-                    if sym.reads == 0_u32 && sym.writes > 0_u32 {
+                    if sym.reads.0 == 0_u32 && sym.writes.0 > 0_u32 {
                         Flag::Raised
                     } else {
                         Flag::Lowered
@@ -354,6 +397,27 @@ pub(in super::super) fn binding_nodes(
             .map(|(&node, _)| node),
     );
     out.sort_unstable_by_key(|node| node.0);
+}
+
+/// Report whether `property` is answered by the lazy Go lexical binding tables.
+#[inline]
+pub(in super::super) const fn is_binding_property(property: SyntaxProperty) -> Flag {
+    if matches!(
+        property,
+        SyntaxProperty::BindingId
+            | SyntaxProperty::BindingKind
+            | SyntaxProperty::BindingState
+            | SyntaxProperty::BindingAccess
+            | SyntaxProperty::BindingReads
+            | SyntaxProperty::BindingValueReads
+            | SyntaxProperty::BindingWrites
+            | SyntaxProperty::BindingDepth
+            | SyntaxProperty::BindingDeclaration
+    ) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
 }
 
 /// Answer one `Binding*` property directly from [`GoBindingsBuf`] without instrumentation spans.
@@ -390,7 +454,7 @@ pub(in super::super) fn query_binding(
             }
         }
         GoOccurrence::Symbol { id, .. } => {
-            let Some(sym) = buf.symbols.get(schemas::u32_to_usize(id)) else {
+            let Some(sym) = buf.symbols.get(schemas::u32_to_usize(id.0)) else {
                 return SyntaxValue::Absent;
             };
             query_symbol(buf, id, sym, property)
@@ -402,7 +466,7 @@ pub(in super::super) fn query_binding(
 #[inline]
 fn query_symbol(
     buf: &GoBindingsBuf,
-    sym_id: u32,
+    sym_id: GoSymbolId,
     sym: &GoSymbol,
     property: SyntaxProperty,
 ) -> SyntaxValue {
@@ -417,10 +481,10 @@ fn query_symbol(
             })
         }
         SyntaxProperty::BindingReads | SyntaxProperty::BindingValueReads => {
-            SyntaxValue::Number(i64::from(sym.reads).into())
+            SyntaxValue::Number(i64::from(sym.reads.0).into())
         }
-        SyntaxProperty::BindingWrites => SyntaxValue::Number(i64::from(sym.writes).into()),
-        SyntaxProperty::BindingDepth => SyntaxValue::Number(i64::from(sym.depth).into()),
+        SyntaxProperty::BindingWrites => SyntaxValue::Number(i64::from(sym.writes.0).into()),
+        SyntaxProperty::BindingDepth => SyntaxValue::Number(i64::from(sym.depth.0).into()),
         SyntaxProperty::BindingDeclaration => {
             let mut items = Vec::with_capacity(1_usize);
             items.push(SyntaxItem {
@@ -428,10 +492,10 @@ fn query_symbol(
                 key: SyntaxItemKey::Text(PRIMARY_DECL.into()),
             });
             if sym.has_additional == Flag::Raised {
-                for &(extra_id, extra_span) in &buf.extra_decls {
-                    if extra_id == sym_id {
+                for extra in &buf.extra_decls {
+                    if extra.sym == sym_id {
                         items.push(SyntaxItem {
-                            span: extra_span,
+                            span: extra.span,
                             key: SyntaxItemKey::Text(ADDITIONAL_DECL.into()),
                         });
                     }
@@ -485,7 +549,7 @@ pub(in super::super) fn semantic_target(
     let Some(&GoOccurrence::Symbol { id, .. }) = buf.occurrences.get(&node) else {
         return NodeLookup::Absent;
     };
-    let Some(sym) = buf.symbols.get(schemas::u32_to_usize(id)) else {
+    let Some(sym) = buf.symbols.get(schemas::u32_to_usize(id.0)) else {
         return NodeLookup::Absent;
     };
     match edge {
@@ -527,19 +591,18 @@ pub(in super::super) fn push_ancestors(
 /// Classify whether `name` is a Go universe-block predeclared identifier (Go 1.21+).
 #[inline]
 pub(super) fn builtin_status(name: IdentSlice<'_>) -> BuiltinStatus {
-    match name.0 {
-        "any" | "append" | "bool" | "byte" | "cap" | "clear" | "close" | "comparable"
-        | "complex" | "complex128" | "complex64" | "copy" | "delete" | "error" | "false"
-        | "float32" | "float64" | "imag" | "int" | "int16" | "int32" | "int64" | "int8"
-        | "iota" | "len" | "make" | "max" | "min" | "new" | "nil" | "panic" | "print"
-        | "println" | "real" | "recover" | "rune" | "string" | "true" | "uint" | "uint16"
-        | "uint32" | "uint64" | "uint8" | "uintptr" => BuiltinStatus::Builtin,
-        _ => BuiltinStatus::User,
+    if GO_BUILTINS.binary_search(&name.0).is_ok() {
+        BuiltinStatus::Builtin
+    } else {
+        BuiltinStatus::User
     }
 }
 
 /// Whether a composite literal type is syntactically known to be a map, slice, or array.
-pub(super) fn composite_has_expr_keys(nodes: &[GoFlatNode], lit: GoNode) -> Flag {
+pub(super) fn composite_has_expr_keys(
+    nodes: &[FlatNode<GoNodeKind, GoField>],
+    lit: GoNode,
+) -> Flag {
     let NodeSlot::Present(ty) = schemas::child_by_field(nodes, lit, GoField::Type) else {
         return Flag::Raised;
     };
@@ -560,13 +623,17 @@ pub(super) fn composite_has_expr_keys(nodes: &[GoFlatNode], lit: GoNode) -> Flag
 }
 
 /// Enqueue every binding-relevant direct child of `node` in source order onto `work`.
-pub(super) fn push_children(nodes: &[GoFlatNode], node: GoNode, work: &mut Vec<VisitAction>) {
+pub(super) fn push_children(
+    nodes: &[FlatNode<GoNodeKind, GoField>],
+    node: GoNode,
+    work: &mut Vec<VisitAction>,
+) {
     let start = work.len();
-    go_scope::for_each_child(nodes, node, |child, cflat| {
-        if schemas::binding_action_of(cflat.kind()) != BindingNodeAction::Skip {
-            work.push(VisitAction::Visit(child));
+    for entry in go_scope::children(nodes, node) {
+        if schemas::binding_action_of(entry.flat.kind()) != BindingNodeAction::Skip {
+            work.push(VisitAction::Visit(entry.node));
         }
-    });
+    }
     if work.len() > start.saturating_add(1_usize)
         && let Some(pushed) = work.get_mut(start..)
     {
@@ -576,20 +643,21 @@ pub(super) fn push_children(nodes: &[GoFlatNode], node: GoNode, work: &mut Vec<V
 
 /// Enqueue only the type expressions of a `parameter_list` in source order onto `work`.
 pub(super) fn push_param_list_types(
-    nodes: &[GoFlatNode],
+    nodes: &[FlatNode<GoNodeKind, GoField>],
     list: GoNode,
     work: &mut Vec<VisitAction>,
 ) {
     let start = work.len();
-    go_scope::for_each_child(nodes, list, |child, cflat| {
+    for entry in go_scope::children(nodes, list) {
         if matches!(
-            cflat.kind(),
+            entry.flat.kind(),
             GoNodeKind::ParameterDeclaration | GoNodeKind::VariadicParameterDeclaration
-        ) && let NodeSlot::Present(ty) = schemas::child_by_field(nodes, child, GoField::Type)
+        ) && let NodeSlot::Present(ty) =
+            schemas::child_by_field(nodes, entry.node, GoField::Type)
         {
             work.push(VisitAction::Visit(ty));
         }
-    });
+    }
     if work.len() > start.saturating_add(1_usize)
         && let Some(pushed) = work.get_mut(start..)
     {
@@ -599,18 +667,18 @@ pub(super) fn push_param_list_types(
 
 /// Enqueue constraint types of a `type_parameter_list` in source order onto `work`.
 pub(super) fn push_type_param_constraints(
-    nodes: &[GoFlatNode],
+    nodes: &[FlatNode<GoNodeKind, GoField>],
     list: GoNode,
     work: &mut Vec<VisitAction>,
 ) {
     let start = work.len();
-    go_scope::for_each_child(nodes, list, |child, cflat| {
-        if cflat.kind() == GoNodeKind::TypeParameterDeclaration
-            && let NodeSlot::Present(ty) = schemas::child_by_field(nodes, child, GoField::Type)
+    for entry in go_scope::children(nodes, list) {
+        if entry.flat.kind() == GoNodeKind::TypeParameterDeclaration
+            && let NodeSlot::Present(ty) = schemas::child_by_field(nodes, entry.node, GoField::Type)
         {
             work.push(VisitAction::Visit(ty));
         }
-    });
+    }
     if work.len() > start.saturating_add(1_usize)
         && let Some(pushed) = work.get_mut(start..)
     {
@@ -620,26 +688,29 @@ pub(super) fn push_type_param_constraints(
 
 /// Enqueue composite literal elements where keyed elements carry expression keys (map/slice/array).
 pub(super) fn push_expr_key_literal_body(
-    nodes: &[GoFlatNode],
+    nodes: &[FlatNode<GoNodeKind, GoField>],
     body: GoNode,
     work: &mut Vec<VisitAction>,
 ) {
     let start = work.len();
-    go_scope::for_each_child(nodes, body, |elem, eflat| {
-        let kind = eflat.kind();
+    for entry in go_scope::children(nodes, body) {
+        let kind = entry.flat.kind();
         if kind == GoNodeKind::KeyedElement {
-            if let NodeSlot::Present(key) = schemas::child_by_field(nodes, elem, GoField::Key) {
+            if let NodeSlot::Present(key) = schemas::child_by_field(nodes, entry.node, GoField::Key)
+            {
                 work.push(VisitAction::Visit(key));
             }
-            if let NodeSlot::Present(val) = schemas::child_by_field(nodes, elem, GoField::Value) {
+            if let NodeSlot::Present(val) =
+                schemas::child_by_field(nodes, entry.node, GoField::Value)
+            {
                 work.push(VisitAction::Visit(val));
             }
         } else if schemas::binding_action_of(kind) != BindingNodeAction::Skip {
-            work.push(VisitAction::Visit(elem));
+            work.push(VisitAction::Visit(entry.node));
         } else {
             // Skipped non-binding literal element.
         }
-    });
+    }
     if work.len() > start.saturating_add(1_usize)
         && let Some(pushed) = work.get_mut(start..)
     {
@@ -649,20 +720,20 @@ pub(super) fn push_expr_key_literal_body(
 
 /// Enqueue composite literal elements, skipping struct field labels in `S{Field: val}`.
 pub(super) fn push_struct_literal_body(
-    nodes: &[GoFlatNode],
+    nodes: &[FlatNode<GoNodeKind, GoField>],
     body: GoNode,
     work: &mut Vec<VisitAction>,
 ) {
     let start = work.len();
-    go_scope::for_each_child(nodes, body, |elem, eflat| {
-        let kind = eflat.kind();
+    for entry in go_scope::children(nodes, body) {
+        let kind = entry.flat.kind();
         if kind != GoNodeKind::KeyedElement {
             if schemas::binding_action_of(kind) != BindingNodeAction::Skip {
-                work.push(VisitAction::Visit(elem));
+                work.push(VisitAction::Visit(entry.node));
             }
-            return;
+            continue;
         }
-        if let NodeSlot::Present(key) = schemas::child_by_field(nodes, elem, GoField::Key) {
+        if let NodeSlot::Present(key) = schemas::child_by_field(nodes, entry.node, GoField::Key) {
             let bare_field_label = go_scope::kind_of(nodes, key)
                 == NodeKindLookup::Known(GoNodeKind::LiteralElement)
                 && matches!(
@@ -675,13 +746,17 @@ pub(super) fn push_struct_literal_body(
                 work.push(VisitAction::Visit(key));
             }
         }
-        if let NodeSlot::Present(val) = schemas::child_by_field(nodes, elem, GoField::Value) {
+        if let NodeSlot::Present(val) = schemas::child_by_field(nodes, entry.node, GoField::Value) {
             work.push(VisitAction::Visit(val));
         }
-    });
+    }
     if work.len() > start.saturating_add(1_usize)
         && let Some(pushed) = work.get_mut(start..)
     {
         pushed.reverse();
     }
 }
+
+#[cfg(test)]
+#[path = "bindings_scope_test.rs"]
+mod tests;

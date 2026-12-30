@@ -1,1 +1,1 @@
-imports-allow = ["pulldown_cmark::*"]
+imports-allow = ["pulldown_cmark::*", "rustc_hash::*"]

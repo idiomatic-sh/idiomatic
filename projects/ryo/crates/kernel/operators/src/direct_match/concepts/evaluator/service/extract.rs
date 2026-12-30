@@ -1,373 +1,37 @@
-//! Stage-1 summary row projection and canonical finalization helpers for `EvaluatorSessionServicePort::extract`.
+//! Stage-1 summary row projection and canonical finalization helpers for `EvaluatorStream`.
 
-use super::super::types::{
-    EvalCtx, EvalReject, EvalSpanKey, ExcludedKey, FactEntry, FactRow, FactView, GovernedHit,
-    HitAnchor, HitKey, ProjectedHit, PublishedHit, ScopedDirectivesCache, WinScalar,
+use super::super::interface::EvaluatorServicePort;
+use super::super::schema::{
+    AttributeDecision, AuditRuleSpanKey, BoundLookup, EvalProjectedHit, EvalReject, EvalSpanKey,
+    ExcludedKey, ExtractCellOutcome, GovernedHit, HitAnchor, HitKey, ProjectedExtractRow,
+    PublishedHit,
 };
-use super::extent::TreeLineSource;
-use super::window_eval::StreamEvalScratch;
-use super::{condition, directives, extent, row_eval};
+use super::super::types::{
+    AcceptedExtractRow, EvalCtx, ExtractOutState, ExtractRecordAction, FactEntry, FactRow,
+    FactView, WinScalar,
+};
+use super::{EvaluatorStreamService, condition, extent, policy, row_eval};
 use crate::compare::schema::{
     CompareCell, CompareRow, CompiledExtractColumn, CompiledExtractSpec, ExtractedRow,
 };
-use crate::direct_match::schema::internal::{AncCountQuery, CompiledPolicy, DirectBoundNode};
-use crate::direct_match::schema::{
-    BoundSlot, ClauseId, CompiledClause, DirectHit, DirectProgram, FileContext, NodeIdentity,
-    SourceBytes,
+use crate::direct_match::concepts::program_ir::schema::{
+    AncCountQuery, CompiledPolicy, DirectBoundNode,
 };
-use rustc_hash::{FxHashMap, FxHashSet};
+use crate::direct_match::concepts::vm_ir::schema::{ClauseId, SourceBytes};
+use crate::direct_match::schema::{BoundSlot, CompiledClause, DirectHit, NodeIdentity};
+use rustc_hash::FxHashSet;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::schema::ScopedDirective;
 use ryo_language::{Count, Flag, KindBits};
 use ryo_plan::compare_plan::types::{CompareCellType, ExtractExpr};
-use ryo_plan::pattern_plan::types::{MatchExtent, PolicyScope};
+use ryo_plan::pattern_plan::types::{MatchExtent, MatchValue};
+use std::mem;
 use std::rc::Rc;
 
 /// High-water retain capacity for reusable extraction cell buffers.
 const EXTRACT_CELLS_RETAIN_CAP: usize = 32;
-
-/// Outcome of evaluating one Stage-1 extraction column.
-enum ExtractCellOutcome {
-    /// Column value was absent or undefined; skip this row.
-    Absent,
-    /// Column produced one typed `CompareCell`.
-    Cell(CompareCell),
-}
-
-/// Candidate surviving extraction row coupled with its projected hit metadata.
-pub(super) struct AcceptedExtractRow<N> {
-    /// Clause ordinal that produced this row.
-    pub(super) clause: ClauseId,
-    /// Projected finding span/identity for exclusion and earliest-span filtering.
-    pub(super) published: PublishedHit<N>,
-    /// Fully evaluated `FactRow` carrying bindings, materialized facts, and ancestor kinds.
-    pub(super) row: FactRow<N>,
-}
-
-/// Accumulated extraction state mirroring ordinary `OutState` policy, exclusion, and directive tracking.
-pub(super) struct ExtractOutState<N> {
-    /// Unconditionally or policy-approved surviving rows awaiting exclusion/earliest filtering.
-    pub(super) accepted: Vec<AcceptedExtractRow<N>>,
-    /// Comment-governed surviving rows awaiting directive suppression filtering.
-    pub(super) governed_hits: Vec<GovernedHit<N>>,
-    /// Parallel `FactRow`s aligned 1:1 with `governed_hits`.
-    pub(super) governed_rows: Vec<FactRow<N>>,
-    /// Comment-directive audit clauses awaiting unused/duplicate directive evaluation.
-    pub(super) audits: Vec<AcceptedExtractRow<N>>,
-    /// Excluded `(HitKey, EvalSpanKey)` entries recorded by `Exclude`/`ExcludeSpan` clauses.
-    pub(super) excluded: FxHashSet<ExcludedKey>,
-    /// Earliest observed span per `HitKey` for `MatchExtent::First`.
-    pub(super) earliest: FxHashMap<HitKey, EvalSpanKey>,
-    /// Lazily populated per-file scoped attribute directives.
-    pub(super) scoped_directives: ScopedDirectivesCache,
-}
-
-impl<N> ExtractOutState<N> {
-    /// Construct an empty per-file extraction state accumulator.
-    pub(super) fn new() -> Self {
-        Self {
-            accepted: Vec::new(),
-            governed_hits: Vec::new(),
-            governed_rows: Vec::new(),
-            audits: Vec::new(),
-            excluded: FxHashSet::default(),
-            earliest: FxHashMap::default(),
-            scoped_directives: ScopedDirectivesCache::Unloaded,
-        }
-    }
-
-    /// Filter `governed_hits` and `governed_rows` in place against `excluded` and `earliest`.
-    fn prune_governed_exclusions(&mut self) {
-        if self.excluded.is_empty() && self.earliest.is_empty() {
-            return;
-        }
-        let len = self.governed_hits.len().min(self.governed_rows.len());
-        let mut write = 0_usize;
-        for read in 0..len {
-            let Some(gov) = self.governed_hits.get(read) else {
-                break;
-            };
-            let hit = gov.published.hit;
-            let hit_key = HitKey {
-                rule: hit.rule,
-                id: hit.id,
-            };
-            let span_key = EvalSpanKey {
-                start: hit.start,
-                end: hit.end,
-            };
-            let allowed = !self.excluded.contains(&ExcludedKey {
-                hit: hit_key,
-                span: span_key,
-            }) && self
-                .earliest
-                .get(&hit_key)
-                .is_none_or(|&earliest| earliest == span_key);
-            if allowed {
-                if write != read {
-                    self.governed_hits.swap(write, read);
-                    self.governed_rows.swap(write, read);
-                }
-                write += 1;
-            }
-        }
-        self.governed_hits.truncate(write);
-        if self.governed_hits.capacity() > EXTRACT_CELLS_RETAIN_CAP {
-            self.governed_hits
-                .shrink_to(EXTRACT_CELLS_RETAIN_CAP.max(self.governed_hits.len()));
-        }
-        self.governed_rows.truncate(write);
-        if self.governed_rows.capacity() > EXTRACT_CELLS_RETAIN_CAP {
-            self.governed_rows
-                .shrink_to(EXTRACT_CELLS_RETAIN_CAP.max(self.governed_rows.len()));
-        }
-    }
-
-    /// Resolve comment directives and audit-comment clauses via the canonical shared `directives` evaluator.
-    fn finalize_with_audit<T>(
-        &mut self,
-        tree: &T,
-        program: &DirectProgram,
-        source: SourceBytes<'_>,
-        comments: &[RawComment],
-        line_starts: &mut Vec<Count>,
-    ) -> Result<(), WalkError>
-    where
-        T: SyntaxTreeServicePort<Node = N>,
-        N: Copy,
-    {
-        let audits = std::mem::take(&mut self.audits);
-        let governed_hits = std::mem::take(&mut self.governed_hits);
-        let governed_rows = std::mem::take(&mut self.governed_rows);
-        let audit_clauses: Vec<ClauseId> = audits.iter().map(|item| item.clause).collect();
-        let outcome = directives::evaluate_governed_and_audits(
-            &TreeLineSource(tree),
-            program,
-            source,
-            comments,
-            line_starts,
-            &governed_hits,
-            &audit_clauses,
-        )?;
-        for ((gov, row), keep) in governed_hits
-            .into_iter()
-            .zip(governed_rows)
-            .zip(outcome.keep_governed)
-        {
-            if keep == Flag::Raised {
-                self.accepted.push(AcceptedExtractRow {
-                    clause: gov.clause,
-                    published: gov.published,
-                    row,
-                });
-            }
-        }
-        let mut seen_audit = FxHashSet::default();
-        for (audit_idx, span) in outcome.audit_spans {
-            let Some(audit_item) = audits.get(audit_idx.0) else {
-                continue;
-            };
-            if !seen_audit.insert((audit_item.published.hit.rule, span)) {
-                continue;
-            }
-            self.accepted
-                .push(build_audit_extract_row(audit_item, span));
-        }
-        Ok(())
-    }
-
-    /// Apply comment-directive suppression, audit comments, exclusions, earliest-span filtering, and project `ExtractedRow`s.
-    pub(super) fn finalize_and_project<T>(
-        mut self,
-        tree: &T,
-        program: &DirectProgram,
-        input: ExtractFinalizeInput<'_>,
-        mut line_starts: Vec<Count>,
-        out: &mut Vec<ExtractedRow>,
-    ) -> Result<(), WalkError>
-    where
-        T: SyntaxTreeServicePort<Node = N>,
-        N: Copy,
-    {
-        self.prune_governed_exclusions();
-        if !self.audits.is_empty() {
-            let comments = tree.comments();
-            self.finalize_with_audit(tree, program, input.source, comments, &mut line_starts)?;
-        } else if !self.governed_hits.is_empty() {
-            let comments = tree.comments();
-            let mask = directives::governed_surviving_mask(
-                &TreeLineSource(tree),
-                program,
-                input.source,
-                comments,
-                &mut line_starts,
-                &self.governed_hits,
-            )?;
-            for ((gov, row), keep) in self
-                .governed_hits
-                .into_iter()
-                .zip(self.governed_rows)
-                .zip(mask)
-            {
-                if keep == Flag::Raised {
-                    self.accepted.push(AcceptedExtractRow {
-                        clause: gov.clause,
-                        published: gov.published,
-                        row,
-                    });
-                }
-            }
-        } else {
-            // Neither audits nor comment-governed rows require directive scanning.
-        }
-
-        let mut projector = ExtractProjector {
-            tree,
-            file: input.file,
-            source: input.source,
-            line_starts: &mut line_starts,
-            out,
-            scratch: StreamEvalScratch::new(),
-            cells: Vec::with_capacity(8),
-        };
-        for mut item in self.accepted {
-            let hit = item.published.hit;
-            let hit_key = HitKey {
-                rule: hit.rule,
-                id: hit.id,
-            };
-            let span_key = EvalSpanKey {
-                start: hit.start,
-                end: hit.end,
-            };
-            if self.excluded.contains(&ExcludedKey {
-                hit: hit_key,
-                span: span_key,
-            }) {
-                continue;
-            }
-            if self
-                .earliest
-                .get(&hit_key)
-                .is_some_and(|&earliest| earliest != span_key)
-            {
-                continue;
-            }
-            let clause = program
-                .body
-                .clauses
-                .get(item.clause.0)
-                .ok_or(WalkError::Library)?;
-            let spec = input.specs.get(clause.rule.0).ok_or(WalkError::Library)?;
-            projector.project_row(spec, &mut item.row, &clause.anc_count_queries)?;
-        }
-        Ok(())
-    }
-}
-
-/// Borrowed file metadata, source bytes, and extraction specs for `ExtractOutState::finalize_and_project`.
-#[derive(Clone, Copy)]
-pub(super) struct ExtractFinalizeInput<'a> {
-    /// Compiled Stage-1 extraction specs indexed by rule ordinal.
-    pub(super) specs: &'a [CompiledExtractSpec],
-    /// File path and attribute metadata.
-    pub(super) file: FileContext<'a>,
-    /// Raw UTF-8 source bytes.
-    pub(super) source: SourceBytes<'a>,
-}
-
-/// Decision returned by `record_extract_candidate` when scoped attribute suppression must be checked.
-pub(super) enum ExtractRecordAction<'a, N> {
-    /// Row was already recorded, deferred to comment directives, excluded, or skipped.
-    Done,
-    /// Row requires scoped attribute directive evaluation before acceptance.
-    CheckSuppress {
-        /// Pre-split trimmed target diagnostic names.
-        targets: &'a [Box<str>],
-        /// Scope anchor (`Finding` or enclosing `Binding(slot)`).
-        owner: PolicyScope,
-        /// Candidate accepted row awaiting approval.
-        cand: AcceptedExtractRow<N>,
-    },
-}
-
-/// Classify one surviving `FactRow` against extent, exclusion, earliest, and policy state.
-pub(super) fn record_extract_candidate<'a, N>(
-    clause: &'a CompiledClause,
-    cid: ClauseId,
-    row: FactRow<N>,
-    src: SourceBytes<'_>,
-    line_starts: &[Count],
-    out: &mut ExtractOutState<N>,
-) -> ExtractRecordAction<'a, N>
-where
-    N: Copy,
-{
-    let ProjectedHit::Hit(published) = extent::project(clause, &row.bindings, src, line_starts)
-    else {
-        return ExtractRecordAction::Done;
-    };
-    let hit = published.hit;
-    let hk = HitKey {
-        rule: hit.rule,
-        id: hit.id,
-    };
-    let sk = EvalSpanKey {
-        start: hit.start,
-        end: hit.end,
-    };
-    if matches!(
-        clause.extent,
-        MatchExtent::Exclude(_) | MatchExtent::ExcludeSpan(_)
-    ) {
-        out.excluded.extend([ExcludedKey { hit: hk, span: sk }]);
-        return ExtractRecordAction::Done;
-    }
-    if clause.extent == MatchExtent::First {
-        let entry = out.earliest.entry(hk).or_insert(sk);
-        if sk < *entry {
-            *entry = sk;
-        }
-    }
-    match &clause.policy {
-        CompiledPolicy::Unconditional => {
-            out.accepted.push(AcceptedExtractRow {
-                clause: cid,
-                published,
-                row,
-            });
-            ExtractRecordAction::Done
-        }
-        CompiledPolicy::Comments(_) => {
-            out.governed_hits.push(GovernedHit {
-                published,
-                clause: cid,
-            });
-            out.governed_rows.push(row);
-            ExtractRecordAction::Done
-        }
-        CompiledPolicy::AuditComments(_) => {
-            out.audits.push(AcceptedExtractRow {
-                clause: cid,
-                published,
-                row,
-            });
-            ExtractRecordAction::Done
-        }
-        CompiledPolicy::SuppressAttributes { targets, owner } => {
-            ExtractRecordAction::CheckSuppress {
-                targets,
-                owner: *owner,
-                cand: AcceptedExtractRow {
-                    clause: cid,
-                    published,
-                    row,
-                },
-            }
-        }
-    }
-}
 
 /// Materialize one audited directive finding row by sharing `Rc` facts/ancestors and rewriting slot 0's span.
 fn build_audit_extract_row<N>(
@@ -423,33 +87,231 @@ where
     }
 }
 
-/// Reusable projector turning surviving Stage-1 `FactRow`s into `ExtractedRow`s with zero per-row scratch allocations.
-struct ExtractProjector<'a, 't, 'o, T: SyntaxTreeServicePort> {
-    /// Live syntax tree for lazy fact/operator reads.
-    tree: &'t T,
-    /// File metadata for `file` / `span` columns.
-    file: FileContext<'t>,
-    /// Raw UTF-8 source bytes.
-    source: SourceBytes<'t>,
-    /// Lazy line-start index buffer.
-    line_starts: &'o mut Vec<Count>,
-    /// Output vector receiving projected `ExtractedRow`s.
-    out: &'o mut Vec<ExtractedRow>,
-    /// Reusable operator/child-count evaluation scratch buffers.
-    scratch: StreamEvalScratch<'a, T::Node>,
-    /// Reusable cell accumulator for one projected row.
-    cells: Vec<CompareCell>,
+impl<N> ExtractOutState<N>
+where
+    N: Copy,
+{
+    /// Classify one surviving `FactRow` against extent, exclusion, earliest, and policy state.
+    pub(super) fn record_extract_candidate<'a>(
+        &mut self,
+        clause: &'a CompiledClause,
+        cid: ClauseId,
+        row: FactRow<N>,
+        src: SourceBytes<'_>,
+        line_starts: &[Count],
+    ) -> ExtractRecordAction<'a, N> {
+        let EvalProjectedHit::Hit(published) =
+            extent::project(clause, &row.bindings, src, line_starts)
+        else {
+            return ExtractRecordAction::Done;
+        };
+        let hit = published.hit;
+        let hk = HitKey {
+            rule: hit.rule,
+            id: hit.id,
+        };
+        let sk = EvalSpanKey {
+            start: hit.start,
+            end: hit.end,
+        };
+        if matches!(
+            clause.extent,
+            MatchExtent::Exclude(_) | MatchExtent::ExcludeSpan(_)
+        ) {
+            self.excluded.extend([ExcludedKey { hit: hk, span: sk }]);
+            return ExtractRecordAction::Done;
+        }
+        if clause.extent == MatchExtent::First {
+            let entry = self.earliest.entry(hk).or_insert(sk);
+            if sk < *entry {
+                *entry = sk;
+            }
+        }
+        match &clause.policy {
+            CompiledPolicy::Unconditional => {
+                self.accepted.push(AcceptedExtractRow {
+                    clause: cid,
+                    published,
+                    row,
+                });
+                ExtractRecordAction::Done
+            }
+            CompiledPolicy::Comments(_) => {
+                self.governed_hits.push(GovernedHit {
+                    published,
+                    clause: cid,
+                });
+                self.governed_rows.push(row);
+                ExtractRecordAction::Done
+            }
+            CompiledPolicy::AuditComments(_) => {
+                self.audits.push(AcceptedExtractRow {
+                    clause: cid,
+                    published,
+                    row,
+                });
+                ExtractRecordAction::Done
+            }
+            CompiledPolicy::SuppressAttributes { owner, .. } => {
+                ExtractRecordAction::CheckSuppress {
+                    policy: &clause.policy,
+                    owner: *owner,
+                    cand: AcceptedExtractRow {
+                        clause: cid,
+                        published,
+                        row,
+                    },
+                }
+            }
+        }
+    }
+
+    /// Filter `governed_hits` and `governed_rows` in place against `excluded` and `earliest`.
+    fn prune_governed_exclusions(&mut self) {
+        if self.excluded.is_empty() && self.earliest.is_empty() {
+            return;
+        }
+        let len = self.governed_hits.len().min(self.governed_rows.len());
+        let mut write = 0_usize;
+        for read in 0..len {
+            let Some(gov) = self.governed_hits.get(read) else {
+                break;
+            };
+            let hit = gov.published.hit;
+            let hit_key = HitKey {
+                rule: hit.rule,
+                id: hit.id,
+            };
+            let span_key = EvalSpanKey {
+                start: hit.start,
+                end: hit.end,
+            };
+            let allowed = self
+                .excluded
+                .get(&ExcludedKey {
+                    hit: hit_key,
+                    span: span_key,
+                })
+                .is_none()
+                && self
+                    .earliest
+                    .get(&hit_key)
+                    .is_none_or(|&earliest| earliest == span_key);
+            if allowed {
+                if write != read {
+                    self.governed_hits.swap(write, read);
+                    self.governed_rows.swap(write, read);
+                }
+                write += 1;
+            }
+        }
+        self.governed_hits.truncate(write);
+        if self.governed_hits.capacity() > EXTRACT_CELLS_RETAIN_CAP {
+            self.governed_hits
+                .shrink_to(EXTRACT_CELLS_RETAIN_CAP.max(self.governed_hits.len()));
+        }
+        self.governed_rows.truncate(write);
+        if self.governed_rows.capacity() > EXTRACT_CELLS_RETAIN_CAP {
+            self.governed_rows
+                .shrink_to(EXTRACT_CELLS_RETAIN_CAP.max(self.governed_rows.len()));
+        }
+    }
 }
 
-impl<'a, T> ExtractProjector<'a, '_, '_, T>
+impl<'s, Owner, T, H> EvaluatorStreamService<'s, Owner, T, H>
 where
+    Owner: EvaluatorServicePort,
     T: SyntaxTreeServicePort,
 {
-    /// Evaluate one scalar `ExtractExpr::Scalar` column against bound slots, lazy facts, and child counts.
-    fn eval_scalar(
+    /// Lazily load scoped directives once per file into `self.extract.out.scoped_directives`.
+    fn load_extract_scoped_directives(&mut self) -> &[ScopedDirective] {
+        if self.extract.out.scoped_directives_loaded == Flag::Lowered {
+            self.tree
+                .scoped_directives(&mut self.extract.out.scoped_directives);
+            self.extract.out.scoped_directives_loaded = Flag::Raised;
+        }
+        &self.extract.out.scoped_directives
+    }
+
+    /// Record one surviving extraction row with canonical attribute, exclusion, and directive tracking.
+    pub(super) fn record_extract_with_policy(
         &mut self,
-        col: &'a CompiledExtractColumn,
-        expr: &'a ryo_plan::pattern_plan::types::MatchValue,
+        clause: &'s CompiledClause,
+        clause_id: ClauseId,
+        row: FactRow<T::Node>,
+    ) -> Result<(), WalkError> {
+        let action = self.extract.out.record_extract_candidate(
+            clause,
+            clause_id,
+            row,
+            self.source,
+            &self.bufs.line_starts,
+        );
+        if let ExtractRecordAction::CheckSuppress {
+            policy,
+            owner,
+            cand,
+        } = action
+        {
+            let span =
+                policy::resolve_attribute_span(owner, &cand.row.bindings, cand.published.hit)?;
+            let decision = {
+                let dirs = self.load_extract_scoped_directives();
+                policy::decide_scoped_directives(dirs, policy, span)
+            };
+            if decision == AttributeDecision::Publish {
+                self.extract.out.accepted.push(cand);
+            }
+        }
+        Ok(())
+    }
+
+    /// Resolve comment directives and audit-comment clauses via the canonical shared evaluator.
+    fn finalize_extract_with_audit(&mut self, comments: &[RawComment]) -> Result<(), WalkError> {
+        let audits = mem::take(&mut self.extract.out.audits);
+        let governed_hits = mem::take(&mut self.extract.out.governed_hits);
+        let governed_rows = mem::take(&mut self.extract.out.governed_rows);
+        let audit_clauses: Vec<ClauseId> = audits.iter().map(|item| item.clause).collect();
+        let outcome =
+            self.evaluate_governed_and_audits_tree(comments, &governed_hits, &audit_clauses)?;
+        for ((gov, row), keep) in governed_hits
+            .into_iter()
+            .zip(governed_rows)
+            .zip(outcome.keep_governed)
+        {
+            if keep == Flag::Raised {
+                self.extract.out.accepted.push(AcceptedExtractRow {
+                    clause: gov.clause,
+                    published: gov.published,
+                    row,
+                });
+            }
+        }
+        let mut seen_audit: FxHashSet<AuditRuleSpanKey> = FxHashSet::default();
+        for hit in outcome.audit_spans {
+            let Some(audit_item) = audits.get(hit.audit_idx.0) else {
+                continue;
+            };
+            let key = AuditRuleSpanKey {
+                rule: audit_item.published.hit.rule,
+                span: hit.span,
+            };
+            if !seen_audit.insert(key) {
+                continue;
+            }
+            self.extract
+                .out
+                .accepted
+                .push(build_audit_extract_row(audit_item, hit.span));
+        }
+        Ok(())
+    }
+
+    /// Evaluate one scalar `ExtractExpr::Scalar` column against bound slots, lazy facts, and child counts.
+    fn eval_extract_scalar(
+        &mut self,
+        col: &'s CompiledExtractColumn,
+        expr: &'s MatchValue,
         row: &mut FactRow<T::Node>,
         anc_count_queries: &[AncCountQuery],
     ) -> Result<ExtractCellOutcome, WalkError> {
@@ -457,18 +319,11 @@ where
             if row_eval::has_fact(&row.facts, read.slot, read.property) == Flag::Raised {
                 continue;
             }
-            let row_eval::BoundLookup::Found(bound) =
-                row_eval::find_bound(&row.bindings, read.slot)
+            let BoundLookup::Found(bound) = policy::find_bound_slot(&row.bindings, read.slot)
             else {
                 return Ok(ExtractCellOutcome::Absent);
             };
-            let val = match bound.node {
-                DirectBoundNode::Node(node) => self.tree.fact(node, read.property)?,
-                DirectBoundNode::Token { owner, token } => {
-                    self.tree.token_fact(owner, token, read.property)?
-                }
-                DirectBoundNode::Leaf => SyntaxValue::Absent,
-            };
+            let val = self.read_bound_fact(bound, read.property)?;
             if matches!(val, SyntaxValue::Absent) {
                 return Ok(ExtractCellOutcome::Absent);
             }
@@ -478,34 +333,35 @@ where
                 val: Rc::new(val),
             });
         }
-        self.scratch
-            .collect_ops_for(self.tree, &[expr], &row.bindings);
-        self.scratch
-            .collect_child_counts_for(self.tree, &[expr], &row.bindings);
-        let starts = if condition::needs_line_index(expr) == Flag::Raised {
-            extent::ensure_lines(self.source, self.line_starts)
+        self.collect_ops_for(&[expr], &row.bindings);
+        self.collect_child_counts_for(&[expr], &row.bindings);
+        let needs_lines = condition::needs_line_index(expr) == Flag::Raised;
+        if needs_lines {
+            extent::populate_lines(self.source, &mut self.bufs.line_starts);
+        }
+        let starts = if needs_lines {
+            self.bufs.line_starts.as_slice()
         } else {
             &[][..]
         };
         let ctx = EvalCtx {
             bindings: &row.bindings,
             source: self.source,
-            file: self.file,
+            file: self.extract.file,
             line_starts: starts,
             facts: FactView::Shared(&row.facts),
-            ops: &self.scratch.ops,
+            ops: &self.bufs.eval.ops,
             anc_counts: &row.anc_counts,
             anc_count_queries,
-            child_counts: &self.scratch.child_counts,
+            child_counts: &self.bufs.eval.child_counts,
             window: Err(EvalReject::Undefined),
         };
         let mut rx_idx = Count(0_usize);
-        let scalar = match condition::eval_scalar_owned(
+        let scalar = match self.bufs.eval.cond_scratch.eval_scalar_owned(
             expr,
             &ctx,
             &col.regexes,
             &mut rx_idx,
-            &mut self.scratch.cond_scratch,
         ) {
             Ok(val) => val,
             Err(EvalReject::Undefined | EvalReject::Mismatch) => {
@@ -516,11 +372,11 @@ where
         let cell = match (col.cell_type, scalar) {
             (CompareCellType::Number, WinScalar::Number(num)) => CompareCell::Number(num.0),
             (CompareCellType::File, WinScalar::Bytes(bytes)) => {
-                let text = String::from_utf8_lossy(bytes.as_ref());
+                let text = String::from_utf8_lossy(bytes.0.as_ref());
                 CompareCell::File(Box::from(text.as_ref()))
             }
             (CompareCellType::Text, WinScalar::Bytes(bytes)) => {
-                let text = String::from_utf8_lossy(bytes.as_ref());
+                let text = String::from_utf8_lossy(bytes.0.as_ref());
                 CompareCell::Text(Box::from(text.as_ref()))
             }
             _ => return Ok(ExtractCellOutcome::Absent),
@@ -529,56 +385,126 @@ where
     }
 
     /// Project one surviving Stage-1 match row into an `ExtractedRow` if every column evaluates cleanly.
-    fn project_row(
+    fn project_extract_row(
         &mut self,
-        spec: &'a CompiledExtractSpec,
+        spec: &'s CompiledExtractSpec,
         row: &mut FactRow<T::Node>,
         anc_count_queries: &[AncCountQuery],
-    ) -> Result<(), WalkError> {
-        self.cells.clear();
-        if self.cells.capacity() > EXTRACT_CELLS_RETAIN_CAP {
-            self.cells.shrink_to(EXTRACT_CELLS_RETAIN_CAP);
+    ) -> Result<ProjectedExtractRow, WalkError> {
+        self.extract.cells.clear();
+        if self.extract.cells.capacity() > EXTRACT_CELLS_RETAIN_CAP {
+            self.extract.cells.shrink_to(EXTRACT_CELLS_RETAIN_CAP);
         }
         for col in &spec.columns {
             let outcome = match &col.expr {
-                ExtractExpr::SlotSpan(slot) => match row_eval::find_bound(&row.bindings, *slot) {
-                    row_eval::BoundLookup::Found(bound) => {
-                        ExtractCellOutcome::Cell(CompareCell::Span {
-                            file: Box::from(self.file.path.0),
+                ExtractExpr::SlotSpan(slot) => {
+                    match policy::find_bound_slot(&row.bindings, *slot) {
+                        BoundLookup::Found(bound) => ExtractCellOutcome::Cell(CompareCell::Span {
+                            file: Box::from(self.extract.file.path.0),
                             start: bound.start,
                             end: bound.end,
-                        })
-                    }
-                    row_eval::BoundLookup::Absent => ExtractCellOutcome::Absent,
-                },
-                ExtractExpr::HullSpan(start_slot, end_slot) => {
-                    match (
-                        row_eval::find_bound(&row.bindings, *start_slot),
-                        row_eval::find_bound(&row.bindings, *end_slot),
-                    ) {
-                        (
-                            row_eval::BoundLookup::Found(first),
-                            row_eval::BoundLookup::Found(second),
-                        ) => ExtractCellOutcome::Cell(CompareCell::Span {
-                            file: Box::from(self.file.path.0),
-                            start: first.start.min(second.start),
-                            end: first.end.max(second.end),
                         }),
-                        _ => ExtractCellOutcome::Absent,
+                        BoundLookup::Absent => ExtractCellOutcome::Absent,
                     }
                 }
-                ExtractExpr::Scalar(expr) => self.eval_scalar(col, expr, row, anc_count_queries)?,
+                ExtractExpr::HullSpan(start_slot, end_slot) => match (
+                    policy::find_bound_slot(&row.bindings, *start_slot),
+                    policy::find_bound_slot(&row.bindings, *end_slot),
+                ) {
+                    (BoundLookup::Found(first), BoundLookup::Found(second)) => {
+                        ExtractCellOutcome::Cell(CompareCell::Span {
+                            file: Box::from(self.extract.file.path.0),
+                            start: first.start.min(second.start),
+                            end: first.end.max(second.end),
+                        })
+                    }
+                    _ => ExtractCellOutcome::Absent,
+                },
+                ExtractExpr::Scalar(expr) => {
+                    self.eval_extract_scalar(col, expr, row, anc_count_queries)?
+                }
             };
             match outcome {
-                ExtractCellOutcome::Absent => return Ok(()),
-                ExtractCellOutcome::Cell(cell) => self.cells.push(cell),
+                ExtractCellOutcome::Absent => return Ok(ProjectedExtractRow::Skip),
+                ExtractCellOutcome::Cell(cell) => self.extract.cells.push(cell),
             }
         }
-        let cells: Box<[CompareCell]> = self.cells.drain(..).collect();
-        self.out.push(ExtractedRow {
+        let row_cells: Box<[CompareCell]> = self.extract.cells.drain(..).collect();
+        Ok(ProjectedExtractRow::Row(ExtractedRow {
             relation_index: spec.relation_index,
-            row: CompareRow { cells },
-        });
-        Ok(())
+            row: CompareRow { cells: row_cells },
+        }))
+    }
+
+    /// Apply comment-directive suppression, audit comments, exclusions, earliest-span filtering, and project rows.
+    pub(super) fn finalize_and_project_extract(&mut self) -> Result<Vec<ExtractedRow>, WalkError> {
+        self.extract.out.prune_governed_exclusions();
+        if !self.extract.out.audits.is_empty() {
+            let comments = self.tree.comments();
+            self.finalize_extract_with_audit(comments)?;
+        } else if !self.extract.out.governed_hits.is_empty() {
+            let comments = self.tree.comments();
+            let governed_hits = mem::take(&mut self.extract.out.governed_hits);
+            let governed_rows = mem::take(&mut self.extract.out.governed_rows);
+            let mask = self.governed_surviving_mask_tree(comments, &governed_hits)?;
+            for ((gov, row), keep) in governed_hits.into_iter().zip(governed_rows).zip(mask) {
+                if keep == Flag::Raised {
+                    self.extract.out.accepted.push(AcceptedExtractRow {
+                        clause: gov.clause,
+                        published: gov.published,
+                        row,
+                    });
+                }
+            }
+        } else {
+            // Neither audits nor comment-governed rows require directive scanning.
+        }
+        let accepted = mem::take(&mut self.extract.out.accepted);
+        let excluded = mem::take(&mut self.extract.out.excluded);
+        let earliest = mem::take(&mut self.extract.out.earliest);
+        let mut out = Vec::with_capacity(accepted.len());
+        for mut item in accepted {
+            let hit = item.published.hit;
+            let hit_key = HitKey {
+                rule: hit.rule,
+                id: hit.id,
+            };
+            let span_key = EvalSpanKey {
+                start: hit.start,
+                end: hit.end,
+            };
+            if excluded
+                .get(&ExcludedKey {
+                    hit: hit_key,
+                    span: span_key,
+                })
+                .is_some()
+            {
+                continue;
+            }
+            if earliest
+                .get(&hit_key)
+                .is_some_and(|&first| first != span_key)
+            {
+                continue;
+            }
+            let clause = self
+                .program
+                .body
+                .clauses
+                .get(item.clause.0)
+                .ok_or(WalkError::Library)?;
+            let spec = self
+                .extract
+                .specs
+                .get(clause.rule.0)
+                .ok_or(WalkError::Library)?;
+            if let ProjectedExtractRow::Row(projected) =
+                self.project_extract_row(spec, &mut item.row, &clause.anc_count_queries)?
+            {
+                out.push(projected);
+            }
+        }
+        Ok(out)
     }
 }

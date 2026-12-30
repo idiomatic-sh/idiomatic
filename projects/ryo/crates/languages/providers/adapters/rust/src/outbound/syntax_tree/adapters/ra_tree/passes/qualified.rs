@@ -1,14 +1,11 @@
 //! Scope-aware Rust `SyntaxProperty::QualifiedName` resolution over a borrowed Rowan green tree.
 
-mod resolve;
-
-use self::resolve::{
-    FoundGreen, RaNamespace, RaScope, RaScopeKind, ResolvedPath, bind_ra_pat,
-    precollect_container_bindings, resolve_ra_path, resolve_ra_path_expr,
-};
-use super::super::schemas::{self, GreenChild};
-use super::super::types::{GreenView, QualifiedSpanKey, QualifiedText};
+use super::super::schemas;
+use super::super::types::{GreenChild, GreenView, QualifiedSpanKey, QualifiedText, ScopeBase};
 use super::binding_syntax as syn;
+use super::qualified_resolve::{
+    self as resolve, FoundGreen, RaNamespace, RaScope, RaScopeKind, ResolvedPath,
+};
 use ra_ap_syntax::SyntaxKind;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::{Flag, Offset};
@@ -56,7 +53,7 @@ enum QualWork<'ast> {
     /// Exit an isolated module scope and restore the enclosing module base index.
     ExitModule {
         /// Prior `scope_base` index to restore.
-        saved_base: usize,
+        saved_base: ScopeBase,
     },
     /// Enter a `FOR_EXPR` loop scope after its iterable has been visited.
     EnterForScope {
@@ -74,7 +71,7 @@ struct QualWalker<'ast> {
     /// Active stack of lexical scopes across nested blocks and inline modules.
     scopes: Vec<RaScope>,
     /// Starting index in `scopes` for the active inline module boundary.
-    scope_base: usize,
+    scope_base: ScopeBase,
     /// Output map from span key to resolved qualified path text.
     out: FxHashMap<QualifiedSpanKey, QualifiedText>,
     /// Explicit LIFO traversal worklist.
@@ -88,11 +85,11 @@ pub(in super::super) fn collect_qualified_names(
 ) -> FxHashMap<QualifiedSpanKey, QualifiedText> {
     let mut walker = QualWalker {
         scopes: vec![RaScope::block()],
-        scope_base: 0_usize,
+        scope_base: ScopeBase(0_usize),
         out: FxHashMap::with_hasher(FxBuildHasher),
         stack: Vec::with_capacity(64_usize),
     };
-    precollect_container_bindings(root, &mut walker.scopes);
+    resolve::precollect_container_bindings(root, &mut walker.scopes);
     walker.push_ra_children(root, bom);
     while let Some(work) = walker.stack.pop() {
         match work {
@@ -101,12 +98,12 @@ pub(in super::super) fn collect_qualified_names(
                 walker.stack.push(QualWork::BindPat(node));
                 walker.push_ra_children(node, start);
             }
-            QualWork::BindPat(pat) => bind_ra_pat(pat, &mut walker.scopes),
+            QualWork::BindPat(pat) => resolve::bind_ra_pat(pat, &mut walker.scopes),
             QualWork::EnterModuleItems { node, start } => {
                 let saved_base = walker.scope_base;
-                walker.scope_base = walker.scopes.len();
+                walker.scope_base = ScopeBase(walker.scopes.len());
                 walker.scopes.push(RaScope::block());
-                precollect_container_bindings(node, &mut walker.scopes);
+                resolve::precollect_container_bindings(node, &mut walker.scopes);
                 walker.stack.push(QualWork::ExitModule { saved_base });
                 walker.push_ra_children(node, start);
             }
@@ -117,7 +114,7 @@ pub(in super::super) fn collect_qualified_names(
             QualWork::EnterForScope { pat, block } => {
                 walker.scopes.push(RaScope::block());
                 if let FoundGreen::Node(pat_node) = pat {
-                    bind_ra_pat(pat_node, &mut walker.scopes);
+                    resolve::bind_ra_pat(pat_node, &mut walker.scopes);
                 }
                 walker.stack.push(QualWork::PopScope);
                 if let FoundBlock::Block { body, start, end } = block {
@@ -137,7 +134,7 @@ impl<'ast> QualWalker<'ast> {
     /// Borrow the lexical scopes visible inside the current inline module boundary.
     fn active_scopes(&self) -> &[RaScope] {
         let mut active: &[RaScope] = &[];
-        if let Some(slice) = self.scopes.get(self.scope_base..) {
+        if let Some(slice) = self.scopes.get(self.scope_base.0..) {
             active = slice;
         }
         active
@@ -148,7 +145,7 @@ impl<'ast> QualWalker<'ast> {
         let base = self.stack.len();
         let mut cursor = u32::from(start);
         for child in schemas::green_children(parent) {
-            let len = child.len();
+            let len = schemas::green_child_len(child);
             let child_start = Offset::from(cursor);
             cursor = cursor.saturating_add(u32::from(len));
             if let GreenChild::Node { green, .. } = child {
@@ -166,28 +163,80 @@ impl<'ast> QualWalker<'ast> {
         }
     }
 
-    /// Map direct child nodes of `parent` onto `self.stack` in source-order pop sequence.
-    fn push_children_with(
-        &mut self,
-        parent: GreenView<'ast>,
-        start: Offset,
-        mut map: impl FnMut(GreenView<'ast>, QualifiedSpanKey, &mut Vec<QualWork<'ast>>),
-    ) {
+    /// Push `ITEM_LIST` children of an inline `MODULE` onto `self.stack`.
+    fn push_module_items(&mut self, parent: GreenView<'ast>, start: Offset) {
         let base = self.stack.len();
         let mut cursor = u32::from(start);
         for child in schemas::green_children(parent) {
-            let len = child.len();
+            let len = schemas::green_child_len(child);
+            let child_start = Offset::from(cursor);
+            cursor = cursor.saturating_add(u32::from(len));
+            if let GreenChild::Node { green, .. } = child
+                && schemas::raw_kind(green.0.kind().0) == SyntaxKind::ITEM_LIST
+            {
+                self.stack.push(QualWork::EnterModuleItems {
+                    node: green,
+                    start: child_start,
+                });
+            }
+        }
+        if let Some(added) = self.stack.get_mut(base..) {
+            added.reverse();
+        }
+    }
+
+    /// Push `PARAM_LIST` and body children of a `FN` or `CLOSURE_EXPR` onto `self.stack`.
+    fn push_fn_children(&mut self, parent: GreenView<'ast>, start: Offset) {
+        let base = self.stack.len();
+        let mut cursor = u32::from(start);
+        for child in schemas::green_children(parent) {
+            let len = schemas::green_child_len(child);
             let child_start = Offset::from(cursor);
             cursor = cursor.saturating_add(u32::from(len));
             if let GreenChild::Node { green, .. } = child {
-                map(
-                    green,
-                    QualifiedSpanKey {
-                        start: child_start,
-                        end: Offset::from(cursor),
-                    },
-                    &mut self.stack,
-                );
+                let child_span = QualifiedSpanKey {
+                    start: child_start,
+                    end: Offset::from(cursor),
+                };
+                if schemas::raw_kind(green.0.kind().0) == SyntaxKind::PARAM_LIST {
+                    self.stack.push(QualWork::ParamList {
+                        node: green,
+                        start: child_span.start,
+                    });
+                } else {
+                    self.stack.push(QualWork::Visit {
+                        node: green,
+                        span: child_span,
+                    });
+                }
+            }
+        }
+        if let Some(added) = self.stack.get_mut(base..) {
+            added.reverse();
+        }
+    }
+
+    /// Push pattern and guard/body children of a `MATCH_ARM` onto `self.stack`.
+    fn push_match_arm_children(&mut self, parent: GreenView<'ast>, start: Offset) {
+        let base = self.stack.len();
+        let mut cursor = u32::from(start);
+        for child in schemas::green_children(parent) {
+            let len = schemas::green_child_len(child);
+            let child_start = Offset::from(cursor);
+            cursor = cursor.saturating_add(u32::from(len));
+            if let GreenChild::Node { green, .. } = child {
+                let child_span = QualifiedSpanKey {
+                    start: child_start,
+                    end: Offset::from(cursor),
+                };
+                if syn::is_pat_kind(schemas::raw_kind(green.0.kind().0)) == Flag::Raised {
+                    self.stack.push(QualWork::BindPat(green));
+                } else {
+                    self.stack.push(QualWork::Visit {
+                        node: green,
+                        span: child_span,
+                    });
+                }
             }
         }
         if let Some(added) = self.stack.get_mut(base..) {
@@ -201,7 +250,7 @@ impl<'ast> QualWalker<'ast> {
         let mut pat_node = FoundGreen::Absent;
         let mut cursor = u32::from(start);
         for child in schemas::green_children(node) {
-            let len = child.len();
+            let len = schemas::green_child_len(child);
             let child_start = Offset::from(cursor);
             cursor = cursor.saturating_add(u32::from(len));
             if let GreenChild::Node { green, .. } = child {
@@ -235,7 +284,7 @@ impl<'ast> QualWalker<'ast> {
         let mut popped = Flag::Lowered;
         let mut cursor = u32::from(start);
         for child in schemas::green_children(node) {
-            let len = child.len();
+            let len = schemas::green_child_len(child);
             let child_start = Offset::from(cursor);
             cursor = cursor.saturating_add(u32::from(len));
             match child {
@@ -273,7 +322,7 @@ impl<'ast> QualWalker<'ast> {
         let mut block = FoundBlock::Absent;
         let mut cursor = u32::from(start);
         for child in schemas::green_children(node) {
-            let len = child.len();
+            let len = schemas::green_child_len(child);
             let child_start = Offset::from(cursor);
             cursor = cursor.saturating_add(u32::from(len));
             if let GreenChild::Node { green, .. } = child {
@@ -322,12 +371,12 @@ impl<'ast> QualWalker<'ast> {
                 if self.out.contains_key(&span) {
                     ResolvedPath::Absent
                 } else {
-                    resolve_ra_path(node, self.active_scopes(), RaNamespace::Value)
+                    resolve::resolve_ra_path(node, self.active_scopes(), RaNamespace::Value)
                 }
             } else if kind == SyntaxKind::PATH_EXPR {
-                resolve_ra_path_expr(node, self.active_scopes(), RaNamespace::Value)
+                resolve::resolve_ra_path_expr(node, self.active_scopes(), RaNamespace::Value)
             } else {
-                resolve_ra_path_expr(node, self.active_scopes(), RaNamespace::Type)
+                resolve::resolve_ra_path_expr(node, self.active_scopes(), RaNamespace::Type)
             };
             if let ResolvedPath::Text(text) = resolved {
                 drop(self.out.insert(span, text));
@@ -336,19 +385,12 @@ impl<'ast> QualWalker<'ast> {
             return;
         }
         if kind == SyntaxKind::MODULE {
-            self.push_children_with(node, span.start, |green, child_span, out| {
-                if schemas::raw_kind(green.0.kind().0) == SyntaxKind::ITEM_LIST {
-                    out.push(QualWork::EnterModuleItems {
-                        node: green,
-                        start: child_span.start,
-                    });
-                }
-            });
+            self.push_module_items(node, span.start);
             return;
         }
         if matches!(kind, SyntaxKind::STMT_LIST | SyntaxKind::ITEM_LIST) {
             self.scopes.push(RaScope::block());
-            precollect_container_bindings(node, &mut self.scopes);
+            resolve::precollect_container_bindings(node, &mut self.scopes);
             self.stack.push(QualWork::PopScope);
             self.push_ra_children(node, span.start);
             return;
@@ -361,19 +403,7 @@ impl<'ast> QualWalker<'ast> {
             };
             self.scopes.push(RaScope::with_kind(scope_kind));
             self.stack.push(QualWork::PopScope);
-            self.push_children_with(node, span.start, |green, child_span, out| {
-                if schemas::raw_kind(green.0.kind().0) == SyntaxKind::PARAM_LIST {
-                    out.push(QualWork::ParamList {
-                        node: green,
-                        start: child_span.start,
-                    });
-                } else {
-                    out.push(QualWork::Visit {
-                        node: green,
-                        span: child_span,
-                    });
-                }
-            });
+            self.push_fn_children(node, span.start);
             return;
         }
         if matches!(kind, SyntaxKind::LET_STMT | SyntaxKind::LET_EXPR) {
@@ -397,16 +427,7 @@ impl<'ast> QualWalker<'ast> {
         if kind == SyntaxKind::MATCH_ARM {
             self.scopes.push(RaScope::block());
             self.stack.push(QualWork::PopScope);
-            self.push_children_with(node, span.start, |green, child_span, out| {
-                if syn::is_pat_kind(schemas::raw_kind(green.0.kind().0)) == Flag::Raised {
-                    out.push(QualWork::BindPat(green));
-                } else {
-                    out.push(QualWork::Visit {
-                        node: green,
-                        span: child_span,
-                    });
-                }
-            });
+            self.push_match_arm_children(node, span.start);
             return;
         }
         self.push_ra_children(node, span.start);

@@ -1,34 +1,38 @@
 //! Lazy per-file Elixir alias-resolution and `Kernel` table for `SyntaxProperty::QualifiedName`.
 
-use super::super::constants::{KERNEL_EXPORTS, KERNEL_MODULE};
+use super::super::constants::{
+    AS_OPTION_KEY, CURRENT_MODULE_MACRO, ELIXIR_NAMESPACE_PREFIX, EMPTY_TEXT, KERNEL_EXPORTS,
+    KERNEL_MODULE, KW_ALIAS, KW_DEF, KW_DEFGUARD, KW_DEFGUARDP, KW_DEFIMPL, KW_DEFMACRO,
+    KW_DEFMACROP, KW_DEFMODULE, KW_DEFP, KW_DEFPROTOCOL, QUALIFY_SCRATCH_CAP,
+};
 use super::super::schemas;
-use super::super::types::{ExNode, ExQualifiedText, ExSourceText, ExSpanKey, NodeSlot};
+use super::super::types::{
+    AliasName, ExKeyBuffer, ExNode, ExQualifiedText, ExSlice, ExSourceText, ExSpanKey, FrameMark,
+    LocalCount, LocalIdent, ModulePath, NodeSlot, ScratchCap,
+};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::Flag;
 use ryo_parser::FlatNode;
 use ryo_parser_elixir::{ElixirField, ElixirNodeKind};
 
-/// Capacity bound for reusable qualified-name scratch buffers.
-const QUALIFY_SCRATCH_CAP: usize = 256_usize;
-
 /// Lexical alias resolution environment stacked per Elixir scope.
 struct AliasEnv {
     /// Stack of alias maps (`short_name -> canonical_module_name`).
-    alias_frames: Vec<FxHashMap<Box<str>, Box<str>>>,
+    alias_frames: Vec<FxHashMap<AliasName, ModulePath>>,
     /// Flat stack of locally bound variable/function names shadowing `Kernel`.
-    local_names: Vec<Box<str>>,
+    local_names: Vec<LocalIdent>,
     /// Saved `local_names.len()` mark for each open scope frame.
-    local_marks: Vec<usize>,
+    local_marks: Vec<FrameMark>,
     /// Reference counts of active local bindings for O(1) lookup.
-    local_counts: FxHashMap<Box<str>, usize>,
+    local_counts: FxHashMap<LocalIdent, LocalCount>,
     /// Stack of enclosing module full names for `__MODULE__` expansion.
-    module_stack: Vec<Box<str>>,
+    module_stack: Vec<ModulePath>,
 }
 
 /// Closed lookup result for a stacked alias frame search.
 enum AliasLookup<'a> {
     /// Found target canonical module name.
-    Found(&'a str),
+    Found(ExSlice<'a>),
     /// No active alias matched.
     Absent,
 }
@@ -39,7 +43,7 @@ impl AliasEnv {
         Self {
             alias_frames: vec![FxHashMap::with_hasher(FxBuildHasher)],
             local_names: Vec::new(),
-            local_marks: vec![0_usize],
+            local_marks: vec![FrameMark(0_usize)],
             local_counts: FxHashMap::with_hasher(FxBuildHasher),
             module_stack: Vec::new(),
         }
@@ -49,7 +53,7 @@ impl AliasEnv {
     fn push_frame(&mut self) {
         self.alias_frames
             .push(FxHashMap::with_hasher(FxBuildHasher));
-        self.local_marks.push(self.local_names.len());
+        self.local_marks.push(FrameMark(self.local_names.len()));
     }
 
     /// Pop the innermost lexical scope frame.
@@ -57,18 +61,18 @@ impl AliasEnv {
         if self.alias_frames.len() > 1_usize {
             drop(self.alias_frames.pop());
             if let Some(mark) = self.local_marks.pop() {
-                for name in self.local_names.drain(mark..) {
-                    let remove = if let Some(count) = self.local_counts.get_mut(name.as_ref()) {
-                        *count = count.saturating_sub(1_usize);
-                        *count == 0_usize
+                for name in self.local_names.drain(mark.0..) {
+                    let remove = if let Some(count) = self.local_counts.get_mut(name.0.as_ref()) {
+                        count.0 = count.0.saturating_sub(1_usize);
+                        count.0 == 0_usize
                     } else {
                         false
                     };
                     if remove {
-                        let removed = self.local_counts.remove(name.as_ref());
+                        let removed = self.local_counts.remove(name.0.as_ref());
                         debug_assert_eq!(
                             removed,
-                            Some(0_usize),
+                            Some(LocalCount(0_usize)),
                             "popped binding count should reach zero"
                         );
                     }
@@ -78,26 +82,28 @@ impl AliasEnv {
     }
 
     /// Record a module alias `short -> full` in the active frame.
-    fn add_alias(&mut self, short: &str, full: &str) {
+    fn add_alias(&mut self, short: ExSlice<'_>, full: ExSlice<'_>) {
         if let Some(frame) = self.alias_frames.last_mut() {
-            drop(frame.insert(short.into(), full.into()));
+            drop(frame.insert(AliasName(short.0.into()), ModulePath(full.0.into())));
         }
     }
 
     /// Record a local identifier binding in the active frame.
-    fn add_local(&mut self, name: &str) {
-        if let Some(count) = self.local_counts.get_mut(name) {
-            *count = count.saturating_add(1_usize);
+    fn add_local(&mut self, name: ExSlice<'_>) {
+        if let Some(count) = self.local_counts.get_mut(name.0) {
+            count.0 = count.0.saturating_add(1_usize);
         } else {
-            let prev = self.local_counts.insert(name.into(), 1_usize);
+            let prev = self
+                .local_counts
+                .insert(LocalIdent(name.0.into()), LocalCount(1_usize));
             debug_assert!(prev.is_none(), "absent key checked before insert");
         }
-        self.local_names.push(name.into());
+        self.local_names.push(LocalIdent(name.0.into()));
     }
 
     /// Whether `name` is shadowed by any active local binding (O(1)).
-    fn is_local(&self, name: &str) -> Flag {
-        if self.local_counts.contains_key(name) {
+    fn is_local(&self, name: ExSlice<'_>) -> Flag {
+        if self.local_counts.contains_key(name.0) {
             Flag::Raised
         } else {
             Flag::Lowered
@@ -105,18 +111,21 @@ impl AliasEnv {
     }
 
     /// Resolve an Elixir module alias string (e.g. `Bar.Baz`) through active `alias` frames into `out`.
-    fn resolve_alias_into(&self, raw: &str, out: &mut String) {
-        let start = out.len();
-        for ch in raw.chars() {
+    fn resolve_alias_into(&self, raw: ExSlice<'_>, out: &mut ExKeyBuffer) {
+        let start = out.0.len();
+        for ch in raw.0.chars() {
             if !ch.is_whitespace() {
-                out.push(ch);
+                out.0.push(ch);
             }
         }
-        let Some(cleaned) = out.get(start..) else {
+        let Some(cleaned) = out.0.get(start..) else {
             return;
         };
-        if cleaned.starts_with("Elixir.") {
-            out.replace_range(start..start.saturating_add("Elixir.".len()), "");
+        if cleaned.starts_with(ELIXIR_NAMESPACE_PREFIX) {
+            out.0.replace_range(
+                start..start.saturating_add(ELIXIR_NAMESPACE_PREFIX.len()),
+                EMPTY_TEXT,
+            );
             return;
         }
         let first = match cleaned.split_once('.') {
@@ -127,19 +136,20 @@ impl AliasEnv {
         let mut matched = AliasLookup::Absent;
         for frame in self.alias_frames.iter().rev() {
             if let Some(target) = frame.get(first) {
-                matched = AliasLookup::Found(target.as_ref());
+                matched = AliasLookup::Found(ExSlice(target.0.as_ref()));
                 break;
             }
         }
         if let AliasLookup::Found(target) = matched {
-            out.replace_range(start..start.saturating_add(first_len), target);
+            out.0
+                .replace_range(start..start.saturating_add(first_len), target.0);
         }
     }
 
     /// Current enclosing module full name, if inside `defmodule` / `defprotocol`.
     fn current_module(&self) -> ModuleName<'_> {
         match self.module_stack.last() {
-            Some(name) => ModuleName::Present(name.as_ref()),
+            Some(name) => ModuleName::Present(ExSlice(name.0.as_ref())),
             None => ModuleName::Absent,
         }
     }
@@ -150,12 +160,12 @@ enum ModuleName<'a> {
     /// Outside any module definition.
     Absent,
     /// Inside this canonical module name.
-    Present(&'a str),
+    Present(ExSlice<'a>),
 }
 
 /// Extract the last dot-separated segment of a module name (default alias target).
-fn last_segment(module_name: &str) -> &str {
-    module_name.rsplit('.').next().unwrap_or(module_name)
+fn last_segment(module_name: ExSlice<'_>) -> ExSlice<'_> {
+    ExSlice(module_name.0.rsplit('.').next().unwrap_or(module_name.0))
 }
 
 /// Closed result of inspecting an `alias ..., as: Name` keyword option.
@@ -163,7 +173,7 @@ enum ExAsOption<'ast> {
     /// No `as:` alias option was supplied.
     Absent,
     /// Explicit `as: Target` alias spelling.
-    Alias(&'ast str),
+    Alias(ExSlice<'ast>),
 }
 
 /// Extract the `as:` alias override from a `Keywords` node, if present.
@@ -189,13 +199,13 @@ fn extract_as_option<'ast>(
                 .trim_end()
                 .strip_suffix(':')
                 .unwrap_or_default();
-            if key_text == "as"
+            if key_text == AS_OPTION_KEY
                 && let NodeSlot::Present(val_node) =
                     schemas::child_by_field(nodes, ExNode(pair_idx), ElixirField::Value)
                 && let Some(&vflat) = nodes.get(schemas::u32_to_usize(val_node.0))
                 && vflat.kind() == ElixirNodeKind::Alias
             {
-                return ExAsOption::Alias(schemas::node_text(nodes, val_node, source));
+                return ExAsOption::Alias(ExSlice(schemas::node_text(nodes, val_node, source)));
             }
         }
         pair_idx = u32::from(pflat.subtree_end());
@@ -232,7 +242,7 @@ pub(in super::super) fn collect_qualified_names(
         env: AliasEnv::new(),
         out: FxHashMap::with_hasher(FxBuildHasher),
         stack: vec![QualifyStep::Visit(ExNode(0_u32))],
-        buf: String::with_capacity(64_usize),
+        buf: ExKeyBuffer(String::with_capacity(64_usize)),
         segments: Vec::with_capacity(8_usize),
     };
     while let Some(step) = walker.stack.pop() {
@@ -295,23 +305,15 @@ struct QualifyWalker<'ast> {
     /// Explicit worklist stack.
     stack: Vec<QualifyStep>,
     /// Reusable qualified-name formatting buffer.
-    buf: String,
+    buf: ExKeyBuffer,
     /// Reusable right-segment scratch stack for chained `Dot` module expressions.
     segments: Vec<ExNode>,
 }
 
 impl QualifyWalker<'_> {
-    /// Reset and bound `self.buf`.
-    fn clear_buf(&mut self) {
-        self.buf.clear();
-        if self.buf.capacity() > QUALIFY_SCRATCH_CAP {
-            self.buf.shrink_to(QUALIFY_SCRATCH_CAP);
-        }
-    }
-
     /// Resolve a module prefix expression (`Alias`, `__MODULE__`, or `Dot` of `__MODULE__`) into `self.buf`.
     fn resolve_module_expr_into(&mut self, node: ExNode) -> Flag {
-        self.clear_buf();
+        schemas::reset_key_buffer(&mut self.buf, ScratchCap(QUALIFY_SCRATCH_CAP));
         self.segments.clear();
         if self.segments.capacity() > QUALIFY_SCRATCH_CAP {
             self.segments.shrink_to(QUALIFY_SCRATCH_CAP);
@@ -348,22 +350,24 @@ impl QualifyWalker<'_> {
             return Flag::Lowered;
         };
         if base_flat.kind() == ElixirNodeKind::Alias {
-            self.env
-                .resolve_alias_into(schemas::flat_text(base_flat, self.source), &mut self.buf);
+            self.env.resolve_alias_into(
+                ExSlice(schemas::flat_text(base_flat, self.source)),
+                &mut self.buf,
+            );
         } else if base_flat.kind() == ElixirNodeKind::Identifier
-            && schemas::flat_text(base_flat, self.source) == "__MODULE__"
+            && schemas::flat_text(base_flat, self.source) == CURRENT_MODULE_MACRO
             && let ModuleName::Present(cur_mod) = self.env.current_module()
         {
-            self.buf.push_str(cur_mod);
+            self.buf.0.push_str(cur_mod.0);
         } else {
             // Non-static module base expression.
         }
-        if self.buf.is_empty() {
+        if self.buf.0.is_empty() {
             return Flag::Lowered;
         }
         for &seg in self.segments.iter().rev() {
-            self.buf.push('.');
-            self.buf.extend(
+            self.buf.0.push('.');
+            self.buf.0.extend(
                 schemas::node_text(self.nodes, seg, self.source)
                     .chars()
                     .filter(|ch| !ch.is_whitespace()),
@@ -400,15 +404,15 @@ impl QualifyWalker<'_> {
             if self.resolve_module_expr_into(left) == Flag::Lowered {
                 Flag::Lowered
             } else {
-                self.buf.push('.');
-                self.buf.push_str(right_text);
+                self.buf.0.push('.');
+                self.buf.0.push_str(right_text);
                 Flag::Raised
             }
         } else if lflat.kind() == ElixirNodeKind::Atom {
-            self.clear_buf();
-            self.buf.push_str(schemas::flat_text(lflat, self.source));
-            self.buf.push('.');
-            self.buf.push_str(right_text);
+            schemas::reset_key_buffer(&mut self.buf, ScratchCap(QUALIFY_SCRATCH_CAP));
+            self.buf.0.push_str(schemas::flat_text(lflat, self.source));
+            self.buf.0.push('.');
+            self.buf.0.push_str(right_text);
             Flag::Raised
         } else {
             Flag::Lowered
@@ -467,7 +471,7 @@ impl QualifyWalker<'_> {
             && rflat.kind() == ElixirNodeKind::Tuple
         {
             if self.resolve_module_expr_into(left) == Flag::Raised {
-                let prefix_len = self.buf.len();
+                let prefix_len = self.buf.0.len();
                 let r_end = u32::from(rflat.subtree_end());
                 let mut elem_idx = right.0.saturating_add(1_u32);
                 while elem_idx < r_end {
@@ -475,18 +479,18 @@ impl QualifyWalker<'_> {
                         break;
                     };
                     if eflat.kind() == ElixirNodeKind::Alias {
-                        self.buf.truncate(prefix_len);
-                        if self.buf.capacity() > QUALIFY_SCRATCH_CAP {
-                            self.buf.shrink_to(QUALIFY_SCRATCH_CAP);
+                        self.buf.0.truncate(prefix_len);
+                        if self.buf.0.capacity() > QUALIFY_SCRATCH_CAP {
+                            self.buf.0.shrink_to(QUALIFY_SCRATCH_CAP);
                         }
-                        self.buf.push('.');
-                        self.buf.extend(
+                        self.buf.0.push('.');
+                        self.buf.0.extend(
                             schemas::flat_text(eflat, self.source)
                                 .chars()
                                 .filter(|ch| !ch.is_whitespace()),
                         );
-                        self.env
-                            .add_alias(last_segment(&self.buf), self.buf.as_str());
+                        let full = ExSlice(self.buf.0.as_str());
+                        self.env.add_alias(last_segment(full), full);
                     }
                     elem_idx = u32::from(eflat.subtree_end());
                 }
@@ -495,26 +499,27 @@ impl QualifyWalker<'_> {
         }
 
         if self.resolve_module_expr_into(first) == Flag::Raised {
+            let full = ExSlice(self.buf.0.as_str());
             let short = match as_opt {
                 ExAsOption::Alias(name) => name,
-                ExAsOption::Absent => last_segment(&self.buf),
+                ExAsOption::Absent => last_segment(full),
             };
-            self.env.add_alias(short, self.buf.as_str());
+            self.env.add_alias(short, full);
         }
     }
 
     /// Resolve and record an `Alias` node.
     fn visit_alias(&mut self, node: ExNode) {
         let span = ExSpanKey::from(schemas::node_span(self.nodes, node));
-        self.clear_buf();
+        schemas::reset_key_buffer(&mut self.buf, ScratchCap(QUALIFY_SCRATCH_CAP));
         self.env.resolve_alias_into(
-            schemas::node_text(self.nodes, node, self.source),
+            ExSlice(schemas::node_text(self.nodes, node, self.source)),
             &mut self.buf,
         );
-        if !self.buf.is_empty() {
+        if !self.buf.0.is_empty() {
             drop(
                 self.out
-                    .insert(span, ExQualifiedText(Box::from(self.buf.as_str()))),
+                    .insert(span, ExQualifiedText(Box::from(self.buf.0.as_str()))),
             );
         }
     }
@@ -525,7 +530,7 @@ impl QualifyWalker<'_> {
         if self.resolve_dot_into(node) == Flag::Raised {
             drop(
                 self.out
-                    .insert(span, ExQualifiedText(Box::from(self.buf.as_str()))),
+                    .insert(span, ExQualifiedText(Box::from(self.buf.0.as_str()))),
             );
         }
         self.push_dot_children(node);
@@ -542,27 +547,27 @@ impl QualifyWalker<'_> {
                 if self.resolve_dot_into(target) == Flag::Raised {
                     drop(
                         self.out
-                            .insert(span, ExQualifiedText(Box::from(self.buf.as_str()))),
+                            .insert(span, ExQualifiedText(Box::from(self.buf.0.as_str()))),
                     );
                 }
             } else if tflat.kind() == ElixirNodeKind::Identifier {
                 let callee = schemas::flat_text(tflat, self.source);
-                if callee == "alias" {
+                if callee == KW_ALIAS {
                     self.apply_alias_call(node);
                 }
-                if self.env.is_local(callee) == Flag::Lowered
+                if self.env.is_local(ExSlice(callee)) == Flag::Lowered
                     && KERNEL_EXPORTS.binary_search(&callee).is_ok()
                 {
-                    self.clear_buf();
-                    self.buf.push_str(KERNEL_MODULE);
-                    self.buf.push('.');
-                    self.buf.push_str(callee);
+                    schemas::reset_key_buffer(&mut self.buf, ScratchCap(QUALIFY_SCRATCH_CAP));
+                    self.buf.0.push_str(KERNEL_MODULE);
+                    self.buf.0.push('.');
+                    self.buf.0.push_str(callee);
                     drop(
                         self.out
-                            .insert(span, ExQualifiedText(Box::from(self.buf.as_str()))),
+                            .insert(span, ExQualifiedText(Box::from(self.buf.0.as_str()))),
                     );
                 }
-                if matches!(callee, "defmodule" | "defprotocol" | "defimpl") {
+                if matches!(callee, KW_DEFMODULE | KW_DEFPROTOCOL | KW_DEFIMPL) {
                     return CallStepOutcome::EnterModule;
                 }
             } else {
@@ -576,15 +581,17 @@ impl QualifyWalker<'_> {
     /// Resolve and record an unshadowed `Kernel` `Identifier` node.
     fn visit_identifier(&mut self, node: ExNode) {
         let name = schemas::node_text(self.nodes, node, self.source);
-        if self.env.is_local(name) == Flag::Lowered && KERNEL_EXPORTS.binary_search(&name).is_ok() {
+        if self.env.is_local(ExSlice(name)) == Flag::Lowered
+            && KERNEL_EXPORTS.binary_search(&name).is_ok()
+        {
             let span = ExSpanKey::from(schemas::node_span(self.nodes, node));
-            self.clear_buf();
-            self.buf.push_str(KERNEL_MODULE);
-            self.buf.push('.');
-            self.buf.push_str(name);
+            schemas::reset_key_buffer(&mut self.buf, ScratchCap(QUALIFY_SCRATCH_CAP));
+            self.buf.0.push_str(KERNEL_MODULE);
+            self.buf.0.push('.');
+            self.buf.0.push_str(name);
             drop(
                 self.out
-                    .insert(span, ExQualifiedText(Box::from(self.buf.as_str()))),
+                    .insert(span, ExQualifiedText(Box::from(self.buf.0.as_str()))),
             );
         }
     }
@@ -616,7 +623,7 @@ impl QualifyWalker<'_> {
             if tflat.kind() != ElixirNodeKind::Identifier
                 || !matches!(
                     schemas::flat_text(tflat, self.source),
-                    "def" | "defp" | "defmacro" | "defmacrop" | "defguard" | "defguardp"
+                    KW_DEF | KW_DEFP | KW_DEFMACRO | KW_DEFMACROP | KW_DEFGUARD | KW_DEFGUARDP
                 )
             {
                 continue;
@@ -636,14 +643,16 @@ impl QualifyWalker<'_> {
                 };
                 if let Some(&hflat) = self.nodes.get(schemas::u32_to_usize(head.0)) {
                     if hflat.kind() == ElixirNodeKind::Identifier {
-                        self.env.add_local(schemas::flat_text(hflat, self.source));
+                        self.env
+                            .add_local(ExSlice(schemas::flat_text(hflat, self.source)));
                     } else if hflat.kind() == ElixirNodeKind::Call
                         && let NodeSlot::Present(fn_name) =
                             schemas::child_by_field(self.nodes, head, ElixirField::Target)
                         && let Some(&nflat) = self.nodes.get(schemas::u32_to_usize(fn_name.0))
                         && nflat.kind() == ElixirNodeKind::Identifier
                     {
-                        self.env.add_local(schemas::flat_text(nflat, self.source));
+                        self.env
+                            .add_local(ExSlice(schemas::flat_text(nflat, self.source)));
                     } else {
                         // Non-identifier function head.
                     }
@@ -660,17 +669,19 @@ impl QualifyWalker<'_> {
             && let Some(&fflat) = self.nodes.get(schemas::u32_to_usize(first.0))
             && fflat.kind() == ElixirNodeKind::Alias
         {
-            self.clear_buf();
+            schemas::reset_key_buffer(&mut self.buf, ScratchCap(QUALIFY_SCRATCH_CAP));
             if let ModuleName::Present(parent) = self.env.current_module() {
-                self.buf.push_str(parent);
-                self.buf.push('.');
+                self.buf.0.push_str(parent.0);
+                self.buf.0.push('.');
             }
-            self.buf.extend(
+            self.buf.0.extend(
                 schemas::flat_text(fflat, self.source)
                     .chars()
                     .filter(|ch| !ch.is_whitespace()),
             );
-            self.env.module_stack.push(Box::from(self.buf.as_str()));
+            self.env
+                .module_stack
+                .push(ModulePath(Box::from(self.buf.0.as_str())));
             self.stack.push(QualifyStep::PopModule);
         }
         self.env.push_frame();

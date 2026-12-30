@@ -1,31 +1,50 @@
 //! O(log N) span-guided declaration locator and `BindingKind` resolver over `Scoping` + cached children.
 
-mod child_index;
-
-use self::child_index::ChildIndex;
 use super::super::constants::{
-    CATCH, CLASS, ENUM, FUNCTION, IMPORT, IMPORT_EQUALS, INTERFACE, NAMESPACE, PARAMETER, TYPE,
-    VARIABLE,
+    CATCH, CLASS, ENUM, FUNCTION, IMPORT, IMPORT_EQUALS, INTERFACE, KW_LET, KW_VAR, NAMESPACE,
+    PARAMETER, TYPE, VARIABLE,
 };
 use super::super::schemas;
 use super::super::types::{
-    HopDepth, ImportTable, OxcFactMiss, OxcKind, OxcNode, OxcResolvedTarget, ResolveCtx,
-    SemanticEdgeQuery, SymbolLookup,
+    HopDepth, OxcFactMiss, OxcKind, OxcNode, OxcResolvedTarget, ResolveCtx, SemanticEdgeQuery,
+    SymbolLookup,
 };
 use super::imports::{
-    self as import_pass, ImportExportName, ImportNameLookup, ImportNext, ImportSymbolMatch,
+    self as import_pass, ImportBindings, ImportExportName, ImportNameLookup, ImportNext,
+    ImportSymbolMatch, LocalImportName,
 };
 use super::semantics;
+use super::semantics_child_index::ChildIndex;
 use crate::domain::fields::types::Field;
 use core::cell::OnceCell;
 use oxc_ast::AstKind;
 use oxc_ast::ast::{BindingPattern, Program, TSModuleDeclarationName};
 use oxc_semantic::{Scoping, SymbolFlags, SymbolId};
 use oxc_span::GetSpan as _;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeLookup, SemanticEdge};
 use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
+
+/// Start offset into `LocateCache::ancestors_arena`.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+struct AncestorStart(u32);
+
+/// Ancestor slice length stored in `LocateCache::ancestors_arena`.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+struct AncestorLen(u32);
+
+/// Descent depth measured in ancestor steps from root.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+struct AncestorDepth(usize);
+
+/// Static `BindingKind` label text returned without heap allocation.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+pub(in super::super) struct BindingKindLabel(pub &'static str);
 
 /// Bounded retained capacity for the reusable alias-chain resolution path buffer.
 const RESOLVE_PATH_RETAIN_CAP: usize = 64_usize;
@@ -42,9 +61,9 @@ enum CachedLocate<'ast> {
         /// Resolved canonical `ESTree` declaration node.
         node: OxcNode<'ast>,
         /// Start offset into `LocateCache::ancestors_arena`.
-        start: u32,
+        start: AncestorStart,
         /// Number of ancestor nodes stored at `start..start + len`.
-        len: u32,
+        len: AncestorLen,
     },
 }
 
@@ -77,9 +96,9 @@ impl LocateCache<'_> {
     /// Allocate an empty per-file span-descent cache.
     pub(in super::super) fn empty() -> Self {
         Self {
-            entries: FxHashMap::default(),
+            entries: FxHashMap::with_hasher(FxBuildHasher),
             ancestors_arena: Vec::new(),
-            init_targets: FxHashMap::default(),
+            init_targets: FxHashMap::with_hasher(FxBuildHasher),
             resolve_path: Vec::new(),
             child_index: ChildIndex::empty(),
         }
@@ -111,7 +130,7 @@ enum DeclOwner<'ast> {
         /// Canonical `ESTree` declaration node.
         node: OxcNode<'ast>,
         /// Number of ancestors preceding `node` in the descent path.
-        anc_len: usize,
+        anc_len: AncestorDepth,
     },
 }
 
@@ -181,13 +200,13 @@ fn next_decl_owner<'ast>(
     target_sym: SymbolId,
     parent: OxcNode<'ast>,
     child: OxcNode<'ast>,
-    parent_depth: usize,
+    parent_depth: AncestorDepth,
     best: DeclOwner<'ast>,
 ) -> DeclOwner<'ast> {
     if owns_symbol_by_identity(scopes, target_sym, child) == Flag::Raised {
         DeclOwner::Found {
             node: child,
-            anc_len: parent_depth + 1,
+            anc_len: AncestorDepth(parent_depth.0 + 1),
         }
     } else if child.field == FieldCode::from(Field::Id)
         && matches!(parent.kind, OxcKind::Native(AstKind::VariableDeclarator(_)))
@@ -214,7 +233,7 @@ fn next_decl_owner<'ast>(
     {
         DeclOwner::Found {
             node: child,
-            anc_len: parent_depth + 1,
+            anc_len: AncestorDepth(parent_depth.0 + 1),
         }
     } else {
         best
@@ -254,7 +273,7 @@ enum DeclKindHint {
     /// No enclosing declaration node encountered yet.
     Absent,
     /// Deepest enclosing declaration kind label found so far.
-    Label(&'static str),
+    Label(BindingKindLabel),
 }
 
 /// Single-loop state machine unifying alias-chain resolution and span-guided declaration descent.
@@ -270,7 +289,7 @@ enum InitWalkStep<'ast> {
         /// Current AST node during descent.
         cur: OxcNode<'ast>,
         /// Current depth from root.
-        depth: usize,
+        depth: AncestorDepth,
         /// Deepest declaration owner discovered so far.
         best: DeclOwner<'ast>,
     },
@@ -332,7 +351,8 @@ impl<'ast> LocateCache<'ast> {
                 }
                 CachedLocate::WithAncestors { node, start, len } => {
                     if query.track_ancestors == Flag::Raised
-                        && let (Ok(lo), Ok(count)) = (usize::try_from(start), usize::try_from(len))
+                        && let (Ok(lo), Ok(count)) =
+                            (usize::try_from(start.0), usize::try_from(len.0))
                         && let Some(chain) = self.ancestors_arena.get(lo..lo.saturating_add(count))
                     {
                         ancestors.extend_from_slice(chain);
@@ -345,7 +365,7 @@ impl<'ast> LocateCache<'ast> {
         let target = schemas::byte_span(scopes.symbol_span(target_sym));
         let anc_start = ancestors.len();
         let mut cur = query.root;
-        let mut depth = 0_usize;
+        let mut depth = AncestorDepth(0_usize);
         let mut best = DeclOwner::Absent;
         while let NodeLookup::Found(next) =
             self.child_index
@@ -359,7 +379,7 @@ impl<'ast> LocateCache<'ast> {
                 break;
             }
             cur = next;
-            depth += 1;
+            depth = AncestorDepth(depth.0 + 1);
         }
         let DeclOwner::Found { node, anc_len } = best else {
             ancestors.truncate(anc_start);
@@ -367,7 +387,7 @@ impl<'ast> LocateCache<'ast> {
             return NodeLookup::Absent;
         };
         let entry = if query.track_ancestors == Flag::Raised {
-            ancestors.truncate(anc_start + anc_len);
+            ancestors.truncate(anc_start + anc_len.0);
             let arena_start = self.ancestors_arena.len();
             if let Some(chain) = ancestors.get(anc_start..) {
                 self.ancestors_arena.extend_from_slice(chain);
@@ -378,8 +398,8 @@ impl<'ast> LocateCache<'ast> {
             {
                 CachedLocate::WithAncestors {
                     node,
-                    start: start_u32,
-                    len: len_u32,
+                    start: AncestorStart(start_u32),
+                    len: AncestorLen(len_u32),
                 }
             } else {
                 self.ancestors_arena.truncate(arena_start);
@@ -411,7 +431,7 @@ impl<'ast> LocateCache<'ast> {
                 return best;
             };
             if let OxcKind::Native(AstKind::VariableDeclarator(decl)) = next.kind {
-                best = DeclKindHint::Label(decl.kind.as_str());
+                best = DeclKindHint::Label(BindingKindLabel(decl.kind.as_str()));
             } else if matches!(
                 next.kind,
                 OxcKind::ParameterProperty(_)
@@ -425,23 +445,23 @@ impl<'ast> LocateCache<'ast> {
                     OxcKind::Native(AstKind::Function(_) | AstKind::ArrowFunctionExpression(_))
                 ))
             {
-                best = DeclKindHint::Label(PARAMETER);
+                best = DeclKindHint::Label(BindingKindLabel(PARAMETER));
             } else if matches!(next.kind, OxcKind::Native(AstKind::Function(_))) {
-                best = DeclKindHint::Label(FUNCTION);
+                best = DeclKindHint::Label(BindingKindLabel(FUNCTION));
             } else if matches!(next.kind, OxcKind::Native(AstKind::Class(_))) {
-                best = DeclKindHint::Label(CLASS);
+                best = DeclKindHint::Label(BindingKindLabel(CLASS));
             } else if matches!(next.kind, OxcKind::Native(AstKind::CatchClause(_))) {
-                best = DeclKindHint::Label(CATCH);
+                best = DeclKindHint::Label(BindingKindLabel(CATCH));
             } else if matches!(
                 next.kind,
                 OxcKind::Native(AstKind::ImportNamespaceSpecifier(_))
             ) {
-                best = DeclKindHint::Label(NAMESPACE);
+                best = DeclKindHint::Label(BindingKindLabel(NAMESPACE));
             } else if matches!(
                 next.kind,
                 OxcKind::Native(AstKind::TSImportEqualsDeclaration(_))
             ) {
-                best = DeclKindHint::Label(IMPORT_EQUALS);
+                best = DeclKindHint::Label(BindingKindLabel(IMPORT_EQUALS));
             } else {
                 // Intermediate container: keep descending.
             }
@@ -567,7 +587,7 @@ impl<'ast> LocateCache<'ast> {
                 sym,
                 target: schemas::byte_span(scopes.symbol_span(sym)),
                 cur: ctx.root,
-                depth: 0,
+                depth: AncestorDepth(0),
                 best: DeclOwner::Absent,
             })
         }
@@ -604,7 +624,7 @@ impl<'ast> LocateCache<'ast> {
                                 sym,
                                 target,
                                 cur: next,
-                                depth: depth + 1,
+                                depth: AncestorDepth(depth.0 + 1),
                                 best: updated,
                             })
                         } else {
@@ -639,16 +659,16 @@ pub(in super::super) fn resolve_target_from_scoping<'ast>(
     cache.resolve_target(ctx, kind)
 }
 
-/// Answer `SyntaxProperty::BindingKind` label as `&'static str` without building `AstNodes` or `CFG`.
+/// Answer `SyntaxProperty::BindingKind` label as `BindingKindLabel` without building `AstNodes` or `CFG`.
 pub(in super::super) fn scoping_binding_kind_str<'ast>(
     scopes: &Scoping,
     root: OxcNode<'ast>,
     source_len: Offset,
     program: &'ast Program<'ast>,
-    imports: &OnceCell<ImportTable<'ast>>,
+    imports: &OnceCell<ImportBindings<'ast>>,
     kind: AstKind<'_>,
     cache: &mut LocateCache<'ast>,
-) -> Result<&'static str, OxcFactMiss> {
+) -> Result<BindingKindLabel, OxcFactMiss> {
     let info = semantics::symbol_access(scopes, kind)?;
     let SymbolLookup::Bound(sym) = info.symbol else {
         return Err(OxcFactMiss::Binding);
@@ -662,7 +682,10 @@ pub(in super::super) fn scoping_binding_kind_str<'ast>(
             FUNCTION
         } else if flags.is_import() {
             let table = imports.get_or_init(|| import_pass::collect_imports(program));
-            let matched = match import_pass::lookup_import_name(table, scopes.symbol_name(sym)) {
+            let matched = match import_pass::lookup_import_name(
+                table,
+                LocalImportName(scopes.symbol_name(sym)),
+            ) {
                 ImportNameLookup::Head(head) => {
                     import_pass::match_import_symbol(table, ImportNext::Index(head), sym)
                 }
@@ -694,7 +717,7 @@ pub(in super::super) fn scoping_binding_kind_str<'ast>(
         && !flags.contains(SymbolFlags::ConstVariable)
         && !flags.is_catch_variable()
     {
-        "let"
+        KW_LET
     } else if flags.contains(SymbolFlags::FunctionScopedVariable)
         && !flags.intersects(
             SymbolFlags::Function
@@ -706,15 +729,15 @@ pub(in super::super) fn scoping_binding_kind_str<'ast>(
         )
         && scopes.scope_flags(scopes.symbol_scope_id(sym)).is_top()
     {
-        "var"
+        KW_VAR
     } else {
         let target = schemas::byte_span(scopes.symbol_span(sym));
         match cache.locate_decl_kind(root, source_len, target, sym) {
-            DeclKindHint::Label(found) => found,
+            DeclKindHint::Label(found) => found.0,
             DeclKindHint::Absent => VARIABLE,
         }
     };
-    Ok(label)
+    Ok(BindingKindLabel(label))
 }
 
 /// Answer `SyntaxProperty::BindingKind` from `Scoping` + lazy imports without building `AstNodes` or `CFG`.
@@ -723,10 +746,10 @@ pub(in super::super) fn scoping_binding_kind_fact<'ast>(
     root: OxcNode<'ast>,
     source_len: Offset,
     program: &'ast Program<'ast>,
-    imports: &OnceCell<ImportTable<'ast>>,
+    imports: &OnceCell<ImportBindings<'ast>>,
     kind: AstKind<'_>,
     cache: &mut LocateCache<'ast>,
 ) -> Result<SyntaxValue, OxcFactMiss> {
     scoping_binding_kind_str(scopes, root, source_len, program, imports, kind, cache)
-        .map(|label| SyntaxValue::Text(label.into()))
+        .map(|label| SyntaxValue::Text(label.0.into()))
 }

@@ -1,10 +1,8 @@
-//! Nominal data types for the pure-Rust iterative O(1)-stack flat-preorder Bash adapter.
+//! Nominal zero-cost data types for the pure-Rust iterative O(1)-stack flat-preorder Bash adapter.
 
-use super::passes::parser_frames::ParseFrame;
 use crate::domain::labels::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use core::fmt::{Debug, Formatter, Result as FmtResult};
 use core::marker::PhantomData;
 use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::lexical_scope::schema::{
@@ -14,19 +12,120 @@ use ryo_language::walk::concepts::syntax_stream::schema::{BindingAccess, RawComm
 use ryo_language::walk::concepts::syntax_tree::schema::{
     KindMask, SiblingEdges, TokenSignificance,
 };
-use ryo_language::{ByteSpan, FieldCode, KindBits, NameText, Offset};
+use ryo_language::{ByteSpan, FieldCode, KindBits, Offset};
 
 /// Opaque 4-byte handle indexing into the flat preorder Bash AST node array.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct BashNode(pub(crate) u32);
 
-/// Optional `u32` flat or draft node index avoiding bare `Option`.
+/// Validated `u32` UTF-8 byte offset into source text.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct BashBytePos(pub(crate) u32);
+
+/// Dense `u32` index into the draft or flat preorder AST node arena.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct NodeIdx(pub(crate) u32);
+
+/// Byte cursor index inside the active parser source buffer.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct SourcePos(pub(crate) usize);
+
+/// Byte length of a matched keyword, operator, or identifier.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct ByteLen(pub(crate) usize);
+
+/// Bounded item, statement, assignment, or nesting count.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct ItemCount(pub(crate) u32);
+
+/// Lexical scope nesting depth (`0` at script root).
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) struct ScopeDepth(pub(super) usize);
+
+/// Operator precedence level for arithmetic and conditional expressions.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct PrecLevel(pub(crate) u8);
+
+/// Single raw byte read from the UTF-8 Bash source buffer.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct BashAsciiByte(pub(crate) u8);
+
+/// Borrowed raw byte slice of Bash source or keyword/operator literal.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BashBytes<'a>(pub(crate) &'a [u8]);
+
+/// Monotonic cursor index into `tokens: &[FlatToken]`.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) struct TokenIdx(pub(super) usize);
+
+/// Index into a worklist stack or here-document queue slice.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct SliceIdx(pub(crate) usize);
+
+/// Numeric literal radix (`2..=36`).
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Radix(pub(super) u32);
+
+/// Unsigned integer literal magnitude decoded from a Bash `number`.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct IntMagnitude(pub(super) u128);
+
+/// Single character inspected during Bash string-escape decoding.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct EscChar(pub(super) char);
+
+/// Count of parsed hexadecimal or octal escape digits.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct DigitCount(pub(super) usize);
+
+/// Accumulated Unicode scalar or byte codepoint during escape decoding.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct CodePoint(pub(super) u32);
+
+/// Decoded single ASCII octal or hexadecimal digit value (`0..=15`).
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct DigitByte(pub(super) u8);
+
+/// Borrowed UTF-8 text slice extracted from Bash source or AST facts.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct BashTextSlice<'ast>(pub(super) &'ast str);
+
+/// Typed symbol identifier key used in Bash lexical-scope sets and actions.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct SymbolName<'ast>(pub(super) &'ast str);
+
+/// Owned UTF-8 text buffer used for decoded strings and canonical expression keys.
+#[repr(transparent)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct OwnedText(pub(super) String);
+
+/// Optional `NodeIdx` flat or draft node index avoiding bare `Option`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OptionalIdx {
     /// No node index present.
     Absent,
     /// Valid flat or draft node index.
-    At(u32),
+    At(NodeIdx),
 }
 
 /// Optional direct operator token recorded on a flat or draft Bash AST node.
@@ -41,16 +140,16 @@ pub(crate) enum OpToken {
         /// Incoming grammar field (`Field::Operator` or `Field::None`).
         field: Field,
         /// Inclusive byte start of the operator token.
-        start: u32,
+        start: BashBytePos,
         /// Exclusive byte end of the operator token.
-        end: u32,
+        end: BashBytePos,
     },
     /// Node owns a child `Node::TestOperator` AST production at `start..end`.
     TestOp {
         /// Inclusive byte start of the test operator node.
-        start: u32,
+        start: BashBytePos,
         /// Exclusive byte end of the test operator node.
-        end: u32,
+        end: BashBytePos,
     },
 }
 
@@ -58,66 +157,66 @@ pub(crate) enum OpToken {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FlatBashNode {
     /// Inclusive UTF-8 byte start offset in source text.
-    pub(super) start: u32,
+    pub(crate) start: BashBytePos,
     /// Exclusive UTF-8 byte end offset in source text.
-    pub(super) end: u32,
+    pub(crate) end: BashBytePos,
     /// Exclusive preorder node index marking the end of this node's subtree.
-    pub(super) subtree_end: u32,
+    pub(crate) subtree_end: NodeIdx,
     /// Parent flat preorder index (`0` at root).
-    pub(super) parent: u32,
+    pub(crate) parent: NodeIdx,
     /// Concrete Bash AST production kind.
-    pub(super) kind: Node,
+    pub(crate) kind: Node,
     /// Incoming grammar field role from parent.
-    pub(super) field: Field,
+    pub(crate) field: Field,
     /// Precomputed O(1) sibling boundary edges within parent container.
-    pub(super) edges: SiblingEdges,
+    pub(crate) edges: SiblingEdges,
     /// Optional direct operator descriptor (token or test-operator child).
-    pub(super) op: OpToken,
+    pub(crate) op: OpToken,
 }
 
 /// Linked draft AST node built in O(1) during iterative parsing before flattening to preorder.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DraftNode {
     /// Inclusive UTF-8 byte start offset in source text.
-    pub(super) start: u32,
+    pub(crate) start: BashBytePos,
     /// Exclusive UTF-8 byte end offset in source text.
-    pub(super) end: u32,
+    pub(crate) end: BashBytePos,
     /// Index of first child in `draft`, or `NONE_NODE`.
-    pub(super) first_child: u32,
+    pub(crate) first_child: NodeIdx,
     /// Index of last child in `draft`, or `NONE_NODE`.
-    pub(super) last_child: u32,
+    pub(crate) last_child: NodeIdx,
     /// Index of next sibling in `draft`, or `NONE_NODE`.
-    pub(super) next_sibling: u32,
+    pub(crate) next_sibling: NodeIdx,
     /// Concrete Bash AST production kind.
-    pub(super) kind: Node,
+    pub(crate) kind: Node,
     /// Incoming grammar field role from parent.
-    pub(super) field: Field,
+    pub(crate) field: Field,
     /// Optional direct operator descriptor.
-    pub(super) op: OpToken,
+    pub(crate) op: OpToken,
 }
 
 /// Direct lexical token or `#` comment emitted during parsing in source byte order.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FlatToken {
     /// Inclusive UTF-8 byte start offset in source text.
-    pub(super) start: u32,
+    pub(crate) start: BashBytePos,
     /// Exclusive UTF-8 byte end offset in source text.
-    pub(super) end: u32,
+    pub(crate) end: BashBytePos,
     /// Vocabulary lexical token kind.
-    pub(super) kind: Token,
+    pub(crate) kind: Token,
     /// Incoming grammar field (`Field::Operator`, `Field::Termination`, `Field::Fallthrough`, or `Field::None`).
-    pub(super) field: Field,
+    pub(crate) field: Field,
     /// Whether this token is significant or comment trivia.
-    pub(super) significance: TokenSignificance,
+    pub(crate) significance: TokenSignificance,
 }
 
 /// Byte range of a `# ...` Bash comment captured during parsing in source order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CommentSpan {
     /// Inclusive UTF-8 byte start offset (at `#`).
-    pub(super) start: u32,
+    pub(crate) start: BashBytePos,
     /// Exclusive UTF-8 byte end offset.
-    pub(super) end: u32,
+    pub(crate) end: BashBytePos,
 }
 
 /// Failure outcome of iterative Bash parsing.
@@ -150,14 +249,15 @@ pub(super) enum OperatorLookup {
         /// Incoming grammar field code.
         field: FieldCode,
         /// Inclusive start byte offset.
-        start: u32,
+        start: BashBytePos,
         /// Exclusive end byte offset.
-        end: u32,
+        end: BashBytePos,
     },
 }
 
 /// Worker-local bounded pure-Rust parser and flat-AST storage retained across Bash files.
-pub(crate) struct FlatTreeStorage {
+#[derive(Debug)]
+pub(crate) struct FlatTreeStorage<F> {
     /// Reusable flat preorder Bash AST node arena shrunk to `NODES_RETAIN_CAP` between files.
     pub(crate) nodes: Vec<FlatBashNode>,
     /// Reusable flat lexical token stream shrunk to `TOKENS_RETAIN_CAP` between files.
@@ -165,27 +265,13 @@ pub(crate) struct FlatTreeStorage {
     /// Reusable linked draft AST arena shrunk to `DRAFT_RETAIN_CAP` between files.
     pub(crate) draft: Vec<DraftNode>,
     /// Reusable explicit iterative parser continuation stack shrunk to `FRAMES_RETAIN_CAP`.
-    pub(crate) frames: Vec<ParseFrame>,
+    pub(crate) frames: Vec<F>,
     /// Reusable `#` comment spans captured during parsing shrunk to `COMMENTS_RETAIN_CAP`.
     pub(crate) comment_spans: Vec<CommentSpan>,
     /// Reusable bounded raw comments buffer populated lazily on demand.
     pub(crate) comments: Vec<RawComment>,
     /// Reusable bounded syntax-error span buffer used during parse validation.
     pub(crate) diagnostics: Vec<ByteSpan>,
-}
-
-impl Debug for FlatTreeStorage {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct("FlatTreeStorage")
-            .field("nodes_cap", &self.nodes.capacity())
-            .field("tokens_cap", &self.tokens.capacity())
-            .field("draft_cap", &self.draft.capacity())
-            .field("frames_cap", &self.frames.capacity())
-            .field("comment_spans_cap", &self.comment_spans.capacity())
-            .field("comments_cap", &self.comments.capacity())
-            .field("diagnostics_cap", &self.diagnostics.capacity())
-            .finish_non_exhaustive()
-    }
 }
 
 /// Borrowed worker-local mutable comments scratch slot consumed at most once per file.
@@ -197,6 +283,7 @@ pub(super) enum CommentScratch<'ast> {
 }
 
 /// Borrowed UTF-8 source text of the parsed Bash file.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SourceText<'ast>(pub(super) &'ast str);
 
@@ -215,18 +302,6 @@ pub(super) enum BindingCategory {
     Readonly,
 }
 
-impl From<BindingCategory> for NameText<'static> {
-    fn from(category: BindingCategory) -> Self {
-        NameText::from(match category {
-            BindingCategory::Function => "function",
-            BindingCategory::Variable => "variable",
-            BindingCategory::Local => "local",
-            BindingCategory::Export => "export",
-            BindingCategory::Readonly => "readonly",
-        })
-    }
-}
-
 /// Pure data action recorded by `passes::bindings` and replayed into `LexicalScopeServicePort`.
 pub(super) enum ScopeAction<'ast> {
     /// Push a child lexical scope frame with `span`.
@@ -240,7 +315,7 @@ pub(super) enum ScopeAction<'ast> {
         /// Lexical namespace (variable or function).
         namespace: NamespaceId,
         /// Symbol identifier spelling.
-        name: &'ast str,
+        name: SymbolName<'ast>,
         /// Declaration category.
         category: BindingCategory,
         /// Byte span of the declaring identifier token.
@@ -257,7 +332,7 @@ pub(super) enum ScopeAction<'ast> {
         /// Lexical namespace (variable or function).
         namespace: NamespaceId,
         /// Symbol identifier spelling.
-        name: &'ast str,
+        name: SymbolName<'ast>,
         /// Reference occurrence byte span.
         span: ByteSpan,
         /// Read/write access mode.
@@ -268,7 +343,7 @@ pub(super) enum ScopeAction<'ast> {
     /// Record a reference if already declared in an active scope; otherwise declare the variable.
     RefOrDeclare {
         /// Variable identifier spelling.
-        name: &'ast str,
+        name: SymbolName<'ast>,
         /// Variable token span.
         decl_span: ByteSpan,
         /// Enclosing statement/expression span.
@@ -287,7 +362,7 @@ pub(super) enum ScopeAction<'ast> {
     /// For bare arithmetic `variable_name`: record a read only if `span` was not declared.
     ArithReadIfUndeclared {
         /// Variable identifier spelling.
-        name: &'ast str,
+        name: SymbolName<'ast>,
         /// Variable token span.
         span: ByteSpan,
         /// Built-in status.
@@ -303,7 +378,7 @@ pub(super) struct BashBindings<S> {
     pub(super) anchors: FxHashMap<ByteSpan, BashNode>,
 }
 
-/// Borrowed parsed flat Bash tree bundle passed to `SyntaxTreeViewServicePort::view`.
+/// Borrowed parsed flat Bash tree passed to `SyntaxTreeViewOutboundPort::view`.
 pub(super) struct FlatParseView<'ast> {
     /// Validated flat preorder Bash AST nodes.
     pub(super) nodes: &'ast [FlatBashNode],

@@ -16,7 +16,11 @@ use ryo_ryoql::pattern::types::PatternLibrary;
 
 let tokens = ryo_ryoql::query_tokens::factory::new(Off);
 let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
-let planner = ryo_plan::factory::new(parser, Off);
+let lowerer = ryo_plan::pattern_lower::factory::new(
+    ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
+    Off,
+);
+let planner = ryo_plan::factory::new(parser, lowerer, Off);
 let vocabulary = KindVocabulary {
     grammar: Vec::new(),
     roots: Vec::new(),

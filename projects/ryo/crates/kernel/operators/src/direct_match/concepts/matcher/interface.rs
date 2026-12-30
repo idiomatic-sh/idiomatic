@@ -1,8 +1,9 @@
 //! Contract for the zero-alloc flat register VM structural matcher.
 
-use super::types::{MatchTarget, MatcherScratch, RootTokenCache, TokenRootAnchor};
+use super::types::{MatcherScratch, RootTokenCache, TokenRootAnchor, VmMatchTarget};
 use crate::direct_match::concepts::decision_dag::interface::DagResumeHit;
-use crate::direct_match::schema::{ClauseId, CompiledClause, DirectProgram};
+use crate::direct_match::concepts::vm_ir::schema::ClauseId;
+use crate::direct_match::schema::{CompiledClause, DirectProgram};
 use instrumentation::Instruments;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -23,7 +24,7 @@ pub trait MatcherSessionServicePort<Node> {
     /// Propagates tree or span invariant failures.
     fn match_root(
         &mut self,
-        target: &mut MatchTarget<'_, '_, Node>,
+        target: &mut VmMatchTarget<'_, '_, Node>,
         cid: ClauseId,
         node: Node,
         facts: NodeFacts,
@@ -36,7 +37,7 @@ pub trait MatcherSessionServicePort<Node> {
     /// Propagates tree or span invariant failures.
     fn match_root_resume(
         &mut self,
-        target: &mut MatchTarget<'_, '_, Node>,
+        target: &mut VmMatchTarget<'_, '_, Node>,
         program: &DirectProgram,
         resume: &DagResumeHit<Node>,
         root: Node,
@@ -50,7 +51,7 @@ pub trait MatcherSessionServicePort<Node> {
     /// Propagates tree or span invariant failures.
     fn match_token_root(
         &mut self,
-        target: &mut MatchTarget<'_, '_, Node>,
+        target: &mut VmMatchTarget<'_, '_, Node>,
         cid: ClauseId,
         anchor: TokenRootAnchor<Node>,
         clause: &CompiledClause,
@@ -72,5 +73,5 @@ pub trait MatcherServicePort: Send + Sync {
     fn new_scratch(&self) -> MatcherScratch;
 
     /// Borrow the injected instrumentation kit for per-file session construction.
-    fn kit(&self) -> &Self::Kit;
+    fn matcher_kit(&self) -> &Self::Kit;
 }

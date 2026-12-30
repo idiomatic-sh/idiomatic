@@ -1,213 +1,280 @@
 //! Iterative parsing of `${ ... }` parameter expansions and `$(( ... ))` / `$[ ... ]` arithmetic expansions.
 
+use super::super::constants::{
+    TOK_DOUBLE_RPAREN, TOK_DOUBLE_SLASH, TOK_SLASH_HASH, TOK_SLASH_PERCENT,
+};
 use super::super::schemas;
-use super::super::types::{OpToken, ParseFailure};
-use super::parser::{BashParser, is_ident_cont, is_ident_start, is_special_var};
-use super::parser_assign;
+use super::super::types::{
+    BashAsciiByte, BashBytePos, ByteLen, NodeIdx, OpToken, ParseFailure, PrecLevel, SourcePos,
+};
+use super::parser_core::{self, BashParser};
 use super::parser_frames::{
     ArithExpStyle, ArithFrame, ArithStop, CmdFrame, ExpandPhase, ParseFrame, WordContext, WordFrame,
 };
-use super::parser_word;
 use crate::domain::labels::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use crate::settings::BashVersion;
 use ryo_language::Flag;
 
-/// Start `${ ... }` `Node::Expansion`, scanning optional prefix (`#`/`!`) and variable/subscript target.
-pub(super) fn start_param_expansion(parser: &mut BashParser<'_, '_>) -> Result<(), ParseFailure> {
-    let start = parser.pos_u32();
-    parser.pos = parser.pos.saturating_add(2_usize);
-    let open_e = parser.pos_u32();
-    parser.emit_tok(Token::DollarLBrace, Field::None, start, open_e);
-    let exp_node = parser.alloc_node(Node::Expansion, start, open_e)?;
-    if parser.peek() == b'#' && parser.peek_at(1_usize) != b'}' {
-        let hs = parser.pos_u32();
-        parser.pos = parser.pos.saturating_add(1_usize);
-        parser.emit_tok(Token::Hash, Field::None, hs, parser.pos_u32());
-    } else if parser.peek() == b'!' && parser.peek_at(1_usize) != b'}' {
-        let bs = parser.pos_u32();
-        parser.pos = parser.pos.saturating_add(1_usize);
-        parser.emit_tok(Token::Bang, Field::None, bs, parser.pos_u32());
-    } else {
-        // No prefix operator.
-    }
-    if is_ident_start(parser.peek()) == Flag::Raised {
-        return scan_expansion_ident_target(parser, exp_node);
-    }
-    if is_special_var(parser.peek()) == Flag::Raised {
-        let vs = parser.pos_u32();
-        if parser.peek().is_ascii_digit() {
-            while parser.pos < parser.bytes.len() && parser.peek().is_ascii_digit() {
-                parser.pos = parser.pos.saturating_add(1_usize);
-            }
-        } else {
-            parser.pos = parser.pos.saturating_add(1_usize);
-        }
-        let ve = parser.pos_u32();
-        let svar = parser.alloc_node(Node::SpecialVariableName, vs, ve)?;
-        parser.append_child(exp_node, svar, Field::None)?;
-    }
-    parser.frames.push(ParseFrame::Word(WordFrame::ExpandLoop {
-        exp_node,
-        phase: ExpandPhase::AfterTarget,
-    }));
-    Ok(())
+/// Active quote state for single-loop `${...}` pattern scanning.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PatScanMode {
+    /// Unquoted pattern text.
+    Normal,
+    /// Inside single quotes `'...'`.
+    Single,
+    /// Inside double quotes `"..."`.
+    Double,
 }
 
-/// Scan an identifier or quote-aware `arr[idx]` target inside `${...}`.
-fn scan_expansion_ident_target(
-    parser: &mut BashParser<'_, '_>,
-    exp_node: u32,
-) -> Result<(), ParseFailure> {
-    let vs = parser.pos_u32();
-    parser.pos = parser.pos.saturating_add(1_usize);
-    while parser.pos < parser.bytes.len() && is_ident_cont(parser.peek()) == Flag::Raised {
-        parser.pos = parser.pos.saturating_add(1_usize);
-    }
-    let ve = parser.pos_u32();
-    let var = parser.alloc_node(Node::VariableName, vs, ve)?;
-    if parser.peek() == b'[' {
-        let lb_pos = parser.pos;
-        let lb_s = parser.pos_u32();
-        parser.pos = parser.pos.saturating_add(1_usize);
-        let lb_e = parser.pos_u32();
-        parser.emit_tok(Token::LBracket, Field::None, lb_s, lb_e);
-        let sub = parser.alloc_node(Node::Subscript, vs, lb_e)?;
-        parser.append_child(sub, var, Field::Name)?;
-        parser.append_child(exp_node, sub, Field::None)?;
-        parser.frames.push(ParseFrame::Word(WordFrame::ExpandLoop {
+impl BashParser<'_, '_> {
+    /// Start `${ ... }` `Node::Expansion`, scanning optional prefix (`#`/`!`) and variable/subscript target.
+    pub(super) fn start_param_expansion(&mut self) -> Result<(), ParseFailure> {
+        let start = self.pos_byte();
+        self.pos.0 = self.pos.0.saturating_add(2_usize);
+        let open_e = self.pos_byte();
+        self.emit_tok(Token::DollarLBrace, Field::None, start, open_e);
+        let exp_node = self.alloc_node(Node::Expansion, start, open_e)?;
+        if self.peek().0 == b'#' && self.peek_at(ByteLen(1_usize)).0 != b'}' {
+            let hs = self.pos_byte();
+            self.pos.0 = self.pos.0.saturating_add(1_usize);
+            self.emit_tok(Token::Hash, Field::None, hs, self.pos_byte());
+        } else if self.peek().0 == b'!' && self.peek_at(ByteLen(1_usize)).0 != b'}' {
+            let bs = self.pos_byte();
+            self.pos.0 = self.pos.0.saturating_add(1_usize);
+            self.emit_tok(Token::Bang, Field::None, bs, self.pos_byte());
+        } else {
+            // No prefix operator.
+        }
+        if parser_core::is_ident_start(self.peek()) == Flag::Raised {
+            return self.scan_expansion_ident_target(exp_node);
+        }
+        if parser_core::is_special_var(self.peek()) == Flag::Raised {
+            let vs = self.pos_byte();
+            if self.peek().0.is_ascii_digit() {
+                while self.pos.0 < self.bytes.0.len() && self.peek().0.is_ascii_digit() {
+                    self.pos.0 = self.pos.0.saturating_add(1_usize);
+                }
+            } else {
+                self.pos.0 = self.pos.0.saturating_add(1_usize);
+            }
+            let ve = self.pos_byte();
+            let svar = self.alloc_node(Node::SpecialVariableName, vs, ve)?;
+            self.append_child(exp_node, svar, Field::None)?;
+        }
+        self.frames.push(ParseFrame::Word(WordFrame::ExpandLoop {
             exp_node,
             phase: ExpandPhase::AfterTarget,
         }));
-        let frame_base = parser.frames.len();
-        parser
-            .frames
-            .push(ParseFrame::Cmd(CmdFrame::FinishSubscript { sub_node: sub }));
-        if parser_assign::push_subscript_index(parser, lb_pos)? == Flag::Lowered {
-            parser.frames.truncate(frame_base);
-            parser.skip_hspace();
-            if parser.peek() != b']' {
-                return Err(parser.syntax_err_here());
-            }
-            let rb_s = parser.pos_u32();
-            parser.pos = parser.pos.saturating_add(1_usize);
-            let rb_e = parser.pos_u32();
-            parser.emit_tok(Token::RBracket, Field::None, rb_s, rb_e);
-            parser.set_end(sub, rb_e)?;
-        }
-        return Ok(());
+        Ok(())
     }
-    parser.append_child(exp_node, var, Field::None)?;
-    parser.frames.push(ParseFrame::Word(WordFrame::ExpandLoop {
-        exp_node,
-        phase: ExpandPhase::AfterTarget,
-    }));
-    Ok(())
-}
 
-/// Step `${ ... }` after target, operator, slash-pattern, or slice offset/length.
-pub(super) fn step_expand_loop(
-    parser: &mut BashParser<'_, '_>,
-    exp_node: u32,
-    phase: ExpandPhase,
-) -> Result<(), ParseFailure> {
-    match phase {
-        ExpandPhase::AfterTarget => {
-            if let Some(sub) = parser.values.last().copied()
-                && parser.draft_node(sub)?.kind == Node::Subscript
-                && parser.draft_node(exp_node)?.last_child == sub
-            {
-                let popped = parser.pop_value()?;
-                let s_end = parser.node_end(popped)?;
-                parser.set_end(exp_node, s_end)?;
-            }
-            step_expand_after_target(parser, exp_node)
-        }
-        ExpandPhase::AfterSlashPat => {
-            if let Some(pat) = parser.values.pop() {
-                parser.append_child(exp_node, pat, Field::None)?;
-            }
-            if parser.peek() == b'/' {
-                let ss = parser.pos_u32();
-                parser.pos = parser.pos.saturating_add(1_usize);
-                parser.emit_tok(Token::Slash, Field::Operator, ss, parser.pos_u32());
-                if parser.peek() == b'}' {
-                    return close_expansion(parser, exp_node);
-                }
-                parser.frames.push(ParseFrame::Word(WordFrame::ExpandLoop {
-                    exp_node,
-                    phase: ExpandPhase::ExpectClose,
-                }));
-                parser.frames.push(ParseFrame::Word(WordFrame::ParseWord {
-                    context: WordContext::ExpansionRep,
-                }));
-                return Ok(());
-            }
-            close_expansion(parser, exp_node)
-        }
-        ExpandPhase::AfterSliceOff => {
-            if let Some(off) = parser.values.pop() {
-                parser.append_child(exp_node, off, Field::None)?;
-            }
-            parser.skip_hspace();
-            if parser.peek() == b':' {
-                let cs = parser.pos_u32();
-                parser.pos = parser.pos.saturating_add(1_usize);
-                parser.emit_tok(Token::Colon, Field::Operator, cs, parser.pos_u32());
-                parser.skip_hspace();
-                parser.frames.push(ParseFrame::Word(WordFrame::ExpandLoop {
-                    exp_node,
-                    phase: ExpandPhase::AfterSliceLen,
-                }));
-                if parser.peek() != b'}' {
-                    parser.frames.push(ParseFrame::Arith(ArithFrame::Parse {
-                        stop: ArithStop::ExpansionColonOrBrace,
-                        min_prec: 1_u8,
-                    }));
-                }
-                return Ok(());
-            }
-            close_expansion(parser, exp_node)
-        }
-        ExpandPhase::AfterSliceLen | ExpandPhase::ExpectClose => {
-            if let Some(val) = parser.values.pop() {
-                parser.append_child(exp_node, val, Field::None)?;
-            }
-            close_expansion(parser, exp_node)
-        }
-    }
-}
-
-/// Dispatch the optional parameter expansion operator following the target variable/subscript.
-fn step_expand_after_target(
-    parser: &mut BashParser<'_, '_>,
-    exp_node: u32,
-) -> Result<(), ParseFailure> {
-    if parser.peek() == b'}' {
-        return close_expansion(parser, exp_node);
-    }
-    let op_s = parser.pos_u32();
-    if let ExpOpLen::Matched(len) = match_default_exp_op(parser) {
-        return step_expand_default_op(parser, exp_node, op_s, len);
-    }
-    if matches!(parser.peek(), b'#' | b'%' | b'^' | b',') {
-        return step_expand_pattern_op(parser, exp_node, op_s);
-    }
-    if parser.peek() == b'/' {
-        let (op_tok, op_len) = if parser.starts_with(b"//") == Flag::Raised {
-            (Token::DoubleSlash, 2_usize)
-        } else if parser.starts_with(b"/#") == Flag::Raised
-            || parser.starts_with(b"/%") == Flag::Raised
+    /// Scan an identifier or quote-aware `arr[idx]` target inside `${...}`.
+    fn scan_expansion_ident_target(&mut self, exp_node: NodeIdx) -> Result<(), ParseFailure> {
+        let vs = self.pos_byte();
+        self.pos.0 = self.pos.0.saturating_add(1_usize);
+        while self.pos.0 < self.bytes.0.len()
+            && parser_core::is_ident_cont(self.peek()) == Flag::Raised
         {
-            (Token::ExpOp, 2_usize)
+            self.pos.0 = self.pos.0.saturating_add(1_usize);
+        }
+        let ve = self.pos_byte();
+        let var = self.alloc_node(Node::VariableName, vs, ve)?;
+        if self.peek().0 == b'[' {
+            let lb_pos = self.pos;
+            let lb_s = self.pos_byte();
+            self.pos.0 = self.pos.0.saturating_add(1_usize);
+            let lb_e = self.pos_byte();
+            self.emit_tok(Token::LBracket, Field::None, lb_s, lb_e);
+            let sub = self.alloc_node(Node::Subscript, vs, lb_e)?;
+            self.append_child(sub, var, Field::Name)?;
+            self.append_child(exp_node, sub, Field::None)?;
+            self.frames.push(ParseFrame::Word(WordFrame::ExpandLoop {
+                exp_node,
+                phase: ExpandPhase::AfterTarget,
+            }));
+            let frame_base = self.frames.len();
+            self.frames
+                .push(ParseFrame::Cmd(CmdFrame::FinishSubscript { sub_node: sub }));
+            if self.push_subscript_index(lb_pos)? == Flag::Lowered {
+                self.frames.truncate(frame_base);
+                self.skip_hspace();
+                if self.peek().0 != b']' {
+                    return Err(self.syntax_err_here());
+                }
+                let rb_s = self.pos_byte();
+                self.pos.0 = self.pos.0.saturating_add(1_usize);
+                let rb_e = self.pos_byte();
+                self.emit_tok(Token::RBracket, Field::None, rb_s, rb_e);
+                self.set_end(sub, rb_e)?;
+            }
+            return Ok(());
+        }
+        self.append_child(exp_node, var, Field::None)?;
+        self.frames.push(ParseFrame::Word(WordFrame::ExpandLoop {
+            exp_node,
+            phase: ExpandPhase::AfterTarget,
+        }));
+        Ok(())
+    }
+
+    /// Step `${ ... }` after target, operator, slash-pattern, or slice offset/length.
+    pub(super) fn step_expand_loop(
+        &mut self,
+        exp_node: NodeIdx,
+        phase: ExpandPhase,
+    ) -> Result<(), ParseFailure> {
+        match phase {
+            ExpandPhase::AfterTarget => {
+                if let Some(sub) = self.values.last().copied()
+                    && self.draft_node(sub)?.kind == Node::Subscript
+                    && self.draft_node(exp_node)?.last_child == sub
+                {
+                    let popped = self.pop_value()?;
+                    let s_end = self.node_end(popped)?;
+                    self.set_end(exp_node, s_end)?;
+                }
+                self.dispatch_expand_operator(exp_node)
+            }
+            ExpandPhase::AfterSlashPat => {
+                if let Some(pat) = self.values.pop() {
+                    self.append_child(exp_node, pat, Field::None)?;
+                }
+                if self.peek().0 == b'/' {
+                    let ss = self.pos_byte();
+                    self.pos.0 = self.pos.0.saturating_add(1_usize);
+                    self.emit_tok(Token::Slash, Field::Operator, ss, self.pos_byte());
+                    if self.peek().0 == b'}' {
+                        return self.close_expansion(exp_node);
+                    }
+                    self.frames.push(ParseFrame::Word(WordFrame::ExpandLoop {
+                        exp_node,
+                        phase: ExpandPhase::ExpectClose,
+                    }));
+                    self.frames.push(ParseFrame::Word(WordFrame::ParseWord {
+                        context: WordContext::ExpansionRep,
+                    }));
+                    return Ok(());
+                }
+                self.close_expansion(exp_node)
+            }
+            ExpandPhase::AfterSliceOff => {
+                if let Some(off) = self.values.pop() {
+                    self.append_child(exp_node, off, Field::None)?;
+                }
+                self.skip_hspace();
+                if self.peek().0 == b':' {
+                    let cs = self.pos_byte();
+                    self.pos.0 = self.pos.0.saturating_add(1_usize);
+                    self.emit_tok(Token::Colon, Field::Operator, cs, self.pos_byte());
+                    self.skip_hspace();
+                    self.frames.push(ParseFrame::Word(WordFrame::ExpandLoop {
+                        exp_node,
+                        phase: ExpandPhase::AfterSliceLen,
+                    }));
+                    if self.peek().0 != b'}' {
+                        self.frames.push(ParseFrame::Arith(ArithFrame::Parse {
+                            stop: ArithStop::ExpansionColonOrBrace,
+                            min_prec: PrecLevel(1_u8),
+                        }));
+                    }
+                    return Ok(());
+                }
+                self.close_expansion(exp_node)
+            }
+            ExpandPhase::AfterSliceLen | ExpandPhase::ExpectClose => {
+                if let Some(val) = self.values.pop() {
+                    self.append_child(exp_node, val, Field::None)?;
+                }
+                self.close_expansion(exp_node)
+            }
+        }
+    }
+
+    /// Dispatch the optional parameter expansion operator following the target variable/subscript.
+    pub(super) fn dispatch_expand_operator(
+        &mut self,
+        exp_node: NodeIdx,
+    ) -> Result<(), ParseFailure> {
+        let ch = self.peek().0;
+        if ch == b'}' {
+            return self.close_expansion(exp_node);
+        }
+        let op_s = self.pos_byte();
+        let next = self.peek_at(ByteLen(1_usize)).0;
+        if (ch == b':' && matches!(next, b'-' | b'=' | b'?' | b'+'))
+            || matches!(ch, b'-' | b'=' | b'?' | b'+')
+        {
+            return self.step_expand_default_op(exp_node, op_s, BashAsciiByte(ch));
+        }
+        if matches!(ch, b'#' | b'%' | b'^' | b',') {
+            return self.step_expand_pattern_op(exp_node, op_s);
+        }
+        if ch == b'/' {
+            return self.step_expand_slash_op(exp_node, op_s);
+        }
+        if ch == b':' {
+            self.pos.0 = self.pos.0.saturating_add(1_usize);
+            let op_e = self.pos_byte();
+            self.emit_tok(Token::Colon, Field::Operator, op_s, op_e);
+            self.set_op(
+                exp_node,
+                OpToken::Tok {
+                    kind: Token::Colon,
+                    field: Field::Operator,
+                    start: op_s,
+                    end: op_e,
+                },
+            )?;
+            self.skip_hspace();
+            self.frames.push(ParseFrame::Word(WordFrame::ExpandLoop {
+                exp_node,
+                phase: ExpandPhase::AfterSliceOff,
+            }));
+            if !matches!(self.peek().0, b':' | b'}') {
+                self.frames.push(ParseFrame::Arith(ArithFrame::Parse {
+                    stop: ArithStop::ExpansionColonOrBrace,
+                    min_prec: PrecLevel(1_u8),
+                }));
+            }
+            return Ok(());
+        }
+        if ch == b'@' {
+            return self.step_expand_transform_op(exp_node, op_s);
+        }
+        if ch == b'*' {
+            let start = self.pos_byte();
+            self.pos.0 = self.pos.0.saturating_add(1_usize);
+            self.emit_tok(Token::Star, Field::Operator, start, self.pos_byte());
+            return self.close_expansion(exp_node);
+        }
+        Err(self.syntax_err_here())
+    }
+
+    /// Handle `:-`, `:=`, `:?`, `:+`, `-`, `=`, `?`, `+` inside `${...}`.
+    fn step_expand_default_op(
+        &mut self,
+        exp_node: NodeIdx,
+        op_s: BashBytePos,
+        ch: BashAsciiByte,
+    ) -> Result<(), ParseFailure> {
+        let op_len = if ch.0 == b':' { 2_usize } else { 1_usize };
+        let op_tok = if op_len == 2_usize {
+            Token::ExpOp
         } else {
-            (Token::Slash, 1_usize)
+            match ch.0 {
+                b'-' => Token::Minus,
+                b'=' => Token::Eq,
+                b'?' => Token::Question,
+                b'+' => Token::Plus,
+                _ => Token::ExpOp,
+            }
         };
-        parser.pos = parser.pos.saturating_add(op_len);
-        let op_e = parser.pos_u32();
-        parser.emit_tok(op_tok, Field::Operator, op_s, op_e);
-        parser.set_op(
+        self.pos.0 = self.pos.0.saturating_add(op_len);
+        let op_e = self.pos_byte();
+        self.emit_tok(op_tok, Field::Operator, op_s, op_e);
+        self.set_op(
             exp_node,
             OpToken::Tok {
                 kind: op_tok,
@@ -216,377 +283,312 @@ fn step_expand_after_target(
                 end: op_e,
             },
         )?;
-        return scan_expansion_regex_until(parser, exp_node, b'/', ExpandPhase::AfterSlashPat);
+        if self.peek().0 == b'}' {
+            return self.close_expansion(exp_node);
+        }
+        self.frames.push(ParseFrame::Word(WordFrame::ExpandLoop {
+            exp_node,
+            phase: ExpandPhase::ExpectClose,
+        }));
+        self.frames.push(ParseFrame::Word(WordFrame::ParseWord {
+            context: WordContext::ExpansionVal,
+        }));
+        Ok(())
     }
-    if parser.peek() == b':' {
-        parser.pos = parser.pos.saturating_add(1_usize);
-        let op_e = parser.pos_u32();
-        parser.emit_tok(Token::Colon, Field::Operator, op_s, op_e);
-        parser.set_op(
+
+    /// Handle `#`, `##`, `%`, `%%`, `^`, `^^`, `,`, `,,` inside `${...}`.
+    fn step_expand_pattern_op(
+        &mut self,
+        exp_node: NodeIdx,
+        op_s: BashBytePos,
+    ) -> Result<(), ParseFailure> {
+        let ch = self.peek().0;
+        let doubled = self.peek_at(ByteLen(1_usize)).0 == ch;
+        let op_len = if doubled { 2_usize } else { 1_usize };
+        if matches!(ch, b'^' | b',') && self.version == BashVersion::Bash3 {
+            let err_e = schemas::to_byte_pos(self.pos.0.saturating_add(op_len));
+            return Err(Self::syntax_err_span(op_s, err_e));
+        }
+        let op_tok = match (ch, doubled) {
+            (b'#', true) => Token::DoubleHash,
+            (b'#', false) => Token::Hash,
+            (b'%', true) => Token::DoublePercent,
+            (b'%', false) => Token::Percent,
+            (b'^' | b',', true) => Token::ExpOp,
+            (b'^', false) => Token::Caret,
+            _ => Token::Comma,
+        };
+        self.pos.0 = self.pos.0.saturating_add(op_len);
+        let op_e = self.pos_byte();
+        self.emit_tok(op_tok, Field::Operator, op_s, op_e);
+        self.set_op(
             exp_node,
             OpToken::Tok {
-                kind: Token::Colon,
+                kind: op_tok,
                 field: Field::Operator,
                 start: op_s,
                 end: op_e,
             },
         )?;
-        parser.skip_hspace();
-        parser.frames.push(ParseFrame::Word(WordFrame::ExpandLoop {
+        self.scan_expansion_regex_until(exp_node, BashAsciiByte(b'}'), ExpandPhase::ExpectClose)
+    }
+
+    /// Handle `/`, `//`, `/#`, `/%` pattern substitution operator inside `${...}`.
+    fn step_expand_slash_op(
+        &mut self,
+        exp_node: NodeIdx,
+        op_s: BashBytePos,
+    ) -> Result<(), ParseFailure> {
+        let (op_tok, op_len) = if self.starts_with(TOK_DOUBLE_SLASH) == Flag::Raised {
+            (Token::DoubleSlash, 2_usize)
+        } else if self.starts_with(TOK_SLASH_HASH) == Flag::Raised
+            || self.starts_with(TOK_SLASH_PERCENT) == Flag::Raised
+        {
+            (Token::ExpOp, 2_usize)
+        } else {
+            (Token::Slash, 1_usize)
+        };
+        self.pos.0 = self.pos.0.saturating_add(op_len);
+        let op_e = self.pos_byte();
+        self.emit_tok(op_tok, Field::Operator, op_s, op_e);
+        self.set_op(
             exp_node,
-            phase: ExpandPhase::AfterSliceOff,
-        }));
-        if !matches!(parser.peek(), b':' | b'}') {
-            parser.frames.push(ParseFrame::Arith(ArithFrame::Parse {
-                stop: ArithStop::ExpansionColonOrBrace,
-                min_prec: 1_u8,
+            OpToken::Tok {
+                kind: op_tok,
+                field: Field::Operator,
+                start: op_s,
+                end: op_e,
+            },
+        )?;
+        self.scan_expansion_regex_until(exp_node, BashAsciiByte(b'/'), ExpandPhase::AfterSlashPat)
+    }
+
+    /// Handle `${var@Q|E|P|A|a|U|u|L|K|k}` parameter transformation operator with Bash version checks.
+    fn step_expand_transform_op(
+        &mut self,
+        exp_node: NodeIdx,
+        op_s: BashBytePos,
+    ) -> Result<(), ParseFailure> {
+        let next = self.peek_at(ByteLen(1_usize)).0;
+        if next == b'}' {
+            self.pos.0 = self.pos.0.saturating_add(1_usize);
+            self.emit_tok(Token::At, Field::Operator, op_s, self.pos_byte());
+            return self.close_expansion(exp_node);
+        }
+        if self.version == BashVersion::Bash3 {
+            let err_e =
+                schemas::to_byte_pos(self.pos.0.saturating_add(2_usize).min(self.bytes.0.len()));
+            return Err(Self::syntax_err_span(op_s, err_e));
+        }
+        let valid_for_version = match next {
+            b'Q' | b'E' | b'P' | b'A' | b'a' => Flag::Raised,
+            b'U' | b'u' | b'L' | b'K' | b'k' if self.version == BashVersion::Bash5 => Flag::Raised,
+            _ => Flag::Lowered,
+        };
+        if valid_for_version == Flag::Lowered {
+            let err_e =
+                schemas::to_byte_pos(self.pos.0.saturating_add(2_usize).min(self.bytes.0.len()));
+            return Err(Self::syntax_err_span(op_s, err_e));
+        }
+        self.pos.0 = self.pos.0.saturating_add(1_usize);
+        let at_e = self.pos_byte();
+        self.emit_tok(Token::At, Field::Operator, op_s, at_e);
+        let cs = self.pos_byte();
+        self.pos.0 = self.pos.0.saturating_add(1_usize);
+        self.emit_tok(Token::PunctLex, Field::Operator, cs, self.pos_byte());
+        self.close_expansion(exp_node)
+    }
+
+    /// Scan the pattern inside `${var#pat}`, `${var%pat}`, or `${var/pat/rep}` using a single flat loop.
+    fn scan_expansion_regex_until(
+        &mut self,
+        exp_node: NodeIdx,
+        stop_byte: BashAsciiByte,
+        next_phase: ExpandPhase,
+    ) -> Result<(), ParseFailure> {
+        let first = self.peek().0;
+        if first == b'}' || first == stop_byte.0 {
+            self.frames.push(ParseFrame::Word(WordFrame::ExpandLoop {
+                exp_node,
+                phase: next_phase,
             }));
+            return Ok(());
         }
-        return Ok(());
-    }
-    if parser.peek() == b'@' {
-        return step_expand_transform_op(parser, exp_node, op_s);
-    }
-    if parser.peek() == b'*' {
-        let start = parser.pos_u32();
-        parser.pos = parser.pos.saturating_add(1_usize);
-        parser.emit_tok(Token::Star, Field::Operator, start, parser.pos_u32());
-        return close_expansion(parser, exp_node);
-    }
-    Err(parser.syntax_err_here())
-}
-
-/// Handle `${var@Q|E|P|A|a|U|u|L|K|k}` parameter transformation operator with Bash version checks.
-fn step_expand_transform_op(
-    parser: &mut BashParser<'_, '_>,
-    exp_node: u32,
-    op_s: u32,
-) -> Result<(), ParseFailure> {
-    let next = parser.peek_at(1_usize);
-    if next == b'}' {
-        parser.pos = parser.pos.saturating_add(1_usize);
-        parser.emit_tok(Token::At, Field::Operator, op_s, parser.pos_u32());
-        return close_expansion(parser, exp_node);
-    }
-    if parser.version == BashVersion::Bash3 {
-        let err_e =
-            schemas::to_offset(parser.pos.saturating_add(2_usize).min(parser.bytes.len())).0;
-        return Err(BashParser::syntax_err_span(op_s, err_e));
-    }
-    let valid_for_version = match next {
-        b'Q' | b'E' | b'P' | b'A' | b'a' => Flag::Raised,
-        b'U' | b'u' | b'L' | b'K' | b'k' if parser.version == BashVersion::Bash5 => Flag::Raised,
-        _ => Flag::Lowered,
-    };
-    if valid_for_version == Flag::Lowered {
-        let err_e =
-            schemas::to_offset(parser.pos.saturating_add(2_usize).min(parser.bytes.len())).0;
-        return Err(BashParser::syntax_err_span(op_s, err_e));
-    }
-    parser.pos = parser.pos.saturating_add(1_usize);
-    let at_e = parser.pos_u32();
-    parser.emit_tok(Token::At, Field::Operator, op_s, at_e);
-    let cs = parser.pos_u32();
-    parser.pos = parser.pos.saturating_add(1_usize);
-    parser.emit_tok(Token::PunctLex, Field::Operator, cs, parser.pos_u32());
-    close_expansion(parser, exp_node)
-}
-
-/// Handle `:-`, `:=`, `:?`, `:+`, `-`, `=`, `?`, `+` inside `${...}`.
-fn step_expand_default_op(
-    parser: &mut BashParser<'_, '_>,
-    exp_node: u32,
-    op_s: u32,
-    len: usize,
-) -> Result<(), ParseFailure> {
-    let op_tok = if len == 2_usize {
-        Token::ExpOp
-    } else {
-        match parser.peek() {
-            b'-' => Token::Minus,
-            b'=' => Token::Eq,
-            b'?' => Token::Question,
-            b'+' => Token::Plus,
-            _ => Token::ExpOp,
+        if first == b'"' || first == b'\'' {
+            let mut scan = self.pos.0.saturating_add(1_usize);
+            let mut only_quoted = Flag::Lowered;
+            while scan < self.bytes.0.len() {
+                let byte = self.byte_at(SourcePos(scan)).0;
+                if first == b'"' && byte == b'\\' {
+                    scan = scan.saturating_add(2_usize);
+                    continue;
+                }
+                if byte == first {
+                    let after = self.byte_at(SourcePos(scan.saturating_add(1_usize))).0;
+                    if after == b'}' || after == stop_byte.0 {
+                        only_quoted = Flag::Raised;
+                    }
+                    break;
+                }
+                scan = scan.saturating_add(1_usize);
+            }
+            if only_quoted == Flag::Raised {
+                if first == b'"' {
+                    self.frames.push(ParseFrame::Word(WordFrame::ExpandLoop {
+                        exp_node,
+                        phase: next_phase,
+                    }));
+                    return self.start_double_string();
+                }
+                let raw_str = self.scan_raw_string()?;
+                self.append_child(exp_node, raw_str, Field::None)?;
+                self.frames.push(ParseFrame::Word(WordFrame::ExpandLoop {
+                    exp_node,
+                    phase: next_phase,
+                }));
+                return Ok(());
+            }
         }
-    };
-    parser.pos = parser.pos.saturating_add(len);
-    let op_e = parser.pos_u32();
-    parser.emit_tok(op_tok, Field::Operator, op_s, op_e);
-    parser.set_op(
-        exp_node,
-        OpToken::Tok {
-            kind: op_tok,
-            field: Field::Operator,
-            start: op_s,
-            end: op_e,
-        },
-    )?;
-    if parser.peek() == b'}' {
-        return close_expansion(parser, exp_node);
-    }
-    parser.frames.push(ParseFrame::Word(WordFrame::ExpandLoop {
-        exp_node,
-        phase: ExpandPhase::ExpectClose,
-    }));
-    parser.frames.push(ParseFrame::Word(WordFrame::ParseWord {
-        context: WordContext::ExpansionVal,
-    }));
-    Ok(())
-}
-
-/// Handle `#`, `##`, `%`, `%%`, `^`, `^^`, `,`, `,,` inside `${...}`.
-fn step_expand_pattern_op(
-    parser: &mut BashParser<'_, '_>,
-    exp_node: u32,
-    op_s: u32,
-) -> Result<(), ParseFailure> {
-    let ch = parser.peek();
-    let doubled = parser.peek_at(1_usize) == ch;
-    let op_len = if doubled { 2_usize } else { 1_usize };
-    if matches!(ch, b'^' | b',') && parser.version == BashVersion::Bash3 {
-        let err_e = schemas::to_offset(parser.pos.saturating_add(op_len)).0;
-        return Err(BashParser::syntax_err_span(op_s, err_e));
-    }
-    let op_tok = match (ch, doubled) {
-        (b'#', true) => Token::DoubleHash,
-        (b'#', false) => Token::Hash,
-        (b'%', true) => Token::DoublePercent,
-        (b'%', false) => Token::Percent,
-        (b'^' | b',', true) => Token::ExpOp,
-        (b'^', false) => Token::Caret,
-        _ => Token::Comma,
-    };
-    parser.pos = parser.pos.saturating_add(op_len);
-    let op_e = parser.pos_u32();
-    parser.emit_tok(op_tok, Field::Operator, op_s, op_e);
-    parser.set_op(
-        exp_node,
-        OpToken::Tok {
-            kind: op_tok,
-            field: Field::Operator,
-            start: op_s,
-            end: op_e,
-        },
-    )?;
-    scan_expansion_regex_until(parser, exp_node, b'}', ExpandPhase::ExpectClose)
-}
-
-/// Length of a matched parameter expansion default/alt/assign/error operator.
-enum ExpOpLen {
-    /// No default/alt operator at cursor.
-    Absent,
-    /// Matched operator of `1` or `2` bytes.
-    Matched(usize),
-}
-
-/// Match `:-`, `:=`, `:?`, `:+`, `-`, `=`, `?`, `+` at `parser.pos`.
-fn match_default_exp_op(parser: &BashParser<'_, '_>) -> ExpOpLen {
-    if parser.peek() == b':' && matches!(parser.peek_at(1_usize), b'-' | b'=' | b'?' | b'+') {
-        ExpOpLen::Matched(2_usize)
-    } else if matches!(parser.peek(), b'-' | b'=' | b'?' | b'+') {
-        ExpOpLen::Matched(1_usize)
-    } else {
-        ExpOpLen::Absent
-    }
-}
-
-/// Scan the pattern inside `${var#pat}`, `${var%pat}`, or `${var/pat/rep}`.
-fn scan_expansion_regex_until(
-    parser: &mut BashParser<'_, '_>,
-    exp_node: u32,
-    stop_byte: u8,
-    next_phase: ExpandPhase,
-) -> Result<(), ParseFailure> {
-    if parser.peek() == b'}' || parser.peek() == stop_byte {
-        parser.frames.push(ParseFrame::Word(WordFrame::ExpandLoop {
-            exp_node,
-            phase: next_phase,
-        }));
-        return Ok(());
-    }
-    if parser.peek() == b'"' && is_only_quoted_until(parser, b'"', stop_byte) == Flag::Raised {
-        parser.frames.push(ParseFrame::Word(WordFrame::ExpandLoop {
-            exp_node,
-            phase: next_phase,
-        }));
-        return parser_word::start_double_string(parser);
-    }
-    if parser.peek() == b'\'' && is_only_quoted_until(parser, b'\'', stop_byte) == Flag::Raised {
-        let raw_str = parser_word::scan_raw_string(parser)?;
-        parser.append_child(exp_node, raw_str, Field::None)?;
-        parser.frames.push(ParseFrame::Word(WordFrame::ExpandLoop {
-            exp_node,
-            phase: next_phase,
-        }));
-        return Ok(());
-    }
-    let start = parser.pos_u32();
-    advance_expansion_pattern(parser, stop_byte);
-    let end = parser.pos_u32();
-    if end > start {
-        let reg = parser.alloc_node(Node::Regex, start, end)?;
-        parser.append_child(exp_node, reg, Field::None)?;
-    }
-    parser.frames.push(ParseFrame::Word(WordFrame::ExpandLoop {
-        exp_node,
-        phase: next_phase,
-    }));
-    Ok(())
-}
-
-/// Advance `parser.pos` across an unquoted or mixed-quote pattern inside `${...}` until `}` or `stop_byte`.
-fn advance_expansion_pattern(parser: &mut BashParser<'_, '_>, stop_byte: u8) {
-    let mut brace_depth = 0_usize;
-    let mut paren_depth = 0_usize;
-    while parser.pos < parser.bytes.len() {
-        let byte = parser.peek();
-        if byte == b'\\' && parser.pos.saturating_add(1_usize) < parser.bytes.len() {
-            parser.pos = parser.pos.saturating_add(2_usize);
-        } else if byte == b'\'' {
-            parser.pos = parser.pos.saturating_add(1_usize);
-            while parser.pos < parser.bytes.len() && parser.peek() != b'\'' {
-                parser.pos = parser.pos.saturating_add(1_usize);
-            }
-            if parser.peek() == b'\'' {
-                parser.pos = parser.pos.saturating_add(1_usize);
-            }
-        } else if byte == b'"' {
-            parser.pos = parser.pos.saturating_add(1_usize);
-            while parser.pos < parser.bytes.len() && parser.peek() != b'"' {
-                if parser.peek() == b'\\' && parser.pos.saturating_add(1_usize) < parser.bytes.len()
-                {
-                    parser.pos = parser.pos.saturating_add(2_usize);
-                } else {
-                    parser.pos = parser.pos.saturating_add(1_usize);
+        let start = self.pos_byte();
+        let mut brace_depth = 0_usize;
+        let mut paren_depth = 0_usize;
+        let mut mode = PatScanMode::Normal;
+        while self.pos.0 < self.bytes.0.len() {
+            let byte = self.peek().0;
+            match mode {
+                PatScanMode::Single => {
+                    self.pos.0 = self.pos.0.saturating_add(1_usize);
+                    if byte == b'\'' {
+                        mode = PatScanMode::Normal;
+                    }
+                }
+                PatScanMode::Double => {
+                    if byte == b'\\' && self.pos.0.saturating_add(1_usize) < self.bytes.0.len() {
+                        self.pos.0 = self.pos.0.saturating_add(2_usize);
+                    } else {
+                        self.pos.0 = self.pos.0.saturating_add(1_usize);
+                        if byte == b'"' {
+                            mode = PatScanMode::Normal;
+                        }
+                    }
+                }
+                PatScanMode::Normal => {
+                    if byte == b'\\' && self.pos.0.saturating_add(1_usize) < self.bytes.0.len() {
+                        self.pos.0 = self.pos.0.saturating_add(2_usize);
+                    } else if byte == b'\'' {
+                        self.pos.0 = self.pos.0.saturating_add(1_usize);
+                        mode = PatScanMode::Single;
+                    } else if byte == b'"' {
+                        self.pos.0 = self.pos.0.saturating_add(1_usize);
+                        mode = PatScanMode::Double;
+                    } else if byte == b'{' {
+                        brace_depth = brace_depth.saturating_add(1_usize);
+                        self.pos.0 = self.pos.0.saturating_add(1_usize);
+                    } else if byte == b'}' {
+                        if brace_depth == 0_usize && paren_depth == 0_usize {
+                            break;
+                        }
+                        brace_depth = brace_depth.saturating_sub(1_usize);
+                        self.pos.0 = self.pos.0.saturating_add(1_usize);
+                    } else if byte == b'(' {
+                        paren_depth = paren_depth.saturating_add(1_usize);
+                        self.pos.0 = self.pos.0.saturating_add(1_usize);
+                    } else if byte == b')' && paren_depth > 0_usize {
+                        paren_depth = paren_depth.saturating_sub(1_usize);
+                        self.pos.0 = self.pos.0.saturating_add(1_usize);
+                    } else if brace_depth == 0_usize
+                        && paren_depth == 0_usize
+                        && byte == stop_byte.0
+                    {
+                        break;
+                    } else {
+                        self.pos.0 = self.pos.0.saturating_add(1_usize);
+                    }
                 }
             }
-            if parser.peek() == b'"' {
-                parser.pos = parser.pos.saturating_add(1_usize);
-            }
-        } else if byte == b'{' {
-            brace_depth = brace_depth.saturating_add(1_usize);
-            parser.pos = parser.pos.saturating_add(1_usize);
-        } else if byte == b'}' {
-            if brace_depth == 0_usize && paren_depth == 0_usize {
-                break;
-            }
-            brace_depth = brace_depth.saturating_sub(1_usize);
-            parser.pos = parser.pos.saturating_add(1_usize);
-        } else if byte == b'(' {
-            paren_depth = paren_depth.saturating_add(1_usize);
-            parser.pos = parser.pos.saturating_add(1_usize);
-        } else if byte == b')' && paren_depth > 0_usize {
-            paren_depth = paren_depth.saturating_sub(1_usize);
-            parser.pos = parser.pos.saturating_add(1_usize);
-        } else if brace_depth == 0_usize && paren_depth == 0_usize && byte == stop_byte {
-            break;
-        } else {
-            parser.pos = parser.pos.saturating_add(1_usize);
         }
-    }
-}
-
-/// Check if a quoted segment starting with `quote` ends immediately before `}` or `stop_byte`.
-fn is_only_quoted_until(parser: &BashParser<'_, '_>, quote: u8, stop_byte: u8) -> Flag {
-    let mut scan = parser.pos.saturating_add(1_usize);
-    while scan < parser.bytes.len() {
-        let byte = parser.bytes.get(scan).copied().unwrap_or(0_u8);
-        if quote == b'"' && byte == b'\\' {
-            scan = scan.saturating_add(2_usize);
-            continue;
+        let end = self.pos_byte();
+        if end > start {
+            let reg = self.alloc_node(Node::Regex, start, end)?;
+            self.append_child(exp_node, reg, Field::None)?;
         }
-        if byte == quote {
-            let after = parser
-                .bytes
-                .get(scan.saturating_add(1_usize))
-                .copied()
-                .unwrap_or(0_u8);
-            return if after == b'}' || after == stop_byte {
-                Flag::Raised
-            } else {
-                Flag::Lowered
-            };
-        }
-        scan = scan.saturating_add(1_usize);
-    }
-    Flag::Lowered
-}
-
-/// Close `${ ... }` with `}` and push `exp_node` onto `parser.values`.
-fn close_expansion(parser: &mut BashParser<'_, '_>, exp_node: u32) -> Result<(), ParseFailure> {
-    if parser.peek() != b'}' {
-        return Err(parser.syntax_err_here());
-    }
-    let start = parser.pos_u32();
-    parser.pos = parser.pos.saturating_add(1_usize);
-    let end = parser.pos_u32();
-    parser.emit_tok(Token::RBrace, Field::None, start, end);
-    parser.set_end(exp_node, end)?;
-    parser.values.push(exp_node);
-    Ok(())
-}
-
-/// Step `$(( expr, ... ))` or `$[ expr ]` arithmetic expansion.
-pub(super) fn step_arith_exp_loop(
-    parser: &mut BashParser<'_, '_>,
-    exp_node: u32,
-    style: ArithExpStyle,
-) -> Result<(), ParseFailure> {
-    if let Some(expr) = parser.values.pop() {
-        let e_end = parser.node_end(expr)?;
-        parser.append_child(exp_node, expr, Field::None)?;
-        parser.set_end(exp_node, e_end)?;
-    }
-    if parser.skip_ws_and_newlines_or_pause() == Flag::Raised {
-        parser
-            .frames
-            .push(ParseFrame::Word(WordFrame::ArithExpLoop {
-                exp_node,
-                style,
-            }));
-        parser.frames.push(ParseFrame::Cmd(CmdFrame::FlushHeredocs));
-        return Ok(());
-    }
-    if style == ArithExpStyle::LegacyBracket {
-        if parser.peek() != b']' {
-            return Err(parser.syntax_err_here());
-        }
-        let start = parser.pos_u32();
-        parser.pos = parser.pos.saturating_add(1_usize);
-        let end = parser.pos_u32();
-        parser.emit_tok(Token::RBracket, Field::None, start, end);
-        parser.set_end(exp_node, end)?;
-        parser.values.push(exp_node);
-        return Ok(());
-    }
-    if parser.peek() == b',' {
-        let cs = parser.pos_u32();
-        parser.pos = parser.pos.saturating_add(1_usize);
-        parser.emit_tok(Token::Comma, Field::None, cs, parser.pos_u32());
-        parser
-            .frames
-            .push(ParseFrame::Word(WordFrame::ArithExpLoop {
-                exp_node,
-                style,
-            }));
-        parser.frames.push(ParseFrame::Arith(ArithFrame::Parse {
-            stop: ArithStop::DoubleRParen,
-            min_prec: 1_u8,
+        self.frames.push(ParseFrame::Word(WordFrame::ExpandLoop {
+            exp_node,
+            phase: next_phase,
         }));
-        parser
-            .frames
-            .push(ParseFrame::Cmd(CmdFrame::SkipWsAndNewlines));
-        return Ok(());
+        Ok(())
     }
-    if parser.starts_with(b"))") == Flag::Lowered {
-        return Err(parser.syntax_err_here());
+
+    /// Close `${ ... }` with `}` and push `exp_node` onto `self.values`.
+    fn close_expansion(&mut self, exp_node: NodeIdx) -> Result<(), ParseFailure> {
+        if self.peek().0 != b'}' {
+            return Err(self.syntax_err_here());
+        }
+        let start = self.pos_byte();
+        self.pos.0 = self.pos.0.saturating_add(1_usize);
+        let end = self.pos_byte();
+        self.emit_tok(Token::RBrace, Field::None, start, end);
+        self.set_end(exp_node, end)?;
+        self.values.push(exp_node);
+        Ok(())
     }
-    let start = parser.pos_u32();
-    parser.pos = parser.pos.saturating_add(2_usize);
-    let end = parser.pos_u32();
-    parser.emit_tok(Token::DoubleRParen, Field::None, start, end);
-    parser.set_end(exp_node, end)?;
-    parser.values.push(exp_node);
-    Ok(())
+
+    /// Step `$(( expr, ... ))` or `$[ expr ]` arithmetic expansion.
+    pub(super) fn step_arith_exp_loop(
+        &mut self,
+        exp_node: NodeIdx,
+        style: ArithExpStyle,
+    ) -> Result<(), ParseFailure> {
+        if let Some(expr) = self.values.pop() {
+            let e_end = self.node_end(expr)?;
+            self.append_child(exp_node, expr, Field::None)?;
+            self.set_end(exp_node, e_end)?;
+        }
+        if self.skip_ws_and_newlines_or_pause() == Flag::Raised {
+            self.frames.push(ParseFrame::Word(WordFrame::ArithExpLoop {
+                exp_node,
+                style,
+            }));
+            self.frames.push(ParseFrame::Cmd(CmdFrame::FlushHeredocs));
+            return Ok(());
+        }
+        if style == ArithExpStyle::LegacyBracket {
+            if self.peek().0 != b']' {
+                return Err(self.syntax_err_here());
+            }
+            let start = self.pos_byte();
+            self.pos.0 = self.pos.0.saturating_add(1_usize);
+            let end = self.pos_byte();
+            self.emit_tok(Token::RBracket, Field::None, start, end);
+            self.set_end(exp_node, end)?;
+            self.values.push(exp_node);
+            return Ok(());
+        }
+        if self.peek().0 == b',' {
+            let cs = self.pos_byte();
+            self.pos.0 = self.pos.0.saturating_add(1_usize);
+            self.emit_tok(Token::Comma, Field::None, cs, self.pos_byte());
+            self.frames.push(ParseFrame::Word(WordFrame::ArithExpLoop {
+                exp_node,
+                style,
+            }));
+            self.frames.push(ParseFrame::Arith(ArithFrame::Parse {
+                stop: ArithStop::DoubleRParen,
+                min_prec: PrecLevel(1_u8),
+            }));
+            self.frames
+                .push(ParseFrame::Cmd(CmdFrame::SkipWsAndNewlines));
+            return Ok(());
+        }
+        if self.starts_with(TOK_DOUBLE_RPAREN) == Flag::Lowered {
+            return Err(self.syntax_err_here());
+        }
+        let start = self.pos_byte();
+        self.pos.0 = self.pos.0.saturating_add(2_usize);
+        let end = self.pos_byte();
+        self.emit_tok(Token::DoubleRParen, Field::None, start, end);
+        self.set_end(exp_node, end)?;
+        self.values.push(exp_node);
+        Ok(())
+    }
 }

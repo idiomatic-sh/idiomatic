@@ -1,17 +1,19 @@
 //! Unit tests for `ParameterBindings`, `ExtractPlan`, `ComparePlan`, and `validate_query`.
 
-mod validation_regressions;
-
+use super::concepts::compare_lowerer;
 use super::errors::ComparePlanError;
 use super::factory;
-use super::interface::ComparePlanServicePort as _;
-use super::service::{QueryValidationContext, validate_query_with_capabilities};
+use super::interface::ComparePlanServicePort;
 use super::types::{
-    CompareCellType, CompareEmitAnchor, ComparePredicate, ParameterBindings, RelationColumnSchema,
-    RelationSchema, StageOneMatch,
+    CompareCellType, CompareColumnRef, CompareEmitAnchor, CompareExpr, ComparePredicate,
+    ParamValue, ParameterBindings, RelationColumnSchema, RelationSchema, ScalarEquiDir,
+    StageOneMatch,
 };
-use crate::pattern_plan::types::{MatchValue, StructuralTest};
+use crate::pattern_lower;
+use crate::pattern_plan::concepts::pattern_lowerer;
+use crate::pattern_plan::types::{MatchValue, PatternFault, StructuralTest};
 use instrumentation::Off;
+use ryo_relations::cells::types::Integer;
 use ryo_relations::description::types::{
     BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers, FieldWord,
     KindVocabulary, KindWord, LanguageName, MultiValuedFields, ProviderCapabilities,
@@ -20,6 +22,8 @@ use ryo_relations::description::types::{
 use ryo_ryoql::pattern::types::{ParamDefinition, ParamType, PatternLibrary};
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
+
+mod validation_regressions;
 
 fn test_caps() -> ProviderCapabilities {
     ProviderCapabilities {
@@ -50,10 +54,78 @@ fn test_vocab() -> KindVocabulary {
     }
 }
 
-fn make_planner() -> impl super::interface::ComparePlanServicePort {
+fn make_planner() -> impl ComparePlanServicePort {
     let tokens = ryo_ryoql::query_tokens::factory::new(Off);
     let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
-    factory::new(parser, Off)
+    let pat_lower = pattern_lower::factory::new(pattern_lowerer::factory::new(Off), Off);
+    let lowerer = compare_lowerer::factory::new(pat_lower, Off);
+    factory::new(parser, lowerer, Off)
+}
+
+fn bind_text(bindings: &mut ParameterBindings, name: &str, value: &str) {
+    drop(bindings.0.insert(
+        WordText::from(name),
+        ParamValue::Text(WordText::from(value)),
+    ));
+}
+
+fn bind_number(bindings: &mut ParameterBindings, name: &str, value: i64) {
+    drop(bindings.0.insert(
+        WordText::from(name),
+        ParamValue::Number(Integer::from(value)),
+    ));
+}
+
+fn bind_number_list(bindings: &mut ParameterBindings, name: &str, values: &[i64]) {
+    drop(bindings.0.insert(
+        WordText::from(name),
+        ParamValue::NumberList(values.iter().copied().map(Integer::from).collect()),
+    ));
+}
+
+#[test]
+fn contract() {
+    let planner = make_planner();
+    check(&planner);
+}
+
+fn check(planner: &impl ComparePlanServicePort) {
+    let vocab = test_vocab();
+    let caps = test_caps();
+    let empty = ParameterBindings::empty();
+    let query = "match fn_node: fn_def; emit fn_node;";
+    let validated = planner
+        .validate_query_with_capabilities(query.into(), &vocab, Count(4_usize), &[], &[], caps)
+        .expect("contract validate");
+    assert_eq!(validated.match_clauses, Count(1_usize));
+    let lowered = planner
+        .lower_with_params_and_capabilities(query.into(), &vocab, Count(4_usize), &empty, caps)
+        .expect("contract lower");
+    assert!(lowered.alternatives.is_empty());
+    let query_plan = planner
+        .plan_query_with_capabilities(query.into(), &vocab, Count(4_usize), &[], &empty, caps)
+        .expect("contract plan");
+    assert!(matches!(query_plan.match_plan, StageOneMatch::Present(_)));
+    let left_col = CompareExpr::Column(CompareColumnRef {
+        binding: Count::ZERO,
+        column: Count::ZERO,
+        cell_type: CompareCellType::Text,
+    });
+    let right_col = CompareExpr::Column(CompareColumnRef {
+        binding: Count(1_usize),
+        column: Count::ZERO,
+        cell_type: CompareCellType::Text,
+    });
+    assert_eq!(
+        planner.classify_scalar_equi_pair(&left_col, &right_col, &[Count::ZERO], Count(1_usize)),
+        ScalarEquiDir::LeftProbeRightBuild
+    );
+    assert_eq!(
+        planner
+            .glob_to_regex_source(&WordText::from("src/*.txt"))
+            .as_ref(),
+        "^src/[^/]*\\.txt$"
+    );
 }
 
 #[test]
@@ -74,10 +146,13 @@ fn param_substitution_lowers_to_native_stage_one_tests_and_rejects_errors() {
     ";
 
     let mut bindings = ParameterBindings::empty();
-    bindings.bind_text("prefix", "handle_");
-    bindings.bind_number("min_line", 5_i64);
-    bindings.bind_text_list("allowed", &["handle_a", "handle_b"]);
-    bindings.bind_number_list("counts", &[1_i64, 2_i64]);
+    bind_text(&mut bindings, "prefix", "handle_");
+    bind_number(&mut bindings, "min_line", 5_i64);
+    drop(bindings.0.insert(
+        WordText::from("allowed"),
+        ParamValue::TextList(vec![WordText::from("handle_a"), WordText::from("handle_b")]),
+    ));
+    bind_number_list(&mut bindings, "counts", &[1_i64, 2_i64]);
 
     let caps = test_caps();
     let lower_p = |src: &str, bind: &ParameterBindings| {
@@ -107,7 +182,6 @@ fn param_substitution_lowers_to_native_stage_one_tests_and_rejects_errors() {
         "number param lowered to native integer constant"
     );
 
-    // Missing binding error.
     let empty = ParameterBindings::empty();
     assert!(
         matches!(
@@ -117,9 +191,8 @@ fn param_substitution_lowers_to_native_stage_one_tests_and_rejects_errors() {
         "missing param rejected"
     );
 
-    // Type mismatch error.
     let mut wrong = bindings.clone();
-    wrong.bind_number("prefix", 42_i64);
+    bind_number(&mut wrong, "prefix", 42_i64);
     assert!(
         matches!(
             lower_p(query, &wrong),
@@ -128,7 +201,6 @@ fn param_substitution_lowers_to_native_stage_one_tests_and_rejects_errors() {
         "type mismatch rejected"
     );
 
-    // Undeclared param reference error.
     let undeclared = "match nm: ident where nm.text = $ghost; emit nm;";
     assert!(
         matches!(
@@ -138,10 +210,9 @@ fn param_substitution_lowers_to_native_stage_one_tests_and_rejects_errors() {
         "undeclared param rejected"
     );
 
-    // Duplicate param declaration error.
     let dup = "param lim: number; param lim: number; match nm: ident; emit nm;";
     let mut lim_bind = ParameterBindings::empty();
-    lim_bind.bind_number("lim", 1_i64);
+    bind_number(&mut lim_bind, "lim", 1_i64);
     assert!(
         matches!(
             lower_p(dup, &lim_bind),
@@ -212,8 +283,8 @@ fn plans_stage_one_extract_and_stage_two_compare_with_hosted_schemas() {
     "#;
 
     let mut bindings = ParameterBindings::empty();
-    bindings.bind_number("min_refs", 2_i64);
-    bindings.bind_number_list("allowed_weights", &[1_i64, 2_i64, 3_i64]);
+    bind_number(&mut bindings, "min_refs", 2_i64);
+    bind_number_list(&mut bindings, "allowed_weights", &[1_i64, 2_i64, 3_i64]);
 
     let plan = planner
         .plan_query_with_capabilities(
@@ -292,8 +363,7 @@ fn rejects_conflicting_extract_schemas_for_same_relation() {
 
 #[test]
 fn validate_query_checks_single_and_multi_file_queries_statically() {
-    let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
+    let planner = make_planner();
     let vocab = test_vocab();
     let hosted = vec![RelationSchema {
         name: WordText::from("host.entries"),
@@ -316,18 +386,18 @@ fn validate_query_checks_single_and_multi_file_queries_statically() {
         name: WordText::from("threshold"),
         param_type: ParamType::Number,
     }];
+    let caps = test_caps();
 
-    let ctx = QueryValidationContext {
-        vocabulary: &vocab,
-        node_count: Count(4_usize),
-        hosted_schemas: &hosted,
-        declared_params: &declared,
-        capabilities: test_caps(),
-    };
-
-    // Valid single-file query with declared param.
     let single = "param threshold: number; match fn_node: fn_def where fn_node.line > $threshold; emit fn_node;";
-    let summary_single = validate_query_with_capabilities(&parser, Off, single.into(), &ctx)
+    let summary_single = planner
+        .validate_query_with_capabilities(
+            single.into(),
+            &vocab,
+            Count(4_usize),
+            &hosted,
+            &declared,
+            caps,
+        )
         .expect("single-file query validates");
     assert_eq!(
         summary_single.match_clauses,
@@ -340,13 +410,20 @@ fn validate_query_checks_single_and_multi_file_queries_statically() {
         "no compare clauses"
     );
 
-    // Valid hosted compare query with implicit emit anchor.
     let multi = r#"
         param threshold: number;
         compare item in "host.entries" where item.score >= $threshold;
         emit item (score = item.score);
     "#;
-    let summary_multi = validate_query_with_capabilities(&parser, Off, multi.into(), &ctx)
+    let summary_multi = planner
+        .validate_query_with_capabilities(
+            multi.into(),
+            &vocab,
+            Count(4_usize),
+            &hosted,
+            &declared,
+            caps,
+        )
         .expect("multi-file query validates");
     assert_eq!(
         summary_multi.compare_clauses,
@@ -359,21 +436,33 @@ fn validate_query_checks_single_and_multi_file_queries_statically() {
         "referenced relation tracked"
     );
 
-    // Unknown column in compare is rejected statically without opening any file.
     let bad_col = r#"compare item in "host.entries" where item.missing = 1; emit item;"#;
     assert!(
         matches!(
-            validate_query_with_capabilities(&parser, Off, bad_col.into(), &ctx),
+            planner.validate_query_with_capabilities(
+                bad_col.into(),
+                &vocab,
+                Count(4_usize),
+                &hosted,
+                &declared,
+                caps,
+            ),
             Err(ComparePlanError::UnknownColumn(col)) if col.as_ref() == "missing"
         ),
         "unknown column rejected"
     );
 
-    // Param type mismatch against declared_params is rejected statically.
     let bad_param = r#"param threshold: text; compare item in "host.entries" where item.key = $threshold; emit item;"#;
     assert!(
         matches!(
-            validate_query_with_capabilities(&parser, Off, bad_param.into(), &ctx),
+            planner.validate_query_with_capabilities(
+                bad_param.into(),
+                &vocab,
+                Count(4_usize),
+                &hosted,
+                &declared,
+                caps,
+            ),
             Err(ComparePlanError::ParamTypeMismatch(name)) if name.as_ref() == "threshold"
         ),
         "param type mismatch rejected against declared_params"
@@ -386,7 +475,6 @@ fn extract_rejects_regex_on_compound_node_and_allows_lexical_token() {
     let vocab = test_vocab();
     let empty = ParameterBindings::empty();
 
-    // R2-P0-09: count_matches on compound AST node `.text` MUST be rejected in extract columns.
     let bad_node_regex = "
         match fn_node: fn_def;
         extract funcs (hits = count_matches(fn_node.text, \"x\"));
@@ -401,14 +489,11 @@ fn extract_rejects_regex_on_compound_node_and_allows_lexical_token() {
                 &empty,
                 test_caps(),
             ),
-            Err(ComparePlanError::Pattern(
-                crate::pattern_plan::types::PatternFault::Element
-            ))
+            Err(ComparePlanError::Pattern(PatternFault::Element))
         ),
         "compound AST node text regex rejected in extract column"
     );
 
-    // Lexical token `.text` IS allowed in extract columns (`token tok` -> MatchElement::Token).
     let good_tok_regex = "
         match t: token tok;
         extract toks (hits = count_matches(t.text, \"x\"));
@@ -432,7 +517,6 @@ fn extract_reserves_files_and_rejects_unsupported_window_projection() {
     let vocab = test_vocab();
     let empty = ParameterBindings::empty();
 
-    // R2-P0-13: built-in `files` relation cannot be clobbered by `extract files(...)`.
     let clobber_files = "
         match fn_node: fn_def;
         extract files (loc = fn_node.span);
@@ -452,7 +536,6 @@ fn extract_reserves_files_and_rejects_unsupported_window_projection() {
         "extract files(...) rejected cleanly"
     );
 
-    // R2-P0-14: window/stream expression in projection column rejected at plan time.
     let win_projection = "
         match fn_node: fn_def;
         extract funcs (cnt = count_in_file(fn_node.text));
@@ -506,20 +589,11 @@ fn two_row_hosted_schemas() -> Vec<RelationSchema> {
 
 #[test]
 fn validate_query_checks_declarations_and_cancelling_join_keys() {
-    let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
+    let planner = make_planner();
     let vocab = test_vocab();
     let hosted = two_row_hosted_schemas();
+    let caps = test_caps();
 
-    let ctx = QueryValidationContext {
-        vocabulary: &vocab,
-        node_count: Count(4_usize),
-        hosted_schemas: &hosted,
-        declared_params: &[],
-        capabilities: test_caps(),
-    };
-
-    // R2-P1-10: duplicate const declaration in compare-only query rejected by validate_query_with_capabilities.
     let dup_const = r#"
         const A = ["x"];
         const A = ["y"];
@@ -528,15 +602,19 @@ fn validate_query_checks_declarations_and_cancelling_join_keys() {
     "#;
     assert!(
         matches!(
-            validate_query_with_capabilities(&parser, Off, dup_const.into(), &ctx),
-            Err(ComparePlanError::Pattern(
-                crate::pattern_plan::types::PatternFault::Duplicate(_)
-            ))
+            planner.validate_query_with_capabilities(
+                dup_const.into(),
+                &vocab,
+                Count(4_usize),
+                &hosted,
+                &[],
+                caps,
+            ),
+            Err(ComparePlanError::Pattern(PatternFault::Duplicate(_)))
         ),
         "duplicate const rejected in compare-only validate_query_with_capabilities"
     );
 
-    // R2-P1-10: duplicate const declaration in extract-only query rejected by validate_query_with_capabilities.
     let dup_extract_const = r#"
         const A = ["x"];
         const A = ["y"];
@@ -545,34 +623,51 @@ fn validate_query_checks_declarations_and_cancelling_join_keys() {
     "#;
     assert!(
         matches!(
-            validate_query_with_capabilities(&parser, Off, dup_extract_const.into(), &ctx),
-            Err(ComparePlanError::Pattern(
-                crate::pattern_plan::types::PatternFault::Duplicate(_)
-            ))
+            planner.validate_query_with_capabilities(
+                dup_extract_const.into(),
+                &vocab,
+                Count(4_usize),
+                &hosted,
+                &[],
+                caps,
+            ),
+            Err(ComparePlanError::Pattern(PatternFault::Duplicate(_)))
         ),
         "duplicate const rejected in extract-only validate_query_with_capabilities"
     );
 
-    // R2-P0-11 + R2-P1-10: algebraically cancelling join key rejected by validate_query_with_capabilities.
     let cancelling = "
         compare a in left_rows, b in right_rows
         where a.val - a.val = b.val - b.val;
         emit a.file;
     ";
     assert_eq!(
-        validate_query_with_capabilities(&parser, Off, cancelling.into(), &ctx),
+        planner.validate_query_with_capabilities(
+            cancelling.into(),
+            &vocab,
+            Count(4_usize),
+            &hosted,
+            &[],
+            caps,
+        ),
         Err(ComparePlanError::UnboundedJoin),
         "cancelling join key rejected by validate_query_with_capabilities"
     );
 
-    // R2-P1-10: disconnected join rejected by validate_query_with_capabilities (never accepted if Stage-2 rejects).
     let disconnected = "
         compare a in left_rows, b in right_rows
         where a.val < b.val;
         emit a.file;
     ";
     assert_eq!(
-        validate_query_with_capabilities(&parser, Off, disconnected.into(), &ctx),
+        planner.validate_query_with_capabilities(
+            disconnected.into(),
+            &vocab,
+            Count(4_usize),
+            &hosted,
+            &[],
+            caps,
+        ),
         Err(ComparePlanError::UnboundedJoin),
         "disconnected non-equi join rejected by validate_query_with_capabilities"
     );

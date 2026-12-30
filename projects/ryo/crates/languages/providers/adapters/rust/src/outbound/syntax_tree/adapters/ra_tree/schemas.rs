@@ -1,6 +1,6 @@
 //! Pure Rust wire-shape conversions between `ra_ap_syntax` and the domain vocabulary.
 
-use super::types::GreenView;
+use super::types::{GreenChild, GreenView, NameRefToken};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Kind, LexemeText, Repaired};
@@ -9,34 +9,11 @@ use ra_ap_syntax::{NodeOrToken, SyntaxKind};
 use ryo_language::author::types::ValidatedSource;
 use ryo_language::{ByteSpan, Count, Flag, Offset};
 
-/// Borrowed direct child yielded while stepping through a Rowan green node.
-#[derive(Clone, Copy)]
-pub(super) enum GreenChild<'ast> {
-    /// Direct child grammar production.
-    Node {
-        /// Borrowed child green node view.
-        green: GreenView<'ast>,
-        /// Exact source byte length of the child node.
-        len: Offset,
-    },
-    /// Direct child lexical token.
-    Token {
-        /// Raw Rowan syntax kind of the token.
-        kind: SyntaxKind,
-        /// Exact source byte length of the token.
-        len: Offset,
-        /// Borrowed token text slice.
-        text: LexemeText<'ast>,
-    },
-}
-
-impl GreenChild<'_> {
-    /// Exact source byte length of this direct child element.
-    #[inline]
-    pub(super) const fn len(self) -> Offset {
-        match self {
-            Self::Node { len, .. } | Self::Token { len, .. } => len,
-        }
+/// Exact source byte length of one direct Rowan green child element.
+#[inline]
+pub(super) const fn green_child_len(child: GreenChild<'_>) -> Offset {
+    match child {
+        GreenChild::Node { len, .. } | GreenChild::Token { len, .. } => len,
     }
 }
 
@@ -56,6 +33,32 @@ pub(super) fn green_children(
             text: LexemeText(tok.text()),
         },
     })
+}
+
+/// Convert a validated `u32` byte offset into `usize`.
+#[inline]
+pub(super) fn u32_to_usize(value: u32) -> usize {
+    if let Ok(wide) = usize::try_from(value) {
+        return wide;
+    }
+    assert!(
+        usize::try_from(value).is_ok(),
+        "Rust u32 offset {value} does not fit in usize"
+    );
+    std::process::abort()
+}
+
+/// Convert a validated `usize` source byte offset or length into `u32`.
+#[inline]
+pub(super) fn usize_to_u32(value: usize) -> u32 {
+    if let Ok(narrow) = u32::try_from(value) {
+        return narrow;
+    }
+    assert!(
+        u32::try_from(value).is_ok(),
+        "Rust byte length {value} exceeded u32::MAX despite open_tree length check"
+    );
+    std::process::abort()
 }
 
 /// Wire-shape wrapper around a `ra_ap_syntax::SyntaxKind`.
@@ -436,7 +439,7 @@ impl<'a> From<RepairedSourceSchema<'_, 'a>> for Repaired<'a> {
             schema.source,
             ByteSpan {
                 start: Offset::from(0),
-                end: Offset::from(u32::try_from(usize::from(schema.length)).unwrap_or(u32::MAX)),
+                end: Offset::from(usize_to_u32(usize::from(schema.length))),
             },
         )
             .into()
@@ -476,24 +479,6 @@ pub(super) fn has_syntax_error(root: GreenView<'_>) -> Flag {
     Flag::Lowered
 }
 
-/// Identifier or keyword token extracted directly from a `NAME_REF` green node.
-#[derive(Clone, Copy)]
-pub(super) enum NameRefToken<'a> {
-    /// No identifier or keyword token found inside the `NAME_REF` node.
-    Absent,
-    /// Matched identifier or keyword token with its relative byte offset and length.
-    Found {
-        /// Token text slice borrowed from the green tree.
-        text: &'a str,
-        /// `ra_ap_syntax::SyntaxKind` of the matched token.
-        kind: SyntaxKind,
-        /// Byte offset from the start of the `NAME_REF` node.
-        offset: u32,
-        /// Byte length of the matched token.
-        len: u32,
-    },
-}
-
 /// Extract the direct identifier or path-keyword token inside one `NAME_REF` green node.
 pub(super) fn name_ref_token(node: GreenView<'_>) -> NameRefToken<'_> {
     let mut offset = 0_u32;
@@ -510,10 +495,10 @@ pub(super) fn name_ref_token(node: GreenView<'_>) -> NameRefToken<'_> {
                     | SyntaxKind::CRATE_KW
             ) {
                 return NameRefToken::Found {
-                    text: tok.text(),
+                    text: LexemeText(tok.text()),
                     kind,
-                    offset,
-                    len,
+                    offset: Offset::from(offset),
+                    len: Offset::from(len),
                 };
             }
         }

@@ -17,6 +17,7 @@ pub(crate) use fixtures::generate_synthetic_torture_fixtures;
 use scaling::{run_high_hit_warm_cache_gate, run_parallel_scaling_gate};
 use serde::Deserialize;
 use std::env;
+use std::fmt::{self, Write as _};
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -38,6 +39,7 @@ const SMALL_FILE_MAX_MB: f64 = 1.0;
 const SMALL_FILE_MAX_RSS_MB: f64 = 200.0;
 const LARGE_FILE_MIN_MB: f64 = 5.0;
 const LARGE_FILE_MAX_RSS_RATIO: f64 = 20.0;
+const SCRATCH_RETAIN_CAP: usize = 4_096;
 
 /// Raw JSON summary emitted on stdout by a child `e2e-shootout --profile-stages` run.
 #[derive(Debug, Deserialize)]
@@ -121,44 +123,50 @@ pub(crate) fn run_child_with_timeout(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|err| format!("failed to spawn {}: {err}", binary.display()))?;
+        .map_err(|err| {
+            let mut msg = "failed to spawn ".to_owned();
+            write!(&mut msg, "{}: {err}", binary.display()).unwrap_or(());
+            msg
+        })?;
 
     let mut stdout_pipe = child
         .stdout
         .take()
-        .ok_or_else(|| String::from("missing piped child stdout"))?;
+        .ok_or_else(|| "missing piped child stdout".to_owned())?;
     let mut stderr_pipe = child
         .stderr
         .take()
-        .ok_or_else(|| String::from("missing piped child stderr"))?;
+        .ok_or_else(|| "missing piped child stderr".to_owned())?;
 
     let stdout_handle = thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout_pipe.read_to_end(&mut buf);
+        let mut buf: Vec<u8> = Vec::default();
+        drop(stdout_pipe.read_to_end(&mut buf));
         String::from_utf8_lossy(&buf).into_owned()
     });
     let stderr_handle = thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stderr_pipe.read_to_end(&mut buf);
+        let mut buf: Vec<u8> = Vec::default();
+        drop(stderr_pipe.read_to_end(&mut buf));
         String::from_utf8_lossy(&buf).into_owned()
     });
 
     let start = Instant::now();
+    let mut wait_err = "wait failed for ".to_owned();
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
             Ok(None) => {
                 if start.elapsed() >= timeout {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    drop(child.kill());
+                    drop(child.wait());
                     break None;
                 }
                 thread::sleep(Duration::from_millis(10));
             }
             Err(err) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("wait failed for {}: {err}", binary.display()));
+                drop(child.kill());
+                drop(child.wait());
+                write!(&mut wait_err, "{}: {err}", binary.display()).unwrap_or(());
+                return Err(wait_err);
             }
         }
     };
@@ -178,13 +186,19 @@ pub(crate) fn run_child_with_timeout(
 
 /// Extract the final JSON summary object line from child stdout.
 pub(crate) fn parse_child_metrics(stdout: &str) -> Result<TortureChildMetrics, String> {
-    let line = stdout
-        .lines()
-        .rev()
-        .find(|line| line.trim_start().starts_with('{'))
-        .ok_or_else(|| String::from("no_json"))?;
-    let metrics = serde_json::from_str::<TortureChildMetrics>(line.trim())
-        .map_err(|err| format!("bad_json:{err}"))?;
+    let mut json_line = None;
+    for line in stdout.lines().rev() {
+        if line.trim_start().starts_with('{') {
+            json_line = Some(line.trim());
+            break;
+        }
+    }
+    let line = json_line.ok_or_else(|| "no_json".to_owned())?;
+    let metrics = serde_json::from_str::<TortureChildMetrics>(line).map_err(|err| {
+        let mut msg = "bad_json:".to_owned();
+        write!(&mut msg, "{err}").unwrap_or(());
+        msg
+    })?;
     if !metrics.wall_ms.is_finite()
         || metrics.wall_ms < 0.0
         || !metrics.proc_wall_s.is_finite()
@@ -192,7 +206,7 @@ pub(crate) fn parse_child_metrics(stdout: &str) -> Result<TortureChildMetrics, S
         || !metrics.peak_rss_mb.is_finite()
         || metrics.peak_rss_mb < 0.0
     {
-        return Err(String::from("bad_json:non_finite_or_negative_metrics"));
+        return Err("bad_json:non_finite_or_negative_metrics".to_owned());
     }
     Ok(metrics)
 }
@@ -225,38 +239,58 @@ fn parse_torture_cli(args: &[String]) -> Result<TortureCli, String> {
         timeout_secs: DEFAULT_TIMEOUT_SECS,
     };
 
+    let mut err_buf = String::with_capacity(96);
     let mut i = 0;
     while i < args.len() {
         let arg = args[i].as_str();
-        let next = |idx: &mut usize| -> Result<String, String> {
-            *idx += 1;
-            args.get(*idx)
-                .cloned()
-                .ok_or_else(|| format!("missing value for {arg}"))
-        };
         match arg {
             "--enforce" => cli.enforce = true,
             "--skip-linearity" => cli.skip_linearity = true,
             "--skip-real" => cli.skip_real = true,
             "--with-edge-gate" => cli.with_edge_gate = true,
             "--no-edge-gate" | "--skip-edge-gate" => cli.with_edge_gate = false,
-            "--corpora" => cli.corpora = PathBuf::from(next(&mut i)?),
+            "--corpora" => {
+                i += 1;
+                let Some(val) = args.get(i) else {
+                    write!(&mut err_buf, "missing value for {arg}").unwrap_or(());
+                    return Err(err_buf);
+                };
+                cli.corpora = PathBuf::from(val);
+            }
             "--scale" => {
-                let raw = next(&mut i)?;
-                cli.scale = raw
-                    .parse::<f64>()
-                    .map_err(|err| format!("invalid --scale {raw}: {err}"))?;
-                if !cli.scale.is_finite() || cli.scale <= 0.0 {
-                    return Err(format!("--scale must be positive (got {raw})"));
+                i += 1;
+                let Some(raw) = args.get(i) else {
+                    write!(&mut err_buf, "missing value for {arg}").unwrap_or(());
+                    return Err(err_buf);
+                };
+                match raw.parse::<f64>() {
+                    Ok(val) if val.is_finite() && val > 0.0 => cli.scale = val,
+                    Ok(_) => {
+                        write!(&mut err_buf, "--scale must be positive (got {raw})").unwrap_or(());
+                        return Err(err_buf);
+                    }
+                    Err(err) => {
+                        write!(&mut err_buf, "invalid --scale {raw}: {err}").unwrap_or(());
+                        return Err(err_buf);
+                    }
                 }
             }
             "--timeout" => {
-                let raw = next(&mut i)?;
-                cli.timeout_secs = raw
-                    .parse::<u64>()
-                    .map_err(|err| format!("invalid --timeout {raw}: {err}"))?;
-                if cli.timeout_secs == 0 {
-                    return Err(String::from("--timeout must be >= 1"));
+                i += 1;
+                let Some(raw) = args.get(i) else {
+                    write!(&mut err_buf, "missing value for {arg}").unwrap_or(());
+                    return Err(err_buf);
+                };
+                match raw.parse::<u64>() {
+                    Ok(0) => {
+                        err_buf.push_str("--timeout must be >= 1");
+                        return Err(err_buf);
+                    }
+                    Ok(val) => cli.timeout_secs = val,
+                    Err(err) => {
+                        write!(&mut err_buf, "invalid --timeout {raw}: {err}").unwrap_or(());
+                        return Err(err_buf);
+                    }
                 }
             }
             "--help" | "-h" => {
@@ -265,154 +299,448 @@ fn parse_torture_cli(args: &[String]) -> Result<TortureCli, String> {
                 );
                 std::process::exit(0);
             }
-            other => return Err(format!("unknown torture argument: {other}")),
+            other => {
+                write!(&mut err_buf, "unknown torture argument: {other}").unwrap_or(());
+                return Err(err_buf);
+            }
         }
         i += 1;
     }
     Ok(cli)
 }
 
-fn run_single_file_case(
-    binary: &Path,
-    mode: &str,
-    repo_root: &Path,
-    rel_file: &str,
-    list_file: &Path,
-    timeout: Duration,
-    expected_references: Option<(&fixtures::LinearitySpec, usize)>,
-) -> Result<Result<TortureChildMetrics, String>, String> {
-    fs::write(list_file, format!("{rel_file}\n"))
-        .map_err(|err| format!("failed to write {}: {err}", list_file.display()))?;
-    let mut args = vec![
-        String::from("--mode"),
-        mode.to_owned(),
-        String::from("--repo-root"),
-        repo_root.display().to_string(),
-        String::from("--files-list"),
-        list_file.display().to_string(),
-        String::from("--workers"),
-        String::from("1"),
-        String::from("--profile-stages"),
-    ];
-    let dump = list_file.with_extension("jsonl");
-    if expected_references.is_some() {
-        args.push(String::from("--dump-jsonl"));
-        args.push(dump.display().to_string());
+enum SingleFileOutcome {
+    Metrics(TortureChildMetrics),
+    TimedOut,
+    ExitCode(i32),
+    VerifyFailed(String),
+    BadMetrics(String),
+}
+
+impl fmt::Display for SingleFileOutcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Metrics(_) => f.write_str("ok"),
+            Self::TimedOut => f.write_str("TIMEOUT"),
+            Self::ExitCode(rc) => write!(f, "ERR:{rc}"),
+            Self::VerifyFailed(err) => f.write_str(err),
+            Self::BadMetrics(err) => write!(f, "ERR:{err}"),
+        }
     }
-    match run_child_with_timeout(binary, &args, timeout)? {
-        ChildOutcome::TimedOut => Ok(Err(String::from("TIMEOUT"))),
-        ChildOutcome::Finished { rc, stdout, .. } => {
-            if rc != 0 {
-                return Ok(Err(format!("ERR:{rc}")));
+}
+
+enum SuiteFlag {
+    MissingCorpus {
+        label: &'static str,
+        mode: &'static str,
+        full_path: PathBuf,
+    },
+    Timeout {
+        label: &'static str,
+        mode: &'static str,
+        timeout_secs: u64,
+    },
+    ExitErr {
+        label: &'static str,
+        mode: &'static str,
+        outcome: SingleFileOutcome,
+    },
+    ZeroRules {
+        label: &'static str,
+        mode: &'static str,
+    },
+    ZeroEval {
+        label: &'static str,
+        mode: &'static str,
+    },
+    Refused {
+        label: &'static str,
+        mode: &'static str,
+        refused_files: usize,
+        refused_error: Option<String>,
+    },
+    LowMbps {
+        label: &'static str,
+        mode: &'static str,
+        mbps: f64,
+        sz_mb: f64,
+        run_ms: f64,
+    },
+    LowSynthMbps {
+        label: &'static str,
+        mode: &'static str,
+        mbps: f64,
+        sz_mb: f64,
+        run_ms: f64,
+    },
+    HighSmallRss {
+        label: &'static str,
+        mode: &'static str,
+        rss: f64,
+        sz_mb: f64,
+    },
+    HighRss {
+        label: &'static str,
+        mode: &'static str,
+        rss: f64,
+        sz_mb: f64,
+    },
+    AllocThrash {
+        label: &'static str,
+        mode: &'static str,
+        ratio: f64,
+        total_alloc_bytes: u64,
+        source_bytes: u64,
+    },
+    LinearityInvalid {
+        shape: &'static str,
+        mode: &'static str,
+        scale_tag: &'static str,
+        rules: usize,
+        eval: usize,
+        refused: usize,
+    },
+    NonLinear {
+        shape: &'static str,
+        mode: &'static str,
+        n_small: usize,
+        t1: f64,
+        n_large: usize,
+        t4: f64,
+        ratio: f64,
+    },
+    LinearityFailed {
+        shape: &'static str,
+        mode: &'static str,
+        r1: SingleFileOutcome,
+        r4: SingleFileOutcome,
+    },
+}
+
+impl fmt::Display for SuiteFlag {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingCorpus {
+                label,
+                mode,
+                full_path,
+            } => write!(
+                f,
+                "MISSING_CORPUS: {label} ({mode}) not found at {}",
+                full_path.display()
+            ),
+            Self::Timeout {
+                label,
+                mode,
+                timeout_secs,
+            } => write!(f, "TIMEOUT: {label} ({mode}) exceeded {timeout_secs}s"),
+            Self::ExitErr {
+                label,
+                mode,
+                outcome,
+            } => match outcome {
+                SingleFileOutcome::ExitCode(rc) => {
+                    write!(f, "ERR: {label} ({mode}) exited rc={rc}")
+                }
+                SingleFileOutcome::BadMetrics(err) | SingleFileOutcome::VerifyFailed(err) => {
+                    write!(f, "ERR: {label} ({mode}) exited rc={err}")
+                }
+                other => write!(f, "ERR: {label} ({mode}) exited rc={other}"),
+            },
+            Self::ZeroRules { label, mode } => {
+                write!(f, "ZERO_RULES: {label} ({mode}) loaded 0 rules")
             }
-            if let Some((spec, n)) = expected_references {
-                let input = (spec.generator)(n);
-                let output = fs::File::open(dump).map_err(|e| e.to_string())?;
-                if let Err(error) = fixtures::verify_references(
-                    &input,
-                    std::io::BufReader::new(output),
-                    spec.references,
-                    n,
-                ) {
-                    return Ok(Err(error));
+            Self::ZeroEval { label, mode } => {
+                write!(f, "ZERO_EVAL: {label} ({mode}) evaluated 0 files")
+            }
+            Self::Refused {
+                label,
+                mode,
+                refused_files,
+                refused_error,
+            } => write!(
+                f,
+                "REFUSED: {label} ({mode}) refused {refused_files} file(s): {refused_error:?}"
+            ),
+            Self::LowMbps {
+                label,
+                mode,
+                mbps,
+                sz_mb,
+                run_ms,
+            } => write!(
+                f,
+                "LOW_MBPS: {label} ({mode}) {mbps:.2} MB/s < {REAL_MIN_MBPS:.1} MB/s (size={sz_mb:.2} MB, run={run_ms:.1} ms)"
+            ),
+            Self::LowSynthMbps {
+                label,
+                mode,
+                mbps,
+                sz_mb,
+                run_ms,
+            } => write!(
+                f,
+                "LOW_SYNTH_MBPS: {label} ({mode}) {mbps:.2} MB/s < {SYNTH_MIN_MBPS:.2} MB/s (size={sz_mb:.2} MB, run={run_ms:.1} ms)"
+            ),
+            Self::HighSmallRss {
+                label,
+                mode,
+                rss,
+                sz_mb,
+            } => write!(
+                f,
+                "HIGH_SMALL_RSS: {label} ({mode}) {rss:.1} MB > {SMALL_FILE_MAX_RSS_MB:.1} MB (size={sz_mb:.2} MB)"
+            ),
+            Self::HighRss {
+                label,
+                mode,
+                rss,
+                sz_mb,
+            } => write!(
+                f,
+                "HIGH_RSS: {label} ({mode}) {:.1}x > {LARGE_FILE_MAX_RSS_RATIO:.1}x (rss={rss:.1} MB, size={sz_mb:.2} MB)",
+                rss / sz_mb
+            ),
+            Self::AllocThrash {
+                label,
+                mode,
+                ratio,
+                total_alloc_bytes,
+                source_bytes,
+            } => write!(
+                f,
+                "ALLOC_THRASH: {label} ({mode}) {ratio:.1}x alloc_bytes/source_bytes > ceiling {SYNTH_MAX_ALLOC_BYTES_PER_SOURCE_BYTE:.1}x (alloc_bytes={total_alloc_bytes}, source_bytes={source_bytes})"
+            ),
+            Self::LinearityInvalid {
+                shape,
+                mode,
+                scale_tag,
+                rules,
+                eval,
+                refused,
+            } => write!(
+                f,
+                "ERR: linearity/{shape} ({mode}) {scale_tag} workload invalid (rules={rules}, eval={eval}, refused={refused})"
+            ),
+            Self::NonLinear {
+                shape,
+                mode,
+                n_small,
+                t1,
+                n_large,
+                t4,
+                ratio,
+            } => write!(
+                f,
+                "NON-LINEAR: {shape} ({mode}) t({n_small})={t1:.1}ms, t({n_large})={t4:.1}ms, ratio={ratio:.2}x > {LINEARITY_MAX_RATIO:.1}x"
+            ),
+            Self::LinearityFailed {
+                shape,
+                mode,
+                r1,
+                r4,
+            } => write!(
+                f,
+                "ERR: linearity/{shape} ({mode}) failed (1x={r1}, 4x={r4})"
+            ),
+        }
+    }
+}
+
+struct SingleFileRunner {
+    binary: PathBuf,
+    timeout: Duration,
+    timeout_secs: u64,
+    skip_real: bool,
+    args: Vec<String>,
+    list_buf: String,
+    list_name_buf: String,
+    mbps_buf: String,
+    flags: Vec<SuiteFlag>,
+}
+
+impl SingleFileRunner {
+    fn new(binary: PathBuf, timeout_secs: u64, skip_real: bool) -> Self {
+        let args = vec![
+            String::from("--mode"),
+            String::with_capacity(32),
+            String::from("--repo-root"),
+            String::with_capacity(128),
+            String::from("--files-list"),
+            String::with_capacity(128),
+            String::from("--workers"),
+            String::from("1"),
+            String::from("--profile-stages"),
+            String::from("--dump-jsonl"),
+            String::with_capacity(128),
+        ];
+        Self {
+            binary,
+            timeout: Duration::from_secs(timeout_secs),
+            timeout_secs,
+            skip_real,
+            args,
+            list_buf: String::with_capacity(256),
+            list_name_buf: String::with_capacity(64),
+            mbps_buf: String::with_capacity(32),
+            flags: Vec::with_capacity(64),
+        }
+    }
+
+    fn run_single(
+        &mut self,
+        mode: &str,
+        repo_root: &Path,
+        rel_file: &str,
+        list_file: &Path,
+        expected_references: Option<(&fixtures::LinearitySpec, usize)>,
+    ) -> Result<SingleFileOutcome, String> {
+        self.list_buf.clear();
+        if self.list_buf.capacity() > SCRATCH_RETAIN_CAP {
+            self.list_buf.shrink_to(SCRATCH_RETAIN_CAP);
+        }
+        self.list_buf.push_str(rel_file);
+        self.list_buf.push('\n');
+        fs::write(list_file, &self.list_buf).map_err(|err| {
+            let mut msg = "failed to write ".to_owned();
+            write!(&mut msg, "{}: {err}", list_file.display()).unwrap_or(());
+            msg
+        })?;
+
+        let mode_slot = &mut self.args[1];
+        mode_slot.clear();
+        if mode_slot.capacity() > SCRATCH_RETAIN_CAP {
+            mode_slot.shrink_to(SCRATCH_RETAIN_CAP);
+        }
+        mode_slot.push_str(mode);
+
+        let repo_slot = &mut self.args[3];
+        repo_slot.clear();
+        if repo_slot.capacity() > SCRATCH_RETAIN_CAP {
+            repo_slot.shrink_to(SCRATCH_RETAIN_CAP);
+        }
+        write!(repo_slot, "{}", repo_root.display()).unwrap_or(());
+
+        let list_slot = &mut self.args[5];
+        list_slot.clear();
+        if list_slot.capacity() > SCRATCH_RETAIN_CAP {
+            list_slot.shrink_to(SCRATCH_RETAIN_CAP);
+        }
+        write!(list_slot, "{}", list_file.display()).unwrap_or(());
+
+        let dump = list_file.with_extension("jsonl");
+        let argc = if expected_references.is_some() {
+            let dump_slot = &mut self.args[10];
+            dump_slot.clear();
+            if dump_slot.capacity() > SCRATCH_RETAIN_CAP {
+                dump_slot.shrink_to(SCRATCH_RETAIN_CAP);
+            }
+            write!(dump_slot, "{}", dump.display()).unwrap_or(());
+            11
+        } else {
+            9
+        };
+
+        match run_child_with_timeout(&self.binary, &self.args[..argc], self.timeout)? {
+            ChildOutcome::TimedOut => Ok(SingleFileOutcome::TimedOut),
+            ChildOutcome::Finished { rc, stdout, .. } => {
+                if rc != 0 {
+                    return Ok(SingleFileOutcome::ExitCode(rc));
+                }
+                if let Some((spec, n)) = expected_references {
+                    let input = (spec.generator)(n);
+                    let output = fs::File::open(dump).map_err(|e| e.to_string())?;
+                    if let Err(error) = fixtures::verify_references(
+                        &input,
+                        std::io::BufReader::new(output),
+                        spec.references,
+                        n,
+                    ) {
+                        return Ok(SingleFileOutcome::VerifyFailed(error));
+                    }
+                }
+                match parse_child_metrics(&stdout) {
+                    Ok(metrics) => Ok(SingleFileOutcome::Metrics(metrics)),
+                    Err(err) => Ok(SingleFileOutcome::BadMetrics(err)),
                 }
             }
-            match parse_child_metrics(&stdout) {
-                Ok(metrics) => Ok(Ok(metrics)),
-                Err(err) => Ok(Err(format!("ERR:{err}"))),
-            }
         }
     }
-}
 
-/// Fail-closed ceiling on `alloc_bytes / source_bytes` for synthetic torture shapes (`>= 256 KiB`).
-///
-/// Catches allocator thrash regressions (e.g. inner-loop `shrink_to` churn producing 29,000x-42,000x
-/// allocation ratios) while allowing normal full-pack runs (~1,500x on 300-500 KB files).
-fn check_synth_alloc_thrash(
-    label: &str,
-    mode: &str,
-    source_bytes: u64,
-    total_alloc_bytes: u64,
-) -> Option<String> {
-    if !label.starts_with("synth/") || source_bytes < SYNTH_ALLOC_MIN_BYTES {
-        return None;
-    }
-    let ratio = (total_alloc_bytes as f64) / (source_bytes as f64);
-    if ratio > SYNTH_MAX_ALLOC_BYTES_PER_SOURCE_BYTE {
-        return Some(format!(
-            "ALLOC_THRASH: {label} ({mode}) {ratio:.1}x alloc_bytes/source_bytes > ceiling {SYNTH_MAX_ALLOC_BYTES_PER_SOURCE_BYTE:.1}x (alloc_bytes={total_alloc_bytes}, source_bytes={source_bytes})"
-        ));
-    }
-    None
-}
-
-/// Entry point for `e2e-shootout torture`.
-pub(crate) fn run_torture_suite(args: &[String]) -> Result<(), String> {
-    let cli = parse_torture_cli(args)?;
-    let binary =
-        env::current_exe().map_err(|err| format!("failed to locate current_exe: {err}"))?;
-    let tmp_dir = tempfile::tempdir().map_err(|err| format!("failed to create tempdir: {err}"))?;
-    let synth_dir = tmp_dir.path().join("synthetic");
-    generate_synthetic_torture_fixtures(&synth_dir, cli.scale)?;
-
-    let timeout = Duration::from_secs(cli.timeout_secs);
-    let mut gate_flags: Vec<String> = Vec::new();
-
-    // Each pack runs separately, including packs that share a generated file.
-    let mut cases: Vec<(&'static str, &'static str, PathBuf, &'static str)> = Vec::new();
-    if !cli.skip_real {
-        for c in &REAL_CASES {
-            cases.push((c.label, c.mode, cli.corpora.join(c.repo_sub), c.rel_file));
-        }
-    }
-    for c in &SYNTH_CASES {
-        cases.push((c.label, c.mode, synth_dir.clone(), c.rel_file));
-    }
-
-    println!(
-        "| Torture Case | Mode | Size (MB) | Eval | Run (ms) | MB/s | Parse | Proj | Sem | Screen | Match | Eval/Pub | Other | Allocs | Alloc (KB) | RSS (MB) | RSS/MB | Hits |"
-    );
-    println!(
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
-    );
-
-    for (idx, (label, mode, repo, rel)) in cases.iter().enumerate() {
+    fn run_case(
+        &mut self,
+        idx: usize,
+        label: &'static str,
+        mode: &'static str,
+        repo: &Path,
+        rel: &str,
+        tmp_root: &Path,
+    ) -> Result<(), String> {
         let full = repo.join(rel);
         let Ok(meta) = fs::metadata(&full) else {
             println!(
                 "| {label} | {mode} | — | — | **MISSING** | — | — | — | — | — | — | — | — | — | — | — | — | — |"
             );
-            if !cli.skip_real || !label.starts_with("real/") {
-                gate_flags.push(format!(
-                    "MISSING_CORPUS: {label} ({mode}) not found at {}",
-                    full.display()
-                ));
+            if !self.skip_real || !label.starts_with("real/") {
+                self.flags.push(SuiteFlag::MissingCorpus {
+                    label,
+                    mode,
+                    full_path: full,
+                });
             }
-            continue;
+            return Ok(());
         };
         let sz_mb = meta.len() as f64 / 1_048_576.0;
-        let list_file = tmp_dir.path().join(format!("case_{idx}.list"));
+        self.list_name_buf.clear();
+        if self.list_name_buf.capacity() > SCRATCH_RETAIN_CAP {
+            self.list_name_buf.shrink_to(SCRATCH_RETAIN_CAP);
+        }
+        write!(&mut self.list_name_buf, "case_{idx}.list").unwrap_or(());
+        let list_file = tmp_root.join(&self.list_name_buf);
 
-        match run_single_file_case(&binary, mode, repo, rel, &list_file, timeout, None)? {
-            Err(tag) if tag == "TIMEOUT" => {
+        match self.run_single(mode, repo, rel, &list_file, None)? {
+            SingleFileOutcome::TimedOut => {
                 println!(
                     "| {label} | {mode} | {sz_mb:.2} | — | **TIMEOUT >{}s** | — | — | — | — | — | — | — | — | — | — | — | — | — |",
-                    cli.timeout_secs
+                    self.timeout_secs
                 );
-                gate_flags.push(format!(
-                    "TIMEOUT: {label} ({mode}) exceeded {}s",
-                    cli.timeout_secs
-                ));
+                self.flags.push(SuiteFlag::Timeout {
+                    label,
+                    mode,
+                    timeout_secs: self.timeout_secs,
+                });
             }
-            Err(tag) => {
-                let code = tag.strip_prefix("ERR:").unwrap_or(&tag);
+            SingleFileOutcome::ExitCode(rc) => {
                 println!(
-                    "| {label} | {mode} | {sz_mb:.2} | — | **ERR rc={code}** | — | — | — | — | — | — | — | — | — | — | — | — | — |"
+                    "| {label} | {mode} | {sz_mb:.2} | — | **ERR rc={rc}** | — | — | — | — | — | — | — | — | — | — | — | — | — |"
                 );
-                gate_flags.push(format!("ERR: {label} ({mode}) exited rc={code}"));
+                self.flags.push(SuiteFlag::ExitErr {
+                    label,
+                    mode,
+                    outcome: SingleFileOutcome::ExitCode(rc),
+                });
             }
-            Ok(m) => {
+            SingleFileOutcome::BadMetrics(err) => {
+                println!(
+                    "| {label} | {mode} | {sz_mb:.2} | — | **ERR rc={err}** | — | — | — | — | — | — | — | — | — | — | — | — | — |"
+                );
+                self.flags.push(SuiteFlag::ExitErr {
+                    label,
+                    mode,
+                    outcome: SingleFileOutcome::BadMetrics(err),
+                });
+            }
+            SingleFileOutcome::VerifyFailed(err) => {
+                println!(
+                    "| {label} | {mode} | {sz_mb:.2} | — | **ERR rc={err}** | — | — | — | — | — | — | — | — | — | — | — | — | — |"
+                );
+                self.flags.push(SuiteFlag::ExitErr {
+                    label,
+                    mode,
+                    outcome: SingleFileOutcome::VerifyFailed(err),
+                });
+            }
+            SingleFileOutcome::Metrics(m) => {
                 let run_ms = m.run_ms();
                 let other_ms = m.other_ms();
                 let mbps = if run_ms > 0.0 {
@@ -422,18 +750,24 @@ pub(crate) fn run_torture_suite(args: &[String]) -> Result<(), String> {
                 };
                 let rss = m.peak_rss_mb;
                 let rss_per_mb = rss / sz_mb.max(0.5);
+                let is_synerr = label.split_once("synerr").is_some();
                 let synth_slow_warn = label.starts_with("synth/")
-                    && !label.contains("synerr")
+                    && !is_synerr
                     && sz_mb >= SYNTH_MIN_MB
                     && mbps < SYNTH_WARN_MBPS;
-                let mbps_cell = if synth_slow_warn {
-                    format!("{mbps:.1} [WARN]")
+                self.mbps_buf.clear();
+                if self.mbps_buf.capacity() > SCRATCH_RETAIN_CAP {
+                    self.mbps_buf.shrink_to(SCRATCH_RETAIN_CAP);
+                }
+                if synth_slow_warn {
+                    write!(&mut self.mbps_buf, "{mbps:.1} [WARN]").unwrap_or(());
                 } else {
-                    format!("{mbps:.1}")
-                };
+                    write!(&mut self.mbps_buf, "{mbps:.1}").unwrap_or(());
+                }
                 println!(
-                    "| {label} | {mode} | {sz_mb:.2} | {} | {run_ms:.1} | {mbps_cell} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {other_ms:.1} | {} | {:.1} | {rss:.1} | {rss_per_mb:.1}x | {} |",
+                    "| {label} | {mode} | {sz_mb:.2} | {} | {run_ms:.1} | {} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {other_ms:.1} | {} | {:.1} | {rss:.1} | {rss_per_mb:.1}x | {} |",
                     m.tally_evaluated,
+                    self.mbps_buf,
                     m.parse_ms,
                     m.projection_ms,
                     m.semantic_ms,
@@ -445,54 +779,146 @@ pub(crate) fn run_torture_suite(args: &[String]) -> Result<(), String> {
                     m.canonical_dedup_findings
                 );
                 if m.rules_loaded == 0 {
-                    gate_flags.push(format!("ZERO_RULES: {label} ({mode}) loaded 0 rules"));
+                    self.flags.push(SuiteFlag::ZeroRules { label, mode });
                 }
-                if !label.contains("synerr") {
+                if !is_synerr {
                     if m.tally_evaluated == 0 {
-                        gate_flags.push(format!("ZERO_EVAL: {label} ({mode}) evaluated 0 files"));
+                        self.flags.push(SuiteFlag::ZeroEval { label, mode });
                     }
                     if m.tally_refused_files > 0 {
-                        gate_flags.push(format!(
-                            "REFUSED: {label} ({mode}) refused {} file(s): {:?}",
-                            m.tally_refused_files, m.refused_error
-                        ));
+                        self.flags.push(SuiteFlag::Refused {
+                            label,
+                            mode,
+                            refused_files: m.tally_refused_files,
+                            refused_error: m.refused_error,
+                        });
                     }
                 }
                 if label.starts_with("real/") && sz_mb >= 1.0 && mbps < REAL_MIN_MBPS {
-                    gate_flags.push(format!(
-                        "LOW_MBPS: {label} ({mode}) {mbps:.2} MB/s < {REAL_MIN_MBPS:.1} MB/s (size={sz_mb:.2} MB, run={run_ms:.1} ms)"
-                    ));
+                    self.flags.push(SuiteFlag::LowMbps {
+                        label,
+                        mode,
+                        mbps,
+                        sz_mb,
+                        run_ms,
+                    });
                 }
                 if label.starts_with("synth/")
-                    && !label.contains("synerr")
+                    && !is_synerr
                     && sz_mb >= SYNTH_MIN_MB
                     && mbps < SYNTH_MIN_MBPS
                 {
-                    gate_flags.push(format!(
-                        "LOW_SYNTH_MBPS: {label} ({mode}) {mbps:.2} MB/s < {SYNTH_MIN_MBPS:.2} MB/s (size={sz_mb:.2} MB, run={run_ms:.1} ms)"
-                    ));
+                    self.flags.push(SuiteFlag::LowSynthMbps {
+                        label,
+                        mode,
+                        mbps,
+                        sz_mb,
+                        run_ms,
+                    });
                 }
                 if label.starts_with("synth/")
                     && sz_mb < SMALL_FILE_MAX_MB
                     && rss > SMALL_FILE_MAX_RSS_MB
                 {
-                    gate_flags.push(format!(
-                        "HIGH_SMALL_RSS: {label} ({mode}) {rss:.1} MB > {SMALL_FILE_MAX_RSS_MB:.1} MB (size={sz_mb:.2} MB)"
-                    ));
+                    self.flags.push(SuiteFlag::HighSmallRss {
+                        label,
+                        mode,
+                        rss,
+                        sz_mb,
+                    });
                 }
                 if sz_mb >= LARGE_FILE_MIN_MB && (rss / sz_mb) > LARGE_FILE_MAX_RSS_RATIO {
-                    gate_flags.push(format!(
-                        "HIGH_RSS: {label} ({mode}) {:.1}x > {LARGE_FILE_MAX_RSS_RATIO:.1}x (rss={rss:.1} MB, size={sz_mb:.2} MB)",
-                        rss / sz_mb
-                    ));
+                    self.flags.push(SuiteFlag::HighRss {
+                        label,
+                        mode,
+                        rss,
+                        sz_mb,
+                    });
                 }
-                if let Some(flag) =
-                    check_synth_alloc_thrash(label, mode, meta.len(), m.total_alloc_bytes)
+                if let Some(ratio) =
+                    synth_alloc_thrash_ratio(label, meta.len(), m.total_alloc_bytes)
                 {
-                    gate_flags.push(flag);
+                    self.flags.push(SuiteFlag::AllocThrash {
+                        label,
+                        mode,
+                        ratio,
+                        total_alloc_bytes: m.total_alloc_bytes,
+                        source_bytes: meta.len(),
+                    });
                 }
             }
         }
+        Ok(())
+    }
+}
+
+fn synth_alloc_thrash_ratio(label: &str, source_bytes: u64, total_alloc_bytes: u64) -> Option<f64> {
+    if !label.starts_with("synth/") || source_bytes < SYNTH_ALLOC_MIN_BYTES {
+        return None;
+    }
+    let ratio = (total_alloc_bytes as f64) / (source_bytes as f64);
+    (ratio > SYNTH_MAX_ALLOC_BYTES_PER_SOURCE_BYTE).then_some(ratio)
+}
+
+/// Fail-closed ceiling on `alloc_bytes / source_bytes` for synthetic torture shapes (`>= 256 KiB`).
+///
+/// Catches allocator thrash regressions (e.g. inner-loop `shrink_to` churn producing 29,000x-42,000x
+/// allocation ratios) while allowing normal full-pack runs (~1,500x on 300-500 KB files).
+#[cfg(test)]
+fn check_synth_alloc_thrash(
+    label: &str,
+    mode: &str,
+    source_bytes: u64,
+    total_alloc_bytes: u64,
+) -> Option<String> {
+    let ratio = synth_alloc_thrash_ratio(label, source_bytes, total_alloc_bytes)?;
+    let mut msg = String::with_capacity(160);
+    write!(
+        &mut msg,
+        "ALLOC_THRASH: {label} ({mode}) {ratio:.1}x alloc_bytes/source_bytes > ceiling {SYNTH_MAX_ALLOC_BYTES_PER_SOURCE_BYTE:.1}x (alloc_bytes={total_alloc_bytes}, source_bytes={source_bytes})"
+    ).unwrap_or(());
+    Some(msg)
+}
+
+/// Entry point for `e2e-shootout torture`.
+pub(crate) fn run_torture_suite(args: &[String]) -> Result<(), String> {
+    let cli = parse_torture_cli(args)?;
+    let binary = env::current_exe().map_err(|err| {
+        let mut msg = String::with_capacity(96);
+        write!(&mut msg, "failed to locate current_exe: {err}").unwrap_or(());
+        msg
+    })?;
+    let tmp_dir = tempfile::tempdir().map_err(|err| {
+        let mut msg = String::with_capacity(96);
+        write!(&mut msg, "failed to create tempdir: {err}").unwrap_or(());
+        msg
+    })?;
+    let tmp_root = Path::new(tmp_dir.path());
+    let synth_dir = tmp_root.join("synthetic");
+    generate_synthetic_torture_fixtures(&synth_dir, cli.scale)?;
+
+    let timeout = Duration::from_secs(cli.timeout_secs);
+    let mut runner = SingleFileRunner::new(binary.clone(), cli.timeout_secs, cli.skip_real);
+
+    println!(
+        "| Torture Case | Mode | Size (MB) | Eval | Run (ms) | MB/s | Parse | Proj | Sem | Screen | Match | Eval/Pub | Other | Allocs | Alloc (KB) | RSS (MB) | RSS/MB | Hits |"
+    );
+    println!(
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
+    );
+
+    let mut case_idx = 0_usize;
+    let corpora_root: &Path = cli.corpora.as_path();
+    if !cli.skip_real {
+        for c in &REAL_CASES {
+            let repo: PathBuf = corpora_root.join(c.repo_sub);
+            runner.run_case(case_idx, c.label, c.mode, &repo, c.rel_file, tmp_root)?;
+            case_idx += 1;
+        }
+    }
+    for c in &SYNTH_CASES {
+        runner.run_case(case_idx, c.label, c.mode, &synth_dir, c.rel_file, tmp_root)?;
+        case_idx += 1;
     }
 
     // Part 2: Empirical N vs 4N Linearity Gate
@@ -503,35 +929,41 @@ pub(crate) fn run_torture_suite(args: &[String]) -> Result<(), String> {
         println!("| Shape | Mode | N -> 4N | t(N) ms | t(4N) ms | Ratio (4N/N) | Status |");
         println!("|---|---|---|---:|---:|---:|---|");
 
+        let mut rel_buf = String::with_capacity(64);
+        let mut list_name_buf = String::with_capacity(64);
+
         for spec in &LINEARITY_SPECS {
             let n_small = scaled(spec.n_small, cli.scale);
             let n_large = scaled(spec.n_large, cli.scale);
-            let rel_1x = format!("linearity/{}_1x.{}", spec.shape, spec.ext);
-            let rel_4x = format!("linearity/{}_4x.{}", spec.shape, spec.ext);
-            let list_1x = tmp_dir.path().join(format!("lin_{}_1x.list", spec.shape));
-            let list_4x = tmp_dir.path().join(format!("lin_{}_4x.list", spec.shape));
 
-            let r1 = run_single_file_case(
-                &binary,
+            rel_buf.clear();
+            write!(&mut rel_buf, "linearity/{}_1x.{}", spec.shape, spec.ext).unwrap_or(());
+            list_name_buf.clear();
+            write!(&mut list_name_buf, "lin_{}_1x.list", spec.shape).unwrap_or(());
+            let list_1x: PathBuf = tmp_root.join(&list_name_buf);
+            let r1 = runner.run_single(
                 spec.mode,
                 &synth_dir,
-                &rel_1x,
+                &rel_buf,
                 &list_1x,
-                timeout,
                 spec.expected_references(n_small),
             )?;
-            let r4 = run_single_file_case(
-                &binary,
+
+            rel_buf.clear();
+            write!(&mut rel_buf, "linearity/{}_4x.{}", spec.shape, spec.ext).unwrap_or(());
+            list_name_buf.clear();
+            write!(&mut list_name_buf, "lin_{}_4x.list", spec.shape).unwrap_or(());
+            let list_4x: PathBuf = tmp_root.join(&list_name_buf);
+            let r4 = runner.run_single(
                 spec.mode,
                 &synth_dir,
-                &rel_4x,
+                &rel_buf,
                 &list_4x,
-                timeout,
                 spec.expected_references(n_large),
             )?;
 
             match (r1, r4) {
-                (Ok(m1), Ok(m4)) => {
+                (SingleFileOutcome::Metrics(m1), SingleFileOutcome::Metrics(m4)) => {
                     let t1 = m1.run_ms();
                     let t4 = m4.run_ms();
                     let ratio = if t1 > 0.0 { t4 / t1 } else { 0.0 };
@@ -554,53 +986,54 @@ pub(crate) fn run_torture_suite(args: &[String]) -> Result<(), String> {
                         spec.shape, spec.mode
                     );
                     if invalid_1x {
-                        gate_flags.push(format!(
-                            "ERR: linearity/{} ({}) 1x workload invalid (rules={}, eval={}, refused={})",
-                            spec.shape,
-                            spec.mode,
-                            m1.rules_loaded,
-                            m1.tally_evaluated,
-                            m1.tally_refused_files
-                        ));
+                        runner.flags.push(SuiteFlag::LinearityInvalid {
+                            shape: spec.shape,
+                            mode: spec.mode,
+                            scale_tag: "1x",
+                            rules: m1.rules_loaded,
+                            eval: m1.tally_evaluated,
+                            refused: m1.tally_refused_files,
+                        });
                     }
                     if invalid_4x {
-                        gate_flags.push(format!(
-                            "ERR: linearity/{} ({}) 4x workload invalid (rules={}, eval={}, refused={})",
-                            spec.shape,
-                            spec.mode,
-                            m4.rules_loaded,
-                            m4.tally_evaluated,
-                            m4.tally_refused_files
-                        ));
+                        runner.flags.push(SuiteFlag::LinearityInvalid {
+                            shape: spec.shape,
+                            mode: spec.mode,
+                            scale_tag: "4x",
+                            rules: m4.rules_loaded,
+                            eval: m4.tally_evaluated,
+                            refused: m4.tally_refused_files,
+                        });
                     }
                     if non_linear {
-                        gate_flags.push(format!(
-                            "NON-LINEAR: {} ({}) t({n_small})={t1:.1}ms, t({n_large})={t4:.1}ms, ratio={ratio:.2}x > {LINEARITY_MAX_RATIO:.1}x",
-                            spec.shape, spec.mode
-                        ));
+                        runner.flags.push(SuiteFlag::NonLinear {
+                            shape: spec.shape,
+                            mode: spec.mode,
+                            n_small,
+                            t1,
+                            n_large,
+                            t4,
+                            ratio,
+                        });
                     }
                 }
                 (res1, res4) => {
-                    let t1_s = match res1 {
-                        Ok(_) => String::from("ok"),
-                        Err(e) => e,
-                    };
-                    let t4_s = match res4 {
-                        Ok(_) => String::from("ok"),
-                        Err(e) => e,
-                    };
                     println!(
-                        "| {} | {} | {n_small} -> {n_large} | {t1_s} | {t4_s} | — | **ERR** |",
+                        "| {} | {} | {n_small} -> {n_large} | {res1} | {res4} | — | **ERR** |",
                         spec.shape, spec.mode
                     );
-                    gate_flags.push(format!(
-                        "ERR: linearity/{} ({}) failed (1x={t1_s}, 4x={t4_s})",
-                        spec.shape, spec.mode
-                    ));
+                    runner.flags.push(SuiteFlag::LinearityFailed {
+                        shape: spec.shape,
+                        mode: spec.mode,
+                        r1: res1,
+                        r4: res4,
+                    });
                 }
             }
         }
     }
+
+    let mut gate_flags: Vec<String> = runner.flags.iter().map(ToString::to_string).collect();
 
     // Part 3 (optional): Synthetic Engine-Edge Stress Gate
     if cli.with_edge_gate {
@@ -608,7 +1041,7 @@ pub(crate) fn run_torture_suite(args: &[String]) -> Result<(), String> {
         let edge_flags = edge_gate::run_edge_gate_on_dir(
             &binary,
             &synth_dir,
-            tmp_dir.path(),
+            tmp_root,
             cli.scale,
             cli.timeout_secs,
         )?;
@@ -617,11 +1050,11 @@ pub(crate) fn run_torture_suite(args: &[String]) -> Result<(), String> {
 
     // Part 4: Multi-Worker Parallel Speedup & Peak RSS Ratio Gate
     println!();
-    run_parallel_scaling_gate(&binary, tmp_dir.path(), cli.scale, timeout, &mut gate_flags)?;
+    run_parallel_scaling_gate(&binary, tmp_root, cli.scale, timeout, &mut gate_flags)?;
 
     // Part 5: High-Hit Cold + Warm Cache Force-Multiplier Gate
     println!();
-    run_high_hit_warm_cache_gate(&binary, tmp_dir.path(), cli.scale, timeout, &mut gate_flags)?;
+    run_high_hit_warm_cache_gate(&binary, tmp_root, cli.scale, timeout, &mut gate_flags)?;
 
     println!();
     println!("### Gate Summary");
@@ -635,10 +1068,14 @@ pub(crate) fn run_torture_suite(args: &[String]) -> Result<(), String> {
             println!("- {flag}");
         }
         if cli.enforce {
-            Err(format!(
+            let mut msg = String::with_capacity(64);
+            write!(
+                &mut msg,
                 "Torture gate enforcement failed ({} violation(s)).",
                 gate_flags.len()
-            ))
+            )
+            .unwrap_or(());
+            Err(msg)
         } else {
             Ok(())
         }

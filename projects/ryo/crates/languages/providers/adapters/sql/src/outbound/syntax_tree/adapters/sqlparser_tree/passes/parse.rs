@@ -7,11 +7,12 @@ use super::super::schemas;
 use super::super::types::{
     LowerError, ParseFailure, ParseMasks, PrevSigKind, SqlLexeme, SqlSource, SqlStorage,
 };
-use super::{dismantle, lower};
+use super::{dismantle, lower_driver};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSignificance};
 use ryo_language::{ByteSpan, Flag, Offset};
+use sqlparser::ast::Statement;
 use sqlparser::dialect::GenericDialect;
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Token, Tokenizer};
@@ -138,12 +139,12 @@ pub(in super::super) fn parse_script(
 /// # Errors
 /// Returns [`LowerError`] if iterative lowering detects a value-stack invariant violation.
 pub(in super::super) fn lower_and_dismantle(
-    statements: Vec<sqlparser::ast::Statement>,
+    statements: Vec<Statement>,
     source: SqlSource<'_>,
     bom: Offset,
     storage: &mut SqlStorage,
 ) -> Result<KindMask, LowerError> {
-    let result = lower::lower_script(&statements, source, bom, storage);
+    let result = lower_driver::lower_script(&statements, source, bom, storage);
     dismantle::dismantle_statements(statements);
     result
 }

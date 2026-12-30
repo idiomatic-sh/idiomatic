@@ -11,16 +11,16 @@ sha256 = "3110eb0d1f70288e100637a0c7c69278db2809386552d67e991a61069958972f"
 "fields.names" = "src/domain/fields/service.rs"
 "syntax.vocabulary" = "src/domain/syntax/service.rs"
 "walk.open_tree" = "src/inbound/use_cases/walk/use_case.rs"
-"swc_html_tree.open_tree" = "src/outbound/syntax_tree/adapters/swc_html_tree/adapter.rs"
+"html5gum_tree.open_tree" = "src/outbound/syntax_tree/adapters/html5gum_tree/adapter.rs"
 
 [operations]
 "fields.names" = 1
 "syntax.vocabulary" = 1
 "walk.open_tree" = 1
-"swc_html_tree.open_tree" = 1
+"html5gum_tree.open_tree" = 1
 
 [expected_outputs]
 "fields.names" = ["expected.txt"]
 "syntax.vocabulary" = ["expected.txt"]
 "walk.open_tree" = ["expected.txt"]
-"swc_html_tree.open_tree" = ["expected.txt"]
+"html5gum_tree.open_tree" = ["expected.txt"]

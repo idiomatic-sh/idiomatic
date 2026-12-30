@@ -1,25 +1,26 @@
 //! Zero-cache on-demand YAML lexical token queries (`direct_tokens`, `span_tokens`, `file_tokens`).
 
+use super::super::constants::{DOC_END_MARKER, DOC_START_MARKER};
 use super::super::schemas;
-use super::super::types::{FlatYamlNode, YamlNode};
-use super::token_bits::{
-    TokenBits, TokenRange, find_byte_outside_comments, find_marker_outside_comments,
+use super::super::types::{
+    DocMarker, EntryIndex, TargetByte, TokenView, YamlBytePos, YamlBytes, YamlNode,
 };
-pub(in super::super) use super::token_bits::{TokenView, collect_comments_into, token_kind_mask};
+use super::token_bits::{self, TokenBits, TokenRange};
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     FieldChild, SyntaxToken, TokenSelection, TokenSignificance,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
+use ryo_parser::FlatNode;
 use ryo_parser_yaml::{YamlCommentSpan, YamlField, YamlNodeFlagEntry, YamlNodeFlags, YamlNodeKind};
 
 /// Zero-allocation on-demand token emitter writing directly into caller `out`.
 struct DirectTokenSink<'a> {
     /// Source byte slice.
-    bytes: &'a [u8],
+    bytes: YamlBytes<'a>,
     /// Flat preorder AST nodes.
-    nodes: &'a [FlatYamlNode],
+    nodes: &'a [FlatNode<YamlNodeKind, YamlField>],
     /// Sparse sorted per-node scalar/document auxiliary flags.
     node_flags: &'a [YamlNodeFlagEntry],
     /// Sorted `#` comment spans captured during parsing.
@@ -35,47 +36,63 @@ struct DirectTokenSink<'a> {
 impl DirectTokenSink<'_> {
     /// Append one token if accepted by `self.filter` and contained in `self.range`.
     #[inline]
-    fn push_tok(&mut self, start: u32, end: u32, token: Token, significance: TokenSignificance) {
-        if self.filter.contains(token) == Flag::Raised
-            && self.range.contains(start, end) == Flag::Raised
+    fn push_tok(
+        &mut self,
+        start: YamlBytePos,
+        end: YamlBytePos,
+        token: Token,
+        significance: TokenSignificance,
+    ) {
+        if self.filter.has_token(token) == Flag::Raised
+            && self.range.encloses(start, end) == Flag::Raised
         {
             self.out.push(SyntaxToken {
                 kind: syntax_types::kind_bits(Kind::Token(token)),
                 field: FieldCode::NO_FIELD,
                 span: ByteSpan {
-                    start: Offset::from(start),
-                    end: Offset::from(end),
+                    start: Offset::from(start.0),
+                    end: Offset::from(end.0),
                 },
                 significance,
             });
         }
     }
 
+    /// Sort newly appended tokens `self.out[out_start..]` in ascending `(span.start, span.end)` order.
+    #[inline]
+    fn finish_sorted(&mut self, out_start: EntryIndex) {
+        if let Some(tail) = self.out.get_mut(out_start.0..)
+            && tail.len() > 1_usize
+        {
+            tail.sort_unstable_by_key(|tok| (tok.span.start, tok.span.end));
+        }
+    }
+
     /// Emit all `#` comments contained in `[lo, hi)` using O(log C + k) binary search.
-    fn emit_comments_in(&mut self, lo: u32, hi: u32) {
-        if self.filter.contains(Token::Comment) == Flag::Lowered || lo >= hi {
+    fn emit_comments_in(&mut self, lo: YamlBytePos, hi: YamlBytePos) {
+        if self.filter.has_token(Token::Comment) == Flag::Lowered || lo.0 >= hi.0 {
             return;
         }
         let first = self
             .comments
-            .partition_point(|comment| u32::from(comment.end) <= lo);
+            .partition_point(|comment| u32::from(comment.end) <= lo.0);
         let Some(tail) = self.comments.get(first..) else {
             return;
         };
         let comment_kind = syntax_types::kind_bits(Kind::Token(Token::Comment));
         for &comment in tail {
-            let start = u32::from(comment.start);
-            let end = u32::from(comment.end);
-            if start >= hi {
+            let start = YamlBytePos(u32::from(comment.start));
+            let end = YamlBytePos(u32::from(comment.end));
+            if start.0 >= hi.0 {
                 break;
             }
-            if start >= lo && end <= hi && self.range.contains(start, end) == Flag::Raised {
+            if start.0 >= lo.0 && end.0 <= hi.0 && self.range.encloses(start, end) == Flag::Raised {
                 self.out.push(SyntaxToken {
                     kind: comment_kind,
                     field: FieldCode::NO_FIELD,
                     span: ByteSpan {
-                        start: Offset::from(start),
-                        end: Offset::from(end),
+                        start: Offset::from(start.0),
+                        end: Offset::from(end.0),
                     },
                     significance: TokenSignificance::Trivia,
                 });
@@ -84,13 +101,13 @@ impl DirectTokenSink<'_> {
     }
 
     /// Emit `---` and `...` tokens directly owned by a `YamlNodeKind::Document`.
-    fn collect_document_tokens(&mut self, doc_idx: u32, flat: FlatYamlNode) {
-        let want_start = self.filter.contains(Token::DocStart) == Flag::Raised;
-        let want_end = self.filter.contains(Token::DocEnd) == Flag::Raised;
+    fn collect_document_tokens(&mut self, doc: YamlNode, flat: FlatNode<YamlNodeKind, YamlField>) {
+        let want_start = self.filter.has_token(Token::DocStart) == Flag::Raised;
+        let want_end = self.filter.has_token(Token::DocEnd) == Flag::Raised;
         if !want_start && !want_end {
             return;
         }
-        let flags = schemas::node_flags_at(self.node_flags, doc_idx);
+        let flags = schemas::node_flags_at(self.node_flags, doc);
         let has_start = want_start
             && matches!(
                 flags,
@@ -107,7 +124,7 @@ impl DirectTokenSink<'_> {
         let mut search_start = flat_start;
         let mut body_start = flat_end;
         let mut last_child_end = flat_start;
-        let mut child = doc_idx.saturating_add(1_u32);
+        let mut child = doc.0.saturating_add(1_u32);
         while child < subtree_end {
             let Some(&child_flat) = self.nodes.get(schemas::u32_to_usize(child)) else {
                 break;
@@ -130,33 +147,33 @@ impl DirectTokenSink<'_> {
             child = u32::from(child_flat.subtree_end());
         }
         if has_start
-            && let FieldChild::Single(pos) = find_marker_outside_comments(
+            && let FieldChild::Single(pos) = token_bits::find_marker_outside_comments(
                 self.bytes,
                 self.comments,
-                search_start,
-                body_start,
-                *b"---",
+                YamlBytePos(search_start),
+                YamlBytePos(body_start),
+                DocMarker(DOC_START_MARKER),
             )
         {
             self.push_tok(
                 pos,
-                pos.saturating_add(3_u32),
+                YamlBytePos(pos.0.saturating_add(3_u32)),
                 Token::DocStart,
                 TokenSignificance::Significant,
             );
         }
         if has_end
-            && let FieldChild::Single(pos) = find_marker_outside_comments(
+            && let FieldChild::Single(pos) = token_bits::find_marker_outside_comments(
                 self.bytes,
                 self.comments,
-                last_child_end.max(flat_end.saturating_sub(3_u32)),
-                flat_end,
-                *b"...",
+                YamlBytePos(last_child_end.max(flat_end.saturating_sub(3_u32))),
+                YamlBytePos(flat_end),
+                DocMarker(DOC_END_MARKER),
             )
         {
             self.push_tok(
                 pos,
-                pos.saturating_add(3_u32),
+                YamlBytePos(pos.0.saturating_add(3_u32)),
                 Token::DocEnd,
                 TokenSignificance::Significant,
             );
@@ -166,14 +183,14 @@ impl DirectTokenSink<'_> {
     /// Emit `{`/`}`, `[`/`]`, and `,` tokens directly owned by a flow mapping or flow sequence.
     fn collect_flow_collection_tokens(
         &mut self,
-        node_idx: u32,
-        flat: FlatYamlNode,
+        node: YamlNode,
+        flat: FlatNode<YamlNodeKind, YamlField>,
         open: Token,
         close: Token,
     ) {
-        let want_open = self.filter.contains(open) == Flag::Raised;
-        let want_close = self.filter.contains(close) == Flag::Raised;
-        let want_comma = self.filter.contains(Token::Comma) == Flag::Raised;
+        let want_open = self.filter.has_token(open) == Flag::Raised;
+        let want_close = self.filter.has_token(close) == Flag::Raised;
+        let want_comma = self.filter.has_token(Token::Comma) == Flag::Raised;
         if !want_open && !want_close && !want_comma {
             return;
         }
@@ -184,17 +201,27 @@ impl DirectTokenSink<'_> {
         }
         let open_end = flat_start.saturating_add(1_u32);
         if want_open {
-            self.push_tok(flat_start, open_end, open, TokenSignificance::Significant);
+            self.push_tok(
+                YamlBytePos(flat_start),
+                YamlBytePos(open_end),
+                open,
+                TokenSignificance::Significant,
+            );
         }
         let close_start = flat_end.saturating_sub(1_u32);
         if want_close && close_start >= open_end {
-            self.push_tok(close_start, flat_end, close, TokenSignificance::Significant);
+            self.push_tok(
+                YamlBytePos(close_start),
+                YamlBytePos(flat_end),
+                close,
+                TokenSignificance::Significant,
+            );
         }
         if !want_comma {
             return;
         }
         let mut cursor = open_end;
-        let mut child = node_idx.saturating_add(1_u32);
+        let mut child = node.0.saturating_add(1_u32);
         let subtree_end = u32::from(flat.subtree_end());
         while child < subtree_end {
             let Some(&child_flat) = self.nodes.get(schemas::u32_to_usize(child)) else {
@@ -203,33 +230,49 @@ impl DirectTokenSink<'_> {
             let child_start = u32::from(child_flat.start());
             let child_end = u32::from(child_flat.end());
             if child_start > cursor
-                && cursor < self.range.end
-                && child_start > self.range.start
-                && let FieldChild::Single(comma_pos) =
-                    find_byte_outside_comments(self.bytes, self.comments, cursor, child_start, b',')
+                && cursor < self.range.end.0
+                && child_start > self.range.start.0
+                && let FieldChild::Single(comma_pos) = token_bits::find_byte_outside_comments(
+                    self.bytes,
+                    self.comments,
+                    YamlBytePos(cursor),
+                    YamlBytePos(child_start),
+                    TargetByte(b','),
+                )
             {
-                self.push_tok(
-                    comma_pos,
-                    comma_pos.saturating_add(1_u32),
-                    Token::Comma,
-                    TokenSignificance::Significant,
-                );
+                let comma_end = YamlBytePos(comma_pos.0.saturating_add(1_u32));
+                if self.range.encloses(comma_pos, comma_end) == Flag::Raised {
+                    self.out.push(SyntaxToken {
+                        kind: syntax_types::kind_bits(Kind::Token(Token::Comma)),
+                        field: FieldCode::NO_FIELD,
+                        span: ByteSpan {
+                            start: Offset::from(comma_pos.0),
+                            end: Offset::from(comma_end.0),
+                        },
+                        significance: TokenSignificance::Significant,
+                    });
+                }
             }
             cursor = cursor.max(child_end);
-            if cursor >= self.range.end {
+            if cursor >= self.range.end.0 {
                 return;
             }
             child = u32::from(child_flat.subtree_end());
         }
         if cursor < close_start
-            && cursor < self.range.end
-            && close_start > self.range.start
-            && let FieldChild::Single(comma_pos) =
-                find_byte_outside_comments(self.bytes, self.comments, cursor, close_start, b',')
+            && cursor < self.range.end.0
+            && close_start > self.range.start.0
+            && let FieldChild::Single(comma_pos) = token_bits::find_byte_outside_comments(
+                self.bytes,
+                self.comments,
+                YamlBytePos(cursor),
+                YamlBytePos(close_start),
+                TargetByte(b','),
+            )
         {
             self.push_tok(
                 comma_pos,
-                comma_pos.saturating_add(1_u32),
+                YamlBytePos(comma_pos.0.saturating_add(1_u32)),
                 Token::Comma,
                 TokenSignificance::Significant,
             );
@@ -237,14 +280,14 @@ impl DirectTokenSink<'_> {
     }
 
     /// Emit `?` and `:` tokens directly owned by a `BlockMappingPair` or `FlowPair`.
-    fn collect_pair_tokens(&mut self, pair_idx: u32, flat: FlatYamlNode) {
-        let want_q = self.filter.contains(Token::Question) == Flag::Raised;
-        let want_colon = self.filter.contains(Token::Colon) == Flag::Raised;
+    fn collect_pair_tokens(&mut self, pair: YamlNode, flat: FlatNode<YamlNodeKind, YamlField>) {
+        let want_q = self.filter.has_token(Token::Question) == Flag::Raised;
+        let want_colon = self.filter.has_token(Token::Colon) == Flag::Raised;
         if !want_q && !want_colon {
             return;
         }
-        let key_child = schemas::pair_field_child(self.nodes, pair_idx, YamlField::Key);
-        let val_child = schemas::pair_field_child(self.nodes, pair_idx, YamlField::Value);
+        let key_child = schemas::pair_field_child(self.nodes, pair, YamlField::Key);
+        let val_child = schemas::pair_field_child(self.nodes, pair, YamlField::Value);
         let key_span = match key_child {
             FieldChild::Single(node) => self.nodes.get(schemas::u32_to_usize(node.0)).copied(),
             FieldChild::Absent | FieldChild::Multiple => None,
@@ -256,14 +299,14 @@ impl DirectTokenSink<'_> {
         let flat_start = u32::from(flat.start());
         let flat_end = u32::from(flat.end());
         let mut colon_lo = flat_start;
-        let start_byte = self.bytes.get(schemas::u32_to_usize(flat_start)).copied();
+        let start_byte = self.bytes.0.get(schemas::u32_to_usize(flat_start)).copied();
         if start_byte == Some(b'?')
             && key_span.is_none_or(|key| u32::from(key.start()) > flat_start)
         {
             if want_q {
                 self.push_tok(
-                    flat_start,
-                    flat_start.saturating_add(1_u32),
+                    YamlBytePos(flat_start),
+                    YamlBytePos(flat_start.saturating_add(1_u32)),
                     Token::Question,
                     TokenSignificance::Significant,
                 );
@@ -281,12 +324,17 @@ impl DirectTokenSink<'_> {
             None => flat_end,
         };
         if colon_lo < colon_hi
-            && let FieldChild::Single(colon_pos) =
-                find_byte_outside_comments(self.bytes, self.comments, colon_lo, colon_hi, b':')
+            && let FieldChild::Single(colon_pos) = token_bits::find_byte_outside_comments(
+                self.bytes,
+                self.comments,
+                YamlBytePos(colon_lo),
+                YamlBytePos(colon_hi),
+                TargetByte(b':'),
+            )
         {
             self.push_tok(
                 colon_pos,
-                colon_pos.saturating_add(1_u32),
+                YamlBytePos(colon_pos.0.saturating_add(1_u32)),
                 Token::Colon,
                 TokenSignificance::Significant,
             );
@@ -294,44 +342,44 @@ impl DirectTokenSink<'_> {
     }
 
     /// Emit single-byte prefix or quote-pair tokens for leaf-like YAML constructs.
-    fn collect_indicator_tokens(&mut self, flat: FlatYamlNode) {
+    fn collect_indicator_tokens(&mut self, flat: FlatNode<YamlNodeKind, YamlField>) {
         let flat_start = u32::from(flat.start());
         let flat_end = u32::from(flat.end());
         match flat.kind() {
             YamlNodeKind::BlockSequenceItem if flat_end > flat_start => {
                 self.push_tok(
-                    flat_start,
-                    flat_start.saturating_add(1_u32),
+                    YamlBytePos(flat_start),
+                    YamlBytePos(flat_start.saturating_add(1_u32)),
                     Token::Dash,
                     TokenSignificance::Significant,
                 );
             }
             YamlNodeKind::BlockScalar if flat_end > flat_start => {
-                let first = self.bytes.get(schemas::u32_to_usize(flat_start)).copied();
+                let first = self.bytes.0.get(schemas::u32_to_usize(flat_start)).copied();
                 let tok = if first == Some(b'>') {
                     Token::Greater
                 } else {
                     Token::Pipe
                 };
                 self.push_tok(
-                    flat_start,
-                    flat_start.saturating_add(1_u32),
+                    YamlBytePos(flat_start),
+                    YamlBytePos(flat_start.saturating_add(1_u32)),
                     tok,
                     TokenSignificance::Significant,
                 );
             }
             YamlNodeKind::Anchor if flat_end > flat_start => {
                 self.push_tok(
-                    flat_start,
-                    flat_start.saturating_add(1_u32),
+                    YamlBytePos(flat_start),
+                    YamlBytePos(flat_start.saturating_add(1_u32)),
                     Token::Ampersand,
                     TokenSignificance::Significant,
                 );
             }
             YamlNodeKind::Alias if flat_end > flat_start => {
                 self.push_tok(
-                    flat_start,
-                    flat_start.saturating_add(1_u32),
+                    YamlBytePos(flat_start),
+                    YamlBytePos(flat_start.saturating_add(1_u32)),
                     Token::Star,
                     TokenSignificance::Significant,
                 );
@@ -345,14 +393,14 @@ impl DirectTokenSink<'_> {
                     Token::DoubleQuote
                 };
                 self.push_tok(
-                    flat_start,
-                    flat_start.saturating_add(1_u32),
+                    YamlBytePos(flat_start),
+                    YamlBytePos(flat_start.saturating_add(1_u32)),
                     quote,
                     TokenSignificance::Significant,
                 );
                 self.push_tok(
-                    flat_end.saturating_sub(1_u32),
-                    flat_end,
+                    YamlBytePos(flat_end.saturating_sub(1_u32)),
+                    YamlBytePos(flat_end),
                     quote,
                     TokenSignificance::Significant,
                 );
@@ -394,19 +442,19 @@ impl DirectTokenSink<'_> {
         }
     }
 
-    /// Emit direct tokens contributed by flat node `idx`.
+    /// Emit direct tokens contributed by flat node `node`.
     #[inline]
-    fn collect_node_tokens(&mut self, idx: u32, flat: FlatYamlNode) {
+    fn collect_node_tokens(&mut self, node: YamlNode, flat: FlatNode<YamlNodeKind, YamlField>) {
         match flat.kind() {
-            YamlNodeKind::Document => self.collect_document_tokens(idx, flat),
+            YamlNodeKind::Document => self.collect_document_tokens(node, flat),
             YamlNodeKind::FlowMapping => {
-                self.collect_flow_collection_tokens(idx, flat, Token::LBrace, Token::RBrace);
+                self.collect_flow_collection_tokens(node, flat, Token::LBrace, Token::RBrace);
             }
             YamlNodeKind::FlowSequence => {
-                self.collect_flow_collection_tokens(idx, flat, Token::LBracket, Token::RBracket);
+                self.collect_flow_collection_tokens(node, flat, Token::LBracket, Token::RBracket);
             }
             YamlNodeKind::BlockMappingPair | YamlNodeKind::FlowPair => {
-                self.collect_pair_tokens(idx, flat);
+                self.collect_pair_tokens(node, flat);
             }
             YamlNodeKind::BlockSequenceItem
             | YamlNodeKind::BlockScalar
@@ -441,16 +489,6 @@ impl DirectTokenSink<'_> {
     }
 }
 
-/// Sort newly appended tokens `out[out_start..]` in ascending `(span.start, span.end)` order.
-#[inline]
-fn sort_emitted(out: &mut [SyntaxToken], out_start: usize) {
-    if let Some(tail) = out.get_mut(out_start..)
-        && tail.len() > 1_usize
-    {
-        tail.sort_unstable_by_key(|tok| (tok.span.start, tok.span.end));
-    }
-}
-
 /// Collect direct lexical tokens owned by `node` (excluding tokens inside direct child AST nodes) with zero cache allocation.
 pub(in super::super) fn direct_tokens(
     view: TokenView<'_>,
@@ -469,23 +507,23 @@ pub(in super::super) fn direct_tokens(
     let start_local = u32::from(flat.start());
     let end_local = u32::from(flat.end());
     let subtree_end = u32::from(flat.subtree_end());
-    let out_start = out.len();
+    let out_start = EntryIndex(out.len());
     let mut sink = DirectTokenSink {
-        bytes: view.source.0.as_bytes(),
+        bytes: YamlBytes(view.source.0.as_bytes()),
         nodes: view.nodes,
         node_flags: view.node_flags,
         comments: view.comments,
         filter,
         range: TokenRange {
-            start: start_local,
-            end: end_local,
+            start: YamlBytePos(start_local),
+            end: YamlBytePos(end_local),
         },
         out,
     };
     if filter.intersects(TokenBits::SIGNIFICANT) == Flag::Raised {
-        sink.collect_node_tokens(node.0, flat);
+        sink.collect_node_tokens(node, flat);
     }
-    if filter.contains(Token::Comment) == Flag::Raised && !view.comments.is_empty() {
+    if filter.has_token(Token::Comment) == Flag::Raised && !view.comments.is_empty() {
         let mut cursor = start_local;
         let mut child = node.0.saturating_add(1_u32);
         while child < subtree_end {
@@ -495,16 +533,16 @@ pub(in super::super) fn direct_tokens(
             let child_start = u32::from(child_flat.start());
             let child_end = u32::from(child_flat.end());
             if child_start > cursor {
-                sink.emit_comments_in(cursor, child_start.min(end_local));
+                sink.emit_comments_in(YamlBytePos(cursor), YamlBytePos(child_start.min(end_local)));
             }
             cursor = cursor.max(child_end);
             child = u32::from(child_flat.subtree_end());
         }
         if cursor < end_local {
-            sink.emit_comments_in(cursor, end_local);
+            sink.emit_comments_in(YamlBytePos(cursor), YamlBytePos(end_local));
         }
     }
-    sort_emitted(out.as_mut_slice(), out_start);
+    sink.finish_sorted(out_start);
 }
 
 /// Collect all tokens contained in `span` matching `selection` by skipping non-overlapping subtrees with zero cache allocation.
@@ -525,16 +563,16 @@ pub(in super::super) fn span_tokens(
     }
     let target_start = u32::from(span.start);
     let target_end = u32::from(span.end);
-    let out_start = out.len();
+    let out_start = EntryIndex(out.len());
     let mut sink = DirectTokenSink {
-        bytes: view.source.0.as_bytes(),
+        bytes: YamlBytes(view.source.0.as_bytes()),
         nodes: view.nodes,
         node_flags: view.node_flags,
         comments: view.comments,
         filter,
         range: TokenRange {
-            start: target_start,
-            end: target_end,
+            start: YamlBytePos(target_start),
+            end: YamlBytePos(target_end),
         },
         out,
     };
@@ -567,13 +605,13 @@ pub(in super::super) fn span_tokens(
                 continue;
             }
             if let Ok(idx_u32) = u32::try_from(idx) {
-                sink.collect_node_tokens(idx_u32, flat);
+                sink.collect_node_tokens(YamlNode(idx_u32), flat);
             }
             idx = idx.saturating_add(1_usize);
         }
     }
-    sink.emit_comments_in(target_start, target_end);
-    sort_emitted(out.as_mut_slice(), out_start);
+    sink.emit_comments_in(YamlBytePos(target_start), YamlBytePos(target_end));
+    sink.finish_sorted(out_start);
 }
 
 /// Append all tokens in the file matching `selection` directly into `out` with zero retained cache.
@@ -587,10 +625,10 @@ pub(in super::super) fn file_tokens(
     if filter.is_empty() == Flag::Raised {
         return;
     }
-    let out_start = out.len();
+    let out_start = EntryIndex(out.len());
     let has_significant = filter.intersects(TokenBits::SIGNIFICANT) == Flag::Raised;
     let mut sink = DirectTokenSink {
-        bytes: view.source.0.as_bytes(),
+        bytes: YamlBytes(view.source.0.as_bytes()),
         nodes: view.nodes,
         node_flags: view.node_flags,
         comments: view.comments,
@@ -601,11 +639,11 @@ pub(in super::super) fn file_tokens(
     if has_significant {
         for (raw_idx, &flat) in view.nodes.iter().enumerate() {
             if let Ok(idx) = u32::try_from(raw_idx) {
-                sink.collect_node_tokens(idx, flat);
+                sink.collect_node_tokens(YamlNode(idx), flat);
             }
         }
     }
-    if filter.contains(Token::Comment) == Flag::Raised {
+    if filter.has_token(Token::Comment) == Flag::Raised {
         let comment_kind = syntax_types::kind_bits(Kind::Token(Token::Comment));
         for &comment in view.comments {
             sink.out.push(SyntaxToken {
@@ -620,6 +658,6 @@ pub(in super::super) fn file_tokens(
         }
     }
     if has_significant {
-        sort_emitted(out.as_mut_slice(), out_start);
+        sink.finish_sorted(out_start);
     }
 }

@@ -3,11 +3,11 @@
 use super::constants::{COLON_SEPARATOR, DOT_SEPARATOR, EMPTY_STR};
 use super::interface::VocabularyServicePort;
 use super::types::{
-    FieldNames, KindRange, ParseConfigurationIdentity, SegmentSeparator, SkippedDirectory,
-    WalkKinds, WalkVocabulary,
+    FieldNames, ParseConfigurationIdentity, SegmentSeparator, SkippedDirectory, WalkKinds,
+    WalkVocabulary,
 };
+use crate::Count;
 use crate::author::types::FixedNames;
-use crate::{Count, GrammarClosure, KindBits};
 use instrumentation::{Instruments, PointName};
 use ryo_relations::description::types::{
     FieldWord, FixedName, KindVocabulary, KindWord, LanguageName,
@@ -66,6 +66,22 @@ impl ParseConfigurationIdentity<'static> {
     }
 }
 
+impl WalkKinds {
+    /// Create an empty kind-name list.
+    #[must_use = "discarding the empty kind-name list drops the initialized storage"]
+    pub const fn empty() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl FieldNames {
+    /// Create an empty field-name list.
+    #[must_use = "discarding the empty field-name list drops the initialized storage"]
+    pub const fn empty() -> Self {
+        Self(Vec::new())
+    }
+}
+
 impl WalkVocabulary {
     /// Create an empty static walk vocabulary.
     #[must_use = "discarding an empty WalkVocabulary loses the initialized struct"]
@@ -76,65 +92,7 @@ impl WalkVocabulary {
             node_kinds: Count::ZERO,
             kinds: WalkKinds::empty(),
             fields: FieldNames::empty(),
-            fixed: FixedNames::empty(),
-        }
-    }
-
-    /// Build one `GrammarClosure` row from a root kind, direct child/descendant node lists, and a
-    /// shared contiguous lexical kind range (`[lexical.start, lexical.end)`).
-    #[must_use = "grammar closure rows are collected into WalkVocabulary::grammar"]
-    pub fn build_closure_row<N>(
-        root: KindBits,
-        children: &[N],
-        descendants: &[N],
-        node_bits: impl Fn(N) -> KindBits,
-        lexical: KindRange,
-    ) -> GrammarClosure
-    where
-        N: Copy,
-    {
-        let start = u16::from(lexical.start);
-        let end = u16::from(lexical.end);
-        let lexical_len = usize::from(end.saturating_sub(start));
-        let mut child_codes = Vec::with_capacity(children.len().saturating_add(lexical_len));
-        child_codes.extend(
-            children
-                .iter()
-                .copied()
-                .map(|node| u16::from(node_bits(node))),
-        );
-        child_codes.extend(start..end);
-        let mut descendant_codes =
-            Vec::with_capacity(descendants.len().saturating_add(lexical_len));
-        descendant_codes.extend(
-            descendants
-                .iter()
-                .copied()
-                .map(|node| u16::from(node_bits(node))),
-        );
-        descendant_codes.extend(start..end);
-        GrammarClosure {
-            root: u16::from(root),
-            children: child_codes,
-            descendants: descendant_codes,
-        }
-    }
-
-    /// Build one `GrammarClosure` row for a leaf AST production whose only permitted children and
-    /// descendants are the shared lexical kinds in `lexical`.
-    #[must_use = "grammar closure rows are collected into WalkVocabulary::grammar"]
-    pub fn build_leaf_closure_row(root: KindBits, lexical: KindRange) -> GrammarClosure {
-        let start = u16::from(lexical.start);
-        let end = u16::from(lexical.end);
-        let lexical_len = usize::from(end.saturating_sub(start));
-        let mut children = Vec::with_capacity(lexical_len);
-        children.extend(start..end);
-        let mut descendants = Vec::with_capacity(lexical_len);
-        descendants.extend(start..end);
-        GrammarClosure {
-            root: u16::from(root),
-            children,
-            descendants,
+            fixed: FixedNames(Vec::new()),
         }
     }
 }

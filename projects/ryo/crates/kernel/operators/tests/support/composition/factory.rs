@@ -1,27 +1,34 @@
 //! Shared read-only syntax-tree fixture, policy stub, and pack builders for external tests and replays.
 
+use instrumentation::Off;
+use ryo_language::FlowOperator;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    FileFlow, FlowBlock, FlowEnd, FlowKind, FlowOperator, FlowRegion, FlowSite, RawComment,
-    SyntaxValue,
+    FileFlow, FlowBlock, FlowEnd, FlowKind, FlowRegion, FlowSite, RawComment, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
+    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
     NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxToken, TokenSelection, TokenSignificance, WalkDecision,
+    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection, TokenSignificance, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
-    ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxTreeProviderServicePort,
-    SyntaxTreeSessionServicePort,
+    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
+use ryo_language::walk::concepts::syntax_tree_provider::types::ProviderIdentity;
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
+use ryo_language::walk::concepts::token_collector::factory as token_collector_factory;
+use ryo_language::walk::concepts::token_collector::interface::TokenCollectorServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
+};
+use ryo_language::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
+    ProviderCapabilities, RawNameNormalization, StringDecodedSource,
 };
 use ryo_language::{
     ByteSpan, Count, FieldCode, Flag, GrammarClosure, KindBits, NameText, Offset, SyntaxAcceptance,
@@ -250,13 +257,12 @@ impl<'t> SyntaxTreeServicePort for FixtureTree<'t> {
         Ok(SyntaxValue::Absent)
     }
 
-    fn with_fact_bytes<R>(
+    fn fact_bytes(
         &self,
         _node: Self::Node,
         _property: SyntaxProperty,
-        _inspect: impl FnMut(&[u8]) -> R,
-    ) -> Result<FactBytesMatch<R>, WalkError> {
-        Ok(FactBytesMatch::Absent)
+    ) -> Result<SyntaxFactBytes<'_>, WalkError> {
+        Ok(SyntaxFactBytes::Absent)
     }
 
     fn comments(&self) -> &[RawComment] {
@@ -278,27 +284,28 @@ impl<'t> SyntaxTreeServicePort for FixtureTree<'t> {
         selection: TokenSelection,
         out: &mut Vec<SyntaxToken>,
     ) {
-        ryo_language::walk::concepts::syntax_tree::service::collect_span_tokens(
-            self, node, selection, out,
+        TokenCollectorServicePort::collect_span_tokens(
+            &token_collector_factory::new(Off, self),
+            node,
+            selection,
+            out,
         );
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        ryo_language::walk::concepts::syntax_tree::service::collect_file_tokens(
-            self, selection, out,
+        TokenCollectorServicePort::collect_file_tokens(
+            &token_collector_factory::new(Off, self),
+            selection,
+            out,
         );
     }
 
-    fn absent_node_mask(
-        &self,
-    ) -> ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask {
-        ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask::Unsupported
+    fn absent_node_mask(&self) -> AbsentNodeMask {
+        AbsentNodeMask::Unsupported
     }
 
-    fn token_kind_masks(
-        &self,
-    ) -> ryo_language::walk::concepts::syntax_tree::schema::TokenKindMasks {
-        ryo_language::walk::concepts::syntax_tree::schema::TokenKindMasks::UNSUPPORTED
+    fn token_kind_masks(&self) -> TokenKindMasks {
+        TokenKindMasks::UNSUPPORTED
     }
 
     fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> {
@@ -353,8 +360,16 @@ impl<'t> SyntaxTreeServicePort for FixtureTree<'t> {
 /// Session adapter wiring `FixtureProvider` into `SyntaxTreeProviderServicePort`.
 pub(crate) struct FixtureSession<'a, C>(&'a FixtureProvider, &'a mut C);
 
-impl<'a, C> From<(&'a FixtureProvider, &'a mut C, &'a mut ())> for FixtureSession<'a, C> {
-    fn from((provider, consumer, ()): (&'a FixtureProvider, &'a mut C, &'a mut ())) -> Self {
+impl<'a, C> From<(&'a FixtureProvider, TreeSessionContext<'a, C, ()>)> for FixtureSession<'a, C> {
+    fn from(
+        (
+            provider,
+            TreeSessionContext {
+                consumer,
+                storage: _,
+            },
+        ): (&'a FixtureProvider, TreeSessionContext<'a, C, ()>),
+    ) -> Self {
         Self(provider, consumer)
     }
 }
@@ -381,8 +396,8 @@ impl SyntaxTreeProviderServicePort for FixtureProvider {
 
     fn storage(&self) -> Self::Storage {}
 
-    fn provider_identity(&self) -> String {
-        String::from("operators-support-fixture-provider")
+    fn provider_identity(&self) -> ProviderIdentity {
+        ProviderIdentity::from(String::from("operators-support-fixture-provider"))
     }
 
     fn grammar(&self) -> WalkVocabulary {
@@ -493,4 +508,72 @@ pub(crate) fn build_sample_flow() -> (FileFlow, BoundPathQuery, ByteSpan) {
         }],
     );
     (flow, query, owner)
+}
+
+/// Build a `FixtureProvider` with one root node and `call_spans.len()` `KIND_CALL` children.
+pub(crate) fn build_calls_provider(
+    root_span: ByteSpan,
+    call_spans: &[ByteSpan],
+) -> FixtureProvider {
+    let mut nodes = Vec::with_capacity(call_spans.len() + 1);
+    let children: Vec<usize> = (1..=call_spans.len()).collect();
+    nodes.push(FixtureNode {
+        facts: NodeFacts {
+            kind: KIND_ROOT,
+            field: FieldCode::NO_FIELD,
+            tag: OperatorTag::Absent,
+            span: root_span,
+        },
+        children,
+    });
+    for &span in call_spans {
+        nodes.push(FixtureNode {
+            facts: NodeFacts {
+                kind: KIND_CALL,
+                field: FieldCode::NO_FIELD,
+                tag: OperatorTag::Absent,
+                span,
+            },
+            children: Vec::new(),
+        });
+    }
+    FixtureProvider {
+        nodes,
+        tokens: Vec::new(),
+        parses: Cell::new(0),
+    }
+}
+
+/// Build a `FixtureProvider` with one root node and `token_spans.len()` `KIND_IDENT` tokens.
+pub(crate) fn build_ident_tokens_provider(
+    root_span: ByteSpan,
+    token_spans: &[ByteSpan],
+) -> FixtureProvider {
+    let tokens = token_spans
+        .iter()
+        .map(|&span| {
+            (
+                0_usize,
+                SyntaxToken {
+                    kind: KIND_IDENT,
+                    field: FieldCode::NO_FIELD,
+                    span,
+                    significance: TokenSignificance::Significant,
+                },
+            )
+        })
+        .collect();
+    FixtureProvider {
+        nodes: vec![FixtureNode {
+            facts: NodeFacts {
+                kind: KIND_ROOT,
+                field: FieldCode::NO_FIELD,
+                tag: OperatorTag::Absent,
+                span: root_span,
+            },
+            children: Vec::new(),
+        }],
+        tokens,
+        parses: Cell::new(0),
+    }
 }

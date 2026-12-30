@@ -1,11 +1,10 @@
 //! Markdown `Kind` vocabulary and file extension recognition.
 
+use super::constants::MARKDOWN_EXTENSIONS;
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::NameText;
-use std::ffi::OsStr;
-use std::path::Path;
 
 /// Every element kind in a Markdown syntax tree: AST production, lexical token, or trivia extra.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -36,15 +35,16 @@ impl From<NameText<'_>> for MarkdownFileRecognition {
             return Self::Unsupported;
         }
         let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
-        let ext = Path::new(base).extension().and_then(OsStr::to_str);
-        if ext.is_some_and(|item| {
-            item.eq_ignore_ascii_case("md")
-                || item.eq_ignore_ascii_case("markdown")
-                || item.eq_ignore_ascii_case("mkd")
-                || item.eq_ignore_ascii_case("mkdn")
-                || item.eq_ignore_ascii_case("mdown")
-                || item.eq_ignore_ascii_case("mdx")
-        }) {
+        let Some((stem, ext)) = base.rsplit_once('.') else {
+            return Self::Unsupported;
+        };
+        if stem.is_empty() {
+            return Self::Unsupported;
+        }
+        if MARKDOWN_EXTENSIONS
+            .iter()
+            .any(|candidate| ext.eq_ignore_ascii_case(candidate))
+        {
             Self::Supported
         } else {
             Self::Unsupported

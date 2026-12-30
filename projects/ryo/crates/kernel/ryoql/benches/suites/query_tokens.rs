@@ -34,6 +34,12 @@ impl ReplayCase<RecordingKit> for QueryTokensReplay {
         let mut quoted_cursor = QueryCursor::from("\"q\"");
         let quoted = QueryTokensServicePort::quoted(&tokens, &mut quoted_cursor)?;
         debug_assert_eq!(quoted.0, "q", "quoted token must match fixture literal");
+        let mut number_cursor = QueryCursor::from("42");
+        let number = QueryTokensServicePort::number(&tokens, &mut number_cursor)?;
+        debug_assert_eq!(i64::from(number), 42_i64, "numeric token must parse");
+        let mut name_cursor = QueryCursor::from("ident");
+        let named = QueryTokensServicePort::name_or_string(&tokens, &mut name_cursor)?;
+        debug_assert_eq!(named.0, "ident", "name_or_string must parse identifier");
         let mut cursor = QueryCursor::from(state.0.as_str());
         QueryTokensServicePort::word(&tokens, &mut cursor).map(|word| word.0.to_owned())
     }

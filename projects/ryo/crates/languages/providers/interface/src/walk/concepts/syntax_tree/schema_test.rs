@@ -2,9 +2,16 @@
 
 use super::schema::{
     AbsentNodeMask, BindingNodeFilter, DirectiveEffect, DirectiveTarget, FileSemanticSummary,
-    KindMask, MaskAvailability, NodeFacts, OperatorTag, ScopedDirective, SemanticSummaryMask,
-    SyntaxToken, TokenKindMasks, TokenSelection, TokenSignificance,
+    KindMask, MaskAvailability, NodeFacts, OperatorTag, SEMANTIC_SUMMARY_EMPTY,
+    SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING, SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN,
+    SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING, SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING,
+    SEMANTIC_SUMMARY_HAS_UNBOUND_NAME, SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW,
+    SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ, SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING,
+    SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING, ScopedDirective, SyntaxFactBytes,
+    SyntaxFactBytesView, SyntaxFactOwnedBytes, SyntaxToken, TokenKindMasks, TokenProbe,
+    TokenSelection, TokenSignificance,
 };
+use crate::author::types::ByteSlice;
 use crate::{ByteSpan, FieldCode, Flag, KindBits};
 
 #[test]
@@ -66,27 +73,45 @@ fn token_selection_accepts_filters_by_kind_and_significance() {
     mask.extend([comment]);
 
     assert_eq!(
-        TokenSelection::All.accepts(ident, TokenSignificance::Significant),
+        TokenSelection::All[TokenProbe {
+            kind: ident,
+            significance: TokenSignificance::Significant,
+        }],
         Flag::Raised
     );
     assert_eq!(
-        TokenSelection::All.accepts(comment, TokenSignificance::Trivia),
+        TokenSelection::All[TokenProbe {
+            kind: comment,
+            significance: TokenSignificance::Trivia,
+        }],
         Flag::Raised
     );
     assert_eq!(
-        TokenSelection::SignificantOnly.accepts(ident, TokenSignificance::Significant),
+        TokenSelection::SignificantOnly[TokenProbe {
+            kind: ident,
+            significance: TokenSignificance::Significant,
+        }],
         Flag::Raised
     );
     assert_eq!(
-        TokenSelection::SignificantOnly.accepts(comment, TokenSignificance::Trivia),
+        TokenSelection::SignificantOnly[TokenProbe {
+            kind: comment,
+            significance: TokenSignificance::Trivia,
+        }],
         Flag::Lowered
     );
     assert_eq!(
-        TokenSelection::Only(mask).accepts(ident, TokenSignificance::Significant),
+        TokenSelection::Only(mask)[TokenProbe {
+            kind: ident,
+            significance: TokenSignificance::Significant,
+        }],
         Flag::Lowered
     );
     assert_eq!(
-        TokenSelection::Only(mask).accepts(comment, TokenSignificance::Trivia),
+        TokenSelection::Only(mask)[TokenProbe {
+            kind: comment,
+            significance: TokenSignificance::Trivia,
+        }],
         Flag::Raised
     );
 }
@@ -107,44 +132,42 @@ fn scoped_directives_and_semantic_summary_contracts() {
         directive.effect;
     let (DirectiveTarget::Named(_) | DirectiveTarget::AllWarnings) = DirectiveTarget::AllWarnings;
 
-    assert_eq!(SemanticSummaryMask::EMPTY.is_empty(), Flag::Raised);
-    assert_eq!(SemanticSummaryMask::EMPTY.bits(), 0_u32);
+    assert_eq!(u32::from(SEMANTIC_SUMMARY_EMPTY), 0_u32);
     let all_flags = [
-        (SemanticSummaryMask::HAS_ZERO_READ_BINDING, 1_u32 << 0_u32),
-        (
-            SemanticSummaryMask::HAS_ZERO_VALUE_READ_BINDING,
-            1_u32 << 1_u32,
-        ),
-        (SemanticSummaryMask::HAS_SINGLE_READ_BINDING, 1_u32 << 2_u32),
-        (SemanticSummaryMask::HAS_UNBOUND_NAME, 1_u32 << 3_u32),
-        (SemanticSummaryMask::HAS_ALT_DECL_BINDING, 1_u32 << 4_u32),
-        (SemanticSummaryMask::HAS_SHADOWED_BINDING, 1_u32 << 5_u32),
-        (SemanticSummaryMask::HAS_UNREACHABLE_FLOW, 1_u32 << 6_u32),
-        (SemanticSummaryMask::HAS_IMPLICIT_RETURN, 1_u32 << 7_u32),
-        (SemanticSummaryMask::HAS_WRITE_WITHOUT_READ, 1_u32 << 8_u32),
+        (SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING, 1_u32 << 0_u32),
+        (SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING, 1_u32 << 1_u32),
+        (SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING, 1_u32 << 2_u32),
+        (SEMANTIC_SUMMARY_HAS_UNBOUND_NAME, 1_u32 << 3_u32),
+        (SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING, 1_u32 << 4_u32),
+        (SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING, 1_u32 << 5_u32),
+        (SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW, 1_u32 << 6_u32),
+        (SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN, 1_u32 << 7_u32),
+        (SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ, 1_u32 << 8_u32),
     ];
-    let mut combined = SemanticSummaryMask::EMPTY;
+    let mut combined = SEMANTIC_SUMMARY_EMPTY;
     for (flag, expected_bit) in all_flags {
-        assert_eq!(flag.bits(), expected_bit);
-        assert_eq!(flag.is_empty(), Flag::Lowered);
-        combined = combined.with(flag);
+        assert_eq!(u32::from(flag), expected_bit);
+        assert_ne!(flag, SEMANTIC_SUMMARY_EMPTY);
+        combined |= flag;
     }
-    assert_eq!(combined.bits(), (1_u32 << 9_u32) - 1_u32);
-    let pair =
-        SemanticSummaryMask::HAS_ZERO_READ_BINDING.union(SemanticSummaryMask::HAS_UNREACHABLE_FLOW);
-    assert_eq!(combined.contains(pair), Flag::Raised);
-    assert_eq!(
-        pair.contains(SemanticSummaryMask::HAS_SHADOWED_BINDING),
-        Flag::Lowered
+    assert_eq!(u32::from(combined), (1_u32 << 9_u32) - 1_u32);
+    let pair = SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING | SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW;
+    assert_eq!(combined & pair, pair);
+    assert_ne!(
+        pair & SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING,
+        SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING
+    );
+    assert_ne!(
+        pair & SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW,
+        SEMANTIC_SUMMARY_EMPTY
     );
     assert_eq!(
-        pair.intersects(SemanticSummaryMask::HAS_UNREACHABLE_FLOW),
-        Flag::Raised
+        pair & SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING,
+        SEMANTIC_SUMMARY_EMPTY
     );
-    assert_eq!(
-        pair.intersects(SemanticSummaryMask::HAS_SHADOWED_BINDING),
-        Flag::Lowered
-    );
+    let mut narrowed = combined;
+    narrowed &= pair;
+    assert_eq!(narrowed, pair);
 
     assert_ne!(
         FileSemanticSummary::Unsupported,
@@ -158,4 +181,36 @@ fn scoped_directives_and_semantic_summary_contracts() {
     | BindingNodeFilter::Shadowed
     | BindingNodeFilter::WriteWithoutRead
     | BindingNodeFilter::AllBindings) = BindingNodeFilter::AllBindings;
+}
+
+#[test]
+fn fact_bytes_variants_project_to_borrowed_views() {
+    let borrowed = SyntaxFactBytes::Borrowed(ByteSlice::from(b"alpha".as_slice()));
+    let text = SyntaxFactBytes::Text("beta".into());
+    let owned = SyntaxFactBytes::Owned(SyntaxFactOwnedBytes(b"gamma".as_slice().into()));
+    let absent = SyntaxFactBytes::Absent;
+    assert_eq!(
+        SyntaxFactBytesView::from(&borrowed),
+        SyntaxFactBytesView::Bytes(ByteSlice::from(b"alpha".as_slice()))
+    );
+    assert_eq!(
+        SyntaxFactBytesView::from(&text),
+        SyntaxFactBytesView::Bytes(ByteSlice::from(b"beta".as_slice()))
+    );
+    assert_eq!(
+        SyntaxFactBytesView::from(&owned),
+        SyntaxFactBytesView::Bytes(ByteSlice::from(b"gamma".as_slice()))
+    );
+    assert_eq!(
+        SyntaxFactBytesView::from(&absent),
+        SyntaxFactBytesView::Absent
+    );
+    assert_eq!(owned_as_slice(&owned), b"gamma");
+}
+
+fn owned_as_slice<'a>(value: &'a SyntaxFactBytes<'a>) -> &'a [u8] {
+    match value {
+        SyntaxFactBytes::Owned(bytes) => bytes.as_ref(),
+        SyntaxFactBytes::Borrowed(_) | SyntaxFactBytes::Text(_) | SyntaxFactBytes::Absent => b"",
+    }
 }

@@ -1,70 +1,47 @@
 //! Zero-shadow-tree Oxc adapter lending native arena nodes through `SyntaxTreeServicePort`.
 
-mod query_facts;
-
-use super::constants::{
-    ACCESS_COUNTS_RETAIN_CAP, FLOW_REGIONS_RETAIN_CAP, PURE_CACHE_RETAIN_CAP,
-    REGEX_CACHE_RETAIN_CAP, TEXT_SCRATCH_RETAIN_BYTES, TOKEN_SCRATCH_RETAIN_CAP,
+use super::constants::PROVIDER_IDENTITY;
+use super::passes::facts;
+use super::passes::facts_nesting::{self, NestingCheck};
+use super::passes::flow_reach_map::ReachabilityMap;
+use super::passes::imports::ImportBindings;
+use super::passes::query_facts::{
+    self, ActiveScoping, FileFactCtx, LocalBytesOutcome, LocalFactOutcome,
 };
-use super::passes::{
-    children, early_syntax, expressions, facts, flow, flow_reach_scan, semantics, semantics_locate,
-    single_child, walk::OxcPreorderWalkService,
+use super::passes::scratch::{
+    self as scratch_pass, LazyScoping, OxcReaderScratch, OxcTreeInput, OxcTreeStorage, OxcViewSpec,
 };
+use super::passes::walk::{self, OxcPreorderTraversal, OxcWalkStep};
+use super::passes::{children, early_syntax, flow, flow_reach, single_child};
 use super::schemas;
 use super::types::{
-    AccessCounts, CachedPattern, DeferredFacts, ImportTable, LazySemantic, NativeLookup, NodeIdx,
-    NodeKey, OxcExpressionEffect, OxcNode, OxcTreeInput, OxcTreePoint, OxcTreeScratch,
-    OxcTreeStorage, ScopingRef, SemanticEdgeQuery, SourceText, TokenScratch,
+    DeferredFacts, InterestTable, LazySemantic, NativeLookup, NumericExactSpec, OxcNode,
+    OxcTreePoint, ScopingRef, SemanticEdgeQuery, SourceText,
 };
-use crate::domain::syntax::types::{Dialect, Kind};
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::{
+    self as syntax_types, DecodedDigits, Dialect, Kind, WrittenDigits,
+};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use core::cell::OnceCell;
-use oxc_allocator::{Address, Allocator};
+use crate::outbound::syntax_tree::types::SessionState;
+use core::cell::{OnceCell, RefCell};
+use oxc_allocator::Allocator;
 use oxc_parser::{Parser, ParserReturn};
-use oxc_semantic::Semantic;
-
-/// Lazy `Scoping`-only semantic model built on first binding/edge query when no full model exists.
-enum LazyScoping<'ast> {
-    /// No scoping model has been constructed yet.
-    Unbuilt,
-    /// Lazily constructed `Scoping`-only `Semantic` (`with_build_nodes(false)`, `with_cfg(false)`).
-    Built(Box<Semantic<'ast>>),
-}
-
-/// Per-file parse inputs passed to `SyntaxTreeViewServicePort::view`.
-struct OxcViewSpec<'ast> {
-    /// Parsed Oxc program and optional tokens.
-    pub parsed: &'ast ParserReturn<'ast>,
-    /// Live Oxc arena.
-    pub arena: &'ast Allocator,
-    /// Validated UTF-8 source text.
-    pub source: SourceText<'ast>,
-    /// Source byte length.
-    pub source_len: Offset,
-    /// Sound absent-node bitmask fused into `early_syntax::collect`.
-    pub absent_nodes: KindMask,
-    /// Worker-local reusable non-`'ast` scratch buffers lent for this file walk.
-    pub scratch: &'ast mut OxcTreeScratch,
-}
-use rustc_hash::{FxBuildHasher, FxHashMap};
+use ryo_language::ProviderCapabilities;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    PreorderVisitorServicePort, SyntaxTreeServicePort,
+    PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
     AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, KindMask, NodeFacts,
-    NodeLookup, NodeOperator, ScopedDirective, SemanticEdge, SemanticSummaryMask, SiblingEdges,
-    SyntaxToken, TokenKindMasks, TokenSelection,
+    NodeInterest, NodeLookup, NodeOperator, ScopedDirective, SemanticEdge, SemanticSummaryMask,
+    SiblingEdges, SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection,
 };
-use ryo_language::walk::concepts::syntax_tree::service::{
-    collect_file_tokens, collect_span_tokens,
-};
-use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    ProviderCapabilities, SyntaxTreeSessionServicePort,
-};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::types::ProviderIdentity;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
@@ -72,78 +49,19 @@ use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, SyntaxAcceptance,
     SyntaxProperty,
 };
-use std::cell::RefCell;
+use strum::{EnumCount as _, IntoEnumIterator as _};
 
-impl OxcTreeScratch {
-    /// Construct empty worker-local scratch with zero eager heap allocations.
-    fn new() -> Self {
-        Self {
-            text_scratch: String::new(),
-            access_counts: AccessCounts {
-                reads: Vec::new(),
-                writes: Vec::new(),
-            },
-            child_spans: Vec::new(),
-            contexts: Vec::new(),
-            trivia: Vec::new(),
-            pure_cache: FxHashMap::with_hasher(FxBuildHasher),
-            regex_cache: FxHashMap::with_hasher(FxBuildHasher),
-            flow_regions: FxHashMap::with_hasher(FxBuildHasher),
-        }
-    }
-
-    /// Clear all per-file scratch buffers and shrink oversized capacities back to soft caps.
-    fn reset_for_file(&mut self) {
-        self.text_scratch.clear();
-        if self.text_scratch.capacity() > TEXT_SCRATCH_RETAIN_BYTES {
-            self.text_scratch.shrink_to(TEXT_SCRATCH_RETAIN_BYTES);
-        }
-        self.access_counts.reads.clear();
-        if self.access_counts.reads.capacity() > ACCESS_COUNTS_RETAIN_CAP {
-            self.access_counts.reads.shrink_to(ACCESS_COUNTS_RETAIN_CAP);
-        }
-        self.access_counts.writes.clear();
-        if self.access_counts.writes.capacity() > ACCESS_COUNTS_RETAIN_CAP {
-            self.access_counts
-                .writes
-                .shrink_to(ACCESS_COUNTS_RETAIN_CAP);
-        }
-        self.child_spans.clear();
-        if self.child_spans.capacity() > TOKEN_SCRATCH_RETAIN_CAP {
-            self.child_spans.shrink_to(TOKEN_SCRATCH_RETAIN_CAP);
-        }
-        self.contexts.clear();
-        if self.contexts.capacity() > TOKEN_SCRATCH_RETAIN_CAP {
-            self.contexts.shrink_to(TOKEN_SCRATCH_RETAIN_CAP);
-        }
-        self.trivia.clear();
-        if self.trivia.capacity() > TOKEN_SCRATCH_RETAIN_CAP {
-            self.trivia.shrink_to(TOKEN_SCRATCH_RETAIN_CAP);
-        }
-        self.pure_cache.clear();
-        if self.pure_cache.capacity() > PURE_CACHE_RETAIN_CAP {
-            self.pure_cache.shrink_to(PURE_CACHE_RETAIN_CAP);
-        }
-        self.regex_cache.clear();
-        if self.regex_cache.capacity() > REGEX_CACHE_RETAIN_CAP {
-            self.regex_cache.shrink_to(REGEX_CACHE_RETAIN_CAP);
-        }
-        self.flow_regions.clear();
-        if self.flow_regions.capacity() > FLOW_REGIONS_RETAIN_CAP {
-            self.flow_regions.shrink_to(FLOW_REGIONS_RETAIN_CAP);
-        }
-    }
-}
-
-/// Internal view-binding contract mapping `SyntaxTreeOxcTreeAdapter` to its borrowed tree view.
-trait SyntaxTreeViewServicePort {
+/// Internal view-binding contract mapping `OxcTreeSessionService` to its borrowed tree view.
+trait SyntaxTreeViewServicePort<'a> {
     /// Borrowed read-only syntax tree implementation for one parsed file.
     type View<'ast>: SyntaxTreeServicePort
     where
-        Self: 'ast;
+        'a: 'ast;
 
-    /// Bind one parsed Oxc program into the adapter's associated `SyntaxTreeServicePort`.
-    fn view<'ast>(&'ast self, spec: OxcViewSpec<'ast>) -> Self::View<'ast>;
+    /// Bind one parsed Oxc program into the session's associated `SyntaxTreeServicePort`.
+    fn view<'ast>(&self, spec: OxcViewSpec<'ast>) -> Self::View<'ast>
+    where
+        'a: 'ast;
 }
 
 /// Zero-shadow-tree Oxc syntax-tree outbound adapter.
@@ -171,33 +89,35 @@ where
     D: DecodedServicePort + Send + Sync + 'static,
 {
     type Storage = OxcTreeStorage;
+    type Session<'a, C: TreeConsumerServicePort + 'a>
+        = OxcTreeSessionService<'a, I, D, C>
+    where
+        Self: 'a;
 
     fn storage(&self) -> Self::Storage {
         self.instruments
             .measure(OxcTreePoint::Storage.into(), || OxcTreeStorage {
-                allocator: Allocator::default(),
-                scratch: OxcTreeScratch::new(),
+                allocator: Allocator::new(),
+                scratch: scratch_pass::new_scratch(),
             })
     }
 
     fn capabilities(&self) -> ProviderCapabilities {
-        facts::capabilities()
+        self.instruments
+            .measure_leaf(OxcTreePoint::Capabilities.into(), facts::capabilities)
     }
 
-    fn provider_identity(&self) -> String {
-        // Older masks omitted nodes below computed keys in type syntax.
-        String::from("typescript:oxc_tree:v2")
+    fn provider_identity(&self) -> ProviderIdentity {
+        self.instruments
+            .measure_leaf(OxcTreePoint::Identity.into(), || {
+                ProviderIdentity::from(PROVIDER_IDENTITY)
+            })
     }
 
     fn dialect(&self, file: NameText<'_>) -> Result<Dialect, WalkError> {
         self.instruments
             .measure(OxcTreePoint::Dialect.into(), || schemas::dialect_of(file))
     }
-
-    type Session<'a, C: TreeConsumerServicePort + 'a>
-        = OxcTreeSessionService<'a, I, D, C>
-    where
-        Self: 'a;
 }
 
 /// Per-file session borrowing the adapter, engine consumer, and reusable Oxc arena.
@@ -210,29 +130,7 @@ pub(super) struct OxcTreeSessionService<'a, I, D, C> {
     storage: &'a mut OxcTreeStorage,
 }
 
-impl<'a, I, D, C>
-    From<(
-        &'a SyntaxTreeOxcTreeAdapter<I, D>,
-        &'a mut C,
-        &'a mut OxcTreeStorage,
-    )> for OxcTreeSessionService<'a, I, D, C>
-{
-    fn from(
-        (adapter, consumer, storage): (
-            &'a SyntaxTreeOxcTreeAdapter<I, D>,
-            &'a mut C,
-            &'a mut OxcTreeStorage,
-        ),
-    ) -> Self {
-        Self {
-            adapter,
-            consumer,
-            storage,
-        }
-    }
-}
-
-impl<I, D> SyntaxTreeViewServicePort for SyntaxTreeOxcTreeAdapter<I, D>
+impl<'a, I, D, C> SyntaxTreeViewServicePort<'a> for OxcTreeSessionService<'a, I, D, C>
 where
     I: Instruments,
     D: DecodedServicePort,
@@ -240,19 +138,42 @@ where
     type View<'ast>
         = OxcTreeReader<'ast, I, D>
     where
-        Self: 'ast;
+        'a: 'ast;
 
-    fn view<'ast>(&'ast self, spec: OxcViewSpec<'ast>) -> Self::View<'ast> {
+    fn view<'ast>(&self, spec: OxcViewSpec<'ast>) -> Self::View<'ast>
+    where
+        'a: 'ast,
+    {
         Self::View::from(OxcTreeInput {
             parsed: spec.parsed,
             arena: spec.arena,
             source: spec.source,
             source_len: spec.source_len,
             absent_nodes: spec.absent_nodes,
-            instruments: &self.instruments,
-            decoder: &self.decoder,
+            instruments: &self.adapter.instruments,
+            decoder: &self.adapter.decoder,
             scratch: spec.scratch,
         })
+    }
+}
+
+impl<'a, I, D, C>
+    From<(
+        &'a SyntaxTreeOxcTreeAdapter<I, D>,
+        SessionState<'a, C, OxcTreeStorage>,
+    )> for OxcTreeSessionService<'a, I, D, C>
+{
+    fn from(
+        (adapter, state): (
+            &'a SyntaxTreeOxcTreeAdapter<I, D>,
+            SessionState<'a, C, OxcTreeStorage>,
+        ),
+    ) -> Self {
+        Self {
+            adapter,
+            consumer: state.consumer,
+            storage: state.storage,
+        }
     }
 }
 
@@ -267,24 +188,19 @@ where
         file: NameText<'_>,
         source: ByteSlice<'_>,
     ) -> Result<SyntaxAcceptance, WalkError> {
+        let mut scratch =
+            core::mem::replace(&mut self.storage.scratch, scratch_pass::new_scratch());
         let result = (|| {
-            let Ok(text) = str::from_utf8(source.into()) else {
-                return Err(WalkError::Rejected);
-            };
-            let dialect = self.adapter.dialect(file)?;
-            let source_type = schemas::source_type_of(dialect)?;
-            let Ok(source_bytes) = u32::try_from(text.len()) else {
-                return Err(WalkError::Library);
-            };
-            let source_len = Offset::from(source_bytes);
-            if let facts::NestingCheck::ExceededAt(span) =
-                facts::check_delimiter_nesting(SourceText(text))
+            let validated = walk::validate_utf8_source(source)?;
+            let source_type = schemas::source_type_of(self.adapter.dialect(file)?)?;
+            if let NestingCheck::ExceededAt(span) =
+                facts_nesting::check_delimiter_nesting(validated.text)
             {
                 self.consumer.syntax_diagnostic(span);
                 return Ok(SyntaxAcceptance::Rejected);
             }
             let parse_token = self.adapter.instruments.enter(OxcTreePoint::Parse.into());
-            let parsed = Parser::new(&self.storage.allocator, text, source_type)
+            let parsed = Parser::new(&self.storage.allocator, validated.text.0, source_type)
                 .with_options(schemas::parse_options())
                 .parse();
             self.adapter.instruments.leave(parse_token, &[]);
@@ -304,21 +220,83 @@ where
                 }
                 return Err(WalkError::Rejected);
             }
-            self.storage.scratch.reset_for_file();
-            let tree = self.adapter.view(OxcViewSpec {
+            scratch_pass::reset_scratch(&mut scratch);
+            let tree = self.view(OxcViewSpec {
                 parsed: &parsed,
                 arena: &self.storage.allocator,
-                source: SourceText(text),
-                source_len,
+                source: validated.text,
+                source_len: validated.len,
                 absent_nodes,
-                scratch: &mut self.storage.scratch,
+                scratch: &mut scratch,
             });
             C::Walk::from((&mut *self.consumer, &tree)).run()?;
             Ok(SyntaxAcceptance::Accepted)
         })();
+        self.storage.scratch = scratch;
         facts::reset_arena(&mut self.storage.allocator);
-        self.storage.scratch.reset_for_file();
+        scratch_pass::reset_scratch(&mut self.storage.scratch);
         result
+    }
+}
+
+/// Bound preorder traversal session pairing an `OxcTreeReader` with one engine visitor.
+pub(super) struct OxcPreorderWalkService<'a, T, V> {
+    /// Borrowed Oxc syntax tree view.
+    tree: &'a T,
+    /// Engine-owned preorder callback.
+    visitor: &'a mut V,
+}
+
+impl<'a, T, V> From<(&'a T, &'a mut V)> for OxcPreorderWalkService<'a, T, V> {
+    fn from((tree, visitor): (&'a T, &'a mut V)) -> Self {
+        Self { tree, visitor }
+    }
+}
+
+impl<'ast, I, D, V> PreorderWalkServicePort
+    for OxcPreorderWalkService<'_, OxcTreeReader<'ast, I, D>, V>
+where
+    I: Instruments,
+    D: DecodedServicePort,
+    V: PreorderVisitorServicePort<OxcNode<'ast>>,
+{
+    fn run(self) -> Result<(), WalkError> {
+        let mut active_interests = [NodeInterest::Visit; Node::COUNT];
+        let mut structural_interests = [NodeInterest::Visit; Node::COUNT];
+        for node_kind in Node::iter() {
+            let bits = syntax_types::kind_bits(Kind::Node(node_kind));
+            let idx = usize::from(u16::from(bits));
+            if let Some(slot) = active_interests.get_mut(idx) {
+                *slot = self.visitor.interest(bits);
+            }
+            if let Some(slot) = structural_interests.get_mut(idx) {
+                *slot = self.visitor.structural_interest(bits);
+            }
+        }
+        let active_table = InterestTable(active_interests);
+        let structural_table = InterestTable(structural_interests);
+        let mut traversal = OxcPreorderTraversal::new(
+            self.tree.root(),
+            self.tree.source_len,
+            &active_table,
+            &structural_table,
+        );
+        loop {
+            match traversal.next_step() {
+                OxcWalkStep::Done => break,
+                OxcWalkStep::Leave(node) => self.visitor.leave(node),
+                OxcWalkStep::VisitLeaf { node, facts } => self.visitor.visit_leaf(node, facts)?,
+                OxcWalkStep::EnterAncestor { node, kind } => {
+                    let decision = self.visitor.enter_ancestor(node, kind)?;
+                    traversal.descend(node, decision);
+                }
+                OxcWalkStep::EnterBranch { node, facts } => {
+                    let decision = self.visitor.enter(node, facts)?;
+                    traversal.descend(node, decision);
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -328,8 +306,6 @@ pub(super) struct OxcTreeReader<'ast, I, D> {
     parsed: &'ast ParserReturn<'ast>,
     /// Lazily constructed `Scoping`-only semantic model, dropped before any full build.
     scoping: RefCell<LazyScoping<'ast>>,
-    /// Memoized per-symbol read/write totals for the active `Scoping` (worker-local).
-    access_counts: RefCell<&'ast mut AccessCounts>,
     /// Live Oxc arena (used for regex ASTs when queried).
     arena: &'ast Allocator,
     /// Validated UTF-8 source text.
@@ -349,31 +325,13 @@ pub(super) struct OxcTreeReader<'ast, I, D> {
     /// Single lazy full semantic + CFG model built at most once on demand.
     semantic: OnceCell<LazySemantic<'ast>>,
     /// Lazily built pure-AST ES import target table for `QualifiedName` and `BindingKind`.
-    imports: OnceCell<ImportTable<'ast>>,
-    /// Reusable member-segment scratch buffer for `QualifiedName` extraction.
-    qname_parts: RefCell<Vec<&'ast str>>,
-    /// Bounded reusable worker-local UTF-8 scratch buffer (`QualifiedName`, `StaticName`, `BindingTarget`).
-    text_scratch: RefCell<&'ast mut String>,
-    /// Per-region lazy projected `FlowRegion` cache keyed by entry `NodeIdx` (worker-local).
-    flow_regions: RefCell<&'ast mut FxHashMap<NodeIdx, FlowRegion>>,
+    imports: OnceCell<ImportBindings<'ast>>,
     /// Lazily computed pure-AST reachability map for `SyntaxProperty::FlowReachable`.
-    flow_reach: OnceCell<flow_reach_scan::ReachabilityMap>,
-    /// Per-node parsed regular-expression cache keyed by `(AstType, Address)` (worker-local).
-    regex_cache: RefCell<&'ast mut FxHashMap<NodeKey, CachedPattern>>,
-    /// Memoized `ExpressionPure` verdicts keyed by arena address (worker-local).
-    pure_cache: RefCell<&'ast mut FxHashMap<Address, OxcExpressionEffect>>,
-    /// Reusable scratch buffer for `expression_key` / `expression_effect` walks.
-    expr_scratch: RefCell<Vec<OxcNode<'ast>>>,
-    /// Reusable explicit worklist stack for `expression_effect` walks.
-    effect_stack: RefCell<Vec<expressions::EffectTask<'ast>>>,
-    /// Reusable explicit worklist stack for `expression_key` walks.
-    expr_key_stack: RefCell<Vec<expressions::HashTask<'ast>>>,
-    /// Reusable scratch buffers for `push_node_tokens`.
-    token_scratch: RefCell<TokenScratch<'ast>>,
-    /// Per-file memoized target cache for `semantic_edge` span descent.
-    locate_cache: RefCell<semantics_locate::LocateCache<'ast>>,
+    flow_reach: OnceCell<ReachabilityMap>,
     /// Lazily computed sound file-level semantic summary bitmask (zero `oxc_cfg` builds).
     semantic_summary: OnceCell<SemanticSummaryMask>,
+    /// Consolidated per-file mutable scratch and memoization caches.
+    scratch: RefCell<OxcReaderScratch<'ast>>,
 }
 
 impl<'ast, I, D> From<OxcTreeInput<'ast, I, D>> for OxcTreeReader<'ast, I, D> {
@@ -381,7 +339,6 @@ impl<'ast, I, D> From<OxcTreeInput<'ast, I, D>> for OxcTreeReader<'ast, I, D> {
         Self {
             parsed: input.parsed,
             scoping: RefCell::new(LazyScoping::Unbuilt),
-            access_counts: RefCell::new(&mut input.scratch.access_counts),
             arena: input.arena,
             source: input.source,
             source_len: input.source_len,
@@ -392,33 +349,162 @@ impl<'ast, I, D> From<OxcTreeInput<'ast, I, D>> for OxcTreeReader<'ast, I, D> {
             token_kinds: OnceCell::new(),
             semantic: OnceCell::new(),
             imports: OnceCell::new(),
-            qname_parts: RefCell::new(Vec::new()),
-            text_scratch: RefCell::new(&mut input.scratch.text_scratch),
-            flow_regions: RefCell::new(&mut input.scratch.flow_regions),
             flow_reach: OnceCell::new(),
-            regex_cache: RefCell::new(&mut input.scratch.regex_cache),
-            pure_cache: RefCell::new(&mut input.scratch.pure_cache),
-            expr_scratch: RefCell::new(Vec::new()),
-            effect_stack: RefCell::new(Vec::new()),
-            expr_key_stack: RefCell::new(Vec::new()),
-            token_scratch: RefCell::new(TokenScratch {
-                child_nodes: Vec::new(),
-                child_spans: &mut input.scratch.child_spans,
-                contexts: &mut input.scratch.contexts,
-                trivia: &mut input.scratch.trivia,
-            }),
-            locate_cache: RefCell::new(semantics_locate::LocateCache::empty()),
             semantic_summary: OnceCell::new(),
+            scratch: RefCell::new(OxcReaderScratch::bind(input.scratch)),
         }
     }
 }
 
-/// Read-only `OxcTreeReader` source-length accessor used by `OxcPreorderWalkService`.
-impl<I, D> OxcTreeReader<'_, I, D> {
-    /// Total source byte length for the active file.
+impl<'ast, I, D> OxcTreeReader<'ast, I, D>
+where
+    I: Instruments,
+    D: DecodedServicePort,
+{
+    /// Package read-only file-level context for stateless `query_facts` helpers.
     #[inline]
-    pub(super) const fn source_len(&self) -> Offset {
-        self.source_len
+    fn file_ctx(&self) -> FileFactCtx<'_, 'ast> {
+        FileFactCtx {
+            arena: self.arena,
+            source: self.source,
+            source_len: self.source_len,
+            root: self.root(),
+            program: &self.parsed.program,
+            imports: &self.imports,
+        }
+    }
+
+    /// Borrow or lazily compute the lexical token presence bitset.
+    #[inline]
+    fn token_kind_mask(&self) -> &KindMask {
+        self.token_kinds
+            .get_or_init(|| facts::build_token_kind_mask(self.parsed, self.source, self.source_len))
+    }
+
+    /// Borrow or lazily compute the pure-AST reachability map for `SyntaxProperty::FlowReachable`.
+    fn ensure_flow_reach(&self) -> Result<&ReachabilityMap, WalkError> {
+        if let Some(cached) = self.flow_reach.get() {
+            return Ok(cached);
+        }
+        let built = flow_reach::analyze(&self.parsed.program)?;
+        if self.flow_reach.set(built).is_err() {
+            return Err(WalkError::Library);
+        }
+        self.flow_reach.get().ok_or(WalkError::Library)
+    }
+
+    /// Borrow the active `Scoping`, lazily building a `Scoping`-only model when no full model exists.
+    fn active_scoping(&self) -> ActiveScoping<'_, 'ast> {
+        if let Some(full) = self.semantic.get() {
+            return ActiveScoping::Full(full.semantic.scoping());
+        }
+        if self.parsed.program.body.is_empty() && self.parsed.program.directives.is_empty() {
+            return ActiveScoping::Absent;
+        }
+        {
+            let mut slot = self.scoping.borrow_mut();
+            if matches!(*slot, LazyScoping::Unbuilt) {
+                let tok = self.instruments.enter(OxcTreePoint::Semantic.into());
+                let built = facts::build_scoping_semantic(&self.parsed.program, self.source_len);
+                let counts = facts::scoping_semantic_counts(&built);
+                self.instruments.leave(tok, &counts);
+                *slot = LazyScoping::Built(Box::new(built));
+            }
+        }
+        ActiveScoping::Lazy(self.scoping.borrow())
+    }
+
+    /// Build or borrow the single lazy full semantic + CFG model (dropping any prior `LazyScoping` first).
+    fn ensure_semantic(&self) -> &LazySemantic<'ast> {
+        self.semantic.get_or_init(|| {
+            let prev =
+                walk::take_prev_scoping_stats(&mut self.scoping.borrow_mut(), self.source_len);
+            let tok = self.instruments.enter(OxcTreePoint::Cfg.into());
+            let semantic = facts::build_semantic(&self.parsed.program, self.source_len, prev.stats);
+            let counts = facts::full_semantic_counts();
+            self.instruments.leave(tok, &counts);
+            if prev.had_scoping == Flag::Raised {
+                self.scratch.borrow_mut().clear_symbol_caches();
+            }
+            LazySemantic { semantic }
+        })
+    }
+
+    /// Resolve a `SemanticEdge` using a prebuilt `SemanticEdgeQuery`.
+    fn locate_edge(
+        &self,
+        node: OxcNode<'ast>,
+        query: SemanticEdgeQuery<'ast>,
+        ancestors: &mut Vec<OxcNode<'ast>>,
+    ) -> NodeLookup<OxcNode<'ast>> {
+        let NativeLookup::Native(native) = facts::native_kind(node.kind) else {
+            return NodeLookup::Absent;
+        };
+        let active = self.active_scoping();
+        let ScopingRef::Present(scoping) = active.get() else {
+            return NodeLookup::Absent;
+        };
+        self.scratch
+            .borrow_mut()
+            .locate_cache
+            .resolve_and_locate_edge(scoping, query, native, ancestors)
+    }
+
+    /// Dispatch one `SyntaxProperty` query on a live `OxcNode` with fail-loud refusal on unsupported properties.
+    fn query_fact(
+        &self,
+        node: OxcNode<'ast>,
+        property: SyntaxProperty,
+    ) -> Result<SyntaxValue, WalkError> {
+        if facts::property_supported(property) == Flag::Lowered {
+            return Err(WalkError::Unsupported);
+        }
+        let file = self.file_ctx();
+        let local = {
+            let mut scratch = self.scratch.borrow_mut();
+            query_facts::eval_local_fact(file, node, property, &mut scratch)
+        };
+        match local {
+            LocalFactOutcome::Resolved(val) => Ok(val),
+            LocalFactOutcome::NeedsDecoder(spec) => Ok(match spec {
+                NumericExactSpec::Absent => SyntaxValue::Absent,
+                NumericExactSpec::Exact => SyntaxValue::Number(1_i64.into()),
+                NumericExactSpec::Check(raw, bits) => {
+                    let digits = WrittenDigits::from(NameText::from(raw.0));
+                    let exact = match DecodedDigits::from(&digits) {
+                        DecodedDigits::Text(text) => {
+                            self.decoder.exact_digits(text, bits) == Flag::Raised
+                        }
+                        DecodedDigits::Unavailable => false,
+                    };
+                    SyntaxValue::Number(i64::from(exact).into())
+                }
+            }),
+            LocalFactOutcome::NeedsFlowReach(native) => {
+                let reach = self.ensure_flow_reach()?;
+                Ok(SyntaxValue::Number(
+                    i64::from(reach.is_reachable(native)? == Flag::Raised).into(),
+                ))
+            }
+            LocalFactOutcome::NeedsSemantic(native) => {
+                if property == SyntaxProperty::ScopeId {
+                    Ok(facts::scope_id_fact(self.ensure_semantic(), native))
+                } else {
+                    facts::flow_fact(self.ensure_semantic(), native, property)
+                }
+            }
+            LocalFactOutcome::NeedsScoping(native) => {
+                let active = self.active_scoping();
+                let mut scratch = self.scratch.borrow_mut();
+                Ok(query_facts::eval_scoping_fact(
+                    file,
+                    active.get(),
+                    native,
+                    property,
+                    &mut scratch,
+                ))
+            }
+        }
     }
 }
 
@@ -444,50 +530,42 @@ where
 
     #[inline]
     fn node_kind(&self, node: Self::Node) -> KindBits {
-        crate::domain::syntax::types::kind_bits(Kind::Node(node.node))
+        syntax_types::kind_bits(Kind::Node(node.node))
     }
 
     #[inline]
-    fn with_fact_bytes<R>(
+    fn fact_bytes(
         &self,
         node: Self::Node,
         property: SyntaxProperty,
-        mut inspect: impl FnMut(&[u8]) -> R,
-    ) -> Result<ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch<R>, WalkError>
-    {
-        use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
-        if property == SyntaxProperty::StaticName {
-            return Ok(self.with_static_name_bytes(node, inspect));
-        }
-        if property == SyntaxProperty::QualifiedName {
-            return Ok(self.with_qualified_name_bytes(node, inspect));
-        }
-        if property == SyntaxProperty::StringDecoded {
-            return Ok(self.with_string_decoded_bytes(node, inspect));
-        }
-        if property == SyntaxProperty::ExpressionKey {
-            return Ok(self.with_expression_key_bytes(node, inspect));
-        }
-        if property == SyntaxProperty::BindingKind {
-            return Ok(self.with_binding_kind_bytes(node, inspect));
-        }
-        if property == SyntaxProperty::BindingTarget {
-            return Ok(self.with_binding_target_bytes(node, inspect));
-        }
-        if property == SyntaxProperty::PatternFlags {
-            return Ok(self.with_pattern_flags_bytes(node, inspect));
-        }
-        match self.query_fact(node, property)? {
-            SyntaxValue::Text(text) => Ok(FactBytesMatch::Found(inspect(text.as_bytes()))),
-            SyntaxValue::Absent
-            | SyntaxValue::Number(_)
-            | SyntaxValue::PatternStatus(_)
-            | SyntaxValue::BindingState(_)
-            | SyntaxValue::BindingAccess(_)
-            | SyntaxValue::Expression(_)
-            | SyntaxValue::FloatOrder { .. }
-            | SyntaxValue::Items(_) => Ok(FactBytesMatch::Absent),
-        }
+    ) -> Result<SyntaxFactBytes<'_>, WalkError> {
+        let file = self.file_ctx();
+        let local = {
+            let mut scratch = self.scratch.borrow_mut();
+            query_facts::eval_local_fact_bytes(file, node, property, &mut scratch)
+        };
+        let resolved = match local {
+            LocalBytesOutcome::Resolved(bytes) => bytes,
+            LocalBytesOutcome::NeedsScoping(native) => {
+                let active = self.active_scoping();
+                let mut scratch = self.scratch.borrow_mut();
+                query_facts::eval_scoping_fact_bytes(
+                    file,
+                    active.get(),
+                    native,
+                    property,
+                    &mut scratch,
+                )
+            }
+            LocalBytesOutcome::Fallback => {
+                let val = self.query_fact(node, property)?;
+                query_facts::value_to_fact_bytes(val, &mut self.scratch.borrow_mut())
+            }
+        };
+        Ok(query_facts::into_syntax_fact_bytes(
+            resolved,
+            &mut self.scratch.borrow_mut(),
+        ))
     }
 
     #[inline]
@@ -525,8 +603,7 @@ where
             node.span = facts::resolve_node_span(node, self.source_len);
             node.facts_state = DeferredFacts::Materialized;
         }
-        let mut scratch = self.token_scratch.borrow_mut();
-        scratch.push_node_tokens(
+        self.scratch.borrow_mut().token_scratch.push_node_tokens(
             self.parsed,
             self.source,
             self.source_len,
@@ -563,15 +640,31 @@ where
     fn span_tokens(
         &self,
         node: Self::Node,
-        _: ByteSpan,
+        span: ByteSpan,
         selection: TokenSelection,
         out: &mut Vec<SyntaxToken>,
     ) {
-        collect_span_tokens(self, node, selection, out);
+        if span.start >= span.end {
+            return;
+        }
+        let mut stack = vec![node];
+        let mut children = Vec::new();
+        while let Some(cur) = stack.pop() {
+            self.tokens(cur, selection, out);
+            if self.is_leaf(cur) == Flag::Lowered {
+                children.clear();
+                self.children(cur, &mut children);
+                stack.extend(children.iter().rev().copied());
+            }
+        }
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        collect_file_tokens(self, selection, out);
+        let span = ByteSpan {
+            start: Offset::from(0_u32),
+            end: Offset::from(1_u32),
+        };
+        self.span_tokens(self.root(), span, selection, out);
     }
 
     #[inline]
@@ -581,17 +674,12 @@ where
 
     #[inline]
     fn token_kind_masks(&self) -> TokenKindMasks {
-        let present = *self.token_kinds.get_or_init(|| {
-            facts::build_token_kind_mask(self.parsed, self.source, self.source_len)
-        });
+        let present = *self.token_kind_mask();
         TokenKindMasks::supported(present, present)
     }
 
     fn has_token_kind(&self, kind: KindBits) -> Flag {
-        let mask = self.token_kinds.get_or_init(|| {
-            facts::build_token_kind_mask(self.parsed, self.source, self.source_len)
-        });
-        mask[kind]
+        self.token_kind_mask()[kind]
     }
 
     fn comments(&self) -> &[RawComment] {
@@ -601,12 +689,7 @@ where
         self.comments
             .get_or_init(|| {
                 self.instruments.measure(OxcTreePoint::Comments.into(), || {
-                    self.parsed
-                        .program
-                        .comments
-                        .iter()
-                        .map(|comment| schemas::raw_comment(comment, self.source.0))
-                        .collect()
+                    walk::collect_comments(&self.parsed.program, self.source)
                 })
             })
             .as_slice()
@@ -617,27 +700,12 @@ where
     }
 
     fn semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> NodeLookup<Self::Node> {
-        let NativeLookup::Native(native) = facts::native_kind(node.kind) else {
-            return NodeLookup::Absent;
-        };
         let mut ignored = Vec::new();
-        self.with_scoping(|scoping_ref| {
-            let ScopingRef::Present(scoping) = scoping_ref else {
-                return NodeLookup::Absent;
-            };
-            let mut cache = self.locate_cache.borrow_mut();
-            cache.resolve_and_locate_edge(
-                scoping,
-                SemanticEdgeQuery {
-                    root: self.root(),
-                    source_len: self.source_len,
-                    edge,
-                    track_ancestors: Flag::Lowered,
-                },
-                native,
-                &mut ignored,
-            )
-        })
+        self.locate_edge(
+            node,
+            query_facts::edge_query_ignore_ancestors(self.root(), self.source_len, edge),
+            &mut ignored,
+        )
     }
 
     fn semantic_edge_with_ancestors(
@@ -646,26 +714,11 @@ where
         edge: SemanticEdge,
         ancestors: &mut Vec<Self::Node>,
     ) -> NodeLookup<Self::Node> {
-        let NativeLookup::Native(native) = facts::native_kind(node.kind) else {
-            return NodeLookup::Absent;
-        };
-        self.with_scoping(|scoping_ref| {
-            let ScopingRef::Present(scoping) = scoping_ref else {
-                return NodeLookup::Absent;
-            };
-            let mut cache = self.locate_cache.borrow_mut();
-            cache.resolve_and_locate_edge(
-                scoping,
-                SemanticEdgeQuery {
-                    root: self.root(),
-                    source_len: self.source_len,
-                    edge,
-                    track_ancestors: Flag::Raised,
-                },
-                native,
-                ancestors,
-            )
-        })
+        self.locate_edge(
+            node,
+            query_facts::edge_query_with_ancestors(self.root(), self.source_len, edge),
+            ancestors,
+        )
     }
 
     #[inline]
@@ -681,53 +734,43 @@ where
     }
 
     fn semantic_summary(&self) -> FileSemanticSummary {
-        let mask = *self.semantic_summary.get_or_init(|| {
-            self.with_scoping(|scoping_ref| match scoping_ref {
-                ScopingRef::Present(scoping) => semantics::compute_semantic_summary(scoping),
-                ScopingRef::Absent => SemanticSummaryMask::HAS_UNREACHABLE_FLOW
-                    .with(SemanticSummaryMask::HAS_IMPLICIT_RETURN),
-            })
-        });
+        let mask = *self
+            .semantic_summary
+            .get_or_init(|| query_facts::resolve_semantic_summary(self.active_scoping().get()));
         FileSemanticSummary::Supported(mask)
     }
 
     fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
         out.clear();
-        self.with_scoping(|scoping_ref| {
-            let ScopingRef::Present(scoping) = scoping_ref else {
-                return;
-            };
-            let mut counts = self.access_counts.borrow_mut();
-            let mut locate_cache = self.locate_cache.borrow_mut();
-            semantics::collect_binding_nodes(
-                scoping,
-                self.root(),
-                self.source_len,
-                &mut counts,
-                &mut locate_cache,
-                filter,
-                out,
-            );
-        });
+        let active = self.active_scoping();
+        let ScopingRef::Present(scoping) = active.get() else {
+            return;
+        };
+        self.scratch.borrow_mut().collect_binding_nodes(
+            scoping,
+            self.root(),
+            self.source_len,
+            filter,
+            out,
+        );
     }
 
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {
-        let NativeLookup::Native(native) = facts::native_kind(entry.kind) else {
-            return Err(WalkError::Library);
-        };
         let sem = self.ensure_semantic();
-        let Ok(owner_id) = facts::resolve_node_id(sem, native) else {
-            return Err(WalkError::Library);
-        };
-        let key = NodeIdx(owner_id.index());
-        if let Some(cached) = self.flow_regions.borrow().get(&key) {
+        let owner = walk::resolve_flow_owner(sem, entry.kind)?;
+        if let Some(cached) = self.scratch.borrow().flow_regions.get(&owner.key) {
             return Ok(cached.clone());
         }
-        let entry_blk = sem.semantic.nodes().cfg_id(owner_id);
+        let entry_blk = sem.semantic.nodes().cfg_id(owner.id);
         let built = self.instruments.measure(OxcTreePoint::Flow.into(), || {
-            flow::build_flow_region(&sem.semantic, owner_id, entry_blk)
+            flow::build_flow_region(&sem.semantic, owner.id, entry_blk)
         })?;
-        drop(self.flow_regions.borrow_mut().insert(key, built.clone()));
+        drop(
+            self.scratch
+                .borrow_mut()
+                .flow_regions
+                .insert(owner.key, built.clone()),
+        );
         Ok(built)
     }
 }

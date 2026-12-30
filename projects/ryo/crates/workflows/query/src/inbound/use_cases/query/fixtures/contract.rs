@@ -1,36 +1,97 @@
-//! Shared contract cases for `QueryUseCase`.
+//! Shared behavioral contract that every `QueryUseCase` implementation must pass.
 
 use super::super::errors::QueryError;
 use super::super::interface::QueryUseCase;
-use super::super::types::{QueryReport, QueryRequest};
-use super::{empty_request, expected_quiet_report, quiet_request};
+use super::super::types::{
+    BatchBytes, BatchExecutionStats, BatchPath, CacheIdentityDomain, CacheLoadOutcome,
+    CompiledPack, FileCount, FileFindings, FileIndex, KindCount, PackRuleCount, ProfileRecording,
+    ProgramFingerprint, QueryReport, QueryRequest, RecordedProfile, SourceFile,
+};
 use crate::cases::{Case, CaseName, Expect, Word};
+use instrumentation::Off;
+use ryo_language::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxPropertyMask,
+};
+use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 
-/// Contract rows proving batch evaluation and empty-batch refusal.
+fn empty_pack() -> CompiledPack {
+    let compiler = ryo_operators::direct_match::concepts::compiler::factory::new(Off);
+    let caps = ProviderCapabilities {
+        supported_properties: SyntaxPropertyMask::EMPTY,
+        token_properties: SyntaxPropertyMask::EMPTY,
+        static_name_raw_bytes: RawNameNormalization::Normalized,
+        string_decoded_source: StringDecodedSource::LocalSpan,
+        escape_introducers: EscapeIntroducers::Backslash,
+        binding_target_source: BindingTargetSource::Verbatim,
+        scoped_directives: DirectiveSupport::Unsupported,
+        binding_root_axis: BindingRootSupport::Unsupported,
+        multi_valued_fields: MultiValuedFields::EMPTY,
+    };
+    let program = match compiler.compile_with_capabilities(&[], caps, &[]) {
+        Ok(prog) => prog,
+        Err(err) => panic!("empty direct program compile failed: {err}"),
+    };
+    CompiledPack {
+        program,
+        fingerprint: ProgramFingerprint([0_u8; 32]),
+        domain: CacheIdentityDomain {
+            rule_count: PackRuleCount(0_usize),
+            kind_count: KindCount(0_usize),
+        },
+        kind_names: Box::new([]),
+    }
+}
+
+/// Shared contract cases executed against any `QueryUseCase` implementation.
 pub(crate) const CASES: &[Case<QueryRequest, QueryReport, QueryError>] = &[
     Case {
-        name: CaseName("evaluates_batch_and_skips_rejected_files"),
+        name: CaseName("non-empty batch evaluates one live file"),
         word: Word::Succeeds,
-        input: quiet_request,
-        expect: Expect::Value(expected_quiet_report),
+        input: || QueryRequest {
+            program: empty_pack(),
+            files: vec![SourceFile {
+                path: BatchPath(String::from("sample.txt")),
+                source: BatchBytes(b"body".to_vec()),
+            }],
+            recording: ProfileRecording::Off,
+        },
+        expect: Expect::Value(|| QueryReport {
+            files: vec![FileFindings {
+                file_index: FileIndex(0_usize),
+                hits: Vec::new(),
+            }],
+            rejected_files: Vec::new(),
+            diagnostics: Vec::new(),
+            live_file_indices: vec![FileIndex(0_usize)],
+            replayed_file_indices: Vec::new(),
+            stats: BatchExecutionStats {
+                files_executed: FileCount(1_usize),
+                files_from_cache: FileCount(0_usize),
+                files_rejected: FileCount(0_usize),
+                files_rejected_live: FileCount(0_usize),
+            },
+            cache_load: CacheLoadOutcome::Disabled,
+            profile: RecordedProfile::Off,
+        }),
     },
     Case {
-        name: CaseName("refuses_empty_file_batch"),
+        name: CaseName("empty batch is refused"),
         word: Word::Refuses,
-        input: empty_request,
-        expect: Expect::Error(empty_files_error),
+        input: || QueryRequest {
+            program: empty_pack(),
+            files: Vec::new(),
+            recording: ProfileRecording::Off,
+        },
+        expect: Expect::Error(|| QueryError::EmptyFiles),
     },
 ];
 
-/// Expected refusal when no files are supplied.
-fn empty_files_error() -> QueryError {
-    QueryError::EmptyFiles
-}
-
-/// Exercise `QueryUseCase::query` through the public contract.
+/// Run one contract request through the supplied `QueryUseCase` implementation.
 pub(crate) fn check(
-    subject: &mut impl QueryUseCase,
+    use_case: &impl QueryUseCase,
     request: QueryRequest,
 ) -> Result<QueryReport, QueryError> {
-    subject.query(request)
+    use_case.query(request)
 }

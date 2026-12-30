@@ -1,68 +1,73 @@
 //! Single-pass exact lexical token-kind presence mask over a live Oxc `Program`.
 
-use super::super::constants::IMPORT_OPTIONS_KEY;
-use super::super::schemas::{self, LeafTokenClass};
-use super::super::types::{BytePos, LexicalContext, SourceText};
-use super::tokens_scan;
+use super::super::constants::{LITERAL_FALSE, LITERAL_NULL, LITERAL_TRUE};
+use super::super::schemas;
+use super::super::types::{
+    LeafTokenKind, LexicalContext, OxcBytePos, OxcKind, OxcNode, SourceText,
+};
+use super::{children, tokens_scan};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
-use oxc_ast::AstKind;
-use oxc_ast::ast::{
-    BigIntLiteral, BindingIdentifier, BooleanLiteral, IdentifierName, IdentifierReference,
-    JSXAttribute, JSXAttributeValue, JSXClosingElement, JSXElementName, JSXIdentifier,
-    JSXMemberExpression, JSXMemberExpressionObject, JSXOpeningElement, JSXText, LabelIdentifier,
-    NullLiteral, NumericLiteral, ObjectPropertyKind, PrivateIdentifier, Program, PropertyKey,
-    RegExpLiteral, StringLiteral, Super, TSImportType, TSNullKeyword, TSTemplateLiteralType,
-    TSType, TemplateElement, TemplateLiteral, ThisExpression, WithClause,
-};
-use oxc_ast_visit::{Visit, walk};
+use oxc_ast::ast::{Comment, Program};
 use oxc_parser::ParserReturn;
 use oxc_span::Span;
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Flag, Offset};
 
+/// Packed 17-bit lexical kind presence mask.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(transparent)]
+pub(super) struct TokenBitMask(pub u32);
+
+/// Single raw byte needle searched outside comments.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(transparent)]
+struct SearchByte(u8);
+
+/// Cursor index inside a slice of comments or bytes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(transparent)]
+struct ScanIdx(usize);
+
 /// Bit flag for `Token::Boolean`.
-const BIT_BOOLEAN: u32 = 1 << 0;
+const BIT_BOOLEAN: TokenBitMask = TokenBitMask(1_u32 << 0_u32);
 /// Bit flag for `Token::Identifier`.
-const BIT_IDENTIFIER: u32 = 1 << 1;
+const BIT_IDENTIFIER: TokenBitMask = TokenBitMask(1_u32 << 1_u32);
 /// Bit flag for `Token::JsxIdentifier`.
-const BIT_JSX_IDENTIFIER: u32 = 1 << 2;
+const BIT_JSX_IDENTIFIER: TokenBitMask = TokenBitMask(1_u32 << 2_u32);
 /// Bit flag for `Token::PrivateIdentifier`.
-const BIT_PRIVATE_IDENTIFIER: u32 = 1 << 3;
+const BIT_PRIVATE_IDENTIFIER: TokenBitMask = TokenBitMask(1_u32 << 3_u32);
 /// Bit flag for `Token::JsxText`.
-const BIT_JSX_TEXT: u32 = 1 << 4;
+const BIT_JSX_TEXT: TokenBitMask = TokenBitMask(1_u32 << 4_u32);
 /// Bit flag for `Token::Keyword`.
-const BIT_KEYWORD: u32 = 1 << 5;
+const BIT_KEYWORD: TokenBitMask = TokenBitMask(1_u32 << 5_u32);
 /// Bit flag for `Token::Null`.
-const BIT_NULL: u32 = 1 << 6;
+const BIT_NULL: TokenBitMask = TokenBitMask(1_u32 << 6_u32);
 /// Bit flag for `Token::Numeric`.
-const BIT_NUMERIC: u32 = 1 << 7;
+const BIT_NUMERIC: TokenBitMask = TokenBitMask(1_u32 << 7_u32);
 /// Bit flag for `Token::Punctuator`.
-const BIT_PUNCTUATOR: u32 = 1 << 8;
+const BIT_PUNCTUATOR: TokenBitMask = TokenBitMask(1_u32 << 8_u32);
 /// Bit flag for `Token::RegularExpression`.
-const BIT_REGEX: u32 = 1 << 9;
+const BIT_REGEX: TokenBitMask = TokenBitMask(1_u32 << 9_u32);
 /// Bit flag for `Token::String`.
-const BIT_STRING: u32 = 1 << 10;
+const BIT_STRING: TokenBitMask = TokenBitMask(1_u32 << 10_u32);
 /// Bit flag for `Token::Template`.
-const BIT_TEMPLATE: u32 = 1 << 11;
+const BIT_TEMPLATE: TokenBitMask = TokenBitMask(1_u32 << 11_u32);
 /// Bit flag for `Token::Block`.
-const BIT_BLOCK: u32 = 1 << 12;
+const BIT_BLOCK: TokenBitMask = TokenBitMask(1_u32 << 12_u32);
 /// Bit flag for `Token::Line`.
-const BIT_LINE: u32 = 1 << 13;
+const BIT_LINE: TokenBitMask = TokenBitMask(1_u32 << 13_u32);
 /// Bit flag for `Extra::Whitespace`.
-const BIT_WHITESPACE: u32 = 1 << 14;
+const BIT_WHITESPACE: TokenBitMask = TokenBitMask(1_u32 << 14_u32);
 /// Bit flag for `Extra::Hashbang`.
-const BIT_HASHBANG: u32 = 1 << 15;
+const BIT_HASHBANG: TokenBitMask = TokenBitMask(1_u32 << 15_u32);
 /// Bit flag for `Extra::Error`.
-const BIT_ERROR: u32 = 1 << 16;
+const BIT_ERROR: TokenBitMask = TokenBitMask(1_u32 << 16_u32);
 
 /// Bits that can be produced by inter-leaf gaps (`Whitespace`, `Punctuator`, `Keyword`, `Identifier`).
-const GAP_BITS: u32 = BIT_WHITESPACE | BIT_PUNCTUATOR | BIT_KEYWORD | BIT_IDENTIFIER;
-
-/// Bits that any TypeScript `TSType` subtree can ever produce.
-const TS_TYPE_BITS: u32 =
-    GAP_BITS | BIT_NULL | BIT_BOOLEAN | BIT_NUMERIC | BIT_STRING | BIT_TEMPLATE;
+const GAP_BITS: TokenBitMask =
+    TokenBitMask(BIT_WHITESPACE.0 | BIT_PUNCTUATOR.0 | BIT_KEYWORD.0 | BIT_IDENTIFIER.0);
 
 /// Ordered lookup table mapping bit index `0..=16` to its canonical `Kind`.
 const MASK_KINDS: [Kind; 17] = [
@@ -87,7 +92,7 @@ const MASK_KINDS: [Kind; 17] = [
 
 /// Map a scanned gap `Kind` to its compact bit flag.
 #[inline]
-pub(super) const fn kind_bit(kind: Kind) -> u32 {
+pub(super) const fn kind_bit(kind: Kind) -> TokenBitMask {
     match kind {
         Kind::Token(Token::Boolean) => BIT_BOOLEAN,
         Kind::Token(Token::Identifier) => BIT_IDENTIFIER,
@@ -106,20 +111,30 @@ pub(super) const fn kind_bit(kind: Kind) -> u32 {
         Kind::Extra(Extra::Whitespace) => BIT_WHITESPACE,
         Kind::Extra(Extra::Hashbang) => BIT_HASHBANG,
         Kind::Extra(Extra::Error) => BIT_ERROR,
-        Kind::Node(_) | Kind::Pattern(_) => 0,
+        Kind::Node(_) | Kind::Pattern(_) => TokenBitMask(0_u32),
     }
 }
 
-/// Whether `needle` occurs in any byte slice of `bytes` outside `comments` starting at `start`.
+/// Convert a `OxcBytePos` span offset to `ScanIdx` clamped at `fallback` without lossy `.unwrap_or`.
+#[inline]
+fn pos_to_scan_idx(val: OxcBytePos, fallback: ScanIdx) -> ScanIdx {
+    match usize::try_from(val.0) {
+        Ok(idx) => ScanIdx(idx),
+        Err(_) => fallback,
+    }
+}
+
+/// Whether `needle` occurs in any byte slice of `source` outside `comments` starting at `start`.
 fn has_byte_outside_comments(
-    bytes: &[u8],
-    comments: &[oxc_ast::ast::Comment],
-    start: usize,
-    needle: u8,
+    source: SourceText<'_>,
+    comments: &[Comment],
+    start: ScanIdx,
+    needle: SearchByte,
 ) -> Flag {
+    let bytes = source.0.as_bytes();
     if !bytes
-        .get(start..)
-        .is_some_and(|tail| tail.contains(&needle))
+        .get(start.0..)
+        .is_some_and(|tail| tail.contains(&needle.0))
     {
         return Flag::Lowered;
     }
@@ -127,11 +142,11 @@ fn has_byte_outside_comments(
         return Flag::Raised;
     }
     let mut cmt_idx = 0_usize;
-    let mut pos = start;
+    let mut pos = start.0;
     while let Some(&byte) = bytes.get(pos) {
         if let Some(cmt) = comments.get(cmt_idx) {
-            let lo = usize::try_from(cmt.span.start).unwrap_or(bytes.len());
-            let hi = usize::try_from(cmt.span.end).unwrap_or(bytes.len());
+            let lo = pos_to_scan_idx(OxcBytePos(cmt.span.start), ScanIdx(bytes.len())).0;
+            let hi = pos_to_scan_idx(OxcBytePos(cmt.span.end), ScanIdx(bytes.len())).0;
             if pos >= hi {
                 cmt_idx += 1;
                 continue;
@@ -142,7 +157,7 @@ fn has_byte_outside_comments(
                 continue;
             }
         }
-        if byte == needle {
+        if byte == needle.0 {
             return Flag::Raised;
         }
         pos += 1;
@@ -151,413 +166,157 @@ fn has_byte_outside_comments(
 }
 
 /// Compute the upper-bound mask of non-trivia lexical kinds in `source` using SIMD byte searches.
-fn possible_non_trivia_bits(program: &Program<'_>, source: SourceText<'_>) -> u32 {
+pub(super) fn possible_non_trivia_bits(
+    program: &Program<'_>,
+    source: SourceText<'_>,
+) -> TokenBitMask {
     let bytes = source.0.as_bytes();
-    let start = program
-        .hashbang
-        .as_ref()
-        .map_or(0_usize, |hb| usize::try_from(hb.span.end).unwrap_or(0));
-    let mut possible = GAP_BITS | BIT_NUMERIC;
-    if source.0.contains("true") || source.0.contains("false") {
-        possible |= BIT_BOOLEAN;
+    let start = match program.hashbang.as_ref() {
+        Some(hb) => pos_to_scan_idx(OxcBytePos(hb.span.end), ScanIdx(0_usize)),
+        None => ScanIdx(0_usize),
+    };
+    let mut possible = GAP_BITS.0 | BIT_NUMERIC.0;
+    if source.0.contains(LITERAL_TRUE) || source.0.contains(LITERAL_FALSE) {
+        possible |= BIT_BOOLEAN.0;
     }
-    if source.0.contains("null") {
-        possible |= BIT_NULL;
+    if source.0.contains(LITERAL_NULL) {
+        possible |= BIT_NULL.0;
     }
     if bytes.contains(&b'"') || bytes.contains(&b'\'') {
-        possible |= BIT_STRING;
+        possible |= BIT_STRING.0;
     }
     if bytes.contains(&b'`') {
-        possible |= BIT_TEMPLATE;
+        possible |= BIT_TEMPLATE.0;
     }
-    if has_byte_outside_comments(bytes, &program.comments, start, b'/') == Flag::Raised {
-        possible |= BIT_REGEX;
+    if has_byte_outside_comments(source, &program.comments, start, SearchByte(b'/')) == Flag::Raised
+    {
+        possible |= BIT_REGEX.0;
     }
     if bytes.contains(&b'#') {
-        possible |= BIT_PRIVATE_IDENTIFIER;
+        possible |= BIT_PRIVATE_IDENTIFIER.0;
     }
     if program.source_type.is_jsx() && bytes.contains(&b'<') {
-        possible |= BIT_JSX_IDENTIFIER | BIT_JSX_TEXT;
+        possible |= BIT_JSX_IDENTIFIER.0 | BIT_JSX_TEXT.0;
     }
-    possible
+    TokenBitMask(possible)
 }
 
-/// Zero-allocation exact token-kind visitor over a live Oxc `Program`.
-struct TokenMaskVisitor<'a> {
+/// Iterative exact token-kind scanner over a live Oxc `Program` (zero AST-depth recursion).
+struct TokenMaskScanner<'a> {
     /// Full UTF-8 source text.
     source: SourceText<'a>,
     /// Source byte length.
-    source_len: u32,
+    source_len: Offset,
     /// Comments slice from `Program` (sorted by `span.start`).
-    comments: &'a [oxc_ast::ast::Comment],
+    comments: &'a [Comment],
     /// Monotone cursor into `comments` for O(1) comment skipping during gap scans.
-    cmt_idx: usize,
+    cmt_idx: ScanIdx,
     /// Monotone byte cursor marking the end of the last consumed opaque leaf or gap.
-    gap_pos: u32,
+    gap_pos: OxcBytePos,
     /// Accumulated 17-bit lexical kind bitset.
-    bits: u32,
+    bits: TokenBitMask,
     /// Upper-bound bitset of non-trivia kinds possible in this file (enables early exit).
-    possible: u32,
+    possible: TokenBitMask,
+    /// Opaque leaf spans collected during the AST walk for the post-pass gap scan.
+    opaque_spans: Vec<Span>,
 }
 
-impl TokenMaskVisitor<'_> {
+impl TokenMaskScanner<'_> {
     /// Whether every possible lexical kind for this file has already been discovered.
     #[inline]
     const fn done(&self) -> Flag {
-        if (self.bits & self.possible) == self.possible {
+        if (self.bits.0 & self.possible.0) == self.possible.0 {
             Flag::Raised
         } else {
             Flag::Lowered
         }
     }
 
-    /// Scan non-comment gap bytes in `[self.gap_pos .. end)` while any gap bit remains unset.
-    pub(super) fn scan_gap_until(&mut self, end: u32) {
-        if (self.bits & GAP_BITS) == GAP_BITS || end <= self.gap_pos {
+    /// Pass 1: walk `root` iteratively in a single flat loop, recording opaque leaf kinds and spans.
+    fn walk<'ast>(&mut self, root: OxcNode<'ast>) {
+        let mut stack: Vec<OxcNode<'ast>> = Vec::with_capacity(64_usize);
+        stack.push(root);
+        while let Some(node) = stack.pop() {
+            if self.done() == Flag::Raised {
+                return;
+            }
+            if node.context == LexicalContext::Alias {
+                continue;
+            }
+            if let OxcKind::Native(kind) = node.kind
+                && let LeafTokenKind::Exact(mapped) =
+                    schemas::classify_native_leaf(node.context, kind)
+            {
+                let span = Span::new(u32::from(node.span.start), u32::from(node.span.end));
+                if span.start < span.end {
+                    self.bits = TokenBitMask(self.bits.0 | kind_bit(mapped).0);
+                    self.opaque_spans.push(span);
+                }
+                continue;
+            }
+            if node.leaf == Flag::Lowered {
+                let base = stack.len();
+                children::push_children(node, self.source_len, &mut stack);
+                if let Some(pushed) = stack.get_mut(base..) {
+                    pushed.reverse();
+                }
+            }
+        }
+    }
+
+    /// Pass 2: sort collected opaque spans once and scan remaining non-comment gaps in a single loop.
+    fn scan_all_gaps(&mut self, end: OxcBytePos) {
+        if (self.bits.0 & GAP_BITS.0) == GAP_BITS.0 {
             return;
         }
-        let mut cur = self.gap_pos;
-        while cur < end && (self.bits & GAP_BITS) != GAP_BITS {
-            if let Some(cmt) = self.comments.get(self.cmt_idx) {
+        self.opaque_spans.sort_unstable_by_key(|span| span.start);
+        let mut span_idx = 0_usize;
+        let mut cur = self.gap_pos.0;
+        while cur < end.0 && (self.bits.0 & GAP_BITS.0) != GAP_BITS.0 {
+            if let Some(cmt) = self.comments.get(self.cmt_idx.0) {
                 if cmt.span.end <= cur {
-                    self.cmt_idx += 1;
+                    self.cmt_idx = ScanIdx(self.cmt_idx.0 + 1);
                     continue;
                 }
                 if cmt.span.start <= cur {
                     cur = cur.max(cmt.span.end);
-                    self.cmt_idx += 1;
+                    self.cmt_idx = ScanIdx(self.cmt_idx.0 + 1);
                     continue;
                 }
             }
-            let lim = self
-                .comments
-                .get(self.cmt_idx)
-                .map_or(end, |cmt| cmt.span.start.min(end));
-            let gap =
-                tokens_scan::next_gap_token_multi_angle(self.source, BytePos(cur), BytePos(lim));
-            self.bits |= kind_bit(gap.kind);
+            if let Some(opaque) = self.opaque_spans.get(span_idx) {
+                if opaque.end <= cur {
+                    span_idx += 1;
+                    continue;
+                }
+                if opaque.start <= cur {
+                    cur = cur.max(opaque.end);
+                    span_idx += 1;
+                    continue;
+                }
+            }
+            let cmt_lim = match self.comments.get(self.cmt_idx.0) {
+                Some(cmt) => cmt.span.start,
+                None => end.0,
+            };
+            let span_lim = match self.opaque_spans.get(span_idx) {
+                Some(opaque) => opaque.start,
+                None => end.0,
+            };
+            let lim = end.0.min(cmt_lim).min(span_lim);
+            let gap = tokens_scan::next_gap_token_multi_angle(
+                self.source,
+                OxcBytePos(cur),
+                OxcBytePos(lim),
+            );
+            self.bits = TokenBitMask(self.bits.0 | kind_bit(gap.kind).0);
             cur = cur.max(gap.span.end);
         }
-        self.gap_pos = self.gap_pos.max(end);
-    }
-
-    /// Record an opaque leaf span `[span.start, span.end)` with exact lexical bit `bit`.
-    #[inline]
-    fn record_leaf(&mut self, span: Span, bit: u32) {
-        if span.start >= span.end {
-            return;
-        }
-        self.bits |= bit;
-        if (self.bits & GAP_BITS) != GAP_BITS {
-            if span.start > self.gap_pos {
-                self.scan_gap_until(span.start);
-            }
-            self.gap_pos = self.gap_pos.max(span.end);
-        }
-    }
-
-    /// Record a native AST leaf using the single shared `schemas::classify_native_leaf` classifier.
-    #[inline]
-    fn record_native_leaf(&mut self, span: Span, context: LexicalContext, kind: AstKind<'_>) {
-        if let LeafTokenClass::Exact(mapped) = schemas::classify_native_leaf(context, kind) {
-            self.record_leaf(span, kind_bit(mapped));
-        }
+        self.gap_pos = OxcBytePos(self.gap_pos.0.max(end.0));
     }
 }
 
-impl<'a> Visit<'a> for TokenMaskVisitor<'a> {
-    fn visit_statement(&mut self, it: &oxc_ast::ast::Statement<'a>) {
-        if self.done() == Flag::Raised {
-            return;
-        }
-        walk::walk_statement(self, it);
-    }
-
-    fn visit_expression(&mut self, it: &oxc_ast::ast::Expression<'a>) {
-        if self.done() == Flag::Raised {
-            return;
-        }
-        walk::walk_expression(self, it);
-    }
-
-    fn visit_ts_type(&mut self, it: &TSType<'a>) {
-        let wanted = self.possible & TS_TYPE_BITS;
-        if (self.bits & wanted) == wanted {
-            return;
-        }
-        walk::walk_ts_type(self, it);
-    }
-
-    fn visit_boolean_literal(&mut self, it: &BooleanLiteral) {
-        self.record_native_leaf(it.span, LexicalContext::Normal, AstKind::BooleanLiteral(it));
-    }
-
-    fn visit_null_literal(&mut self, it: &NullLiteral) {
-        self.record_native_leaf(it.span, LexicalContext::Normal, AstKind::NullLiteral(it));
-    }
-
-    fn visit_ts_null_keyword(&mut self, it: &TSNullKeyword) {
-        self.record_native_leaf(it.span, LexicalContext::Normal, AstKind::TSNullKeyword(it));
-    }
-
-    fn visit_numeric_literal(&mut self, it: &NumericLiteral<'a>) {
-        self.record_native_leaf(it.span, LexicalContext::Normal, AstKind::NumericLiteral(it));
-    }
-
-    fn visit_big_int_literal(&mut self, it: &BigIntLiteral<'a>) {
-        self.record_native_leaf(it.span, LexicalContext::Normal, AstKind::BigIntLiteral(it));
-    }
-
-    fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
-        self.record_native_leaf(it.span, LexicalContext::Normal, AstKind::StringLiteral(it));
-    }
-
-    fn visit_reg_exp_literal(&mut self, it: &RegExpLiteral<'a>) {
-        self.record_native_leaf(it.span, LexicalContext::Normal, AstKind::RegExpLiteral(it));
-    }
-
-    fn visit_private_identifier(&mut self, it: &PrivateIdentifier<'a>) {
-        self.record_native_leaf(
-            it.span,
-            LexicalContext::Normal,
-            AstKind::PrivateIdentifier(it),
-        );
-    }
-
-    fn visit_this_expression(&mut self, it: &ThisExpression) {
-        self.record_native_leaf(it.span, LexicalContext::Normal, AstKind::ThisExpression(it));
-    }
-
-    fn visit_super(&mut self, it: &Super) {
-        self.record_native_leaf(it.span, LexicalContext::Normal, AstKind::Super(it));
-    }
-
-    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-        self.record_native_leaf(
-            it.span,
-            LexicalContext::Normal,
-            AstKind::IdentifierReference(it),
-        );
-    }
-
-    fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
-        self.record_native_leaf(
-            it.span,
-            LexicalContext::Normal,
-            AstKind::BindingIdentifier(it),
-        );
-    }
-
-    fn visit_identifier_name(&mut self, it: &IdentifierName<'a>) {
-        self.record_native_leaf(it.span, LexicalContext::Normal, AstKind::IdentifierName(it));
-    }
-
-    fn visit_label_identifier(&mut self, it: &LabelIdentifier<'a>) {
-        self.record_native_leaf(
-            it.span,
-            LexicalContext::Normal,
-            AstKind::LabelIdentifier(it),
-        );
-    }
-
-    fn visit_template_element(&mut self, it: &TemplateElement<'a>) {
-        let start = it.span.start.saturating_sub(1);
-        let end = (it.span.end + if it.tail { 1 } else { 2 }).min(self.source_len);
-        self.record_native_leaf(
-            Span::new(start, end),
-            LexicalContext::Normal,
-            AstKind::TemplateElement(it),
-        );
-    }
-
-    fn visit_template_literal(&mut self, it: &TemplateLiteral<'a>) {
-        if self.done() == Flag::Raised {
-            return;
-        }
-        for (idx, quasi) in it.quasis.iter().enumerate() {
-            self.visit_template_element(quasi);
-            if let Some(expr) = it.expressions.get(idx) {
-                self.visit_expression(expr);
-            }
-        }
-    }
-
-    fn visit_ts_template_literal_type(&mut self, it: &TSTemplateLiteralType<'a>) {
-        if self.done() == Flag::Raised {
-            return;
-        }
-        for (idx, quasi) in it.quasis.iter().enumerate() {
-            self.visit_template_element(quasi);
-            if let Some(ty) = it.types.get(idx) {
-                self.visit_ts_type(ty);
-            }
-        }
-    }
-
-    fn visit_with_clause(&mut self, it: &WithClause<'a>) {
-        let kw_len = u32::try_from(it.keyword.as_str().len()).unwrap_or(0);
-        let mapped = schemas::lexical_kind(
-            LexicalContext::ImportOptions,
-            Kind::Token(Token::Identifier),
-        );
-        self.record_leaf(
-            Span::new(it.span.start, it.span.start + kw_len),
-            kind_bit(mapped),
-        );
-        walk::walk_with_clause(self, it);
-    }
-
-    fn visit_ts_import_type(&mut self, it: &TSImportType<'a>) {
-        if self.done() == Flag::Raised {
-            return;
-        }
-        self.bits |= BIT_KEYWORD;
-        self.visit_string_literal(&it.source);
-        if let Some(options) = &it.options {
-            for prop in &options.properties {
-                match prop {
-                    ObjectPropertyKind::ObjectProperty(entry) => {
-                        if let PropertyKey::StaticIdentifier(ident) = &entry.key
-                            && ident.name == IMPORT_OPTIONS_KEY
-                        {
-                            self.record_native_leaf(
-                                ident.span,
-                                LexicalContext::ImportOptions,
-                                AstKind::IdentifierName(ident),
-                            );
-                        } else {
-                            self.visit_property_key(&entry.key);
-                        }
-                        self.visit_expression(&entry.value);
-                    }
-                    ObjectPropertyKind::SpreadProperty(spread) => {
-                        self.visit_spread_element(spread);
-                    }
-                }
-            }
-        }
-        if let Some(qualifier) = &it.qualifier {
-            self.visit_ts_import_type_qualifier(qualifier);
-        }
-        if let Some(type_args) = &it.type_arguments {
-            self.visit_ts_type_parameter_instantiation(type_args);
-        }
-    }
-
-    fn visit_jsx_text(&mut self, it: &JSXText<'a>) {
-        self.record_native_leaf(it.span, LexicalContext::Normal, AstKind::JSXText(it));
-    }
-
-    fn visit_jsx_identifier(&mut self, it: &JSXIdentifier<'a>) {
-        self.record_native_leaf(it.span, LexicalContext::JsxName, AstKind::JSXIdentifier(it));
-    }
-
-    fn visit_jsx_opening_element(&mut self, it: &JSXOpeningElement<'a>) {
-        if self.done() == Flag::Raised {
-            return;
-        }
-        match &it.name {
-            JSXElementName::Identifier(ident) => self.visit_jsx_identifier(ident),
-            JSXElementName::IdentifierReference(ident) => {
-                self.record_native_leaf(
-                    ident.span,
-                    LexicalContext::JsxName,
-                    AstKind::IdentifierReference(ident),
-                );
-            }
-            JSXElementName::NamespacedName(ns) => self.visit_jsx_namespaced_name(ns),
-            JSXElementName::MemberExpression(mem) => self.visit_jsx_member_expression(mem),
-            JSXElementName::ThisExpression(this_expr) => self.visit_this_expression(this_expr),
-        }
-        if let Some(type_args) = it.type_arguments.as_deref() {
-            self.visit_ts_type_parameter_instantiation(type_args);
-        }
-        for attr in &it.attributes {
-            self.visit_jsx_attribute_item(attr);
-        }
-    }
-
-    fn visit_jsx_closing_element(&mut self, it: &JSXClosingElement<'a>) {
-        if self.done() == Flag::Raised {
-            return;
-        }
-        match &it.name {
-            JSXElementName::Identifier(ident) => self.visit_jsx_identifier(ident),
-            JSXElementName::IdentifierReference(ident) => {
-                self.record_native_leaf(
-                    ident.span,
-                    LexicalContext::JsxName,
-                    AstKind::IdentifierReference(ident),
-                );
-            }
-            JSXElementName::NamespacedName(ns) => self.visit_jsx_namespaced_name(ns),
-            JSXElementName::MemberExpression(mem) => self.visit_jsx_member_expression(mem),
-            JSXElementName::ThisExpression(this_expr) => self.visit_this_expression(this_expr),
-        }
-    }
-
-    fn visit_jsx_member_expression(&mut self, it: &JSXMemberExpression<'a>) {
-        enum JsxMemberRoot<'a> {
-            Ident(&'a IdentifierReference<'a>),
-            This(&'a ThisExpression),
-        }
-        if self.done() == Flag::Raised {
-            return;
-        }
-        let mut props = Vec::with_capacity(4);
-        let mut cur = it;
-        let root = loop {
-            props.push(&cur.property);
-            match &cur.object {
-                JSXMemberExpressionObject::IdentifierReference(ident) => {
-                    break JsxMemberRoot::Ident(ident);
-                }
-                JSXMemberExpressionObject::MemberExpression(mem) => {
-                    cur = mem;
-                }
-                JSXMemberExpressionObject::ThisExpression(this_expr) => {
-                    break JsxMemberRoot::This(this_expr);
-                }
-            }
-        };
-        match root {
-            JsxMemberRoot::Ident(ident) => {
-                self.record_native_leaf(
-                    ident.span,
-                    LexicalContext::JsxName,
-                    AstKind::IdentifierReference(ident),
-                );
-            }
-            JsxMemberRoot::This(this_expr) => self.visit_this_expression(this_expr),
-        }
-        for prop in props.into_iter().rev() {
-            if self.done() == Flag::Raised {
-                break;
-            }
-            self.visit_jsx_identifier(prop);
-        }
-    }
-
-    fn visit_jsx_attribute(&mut self, it: &JSXAttribute<'a>) {
-        if self.done() == Flag::Raised {
-            return;
-        }
-        self.visit_jsx_attribute_name(&it.name);
-        if let Some(val) = &it.value {
-            if let JSXAttributeValue::StringLiteral(lit) = val {
-                self.record_native_leaf(
-                    lit.span,
-                    LexicalContext::JsxString,
-                    AstKind::StringLiteral(lit),
-                );
-            } else {
-                self.visit_jsx_attribute_value(val);
-            }
-        }
-    }
-}
-
-/// Compute the exact per-file lexical token presence mask in a single zero-allocation pass.
+/// Compute the exact per-file lexical token presence mask in a single iterative pass.
 pub(in super::super) fn collect_token_kinds<'ast>(
     parsed: &'ast ParserReturn<'ast>,
     source: SourceText<'_>,
@@ -566,38 +325,39 @@ pub(in super::super) fn collect_token_kinds<'ast>(
     let mut bits = 0_u32;
     let mut gap_pos = 0_u32;
     if let Some(hb) = &parsed.program.hashbang {
-        bits |= BIT_HASHBANG;
+        bits |= BIT_HASHBANG.0;
         gap_pos = hb.span.end;
     }
     let comments = &parsed.program.comments;
     for comment in comments {
         bits |= if comment.is_line() {
-            BIT_LINE
+            BIT_LINE.0
         } else {
-            BIT_BLOCK
+            BIT_BLOCK.0
         };
-        if (bits & (BIT_LINE | BIT_BLOCK)) == (BIT_LINE | BIT_BLOCK) {
+        if (bits & (BIT_LINE.0 | BIT_BLOCK.0)) == (BIT_LINE.0 | BIT_BLOCK.0) {
             break;
         }
     }
-    let len = u32::from(source_len);
     let possible = possible_non_trivia_bits(&parsed.program, source);
-    let mut visitor = TokenMaskVisitor {
+    let mut scanner = TokenMaskScanner {
         source,
-        source_len: len,
+        source_len,
         comments,
-        cmt_idx: 0,
-        gap_pos,
-        bits,
+        cmt_idx: ScanIdx(0_usize),
+        gap_pos: OxcBytePos(gap_pos),
+        bits: TokenBitMask(bits),
         possible,
+        opaque_spans: Vec::new(),
     };
-    visitor.visit_program(&parsed.program);
-    visitor.scan_gap_until(len);
+    scanner.walk(schemas::root_node(&parsed.program, source_len));
+    scanner.scan_all_gaps(OxcBytePos(u32::from(source_len)));
     let mut mask = KindMask::EMPTY;
-    let mut remaining = visitor.bits;
+    let mut remaining = scanner.bits.0;
     while remaining != 0 {
-        let idx = usize::try_from(remaining.trailing_zeros()).unwrap_or(usize::MAX);
-        if let Some(&kind) = MASK_KINDS.get(idx) {
+        if let Ok(idx) = usize::try_from(remaining.trailing_zeros())
+            && let Some(&kind) = MASK_KINDS.get(idx)
+        {
             mask.extend([syntax_types::kind_bits(kind)]);
         }
         remaining &= remaining - 1;

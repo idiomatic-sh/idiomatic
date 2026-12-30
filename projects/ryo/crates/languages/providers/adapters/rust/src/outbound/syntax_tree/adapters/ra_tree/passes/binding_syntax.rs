@@ -5,8 +5,8 @@ use super::super::constants::{
     BINDING_KIND_PARAMETER, BINDING_KIND_STATIC, BINDING_KIND_TYPE, BINDING_KIND_VARIABLE,
     RUST_BUILTIN_TYPES, SELF_SEGMENT,
 };
-use super::super::schemas::{self, GreenChild};
-use super::super::types::{FrameIdent, GreenView, RaBindingKind};
+use super::super::schemas;
+use super::super::types::{FrameIdent, GreenChild, GreenView, NameRefToken, RaBindingKind};
 use crate::domain::syntax::types::LexemeText;
 use ra_ap_syntax::{NodeOrToken, SyntaxKind};
 use rustc_hash::FxHashSet;
@@ -376,10 +376,15 @@ pub(super) fn pat_shadows_frame(pat: GreenView<'_>, frame: &FxHashSet<FrameIdent
     Flag::Lowered
 }
 
-/// Mutable collector sink for ordered `PathSeg` entries extracted from a `PATH` green node.
-struct PathSegSink<'ast, 'out>(&'out mut Vec<PathSeg<'ast>>);
+/// Mutable collector for ordered `PathSeg` entries and path root kind from a `PATH` green node.
+struct PathSegCollector<'ast, 'out> {
+    /// Destination list of path segments in source order.
+    out: &'out mut Vec<PathSeg<'ast>>,
+    /// Whether the path began with a leading `::` separator.
+    root: PathRoot,
+}
 
-impl<'ast> PathSegSink<'ast, '_> {
+impl<'ast> PathSegCollector<'ast, '_> {
     /// Push the identifier or keyword token from one `PATH_SEGMENT`.
     fn collect_segment_ident(&mut self, segment: GreenView<'ast>, start: Offset) {
         let mut cursor = u32::from(start);
@@ -397,7 +402,7 @@ impl<'ast> PathSegSink<'ast, '_> {
                         } else {
                             Flag::Lowered
                         };
-                        self.0.push(PathSeg {
+                        self.out.push(PathSeg {
                             name: LexemeText(tok.text()),
                             span: ByteSpan {
                                 start: Offset::from(cursor),
@@ -410,7 +415,7 @@ impl<'ast> PathSegSink<'ast, '_> {
                 NodeOrToken::Node(sub)
                     if schemas::raw_kind(sub.kind().0) == SyntaxKind::NAME_REF =>
                 {
-                    if let schemas::NameRefToken::Found {
+                    if let NameRefToken::Found {
                         text,
                         kind,
                         offset,
@@ -425,12 +430,12 @@ impl<'ast> PathSegSink<'ast, '_> {
                         } else {
                             Flag::Lowered
                         };
-                        let tok_start = cursor.saturating_add(offset);
-                        self.0.push(PathSeg {
-                            name: LexemeText(text),
+                        let tok_start = cursor.saturating_add(u32::from(offset));
+                        self.out.push(PathSeg {
+                            name: text,
                             span: ByteSpan {
                                 start: Offset::from(tok_start),
-                                end: Offset::from(tok_start.saturating_add(leaf_len)),
+                                end: Offset::from(tok_start.saturating_add(u32::from(leaf_len))),
                             },
                             lexical,
                         });
@@ -449,8 +454,10 @@ pub(super) fn collect_path_segments<'ast>(
     start: Offset,
     out: &mut Vec<PathSeg<'ast>>,
 ) -> PathRoot {
-    let mut root = PathRoot::Relative;
-    let mut sink = PathSegSink(out);
+    let mut collector = PathSegCollector {
+        out,
+        root: PathRoot::Relative,
+    };
     let mut stack = vec![(schemas::green_children(path), u32::from(start))];
     while let Some((iter, cursor)) = stack.last_mut() {
         let Some(child) = iter.next() else {
@@ -459,8 +466,8 @@ pub(super) fn collect_path_segments<'ast>(
         };
         match child {
             GreenChild::Token { kind, len, .. } => {
-                if sink.0.is_empty() && kind == SyntaxKind::COLON2 {
-                    root = PathRoot::Absolute;
+                if collector.out.is_empty() && kind == SyntaxKind::COLON2 {
+                    collector.root = PathRoot::Absolute;
                 }
                 *cursor = cursor.saturating_add(u32::from(len));
             }
@@ -471,14 +478,14 @@ pub(super) fn collect_path_segments<'ast>(
                 if kind == SyntaxKind::PATH {
                     stack.push((schemas::green_children(green), u32::from(child_start)));
                 } else if kind == SyntaxKind::PATH_SEGMENT {
-                    sink.collect_segment_ident(green, child_start);
+                    collector.collect_segment_ident(green, child_start);
                 } else {
                     // Other children are not path segments.
                 }
             }
         }
     }
-    root
+    collector.root
 }
 
 /// Extract the leading lexical identifier from a `PATH` green node.
@@ -548,7 +555,7 @@ pub(super) fn inspect_use_tree<'ast>(
     let mut cursor = u32::from(tree.span.start);
 
     for child in schemas::green_children(tree.green) {
-        let len = child.len();
+        let len = schemas::green_child_len(child);
         let start = Offset::from(cursor);
         cursor = cursor.saturating_add(u32::from(len));
         match child {

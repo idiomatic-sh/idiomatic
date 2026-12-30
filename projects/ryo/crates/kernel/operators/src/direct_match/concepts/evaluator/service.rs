@@ -1,56 +1,59 @@
 //! Compact post-structural condition evaluator, extents, scoped attribute directives, and comments.
 
-use self::lexical::LexicalEvalStream;
-use self::row_eval::{BoundLookup, RowStep, RowWorkBufs};
-use self::stream::EvalStream;
-use self::stream_aux::{ExcludeStream, ExtractStream};
-use super::constants::POINT_EXCLUSIONS;
+use super::constants::{POINT_BEGIN, POINT_EXCLUSIONS};
 use super::interface::{
-    EvalStreamServicePort as _, EvaluatorServicePort, EvaluatorSessionServicePort,
-    ExcludeStreamServicePort as _, ExtractStreamServicePort as _,
+    EvalFinishOutcome, EvalStreamInput, EvaluatorServicePort, EvaluatorStreamServicePort,
+    EvaluatorStreamTarget, LexicalEvalStreamServicePort,
 };
+use super::schema::{DirectFactEntry, EvalReject, HitBufferLen, PublishedHit};
 use super::types::{
-    EvalCtx, EvalReject, FactRow, FactView, OutState, RecordAction, ScopedDirectivesCache,
+    CondEvalScratch, DeferredQueue, EvalByteBuf, EvalCtx, EvalStreamState, ExtractOutState,
+    ExtractStreamState, FactView, LazyDirectiveFilter, LazyDirectiveState, OutState, RowWorkBufs,
+    StreamEvalScratch,
 };
-use crate::compare::schema::{CompiledExtractSpec, ExtractedRow};
+use crate::compare::schema::ExtractedRow;
 use crate::direct_match::concepts::flow_reachability::interface::FlowReachabilityServicePort;
-use crate::direct_match::schema::hit_slab::HitSlab;
-use crate::direct_match::schema::internal::SlotAncCount;
+use crate::direct_match::concepts::matched_hits::schema::MatchedHits;
+use crate::direct_match::concepts::program_ir::schema::CompiledPolicy;
+use crate::direct_match::concepts::vm_ir::schema::{LexicalNoNode, SourceBytes};
 use crate::direct_match::schema::{
-    BoundSlot, ClauseId, CompiledClause, CompiledCondition, CompiledOrGroup, DirectHit,
-    DirectProgram, FileContext, SourceBytes,
+    CompiledCondition, CompiledOrGroup, DirectHit, DirectProgram, FileContext,
 };
 use instrumentation::{Instruments, PointName};
+use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_language::Flag;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, SyntaxTreeServicePort,
-};
-use ryo_language::walk::concepts::syntax_tree::schema::{
-    DirectiveEffect, DirectiveTarget, ScopedDirective,
-};
-use ryo_language::{ByteSpan, Flag};
-use ryo_plan::pattern_plan::types::PolicyScope;
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_table::table::types::Count;
-use std::mem;
+use std::collections::BTreeMap;
+use std::rc::Rc;
 
 mod condition;
+mod condition_compare;
 mod condition_eval;
+mod condition_scratch;
 mod deferred;
 mod directives;
 mod directives_index;
 mod directives_parse;
 mod directives_scan;
-pub mod extent;
+mod extent;
 mod extract;
 mod lexical;
+mod policy;
 mod prop_eval;
 mod row_eval;
 mod scalars;
+mod scalars_expand;
 mod stream;
 mod stream_aux;
 mod window;
 mod window_eval;
 mod window_stream;
+
+/// Minimum `out.published` length before triggering periodic in-place deduplication during chunk flushes.
+const COMPACT_PUBLISHED_MIN: usize = 65_536;
 
 /// Granular evaluator measurement points.
 enum EvaluatorPoint {
@@ -65,134 +68,137 @@ enum EvaluatorPoint {
 impl From<EvaluatorPoint> for PointName {
     fn from(point: EvaluatorPoint) -> Self {
         match point {
-            EvaluatorPoint::Begin => super::constants::POINT_BEGIN.into(),
+            EvaluatorPoint::Begin => POINT_BEGIN.into(),
             EvaluatorPoint::Evaluate => module_path!().into(),
             EvaluatorPoint::EvaluateExclusions => POINT_EXCLUSIONS.into(),
         }
     }
 }
 
-/// Outcome of evaluating scoped attribute directives against a candidate finding.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum AttributeDecision {
-    /// Publish the finding.
-    Publish,
-    /// Suppress the finding.
-    Suppress,
-}
-
-/// Innermost enclosing scoped directive matching one target category.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum NearestDirective {
-    /// No enclosing directive matched.
-    Absent,
-    /// Innermost enclosing matching directive with span width and effect.
-    Found {
-        /// Span width (`scope.end - scope.start`) of the enclosing directive.
-        width: u32,
-        /// Declared effect (`Suppress`, `Warn`, or `Deny`).
-        effect: DirectiveEffect,
-    },
-}
-
-/// Evaluate innermost-span scoped attribute directive precedence for `targets` covering `span`.
-///
-/// Ties on equal span width resolve to the last directive in source order, matching
-/// `directives.iter().rev().min_by_key(|d| d.scope.end - d.scope.start)` semantics exactly.
-fn decide_scoped_directives(
-    directives: &[ScopedDirective],
-    targets: &[Box<str>],
-    span: ByteSpan,
-) -> AttributeDecision {
-    let mut nearest_specific = NearestDirective::Absent;
-    let mut nearest_all_warnings = NearestDirective::Absent;
-    for dir in directives.iter().rev() {
-        if dir.scope.start > span.start || dir.scope.end < span.end {
-            continue;
-        }
-        let width = dir.scope.end.0.saturating_sub(dir.scope.start.0);
-        match &dir.target {
-            DirectiveTarget::Named(name) => {
-                if targets
-                    .iter()
-                    .any(|target| target.as_ref() == name.as_str())
-                {
-                    let is_inner = match nearest_specific {
-                        NearestDirective::Absent => true,
-                        NearestDirective::Found { width: prev, .. } => width < prev,
-                    };
-                    if is_inner {
-                        nearest_specific = NearestDirective::Found {
-                            width,
-                            effect: dir.effect,
-                        };
-                    }
-                }
-            }
-            DirectiveTarget::AllWarnings => {
-                let is_inner = match nearest_all_warnings {
-                    NearestDirective::Absent => true,
-                    NearestDirective::Found { width: prev, .. } => width < prev,
-                };
-                if is_inner {
-                    nearest_all_warnings = NearestDirective::Found {
-                        width,
-                        effect: dir.effect,
-                    };
-                }
-            }
+impl<N> OutState<N> {
+    /// Construct an empty per-file evaluation accumulator.
+    pub(super) fn empty() -> Self {
+        Self {
+            published: Vec::new(),
+            governed: Vec::new(),
+            audits: Vec::new(),
+            excluded: FxHashSet::default(),
+            earliest: FxHashMap::default(),
+            scoped_directives: Vec::new(),
+            scoped_directives_loaded: Flag::Lowered,
         }
     }
-    match nearest_specific {
-        NearestDirective::Found {
-            effect: DirectiveEffect::Suppress,
-            ..
-        } => AttributeDecision::Suppress,
-        NearestDirective::Found {
-            effect: DirectiveEffect::Deny,
-            ..
-        } => AttributeDecision::Publish,
-        NearestDirective::Absent
-        | NearestDirective::Found {
-            effect: DirectiveEffect::Warn,
-            ..
-        } => match nearest_all_warnings {
-            NearestDirective::Found {
-                effect: DirectiveEffect::Suppress,
-                ..
-            } => AttributeDecision::Suppress,
-            NearestDirective::Absent
-            | NearestDirective::Found {
-                effect: DirectiveEffect::Warn | DirectiveEffect::Deny,
-                ..
-            } => AttributeDecision::Publish,
-        },
+}
+
+impl CondEvalScratch<'_> {
+    /// Construct empty condition-evaluation scratch with zero eager heap allocations.
+    pub(super) const fn empty() -> Self {
+        Self {
+            frames: Vec::new(),
+            lhs_bytes: EvalByteBuf(Vec::new()),
+            rhs_bytes: EvalByteBuf(Vec::new()),
+        }
     }
 }
 
-/// Resolve the scope byte span for a scoped attribute suppression check.
-fn resolve_attribute_span<N>(
-    owner: PolicyScope,
-    bindings: &[BoundSlot<N>],
-    cand: DirectHit,
-) -> Result<ByteSpan, WalkError>
-where
-    N: Copy,
-{
-    match owner {
-        PolicyScope::Binding(idx) => {
-            let BoundLookup::Found(owner_slot) = row_eval::find_bound(bindings, idx) else {
-                return Err(WalkError::Library);
-            };
-            Ok(ByteSpan {
-                start: owner_slot.start,
-                end: owner_slot.end,
-            })
+impl<N> StreamEvalScratch<'_, N> {
+    /// Construct empty reusable stream/window evaluation scratch buffers.
+    pub(super) fn empty() -> Self {
+        Self {
+            ops: Vec::new(),
+            op_slots: Vec::new(),
+            child_counts: Vec::new(),
+            children: Vec::new(),
+            expr_stack: Vec::new(),
+            kind_set: FxHashSet::default(),
+            distinct_keys: FxHashSet::default(),
+            win_values: Vec::new(),
+            cond_scratch: CondEvalScratch::empty(),
         }
-        PolicyScope::Finding => Ok(ByteSpan {
-            start: cand.start,
-            end: cand.end,
-        }),
+    }
+}
+
+impl<'a, N> RowWorkBufs<'a, N> {
+    /// Allocate empty reusable scratch buffers for one file evaluation pass.
+    pub(super) fn empty(file: FileContext<'a>, source: SourceBytes<'a>) -> Self {
+        Self {
+            file,
+            source,
+            line_starts: Vec::new(),
+            rows: Vec::new(),
+            next: Vec::new(),
+            work: Vec::new(),
+            facts: Vec::new(),
+            direct_facts: Vec::new(),
+            empty_anc_counts: Rc::from([]),
+            eval: StreamEvalScratch::empty(),
+        }
+    }
+}
+
+impl<N> DeferredQueue<N> {
+    /// Construct an empty flat deferred queue.
+    pub(super) const fn empty() -> Self {
+        Self {
+            streams: BTreeMap::new(),
+            group_entries: Vec::new(),
+        }
+    }
+}
+
+impl<N> ExtractOutState<N> {
+    /// Construct an empty per-file extraction state accumulator.
+    pub(super) fn empty() -> Self {
+        Self {
+            accepted: Vec::new(),
+            governed_hits: Vec::new(),
+            governed_rows: Vec::new(),
+            audits: Vec::new(),
+            excluded: FxHashSet::default(),
+            earliest: FxHashMap::default(),
+            scoped_directives: Vec::new(),
+            scoped_directives_loaded: Flag::Lowered,
+        }
+    }
+}
+
+impl<N> EvalStreamState<'_, N> {
+    /// Construct an empty Phase-1/Phase-2 stream state with zero eager heap allocations.
+    fn empty() -> Self {
+        Self {
+            has_audit_clauses: Flag::Lowered,
+            has_exclude_deltas: Flag::Lowered,
+            saw_any_hits: Flag::Lowered,
+            saw_audit_hit: Flag::Lowered,
+            seen_rules: Vec::new(),
+            out: OutState::empty(),
+            buffered_prefix_len: HitBufferLen(0),
+            streamable: Vec::new(),
+            flush_buf: Vec::new(),
+            streamed_counts: Vec::new(),
+            deferred: DeferredQueue::empty(),
+            directive_filter: LazyDirectiveFilter {
+                state: LazyDirectiveState::Uninit,
+            },
+            next_compact_at: HitBufferLen(COMPACT_PUBLISHED_MIN),
+        }
+    }
+
+    /// Construct a Phase-1 evaluation stream state precomputed from `program`.
+    fn for_program(program: &DirectProgram) -> Self {
+        let mut state = Self::empty();
+        if program
+            .body
+            .clauses
+            .iter()
+            .any(|clause| matches!(clause.policy, CompiledPolicy::AuditComments(_)))
+        {
+            state.has_audit_clauses = Flag::Raised;
+        }
+        if !program.body.base_admit.exclude_deltas.is_empty() {
+            state.has_exclude_deltas = Flag::Raised;
+        }
+        state
     }
 }
 
@@ -218,52 +224,42 @@ where
     }
 }
 
-/// Returns [`Flag::Raised`] if every file-level guard in `branch` succeeds under `ctx`.
-fn file_branch_holds(branch: &[CompiledCondition], ctx: &EvalCtx<'_, ()>) -> Flag {
-    for guard in branch {
-        if condition::eval_file_cond(guard, ctx).is_err() {
-            return Flag::Lowered;
-        }
-    }
-    Flag::Raised
-}
-
-/// Returns [`Flag::Raised`] if at least one branch in `group` holds under `ctx`.
-fn file_or_group_holds(group: &CompiledOrGroup, ctx: &EvalCtx<'_, ()>) -> Flag {
-    for branch in &group.0 {
-        if file_branch_holds(branch, ctx) == Flag::Raised {
-            return Flag::Raised;
-        }
-    }
-    Flag::Lowered
-}
-
 impl<G, I> EvaluatorServicePort for EvaluatorService<G, I>
 where
     G: FlowReachabilityServicePort,
     I: Instruments,
 {
-    type Session<'a, T: SyntaxTreeServicePort + 'a>
-        = EvaluatorReader<'a, Self, T>
-    where
-        Self: 'a;
+    type Kit = I;
 
-    type LexicalStream<'s, L: LexicalFileServicePort + 's>
-        = LexicalEvalStream<'s, I, L>
+    type Reachability = G;
+
+    type Stream<
+        's,
+        T: SyntaxTreeServicePort + 's,
+        F: FnMut(&[DirectHit]) -> Result<(), WalkError> + 's,
+    >
+        = EvaluatorStreamService<'s, Self, T, F>
     where
         Self: 's;
 
-    fn begin_lexical_evaluate<'s, L>(
-        &'s self,
-        lexical: &'s L,
-        program: &'s DirectProgram,
-        file: FileContext<'s>,
-        source: SourceBytes<'s>,
-    ) -> Self::LexicalStream<'s, L>
-    where
+    type LexicalStream<
+        's,
         L: LexicalFileServicePort + 's,
-    {
-        LexicalEvalStream::new(&self.instruments, lexical, program, file, source)
+        F: FnMut(&[DirectHit]) -> Result<(), WalkError> + 's,
+    >
+        = LexicalEvalStreamService<'s, Self, L, F>
+    where
+        Self: 's;
+
+    #[inline]
+    fn kit(&self) -> &Self::Kit {
+        self.instruments
+            .measure_leaf(PointName::from(module_path!()), || &self.instruments)
+    }
+
+    #[inline]
+    fn reachability(&self) -> &Self::Reachability {
+        &self.reachability
     }
 
     fn file_guards_hold(
@@ -286,11 +282,12 @@ where
                     child_counts: &[],
                     window: Err(EvalReject::Undefined),
                 };
-                if file_branch_holds(guards, &ctx) == Flag::Lowered {
+                let mut scratch = CondEvalScratch::empty();
+                if scratch.file_branch_holds(guards, &ctx) == Flag::Lowered {
                     return Flag::Lowered;
                 }
                 for group in or_groups {
-                    if file_or_group_holds(group, &ctx) == Flag::Lowered {
+                    if scratch.file_or_group_holds(group, &ctx) == Flag::Lowered {
                         return Flag::Lowered;
                     }
                 }
@@ -299,245 +296,363 @@ where
     }
 }
 
-/// Per-file bound evaluator reader borrowing the owning evaluator service and one live syntax tree.
-pub(super) struct EvaluatorReader<'a, Owner, T> {
-    /// Owning evaluator service holding reachability and instrumentation ports.
-    owner: &'a Owner,
+/// Unified incremental per-file stream evaluator bound to one syntax tree and one hit sink.
+pub(super) struct EvaluatorStreamService<'s, Owner, T, H>
+where
+    Owner: EvaluatorServicePort,
+    T: SyntaxTreeServicePort,
+{
+    /// Immutable borrow of the stateless evaluator service.
+    owner: &'s Owner,
+    /// Performance instrumentation recorder.
+    instruments: &'s Owner::Kit,
     /// Borrowed live syntax tree for the current file.
-    tree: &'a T,
+    tree: &'s T,
+    /// Compiled program being evaluated.
+    program: &'s DirectProgram,
+    /// Full file source bytes.
+    source: SourceBytes<'s>,
+    /// Reusable per-file row evaluation buffers and lazy line index.
+    bufs: RowWorkBufs<'s, T::Node>,
+    /// Phase-1 / Phase-2 evaluation state (zero eager heap allocations when unused).
+    eval: EvalStreamState<'s, T::Node>,
+    /// Stage-1 extraction state (zero eager heap allocations when unused).
+    extract: ExtractStreamState<'s, T::Node>,
+    /// Bound streaming hit sink.
+    sink: &'s mut H,
 }
 
-impl<'a, Owner, T> From<(&'a Owner, &'a T)> for EvaluatorReader<'a, Owner, T> {
-    fn from((owner, tree): (&'a Owner, &'a T)) -> Self {
-        Self { owner, tree }
+impl<'s, Owner, T, H> EvaluatorStreamService<'s, Owner, T, H>
+where
+    Owner: EvaluatorServicePort,
+    T: SyntaxTreeServicePort,
+{
+    /// Construct a stream evaluator bound to `owner`, `instruments`, `tree`, `target`, and `sink`.
+    pub(super) fn new<Kit>(
+        owner: &'s Owner,
+        instruments: &'s Kit,
+        tree: &'s T,
+        target: EvaluatorStreamTarget<'s>,
+        sink: &'s mut H,
+    ) -> Self
+    where
+        Kit: Instruments,
+        Owner: EvaluatorServicePort<Kit = Kit>,
+    {
+        match target {
+            EvaluatorStreamTarget::Evaluate(input) => {
+                instruments.measure(EvaluatorPoint::Begin.into(), || Self {
+                    owner,
+                    instruments,
+                    tree,
+                    program: input.program,
+                    source: input.source,
+                    bufs: RowWorkBufs::empty(input.file, input.source),
+                    eval: EvalStreamState::for_program(input.program),
+                    extract: ExtractStreamState {
+                        specs: &[],
+                        file: input.file,
+                        saw_any_hits: Flag::Lowered,
+                        out: ExtractOutState::empty(),
+                        deferred: DeferredQueue::empty(),
+                        cells: Vec::new(),
+                    },
+                    sink,
+                })
+            }
+            EvaluatorStreamTarget::Exclude(input) => Self {
+                owner,
+                instruments,
+                tree,
+                program: input.program,
+                source: input.source,
+                bufs: RowWorkBufs::empty(input.file, input.source),
+                eval: EvalStreamState::empty(),
+                extract: ExtractStreamState {
+                    specs: &[],
+                    file: input.file,
+                    saw_any_hits: Flag::Lowered,
+                    out: ExtractOutState::empty(),
+                    deferred: DeferredQueue::empty(),
+                    cells: Vec::new(),
+                },
+                sink,
+            },
+            EvaluatorStreamTarget::Extract(input) => Self {
+                owner,
+                instruments,
+                tree,
+                program: input.program,
+                source: input.source,
+                bufs: RowWorkBufs::empty(input.file, input.source),
+                eval: EvalStreamState::empty(),
+                extract: ExtractStreamState {
+                    specs: input.specs,
+                    file: input.file,
+                    saw_any_hits: Flag::Lowered,
+                    out: ExtractOutState::empty(),
+                    deferred: DeferredQueue::empty(),
+                    cells: Vec::new(),
+                },
+                sink,
+            },
+        }
+    }
+
+    /// Borrow the owning evaluator's flow-graph reachability collaborator.
+    #[inline]
+    fn eval_reachability(&self) -> &'s Owner::Reachability {
+        self.owner.reachability()
     }
 }
 
-impl<G, I, T> EvaluatorReader<'_, EvaluatorService<G, I>, T>
+impl<'s, Owner, T, H> From<(&'s Owner, &'s T, EvaluatorStreamTarget<'s>, &'s mut H)>
+    for EvaluatorStreamService<'s, Owner, T, H>
+where
+    Owner: EvaluatorServicePort,
+    T: SyntaxTreeServicePort,
+{
+    fn from(
+        (owner, tree, target, sink): (&'s Owner, &'s T, EvaluatorStreamTarget<'s>, &'s mut H),
+    ) -> Self {
+        Self::new(owner, owner.kit(), tree, target, sink)
+    }
+}
+
+impl<G, I, T, F> EvaluatorStreamServicePort<T::Node>
+    for EvaluatorStreamService<'_, EvaluatorService<G, I>, T, F>
 where
     G: FlowReachabilityServicePort,
     I: Instruments,
     T: SyntaxTreeServicePort,
+    F: FnMut(&[DirectHit]) -> Result<(), WalkError>,
 {
-    /// Lazily load scoped directives once per file into `cache` and return the cached slice.
-    fn load_scoped_directives<'c>(
-        &self,
-        cache: &'c mut ScopedDirectivesCache,
-    ) -> &'c [ScopedDirective] {
-        if matches!(cache, ScopedDirectivesCache::Unloaded) {
-            let mut dirs = Vec::new();
-            self.tree.scoped_directives(&mut dirs);
-            *cache = ScopedDirectivesCache::Loaded(dirs);
+    fn push_eval_chunk(&mut self, hits: &mut MatchedHits<T::Node>) -> Result<(), WalkError> {
+        if policy::hits_is_empty(hits) == Flag::Raised {
+            return Ok(());
         }
-        match cache {
-            ScopedDirectivesCache::Loaded(dirs) => dirs,
-            ScopedDirectivesCache::Unloaded => &[],
-        }
-    }
-
-    /// Project `bindings` and publish the candidate finding if scoped attribute suppression allows it.
-    fn record_with_policy(
-        &self,
-        clause: &CompiledClause,
-        clause_id: ClauseId,
-        bindings: &[BoundSlot<T::Node>],
-        source: SourceBytes<'_>,
-        line_starts: &[Count],
-        out: &mut OutState<T::Node>,
-    ) -> Result<(), WalkError> {
-        if let RecordAction::CheckSuppress {
-            targets,
-            owner,
-            cand,
-        } = extent::record_projected(clause, clause_id, bindings, source, line_starts, out)
-        {
-            let span = resolve_attribute_span(owner, bindings, cand.hit)?;
-            let dirs = self.load_scoped_directives(&mut out.scoped_directives);
-            if decide_scoped_directives(dirs, targets, span) == AttributeDecision::Publish {
-                out.published.push(cand);
-            }
-        }
-        Ok(())
-    }
-
-    /// Advance all rows in `bufs.rows` across one condition `cond`, collecting survivors in `bufs.rows`.
-    fn step_condition_rows<'a>(
-        &self,
-        clause: &'a CompiledClause,
-        cond: &'a CompiledCondition,
-        bufs: &mut RowWorkBufs<'a, T::Node>,
-    ) -> Result<(), WalkError> {
-        bufs.begin_condition_step();
-        while let Some(row) = bufs.work.pop() {
-            match bufs.step_row(self.tree, cond, &clause.anc_count_queries, row)? {
-                RowStep::Done => {}
-                RowStep::Keep(ready) => bufs.next.push(ready),
-                RowStep::PathQuery {
-                    row,
-                    slot,
-                    property,
-                    entry_node,
-                    val,
-                    span,
-                    query,
-                } => {
-                    let region = self.tree.flow_region(entry_node)?;
-                    let spans =
-                        self.owner
-                            .reachability
-                            .paths(&region.graph, region.entry, query, span)?;
-                    scalars::push_path_rows(&row, slot, property, &val, spans, &mut bufs.next);
-                }
-            }
-        }
-        mem::swap(&mut bufs.rows, &mut bufs.next);
-        Ok(())
-    }
-
-    /// Run all conditions and `or` groups of `clause` on one hit's slices, populating `bufs.rows` with survivors.
-    fn expand_clause_rows<'a>(
-        &self,
-        clause: &'a CompiledClause,
-        bindings: &[BoundSlot<T::Node>],
-        anc_counts: &[SlotAncCount],
-        bufs: &mut RowWorkBufs<'a, T::Node>,
-    ) -> Result<(), WalkError> {
-        bufs.seed_hit(bindings, anc_counts);
-        for cond in &clause.conditions {
-            if bufs.rows.is_empty() {
-                break;
-            }
-            self.step_condition_rows(clause, cond, bufs)?;
-        }
-        for or_group in &clause.or_groups {
-            if bufs.rows.is_empty() {
-                break;
-            }
-            bufs.apply_or_group(self.tree, or_group, &clause.anc_count_queries)?;
-        }
-        Ok(())
-    }
-
-    /// Record one surviving extraction row with canonical attribute, exclusion, and directive tracking.
-    fn record_extract_with_policy(
-        &self,
-        clause: &CompiledClause,
-        clause_id: ClauseId,
-        row: FactRow<T::Node>,
-        source: SourceBytes<'_>,
-        line_starts: &[Count],
-        state: &mut extract::ExtractOutState<T::Node>,
-    ) -> Result<(), WalkError> {
-        if let extract::ExtractRecordAction::CheckSuppress {
-            targets,
-            owner,
-            cand,
-        } = extract::record_extract_candidate(clause, clause_id, row, source, line_starts, state)
-        {
-            let span = resolve_attribute_span(owner, &cand.row.bindings, cand.published.hit)?;
-            let dirs = self.load_scoped_directives(&mut state.scoped_directives);
-            if decide_scoped_directives(dirs, targets, span) == AttributeDecision::Publish {
-                state.accepted.push(cand);
-            }
-        }
-        Ok(())
-    }
-}
-
-impl<G, I, T> EvaluatorSessionServicePort<T::Node>
-    for EvaluatorReader<'_, EvaluatorService<G, I>, T>
-where
-    G: FlowReachabilityServicePort,
-    I: Instruments,
-    T: SyntaxTreeServicePort,
-{
-    type EvalStream<'s>
-        = EvalStream<'s, 's, G, I, T>
-    where
-        Self: 's;
-
-    type ExcludeStream<'s>
-        = ExcludeStream<'s, 's, G, I, T>
-    where
-        Self: 's;
-
-    type ExtractStream<'s>
-        = ExtractStream<'s, 's, G, I, T>
-    where
-        Self: 's;
-
-    fn begin_evaluate<'s>(
-        &'s self,
-        program: &'s DirectProgram,
-        file: FileContext<'s>,
-        source: SourceBytes<'s>,
-    ) -> Self::EvalStream<'s> {
-        self.owner
-            .instruments
-            .measure(EvaluatorPoint::Begin.into(), || {
-                EvalStream::new(self, program, file, source)
+        self.instruments
+            .measure(EvaluatorPoint::Evaluate.into(), || {
+                self.sort_chunk_cfg_first(hits);
+                self.eval_chunk_inner(hits)?;
+                self.maybe_flush_streamable()?;
+                self.maybe_compact_published();
+                Ok(())
             })
     }
 
-    fn begin_exclusions<'s>(
-        &'s self,
-        program: &'s DirectProgram,
-        file: FileContext<'s>,
-        source: SourceBytes<'s>,
-    ) -> Self::ExcludeStream<'s> {
-        ExcludeStream::new(self, program, file, source)
+    fn has_audit_hits(&self, final_hits: &MatchedHits<T::Node>) -> Flag {
+        self.check_has_audit_hits(final_hits)
     }
 
-    fn begin_extract<'s>(
-        &'s self,
-        program: &'s DirectProgram,
-        specs: &'s [CompiledExtractSpec],
-        file: FileContext<'s>,
-        source: SourceBytes<'s>,
-    ) -> Self::ExtractStream<'s> {
-        ExtractStream::new(self, program, specs, file, source)
+    fn audit_probe_rules(&self) -> Vec<DirectHit> {
+        self.collect_audit_probe_rules()
     }
 
-    fn evaluate(
-        &self,
-        program: &DirectProgram,
-        file: FileContext<'_>,
-        source: SourceBytes<'_>,
-        hits: &mut HitSlab<T::Node>,
-    ) -> Result<Vec<DirectHit>, WalkError> {
-        let mut streamed = Vec::new();
-        let tail = self
-            .begin_evaluate(program, file, source)
-            .finish(hits, &mut streamed)?;
-        if streamed.is_empty() {
-            Ok(tail)
+    fn push_exclude_chunk(&mut self, hits: &MatchedHits<T::Node>) -> Result<(), WalkError> {
+        if policy::hits_is_empty(hits) == Flag::Raised {
+            return Ok(());
+        }
+        self.instruments
+            .measure(EvaluatorPoint::EvaluateExclusions.into(), || {
+                self.eval_exclude_chunk_inner(hits)
+            })
+    }
+
+    fn is_eval_empty_with(&self, final_hits: &MatchedHits<T::Node>) -> Flag {
+        if self.eval.saw_any_hits == Flag::Lowered
+            && policy::hits_is_empty(final_hits) == Flag::Raised
+        {
+            Flag::Raised
         } else {
-            streamed.extend(tail);
-            Ok(streamed)
+            Flag::Lowered
         }
     }
 
-    fn apply_exclusions(
-        &self,
-        program: &DirectProgram,
-        file: FileContext<'_>,
-        source: SourceBytes<'_>,
-        hits: &HitSlab<T::Node>,
-        published: &mut Vec<DirectHit>,
-    ) -> Result<(), WalkError> {
-        self.begin_exclusions(program, file, source)
-            .finish(hits, published)
+    fn finish_eval(
+        mut self,
+        final_hits: &mut MatchedHits<T::Node>,
+    ) -> Result<EvalFinishOutcome, WalkError> {
+        self.instruments
+            .measure(EvaluatorPoint::Evaluate.into(), || {
+                if policy::hits_is_empty(final_hits) == Flag::Lowered {
+                    self.sort_chunk_cfg_first(final_hits);
+                    self.eval_chunk_inner(final_hits)?;
+                    self.maybe_flush_streamable()?;
+                    self.maybe_compact_published();
+                }
+                policy::release_hit_bindings(final_hits);
+                self.finish_stream_inner()
+            })
     }
 
-    fn extract(
-        &self,
-        program: &DirectProgram,
-        specs: &[CompiledExtractSpec],
-        file: FileContext<'_>,
-        source: SourceBytes<'_>,
-        hits: &mut HitSlab<T::Node>,
+    fn finish_exclude(
+        self,
+        final_hits: &MatchedHits<T::Node>,
+        published: &mut Vec<DirectHit>,
+    ) -> Result<(), WalkError> {
+        self.instruments
+            .measure(EvaluatorPoint::EvaluateExclusions.into(), || {
+                self.finish_exclude_stream(final_hits, published)
+            })
+    }
+
+    fn push_extract_chunk(&mut self, hits: &mut MatchedHits<T::Node>) -> Result<(), WalkError> {
+        if policy::hits_is_empty(hits) == Flag::Raised {
+            return Ok(());
+        }
+        self.instruments
+            .measure(EvaluatorPoint::Evaluate.into(), || {
+                self.eval_extract_chunk(hits)
+            })
+    }
+
+    fn is_extract_empty_with(&self, final_hits: &MatchedHits<T::Node>) -> Flag {
+        if self.extract.saw_any_hits == Flag::Lowered
+            && policy::hits_is_empty(final_hits) == Flag::Raised
+        {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+
+    fn finish_extract(
+        self,
+        final_hits: &mut MatchedHits<T::Node>,
     ) -> Result<Vec<ExtractedRow>, WalkError> {
-        self.begin_extract(program, specs, file, source)
-            .finish(hits)
+        self.instruments
+            .measure(EvaluatorPoint::Evaluate.into(), || {
+                self.finish_extract_stream(final_hits)
+            })
+    }
+}
+
+/// Streaming lexical-only evaluator for rejected files exposing `LexicalFileServicePort`.
+pub(super) struct LexicalEvalStreamService<'s, Owner, L, H>
+where
+    Owner: EvaluatorServicePort,
+{
+    /// Immutable borrow of the stateless evaluator service.
+    owner: &'s Owner,
+    /// Performance instrumentation recorder.
+    instruments: &'s Owner::Kit,
+    /// Borrowed lexical-only file view.
+    lexical: &'s L,
+    /// Compiled pack program.
+    program: &'s DirectProgram,
+    /// File path and metadata context.
+    file: FileContext<'s>,
+    /// Raw UTF-8 source bytes.
+    source: SourceBytes<'s>,
+    /// Bound streaming hit sink.
+    sink: &'s mut H,
+    /// Raised once any non-empty lexical hit chunk has been processed.
+    saw_any_hits: Flag,
+    /// Accumulated evaluation output (published + comment-governed).
+    out: OutState<LexicalNoNode>,
+    /// Leading prefix length of `out.published` already partitioned as non-streamable.
+    buffered_prefix_len: HitBufferLen,
+    /// Reusable staging buffer used only when flushing `>= LEXICAL_DIRECT_HIT_FLUSH_THRESHOLD` hits.
+    streamable: Vec<PublishedHit<LexicalNoNode>>,
+    /// Reusable bounded flush buffer projecting deduplicated `streamable` hits into `DirectHit`s.
+    flush_buf: Vec<DirectHit>,
+    /// Per-rule count of hits already flushed to the streaming sink.
+    streamed_counts: Vec<Count>,
+    /// Lazily populated physical line-start offsets.
+    line_starts: Vec<Count>,
+    /// Reusable per-hit materialized token facts.
+    direct_facts: Vec<DirectFactEntry>,
+    /// Reusable scalar condition scratch.
+    cond_scratch: CondEvalScratch<'s>,
+}
+
+impl<'s, Owner, L, H> LexicalEvalStreamService<'s, Owner, L, H>
+where
+    Owner: EvaluatorServicePort,
+{
+    /// Construct a fresh lexical-only evaluation stream bound to `owner`, `instruments`, `lexical`, inputs, and `sink`.
+    pub(super) fn new<Kit>(
+        owner: &'s Owner,
+        instruments: &'s Kit,
+        lexical: &'s L,
+        input: EvalStreamInput<'s>,
+        sink: &'s mut H,
+    ) -> Self
+    where
+        Kit: Instruments,
+        Owner: EvaluatorServicePort<Kit = Kit>,
+    {
+        Self {
+            owner,
+            instruments,
+            lexical,
+            program: input.program,
+            file: input.file,
+            source: input.source,
+            sink,
+            saw_any_hits: Flag::Lowered,
+            out: OutState::empty(),
+            buffered_prefix_len: HitBufferLen(0),
+            streamable: Vec::new(),
+            flush_buf: Vec::new(),
+            streamed_counts: Vec::new(),
+            line_starts: Vec::new(),
+            direct_facts: Vec::new(),
+            cond_scratch: CondEvalScratch::empty(),
+        }
+    }
+}
+
+impl<'s, Owner, L, H> From<(&'s Owner, &'s L, EvalStreamInput<'s>, &'s mut H)>
+    for LexicalEvalStreamService<'s, Owner, L, H>
+where
+    Owner: EvaluatorServicePort,
+{
+    fn from(
+        (owner, lexical, input, sink): (&'s Owner, &'s L, EvalStreamInput<'s>, &'s mut H),
+    ) -> Self {
+        Self::new(owner, owner.kit(), lexical, input, sink)
+    }
+}
+
+impl<G, I, L, F> LexicalEvalStreamServicePort
+    for LexicalEvalStreamService<'_, EvaluatorService<G, I>, L, F>
+where
+    G: FlowReachabilityServicePort,
+    I: Instruments,
+    L: LexicalFileServicePort,
+    F: FnMut(&[DirectHit]) -> Result<(), WalkError>,
+{
+    fn push_lexical_chunk(
+        &mut self,
+        hits: &mut MatchedHits<LexicalNoNode>,
+    ) -> Result<(), WalkError> {
+        if policy::hits_is_empty(hits) == Flag::Raised {
+            return Ok(());
+        }
+        self.instruments
+            .measure(EvaluatorPoint::Evaluate.into(), || {
+                self.eval_lexical_chunk(hits)
+            })
+    }
+
+    fn is_lexical_empty_with(&self, final_hits: &MatchedHits<LexicalNoNode>) -> Flag {
+        if self.saw_any_hits == Flag::Lowered && policy::hits_is_empty(final_hits) == Flag::Raised {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+
+    fn finish_lexical(
+        self,
+        final_hits: &mut MatchedHits<LexicalNoNode>,
+    ) -> Result<EvalFinishOutcome, WalkError> {
+        self.owner
+            .instruments
+            .measure(EvaluatorPoint::Evaluate.into(), || {
+                self.finish_lexical_stream(final_hits)
+            })
     }
 }

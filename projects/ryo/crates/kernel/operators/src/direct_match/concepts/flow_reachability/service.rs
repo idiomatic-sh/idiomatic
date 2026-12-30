@@ -1,9 +1,11 @@
 //! Traverse only the requested control-flow region for `MatchValue::Path` predicates.
 
-mod selector;
-
-use self::selector::{EndOrderedSpan, SelectorMatcher};
 use super::interface::FlowReachabilityServicePort;
+use super::types::{
+    BeforeCheck, BeforeCheckVisit, BeforeRegionScan, BeforeScanner, BlockEvent, BlockEventTable,
+    BlockRoot, BlockTargetOutcome, BlockWitnessOutcome, EndOrderedSpan, FlowVisitStep, VisitBits,
+    VisitPropagator, WitnessCollector,
+};
 use instrumentation::Instruments;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
@@ -15,6 +17,8 @@ use ryo_plan::pattern_plan::types::{BoundInstructionSelector, BoundPathQuery};
 use ryo_ryoql::pattern::types::OccurrenceTest;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod selector;
+
 /// Bitmask indicating zero matching events have occurred along a path.
 const ZERO_BIT: u8 = 1;
 /// Bitmask indicating exactly one matching event has occurred along a path.
@@ -22,33 +26,32 @@ const ONE_BIT: u8 = 2;
 /// Bitmask indicating two or more matching events have occurred along a path.
 const MANY_BIT: u8 = 4;
 
-/// Bitset of possible event-count states (0, 1, or 2+) reaching a block.
-#[derive(Clone, Copy)]
-struct VisitBits(u8);
-
 impl VisitBits {
-    /// Advance a visit-count bitset by `event_count` observed events in O(1), returning `(after, exc)`.
+    /// Advance a visit-count bitset by `event_count` observed events in O(1).
     #[inline]
-    const fn advance_by(self, event_count: usize) -> (Self, Self) {
-        match event_count {
-            0 => (self, self),
+    const fn advance_by(self, event_count: Count) -> FlowVisitStep {
+        match event_count.0 {
+            0 => FlowVisitStep {
+                after: self,
+                exc: self,
+            },
             1 => {
                 let after = Self(((self.0 & (ZERO_BIT | ONE_BIT)) << 1) | (self.0 & MANY_BIT));
-                (after, Self(self.0 | after.0))
+                FlowVisitStep {
+                    after,
+                    exc: Self(self.0 | after.0),
+                }
             }
             _ => {
                 let step1 = ((self.0 & (ZERO_BIT | ONE_BIT)) << 1) | (self.0 & MANY_BIT);
                 let step2 = ((step1 & (ZERO_BIT | ONE_BIT)) << 1) | (step1 & MANY_BIT);
-                (Self(step2), Self(self.0 | step1 | step2))
+                FlowVisitStep {
+                    after: Self(step2),
+                    exc: Self(self.0 | step1 | step2),
+                }
             }
         }
     }
-}
-
-/// Flat sorted, deduplicated table of `(block_idx, EndOrderedSpan)` events.
-struct BlockEventTable {
-    /// Contiguous `(block, span)` entries sorted ascending by `(block, end, start)`.
-    entries: Vec<(Count, EndOrderedSpan)>,
 }
 
 impl BlockEventTable {
@@ -61,9 +64,9 @@ impl BlockEventTable {
 
     /// Return the contiguous slice of deduplicated event spans belonging to `block`.
     #[inline]
-    fn block_spans(&self, block: Count) -> &[(Count, EndOrderedSpan)] {
-        let lo = self.entries.partition_point(|&(blk, _)| blk < block);
-        let hi = self.entries.partition_point(|&(blk, _)| blk <= block);
+    fn block_spans(&self, block: Count) -> &[BlockEvent] {
+        let lo = self.entries.partition_point(|event| event.block < block);
+        let hi = self.entries.partition_point(|event| event.block <= block);
         match self.entries.get(lo..hi) {
             Some(slice) => slice,
             None => &[],
@@ -71,39 +74,9 @@ impl BlockEventTable {
     }
 }
 
-/// Deferred `BoundPathQuery::Before` target reachability check discovered during region traversal.
-struct BeforeCheck {
-    /// Block containing the matched `(parent_kind, child_kind)` event.
-    origin_block: Count,
-    /// Block owning `bound` where open-edge reachability starts.
-    start_block: Count,
-    /// Matched child site index whose subsequent sites are tested.
-    bound: Count,
-    /// Enclosing parent site byte span bounding the target search.
-    extent: ByteSpan,
-}
-
-/// Collected events and target blocks discovered during `Before` region traversal.
-struct BeforeRegionScan {
-    /// Flat sorted deduplicated event spans across the traversed region.
-    events: BlockEventTable,
-    /// Blocks containing a target site for `Before` queries.
-    targets: BTreeSet<Count>,
-}
-
-/// Reusable accumulator for scanning blocks during a `BoundPathQuery::Before` pass.
-struct BeforeScanner {
-    /// Collected `(block, span)` events before final sort/dedup.
-    events: Vec<(Count, EndOrderedSpan)>,
-    /// Blocks directly containing a target site.
-    targets: BTreeSet<Count>,
-    /// Deferred target reachability checks evaluated in a single flat worklist after the region scan.
-    before_checks: Vec<BeforeCheck>,
-}
-
 impl BeforeScanner {
     /// Construct an empty `Before` region scanner.
-    fn new() -> Self {
+    fn empty() -> Self {
         Self {
             events: Vec::with_capacity(16),
             targets: BTreeSet::new(),
@@ -133,13 +106,13 @@ impl BeforeScanner {
                     bound: site_id,
                     extent: enclosing.span,
                 });
-                self.events.push((
-                    block_idx,
-                    EndOrderedSpan {
+                self.events.push(BlockEvent {
+                    block: block_idx,
+                    span: EndOrderedSpan {
                         end: enclosing.span.end,
                         start: enclosing.span.start,
                     },
-                ));
+                });
                 break;
             }
             if matches!(site.kind, FlowKind::Kind(kind) if target_mask[kind] == Flag::Raised) {
@@ -149,16 +122,6 @@ impl BeforeScanner {
         }
         Ok(())
     }
-}
-
-/// Result of scanning one CFG block's sites after `bound` within `extent`.
-enum BlockTargetOutcome {
-    /// A target kind site was encountered within `extent`.
-    Hit,
-    /// Sites moved past `extent.end`, so successor blocks need not be traversed.
-    PastExtent,
-    /// Neither hit nor past extent; continue to successor blocks if the block is open.
-    Continue,
 }
 
 /// Scan one block's members after `bound` against `extent` and `target_mask`.
@@ -184,30 +147,22 @@ fn scan_block_for_target(
     Ok(BlockTargetOutcome::Continue)
 }
 
-/// Co-mutated visit-state table and worklist for fixed-point CFG propagation.
-struct VisitPropagator {
-    /// Entry visit-count bitset per reachable block.
-    entries: BTreeMap<Count, VisitBits>,
-    /// Pending blocks whose outgoing edges must be propagated.
-    work: Vec<Count>,
-}
-
 impl VisitPropagator {
     /// Initialize propagation seeded at `entry` with `ZERO_BIT`.
-    fn new(entry: Count) -> Self {
+    fn seeded(entry: Count) -> Self {
         Self {
             entries: BTreeMap::from([(entry, VisitBits(ZERO_BIT))]),
             work: vec![entry],
         }
     }
 
-    /// Propagate `after` / `exc` visit states across outgoing CFG edges of one block.
-    fn propagate_edges(&mut self, edges: &[(FlowEdge, Count)], after: VisitBits, exc: VisitBits) {
-        for &(edge, target) in edges {
+    /// Propagate `step` visit states across outgoing CFG edges of `block`.
+    fn propagate_edges(&mut self, block: &FlowBlock, step: FlowVisitStep) {
+        for &(edge, target) in &block.edges {
             let incoming = if edge == FlowEdge::Exception {
-                exc
+                step.exc
             } else {
-                after
+                step.after
             };
             let state = self.entries.entry(target).or_insert(VisitBits(0));
             if incoming.0 & !state.0 != 0 {
@@ -218,27 +173,11 @@ impl VisitPropagator {
     }
 }
 
-/// Result of collecting witness spans for one reachable block.
-enum BlockWitnessOutcome {
-    /// Continue scanning subsequent reachable blocks.
-    Continue,
-    /// Terminate immediately with an empty witness set (`OccurrenceTest::Absent` saw an event).
-    RejectAbsent,
-    /// Terminate immediately with `[owner]` (`OccurrenceTest::Missing` reached an exit at zero events).
-    EmitMissingOwner,
-}
-
-/// Stateful accumulator collecting witness spans across reachable CFG blocks.
-struct WitnessCollector {
-    /// Collected witness byte spans.
-    out: Vec<ByteSpan>,
-}
-
 impl WitnessCollector {
     /// Construct an empty collector pre-sized for `cap` witnesses.
-    fn with_capacity(cap: usize) -> Self {
+    fn with_capacity(cap: Count) -> Self {
         Self {
-            out: Vec::with_capacity(cap),
+            out: Vec::with_capacity(cap.0),
         }
     }
 
@@ -248,15 +187,15 @@ impl WitnessCollector {
         block: &FlowBlock,
         mode: OccurrenceTest,
         mut state: VisitBits,
-        spans: &[(Count, EndOrderedSpan)],
+        events: &[BlockEvent],
     ) -> BlockWitnessOutcome {
-        for &(_, ordered) in spans {
+        for &event in events {
             if mode == OccurrenceTest::Present
                 || (mode == OccurrenceTest::Repeated && state.0 & (ONE_BIT | MANY_BIT) != 0)
             {
                 self.out.push(ByteSpan {
-                    start: ordered.start,
-                    end: ordered.end,
+                    start: event.span.start,
+                    end: event.span.end,
                 });
             }
             if mode == OccurrenceTest::Absent {
@@ -298,18 +237,23 @@ where
     ) -> Result<BlockEventTable, WalkError> {
         let mut pending = vec![entry];
         let mut seen = BTreeSet::new();
-        let mut roots: Vec<(Count, Count)> = Vec::with_capacity(graph.blocks.len().min(64));
+        let mut roots: Vec<BlockRoot> = Vec::with_capacity(graph.blocks.len().min(64));
         while let Some(block_idx) = pending.pop() {
             let block = graph.blocks.get(block_idx.0).ok_or(WalkError::Library)?;
             if block.reachable == Flag::Lowered || !seen.insert(block_idx) {
                 continue;
             }
-            roots.extend(block.instructions.iter().map(|&root| (block_idx, root)));
+            roots.extend(
+                block
+                    .instructions
+                    .iter()
+                    .map(|&root| BlockRoot { block_idx, root }),
+            );
             pending.extend(block.edges.iter().map(|&(_, target)| target));
         }
-        let mut matcher = SelectorMatcher::new();
-        for (block_idx, root) in roots {
-            matcher.scan_root(graph, block_idx, root, selectors)?;
+        let mut matcher = selector::empty_matcher();
+        for item in roots {
+            matcher.scan_root(graph, item.block_idx, item.root, selectors)?;
         }
         Ok(BlockEventTable {
             entries: matcher.finish(),
@@ -326,7 +270,7 @@ where
     ) -> Result<BeforeRegionScan, WalkError> {
         let mut target_mask = KindMask::EMPTY;
         target_mask.extend(target_kinds.iter().copied());
-        let mut scanner = BeforeScanner::new();
+        let mut scanner = BeforeScanner::empty();
         let mut pending = vec![entry];
         let mut seen = BTreeSet::new();
         while let Some(block_idx) = pending.pop() {
@@ -346,30 +290,34 @@ where
         }
         if !scanner.before_checks.is_empty() {
             let check_count = scanner.before_checks.len();
-            let mut work: Vec<(usize, Count)> = scanner
+            let mut work: Vec<BeforeCheckVisit> = scanner
                 .before_checks
                 .iter()
                 .enumerate()
-                .map(|(idx, check)| (idx, check.start_block))
+                .map(|(idx, check)| BeforeCheckVisit {
+                    check_idx: Count(idx),
+                    block_idx: check.start_block,
+                })
                 .collect();
-            let mut check_seen: BTreeSet<(usize, Count)> = BTreeSet::new();
+            let mut check_seen: BTreeSet<BeforeCheckVisit> = BTreeSet::new();
             let mut done: Vec<Flag> = vec![Flag::Lowered; check_count];
-            while let Some((check_idx, block_idx)) = work.pop() {
-                if done.get(check_idx) == Some(&Flag::Raised)
-                    || !check_seen.insert((check_idx, block_idx))
-                {
+            while let Some(visit) = work.pop() {
+                if done.get(visit.check_idx.0) == Some(&Flag::Raised) || !check_seen.insert(visit) {
                     continue;
                 }
-                let Some(check) = scanner.before_checks.get(check_idx) else {
+                let Some(check) = scanner.before_checks.get(visit.check_idx.0) else {
                     continue;
                 };
-                let block = graph.blocks.get(block_idx.0).ok_or(WalkError::Library)?;
+                let block = graph
+                    .blocks
+                    .get(visit.block_idx.0)
+                    .ok_or(WalkError::Library)?;
                 if block.reachable == Flag::Lowered {
                     continue;
                 }
                 match scan_block_for_target(graph, block, check.bound, check.extent, target_mask)? {
                     BlockTargetOutcome::Hit => {
-                        if let Some(flag) = done.get_mut(check_idx) {
+                        if let Some(flag) = done.get_mut(visit.check_idx.0) {
                             *flag = Flag::Raised;
                         }
                         scanner.targets.extend([check.origin_block]);
@@ -377,7 +325,10 @@ where
                     BlockTargetOutcome::PastExtent => {}
                     BlockTargetOutcome::Continue => {
                         if block.end == FlowEnd::Open {
-                            work.extend(block.edges.iter().map(|&(_, target)| (check_idx, target)));
+                            work.extend(block.edges.iter().map(|&(_, target)| BeforeCheckVisit {
+                                check_idx: visit.check_idx,
+                                block_idx: target,
+                            }));
                         }
                     }
                 }
@@ -417,7 +368,7 @@ where
         entry: Count,
         events: &BlockEventTable,
     ) -> Result<BTreeMap<Count, VisitBits>, WalkError> {
-        let mut propagator = VisitPropagator::new(entry);
+        let mut propagator = VisitPropagator::seeded(entry);
         while let Some(block_idx) = propagator.work.pop() {
             let block = graph.blocks.get(block_idx.0).ok_or(WalkError::Library)?;
             if block.reachable == Flag::Lowered {
@@ -427,9 +378,9 @@ where
                 Some(&bits) => bits,
                 None => VisitBits(0),
             };
-            let event_count = events.block_spans(block_idx).len();
-            let (after, exc) = current.advance_by(event_count);
-            propagator.propagate_edges(&block.edges, after, exc);
+            let event_count = Count(events.block_spans(block_idx).len());
+            let step = current.advance_by(event_count);
+            propagator.propagate_edges(block, step);
         }
         Ok(propagator.entries)
     }
@@ -442,7 +393,7 @@ where
         events: &BlockEventTable,
         owner: ByteSpan,
     ) -> Result<Vec<ByteSpan>, WalkError> {
-        let mut collector = WitnessCollector::with_capacity(events.entries.len().max(1));
+        let mut collector = WitnessCollector::with_capacity(Count(events.entries.len().max(1)));
         for (block_idx, state) in entries {
             let block = graph.blocks.get(block_idx.0).ok_or(WalkError::Library)?;
             if block.reachable == Flag::Lowered {

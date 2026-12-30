@@ -1,6 +1,10 @@
 //! Pure schema conversions between `sqlparser` tokens, spans, and SQL domain kinds.
 
-use super::types::{LineCharMap, LineIndex, LineStart, OffsetOverflow, SqlSource};
+use super::types::{
+    AlterViewOpRef, LineBytePos, LineCharMap, LineIndex, LineStart, OffsetOverflow,
+    OptionalCollateExpr, OwnedAlterViewOp, OwnedCollateExpr, OwnedSchemaStmt, SchemaStmtRef,
+    SqlSource, Utf8ColByte, Utf8ColIdx,
+};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
@@ -8,9 +12,73 @@ use crate::domain::tokens::types::Token as SqlToken;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::schema::TokenSignificance;
 use ryo_language::{ByteSpan, Flag, Offset};
-use sqlparser::ast::{BinaryOperator, UnaryOperator};
+use sqlparser::ast::{AlterViewOperation, BinaryOperator, Statement, UnaryOperator};
 use sqlparser::keywords::Keyword;
 use sqlparser::tokenizer::{Location, Span, Token, Whitespace, Word};
+
+/// Wire-level half-open SQL byte span converted into domain `ByteSpan`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SqlSpanSchema {
+    /// Inclusive start byte offset.
+    pub start: Offset,
+    /// Exclusive end byte offset.
+    pub end: Offset,
+}
+
+impl From<SqlSpanSchema> for ByteSpan {
+    fn from(raw: SqlSpanSchema) -> Self {
+        if raw.end < raw.start {
+            Self {
+                start: raw.start,
+                end: raw.start,
+            }
+        } else {
+            Self {
+                start: raw.start,
+                end: raw.end,
+            }
+        }
+    }
+}
+
+/// Convert a validated `u32` byte offset or arena index into `usize` without lossy fallbacks.
+#[inline]
+pub(super) fn u32_to_usize(value: u32) -> usize {
+    if let Ok(wide) = usize::try_from(value) {
+        return wide;
+    }
+    assert!(
+        usize::try_from(value).is_ok(),
+        "SQL u32 value {value} cannot be represented in usize on this platform"
+    );
+    std::process::abort()
+}
+
+/// Convert a validated `u64` 0-based line or column index into `usize` without lossy fallbacks.
+#[inline]
+pub(super) fn u64_to_usize(value: u64) -> usize {
+    if let Ok(wide) = usize::try_from(value) {
+        return wide;
+    }
+    assert!(
+        usize::try_from(value).is_ok(),
+        "SQL u64 location index {value} cannot be represented in usize"
+    );
+    std::process::abort()
+}
+
+/// Convert a validated `usize` arena, line, or token index into `u32` without silent saturation.
+#[inline]
+pub(super) fn checked_u32(value: usize) -> u32 {
+    if let Ok(narrow) = u32::try_from(value) {
+        return narrow;
+    }
+    assert!(
+        u32::try_from(value).is_ok(),
+        "SQL arena/offset value {value} exceeded u32::MAX despite open_tree length check"
+    );
+    std::process::abort()
+}
 
 /// Map a `sqlparser::tokenizer::Token` to its closed SQL vocabulary `Kind`.
 pub(super) fn token_kind(token: &Token) -> Kind {
@@ -76,7 +144,7 @@ const fn whitespace_kind(ws: &Whitespace) -> Kind {
 }
 
 /// Outcome of matching a punctuation or operator token kind.
-enum TokenMatch {
+enum TokenMatchSchema {
     /// Token did not match this category.
     Absent,
     /// Matched closed SQL token kind.
@@ -86,69 +154,69 @@ enum TokenMatch {
 /// Map SQL punctuation and operator tokens to closed `SqlToken` kinds.
 const fn punctuation_token_kind(token: &Token) -> Kind {
     match operator_token_kind(token) {
-        TokenMatch::Matched(op) => Kind::Token(op),
-        TokenMatch::Absent => match delimiter_token_kind(token) {
-            TokenMatch::Matched(delim) => Kind::Token(delim),
-            TokenMatch::Absent => Kind::Token(SqlToken::Other),
+        TokenMatchSchema::Matched(op) => Kind::Token(op),
+        TokenMatchSchema::Absent => match delimiter_token_kind(token) {
+            TokenMatchSchema::Matched(delim) => Kind::Token(delim),
+            TokenMatchSchema::Absent => Kind::Token(SqlToken::Other),
         },
     }
 }
 
 /// Map SQL comparison and arithmetic operator tokens.
-const fn operator_token_kind(token: &Token) -> TokenMatch {
+const fn operator_token_kind(token: &Token) -> TokenMatchSchema {
     if matches!(token, Token::Eq) {
-        TokenMatch::Matched(SqlToken::Eq)
+        TokenMatchSchema::Matched(SqlToken::Eq)
     } else if matches!(token, Token::Neq) {
-        TokenMatch::Matched(SqlToken::Neq)
+        TokenMatchSchema::Matched(SqlToken::Neq)
     } else if matches!(token, Token::Lt) {
-        TokenMatch::Matched(SqlToken::Lt)
+        TokenMatchSchema::Matched(SqlToken::Lt)
     } else if matches!(token, Token::Gt) {
-        TokenMatch::Matched(SqlToken::Gt)
+        TokenMatchSchema::Matched(SqlToken::Gt)
     } else if matches!(token, Token::LtEq) {
-        TokenMatch::Matched(SqlToken::LtEq)
+        TokenMatchSchema::Matched(SqlToken::LtEq)
     } else if matches!(token, Token::GtEq) {
-        TokenMatch::Matched(SqlToken::GtEq)
+        TokenMatchSchema::Matched(SqlToken::GtEq)
     } else if matches!(token, Token::Plus) {
-        TokenMatch::Matched(SqlToken::Plus)
+        TokenMatchSchema::Matched(SqlToken::Plus)
     } else if matches!(token, Token::Minus) {
-        TokenMatch::Matched(SqlToken::Minus)
+        TokenMatchSchema::Matched(SqlToken::Minus)
     } else if matches!(token, Token::Mul) {
-        TokenMatch::Matched(SqlToken::Mul)
+        TokenMatchSchema::Matched(SqlToken::Mul)
     } else if matches!(token, Token::Div) {
-        TokenMatch::Matched(SqlToken::Div)
+        TokenMatchSchema::Matched(SqlToken::Div)
     } else if matches!(token, Token::Mod) {
-        TokenMatch::Matched(SqlToken::Mod)
+        TokenMatchSchema::Matched(SqlToken::Mod)
     } else {
-        TokenMatch::Absent
+        TokenMatchSchema::Absent
     }
 }
 
 /// Map SQL delimiter, cast, concat, and placeholder tokens.
-const fn delimiter_token_kind(token: &Token) -> TokenMatch {
+const fn delimiter_token_kind(token: &Token) -> TokenMatchSchema {
     if matches!(token, Token::DoubleColon) {
-        TokenMatch::Matched(SqlToken::DoubleColon)
+        TokenMatchSchema::Matched(SqlToken::DoubleColon)
     } else if matches!(token, Token::StringConcat) {
-        TokenMatch::Matched(SqlToken::StringConcat)
+        TokenMatchSchema::Matched(SqlToken::StringConcat)
     } else if matches!(token, Token::LParen) {
-        TokenMatch::Matched(SqlToken::LParen)
+        TokenMatchSchema::Matched(SqlToken::LParen)
     } else if matches!(token, Token::RParen) {
-        TokenMatch::Matched(SqlToken::RParen)
+        TokenMatchSchema::Matched(SqlToken::RParen)
     } else if matches!(token, Token::LBracket) {
-        TokenMatch::Matched(SqlToken::LBracket)
+        TokenMatchSchema::Matched(SqlToken::LBracket)
     } else if matches!(token, Token::RBracket) {
-        TokenMatch::Matched(SqlToken::RBracket)
+        TokenMatchSchema::Matched(SqlToken::RBracket)
     } else if matches!(token, Token::Comma) {
-        TokenMatch::Matched(SqlToken::Comma)
+        TokenMatchSchema::Matched(SqlToken::Comma)
     } else if matches!(token, Token::SemiColon) {
-        TokenMatch::Matched(SqlToken::SemiColon)
+        TokenMatchSchema::Matched(SqlToken::SemiColon)
     } else if matches!(token, Token::Period) {
-        TokenMatch::Matched(SqlToken::Period)
+        TokenMatchSchema::Matched(SqlToken::Period)
     } else if matches!(token, Token::Colon) {
-        TokenMatch::Matched(SqlToken::Colon)
+        TokenMatchSchema::Matched(SqlToken::Colon)
     } else if matches!(token, Token::Placeholder(_)) {
-        TokenMatch::Matched(SqlToken::Placeholder)
+        TokenMatchSchema::Matched(SqlToken::Placeholder)
     } else {
-        TokenMatch::Absent
+        TokenMatchSchema::Absent
     }
 }
 
@@ -320,6 +388,103 @@ pub(super) const fn node_is_leaf(node: Node) -> Flag {
     }
 }
 
+/// Pattern matching `sqlparser::ast::Statement` schema-DDL variants confined inside `schemas.rs`.
+macro_rules! match_schema_stmt_variants {
+    () => {
+        sqlparser::ast::Statement::AlterSchema(_) | sqlparser::ast::Statement::CreateSchema { .. }
+    };
+}
+
+/// Classify a borrowed `AlterViewOperation` (confining `SetSchema` inside `schemas.rs`).
+pub(super) fn classify_alter_view_op(op: &AlterViewOperation) -> AlterViewOpRef<'_> {
+    match op {
+        AlterViewOperation::As {
+            query,
+            with_options,
+            ..
+        } => AlterViewOpRef::As {
+            query,
+            with_options,
+        },
+        AlterViewOperation::AlterColumn { op, .. } => AlterViewOpRef::AlterColumn(op),
+        AlterViewOperation::SetOptions { options } => AlterViewOpRef::SetOptions(options),
+        AlterViewOperation::OwnerTo(_)
+        | AlterViewOperation::RenameColumn { .. }
+        | AlterViewOperation::RenameTo { .. }
+        | AlterViewOperation::SetSchema { .. }
+        | AlterViewOperation::ResetOptions { .. } => AlterViewOpRef::Noop,
+    }
+}
+
+/// Decompose an owned `AlterViewOperation` (confining `SetSchema` inside `schemas.rs`).
+pub(super) fn take_alter_view_op(op: AlterViewOperation) -> OwnedAlterViewOp {
+    match op {
+        AlterViewOperation::As {
+            query,
+            with_options,
+            ..
+        } => OwnedAlterViewOp::As {
+            query,
+            with_options,
+        },
+        AlterViewOperation::AlterColumn { op, .. } => OwnedAlterViewOp::AlterColumn(Box::new(op)),
+        AlterViewOperation::SetOptions { options } => OwnedAlterViewOp::SetOptions(options),
+        AlterViewOperation::OwnerTo(_)
+        | AlterViewOperation::RenameColumn { .. }
+        | AlterViewOperation::RenameTo { .. }
+        | AlterViewOperation::SetSchema { .. }
+        | AlterViewOperation::ResetOptions { .. } => OwnedAlterViewOp::Noop,
+    }
+}
+
+/// Classify borrowed schema-DDL statements (`AlterSchema` and `CreateSchema`) inside `schemas.rs`.
+pub(super) fn classify_schema_stmt(stmt: &Statement) -> SchemaStmtRef<'_> {
+    if matches!(stmt, Statement::AlterSchema(_)) {
+        SchemaStmtRef::AlterLeaf
+    } else if let Statement::CreateSchema {
+        schema_name,
+        default_collate_spec,
+        ..
+    } = stmt
+    {
+        SchemaStmtRef::Create {
+            name: schema_name,
+            default_collate_spec: match default_collate_spec.as_ref() {
+                Some(expr) => OptionalCollateExpr::Present(expr),
+                None => OptionalCollateExpr::Absent,
+            },
+        }
+    } else {
+        SchemaStmtRef::Other
+    }
+}
+
+/// Decompose owned schema-DDL statements (`AlterSchema` and `CreateSchema`) inside `schemas.rs`.
+pub(super) fn take_schema_stmt(stmt: Statement) -> OwnedSchemaStmt {
+    if let Statement::CreateSchema {
+        with,
+        options,
+        default_collate_spec,
+        ..
+    } = stmt
+    {
+        let collected = with
+            .into_iter()
+            .flatten()
+            .chain(options.into_iter().flatten())
+            .collect();
+        OwnedSchemaStmt::Create {
+            options: collected,
+            default_collate_spec: match default_collate_spec {
+                Some(expr) => OwnedCollateExpr::Present(Box::new(expr)),
+                None => OwnedCollateExpr::Absent,
+            },
+        }
+    } else {
+        OwnedSchemaStmt::Leaf
+    }
+}
+
 /// Validate that the complete original source length (including BOM) fits within `Offset`.
 #[inline]
 pub(super) fn validate_source_len(total_bytes: usize) -> Result<Offset, WalkError> {
@@ -333,36 +498,21 @@ pub(super) fn validate_source_len(total_bytes: usize) -> Result<Offset, WalkErro
 #[inline]
 pub(super) fn checked_offset(local_byte: usize, bom: Offset) -> Result<Offset, OffsetOverflow> {
     let Ok(local) = u32::try_from(local_byte) else {
-        return Err(OffsetOverflow);
+        return Err(OffsetOverflow(local_byte));
     };
     match u32::from(bom).checked_add(local) {
         Some(total) => Ok(Offset::from(total)),
-        None => Err(OffsetOverflow),
+        None => Err(OffsetOverflow(local_byte)),
     }
 }
 
-/// Convert a validated `usize` arena, line, or token index into `u32` without silent saturation.
-#[inline]
-pub(super) fn checked_u32(value: usize) -> u32 {
-    if let Ok(narrow) = u32::try_from(value) {
-        narrow
-    } else {
-        let max_u32 = usize::try_from(u32::MAX).unwrap_or(usize::MAX);
-        assert!(
-            value <= max_u32,
-            "SQL arena/offset value {value} exceeded u32::MAX despite open_tree length check"
-        );
-        0_u32
-    }
-}
-
-/// Byte encoding observed while scanning one source line.
+/// Single-pass scanner state for building `LineIndex` without nested loops.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum LineBytes {
-    /// All bytes on the line are 7-bit ASCII.
+enum LineScanSchema {
+    /// Scanning a line assuming pure 7-bit ASCII until a high byte appears.
     Ascii,
-    /// At least one multi-byte UTF-8 sequence appeared on the line.
-    Utf8,
+    /// Recording UTF-8 character-start offsets for the current non-ASCII line.
+    Utf8(Utf8ColIdx),
 }
 
 /// Populate `out` with O(1) line starts and per-line UTF-8 column-to-byte tables in one O(L) pass.
@@ -371,61 +521,65 @@ pub(super) fn build_line_index(source: SqlSource<'_>, out: &mut LineIndex) {
     out.utf8_col_bytes.clear();
     #[cfg(test)]
     {
-        out.utf8_index_steps = 0_usize;
+        out.utf8_index_steps.0 = 0_usize;
     }
     let bytes = source.0.as_bytes();
+    let mut idx = 0_usize;
     let mut line_start = 0_usize;
-    let mut encoding = LineBytes::Ascii;
-    for (idx, &byte) in bytes.iter().enumerate() {
-        if byte >= 0x80_u8 {
-            encoding = LineBytes::Utf8;
-        }
-        if byte == b'\n' {
-            let line_end = idx.saturating_add(1_usize);
-            match encoding {
-                LineBytes::Ascii => out.push_ascii_line(line_start),
-                LineBytes::Utf8 => out.push_utf8_line(source, line_start, line_end),
-            }
-            line_start = line_end;
-            encoding = LineBytes::Ascii;
-        }
-    }
-    match encoding {
-        LineBytes::Ascii => out.push_ascii_line(line_start),
-        LineBytes::Utf8 => out.push_utf8_line(source, line_start, bytes.len()),
-    }
-}
-
-impl LineIndex {
-    /// Append one pure-ASCII line start entry without scanning char boundaries.
-    fn push_ascii_line(&mut self, line_start: usize) {
-        self.lines.push(LineStart {
-            start: checked_u32(line_start),
-            chars: LineCharMap::Ascii,
-        });
-    }
-
-    /// Append one non-ASCII line start entry and index its UTF-8 char byte offsets once.
-    fn push_utf8_line(&mut self, source: SqlSource<'_>, line_start: usize, line_end: usize) {
-        let table_start = checked_u32(self.utf8_col_bytes.len());
-        if let Some(slice) = source.0.get(line_start..line_end) {
-            for (byte_idx, _) in slice.char_indices() {
-                #[cfg(test)]
-                {
-                    self.utf8_index_steps = self.utf8_index_steps.saturating_add(1_usize);
+    let mut scan = LineScanSchema::Ascii;
+    while let Some(&byte) = bytes.get(idx) {
+        match scan {
+            LineScanSchema::Ascii => {
+                if byte >= 0x80_u8 {
+                    let table_start = Utf8ColIdx(checked_u32(out.utf8_col_bytes.len()));
+                    idx = line_start;
+                    scan = LineScanSchema::Utf8(table_start);
+                } else if byte == b'\n' {
+                    out.lines.push(LineStart {
+                        start: LineBytePos(checked_u32(line_start)),
+                        chars: LineCharMap::Ascii,
+                    });
+                    idx = idx.saturating_add(1_usize);
+                    line_start = idx;
+                } else {
+                    idx = idx.saturating_add(1_usize);
                 }
-                self.utf8_col_bytes.push(checked_u32(byte_idx));
+            }
+            LineScanSchema::Utf8(table_start) => {
+                if (byte & 0xC0_u8) != 0x80_u8 {
+                    #[cfg(test)]
+                    {
+                        out.utf8_index_steps.0 = out.utf8_index_steps.0.saturating_add(1_usize);
+                    }
+                    out.utf8_col_bytes
+                        .push(Utf8ColByte(checked_u32(idx.saturating_sub(line_start))));
+                }
+                idx = idx.saturating_add(1_usize);
+                if byte == b'\n' {
+                    out.lines.push(LineStart {
+                        start: LineBytePos(checked_u32(line_start)),
+                        chars: LineCharMap::Utf8 {
+                            start: table_start,
+                            end: Utf8ColIdx(checked_u32(out.utf8_col_bytes.len())),
+                        },
+                    });
+                    line_start = idx;
+                    scan = LineScanSchema::Ascii;
+                }
             }
         }
-        let table_end = checked_u32(self.utf8_col_bytes.len());
-        self.lines.push(LineStart {
-            start: checked_u32(line_start),
-            chars: LineCharMap::Utf8 {
-                start: table_start,
-                end: table_end,
-            },
-        });
     }
+    let chars = match scan {
+        LineScanSchema::Ascii => LineCharMap::Ascii,
+        LineScanSchema::Utf8(table_start) => LineCharMap::Utf8 {
+            start: table_start,
+            end: Utf8ColIdx(checked_u32(out.utf8_col_bytes.len())),
+        },
+    };
+    out.lines.push(LineStart {
+        start: LineBytePos(checked_u32(line_start)),
+        chars,
+    });
 }
 
 /// Convert a 1-based `(line, column)` `sqlparser::tokenizer::Location` into a UTF-8 byte `Offset` in O(1).
@@ -438,29 +592,30 @@ pub(super) fn location_to_offset(
     if loc.line == 0_u64 || loc.column == 0_u64 {
         return bom;
     }
-    let line_idx = usize::try_from(loc.line.saturating_sub(1_u64)).unwrap_or(usize::MAX);
+    let line_idx = u64_to_usize(loc.line.saturating_sub(1_u64));
     let Some(&entry) = line_index.lines.get(line_idx) else {
         return to_offset(source.0.len(), bom);
     };
-    let line_start = usize::try_from(entry.start).unwrap_or(0_usize);
-    let line_end = line_index
-        .lines
-        .get(line_idx.saturating_add(1_usize))
-        .map_or(source.0.len(), |next| {
-            usize::try_from(next.start).unwrap_or(source.0.len())
-        });
+    let line_start = u32_to_usize(entry.start.0);
+    let line_end = match line_index.lines.get(line_idx.saturating_add(1_usize)) {
+        Some(next) => u32_to_usize(next.start.0),
+        None => source.0.len(),
+    };
     let line_len = line_end.saturating_sub(line_start);
-    let target_chars = usize::try_from(loc.column.saturating_sub(1_u64)).unwrap_or(usize::MAX);
+    let target_chars = u64_to_usize(loc.column.saturating_sub(1_u64));
     let col_bytes = match entry.chars {
         LineCharMap::Ascii => target_chars.min(line_len),
         LineCharMap::Utf8 { start, end } => {
-            let lo = usize::try_from(start).unwrap_or(0_usize);
-            let hi = usize::try_from(end).unwrap_or(lo);
-            line_index
+            let lo = u32_to_usize(start.0);
+            let hi = u32_to_usize(end.0);
+            match line_index
                 .utf8_col_bytes
                 .get(lo..hi)
                 .and_then(|table| table.get(target_chars))
-                .map_or(line_len, |&off| usize::try_from(off).unwrap_or(line_len))
+            {
+                Some(&off) => u32_to_usize(off.0),
+                None => line_len,
+            }
         }
     };
     to_offset(line_start.saturating_add(col_bytes), bom)
@@ -475,27 +630,21 @@ pub(super) fn span_to_byte_span(
 ) -> ByteSpan {
     let start = location_to_offset(span.start, line_index, source, bom);
     let end = location_to_offset(span.end, line_index, source, bom);
-    if end < start {
-        ByteSpan { start, end: start }
-    } else {
-        ByteSpan { start, end }
-    }
+    ByteSpan::from(SqlSpanSchema { start, end })
 }
 
 /// Convert a byte index inside the BOM-stripped source into an original-file `Offset` after `validate_source_len`.
 #[inline]
 pub(super) fn to_offset(local_byte: usize, bom: Offset) -> Offset {
     if let Ok(offset) = checked_offset(local_byte, bom) {
-        offset
-    } else {
-        let max_local = usize::try_from(u32::MAX - u32::from(bom)).unwrap_or(0_usize);
-        assert!(
-            local_byte <= max_local,
-            "SQL offset {local_byte} plus BOM {} exceeded u32::MAX despite open_tree length check",
-            u32::from(bom)
-        );
-        Offset::from(0_u32)
+        return offset;
     }
+    assert!(
+        checked_offset(local_byte, bom).is_ok(),
+        "SQL offset {local_byte} plus BOM {} exceeded u32::MAX despite open_tree length check",
+        u32::from(bom)
+    );
+    std::process::abort()
 }
 
 #[cfg(test)]

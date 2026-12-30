@@ -1,19 +1,22 @@
 //! Numeric literal, range, and string literal fact extraction for `ra_tree`.
 
-use super::super::constants::{BASES, DECIMAL, F32_SUFFIX, F64_SUFFIX, INTEGER_SUFFIXES};
+use super::super::constants::{
+    BASES, DECIMAL, EMPTY_TEXT, F32_SUFFIX, F64_SUFFIX, INTEGER_SUFFIXES, UPPER_BASES,
+};
 use super::super::schemas;
 use super::super::types::{
-    DecimalEnd, DecodedNumber, DigitsEnd, FactMiss, GreenView, IntegerValue, Notation, NumberValue,
-    NumericForm, NumericSuffix, OrderKey, Radix, SignedValue, Signedness,
+    BorrowedLiteralFact, DecimalEnd, DecodedNumber, DigitsEnd, FactMiss, GreenView, IntegerValue,
+    LiteralParts, Notation, NumberValue, NumericForm, NumericSuffix, OrderKey, OwnedFactText,
+    Radix, SignedValue, Signedness,
 };
 use crate::domain::syntax::types::LexemeText;
 use ra_ap_syntax::ast::{Expr, Literal, LiteralKind, Pat, RangeItem as _, RangeOp, UnaryOp};
 use ra_ap_syntax::{AstNode as _, Edition, NodeOrToken, SyntaxKind, SyntaxNode};
 use ryo_language::author::concepts::decoded::types::FloatBits;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    FloatPrecision, SyntaxValue, encode_float_order, encode_int_order,
+    FloatOrderValue, FloatPrecision, IntOrderInput, OrderSign, SyntaxValue,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::{FactBytesMatch, SyntaxToken};
+use ryo_language::walk::concepts::syntax_tree::schema::SyntaxToken;
 use ryo_language::{Flag, NameText, SyntaxProperty};
 use std::borrow::Cow;
 
@@ -161,8 +164,8 @@ pub(in super::super) fn token_fact(
     token: SyntaxToken,
     property: SyntaxProperty,
 ) -> SyntaxValue {
-    let start = usize::try_from(u32::from(token.span.start)).unwrap_or(usize::MAX);
-    let end = usize::try_from(u32::from(token.span.end)).unwrap_or(usize::MAX);
+    let start = schemas::u32_to_usize(u32::from(token.span.start));
+    let end = schemas::u32_to_usize(u32::from(token.span.end));
     let Some(text) = source.0.get(start..end) else {
         return SyntaxValue::Absent;
     };
@@ -194,18 +197,19 @@ pub(in super::super) fn token_fact(
     result.unwrap_or(SyntaxValue::Absent)
 }
 
-/// Split a Rust `INT_NUMBER` lexeme into `(digits, suffix)` without heap allocation.
-fn split_int_parts(text: &str) -> Result<(&str, &str), FactMiss> {
+/// Split a Rust `INT_NUMBER` lexeme into digits and suffix without heap allocation.
+fn split_int_parts(text: LexemeText<'_>) -> Result<LiteralParts<'_>, FactMiss> {
+    let raw = text.0;
     let (radix, rest) =
-        if let Some((base, base_radix)) = BASES.iter().find(|(base, _)| text.starts_with(base)) {
-            let Some(tail) = text.get(base.len()..) else {
+        if let Some((base, base_radix)) = BASES.iter().find(|(base, _)| raw.starts_with(base)) {
+            let Some(tail) = raw.get(base.len()..) else {
                 return Err(FactMiss::Syntax);
             };
             (Radix(*base_radix), tail)
-        } else if text.starts_with("0X") || text.starts_with("0O") || text.starts_with("0B") {
+        } else if UPPER_BASES.iter().any(|prefix| raw.starts_with(prefix)) {
             return Err(FactMiss::Syntax);
         } else {
-            (DECIMAL, text)
+            (DECIMAL, raw)
         };
     let suffix_start = rest.char_indices().find(|&(_, ch)| {
         if radix == Radix(16) {
@@ -215,26 +219,50 @@ fn split_int_parts(text: &str) -> Result<(&str, &str), FactMiss> {
         }
     });
     match suffix_start {
-        Some((idx, _)) => Ok(rest.split_at(idx)),
-        None => Ok((rest, "")),
+        Some((idx, _)) => {
+            let (digits, suffix) = rest.split_at(idx);
+            Ok(LiteralParts {
+                digits: LexemeText(digits),
+                suffix: LexemeText(suffix),
+            })
+        }
+        None => Ok(LiteralParts {
+            digits: LexemeText(rest),
+            suffix: LexemeText(EMPTY_TEXT),
+        }),
     }
 }
 
-/// Split a Rust `FLOAT_NUMBER` lexeme into `(digits, suffix)` without heap allocation.
-fn split_float_parts(text: &str) -> (&str, &str) {
-    let mut indices = text.char_indices();
+/// Split a Rust `FLOAT_NUMBER` lexeme into digits and suffix without heap allocation.
+fn split_float_parts(text: LexemeText<'_>) -> LiteralParts<'_> {
+    let raw = text.0;
+    let mut indices = raw.char_indices();
     if let Some((mut suffix_start, ch)) = indices.by_ref().find(|&(_, ch)| ch.is_ascii_alphabetic())
     {
         if ch == 'e' || ch == 'E' {
             if let Some((next_start, _)) = indices.find(|&(_, next)| next.is_ascii_alphabetic()) {
                 suffix_start = next_start;
-                return text.split_at(suffix_start);
+                let (digits, suffix) = raw.split_at(suffix_start);
+                return LiteralParts {
+                    digits: LexemeText(digits),
+                    suffix: LexemeText(suffix),
+                };
             }
-            return (text, "");
+            return LiteralParts {
+                digits: LexemeText(raw),
+                suffix: LexemeText(EMPTY_TEXT),
+            };
         }
-        return text.split_at(suffix_start);
+        let (digits, suffix) = raw.split_at(suffix_start);
+        return LiteralParts {
+            digits: LexemeText(digits),
+            suffix: LexemeText(suffix),
+        };
     }
-    (text, "")
+    LiteralParts {
+        digits: LexemeText(raw),
+        suffix: LexemeText(EMPTY_TEXT),
+    }
 }
 
 /// Single lexical literal token inside a `LITERAL` green node.
@@ -269,38 +297,37 @@ fn find_literal_token(green: GreenView<'_>) -> LiteralToken<'_> {
     LiteralToken::Absent
 }
 
-/// Inspect a `StringDecoded`, `NumericDigits`, or `NumericSuffix` fact as borrowed UTF-8 bytes.
-pub(in super::super) fn with_literal_fact_bytes<R>(
+/// Borrow or decode a `StringDecoded`, `NumericDigits`, or `NumericSuffix` literal fact.
+pub(in super::super) fn borrowed_literal_fact(
     green: GreenView<'_>,
     property: SyntaxProperty,
-    mut inspect: impl FnMut(&[u8]) -> R,
-) -> FactBytesMatch<R> {
+) -> BorrowedLiteralFact<'_> {
     if schemas::raw_kind(green.0.kind().0) != SyntaxKind::LITERAL
         || schemas::has_syntax_error(green) == Flag::Raised
     {
-        return FactBytesMatch::Absent;
+        return BorrowedLiteralFact::Absent;
     }
     match find_literal_token(green) {
         LiteralToken::Int(lexeme) => {
-            let Ok((digits, suffix)) = split_int_parts(lexeme.0) else {
-                return FactBytesMatch::Absent;
+            let Ok(parts) = split_int_parts(lexeme) else {
+                return BorrowedLiteralFact::Absent;
             };
             if property == SyntaxProperty::NumericDigits {
-                FactBytesMatch::Found(inspect(digits.as_bytes()))
+                BorrowedLiteralFact::Borrowed(parts.digits)
             } else if property == SyntaxProperty::NumericSuffix {
-                FactBytesMatch::Found(inspect(suffix.as_bytes()))
+                BorrowedLiteralFact::Borrowed(parts.suffix)
             } else {
-                FactBytesMatch::Absent
+                BorrowedLiteralFact::Absent
             }
         }
         LiteralToken::Float(lexeme) => {
-            let (digits, suffix) = split_float_parts(lexeme.0);
+            let parts = split_float_parts(lexeme);
             if property == SyntaxProperty::NumericDigits {
-                FactBytesMatch::Found(inspect(digits.as_bytes()))
+                BorrowedLiteralFact::Borrowed(parts.digits)
             } else if property == SyntaxProperty::NumericSuffix {
-                FactBytesMatch::Found(inspect(suffix.as_bytes()))
+                BorrowedLiteralFact::Borrowed(parts.suffix)
             } else {
-                FactBytesMatch::Absent
+                BorrowedLiteralFact::Absent
             }
         }
         LiteralToken::String(lexeme) if property == SyntaxProperty::StringDecoded => {
@@ -318,7 +345,7 @@ pub(in super::super) fn with_literal_fact_bytes<R>(
                     && let Some(inner) = after_r.get(hashes + 1..after_r.len() - hashes - 1)
                     && !inner.contains('\r')
                 {
-                    return FactBytesMatch::Found(inspect(inner.as_bytes()));
+                    return BorrowedLiteralFact::Borrowed(LexemeText(inner));
                 }
             }
             if let Some(inner) = text
@@ -327,14 +354,14 @@ pub(in super::super) fn with_literal_fact_bytes<R>(
                 && !inner.contains('\\')
                 && !inner.contains('\r')
             {
-                return FactBytesMatch::Found(inspect(inner.as_bytes()));
+                return BorrowedLiteralFact::Borrowed(LexemeText(inner));
             }
             let Ok(SyntaxValue::Text(decoded)) = expression_fact(green, property) else {
-                return FactBytesMatch::Absent;
+                return BorrowedLiteralFact::Absent;
             };
-            FactBytesMatch::Found(inspect(decoded.as_bytes()))
+            BorrowedLiteralFact::Owned(OwnedFactText(decoded.into()))
         }
-        LiteralToken::Absent | LiteralToken::String(_) => FactBytesMatch::Absent,
+        LiteralToken::Absent | LiteralToken::String(_) => BorrowedLiteralFact::Absent,
     }
 }
 
@@ -563,7 +590,7 @@ fn format_float_order(
     } else {
         value
     };
-    match encode_float_order(signed) {
+    match SyntaxValue::from(FloatOrderValue(signed)) {
         SyntaxValue::Text(key) => Ok(OrderKey(key.into())),
         SyntaxValue::Absent
         | SyntaxValue::Number(_)
@@ -657,7 +684,14 @@ fn numeric_order(mut expr: Expr) -> Result<SyntaxValue, FactMiss> {
             } else {
                 Flag::Lowered
             };
-            Ok(encode_int_order(negative, value))
+            Ok(SyntaxValue::from(IntOrderInput {
+                sign: if negative == Flag::Raised {
+                    OrderSign::Negative
+                } else {
+                    OrderSign::NonNegative
+                },
+                magnitude: value,
+            }))
         }
         LiteralKind::Bool(_)
         | LiteralKind::Byte(_)

@@ -1,12 +1,20 @@
-//! Same-scope declaration collection and module-prologue future-flag helpers for `symtable_check`.
+//! Same-scope declaration collection, NFKC identifier newtypes, and future-flag helpers for `symtable_check`.
 
-use super::super::constants::{ANNOTATIONS_IMPORT, FUTURE_MODULE};
+use super::super::constants::{
+    ANNOTATIONS_IMPORT, EMPTY_STR, FUTURE_MODULE, SEMANTIC_AUX_SOFT_CAP,
+};
 use super::super::schemas;
+use super::super::types::IdentSlice;
+use compact_str::CompactString;
+use core::borrow::Borrow;
 use ruff_python_ast::{ExceptHandler, Expr, Stmt, StmtGlobal, StmtNonlocal};
 use ruff_text_size::{Ranged as _, TextRange};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::{ByteSpan, Flag, Offset};
 use std::borrow::Cow;
+
+/// Upper bound on keyword/parameter counts checked via zero-alloc O(k^2) stack scan.
+pub(super) const SMALL_IDENT_SCAN_LIMIT: usize = 8;
 
 /// Lexical scope classification matching `CPython`'s `PySTEntryObject` block types.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,14 +27,100 @@ pub(super) enum BlockKind {
     Function,
 }
 
+/// Borrowed-or-owned PEP 3131 NFKC-normalized Python identifier.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub(super) struct NormIdent<'a>(pub(super) Cow<'a, str>);
+
+impl<'a> NormIdent<'a> {
+    /// Normalize a raw Python identifier slice to NFKC, borrowing ASCII directly.
+    #[inline]
+    pub(super) fn from_raw(raw: IdentSlice<'a>) -> Self {
+        Self(schemas::nfkc_ident(raw.0))
+    }
+
+    /// Borrow the normalized identifier text as an [`IdentSlice`].
+    #[inline]
+    pub(super) fn as_slice(&self) -> IdentSlice<'_> {
+        IdentSlice(self.0.as_ref())
+    }
+
+    /// Convert into an owned normalized identifier for long-lived binding sets.
+    #[inline]
+    pub(super) fn into_owned(self) -> OwnedNormIdent {
+        OwnedNormIdent(CompactString::new(self.0.as_ref()))
+    }
+}
+
+/// Owned PEP 3131 NFKC-normalized Python identifier stored in scope/pattern sets.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub(super) struct OwnedNormIdent(pub(super) CompactString);
+
+impl Borrow<str> for OwnedNormIdent {
+    #[inline]
+    fn borrow(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+/// Count of initialized slots in a stack-allocated [`SmallIdentBuf`].
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+struct SmallSeenCount(usize);
+
+/// Stack-allocated bounded set of up to [`SMALL_IDENT_SCAN_LIMIT`] raw identifier slices.
+pub(super) struct SmallIdentBuf<'a> {
+    /// Recorded identifier slices in `[..len]`.
+    slots: [IdentSlice<'a>; SMALL_IDENT_SCAN_LIMIT],
+    /// Number of initialized entries in `slots`.
+    len: SmallSeenCount,
+}
+
+impl<'a> SmallIdentBuf<'a> {
+    /// Construct an empty stack-allocated identifier buffer.
+    pub(super) const fn new() -> Self {
+        Self {
+            slots: [IdentSlice(EMPTY_STR); SMALL_IDENT_SCAN_LIMIT],
+            len: SmallSeenCount(0),
+        }
+    }
+
+    /// Record `raw`, returning `Flag::Raised` if an NFKC-equivalent name was already recorded.
+    pub(super) fn record_duplicate(&mut self, raw: IdentSlice<'a>) -> Flag {
+        if let Some(prefix) = self.slots.get(..self.len.0) {
+            for prev in prefix {
+                if same_nfkc_ident(*prev, raw) == Flag::Raised {
+                    return Flag::Raised;
+                }
+            }
+        }
+        if let Some(slot) = self.slots.get_mut(self.len.0) {
+            *slot = raw;
+            self.len.0 += 1;
+        }
+        Flag::Lowered
+    }
+}
+
+/// One NFKC-normalized identifier occurrence paired with its AST source range.
+pub(super) struct DeclOccurrence<'a> {
+    /// NFKC-normalized identifier text.
+    pub(super) name: NormIdent<'a>,
+    /// Source byte range of the identifier token.
+    pub(super) range: TextRange,
+}
+
 /// Collected same-scope `global`, `nonlocal`, and simple `AnnAssign` declarations.
 pub(super) struct ScopeDecls<'a> {
-    /// Every `(nfkc_name, range)` occurring in a `StmtGlobal` in this scope.
-    pub(super) global_occurrences: Vec<(Cow<'a, str>, TextRange)>,
-    /// Every `(nfkc_name, range)` occurring in a `StmtNonlocal` in this scope.
-    pub(super) nonlocal_occurrences: Vec<(Cow<'a, str>, TextRange)>,
-    /// Every `(nfkc_name, range)` occurring as a simple `StmtAnnAssign` target in this scope.
-    pub(super) annotated_targets: Vec<(Cow<'a, str>, TextRange)>,
+    /// Every identifier occurrence from a `StmtGlobal` in this scope.
+    pub(super) global_occurrences: Vec<DeclOccurrence<'a>>,
+    /// Every identifier occurrence from a `StmtNonlocal` in this scope.
+    pub(super) nonlocal_occurrences: Vec<DeclOccurrence<'a>>,
+    /// Every identifier occurrence from a simple `StmtAnnAssign` target in this scope.
+    pub(super) annotated_targets: Vec<DeclOccurrence<'a>>,
+    /// Reusable iterative statement stack for [`ScopeDecls::collect`].
+    stmt_stack: Vec<&'a Stmt>,
 }
 
 impl<'a> ScopeDecls<'a> {
@@ -36,21 +130,38 @@ impl<'a> ScopeDecls<'a> {
             global_occurrences: Vec::new(),
             nonlocal_occurrences: Vec::new(),
             annotated_targets: Vec::new(),
+            stmt_stack: Vec::new(),
         }
     }
 
-    /// Clear all collected declaration buffers while retaining heap capacity.
-    pub(super) fn clear(&mut self) {
+    /// Clear all collected declaration buffers while bounding retained heap capacity.
+    pub(super) fn reset(&mut self) {
         self.global_occurrences.clear();
+        if self.global_occurrences.capacity() > SEMANTIC_AUX_SOFT_CAP {
+            self.global_occurrences.shrink_to(SEMANTIC_AUX_SOFT_CAP);
+        }
         self.nonlocal_occurrences.clear();
+        if self.nonlocal_occurrences.capacity() > SEMANTIC_AUX_SOFT_CAP {
+            self.nonlocal_occurrences.shrink_to(SEMANTIC_AUX_SOFT_CAP);
+        }
         self.annotated_targets.clear();
+        if self.annotated_targets.capacity() > SEMANTIC_AUX_SOFT_CAP {
+            self.annotated_targets.shrink_to(SEMANTIC_AUX_SOFT_CAP);
+        }
+        self.stmt_stack.clear();
+        if self.stmt_stack.capacity() > SEMANTIC_AUX_SOFT_CAP {
+            self.stmt_stack.shrink_to(SEMANTIC_AUX_SOFT_CAP);
+        }
     }
 
     /// Record every identifier listed in one `StmtGlobal` statement.
     fn record_global(&mut self, glob: &'a StmtGlobal) {
         for name in &glob.names {
-            let norm = schemas::nfkc_ident(name.as_str());
-            self.global_occurrences.push((norm, name.range()));
+            let norm = NormIdent::from_raw(IdentSlice(name.as_str()));
+            self.global_occurrences.push(DeclOccurrence {
+                name: norm,
+                range: name.range(),
+            });
         }
     }
 
@@ -66,22 +177,22 @@ impl<'a> ScopeDecls<'a> {
             return;
         }
         for name in &nonloc.names {
-            let norm = schemas::nfkc_ident(name.as_str());
-            self.nonlocal_occurrences.push((norm, name.range()));
+            let norm = NormIdent::from_raw(IdentSlice(name.as_str()));
+            self.nonlocal_occurrences.push(DeclOccurrence {
+                name: norm,
+                range: name.range(),
+            });
         }
     }
 
     /// Iteratively collect same-scope `global`, `nonlocal`, and simple `AnnAssign` targets without crossing scopes.
-    pub(super) fn collect(
-        &mut self,
-        stmts: &'a [Stmt],
-        block: BlockKind,
-        stack: &mut Vec<&'a Stmt>,
-        out: &mut Vec<ByteSpan>,
-    ) {
-        stack.clear();
-        stack.extend(stmts.iter().rev());
-        while let Some(stmt) = stack.pop() {
+    pub(super) fn collect(&mut self, stmts: &'a [Stmt], block: BlockKind, out: &mut Vec<ByteSpan>) {
+        self.stmt_stack.clear();
+        if self.stmt_stack.capacity() > SEMANTIC_AUX_SOFT_CAP {
+            self.stmt_stack.shrink_to(SEMANTIC_AUX_SOFT_CAP);
+        }
+        self.stmt_stack.extend(stmts.iter().rev());
+        while let Some(stmt) = self.stmt_stack.pop() {
             match stmt {
                 Stmt::Global(glob) => self.record_global(glob),
                 Stmt::Nonlocal(nonloc) => self.record_nonlocal(nonloc, block, out),
@@ -89,42 +200,46 @@ impl<'a> ScopeDecls<'a> {
                     if ann.simple
                         && let Expr::Name(target) = ann.target.as_ref()
                     {
-                        let norm = schemas::nfkc_ident(target.id.as_str());
-                        self.annotated_targets.push((norm, target.range()));
+                        let norm = NormIdent::from_raw(IdentSlice(target.id.as_str()));
+                        self.annotated_targets.push(DeclOccurrence {
+                            name: norm,
+                            range: target.range(),
+                        });
                     }
                 }
                 Stmt::If(stmt_if) => {
-                    stack.extend(
+                    self.stmt_stack.extend(
                         stmt_if
                             .elif_else_clauses
                             .iter()
                             .rev()
                             .flat_map(|clause| clause.body.iter().rev()),
                     );
-                    stack.extend(stmt_if.body.iter().rev());
+                    self.stmt_stack.extend(stmt_if.body.iter().rev());
                 }
                 Stmt::For(stmt_for) => {
-                    stack.extend(stmt_for.orelse.iter().rev());
-                    stack.extend(stmt_for.body.iter().rev());
+                    self.stmt_stack.extend(stmt_for.orelse.iter().rev());
+                    self.stmt_stack.extend(stmt_for.body.iter().rev());
                 }
                 Stmt::While(stmt_while) => {
-                    stack.extend(stmt_while.orelse.iter().rev());
-                    stack.extend(stmt_while.body.iter().rev());
+                    self.stmt_stack.extend(stmt_while.orelse.iter().rev());
+                    self.stmt_stack.extend(stmt_while.body.iter().rev());
                 }
                 Stmt::With(stmt_with) => {
-                    stack.extend(stmt_with.body.iter().rev());
+                    self.stmt_stack.extend(stmt_with.body.iter().rev());
                 }
                 Stmt::Try(stmt_try) => {
-                    stack.extend(stmt_try.finalbody.iter().rev());
-                    stack.extend(stmt_try.orelse.iter().rev());
-                    stack.extend(stmt_try.handlers.iter().rev().flat_map(|handler| {
-                        let ExceptHandler::ExceptHandler(except_handler) = handler;
-                        except_handler.body.iter().rev()
-                    }));
-                    stack.extend(stmt_try.body.iter().rev());
+                    self.stmt_stack.extend(stmt_try.finalbody.iter().rev());
+                    self.stmt_stack.extend(stmt_try.orelse.iter().rev());
+                    self.stmt_stack
+                        .extend(stmt_try.handlers.iter().rev().flat_map(|handler| {
+                            let ExceptHandler::ExceptHandler(except_handler) = handler;
+                            except_handler.body.iter().rev()
+                        }));
+                    self.stmt_stack.extend(stmt_try.body.iter().rev());
                 }
                 Stmt::Match(stmt_match) => {
-                    stack.extend(
+                    self.stmt_stack.extend(
                         stmt_match
                             .cases
                             .iter()
@@ -153,13 +268,16 @@ impl<'a> ScopeDecls<'a> {
     }
 }
 
-/// Check whether `name` is present in an identifier hash set.
+/// Compare two Python identifiers for PEP 3131 NFKC equality with a zero-alloc ASCII fast path.
 #[inline]
-pub(super) fn has_name<T>(set: &FxHashSet<T>, name: &str) -> Flag
-where
-    T: Eq + core::hash::Hash + core::borrow::Borrow<str>,
-{
-    if set.contains(name) {
+pub(super) fn same_nfkc_ident(left: IdentSlice<'_>, right: IdentSlice<'_>) -> Flag {
+    if left.0 == right.0 {
+        return Flag::Raised;
+    }
+    if left.0.is_ascii() && right.0.is_ascii() {
+        return Flag::Lowered;
+    }
+    if schemas::nfkc_ident(left.0) == schemas::nfkc_ident(right.0) {
         Flag::Raised
     } else {
         Flag::Lowered
@@ -201,19 +319,17 @@ pub(super) fn module_has_future_annotations(body: &[Stmt]) -> Flag {
 }
 
 /// Iteratively collect all NFKC-normalized identifier names bound by a comprehension target expression.
-pub(super) fn collect_target_names(root: &Expr, out: &mut FxHashSet<String>) {
+pub(super) fn collect_target_names(root: &Expr, out: &mut FxHashSet<OwnedNormIdent>) {
     if let Expr::Name(name) = root {
-        out.extend(core::iter::once(
-            schemas::nfkc_ident(name.id.as_str()).into_owned(),
-        ));
+        let owned = NormIdent::from_raw(IdentSlice(name.id.as_str())).into_owned();
+        out.extend(core::iter::once(owned));
         return;
     }
     let mut stack = vec![root];
     while let Some(target) = stack.pop() {
         if let Expr::Name(name) = target {
-            out.extend(core::iter::once(
-                schemas::nfkc_ident(name.id.as_str()).into_owned(),
-            ));
+            let owned = NormIdent::from_raw(IdentSlice(name.id.as_str())).into_owned();
+            out.extend(core::iter::once(owned));
         } else if let Expr::Tuple(tup) = target {
             stack.extend(tup.elts.iter().rev());
         } else if let Expr::List(list) = target {
@@ -222,6 +338,75 @@ pub(super) fn collect_target_names(root: &Expr, out: &mut FxHashSet<String>) {
             stack.push(&st.value);
         } else {
             // Non-binding target shapes (attributes/subscripts) bind no comprehension variable.
+        }
+    }
+}
+
+/// Active nesting depth count for one comprehension iteration variable.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+struct CompTargetDepth(u32);
+
+/// O(1)-lookup stack of enclosing comprehension target frames for walrus validation.
+pub(super) struct CompTargetStack {
+    /// Per-comprehension local target name sets pushed on entry and popped on exit.
+    frames: Vec<FxHashSet<OwnedNormIdent>>,
+    /// Reference-counted active names across all frames in `frames`.
+    counts: FxHashMap<OwnedNormIdent, CompTargetDepth>,
+}
+
+impl CompTargetStack {
+    /// Construct an empty comprehension target stack.
+    pub(super) fn new() -> Self {
+        Self {
+            frames: Vec::new(),
+            counts: FxHashMap::with_hasher(FxBuildHasher),
+        }
+    }
+
+    /// Push one comprehension's target set and increment active counts.
+    pub(super) fn push_frame(&mut self, local_targets: FxHashSet<OwnedNormIdent>) {
+        for name in &local_targets {
+            if let Some(depth) = self.counts.get_mut(name.0.as_str()) {
+                depth.0 = depth.0.saturating_add(1);
+            } else {
+                let prev = self.counts.insert(
+                    OwnedNormIdent(CompactString::new(name.0.as_str())),
+                    CompTargetDepth(1),
+                );
+                debug_assert!(prev.is_none(), "fresh comprehension target must not exist");
+            }
+        }
+        self.frames.push(local_targets);
+    }
+
+    /// Pop the innermost comprehension target set and decrement active counts.
+    pub(super) fn pop_frame(&mut self) -> Flag {
+        let Some(frame) = self.frames.pop() else {
+            return Flag::Lowered;
+        };
+        for name in frame {
+            let remove = if let Some(depth) = self.counts.get_mut(name.0.as_str()) {
+                depth.0 = depth.0.saturating_sub(1);
+                depth.0 == 0
+            } else {
+                false
+            };
+            if remove {
+                let removed = self.counts.remove(name.0.as_str());
+                debug_assert!(removed.is_some(), "comprehension target count must exist");
+            }
+        }
+        Flag::Raised
+    }
+
+    /// Check in O(1) whether `name` is bound by any active enclosing comprehension target.
+    #[inline]
+    pub(super) fn has_target(&self, name: IdentSlice<'_>) -> Flag {
+        if self.counts.get(name.0).is_some() {
+            Flag::Raised
+        } else {
+            Flag::Lowered
         }
     }
 }

@@ -4,8 +4,41 @@ use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::Flag;
 use ryo_language::connection::errors::WalkError;
 
-/// Sentinel index indicating no `TcNode` or end of a `TargetJump` linked list.
-pub(super) const NO_NODE: u32 = u32::MAX;
+/// Guard identifier indexing `JumpTracker::tc_nodes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub(super) struct TcId(pub u32);
+
+/// Tentative guarded-jump node index in `JumpTracker::target_jumps`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(transparent)]
+struct JumpId(u32);
+
+/// Index into `JumpTracker::targets`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(transparent)]
+struct TargetIdx(usize);
+
+/// Base `targets.len()` captured when opening a `TcNode`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(transparent)]
+struct TargetBaseLen(u32);
+
+/// Mark in `JumpTracker::label_names` for attaching contiguous labels to one target.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(transparent)]
+pub(super) struct LabelMark(pub usize);
+
+/// Borrowed statement label identifier name.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub(super) struct LabelText<'a>(pub &'a str);
+
+/// Sentinel `TcId` indicating no active `try ... finally` guard.
+pub(super) const NO_NODE: TcId = TcId(u32::MAX);
+
+/// Sentinel `JumpId` terminating a `TargetJump` singly-linked list.
+const NO_JUMP: JumpId = JumpId(u32::MAX);
 
 /// Bounded retained capacity for per-body jump tracker scratch buffers.
 const SCRATCH_CAP: usize = 64_usize;
@@ -44,24 +77,24 @@ enum JumpSlot {
 /// Unified single-loop state for checking guarded jump survival with path compression.
 enum GuardWalkState {
     /// Inspect the next tentative jump node in the target's linked list.
-    NextJump(u32),
+    NextJump(JumpId),
     /// Walk `TcNode::parent` pointers until reaching an un-survived root or `NO_NODE`.
     FindRoot {
         /// Remaining tentative jump list after this jump.
-        next_jump: u32,
+        next_jump: JumpId,
         /// Starting `TcNode` for path compression.
-        start: u32,
+        start: TcId,
         /// Current `TcNode` cursor.
-        cur: u32,
+        cur: TcId,
     },
     /// Compress `TcNode::parent` pointers from `walk` up to `root`.
     Compress {
         /// Remaining tentative jump list after this jump.
-        next_jump: u32,
+        next_jump: JumpId,
         /// Current `TcNode` being compressed.
-        walk: u32,
+        walk: TcId,
         /// Target root `TcNode` (`NO_NODE` if all guards survived).
-        root: u32,
+        root: TcId,
         /// Whether this tentative jump survived all enclosing `finally` blocks.
         survived: Flag,
     },
@@ -73,7 +106,7 @@ enum GuardedTc {
     /// No enclosing `try ... finally` intercepts jumps to this target.
     None,
     /// Active `TcNode` guard intercepting jumps to this target.
-    Guarded(u32),
+    Guarded(TcId),
 }
 
 /// Optional label name on a `break` or `continue` statement.
@@ -82,7 +115,7 @@ pub(super) enum TargetLabel<'a> {
     /// Unlabeled `break` or `continue`.
     None,
     /// Labeled `break name` or `continue name`.
-    Named(&'a str),
+    Named(LabelText<'a>),
 }
 
 /// Resolution status of one `try ... finally` block's `try`/`catch` phase.
@@ -100,9 +133,9 @@ enum TcStatus {
 #[derive(Clone, Copy)]
 struct TcNode {
     /// Enclosing `open_tc` node when this `try` began (`NO_NODE` if outermost).
-    parent: u32,
+    parent: TcId,
     /// `targets.len()` at entry to this `try`; only jumps to `idx < base_target_len` can be killed.
-    base_target_len: u32,
+    base_target_len: TargetBaseLen,
     /// Finalized or pending survival outcome of this `try`'s `finally` clause.
     status: TcStatus,
 }
@@ -111,9 +144,9 @@ struct TcNode {
 #[derive(Clone, Copy)]
 struct TargetJump {
     /// Innermost `TcNode` active when this jump executed.
-    tc_id: u32,
-    /// Next entry in the target's singly-linked tentative jump list (`NO_NODE` at end).
-    next: u32,
+    tc_id: TcId,
+    /// Next entry in the target's singly-linked tentative jump list (`NO_JUMP` at end).
+    next: JumpId,
 }
 
 /// Prior target binding displaced when shadowing an active label name.
@@ -121,25 +154,34 @@ struct TargetJump {
 enum PrevLabelTarget {
     /// Label name was not previously bound on the active stack.
     Absent,
-    /// Label name previously mapped to `usize` in `JumpTracker::targets`.
-    Bound(usize),
+    /// Label name previously mapped to `TargetIdx` in `JumpTracker::targets`.
+    Bound(TargetIdx),
+}
+
+/// One label undo entry recording its name and displaced target binding.
+#[derive(Clone, Copy)]
+struct LabelUndo<'a> {
+    /// Active label identifier text.
+    name: LabelText<'a>,
+    /// Previous target binding displaced when entering this label.
+    prev: PrevLabelTarget,
 }
 
 /// Active enclosing jump target frame for structured `break`/`continue` tracking.
 #[derive(Clone, Copy)]
 struct TargetFrame {
     /// Start index in `JumpTracker::label_names` for labels attached to this target.
-    labels_start: usize,
+    labels_start: LabelMark,
     /// Target construct category.
     kind: TargetKind,
     /// Whether an unguarded reachable `break` exited this target.
     broke: Flag,
-    /// Head of tentative `break` jumps guarded by inner `try ... finally` blocks (`NO_NODE` = empty).
-    broke_head: u32,
+    /// Head of tentative `break` jumps guarded by inner `try ... finally` blocks (`NO_JUMP` = empty).
+    broke_head: JumpId,
     /// Whether an unguarded reachable `continue` re-entered this loop.
     continued: Flag,
-    /// Head of tentative `continue` jumps guarded by inner `try ... finally` blocks (`NO_NODE` = empty).
-    continued_head: u32,
+    /// Head of tentative `continue` jumps guarded by inner `try ... finally` blocks (`NO_JUMP` = empty).
+    continued_head: JumpId,
     /// Whether a `switch` target saw a `default:` clause.
     has_default: Flag,
 }
@@ -148,16 +190,16 @@ struct TargetFrame {
 pub(super) struct JumpTracker<'a> {
     /// Active jump targets inside the current function/program body.
     targets: Vec<TargetFrame>,
-    /// Undo stack of active `(label_name, previous_target_idx)` entries bound to `targets`.
-    label_names: Vec<(&'a str, PrevLabelTarget)>,
+    /// Undo stack of active label entries bound to `targets`.
+    label_names: Vec<LabelUndo<'a>>,
     /// O(1) lookup from active label name to its owning index in `targets`.
-    label_map: FxHashMap<&'a str, usize>,
+    label_map: FxHashMap<LabelText<'a>, TargetIdx>,
     /// Indices of active `Loop | Switch` frames for O(1) unlabeled `break`.
-    nearest_breakable: Vec<usize>,
+    nearest_breakable: Vec<TargetIdx>,
     /// Indices of active `Loop` frames for O(1) unlabeled `continue`.
-    nearest_loop: Vec<usize>,
+    nearest_loop: Vec<TargetIdx>,
     /// Stack of open `try`/`catch` `TcNode` indices whose `finally` has not started yet.
-    open_tc: Vec<u32>,
+    open_tc: Vec<TcId>,
     /// Flat arena of `TcNode`s for the current body (O(K) memory, path-compressed on lookup).
     tc_nodes: Vec<TcNode>,
     /// Flat pool of tentative guarded jumps for the current body (O(J) memory).
@@ -217,21 +259,24 @@ impl<'a> JumpTracker<'a> {
 
     /// Current start mark in `label_names` for attaching zero or more contiguous labels.
     #[inline]
-    pub(super) fn label_mark(&self) -> usize {
-        self.label_names.len()
+    pub(super) fn label_mark(&self) -> LabelMark {
+        LabelMark(self.label_names.len())
     }
 
     /// Queue one contiguous label name prior to calling `push_target`.
     #[inline]
-    pub(super) fn push_label_name(&mut self, name: &'a str) {
-        self.label_names.push((name, PrevLabelTarget::Absent));
+    pub(super) fn push_label_name(&mut self, name: LabelText<'a>) {
+        self.label_names.push(LabelUndo {
+            name,
+            prev: PrevLabelTarget::Absent,
+        });
     }
 
     /// Push a new jump target frame owning `label_names[labels_start..]`.
-    pub(super) fn push_target(&mut self, kind: TargetKind, labels_start: usize) {
-        let target_idx = self.targets.len();
-        for slot in self.label_names.iter_mut().skip(labels_start) {
-            slot.1 = match self.label_map.insert(slot.0, target_idx) {
+    pub(super) fn push_target(&mut self, kind: TargetKind, labels_start: LabelMark) {
+        let target_idx = TargetIdx(self.targets.len());
+        for slot in self.label_names.iter_mut().skip(labels_start.0) {
+            slot.prev = match self.label_map.insert(slot.name, target_idx) {
                 Some(prev) => PrevLabelTarget::Bound(prev),
                 None => PrevLabelTarget::Absent,
             };
@@ -246,9 +291,9 @@ impl<'a> JumpTracker<'a> {
             labels_start,
             kind,
             broke: Flag::Lowered,
-            broke_head: NO_NODE,
+            broke_head: NO_JUMP,
             continued: Flag::Lowered,
-            continued_head: NO_NODE,
+            continued_head: NO_JUMP,
             has_default: Flag::Lowered,
         });
     }
@@ -264,10 +309,11 @@ impl<'a> JumpTracker<'a> {
     }
 
     /// Open a `TcNode` guard for a `try ... finally` statement in O(1) time.
-    pub(super) fn open_try_guard(&mut self) -> Result<u32, WalkError> {
-        let Ok(tc_id) = u32::try_from(self.tc_nodes.len()) else {
+    pub(super) fn open_try_guard(&mut self) -> Result<TcId, WalkError> {
+        let Ok(raw_id) = u32::try_from(self.tc_nodes.len()) else {
             return Err(WalkError::Library);
         };
+        let tc_id = TcId(raw_id);
         if tc_id == NO_NODE {
             return Err(WalkError::Library);
         }
@@ -277,7 +323,7 @@ impl<'a> JumpTracker<'a> {
         };
         self.tc_nodes.push(TcNode {
             parent,
-            base_target_len,
+            base_target_len: TargetBaseLen(base_target_len),
             status: TcStatus::Pending,
         });
         self.open_tc.push(tc_id);
@@ -286,7 +332,7 @@ impl<'a> JumpTracker<'a> {
 
     /// Leave the `try`/`catch` phase of `tc_id` upon entering its `finally` block.
     #[inline]
-    pub(super) fn enter_finally_guard(&mut self, tc_id: u32) -> Result<(), WalkError> {
+    pub(super) fn enter_finally_guard(&mut self, tc_id: TcId) -> Result<(), WalkError> {
         if tc_id == NO_NODE || self.open_tc.last().copied() != Some(tc_id) {
             return Err(WalkError::Library);
         }
@@ -299,8 +345,8 @@ impl<'a> JumpTracker<'a> {
 
     /// Record `status` on `tc_id` once its `finally` block completes.
     #[inline]
-    fn set_finally_status(&mut self, tc_id: u32, status: TcStatus) -> Result<(), WalkError> {
-        let Ok(idx) = usize::try_from(tc_id) else {
+    fn set_finally_status(&mut self, tc_id: TcId, status: TcStatus) -> Result<(), WalkError> {
+        let Ok(idx) = usize::try_from(tc_id.0) else {
             return Err(WalkError::Library);
         };
         let Some(node) = self.tc_nodes.get_mut(idx) else {
@@ -312,26 +358,26 @@ impl<'a> JumpTracker<'a> {
 
     /// Finalize `tc_id` as survived when its `finally` block completes normally.
     #[inline]
-    pub(super) fn finish_finally_normal(&mut self, tc_id: u32) -> Result<(), WalkError> {
+    pub(super) fn finish_finally_normal(&mut self, tc_id: TcId) -> Result<(), WalkError> {
         self.set_finally_status(tc_id, TcStatus::Survived)
     }
 
     /// Finalize `tc_id` as killed when its `finally` block completes abruptly.
     #[inline]
-    pub(super) fn finish_finally_abrupt(&mut self, tc_id: u32) -> Result<(), WalkError> {
+    pub(super) fn finish_finally_abrupt(&mut self, tc_id: TcId) -> Result<(), WalkError> {
         self.set_finally_status(tc_id, TcStatus::Killed)
     }
 
     /// Whether any tentative guarded jump in the chain rooted at `head` survived all inner `finally` blocks.
-    fn has_surviving_guarded_jump(&mut self, head: u32) -> Result<Flag, WalkError> {
+    fn has_surviving_guarded_jump(&mut self, head: JumpId) -> Result<Flag, WalkError> {
         let mut state = GuardWalkState::NextJump(head);
         loop {
             match state {
                 GuardWalkState::NextJump(cur) => {
-                    if cur == NO_NODE {
+                    if cur == NO_JUMP {
                         return Ok(Flag::Lowered);
                     }
-                    let Ok(idx) = usize::try_from(cur) else {
+                    let Ok(idx) = usize::try_from(cur.0) else {
                         return Err(WalkError::Library);
                     };
                     let Some(&jump) = self.target_jumps.get(idx) else {
@@ -357,7 +403,7 @@ impl<'a> JumpTracker<'a> {
                         };
                         continue;
                     }
-                    let Ok(idx) = usize::try_from(cur) else {
+                    let Ok(idx) = usize::try_from(cur.0) else {
                         return Err(WalkError::Library);
                     };
                     let Some(&node) = self.tc_nodes.get(idx) else {
@@ -396,7 +442,7 @@ impl<'a> JumpTracker<'a> {
                         state = GuardWalkState::NextJump(next_jump);
                         continue;
                     }
-                    let Ok(idx) = usize::try_from(walk) else {
+                    let Ok(idx) = usize::try_from(walk.0) else {
                         return Err(WalkError::Library);
                     };
                     let Some(node) = self.tc_nodes.get_mut(idx) else {
@@ -427,7 +473,7 @@ impl<'a> JumpTracker<'a> {
         let Some(frame) = self.targets.pop() else {
             return Err(WalkError::Library);
         };
-        let target_idx = self.targets.len();
+        let target_idx = TargetIdx(self.targets.len());
         if matches!(frame.kind, TargetKind::Loop | TargetKind::Switch)
             && self.nearest_breakable.last().copied() == Some(target_idx)
         {
@@ -444,10 +490,10 @@ impl<'a> JumpTracker<'a> {
                 self.nearest_loop.shrink_to(SCRATCH_CAP);
             }
         }
-        for (name, prev) in self.label_names.drain(frame.labels_start..).rev() {
-            match prev {
-                PrevLabelTarget::Bound(old_idx) => self.label_map.extend([(name, old_idx)]),
-                PrevLabelTarget::Absent => if self.label_map.remove(name).is_some() {},
+        for undo in self.label_names.drain(frame.labels_start.0..).rev() {
+            match undo.prev {
+                PrevLabelTarget::Bound(old_idx) => self.label_map.extend([(undo.name, old_idx)]),
+                PrevLabelTarget::Absent => if self.label_map.remove(&undo.name).is_some() {},
             }
         }
         let broke = if frame.broke == Flag::Raised {
@@ -468,20 +514,20 @@ impl<'a> JumpTracker<'a> {
     }
 
     /// Return the active enclosing `try ... finally` guard if `target_idx` lies outside it.
-    fn guarded_tc_for(&self, target_idx: usize) -> Result<GuardedTc, WalkError> {
+    fn guarded_tc_for(&self, target_idx: TargetIdx) -> Result<GuardedTc, WalkError> {
         let Some(&tc_id) = self.open_tc.last() else {
             return Ok(GuardedTc::None);
         };
-        let Ok(idx) = usize::try_from(tc_id) else {
+        let Ok(idx) = usize::try_from(tc_id.0) else {
             return Err(WalkError::Library);
         };
         let Some(node) = self.tc_nodes.get(idx) else {
             return Err(WalkError::Library);
         };
-        let Ok(base) = usize::try_from(node.base_target_len) else {
+        let Ok(base) = usize::try_from(node.base_target_len.0) else {
             return Err(WalkError::Library);
         };
-        if target_idx < base {
+        if target_idx.0 < base {
             Ok(GuardedTc::Guarded(tc_id))
         } else {
             Ok(GuardedTc::None)
@@ -491,12 +537,12 @@ impl<'a> JumpTracker<'a> {
     /// Push `tc_id` onto the target frame's guarded-jump list, deduplicating adjacent repeats.
     fn push_guarded_jump(
         &mut self,
-        target_idx: usize,
+        target_idx: TargetIdx,
         slot: JumpSlot,
-        tc_id: u32,
+        tc_id: TcId,
     ) -> Result<(), WalkError> {
         let head = {
-            let Some(frame) = self.targets.get(target_idx) else {
+            let Some(frame) = self.targets.get(target_idx.0) else {
                 return Err(WalkError::Library);
             };
             match slot {
@@ -504,8 +550,8 @@ impl<'a> JumpTracker<'a> {
                 JumpSlot::Continue => frame.continued_head,
             }
         };
-        if head != NO_NODE {
-            let Ok(idx) = usize::try_from(head) else {
+        if head != NO_JUMP {
+            let Ok(idx) = usize::try_from(head.0) else {
                 return Err(WalkError::Library);
             };
             let Some(top) = self.target_jumps.get(idx) else {
@@ -515,14 +561,15 @@ impl<'a> JumpTracker<'a> {
                 return Ok(());
             }
         }
-        let Ok(new_idx) = u32::try_from(self.target_jumps.len()) else {
+        let Ok(raw_idx) = u32::try_from(self.target_jumps.len()) else {
             return Err(WalkError::Library);
         };
-        if new_idx == NO_NODE {
+        let new_idx = JumpId(raw_idx);
+        if new_idx == NO_JUMP {
             return Err(WalkError::Library);
         }
         self.target_jumps.push(TargetJump { tc_id, next: head });
-        let Some(frame) = self.targets.get_mut(target_idx) else {
+        let Some(frame) = self.targets.get_mut(target_idx.0) else {
             return Err(WalkError::Library);
         };
         match slot {
@@ -536,19 +583,20 @@ impl<'a> JumpTracker<'a> {
     pub(super) fn record_break(&mut self, label: TargetLabel<'a>) -> Result<(), WalkError> {
         let target_idx = match label {
             TargetLabel::None => self.nearest_breakable.last().copied(),
-            TargetLabel::Named(wanted) => self.label_map.get(wanted).copied(),
+            TargetLabel::Named(wanted) => self.label_map.get(&wanted).copied(),
         };
         let Some(idx) = target_idx else {
             return Ok(());
         };
         let guarded_tc = self.guarded_tc_for(idx)?;
-        let already_broke = self.targets.get(idx).ok_or(WalkError::Library)?.broke == Flag::Raised;
+        let already_broke =
+            self.targets.get(idx.0).ok_or(WalkError::Library)?.broke == Flag::Raised;
         if already_broke {
             return Ok(());
         }
         match guarded_tc {
             GuardedTc::None => {
-                self.targets.get_mut(idx).ok_or(WalkError::Library)?.broke = Flag::Raised;
+                self.targets.get_mut(idx.0).ok_or(WalkError::Library)?.broke = Flag::Raised;
             }
             GuardedTc::Guarded(tc_id) => {
                 self.push_guarded_jump(idx, JumpSlot::Break, tc_id)?;
@@ -561,9 +609,9 @@ impl<'a> JumpTracker<'a> {
     pub(super) fn record_continue(&mut self, label: TargetLabel<'a>) -> Result<(), WalkError> {
         let target_idx = match label {
             TargetLabel::None => self.nearest_loop.last().copied(),
-            TargetLabel::Named(wanted) => self.label_map.get(wanted).copied().filter(|&idx| {
+            TargetLabel::Named(wanted) => self.label_map.get(&wanted).copied().filter(|&idx| {
                 self.targets
-                    .get(idx)
+                    .get(idx.0)
                     .is_some_and(|frame| frame.kind == TargetKind::Loop)
             }),
         };
@@ -572,14 +620,14 @@ impl<'a> JumpTracker<'a> {
         };
         let guarded_tc = self.guarded_tc_for(idx)?;
         let already_continued =
-            self.targets.get(idx).ok_or(WalkError::Library)?.continued == Flag::Raised;
+            self.targets.get(idx.0).ok_or(WalkError::Library)?.continued == Flag::Raised;
         if already_continued {
             return Ok(());
         }
         match guarded_tc {
             GuardedTc::None => {
                 self.targets
-                    .get_mut(idx)
+                    .get_mut(idx.0)
                     .ok_or(WalkError::Library)?
                     .continued = Flag::Raised;
             }
@@ -593,7 +641,7 @@ impl<'a> JumpTracker<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{JumpTracker, NO_NODE};
+    use super::{JumpTracker, NO_NODE, TcId};
     use ryo_language::connection::errors::WalkError;
 
     #[test]
@@ -604,11 +652,17 @@ mod tests {
             tracker.enter_finally_guard(NO_NODE),
             Err(WalkError::Library)
         );
-        assert_eq!(tracker.enter_finally_guard(0), Err(WalkError::Library));
+        assert_eq!(
+            tracker.enter_finally_guard(TcId(0)),
+            Err(WalkError::Library)
+        );
         assert_eq!(
             tracker.finish_finally_normal(NO_NODE),
             Err(WalkError::Library)
         );
-        assert_eq!(tracker.finish_finally_abrupt(0), Err(WalkError::Library));
+        assert_eq!(
+            tracker.finish_finally_abrupt(TcId(0)),
+            Err(WalkError::Library)
+        );
     }
 }

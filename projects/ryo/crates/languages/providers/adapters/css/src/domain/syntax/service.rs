@@ -7,6 +7,7 @@ use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::author::types::FixedNames;
+use ryo_language::connection::concepts::vocabulary::schema::{BuiltGrammarClosure, ClosureRowSpec};
 use ryo_language::connection::concepts::vocabulary::types::{KindRange, WalkVocabulary};
 use ryo_language::{GrammarClosure, Instruments, KindBits, PointName};
 
@@ -90,13 +91,7 @@ fn grammar() -> Vec<GrammarClosure> {
     ];
     let rule_children = [Node::Prelude, Node::Block];
     let row = |root, children: &[Node], descendants: &[Node]| {
-        WalkVocabulary::build_closure_row(
-            node_bits(root),
-            children,
-            descendants,
-            node_bits,
-            LEXICAL_KINDS,
-        )
+        closure_row(node_bits(root), children, descendants, LEXICAL_KINDS)
     };
 
     vec![
@@ -113,4 +108,22 @@ fn grammar() -> Vec<GrammarClosure> {
         row(Node::Function, &component_children, &component_children),
         row(Node::SimpleBlock, &component_children, &component_children),
     ]
+}
+
+/// Build one non-leaf grammar closure row from node slices and the shared lexical range.
+fn closure_row(
+    root: KindBits,
+    children: &[Node],
+    descendants: &[Node],
+    lexical: KindRange,
+) -> GrammarClosure {
+    let child_bits: Vec<KindBits> = children.iter().copied().map(node_bits).collect();
+    let desc_bits: Vec<KindBits> = descendants.iter().copied().map(node_bits).collect();
+    BuiltGrammarClosure::from(ClosureRowSpec {
+        root,
+        children: &child_bits,
+        descendants: &desc_bits,
+        lexical,
+    })
+    .0
 }

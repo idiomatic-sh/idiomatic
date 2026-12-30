@@ -1,38 +1,38 @@
 //! Canonical structural expression and pattern key (`SyntaxProperty::ExpressionKey`) for Haskell.
 
+use super::super::constants::NODE_KEY_PREFIX;
 use super::super::schemas;
-use super::super::types::{HsFlatNode, HsNode, KeyBuffer, NodeSlot, SourceText};
-use core::cell::RefCell;
+use super::super::types::{HsNode, KeyBuffer, NodeSlot, SourceText};
 use core::fmt::{Arguments, Write as _};
 use ryo_language::Flag;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
+use ryo_parser::FlatNode;
 use ryo_parser_haskell::{HaskellField, HaskellNodeKind};
 
 /// Maximum retained capacity for the per-file `ExpressionKey` scratch buffer.
-const EXPR_KEY_SCRATCH_CAP: usize = 4_096_usize;
+pub(in super::super) const EXPR_KEY_SCRATCH_CAP: usize = 4_096_usize;
 
-/// One pending work item for iterative canonical Haskell key serialization.
+/// One pending work item for single-loop iterative canonical Haskell key serialization.
 enum CanonicalStep {
     /// Serialize an AST node (unwrapping redundant `parens` wrappers iteratively).
     Node(HsNode),
-    /// Emit a comma and optional field-name prefix before an AST child.
-    AstChildPrefix {
-        /// Optional grammar field name, empty when unnamed.
-        field_name: &'static str,
+    /// Advance through direct AST children in `idx..end`, closing with `)` when exhausted.
+    ScanChildren {
+        /// Next direct child preorder index.
+        idx: HsNode,
+        /// Exclusive subtree end index of the parent node.
+        end: HsNode,
     },
-    /// Emit the closing `)` of a compound `N(...)` node.
-    CloseParen,
 }
 
 /// Iterative serializer writing a canonical structural key for a flat Haskell AST subtree.
 struct CanonicalWriter<'ast, 'out> {
     /// Validated flat preorder nodes.
-    nodes: &'ast [HsFlatNode],
+    nodes: &'ast [FlatNode<HaskellNodeKind, HaskellField>],
     /// Source text for leaf node slices.
     source: SourceText<'ast>,
     /// Destination key buffer.
-    out: &'out mut String,
+    out: &'out mut KeyBuffer,
     /// Explicit serialization worklist.
     stack: Vec<CanonicalStep>,
 }
@@ -40,30 +40,8 @@ struct CanonicalWriter<'ast, 'out> {
 impl CanonicalWriter<'_, '_> {
     /// Append formatted text into `self.out` (infallible on `String`).
     fn append_fmt(&mut self, args: Arguments<'_>) {
-        if let Err(err) = self.out.write_fmt(args) {
+        if let Err(err) = self.out.0.write_fmt(args) {
             debug_assert!(!err.to_string().is_empty(), "String fmt::Write never fails");
-        }
-    }
-
-    /// Push serialization steps for direct AST children of `node` onto `self.stack` in source pop order.
-    fn push_ast_child_steps(&mut self, node: HsNode) {
-        self.stack.push(CanonicalStep::CloseParen);
-        let base = self.stack.len();
-        let pflat = schemas::require_node(self.nodes, node);
-        let subtree_end = u32::from(pflat.subtree_end());
-        let mut idx = node.0.saturating_add(1_u32);
-        while idx < subtree_end {
-            let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(idx)) else {
-                break;
-            };
-            let field_name = schemas::field_kebab_name(cflat.field());
-            self.stack
-                .push(CanonicalStep::AstChildPrefix { field_name });
-            self.stack.push(CanonicalStep::Node(HsNode(idx)));
-            idx = u32::from(cflat.subtree_end());
-        }
-        if let Some(added) = self.stack.get_mut(base..) {
-            added.reverse();
         }
     }
 
@@ -71,13 +49,26 @@ impl CanonicalWriter<'_, '_> {
     fn write_all(&mut self) {
         while let Some(step) = self.stack.pop() {
             match step {
-                CanonicalStep::CloseParen => self.out.push(')'),
-                CanonicalStep::AstChildPrefix { field_name } => {
-                    self.out.push(',');
-                    if !field_name.is_empty() {
-                        self.out.push_str(field_name);
-                        self.out.push('=');
+                CanonicalStep::ScanChildren { idx, end } => {
+                    if idx.0 >= end.0 {
+                        self.out.0.push(')');
+                        continue;
                     }
+                    let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(idx.0)) else {
+                        self.out.0.push(')');
+                        continue;
+                    };
+                    let field_name = schemas::field_kebab_name(cflat.field());
+                    self.out.0.push(',');
+                    if !field_name.0.is_empty() {
+                        self.out.0.push_str(field_name.0);
+                        self.out.0.push('=');
+                    }
+                    self.stack.push(CanonicalStep::ScanChildren {
+                        idx: HsNode(u32::from(cflat.subtree_end())),
+                        end,
+                    });
+                    self.stack.push(CanonicalStep::Node(idx));
                 }
                 CanonicalStep::Node(node) => {
                     let flat = schemas::require_node(self.nodes, node);
@@ -100,65 +91,63 @@ impl CanonicalWriter<'_, '_> {
                     let kind_name = schemas::node_kebab_name(flat.kind());
                     if schemas::flat_is_leaf(flat.kind()) == Flag::Raised {
                         let text = schemas::flat_text(flat, self.source);
-                        self.append_fmt(format_args!("L({kind_name}:{}:{text})", text.len()));
+                        self.append_fmt(format_args!(
+                            "L({}:{}:{})",
+                            kind_name.0,
+                            text.0.len(),
+                            text.0
+                        ));
                         continue;
                     }
-                    self.out.push_str("N(");
-                    self.out.push_str(kind_name);
-                    self.push_ast_child_steps(node);
+                    self.out.0.push_str(NODE_KEY_PREFIX);
+                    self.out.0.push_str(kind_name.0);
+                    self.stack.push(CanonicalStep::ScanChildren {
+                        idx: HsNode(node.0.saturating_add(1_u32)),
+                        end: HsNode(u32::from(flat.subtree_end())),
+                    });
                 }
             }
         }
     }
 }
 
-/// Zero-alloc `with_fact_bytes` path for `SyntaxProperty::ExpressionKey` using a reusable scratch buffer.
-pub(in super::super) fn with_expression_key_bytes<R>(
-    nodes: &[HsFlatNode],
+/// Write `SyntaxProperty::ExpressionKey` directly into reusable `buf` without extra heap copies.
+pub(in super::super) fn write_expression_key(
+    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
     node: HsNode,
     source: SourceText<'_>,
-    scratch: &RefCell<KeyBuffer>,
-    mut inspect: impl FnMut(&[u8]) -> R,
-) -> FactBytesMatch<R> {
-    let mut buf = {
-        let mut slot = scratch.borrow_mut();
-        core::mem::take(&mut slot.0)
-    };
-    buf.clear();
+    buf: &mut KeyBuffer,
+) {
+    buf.0.clear();
     let mut writer = CanonicalWriter {
         nodes,
         source,
-        out: &mut buf,
+        out: buf,
         stack: Vec::with_capacity(32_usize),
     };
     writer.stack.push(CanonicalStep::Node(node));
     writer.write_all();
-    let outcome = FactBytesMatch::Found(inspect(buf.as_bytes()));
-    if buf.capacity() > EXPR_KEY_SCRATCH_CAP {
-        buf.clear();
-        buf.shrink_to(EXPR_KEY_SCRATCH_CAP);
+}
+
+/// Return a reusable expression-key buffer to `slot` with a bounded capacity cap.
+#[inline]
+pub(in super::super) fn restore_key_buffer(mut buf: KeyBuffer, slot: &mut KeyBuffer) {
+    if buf.0.capacity() > EXPR_KEY_SCRATCH_CAP {
+        buf.0.clear();
+        buf.0.shrink_to(EXPR_KEY_SCRATCH_CAP);
     }
-    let mut slot = scratch.borrow_mut();
-    if buf.capacity() >= slot.0.capacity() {
-        slot.0 = buf;
+    if buf.0.capacity() >= slot.0.capacity() {
+        slot.0 = buf.0;
     }
-    outcome
 }
 
 /// Compute `SyntaxProperty::ExpressionKey` for any flat Haskell AST node.
 pub(super) fn expression_key(
-    nodes: &[HsFlatNode],
+    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
     node: HsNode,
     source: SourceText<'_>,
 ) -> SyntaxValue {
     let mut out = KeyBuffer(String::with_capacity(64_usize));
-    let mut writer = CanonicalWriter {
-        nodes,
-        source,
-        out: &mut out.0,
-        stack: Vec::with_capacity(32_usize),
-    };
-    writer.stack.push(CanonicalStep::Node(node));
-    writer.write_all();
+    write_expression_key(nodes, node, source, &mut out);
     SyntaxValue::Text(out.0.into())
 }

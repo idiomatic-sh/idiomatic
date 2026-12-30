@@ -1,14 +1,15 @@
 //! Expression key and purity extraction directly over borrowed Rowan green nodes.
 
-use super::super::constants::{F32_SUFFIX, F64_SUFFIX, I32_SUFFIX, U32_SUFFIX};
-use super::super::schemas::{self, GreenChild};
-use super::super::types::{FactMiss, GreenView, NumberValue, NumericSuffix, ShapeBuffer};
+use super::super::constants::{EMPTY_TEXT, F32_SUFFIX, F64_SUFFIX, I32_SUFFIX, U32_SUFFIX};
+use super::super::schemas;
+use super::super::types::{
+    FactMiss, GreenChild, GreenView, NumberValue, NumericSuffix, ShapeBuffer,
+};
 use super::literals;
 use crate::domain::syntax::types::LexemeText;
 use ra_ap_syntax::ast::Expr;
 use ra_ap_syntax::{AstNode as _, SyntaxKind};
 use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, LiteralKey, SyntaxValue};
-use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
 use ryo_language::{Count, Flag};
 
 /// Active ancestor expression frame recorded while serializing `ExpressionKey`.
@@ -279,7 +280,7 @@ impl KeyState {
             NumberValue::Integer(value) => {
                 self.key.0.push_str(&value.0.to_string());
                 let suffix = match number.suffix {
-                    NumericSuffix::Absent => Box::default(),
+                    NumericSuffix::Absent => Box::from(EMPTY_TEXT),
                     NumericSuffix::Present(name) => Box::from(<&str>::from(name)),
                 };
                 Ok(LiteralKey::Integer(suffix))
@@ -351,13 +352,7 @@ pub(in super::super) fn expression_key(root: GreenView<'_>) -> Result<SyntaxValu
     }))
 }
 
-/// Inspect `ExpressionKey` shape bytes directly without allocating boxed `ExpressionKey` slices.
-pub(in super::super) fn with_expression_key_bytes<R>(
-    root: GreenView<'_>,
-    mut inspect: impl FnMut(&[u8]) -> R,
-) -> FactBytesMatch<R> {
-    match serialize_expression_key(root) {
-        Ok(state) => FactBytesMatch::Found(inspect(state.key.0.as_bytes())),
-        Err(_) => FactBytesMatch::Absent,
-    }
+/// Serialize only the `ExpressionKey` shape buffer without boxing literal slices.
+pub(in super::super) fn expression_key_shape(root: GreenView<'_>) -> Result<ShapeBuffer, FactMiss> {
+    Ok(serialize_expression_key(root)?.key)
 }

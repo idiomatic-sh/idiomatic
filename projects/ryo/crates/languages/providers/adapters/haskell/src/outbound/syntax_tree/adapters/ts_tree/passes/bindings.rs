@@ -2,10 +2,16 @@
 
 use super::super::constants::PRELUDE_EXPORTS;
 use super::super::schemas;
-use super::super::types::{BindingCategory, HsFlatNode, HsNode, NodeSlot, ScopeAction, SourceText};
+use super::super::types::{
+    BindingCategory, HsNode, HsText, NodeSlot, PreludeIdent, ScopeAction, SourceText, SynthScopeId,
+};
 use rustc_hash::{FxBuildHasher, FxHashSet};
-use ryo_language::walk::concepts::lexical_scope::schema::{BuiltinStatus, NamespaceId};
-use ryo_language::{ByteSpan, Offset};
+use ryo_language::walk::concepts::lexical_scope::schema::{
+    BuiltinStatus, DeclPlacement, DeclSpec, NamespaceId, RefSpec,
+};
+use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
+use ryo_language::{ByteSpan, NameText, Offset};
+use ryo_parser::FlatNode;
 use ryo_parser_haskell::{HaskellField, HaskellNodeKind};
 
 /// Single value namespace for Haskell lexical bindings.
@@ -46,15 +52,15 @@ enum HsWork {
 /// Pure-data Haskell walker collecting ordered `ScopeAction`s for `LexicalScopeServicePort`.
 struct Builder<'ast> {
     /// Validated flat preorder nodes.
-    nodes: &'ast [HsFlatNode],
+    nodes: &'ast [FlatNode<HaskellNodeKind, HaskellField>],
     /// Source text.
     source: SourceText<'ast>,
     /// Prelude export names for builtin classification.
-    prelude: FxHashSet<&'static str>,
+    prelude: FxHashSet<PreludeIdent>,
     /// Spans already bound to a scope frame (prevents collisions on same-span wrappers/root).
     scope_spans: FxHashSet<ByteSpan>,
     /// Counter for unique synthetic scope spans when two scope nodes share one byte span.
-    synth_scope: u32,
+    synth_scope: SynthScopeId,
     /// Explicit LIFO traversal worklist.
     stack: Vec<HsWork>,
     /// Ordered pure-data scope and binding actions.
@@ -63,7 +69,7 @@ struct Builder<'ast> {
 
 /// Collect ordered Haskell lexical scope and binding actions over validated `nodes`.
 pub(in super::super) fn collect_binding_actions<'ast>(
-    nodes: &'ast [HsFlatNode],
+    nodes: &'ast [FlatNode<HaskellNodeKind, HaskellField>],
     source: SourceText<'ast>,
 ) -> Vec<ScopeAction<'ast>> {
     let root = HsNode(0_u32);
@@ -72,9 +78,9 @@ pub(in super::super) fn collect_binding_actions<'ast>(
     let mut builder = Builder {
         nodes,
         source,
-        prelude: PRELUDE_EXPORTS.iter().copied().collect(),
+        prelude: PRELUDE_EXPORTS.iter().copied().map(PreludeIdent).collect(),
         scope_spans,
-        synth_scope: 0_u32,
+        synth_scope: SynthScopeId(0_u32),
         stack: Vec::with_capacity(64_usize),
         actions: Vec::with_capacity(64_usize),
     };
@@ -117,40 +123,38 @@ pub(in super::super) fn collect_binding_actions<'ast>(
 
 /// Append canonical AST ancestors of `target` in root-to-parent order into `ancestors`.
 pub(in super::super) fn push_ancestors(
-    nodes: &[HsFlatNode],
+    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
     target: HsNode,
     ancestors: &mut Vec<HsNode>,
 ) {
     if target.0 == 0_u32 {
         return;
     }
+    let Some(&root_flat) = nodes.first() else {
+        return;
+    };
     let mut cur = 0_u32;
-    while cur < target.0 {
-        let Some(&flat) = nodes.get(schemas::u32_to_usize(cur)) else {
+    let mut cur_end = u32::from(root_flat.subtree_end());
+    if target.0 >= cur_end {
+        return;
+    }
+    let mut scan = 1_u32;
+    while scan < cur_end {
+        let Some(&cflat) = nodes.get(schemas::u32_to_usize(scan)) else {
             break;
         };
-        let flat_end = u32::from(flat.subtree_end());
-        if target.0 >= flat_end {
-            break;
-        }
-        ancestors.push(HsNode(cur));
-        let mut child = cur.saturating_add(1_u32);
-        let mut next = cur;
-        while child < flat_end {
-            let Some(&cflat) = nodes.get(schemas::u32_to_usize(child)) else {
-                break;
-            };
-            let cend = u32::from(cflat.subtree_end());
-            if target.0 < cend {
-                next = child;
+        let cend = u32::from(cflat.subtree_end());
+        if target.0 < cend {
+            ancestors.push(HsNode(cur));
+            if scan == target.0 {
                 break;
             }
-            child = cend;
+            cur = scan;
+            cur_end = cend;
+            scan = cur.saturating_add(1_u32);
+        } else {
+            scan = cend;
         }
-        if next == cur || next == target.0 {
-            break;
-        }
-        cur = next;
     }
 }
 
@@ -229,9 +233,9 @@ impl Builder<'_> {
         let scope_span = if self.scope_spans.insert(raw_span) {
             raw_span
         } else {
-            self.synth_scope = self.synth_scope.saturating_add(1_u32);
+            self.synth_scope = SynthScopeId(self.synth_scope.0.saturating_add(1_u32));
             ByteSpan {
-                start: Offset::from(u32::MAX.saturating_sub(self.synth_scope)),
+                start: Offset::from(u32::MAX.saturating_sub(self.synth_scope.0)),
                 end: Offset::from(u32::MAX),
             }
         };
@@ -263,7 +267,7 @@ impl<'ast> Builder<'ast> {
     /// Declare `name` in the current scope and register `anchor` for O(1) `semantic_edge`.
     fn declare_sym(
         &mut self,
-        name: &'ast str,
+        name: HsText<'ast>,
         decl_span: ByteSpan,
         anchor: HsNode,
         category: BindingCategory,
@@ -283,7 +287,7 @@ impl<'ast> Builder<'ast> {
         let flat = schemas::require_node(self.nodes, node);
         let span = schemas::flat_span(flat);
         let name = schemas::flat_text(flat, self.source);
-        let builtin = if self.prelude.contains(name) {
+        let builtin = if self.prelude.contains(name.0) {
             BuiltinStatus::Builtin
         } else {
             BuiltinStatus::User
@@ -305,7 +309,7 @@ impl<'ast> Builder<'ast> {
         let flat = schemas::require_node(self.nodes, node);
         if flat.kind() == HaskellNodeKind::Variable {
             let name = schemas::flat_text(flat, self.source);
-            if !name.is_empty() {
+            if !name.0.is_empty() {
                 let span = schemas::flat_span(flat);
                 let anchor = match anchor_mode {
                     PatternAnchor::SelfNode => node,
@@ -343,7 +347,7 @@ impl<'ast> Builder<'ast> {
                 schemas::child_by_field(self.nodes, decl, HaskellField::Name)
             {
                 let name = schemas::node_text(self.nodes, name_node, self.source);
-                if !name.is_empty() {
+                if !name.0.is_empty() {
                     let span = schemas::node_span(self.nodes, name_node);
                     self.declare_sym(name, span, decl, BindingCategory::Function);
                 }
@@ -353,7 +357,7 @@ impl<'ast> Builder<'ast> {
                 schemas::child_by_field(self.nodes, decl, HaskellField::Name)
             {
                 let name = schemas::node_text(self.nodes, name_node, self.source);
-                if !name.is_empty() {
+                if !name.0.is_empty() {
                     let span = schemas::node_span(self.nodes, name_node);
                     self.declare_sym(name, span, decl, BindingCategory::Variable);
                 }
@@ -691,5 +695,39 @@ impl<'ast> Builder<'ast> {
                 added.reverse();
             }
         }
+    }
+}
+
+/// Build a `DeclSpec` for a Haskell lexical declaration in the current scope.
+#[inline]
+pub(in super::super) fn decl_spec<'a>(
+    name: HsText<'a>,
+    category: BindingCategory,
+    decl_span: ByteSpan,
+    node_span: ByteSpan,
+) -> DeclSpec<'a> {
+    DeclSpec {
+        namespace: HS_NAMESPACE,
+        name: NameText::from(name.0),
+        kind: NameText::from(category),
+        decl_span,
+        node_span,
+        placement: DeclPlacement::CurrentScope,
+    }
+}
+
+/// Build a `RefSpec` for a Haskell lexical read reference.
+#[inline]
+pub(in super::super) fn ref_spec(
+    name: HsText<'_>,
+    span: ByteSpan,
+    builtin: BuiltinStatus,
+) -> RefSpec<'_> {
+    RefSpec {
+        namespace: HS_NAMESPACE,
+        name: NameText::from(name.0),
+        span,
+        access: BindingAccess::Read,
+        builtin,
     }
 }

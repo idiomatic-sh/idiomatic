@@ -1,6 +1,6 @@
 # The elixir language's own placement (paths are directory-relative).
 # Elixir uses the standalone pure-Rust flat preorder `ryo_parser_elixir` parser with zero external C-FFI dependencies.
-variables = { domain-libraries = [], libraries = ["ryo_parser::*", "ryo_parser_elixir::*"] }
+variables = { domain-libraries = [], libraries = ["rustc_hash::*", "ryo_parser::*", "ryo_parser_elixir::*"] }
 imports-allow = [{ variable = "libraries" }, { variable = "domain-libraries" }]
 rules = [
   { rule = "idiomatic.ryo.language/source-import-allowlist", include = ["tastemaker.toml", "src/tastemaker.toml"] },

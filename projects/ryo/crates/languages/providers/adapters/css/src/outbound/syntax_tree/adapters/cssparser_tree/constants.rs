@@ -1,5 +1,8 @@
 //! Constants for the zero-copy `cssparser` syntax-tree adapter.
 
+/// Stable provider identity digest for warm-cache isolation.
+pub(super) const PROVIDER_IDENTITY: &str = "css:cssparser_tree";
+
 /// Leading UTF-8 byte order mark stripped before tokenization.
 pub(super) const BOM: char = '\u{feff}';
 

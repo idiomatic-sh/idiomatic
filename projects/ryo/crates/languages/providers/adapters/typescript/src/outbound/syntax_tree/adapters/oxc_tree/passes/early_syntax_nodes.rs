@@ -1,28 +1,21 @@
 //! Sound per-file present-node bitmask fused into `early_syntax::collect` for `AbsentNodeMask`.
 
 use super::super::types::{
-    ChildCollector, FieldFilter, InterestFilter, OptionalNode, OxcNode, ParentContext,
+    ChildCollector, ChildSink, FieldFilter, InterestFilter, OptionalNode, OxcNode, ParentContext,
 };
-use super::early_syntax::{EarlySyntaxChecker, VisitTask, has_use_strict};
-use super::early_syntax_redecl::{ScopeKind, ScriptStrictness};
-use super::early_syntax_redecl_bind::RedeclBinder;
 use super::{child_emit, children, ts_type_children};
 use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use oxc_ast::AstKind;
-use oxc_ast::ast::TSType;
 use oxc_ast::ast::{
     ArrowFunctionExpression, Class, ClassType, ExportAllDeclaration, ExportNamedDeclaration,
-    Function, FunctionType, ImportDeclaration, ImportDeclarationSpecifier, JSXElementName,
-    JSXMemberExpressionObject, ModuleExportName, PropertyKey, TSEnumDeclaration, TSEnumMemberName,
-    TSImportEqualsDeclaration, TSModuleDeclaration, TSModuleDeclarationBody, TSModuleReference,
-    WithClause,
+    Function, FunctionType, ImportAttributeKey, ImportDeclaration, ImportDeclarationSpecifier,
+    JSXElementName, JSXMemberExpressionObject, ModuleExportName, PropertyKey, TSEnumDeclaration,
+    TSEnumMemberName, TSImportEqualsDeclaration, TSModuleReference, TSType, WithClause,
 };
-use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
-use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
-use ryo_language::{Flag, KindBits, Offset};
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SiblingEdges};
+use ryo_language::{KindBits, Offset};
 use strum::EnumCount as _;
 
 /// Compile-time guarantee that all TypeScript `Node` kind codes fit inside four 64-bit words.
@@ -49,18 +42,28 @@ const TS_NODE_PREFIX_CHECK: () = {
     );
 };
 
+/// One 64-bit word inside the 256-bit `PresentNodes` bitset.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+struct WordBits(u64);
+
+/// Word slot index (`0..4`) inside a 256-bit `[WordBits; 4]` bitset.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+struct WordIndex(usize);
+
 /// Compile-time 256-bit word mask covering every TypeScript `Node` kind code (`0..Node::COUNT`).
-const fn all_node_words() -> [u64; 4] {
-    let mut words = [0_u64; 4];
+const fn all_node_words() -> [WordBits; 4] {
+    let mut words = [WordBits(0_u64); 4];
     let mut idx = 0_usize;
     while idx < Node::COUNT {
         let word_idx = idx >> 6_u32;
         let bit = 1_u64 << (idx & 63_usize);
         match word_idx {
-            0_usize => words[0] |= bit,
-            1_usize => words[1] |= bit,
-            2_usize => words[2] |= bit,
-            _ => words[3] |= bit,
+            0_usize => words[0].0 |= bit,
+            1_usize => words[1].0 |= bit,
+            2_usize => words[2].0 |= bit,
+            _ => words[3].0 |= bit,
         }
         idx += 1_usize;
     }
@@ -68,14 +71,14 @@ const fn all_node_words() -> [u64; 4] {
 }
 
 /// Dense 256-bit mask of all `Node` kind codes (`0..Node::COUNT`).
-const ALL_NODE_WORDS: [u64; 4] = all_node_words();
+const ALL_NODE_WORDS: [WordBits; 4] = all_node_words();
 
-/// Iterator yielding every raised `KindBits` from a 256-bit `[u64; 4]` bitset.
+/// Iterator yielding every raised `KindBits` from a 256-bit `[WordBits; 4]` bitset.
 struct BitWordsIter {
     /// Remaining 64-bit bitset words.
-    words: [u64; 4],
+    words: [WordBits; 4],
     /// Current word index in `0..4`.
-    word_idx: usize,
+    word_idx: WordIndex,
 }
 
 impl Iterator for BitWordsIter {
@@ -83,14 +86,18 @@ impl Iterator for BitWordsIter {
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        while let Some(word) = self.words.get_mut(self.word_idx) {
-            if *word != 0_u64 {
-                let bit = usize::try_from(word.trailing_zeros()).ok()?;
-                *word &= *word - 1_u64;
-                let code = u16::try_from((self.word_idx << 6_u32) | bit).ok()?;
+        while let Some(word) = self.words.get_mut(self.word_idx.0) {
+            if word.0 != 0_u64 {
+                let Ok(bit) = usize::try_from(word.0.trailing_zeros()) else {
+                    return None;
+                };
+                word.0 &= word.0 - 1_u64;
+                let Ok(code) = u16::try_from((self.word_idx.0 << 6_u32) | bit) else {
+                    return None;
+                };
                 return Some(KindBits(code));
             }
-            self.word_idx += 1_usize;
+            self.word_idx.0 += 1_usize;
         }
         None
     }
@@ -103,7 +110,7 @@ pub(in super::super) struct PresentNodes<'a> {
     /// Source bound used by the provider's child emitter.
     length: Offset,
     /// Dense 256-bit presence mask indexed by `KindBits(Kind::Node(node))`.
-    words: [u64; 4],
+    words: [WordBits; 4],
 }
 
 impl<'a> PresentNodes<'a> {
@@ -113,7 +120,7 @@ impl<'a> PresentNodes<'a> {
         let () = TS_NODE_WORDS_FIT;
         let () = TS_NODE_PREFIX_CHECK;
         Self {
-            words: [0_u64; 4],
+            words: [WordBits(0_u64); 4],
             length,
             pending: Vec::new(),
         }
@@ -133,7 +140,7 @@ impl<'a> PresentNodes<'a> {
     /// Emit a type operand of a cast, including any transparent wrappers.
     pub(super) fn mark_type(&mut self, ty: &'a TSType<'a>) {
         let mut collector = ChildCollector {
-            out: &mut self.pending,
+            out: ChildSink::Nodes(&mut self.pending),
             interest: InterestFilter::All,
             wanted: FieldFilter::All,
             parent_ctx: ParentContext::Normal,
@@ -156,21 +163,21 @@ impl<'a> PresentNodes<'a> {
     pub(super) fn mark(&mut self, node: Node) {
         let idx = usize::from(u16::from(syntax_types::kind_bits(Kind::Node(node))));
         if let Some(word) = self.words.get_mut(idx >> 6_u32) {
-            *word |= 1_u64 << (idx & 63_usize);
+            word.0 |= 1_u64 << (idx & 63_usize);
         }
     }
 
     /// Complement `self.words` against `ALL_NODE_WORDS` to produce the exact `AbsentNodeMask` bitset.
     pub(in super::super) fn into_absent_mask(self) -> KindMask {
         let absent = [
-            ALL_NODE_WORDS[0] & !self.words[0],
-            ALL_NODE_WORDS[1] & !self.words[1],
-            ALL_NODE_WORDS[2] & !self.words[2],
-            ALL_NODE_WORDS[3] & !self.words[3],
+            WordBits(ALL_NODE_WORDS[0].0 & !self.words[0].0),
+            WordBits(ALL_NODE_WORDS[1].0 & !self.words[1].0),
+            WordBits(ALL_NODE_WORDS[2].0 & !self.words[2].0),
+            WordBits(ALL_NODE_WORDS[3].0 & !self.words[3].0),
         ];
         KindMask::from_iter(BitWordsIter {
             words: absent,
-            word_idx: 0_usize,
+            word_idx: WordIndex(0_usize),
         })
     }
 
@@ -192,8 +199,8 @@ impl<'a> PresentNodes<'a> {
             self.mark(Node::Literal);
             for attr in &clause.with_entries {
                 match &attr.key {
-                    oxc_ast::ast::ImportAttributeKey::Identifier(_) => self.mark(Node::Identifier),
-                    oxc_ast::ast::ImportAttributeKey::StringLiteral(_) => self.mark(Node::Literal),
+                    ImportAttributeKey::Identifier(_) => self.mark(Node::Identifier),
+                    ImportAttributeKey::StringLiteral(_) => self.mark(Node::Literal),
                 }
             }
         }
@@ -426,46 +433,4 @@ impl<'a> PresentNodes<'a> {
             }
         }
     }
-}
-
-/// Enter a `TsModule` scope for a namespace block or nested dotted namespace declaration.
-pub(super) fn visit_ts_module<'a>(
-    checker: &mut EarlySyntaxChecker<'a, '_>,
-    module_decl: &'a TSModuleDeclaration<'a>,
-    strict: ScriptStrictness,
-) -> Result<(), WalkError> {
-    let Some(body) = &module_decl.body else {
-        return Ok(());
-    };
-    match body {
-        TSModuleDeclarationBody::TSModuleBlock(block) => {
-            checker.present.mark(Node::TSModuleBlock);
-            if !block.directives.is_empty() {
-                checker.present.mark(Node::ExpressionStatement);
-                checker.present.mark(Node::Literal);
-            }
-            let inner_strict = if strict == ScriptStrictness::Strict
-                || has_use_strict(&block.directives) == Flag::Raised
-            {
-                ScriptStrictness::Strict
-            } else {
-                ScriptStrictness::Sloppy
-            };
-            checker
-                .redecl
-                .enter_scope(ScopeKind::TsModule, inner_strict)?;
-            checker.stack.push(VisitTask::PopScope);
-            checker
-                .stack
-                .push(VisitTask::Stmts(&block.body, inner_strict));
-        }
-        TSModuleDeclarationBody::TSModuleDeclaration(inner) => {
-            checker.mark_ts_module_header(inner);
-            checker.redecl.enter_scope(ScopeKind::TsModule, strict)?;
-            checker.stack.push(VisitTask::PopScope);
-            RedeclBinder(&mut checker.redecl).bind_ts_module(inner, checker.out)?;
-            checker.stack.push(VisitTask::TsModule(inner, strict));
-        }
-    }
-    Ok(())
 }

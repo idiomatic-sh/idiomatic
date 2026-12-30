@@ -196,7 +196,7 @@ pub struct OpenNodeHandle {
 
 /// Active open parent frame tracked inside [`FlatTreeBuilder`].
 #[derive(Clone, Copy, Debug)]
-pub(super) struct OpenFrame {
+pub(super) struct BuilderOpenFrame {
     /// Preorder index of the open parent node.
     pub(super) index: NodeIndex,
     /// Preorder index of the most recently pushed direct child of this parent.
@@ -209,7 +209,7 @@ pub struct FlatTreeBuilder<K, F> {
     /// Contiguous flat preorder node buffer.
     pub(super) nodes: Vec<FlatNode<K, F>>,
     /// Explicit stack of open branch frames awaiting `close_node`.
-    pub(super) frames: Vec<OpenFrame>,
+    pub(super) frames: Vec<BuilderOpenFrame>,
     /// Most recent top-level node pushed outside any open frame.
     pub(super) last_root: SiblingLink,
 }

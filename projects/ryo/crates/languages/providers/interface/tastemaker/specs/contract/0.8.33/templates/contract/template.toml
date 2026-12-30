@@ -3,7 +3,93 @@ why = "The provider imports the engine trait and implements it for the owner in 
 content = '''
 {% if scaffold | default(false) -%}
 //! The provider's {{ part }} use case.
-{% if trait == "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort" %}
+{% if trait == "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort" and not (present["fills-module"] | default(true)) %}
+use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    ProviderCapabilities, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::types::{
+    ProviderIdentity, TreeSessionContext,
+};
+use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
+use ryo_language::{NameText, SyntaxAcceptance};
+
+/// Direct-tree provider use case delegating to the injected `SyntaxTreeOutboundPort`.
+pub(super) struct WalkUseCaseImpl<S> {
+    syntax: S,
+}
+
+impl<S> WalkUseCaseImpl<S> {
+    #[must_use = "the use case owns its bound syntax port"]
+    pub(super) const fn new(syntax: S) -> Self {
+        Self { syntax }
+    }
+}
+
+/// Zero-alloc per-file session binding the provider with one bundled `TreeSessionContext`.
+pub(super) struct TreeSessionService<'a, S, C>
+where
+    S: SyntaxTreeOutboundPort,
+    C: TreeConsumerServicePort + 'a,
+{
+    inner: S::Session<'a, C>,
+}
+
+impl<'a, S, C> From<(&'a WalkUseCaseImpl<S>, TreeSessionContext<'a, C, S::Storage>)>
+    for TreeSessionService<'a, S, C>
+where
+    S: SyntaxTreeOutboundPort,
+    C: TreeConsumerServicePort + 'a,
+{
+    fn from(
+        (owner, ctx): (&'a WalkUseCaseImpl<S>, TreeSessionContext<'a, C, S::Storage>),
+    ) -> Self {
+        Self {
+            inner: S::Session::from((&owner.syntax, ctx)),
+        }
+    }
+}
+
+impl<S, C> SyntaxTreeSessionServicePort for TreeSessionService<'_, S, C>
+where
+    S: SyntaxTreeOutboundPort,
+    C: TreeConsumerServicePort,
+{
+    fn open_tree(
+        &mut self,
+        file: NameText<'_>,
+        source: ByteSlice<'_>,
+    ) -> Result<SyntaxAcceptance, WalkError> {
+        self.inner.open_tree(file, source)
+    }
+}
+
+impl<S: SyntaxTreeOutboundPort> SyntaxTreeProviderServicePort for WalkUseCaseImpl<S> {
+    type Storage = S::Storage;
+    type Session<'a, C: TreeConsumerServicePort + 'a> = TreeSessionService<'a, S, C>
+    where
+        Self: 'a;
+
+    fn storage(&self) -> Self::Storage {
+        self.syntax.storage()
+    }
+
+    fn grammar(&self) -> WalkVocabulary {
+        self.syntax.grammar()
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        self.syntax.capabilities()
+    }
+
+    fn provider_identity(&self) -> ProviderIdentity {
+        self.syntax.provider_identity()
+    }
+}
+{% elif trait == "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort" %}
 use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
@@ -311,17 +397,6 @@ impl WalkUseCaseImpl {
 impl SyntaxTreeProviderServicePort for WalkUseCaseImpl {
     fn storage(&self) -> Self::Storage {}
     fn grammar(&self) -> WalkVocabulary {}
-}
-
-impl PolicyServicePort for WalkUseCaseImpl {
-    fn prepare(
-        &self,
-        source: ByteSlice<'_>,
-        annotations: &[ScopedAnnotation],
-        facts: &mut Self::Facts,
-    ) {}
-
-    fn decide(&self, facts: &Self::Facts, request: SuppressionRequest<'_>) -> Disposition {}
 }
 {% elif trait == "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort" -%}
 //! The `{{ part }}` use case implementing `{{ trait }}`.

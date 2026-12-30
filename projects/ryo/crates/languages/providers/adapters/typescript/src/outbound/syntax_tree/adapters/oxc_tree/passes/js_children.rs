@@ -3,7 +3,6 @@
 use super::super::types::{
     ChildCollector, ListIndex, ListLen, OptionalKind, OxcKind, ParentContext, PrevSibling,
 };
-use super::child_emit::NodeSink;
 use super::{child_emit, child_stmt};
 use crate::domain::fields::types::Field;
 use core::cmp::Ordering;
@@ -21,13 +20,11 @@ use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
 use ryo_language::{Flag, Offset};
 
 /// Push the left side of a `for-in` or `for-of` loop.
-pub(super) fn push_for_left<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_for_left<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     left: &'ast ForStatementLeft<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     if let ForStatementLeft::VariableDeclaration(decl) = left {
         child_emit::push_native(out, AstKind::VariableDeclaration(decl), Field::Left, len);
     } else if let Some(target) = left.as_assignment_target() {
@@ -38,13 +35,11 @@ pub(super) fn push_for_left<'ast, S>(
 }
 
 /// Push children of a `ForStatement`.
-pub(super) fn push_for_stmt<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_for_stmt<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     stmt: &'ast ForStatement<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     if let Some(init) = &stmt.init {
         match init {
             ForStatementInit::VariableDeclaration(decl) => {
@@ -65,13 +60,11 @@ pub(super) fn push_for_stmt<'ast, S>(
 }
 
 /// Push children of a `CatchClause`.
-pub(super) fn push_catch_clause<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_catch_clause<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     clause: &'ast CatchClause<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     if let Some(param) = &clause.param {
         let annotated = if param.type_annotation.is_some() {
             OptionalKind::Present(OxcKind::AnnotatedCatch(param))
@@ -91,13 +84,11 @@ pub(super) fn push_catch_clause<'ast, S>(
 }
 
 /// Push children of an `ArrayExpression`.
-pub(super) fn push_array_expr<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_array_expr<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     arr: &'ast ArrayExpression<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     for elem in &arr.elements {
         match elem {
             ArrayExpressionElement::SpreadElement(spread) => {
@@ -112,13 +103,11 @@ pub(super) fn push_array_expr<'ast, S>(
 }
 
 /// Push children of an `ObjectExpression`.
-pub(super) fn push_object_expr<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_object_expr<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     obj: &'ast ObjectExpression<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     let total = ListLen(obj.properties.len());
     for (idx, prop) in obj.properties.iter().enumerate() {
         out.sib_edges = child_emit::list_sib_edges(ListIndex(idx), total, PrevSibling::None);
@@ -145,13 +134,11 @@ pub(super) fn push_object_expr<'ast, S>(
 }
 
 /// Push key/value pair in source order, marking shorthand value as a non-owning lexical alias.
-pub(super) fn push_object_prop<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_object_prop<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     prop: &'ast ObjectProperty<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     if prop.shorthand {
         child_emit::push_prop_key(out, &prop.key, Field::Key, len);
         let prev = out.parent_ctx;
@@ -168,13 +155,11 @@ pub(super) fn push_object_prop<'ast, S>(
 }
 
 /// Push interleaved template quasis and expressions.
-pub(super) fn push_template_lit<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_template_lit<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     tpl: &'ast TemplateLiteral<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     let mut exprs = tpl.expressions.iter();
     for quasi in &tpl.quasis {
         child_emit::push_native(out, AstKind::TemplateElement(quasi), Field::Quasis, len);
@@ -185,13 +170,11 @@ pub(super) fn push_template_lit<'ast, S>(
 }
 
 /// Push call or `new` expression arguments in `Field::Arguments`.
-pub(super) fn push_args<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_args<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     args: &'ast [Argument<'ast>],
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     if child_emit::wants(out, Field::Arguments) == Flag::Raised {
         for arg in args {
             child_emit::push_arg(out, arg, Field::Arguments, len);
@@ -200,13 +183,11 @@ pub(super) fn push_args<'ast, S>(
 }
 
 /// Push children of a `ChainExpression`.
-pub(super) fn push_chain_expr<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_chain_expr<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     chain: &'ast ChainExpression<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     match &chain.expression {
         ChainElement::CallExpression(call) => {
             child_emit::push_native(out, AstKind::CallExpression(call), Field::Expression, len);
@@ -231,13 +212,11 @@ pub(super) fn push_chain_expr<'ast, S>(
 }
 
 /// Push children of an `ArrowFunctionExpression`.
-pub(super) fn push_arrow_fn<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_arrow_fn<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     func: &'ast ArrowFunctionExpression<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     if let Some(params) = func.type_parameters.as_deref() {
         child_emit::push_native(
             out,
@@ -258,13 +237,11 @@ pub(super) fn push_arrow_fn<'ast, S>(
 }
 
 /// Push children of a `Function`.
-pub(super) fn push_function<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_function<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     func: &'ast Function<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     if let Some(id) = func.id.as_ref() {
         child_emit::push_native(out, AstKind::BindingIdentifier(id), Field::Id, len);
     }
@@ -294,13 +271,11 @@ pub(super) fn push_function<'ast, S>(
 }
 
 /// Push children of a `Class`.
-pub(super) fn push_class<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_class<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     class: &'ast Class<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     child_stmt::push_decorators(out, &class.decorators, len);
     if let Some(id) = class.id.as_ref() {
         child_emit::push_native(out, AstKind::BindingIdentifier(id), Field::Id, len);
@@ -331,13 +306,11 @@ pub(super) fn push_class<'ast, S>(
 }
 
 /// Push children of a `ClassBody`.
-pub(super) fn push_class_body<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_class_body<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     body: &'ast ClassBody<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     if child_emit::wants(out, Field::Body) == Flag::Lowered {
         return;
     }
@@ -357,13 +330,11 @@ pub(super) fn push_class_body<'ast, S>(
 }
 
 /// Push children of an `ImportDeclaration`.
-pub(super) fn push_import_decl<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_import_decl<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     decl: &'ast ImportDeclaration<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     if let Some(specs) = &decl.specifiers {
         for spec in specs {
             let child = match spec {
@@ -390,13 +361,11 @@ pub(super) fn push_import_decl<'ast, S>(
 }
 
 /// Push children of an `ExportDefaultDeclaration`.
-pub(super) fn push_export_default<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_export_default<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     decl: &'ast ExportDefaultDeclaration<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     match &decl.declaration {
         ExportDefaultDeclarationKind::FunctionDeclaration(item) => {
             child_emit::push_native(out, AstKind::Function(item), Field::Declaration, len);
@@ -424,13 +393,11 @@ pub(super) fn push_export_default<'ast, S>(
 }
 
 /// Push children of an `ExportNamedDeclaration`.
-pub(super) fn push_export_named<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_export_named<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     decl: &'ast ExportNamedDeclaration<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     if let Some(inner) = &decl.declaration {
         child_stmt::push_decl(out, inner, Field::Declaration, len);
     }
@@ -446,13 +413,11 @@ pub(super) fn push_export_named<'ast, S>(
 }
 
 /// Push children of `ExportSpecifier` in source order, marking shorthand exported name as alias.
-pub(super) fn push_export_spec<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_export_spec<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     spec: &'ast ExportSpecifier<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     child_stmt::push_export_name(out, &spec.local, Field::Local, len);
     if spec.local.span() == spec.exported.span() {
         let prev = out.parent_ctx;
@@ -465,14 +430,12 @@ pub(super) fn push_export_spec<'ast, S>(
 }
 
 /// Push a slice of `Expression`s in one field.
-pub(super) fn push_expr_slice<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_expr_slice<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     exprs: &'ast [Expression<'ast>],
     field: Field,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     for expr in exprs {
         child_emit::push_expr(out, expr, field, len);
     }

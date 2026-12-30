@@ -1,11 +1,121 @@
 //! Exhaustive iterative `DataType`, `ColumnDef`, `StructField`, and table-column dismantlers.
 
-use super::dismantle::DismantleItem;
-use super::format_type::match_leaf_data_type;
+use super::dismantle_item::DismantleItem;
 use sqlparser::ast::{
     ArrayElemTypeDef, ColumnDef, ColumnOption, DataType as Dt, EnumMember, JsonTableColumn,
     SqlOption, StructField, XmlTableColumn, XmlTableColumnOption,
 };
+
+/// Exhaustive pattern matching every non-recursive leaf `sqlparser::ast::DataType` variant.
+macro_rules! match_leaf_data_type {
+    () => {
+        sqlparser::ast::DataType::Character(_)
+            | sqlparser::ast::DataType::Char(_)
+            | sqlparser::ast::DataType::CharacterVarying(_)
+            | sqlparser::ast::DataType::CharVarying(_)
+            | sqlparser::ast::DataType::Varchar(_)
+            | sqlparser::ast::DataType::Nvarchar(_)
+            | sqlparser::ast::DataType::Uuid
+            | sqlparser::ast::DataType::CharacterLargeObject(_)
+            | sqlparser::ast::DataType::CharLargeObject(_)
+            | sqlparser::ast::DataType::Clob(_)
+            | sqlparser::ast::DataType::Binary(_)
+            | sqlparser::ast::DataType::Varbinary(_)
+            | sqlparser::ast::DataType::Blob(_)
+            | sqlparser::ast::DataType::TinyBlob
+            | sqlparser::ast::DataType::MediumBlob
+            | sqlparser::ast::DataType::LongBlob
+            | sqlparser::ast::DataType::Bytes(_)
+            | sqlparser::ast::DataType::Numeric(_)
+            | sqlparser::ast::DataType::Decimal(_)
+            | sqlparser::ast::DataType::DecimalUnsigned(_)
+            | sqlparser::ast::DataType::BigNumeric(_)
+            | sqlparser::ast::DataType::BigDecimal(_)
+            | sqlparser::ast::DataType::Dec(_)
+            | sqlparser::ast::DataType::DecUnsigned(_)
+            | sqlparser::ast::DataType::Float(_)
+            | sqlparser::ast::DataType::FloatUnsigned(_)
+            | sqlparser::ast::DataType::TinyInt(_)
+            | sqlparser::ast::DataType::TinyIntUnsigned(_)
+            | sqlparser::ast::DataType::UTinyInt
+            | sqlparser::ast::DataType::Int2(_)
+            | sqlparser::ast::DataType::Int2Unsigned(_)
+            | sqlparser::ast::DataType::SmallInt(_)
+            | sqlparser::ast::DataType::SmallIntUnsigned(_)
+            | sqlparser::ast::DataType::USmallInt
+            | sqlparser::ast::DataType::MediumInt(_)
+            | sqlparser::ast::DataType::MediumIntUnsigned(_)
+            | sqlparser::ast::DataType::Int(_)
+            | sqlparser::ast::DataType::Int4(_)
+            | sqlparser::ast::DataType::Int8(_)
+            | sqlparser::ast::DataType::Int16
+            | sqlparser::ast::DataType::Int32
+            | sqlparser::ast::DataType::Int64
+            | sqlparser::ast::DataType::Int128
+            | sqlparser::ast::DataType::Int256
+            | sqlparser::ast::DataType::Integer(_)
+            | sqlparser::ast::DataType::IntUnsigned(_)
+            | sqlparser::ast::DataType::Int4Unsigned(_)
+            | sqlparser::ast::DataType::IntegerUnsigned(_)
+            | sqlparser::ast::DataType::HugeInt
+            | sqlparser::ast::DataType::UHugeInt
+            | sqlparser::ast::DataType::UInt8
+            | sqlparser::ast::DataType::UInt16
+            | sqlparser::ast::DataType::UInt32
+            | sqlparser::ast::DataType::UInt64
+            | sqlparser::ast::DataType::UInt128
+            | sqlparser::ast::DataType::UInt256
+            | sqlparser::ast::DataType::BigInt(_)
+            | sqlparser::ast::DataType::BigIntUnsigned(_)
+            | sqlparser::ast::DataType::UBigInt
+            | sqlparser::ast::DataType::Int8Unsigned(_)
+            | sqlparser::ast::DataType::Signed
+            | sqlparser::ast::DataType::SignedInteger
+            | sqlparser::ast::DataType::Unsigned
+            | sqlparser::ast::DataType::UnsignedInteger
+            | sqlparser::ast::DataType::Float4
+            | sqlparser::ast::DataType::Float32
+            | sqlparser::ast::DataType::Float64
+            | sqlparser::ast::DataType::Real
+            | sqlparser::ast::DataType::RealUnsigned
+            | sqlparser::ast::DataType::Float8
+            | sqlparser::ast::DataType::Double(_)
+            | sqlparser::ast::DataType::DoubleUnsigned(_)
+            | sqlparser::ast::DataType::DoublePrecision
+            | sqlparser::ast::DataType::DoublePrecisionUnsigned
+            | sqlparser::ast::DataType::Bool
+            | sqlparser::ast::DataType::Boolean
+            | sqlparser::ast::DataType::Date
+            | sqlparser::ast::DataType::Date32
+            | sqlparser::ast::DataType::Time(_, _)
+            | sqlparser::ast::DataType::Datetime(_)
+            | sqlparser::ast::DataType::Datetime64(_, _)
+            | sqlparser::ast::DataType::Timestamp(_, _)
+            | sqlparser::ast::DataType::TimestampNtz(_)
+            | sqlparser::ast::DataType::Interval { .. }
+            | sqlparser::ast::DataType::JSON
+            | sqlparser::ast::DataType::JSONB
+            | sqlparser::ast::DataType::Regclass
+            | sqlparser::ast::DataType::Text
+            | sqlparser::ast::DataType::TinyText
+            | sqlparser::ast::DataType::MediumText
+            | sqlparser::ast::DataType::LongText
+            | sqlparser::ast::DataType::String(_)
+            | sqlparser::ast::DataType::FixedString(_)
+            | sqlparser::ast::DataType::Bytea
+            | sqlparser::ast::DataType::Bit(_)
+            | sqlparser::ast::DataType::BitVarying(_)
+            | sqlparser::ast::DataType::VarBit(_)
+            | sqlparser::ast::DataType::Custom(_, _)
+            | sqlparser::ast::DataType::Set(_)
+            | sqlparser::ast::DataType::Unspecified
+            | sqlparser::ast::DataType::Trigger
+            | sqlparser::ast::DataType::AnyType
+            | sqlparser::ast::DataType::GeometricType(_)
+            | sqlparser::ast::DataType::TsVector
+            | sqlparser::ast::DataType::TsQuery
+    };
+}
 
 /// Push nested AST expressions inside one `SqlOption` onto `wl`.
 pub(super) fn dismantle_sql_option(opt: SqlOption, wl: &mut Vec<DismantleItem>) {

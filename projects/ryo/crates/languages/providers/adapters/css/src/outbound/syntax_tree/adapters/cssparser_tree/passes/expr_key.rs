@@ -7,7 +7,7 @@ use super::super::types::{
 };
 use super::facts;
 use crate::domain::nodes::types::Node;
-use cssparser::{Parser, Token};
+use cssparser::Token;
 use ryo_language::Offset;
 use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, SyntaxValue};
 
@@ -38,12 +38,6 @@ enum BlockDelimiter {
     Close(CloseDelim),
     /// Any other non-trivia token.
     Other,
-}
-
-/// Construct one bounded `cssparser::Parser` over a source slice.
-#[inline]
-fn make_parser(slice: &str) -> Parser<'_> {
-    Parser::new(slice)
 }
 
 /// Classify a non-trivia token's block-delimiter role.
@@ -89,7 +83,7 @@ pub(in super::super) fn write_node_expression_key<'s>(
     source: CssSource<'_>,
     bom: Offset,
     scratch: &'s mut ExprKeyScratch,
-) -> Result<&'s str, FactMiss> {
+) -> Result<CssSlice<'s>, FactMiss> {
     if !matches!(
         record.kind,
         Node::Prelude | Node::Declaration | Node::Function | Node::SimpleBlock
@@ -98,7 +92,7 @@ pub(in super::super) fn write_node_expression_key<'s>(
     }
     let slice = facts::span_slice(source, bom, record.span)?;
     let start_offset = if record.kind == Node::Declaration {
-        let mut parser = make_parser(slice.0);
+        let mut parser = schemas::make_parser(slice.0);
         let mut saw_colon = ColonSeen::No;
         while let Ok(tok) = parser.next_including_whitespace_and_comments() {
             if matches!(tok, Token::Colon) {
@@ -113,15 +107,19 @@ pub(in super::super) fn write_node_expression_key<'s>(
     } else {
         SourcePos(0)
     };
-    scratch.buf.clear();
+    scratch.buf.0.clear();
     scratch.delims.clear();
-    ShapeNormalizer(scratch).append_normalized_tokens(slice, start_offset);
+    ShapeNormalizer {
+        scratch,
+        pending_space: PendingSpace::None,
+    }
+    .append_normalized_tokens(slice, start_offset);
     let trimmed = if record.kind == Node::Declaration {
-        strip_trailing_important(scratch.buf.trim())
+        strip_trailing_important(CssSlice(scratch.buf.0.trim()))
     } else {
-        scratch.buf.trim()
+        CssSlice(scratch.buf.0.trim())
     };
-    if trimmed.is_empty() {
+    if trimmed.0.is_empty() {
         return Err(FactMiss::Inapplicable);
     }
     Ok(trimmed)
@@ -136,23 +134,27 @@ pub(in super::super) fn node_expression_key(
 ) -> Result<SyntaxValue, FactMiss> {
     let trimmed = write_node_expression_key(record, source, bom, scratch)?;
     Ok(SyntaxValue::Expression(ExpressionKey {
-        shape: trimmed.into(),
+        shape: trimmed.0.into(),
         literals: Vec::new().into_boxed_slice(),
     }))
 }
 
 /// Stateful accumulator building a normalized CSS expression-key shape into reusable scratch.
-struct ShapeNormalizer<'a>(&'a mut ExprKeyScratch);
+struct ShapeNormalizer<'a> {
+    /// Reusable normalization scratch buffers.
+    scratch: &'a mut ExprKeyScratch,
+    /// Whether trivia preceded the next emitted token.
+    pending_space: PendingSpace,
+}
 
 impl ShapeNormalizer<'_> {
-    /// Append comment-free, whitespace-normalized tokens from `slice[start_offset..]` into `self.0.buf`.
+    /// Append comment-free, whitespace-normalized tokens from `slice[start_offset..]` into `self.scratch.buf`.
     fn append_normalized_tokens(&mut self, slice: CssSlice<'_>, start_offset: SourcePos) {
         let mut shift = start_offset;
         let Some(initial) = slice.0.get(shift.0..) else {
             return;
         };
-        let mut parser = make_parser(initial);
-        let mut pending_space = PendingSpace::None;
+        let mut parser = schemas::make_parser(initial);
         loop {
             let local_start = schemas::parser_pos(&parser);
             let Ok(token) = parser.next_including_whitespace_and_comments().cloned() else {
@@ -162,53 +164,55 @@ impl ShapeNormalizer<'_> {
             let abs_start = SourcePos(shift.0 + local_start.0);
             let abs_end = SourcePos(shift.0 + local_end.0);
             if matches!(token, Token::WhiteSpace(_) | Token::Comment(_)) {
-                if !self.0.buf.is_empty() {
-                    pending_space = PendingSpace::Emit;
+                if !self.scratch.buf.0.is_empty() {
+                    self.pending_space = PendingSpace::Emit;
                 }
                 continue;
             }
             match classify_delimiter(&token) {
                 BlockDelimiter::Open(close_ch) => {
-                    if pending_space == PendingSpace::Emit {
-                        self.0.buf.push(' ');
-                        pending_space = PendingSpace::None;
+                    if self.pending_space == PendingSpace::Emit {
+                        self.scratch.buf.0.push(' ');
+                        self.pending_space = PendingSpace::None;
                     }
                     if let Some(tok_text) = slice.0.get(abs_start.0..abs_end.0) {
-                        self.0.buf.push_str(tok_text);
+                        self.scratch.buf.0.push_str(tok_text);
                     }
-                    self.0.delims.push(close_ch);
+                    self.scratch.delims.push(close_ch);
                     shift = abs_end;
                     let Some(rest) = slice.0.get(shift.0..) else {
                         break;
                     };
-                    parser = make_parser(rest);
+                    parser = schemas::make_parser(rest);
                 }
-                BlockDelimiter::Close(close_ch) if self.0.delims.last() == Some(&close_ch) => {
-                    if let Some(popped) = self.0.delims.pop() {
-                        pending_space = PendingSpace::None;
-                        self.0.buf.push(popped.0);
+                BlockDelimiter::Close(close_ch)
+                    if self.scratch.delims.last() == Some(&close_ch) =>
+                {
+                    if let Some(popped) = self.scratch.delims.pop() {
+                        self.pending_space = PendingSpace::None;
+                        self.scratch.buf.0.push(popped.0);
                     }
                 }
                 BlockDelimiter::Close(_) | BlockDelimiter::Other => {
-                    if pending_space == PendingSpace::Emit {
-                        self.0.buf.push(' ');
-                        pending_space = PendingSpace::None;
+                    if self.pending_space == PendingSpace::Emit {
+                        self.scratch.buf.0.push(' ');
+                        self.pending_space = PendingSpace::None;
                     }
                     if let Some(tok_text) = slice.0.get(abs_start.0..abs_end.0) {
-                        self.0.buf.push_str(tok_text);
+                        self.scratch.buf.0.push_str(tok_text);
                     }
                 }
             }
         }
-        while let Some(close_ch) = self.0.delims.pop() {
-            self.0.buf.push(close_ch.0);
+        while let Some(close_ch) = self.scratch.delims.pop() {
+            self.scratch.buf.0.push(close_ch.0);
         }
     }
 }
 
 /// Remove a trailing `!important` marker from a normalized declaration value key slice.
-fn strip_trailing_important(text: &str) -> &str {
-    let trimmed = text.trim_end();
+fn strip_trailing_important(text: CssSlice<'_>) -> CssSlice<'_> {
+    let trimmed = text.0.trim_end();
     let lower_len = IMPORTANT_KEYWORD.len();
     if trimmed.len() >= lower_len {
         let split_at = trimmed.len() - lower_len;
@@ -218,9 +222,9 @@ fn strip_trailing_important(text: &str) -> &str {
         {
             let before_kw = prefix.trim_end();
             if let Some(without_bang) = before_kw.strip_suffix(IMPORTANT_BANG) {
-                return without_bang.trim_end();
+                return CssSlice(without_bang.trim_end());
             }
         }
     }
-    trimmed
+    CssSlice(trimmed)
 }

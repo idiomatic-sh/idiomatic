@@ -4,14 +4,14 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax_tree::adapters::ts_yaml::adapter::SyntaxTreeTsYamlAdapter;
+use crate::outbound::syntax_tree::adapters::ts_yaml::factory as ts_yaml_factory;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use crate::outbound::syntax_tree::types::YamlSessionState;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, SyntaxTreeServicePort,
-};
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::TokenSelection;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -162,17 +162,17 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for TreeInspectWalk<'_, T> {
     }
 }
 
-fn inspect_yaml(yaml: &str) -> TreeInspectConsumer {
-    let adapter = SyntaxTreeTsYamlAdapter::new(QuietKit);
+fn open_for_inspect<P: SyntaxTreeOutboundPort>(adapter: &P, yaml: &str) -> TreeInspectConsumer {
     let mut storage = adapter.storage();
     let mut consumer = TreeInspectConsumer::default();
     let status = {
-        let mut session =
-            <SyntaxTreeTsYamlAdapter<QuietKit> as SyntaxTreeOutboundPort>::Session::from((
-                &adapter,
-                &mut consumer,
-                &mut storage,
-            ));
+        let mut session = P::Session::from((
+            adapter,
+            YamlSessionState {
+                consumer: &mut consumer,
+                storage: &mut storage,
+            },
+        ));
         session.open_tree(
             NameText::from("case.yaml"),
             ByteSlice::from(yaml.as_bytes()),
@@ -180,6 +180,11 @@ fn inspect_yaml(yaml: &str) -> TreeInspectConsumer {
     };
     assert_eq!(status, Ok(SyntaxAcceptance::Accepted), "yaml:\n{yaml}");
     consumer
+}
+
+fn inspect_yaml(yaml: &str) -> TreeInspectConsumer {
+    let adapter = ts_yaml_factory::new(QuietKit);
+    open_for_inspect(&adapter, yaml)
 }
 
 #[test]

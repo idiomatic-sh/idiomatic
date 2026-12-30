@@ -1,7 +1,7 @@
 //! Iterative DML, `SET`, and `CREATE FUNCTION` dismantlers supporting `dismantle_stmt`.
 
-use super::dismantle::DismantleItem;
-use super::dismantle_type::dismantle_sql_option;
+use super::dismantle_item::DismantleItem;
+use super::dismantle_type;
 use sqlparser::ast::{
     CreateFunction, CreateFunctionBody, Delete, Expr, FromTable, FunctionReturnType, Insert, Merge,
     MergeAction, MergeInsertKind, MergeUpdateKind, OnConflictAction, OnInsert, OutputClause, Set,
@@ -233,7 +233,7 @@ pub(super) fn dismantle_create_function(func: CreateFunction, wl: &mut Vec<Disma
     }
     if let Some(opts) = func.options {
         for opt in opts {
-            dismantle_sql_option(opt, wl);
+            dismantle_type::dismantle_sql_option(opt, wl);
         }
     }
 }

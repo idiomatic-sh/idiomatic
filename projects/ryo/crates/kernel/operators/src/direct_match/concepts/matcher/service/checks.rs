@@ -1,28 +1,31 @@
 //! Out-of-line cold check and sub-span capture handlers kept off `exec_ops`'s hot L1i loop.
 
 use super::super::constants::UNRESOLVED_FI;
-use super::super::types::{
-    CachedDirectItem, Cand, CandMeta, CollectKeysBase, JoinIdx, MatchFlow, NodeStep, RegIdx,
-    SlotLookup, VmRun,
+use super::super::interface::MatcherServicePort;
+use super::super::schema::{
+    BoundSlotLookup, CandMeta, CollectKeysBase, JoinIdx, LiteralWordSet, MatchFlow, RegIdx,
+    TupleKeyBuf,
 };
-use super::{MatcherCore, local, sibling};
-use crate::direct_match::concepts::vm_ir::ops::{
-    DirectItemsGranularity, OpCheckData, RegexCheckData, SourceCheckData, VmTupleSetCheck,
+use super::super::types::{CachedDirectItem, Cand, NodeStep, VmRun};
+use super::{MatcherSessionService, OwnerItemPos, local};
+use crate::direct_match::concepts::program_ir::schema::{
+    AncCountQuery, AncKindsRef, BorrowedTextFact, DirectBoundNode, SlotAncCount,
 };
 use crate::direct_match::concepts::vm_ir::schema::{
-    AncScope, CapturePattern, CompiledFactTest, JoinTarget, LineExact, OpSpellingFilter, SlotTarget,
+    AncScope, CapturePattern, CompiledFactTest, JoinTarget, LineExact, OpSpellingFilter,
+    SlotTarget, SourceBytes,
 };
-use crate::direct_match::concepts::vm_ir::search::MatchedByteGroup;
-use crate::direct_match::schema::internal::{
-    self, AncCountQuery, AncKindsRef, DirectBoundNode, SlotAncCount,
+use crate::direct_match::concepts::vm_ops::schema::{
+    DirectItemsGranularity, OpCheckData, RegexCheckData, SourceCheckData, VmTupleSetCheck,
 };
 use crate::direct_match::schema::{BoundSlot, NodeIdentity};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{FactBytesMatch, NodeOperator};
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeOperator, SyntaxFactBytesView};
 use ryo_language::{ByteSpan, Count, Flag, NameText, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::MatchProperty;
+use std::str;
 
 /// Project span, identity, and field ordinal metadata from a VM register candidate.
 #[inline]
@@ -52,105 +55,55 @@ where
     }
 }
 
-/// Static ZST column codec for encoding tuple-set columns without runtime case-fold branches.
-trait TupleColCodec {
-    /// Encode `bytes` into `buf` with length-prefixed framing.
-    fn append(buf: &mut Vec<u8>, bytes: &[u8]) -> Result<(), WalkError>;
+/// Encode verbatim tuple-set column bytes into `buf`.
+#[inline]
+pub(super) fn append_tuple_col_exact(
+    buf: &mut TupleKeyBuf,
+    bytes: SourceBytes<'_>,
+) -> Result<(), WalkError> {
+    let Ok(len) = u32::try_from(bytes.0.len()) else {
+        return Err(WalkError::Library);
+    };
+    buf.0.push(0x01_u8);
+    buf.0.extend_from_slice(&len.to_le_bytes());
+    buf.0.extend_from_slice(bytes.0);
+    Ok(())
 }
 
-/// Encode tuple-set column bytes verbatim.
-struct ExactTupleCol;
-
-impl TupleColCodec for ExactTupleCol {
-    #[inline]
-    fn append(buf: &mut Vec<u8>, bytes: &[u8]) -> Result<(), WalkError> {
-        let Ok(len) = u32::try_from(bytes.len()) else {
+/// Encode lowercase tuple-set column bytes into `buf`.
+#[inline]
+pub(super) fn append_tuple_col_lower(
+    buf: &mut TupleKeyBuf,
+    bytes: SourceBytes<'_>,
+) -> Result<(), WalkError> {
+    if bytes.0.is_ascii() {
+        let Ok(len) = u32::try_from(bytes.0.len()) else {
             return Err(WalkError::Library);
         };
-        buf.push(0x01_u8);
-        buf.extend_from_slice(&len.to_le_bytes());
-        buf.extend_from_slice(bytes);
-        Ok(())
-    }
-}
-
-/// Encode tuple-set column bytes in lowercase.
-struct LowerTupleCol;
-
-impl LowerTupleCol {
-    /// Append the Unicode lowercase expansion of one scalar `ch` (at most 3 chars) to `buf`.
-    #[inline]
-    fn push_char_lowercase_utf8(ch: char, buf: &mut Vec<u8>) {
+        buf.0.push(0x01_u8);
+        buf.0.extend_from_slice(&len.to_le_bytes());
+        buf.0.extend(bytes.0.iter().map(u8::to_ascii_lowercase));
+    } else {
+        let Ok(text) = str::from_utf8(bytes.0) else {
+            return Err(WalkError::Library);
+        };
+        buf.0.push(0x01_u8);
+        let len_pos = buf.0.len();
+        buf.0.extend_from_slice(&0_u32.to_le_bytes());
+        let start = buf.0.len();
         let mut utf8_buf = [0_u8; 4];
-        for lc in ch.to_lowercase() {
-            buf.extend_from_slice(lc.encode_utf8(&mut utf8_buf).as_bytes());
+        for lc in text.chars().flat_map(char::to_lowercase) {
+            buf.0
+                .extend_from_slice(lc.encode_utf8(&mut utf8_buf).as_bytes());
+        }
+        let Ok(len) = u32::try_from(buf.0.len().saturating_sub(start)) else {
+            return Err(WalkError::Library);
+        };
+        if let Some(len_slot) = buf.0.get_mut(len_pos..start) {
+            len_slot.copy_from_slice(&len.to_le_bytes());
         }
     }
-}
-
-impl TupleColCodec for LowerTupleCol {
-    #[inline]
-    fn append(buf: &mut Vec<u8>, bytes: &[u8]) -> Result<(), WalkError> {
-        if bytes.is_ascii() {
-            let Ok(len) = u32::try_from(bytes.len()) else {
-                return Err(WalkError::Library);
-            };
-            buf.push(0x01_u8);
-            buf.extend_from_slice(&len.to_le_bytes());
-            buf.extend(bytes.iter().map(u8::to_ascii_lowercase));
-        } else {
-            let Ok(text) = std::str::from_utf8(bytes) else {
-                return Err(WalkError::Library);
-            };
-            buf.push(0x01_u8);
-            let len_pos = buf.len();
-            buf.extend_from_slice(&0_u32.to_le_bytes());
-            let start = buf.len();
-            for ch in text.chars() {
-                Self::push_char_lowercase_utf8(ch, buf);
-            }
-            let Ok(len) = u32::try_from(buf.len().saturating_sub(start)) else {
-                return Err(WalkError::Library);
-            };
-            if let Some(len_slot) = buf.get_mut(len_pos..start) {
-                len_slot.copy_from_slice(&len.to_le_bytes());
-            }
-        }
-        Ok(())
-    }
-}
-
-/// Read syntax fact `prop` from a previously bound capture node or token.
-#[inline]
-pub(super) fn read_bound_fact<T>(
-    session: &MatcherCore<'_, T>,
-    node: DirectBoundNode<T::Node>,
-    prop: SyntaxProperty,
-) -> Result<SyntaxValue, WalkError>
-where
-    T: SyntaxTreeServicePort,
-{
-    match node {
-        DirectBoundNode::Node(ast_node) => session.tree.fact(ast_node, prop),
-        DirectBoundNode::Token { owner, token } => session.tree.token_fact(owner, token, prop),
-        DirectBoundNode::Leaf => Ok(SyntaxValue::Absent),
-    }
-}
-
-/// Read syntax fact `prop` from a live VM register candidate.
-#[inline]
-pub(super) fn read_fact<T>(
-    session: &MatcherCore<'_, T>,
-    cand: Cand<T::Node>,
-    prop: SyntaxProperty,
-) -> Result<SyntaxValue, WalkError>
-where
-    T: SyntaxTreeServicePort,
-{
-    match cand {
-        Cand::Node { node, .. } => session.tree.fact(node, prop),
-        Cand::Token { owner, token, .. } => session.tree.token_fact(owner.node, token, prop),
-    }
+    Ok(())
 }
 
 /// Return `Flag::Raised` when `queries` contains at least one `ancestor_count` query for `slot`.
@@ -174,16 +127,38 @@ fn slot_bound_in_slice<Node>(inner_slots: &[BoundSlot<Node>], slot: Count) -> Fl
     Flag::Lowered
 }
 
-/// Borrowed execution stage for `checks.rs`.
-pub(super) struct ChecksStage<'m, S> {
-    /// Borrowed matcher session service.
-    pub(super) svc: &'m mut S,
-}
-
-impl<T> ChecksStage<'_, MatcherCore<'_, T>>
+impl<Owner, T> MatcherSessionService<'_, Owner, T>
 where
+    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
+    /// Read syntax fact `prop` from a previously bound capture node or token.
+    #[inline]
+    pub(super) fn read_bound_fact(
+        &self,
+        node: DirectBoundNode<T::Node>,
+        prop: SyntaxProperty,
+    ) -> Result<SyntaxValue, WalkError> {
+        match node {
+            DirectBoundNode::Node(ast_node) => self.tree.fact(ast_node, prop),
+            DirectBoundNode::Token { owner, token } => self.tree.token_fact(owner, token, prop),
+            DirectBoundNode::Leaf => Ok(SyntaxValue::Absent),
+        }
+    }
+
+    /// Read syntax fact `prop` from a live VM register candidate.
+    #[inline]
+    pub(super) fn read_fact(
+        &self,
+        cand: Cand<T::Node>,
+        prop: SyntaxProperty,
+    ) -> Result<SyntaxValue, WalkError> {
+        match cand {
+            Cand::Node { node, .. } => self.tree.fact(node, prop),
+            Cand::Token { owner, token, .. } => self.tree.token_fact(owner.node, token, prop),
+        }
+    }
+
     /// A borrowed fact reads the provider node alone. Missing values fail every comparison.
     #[inline]
     pub(super) fn test_borrowed(
@@ -191,13 +166,13 @@ where
         node: T::Node,
         test: &CompiledFactTest,
     ) -> Result<Flag, WalkError> {
-        Ok(self
-            .svc
-            .tree
-            .with_fact_bytes(node, test.property, |bytes| {
-                local::check_fact_test_bytes(bytes, test)
-            })?
-            .unwrap_or(Flag::Lowered))
+        let fact = self.tree.fact_bytes(node, test.property)?;
+        Ok(match SyntaxFactBytesView::from(&fact) {
+            SyntaxFactBytesView::Bytes(slice) => {
+                local::check_fact_test_bytes(SourceBytes(slice.into()), test)
+            }
+            SyntaxFactBytesView::Absent => Flag::Lowered,
+        })
     }
 
     /// Lazily resolve the zero-based field ordinal of `cand` within its enclosing parent.
@@ -210,8 +185,7 @@ where
         let parent = match cand {
             Cand::Token { fi, .. } | Cand::Node { fi, .. } if fi != UNRESOLVED_FI => return Ok(fi),
             Cand::Token { owner, pos, .. } => {
-                let location = super::sibling_items::SiblingItemsStage { svc: self.svc }
-                    .token_location(run, owner.node, pos)?;
+                let location = self.token_location(run, owner.node, pos)?;
                 return Ok(location.ordinal);
             }
             Cand::Node { .. } => {
@@ -226,21 +200,18 @@ where
                 parent.node
             }
         };
-        let sidx = super::sibling_items::SiblingItemsStage { svc: self.svc }
-            .ensure_direct_items_exact(run.step, parent, DirectItemsGranularity::NodesOnly);
-        let sibling::OwnerItemPos::Found { pos, .. } =
-            sibling::find_owner_item_pos(self.svc, sidx, cand)
-        else {
+        let sidx =
+            self.ensure_direct_items_exact(run.step, parent, DirectItemsGranularity::NodesOnly);
+        let OwnerItemPos::Found { pos, .. } = self.find_owner_item_pos(sidx, cand) else {
             return Ok(Count(0));
         };
         Ok(
             match self
-                .svc
                 .state
                 .direct_items
                 .slots
                 .get(sidx.0)
-                .and_then(|slot| slot.active.items.get(pos))
+                .and_then(|slot| slot.active.items.get(pos.0))
                 .copied()
             {
                 Some(CachedDirectItem::Node { idx, .. } | CachedDirectItem::Token { idx, .. }) => {
@@ -254,19 +225,19 @@ where
     /// Evaluate a disjunctive list of fact tests on register `reg` (out-of-line cold path).
     #[inline(never)]
     pub(super) fn check_fact_or_cold(
-        &mut self,
+        &self,
         reg: RegIdx,
         tests: &[CompiledFactTest],
     ) -> Result<Flag, WalkError> {
-        let cand = self.svc.state.reg(reg)?;
+        let cand = self.state.reg(reg)?;
         let mut any = Flag::Lowered;
         for test in tests {
             let matched = if let Cand::Node { node, .. } = cand
-                && internal::is_borrowed_text_fact(test.property) == Flag::Raised
+                && BorrowedTextFact::from(test.property).0 == Flag::Raised
             {
                 self.test_borrowed(node, test)?
             } else {
-                let val = read_fact(self.svc, cand, test.property)?;
+                let val = self.read_fact(cand, test.property)?;
                 local::check_fact_test(&val, test)
             };
             if matched == Flag::Raised {
@@ -288,10 +259,10 @@ where
         if matches!(data.allow, OpSpellingFilter::Impossible) {
             return Ok(Flag::Lowered);
         }
-        let Cand::Node { node, .. } = self.svc.state.reg(reg)? else {
+        let Cand::Node { node, .. } = self.state.reg(reg)? else {
             return Ok(Flag::Lowered);
         };
-        let NodeOperator::Present { span: op_span, .. } = self.svc.tree.operator(node) else {
+        let NodeOperator::Present { span: op_span, .. } = self.tree.operator(node) else {
             return Ok(Flag::Lowered);
         };
         let bytes = local::slice_of(run.step.source, op_span)?;
@@ -315,9 +286,9 @@ where
         reg: RegIdx,
         data: &SourceCheckData,
     ) -> Result<Flag, WalkError> {
-        let bytes = local::slice_of(run.step.source, self.svc.state.reg(reg)?.span())?;
+        let bytes = local::slice_of(run.step.source, self.state.reg(reg)?.span())?;
         for group in &data.allow {
-            if local::word_list_matches(group, bytes.0) == Flag::Lowered {
+            if local::word_list_matches(LiteralWordSet(group), bytes) == Flag::Lowered {
                 return Ok(Flag::Lowered);
             }
         }
@@ -339,7 +310,7 @@ where
         line_head: AncScope,
         exact: LineExact,
     ) -> Result<Flag, WalkError> {
-        let Ok(lo) = usize::try_from(self.svc.state.reg(reg)?.span().start.0) else {
+        let Ok(lo) = usize::try_from(self.state.reg(reg)?.span().start.0) else {
             return Err(WalkError::Library);
         };
         let starts = local::ensure_line_starts(run.step.source, run.step.line_starts);
@@ -350,9 +321,10 @@ where
             return Ok(Flag::Lowered);
         }
         if line_head == AncScope::Track {
-            let line_start = starts
-                .get(line.saturating_sub(1))
-                .map_or(0, |offset| offset.0);
+            let line_start = match starts.get(line.saturating_sub(1)) {
+                Some(offset) => offset.0,
+                None => 0,
+            };
             if !run
                 .step
                 .source
@@ -376,7 +348,7 @@ where
         reg: RegIdx,
         data: &RegexCheckData,
     ) -> Result<Flag, WalkError> {
-        let bytes = local::slice_of(run.step.source, self.svc.state.reg(reg)?.span())?;
+        let bytes = local::slice_of(run.step.source, self.state.reg(reg)?.span())?;
         Ok(
             if local::needles_ok(&data.needles, bytes) == Flag::Raised
                 && data
@@ -408,18 +380,18 @@ where
             .joins
             .get(usize::from(join_idx.0))
             .ok_or(WalkError::Library)?;
-        if let CollectKeysBase::Active(base) = self.svc.state.collect_keys_base
+        if let CollectKeysBase::Active(base) = self.state.collect_keys_base
             && let JoinTarget::Slot(other_slot) = join_test.other
             && !self
-                .svc
                 .state
                 .slots
+                .as_slice()
                 .get(base.0..)
                 .is_some_and(|inner| inner.iter().any(|bound| bound.slot == other_slot))
         {
             return Ok(Flag::Raised);
         }
-        let mut cand = self.svc.state.reg(self_reg)?;
+        let mut cand = self.state.reg(self_reg)?;
         if (join_test.self_prop == MatchProperty::FieldIndex
             || (matches!(join_test.other, JoinTarget::SelfCand)
                 && join_test.other_prop == MatchProperty::FieldIndex))
@@ -432,7 +404,7 @@ where
                 *fi = ordinal;
             }
         }
-        super::local_join::LocalJoinStage { svc: self.svc }.check_join(run, cand, join_test)
+        self.check_join(run, cand, join_test)
     }
 
     /// Record O(1) precomputed `ancestor_count` results for `slot` into the flat `anc_pool`.
@@ -444,7 +416,7 @@ where
         slot: Count,
         queries: &[AncCountQuery],
     ) -> Result<AncKindsRef, WalkError> {
-        let start_usize = self.svc.state.anc_pool.len();
+        let start_usize = self.state.anc_pool.len();
         let Ok(start) = u32::try_from(start_usize) else {
             return Err(WalkError::Library);
         };
@@ -470,12 +442,12 @@ where
                 return Err(WalkError::Library);
             };
             let base_count = self
-                .svc
                 .state
                 .anc_query_counts
                 .get(idx)
                 .copied()
-                .ok_or(WalkError::Library)?;
+                .ok_or(WalkError::Library)?
+                .0;
             let count = if let Some(owner_kind) = extra_token_owner_kind
                 && query.kinds.binary_search(&owner_kind).is_ok()
             {
@@ -483,15 +455,15 @@ where
             } else {
                 base_count
             };
-            self.svc.state.anc_pool.push(SlotAncCount {
+            self.state.anc_pool.push(SlotAncCount {
                 slot,
                 query_idx,
                 count,
             });
         }
-        let added = self.svc.state.anc_pool.len().saturating_sub(start_usize);
-        if self.svc.state.anc_pool.len() > self.svc.state.anc_pool_peak {
-            self.svc.state.anc_pool_peak = self.svc.state.anc_pool.len();
+        let added = self.state.anc_pool.len().saturating_sub(start_usize);
+        if self.state.anc_pool.len() > self.state.anc_pool_peak.0 {
+            self.state.anc_pool_peak = Count(self.state.anc_pool.len());
         }
         if added == 0 {
             return Ok(AncKindsRef::None);
@@ -511,19 +483,26 @@ where
         slot: SlotTarget,
         pattern: &CapturePattern,
     ) -> Result<MatchFlow, WalkError> {
-        let saved = self.svc.state.slots.len();
-        let saved_anc = self.svc.state.anc_pool.len();
+        let saved = self.state.slots.len();
+        let saved_anc = Count(self.state.anc_pool.len());
         let SlotTarget::Slot(slot_id) = slot else {
             let ok = match pattern {
                 CapturePattern::Whole => Flag::Raised,
                 CapturePattern::Group(regex) => {
-                    regex.is_match(local::slice_of(run.step.source, cand.span())?.0)
+                    if regex
+                        .0
+                        .is_match(local::slice_of(run.step.source, cand.span())?.0)
+                    {
+                        Flag::Raised
+                    } else {
+                        Flag::Lowered
+                    }
                 }
             };
             if ok == Flag::Lowered {
                 return Ok(MatchFlow::Continue);
             }
-            return super::dispatch::DispatchStage { svc: self.svc }.exec_ops(run, Count(pc.0 + 1));
+            return self.exec_ops(run, Count(pc.0 + 1));
         };
         let anc_ref = if !run.anc_count_queries.is_empty()
             && slot_needs_anc_count(run.anc_count_queries, slot_id) == Flag::Raised
@@ -536,37 +515,33 @@ where
             CapturePattern::Whole => {
                 let mut bound = local::make_bound_slot(slot_id, cand);
                 bound.anc_ref = anc_ref;
-                self.svc.state.slots.push(bound);
-                let flow_res =
-                    super::dispatch::DispatchStage { svc: self.svc }.exec_ops(run, Count(pc.0 + 1));
-                self.svc.state.truncate_slots(saved);
-                self.svc.state.unwind_anc_pool(saved_anc);
+                self.state.slots.push(bound);
+                let flow_res = self.exec_ops(run, Count(pc.0 + 1));
+                self.state.truncate_slots(saved);
+                self.state.unwind_anc_pool(saved_anc);
                 flow_res
             }
             CapturePattern::Group(regex) => {
                 let mut meta = cand_meta(cand);
-                for matched in
-                    regex.primary_captures_iter(local::slice_of(run.step.source, meta.span)?.0)
+                let target_group = if regex.0.captures_len() > 1 { 1 } else { 0 };
+                for cap in regex
+                    .0
+                    .captures_iter(local::slice_of(run.step.source, meta.span)?.0)
                 {
-                    let MatchedByteGroup::Matched {
-                        start: group_start,
-                        end: group_end,
-                        ..
-                    } = matched
-                    else {
+                    let Some(found) = cap.get(target_group) else {
                         continue;
                     };
-                    let Ok(start_off) = u32::try_from(group_start) else {
+                    let Ok(start_off) = u32::try_from(found.start()) else {
                         return Err(WalkError::Library);
                     };
-                    let Ok(end_off) = u32::try_from(group_end) else {
+                    let Ok(end_off) = u32::try_from(found.end()) else {
                         return Err(WalkError::Library);
                     };
                     if meta.fi == UNRESOLVED_FI && run.indexed_slots.binary_search(&slot_id).is_ok()
                     {
                         meta.fi = self.resolve_field_index(run, cand)?;
                     }
-                    self.svc.state.slots.push(BoundSlot {
+                    self.state.slots.push(BoundSlot {
                         slot: slot_id,
                         id: meta.id,
                         start: Offset(meta.span.start.0 + start_off),
@@ -575,43 +550,38 @@ where
                         node: DirectBoundNode::Leaf,
                         anc_ref,
                     });
-                    let flow_res = super::dispatch::DispatchStage { svc: self.svc }
-                        .exec_ops(run, Count(pc.0 + 1));
-                    self.svc.state.truncate_slots(saved);
+                    let flow_res = self.exec_ops(run, Count(pc.0 + 1));
+                    self.state.truncate_slots(saved);
                     if flow_res? == MatchFlow::Stop {
-                        self.svc.state.unwind_anc_pool(saved_anc);
+                        self.state.unwind_anc_pool(saved_anc);
                         return Ok(MatchFlow::Stop);
                     }
                 }
-                self.svc.state.unwind_anc_pool(saved_anc);
+                self.state.unwind_anc_pool(saved_anc);
                 Ok(MatchFlow::Continue)
             }
         }
     }
 
-    /// Append one fact-typed column value into `self.svc.state.tuple_buf`, returning `Flag::Lowered` if absent.
-    fn append_tuple_fact_col<C>(
+    /// Append one verbatim fact-typed column value into `self.state.tuple_buf`.
+    fn append_tuple_fact_col_exact(
         &mut self,
         bound: BoundSlot<T::Node>,
         prop: SyntaxProperty,
-    ) -> Result<Flag, WalkError>
-    where
-        C: TupleColCodec,
-    {
+    ) -> Result<Flag, WalkError> {
         if let DirectBoundNode::Node(node) = bound.node
-            && internal::is_borrowed_text_fact(prop) == Flag::Raised
+            && BorrowedTextFact::from(prop).0 == Flag::Raised
         {
-            let mut status: Result<(), WalkError> = Ok(());
-            let found = self.svc.tree.with_fact_bytes(node, prop, |bytes| {
-                status = C::append(&mut self.svc.state.tuple_buf, bytes);
-            })?;
-            status?;
-            return Ok(match found {
-                FactBytesMatch::Found(()) => Flag::Raised,
-                FactBytesMatch::Absent => Flag::Lowered,
-            });
+            let fact = self.tree.fact_bytes(node, prop)?;
+            return match SyntaxFactBytesView::from(&fact) {
+                SyntaxFactBytesView::Bytes(slice) => {
+                    append_tuple_col_exact(&mut self.state.tuple_buf, SourceBytes(slice.into()))?;
+                    Ok(Flag::Raised)
+                }
+                SyntaxFactBytesView::Absent => Ok(Flag::Lowered),
+            };
         }
-        let val = read_bound_fact(self.svc, bound.node, prop)?;
+        let val = self.read_bound_fact(bound.node, prop)?;
         let bytes_opt = match &val {
             SyntaxValue::Text(text) => Some(text.as_bytes()),
             SyntaxValue::BindingState(state) => Some(NameText::from(*state).0.as_bytes()),
@@ -626,7 +596,44 @@ where
         let Some(bytes) = bytes_opt else {
             return Ok(Flag::Lowered);
         };
-        C::append(&mut self.svc.state.tuple_buf, bytes)?;
+        append_tuple_col_exact(&mut self.state.tuple_buf, SourceBytes(bytes))?;
+        Ok(Flag::Raised)
+    }
+
+    /// Append one lowercased fact-typed column value into `self.state.tuple_buf`.
+    fn append_tuple_fact_col_lower(
+        &mut self,
+        bound: BoundSlot<T::Node>,
+        prop: SyntaxProperty,
+    ) -> Result<Flag, WalkError> {
+        if let DirectBoundNode::Node(node) = bound.node
+            && BorrowedTextFact::from(prop).0 == Flag::Raised
+        {
+            let fact = self.tree.fact_bytes(node, prop)?;
+            return match SyntaxFactBytesView::from(&fact) {
+                SyntaxFactBytesView::Bytes(slice) => {
+                    append_tuple_col_lower(&mut self.state.tuple_buf, SourceBytes(slice.into()))?;
+                    Ok(Flag::Raised)
+                }
+                SyntaxFactBytesView::Absent => Ok(Flag::Lowered),
+            };
+        }
+        let val = self.read_bound_fact(bound.node, prop)?;
+        let bytes_opt = match &val {
+            SyntaxValue::Text(text) => Some(text.as_bytes()),
+            SyntaxValue::BindingState(state) => Some(NameText::from(*state).0.as_bytes()),
+            SyntaxValue::BindingAccess(access) => Some(NameText::from(*access).0.as_bytes()),
+            SyntaxValue::PatternStatus(status) => Some(NameText::from(*status).0.as_bytes()),
+            SyntaxValue::Absent
+            | SyntaxValue::Number(_)
+            | SyntaxValue::Expression(_)
+            | SyntaxValue::FloatOrder { .. }
+            | SyntaxValue::Items(_) => None,
+        };
+        let Some(bytes) = bytes_opt else {
+            return Ok(Flag::Lowered);
+        };
+        append_tuple_col_lower(&mut self.state.tuple_buf, SourceBytes(bytes))?;
         Ok(Flag::Raised)
     }
 
@@ -637,8 +644,8 @@ where
         run: &mut VmRun<'_, '_, T::Node>,
         check: &VmTupleSetCheck,
     ) -> Result<Flag, WalkError> {
-        if let CollectKeysBase::Active(base) = self.svc.state.collect_keys_base {
-            let Some(inner) = self.svc.state.slots.get(base.0..) else {
+        if let CollectKeysBase::Active(base) = self.state.collect_keys_base {
+            let Some(inner) = self.state.slots.as_slice().get(base.0..) else {
                 return Err(WalkError::Library);
             };
             for col in &check.cols {
@@ -647,10 +654,10 @@ where
                 }
             }
         }
-        self.svc.state.clear_tuple_buf();
+        self.state.clear_tuple_buf();
         let mut defined = Flag::Raised;
         for col in &check.cols {
-            let SlotLookup::Found(bound) = self.svc.state.find_latest_slot(col.slot) else {
+            let BoundSlotLookup::Found(bound) = self.state.find_latest_slot(col.slot) else {
                 defined = Flag::Lowered;
                 break;
             };
@@ -662,16 +669,16 @@ where
                     };
                     let bytes = local::slice_of(run.step.source, span)?;
                     if col.lower == Flag::Raised {
-                        LowerTupleCol::append(&mut self.svc.state.tuple_buf, bytes.0)?;
+                        append_tuple_col_lower(&mut self.state.tuple_buf, bytes)?;
                     } else {
-                        ExactTupleCol::append(&mut self.svc.state.tuple_buf, bytes.0)?;
+                        append_tuple_col_exact(&mut self.state.tuple_buf, bytes)?;
                     }
                 }
                 MatchProperty::Fact(prop) => {
                     let ok = if col.lower == Flag::Raised {
-                        self.append_tuple_fact_col::<LowerTupleCol>(bound, prop)?
+                        self.append_tuple_fact_col_lower(bound, prop)?
                     } else {
-                        self.append_tuple_fact_col::<ExactTupleCol>(bound, prop)?
+                        self.append_tuple_fact_col_exact(bound, prop)?
                     };
                     if ok == Flag::Lowered {
                         defined = Flag::Lowered;
@@ -698,7 +705,7 @@ where
         let ok = if defined == Flag::Lowered {
             Flag::Lowered
         } else {
-            let present = check.set.contains(self.svc.state.tuple_buf.as_slice());
+            let present = check.set.contains(self.state.tuple_buf.0.as_slice());
             let want = check.negated == Flag::Lowered;
             if present == want {
                 Flag::Raised

@@ -4,12 +4,13 @@ use crate::composition::{self, FixtureProvider};
 use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
 use ryo_language::Flag;
+use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort as _;
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use ryo_operators::direct_match::concepts::{
     compiler, decision_dag, evaluator, flow_reachability, matcher, screener, token_roots,
 };
-use ryo_operators::direct_match::schema::{FileContext, SourceBytes};
+use ryo_operators::direct_match::schema::FileContext;
 use ryo_operators::walk_runner;
 use ryo_operators::walk_runner::interface::WalkRunnerServicePort as _;
 use std::hint;
@@ -44,7 +45,7 @@ fn measure_walk_runner() {
             &mut scratch,
             &program,
             FileContext::from("sample.rs"),
-            SourceBytes::from(source.as_bytes()),
+            ByteSlice::from(source.as_bytes()),
         ),
         Flag::Raised
     );
@@ -56,7 +57,7 @@ fn measure_walk_runner() {
             &mut scratch,
             hint::black_box(&program),
             FileContext::from("sample.rs"),
-            SourceBytes::from(source.as_bytes()),
+            ByteSlice::from(source.as_bytes()),
         ));
         assert_eq!(admitted, Flag::Raised);
     }

@@ -1,31 +1,28 @@
 //! Pure Rowan child-context, traversal metadata, boundary-guard, and scratch-reset helpers.
 
 use super::super::constants::{
-    BOM, FRONTMATTER_FENCE, POINT_BINDINGS, POINT_BUILD_GREEN, POINT_COMMENTS, POINT_DIRECTIVES,
-    POINT_LEX, POINT_PARSE, POINT_STORAGE, REPAIRED_SOFT_CAP, SHEBANG_PREFIX,
+    BOM, FRONTMATTER_FENCE, POINT_BINDINGS, POINT_CAPABILITIES, POINT_COMMENTS, POINT_DIRECTIVES,
+    POINT_PARSE, POINT_PROVIDER_IDENTITY, POINT_STORAGE, REPAIRED_SOFT_CAP, SHEBANG_PREFIX,
 };
 use super::super::schemas;
 use super::super::types::{
-    FrameLeave, FrontmatterBoundary, GreenView, NodePosition, ParentShape, QualifiedSpanKey,
-    QualifiedText, RaNode, RaTreeStorage, SeparatorIndex,
+    FrameLeave, FrontmatterBoundary, GreenChild, GreenView, NodePosition, ParentShape,
+    QualifiedLookup, QualifiedSpanKey, QualifiedText, RaNode, RaTreeStorage, SeparatorIndex,
 };
 use super::{decorations, expressions, literals, qualified};
-use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::fields::types::SiblingContext;
-use crate::domain::labels::types::{Closing, Field, Following, Precedence};
+use crate::domain::labels::types::{Closing, Following, Precedence};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind, LexemeText};
 use core::cell::OnceCell;
-use ra_ap_parser::{LexedStr, Output, StrStep};
-use ra_ap_syntax::{NodeOrToken, Parse, SyntaxKind, SyntaxNode, SyntaxTreeBuilder, TextSize};
+use ra_ap_parser::LexedStr;
+use ra_ap_syntax::{Edition, NodeOrToken, SyntaxKind};
 use rustc_hash::FxHashMap;
 use ryo_language::author::types::{ByteSlice, ValidatedSource};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_language::walk::concepts::syntax_tree::schema::{
-    FactBytesMatch, KindMask, NodeFacts, SiblingEdges,
-};
-use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, NodeFacts, SiblingEdges};
+use ryo_language::{
     BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
@@ -39,12 +36,12 @@ use std::borrow::Cow;
 pub(in super::super) enum RaTreePoint {
     /// Allocate worker-local storage.
     Storage,
-    /// Lex source bytes via `ra_ap_parser::LexedStr`.
-    Lex,
-    /// Parse grammar events via `ra_ap_parser::TopEntryPoint`.
+    /// Build immutable provider capabilities contract.
+    Capabilities,
+    /// Query behavioral provider identity digest.
+    ProviderIdentity,
+    /// Parse source into immutable Rowan `GreenNode` via `ra_ap_syntax::SourceFile::parse`.
     Parse,
-    /// Construct immutable Rowan `GreenNode` without `RedNode` shadow copies.
-    BuildGreen,
     /// Lazily materialize file comments on demand.
     Comments,
     /// Lazily resolve intra-file lexical scopes and binding facts on demand.
@@ -57,9 +54,9 @@ impl From<RaTreePoint> for PointName {
     fn from(point: RaTreePoint) -> Self {
         match point {
             RaTreePoint::Storage => POINT_STORAGE.into(),
-            RaTreePoint::Lex => POINT_LEX.into(),
+            RaTreePoint::Capabilities => POINT_CAPABILITIES.into(),
+            RaTreePoint::ProviderIdentity => POINT_PROVIDER_IDENTITY.into(),
             RaTreePoint::Parse => POINT_PARSE.into(),
-            RaTreePoint::BuildGreen => POINT_BUILD_GREEN.into(),
             RaTreePoint::Comments => POINT_COMMENTS.into(),
             RaTreePoint::Bindings => POINT_BINDINGS.into(),
             RaTreePoint::Directives => POINT_DIRECTIVES.into(),
@@ -223,22 +220,24 @@ impl<'ast> WalkFrameMeta<'ast> {
 }
 
 /// Immutable capability contract for the Rust `ra_ap_syntax` adapter.
-pub(in super::super) fn capabilities(fields: &impl FieldsServicePort) -> ProviderCapabilities {
+pub(in super::super) fn capabilities(
+    multi_valued_fields: MultiValuedFields,
+) -> ProviderCapabilities {
     let supported_properties = SyntaxPropertyMask::ALL
-        .without(SyntaxProperty::NumericExact)
-        .without(SyntaxProperty::StaticName)
-        .without(SyntaxProperty::BindingTarget)
-        .without(SyntaxProperty::ConstantKey)
-        .without(SyntaxProperty::FlowReachable)
-        .without(SyntaxProperty::FlowImplicitReturn)
-        .without(SyntaxProperty::FlowPath)
-        .without(SyntaxProperty::PatternStatus)
-        .without(SyntaxProperty::PatternFlags)
-        .without(SyntaxProperty::PatternCharacter)
-        .without(SyntaxProperty::PatternClass)
-        .without(SyntaxProperty::PatternReference)
-        .without(SyntaxProperty::PatternSequence)
-        .without(SyntaxProperty::PatternIssue);
+        - SyntaxProperty::NumericExact
+        - SyntaxProperty::StaticName
+        - SyntaxProperty::BindingTarget
+        - SyntaxProperty::ConstantKey
+        - SyntaxProperty::FlowReachable
+        - SyntaxProperty::FlowImplicitReturn
+        - SyntaxProperty::FlowPath
+        - SyntaxProperty::PatternStatus
+        - SyntaxProperty::PatternFlags
+        - SyntaxProperty::PatternCharacter
+        - SyntaxProperty::PatternClass
+        - SyntaxProperty::PatternReference
+        - SyntaxProperty::PatternSequence
+        - SyntaxProperty::PatternIssue;
     let token_properties = [
         SyntaxProperty::NumericValue,
         SyntaxProperty::NumericOrder,
@@ -252,22 +251,6 @@ pub(in super::super) fn capabilities(fields: &impl FieldsServicePort) -> Provide
     ]
     .into_iter()
     .collect();
-    let mut multi_valued_fields = MultiValuedFields::EMPTY;
-    for field in [
-        Field::Attrs,
-        Field::Items,
-        Field::Statements,
-        Field::Fields,
-        Field::Variants,
-        Field::Params,
-        Field::Args,
-        Field::Arms,
-        Field::Bounds,
-        Field::Predicates,
-        Field::UseTree,
-    ] {
-        multi_valued_fields.insert(fields.field_bits(field));
-    }
     ProviderCapabilities {
         supported_properties,
         token_properties,
@@ -461,21 +444,6 @@ pub(in super::super) fn has_malformed_frontmatter_boundary(
     }
 }
 
-/// Outcome of assembling a Rowan `GreenNode` from `LexedStr` + `Output`.
-pub(in super::super) enum GreenBuildOutcome {
-    /// Parser failed to consume the token stream completely.
-    Incomplete,
-    /// Lexer or parser recorded at least one syntax diagnostic.
-    Rejected,
-    /// Complete syntax tree ready for zero-copy traversal.
-    Ready {
-        /// Completed Rowan parse tree.
-        parsed: Parse<SyntaxNode>,
-        /// Bitmask of lexical token kinds seen while interspersing trivia.
-        token_kinds: KindMask,
-    },
-}
-
 /// Byte end offset of `node` accounting for optional root BOM.
 #[inline]
 pub(in super::super) fn node_end(node: RaNode<'_>, bom: Offset) -> Offset {
@@ -517,6 +485,30 @@ pub(in super::super) const fn is_binding_property(property: SyntaxProperty) -> F
     }
 }
 
+/// Borrow a lazily resolved `SyntaxProperty::QualifiedName` from `cache` for path nodes.
+pub(in super::super) fn lookup_qualified_str<'a>(
+    root: GreenView<'_>,
+    bom: Offset,
+    cache: &'a OnceCell<FxHashMap<QualifiedSpanKey, QualifiedText>>,
+    node: RaNode<'_>,
+) -> QualifiedLookup<'a> {
+    if !matches!(
+        schemas::raw_kind(node.green.0.kind().0),
+        SyntaxKind::PATH_EXPR | SyntaxKind::PATH_TYPE | SyntaxKind::PATH
+    ) {
+        return QualifiedLookup::Absent;
+    }
+    let map = cache.get_or_init(|| qualified::collect_qualified_names(root, bom));
+    let span = QualifiedSpanKey {
+        start: node.start,
+        end: node_end(node, bom),
+    };
+    match map.get(&span) {
+        Some(text) => QualifiedLookup::Found(LexemeText(text.0.as_ref())),
+        None => QualifiedLookup::Absent,
+    }
+}
+
 /// Resolve `SyntaxProperty::QualifiedName` lazily for path nodes.
 pub(in super::super) fn lookup_qualified(
     root: GreenView<'_>,
@@ -524,44 +516,10 @@ pub(in super::super) fn lookup_qualified(
     cache: &OnceCell<FxHashMap<QualifiedSpanKey, QualifiedText>>,
     node: RaNode<'_>,
 ) -> SyntaxValue {
-    if !matches!(
-        schemas::raw_kind(node.green.0.kind().0),
-        SyntaxKind::PATH_EXPR | SyntaxKind::PATH_TYPE | SyntaxKind::PATH
-    ) {
-        return SyntaxValue::Absent;
+    match lookup_qualified_str(root, bom, cache, node) {
+        QualifiedLookup::Found(text) => SyntaxValue::Text(text.0.into()),
+        QualifiedLookup::Absent => SyntaxValue::Absent,
     }
-    let map = cache.get_or_init(|| qualified::collect_qualified_names(root, bom));
-    let span = QualifiedSpanKey {
-        start: node.start,
-        end: node_end(node, bom),
-    };
-    map.get(&span).map_or(SyntaxValue::Absent, |text| {
-        SyntaxValue::Text(text.0.as_ref().into())
-    })
-}
-
-/// Inspect `SyntaxProperty::QualifiedName` lazily as borrowed UTF-8 bytes without heap allocation.
-pub(in super::super) fn with_qualified_bytes<R>(
-    root: GreenView<'_>,
-    bom: Offset,
-    cache: &OnceCell<FxHashMap<QualifiedSpanKey, QualifiedText>>,
-    node: RaNode<'_>,
-    mut inspect: impl FnMut(&[u8]) -> R,
-) -> FactBytesMatch<R> {
-    if !matches!(
-        schemas::raw_kind(node.green.0.kind().0),
-        SyntaxKind::PATH_EXPR | SyntaxKind::PATH_TYPE | SyntaxKind::PATH
-    ) {
-        return FactBytesMatch::Absent;
-    }
-    let map = cache.get_or_init(|| qualified::collect_qualified_names(root, bom));
-    let span = QualifiedSpanKey {
-        start: node.start,
-        end: node_end(node, bom),
-    };
-    map.get(&span).map_or(FactBytesMatch::Absent, |text| {
-        FactBytesMatch::Found(inspect(text.0.as_bytes()))
-    })
 }
 
 /// Starting byte cursor for direct children of `parent`.
@@ -618,11 +576,11 @@ fn validate_utf8_boundaries(
 /// Repair UTF-8 into `storage` when needed and validate frontmatter boundaries.
 pub(in super::super) fn prepare_source<'a>(
     source: ByteSlice<'a>,
+    valid: &ValidatedSource<'a>,
     storage: &mut RaTreeStorage,
 ) -> Result<RepairedInput<'a>, WalkError> {
     let bytes = <&[u8]>::from(source);
-    let valid = ValidatedSource::from(source);
-    match schemas::repaired(&valid, Count::from(bytes.len())).0 {
+    match schemas::repaired(valid, Count::from(bytes.len())).0 {
         Cow::Borrowed(text) => match validate_utf8_boundaries(LexemeText(text))? {
             Ok(bom) => Ok(RepairedInput::Borrowed {
                 full: LexemeText(text),
@@ -666,15 +624,11 @@ pub(in super::super) enum NestingCheck {
     ExceededAt(ByteSpan),
 }
 
-/// Check weighted lexed delimiter nesting cost in `O(T)` before calling recursive-descent `ra_ap_parser`.
+/// Check weighted delimiter nesting cost in `O(T)` before calling recursive-descent `ra_ap_parser`.
 pub(in super::super) fn check_delimiter_nesting(
     source: LexemeText<'_>,
-    lexed: &LexedStr<'_>,
     bom: Offset,
 ) -> NestingCheck {
-    if lexed.len().saturating_mul(BRACE_NESTING_WEIGHT) <= MAX_DELIMITER_NESTING_COST {
-        return NestingCheck::Safe;
-    }
     let bytes = source.0.as_bytes();
     if bytes.len().saturating_mul(BRACE_NESTING_WEIGHT) <= MAX_DELIMITER_NESTING_COST {
         return NestingCheck::Safe;
@@ -690,6 +644,10 @@ pub(in super::super) fn check_delimiter_nesting(
     if max_possible_cost <= MAX_DELIMITER_NESTING_COST {
         return NestingCheck::Safe;
     }
+    let lexed = LexedStr::new(Edition::CURRENT, source.0);
+    if lexed.len().saturating_mul(BRACE_NESTING_WEIGHT) <= MAX_DELIMITER_NESTING_COST {
+        return NestingCheck::Safe;
+    }
     let mut cost = 0_usize;
     let bom_bytes = u32::from(bom);
     for idx in 0_usize..lexed.len() {
@@ -702,9 +660,7 @@ pub(in super::super) fn check_delimiter_nesting(
         if delta > 0_usize {
             cost = cost.saturating_add(delta);
             if cost > MAX_DELIMITER_NESTING_COST {
-                let start = u32::try_from(lexed.text_start(idx))
-                    .unwrap_or(u32::MAX)
-                    .saturating_add(bom_bytes);
+                let start = schemas::usize_to_u32(lexed.text_start(idx)).saturating_add(bom_bytes);
                 let end = start.saturating_add(1_u32);
                 return NestingCheck::ExceededAt(ByteSpan {
                     start: Offset::from(start),
@@ -723,35 +679,21 @@ pub(in super::super) fn check_delimiter_nesting(
     NestingCheck::Safe
 }
 
-/// Assemble a Rowan `GreenNode` and lexical `KindMask` from `lexed` and `output`.
-pub(in super::super) fn build_green(lexed: &LexedStr<'_>, output: &Output) -> GreenBuildOutcome {
-    let mut builder = SyntaxTreeBuilder::default();
-    let mut has_error = lexed.errors().next().is_some();
+/// Lazily collect the exact lexical token-kind bitset over a borrowed Rowan green tree.
+pub(in super::super) fn collect_token_kinds(root: GreenView<'_>) -> KindMask {
     let mut kinds = KindMask::EMPTY;
-    let complete = lexed.intersperse_trivia(output, &mut |step| match step {
-        StrStep::Token { kind, text: lexeme } => {
-            kinds.extend([syntax_types::kind_bits(schemas::kind_of(kind))]);
-            builder.token(kind, lexeme);
-        }
-        StrStep::Enter { kind } => builder.start_node(kind),
-        StrStep::Exit => builder.finish_node(),
-        StrStep::Error { msg, pos } => {
-            has_error = true;
-            builder.error(
-                msg.to_owned(),
-                TextSize::new(u32::try_from(pos).unwrap_or(u32::MAX)),
-            );
-        }
-    });
-    let parsed = builder.finish();
-    if !complete {
-        GreenBuildOutcome::Incomplete
-    } else if has_error {
-        GreenBuildOutcome::Rejected
-    } else {
-        GreenBuildOutcome::Ready {
-            parsed,
-            token_kinds: kinds,
+    let mut stack = vec![schemas::green_children(root)];
+    while let Some(iter) = stack.last_mut() {
+        let Some(child) = iter.next() else {
+            drop(stack.pop());
+            continue;
+        };
+        match child {
+            GreenChild::Node { green, .. } => stack.push(schemas::green_children(green)),
+            GreenChild::Token { kind, .. } => {
+                kinds.extend([syntax_types::kind_bits(schemas::kind_of(kind))]);
+            }
         }
     }
+    kinds
 }

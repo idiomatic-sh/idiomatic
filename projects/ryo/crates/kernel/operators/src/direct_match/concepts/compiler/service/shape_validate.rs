@@ -1,14 +1,18 @@
 //! Structural shape capture validation and dependency-preserving edge ordering.
 
-use super::super::types::SlotCapabilityDomain;
-use super::super::types::local::{EdgeSlot, ValidateEdgeKey};
 use super::classify;
+use crate::direct_match::concepts::compiler_shape::constants::RETAIN_CAP_MEDIUM;
+use crate::direct_match::concepts::compiler_shape::schema::{
+    EdgeOwnerReq, EdgeSlot, EdgeTopoState, FrameFieldKey, ShapeRowCardinality, SlotProducer,
+    ValidateEdgeKey, ValidateFrame, ValidateState,
+};
+use crate::direct_match::concepts::compiler_shape::types::SlotCapabilityDomain;
+use crate::direct_match::concepts::program_ir::schema::{CompiledEdge, CompiledShape};
 use crate::direct_match::concepts::vm_ir::schema::CapturePattern;
 use crate::direct_match::errors::DirectCompileError;
-use crate::direct_match::schema::internal::{CompiledEdge, CompiledShape};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
-use ryo_language::{FieldCode, Flag, KindBits, SyntaxProperty};
+use ryo_language::{Count, Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, EdgeKey, EdgePath, MatchElement, MatchProperty, Navigation, Seal, StructuralMatch,
     WrapperField,
@@ -16,7 +20,6 @@ use ryo_plan::pattern_plan::types::{
 use ryo_relations::description::types::{
     FieldMultiplicity, MultiValuedFields, PropertySupport, ProviderCapabilities, SyntaxPropertyMask,
 };
-use ryo_table::table::types::Count;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::mem;
@@ -87,7 +90,7 @@ pub(super) fn require_property_supported(
     supported: SyntaxPropertyMask,
     property: SyntaxProperty,
 ) -> Result<(), DirectCompileError> {
-    if supported.support(property) == PropertySupport::Unsupported {
+    if supported[property] == PropertySupport::Unsupported {
         return Err(DirectCompileError::UnsupportedProperty(property));
     }
     Ok(())
@@ -123,15 +126,6 @@ pub(super) fn require_element_property_supported(
 ) -> Result<(), DirectCompileError> {
     let domain = classify_element_domain(element, kinds, node_kinds);
     require_domain_property_supported(capabilities, domain, property)
-}
-
-/// Upper bound on capture rows emitted by a lowered structural subtree for one matched owner.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RowCardinality {
-    /// Produces at most one binding row per matched element.
-    AtMostOne,
-    /// May produce multiple binding rows per matched element.
-    Unbounded,
 }
 
 /// Returns [`Flag::Raised`] if `shape` positively binds at least one capture outside `key_only`.
@@ -206,15 +200,14 @@ fn edge_fans_out(edge: &CompiledEdge, multi_valued_fields: MultiValuedFields) ->
     match &edge.through {
         EdgePath::Direct | EdgePath::Outside(_) => {}
         EdgePath::Through(wrapper) => {
-            through_fans_out =
-                multi_valued_fields.multiplicity(wrapper.field) == FieldMultiplicity::Multiple;
+            through_fans_out = multi_valued_fields[wrapper.field] == FieldMultiplicity::Multiple;
         }
         EdgePath::ThroughAny(branches) => {
             for wrapper in branches {
                 let multi = match wrapper.field {
                     WrapperField::Any => true,
                     WrapperField::Field(field) => {
-                        multi_valued_fields.multiplicity(field) == FieldMultiplicity::Multiple
+                        multi_valued_fields[field] == FieldMultiplicity::Multiple
                     }
                 };
                 if multi {
@@ -227,7 +220,7 @@ fn edge_fans_out(edge: &CompiledEdge, multi_valued_fields: MultiValuedFields) ->
     let is_multi_field = matches!(
         edge.navigation,
         Navigation::Field(field)
-            if multi_valued_fields.multiplicity(field) == FieldMultiplicity::Multiple
+            if multi_valued_fields[field] == FieldMultiplicity::Multiple
     );
     let fans = matches!(
         edge.navigation,
@@ -241,180 +234,152 @@ fn edge_fans_out(edge: &CompiledEdge, multi_valued_fields: MultiValuedFields) ->
     if fans { Flag::Raised } else { Flag::Lowered }
 }
 
-/// Active stack frame for iterative structural shape validation.
-struct ValidateFrame<'a> {
-    /// Compiled shape currently being validated.
-    shape: &'a CompiledShape,
-    /// Next outgoing edge index to validate.
-    edge_idx: usize,
-    /// Unique identifier for keying per-frame streaming field checks.
-    frame_id: usize,
-    /// Accumulated upper-bound row cardinality for `shape`.
-    cardinality: RowCardinality,
-    /// Whether `shape` exports any non-key-only capture slot.
-    has_exported_cap: Flag,
-    /// Count of unbounded unkeyed streaming axes seen on `shape`.
-    unbounded_axes: usize,
-    /// Saved undo-log length for `seen` before descending into the current edge.
-    child_seen_save: usize,
-    /// Saved undo-log length for `avail` before descending into the current edge.
-    child_avail_save: usize,
-}
-
-/// Single-pass iterative validator verifying capture uniqueness, edge keys, and bounded scans.
-struct ShapeValidator<'a> {
-    /// Currently live bound slots along active binding paths.
-    seen: &'a mut BTreeSet<Count>,
-    /// Undo log of insertions into `seen` for non-binding branch rollback.
-    seen_log: Vec<Count>,
-    /// Maps each live bound slot to its index in `seen_log` for O(1) subtree-binding checks.
-    bound_at_idx: FxHashMap<Count, usize>,
-    /// Slots available as keyed-edge owners at the current traversal point.
-    avail: BTreeSet<Count>,
-    /// Undo log of insertions into `avail` for non-binding branch rollback.
-    avail_log: Vec<Count>,
-    /// Streaming single-valued field axes already used per frame.
-    streaming_fields: FxHashSet<(usize, FieldCode)>,
-    /// Grammar field multiplicity metadata.
-    multi_valued_fields: MultiValuedFields,
-    /// Key-only capture slots that do not export rows.
-    key_only: &'a FxHashSet<Count>,
-    /// Monotonic frame identifier counter.
-    next_frame_id: usize,
-}
-
-impl<'a> ShapeValidator<'a> {
-    /// Creates a validator initialized with caller-owned `seen` and metadata.
-    fn new(
-        seen: &'a mut BTreeSet<Count>,
-        multi_valued_fields: MultiValuedFields,
-        key_only: &'a FxHashSet<Count>,
-    ) -> Self {
-        Self {
-            seen,
-            seen_log: Vec::with_capacity(8),
-            bound_at_idx: FxHashMap::default(),
-            avail: BTreeSet::new(),
-            avail_log: Vec::with_capacity(8),
-            streaming_fields: FxHashSet::default(),
-            multi_valued_fields,
-            key_only,
-            next_frame_id: 0,
+/// Registers a shape's capture binding and pushes its validation frame onto `state.stack`.
+pub(super) fn enter_validate_frame<'s>(
+    state: &mut ValidateState<'s>,
+    shape: &'s CompiledShape,
+    key_only: &FxHashSet<Count>,
+) -> Result<(), DirectCompileError> {
+    let frame_id = state.next_frame_id;
+    state.next_frame_id.0 += 1;
+    let slot = match shape.capture {
+        CaptureMode::Project => Some(Count(0)),
+        CaptureMode::Operand(Count(0)) | CaptureMode::KeyOnly(Count(0)) => {
+            return Err(DirectCompileError::InvalidCapture);
         }
-    }
-
-    /// Registers a shape's capture binding and initializes its validation frame.
-    fn enter_frame<'s>(
-        &mut self,
-        shape: &'s CompiledShape,
-    ) -> Result<ValidateFrame<'s>, DirectCompileError> {
-        let frame_id = self.next_frame_id;
-        self.next_frame_id += 1;
-        let slot = match shape.capture {
-            CaptureMode::Project => Some(Count(0)),
-            CaptureMode::Operand(Count(0)) | CaptureMode::KeyOnly(Count(0)) => {
+        CaptureMode::Operand(operand) | CaptureMode::KeyOnly(operand) => Some(operand),
+        CaptureMode::Local => None,
+    };
+    let has_exported_cap = match slot {
+        Some(bound_slot) => {
+            if !state.seen.insert(bound_slot) {
                 return Err(DirectCompileError::InvalidCapture);
             }
-            CaptureMode::Operand(operand) | CaptureMode::KeyOnly(operand) => Some(operand),
-            CaptureMode::Local => None,
-        };
-        let has_exported_cap = match slot {
-            Some(bound_slot) => {
-                if !self.seen.insert(bound_slot) {
-                    return Err(DirectCompileError::InvalidCapture);
-                }
-                let log_idx = self.seen_log.len();
-                self.seen_log.push(bound_slot);
-                self.bound_at_idx.extend([(bound_slot, log_idx)]);
-                if self.avail.insert(bound_slot) {
-                    self.avail_log.push(bound_slot);
-                }
-                if self.key_only.contains(&bound_slot) {
-                    Flag::Lowered
-                } else {
-                    Flag::Raised
-                }
+            let log_idx = Count(state.seen_log.len());
+            state.seen_log.push(bound_slot);
+            state.bound_at_idx.extend([(bound_slot, log_idx)]);
+            if state.avail.insert(bound_slot) {
+                state.avail_log.push(bound_slot);
             }
-            None => Flag::Lowered,
-        };
-        let cardinality = if matches!(shape.capture_pattern, CapturePattern::Group(_)) {
-            RowCardinality::Unbounded
-        } else {
-            RowCardinality::AtMostOne
-        };
-        Ok(ValidateFrame {
-            shape,
-            edge_idx: 0,
-            frame_id,
-            cardinality,
-            has_exported_cap,
-            unbounded_axes: 0,
-            child_seen_save: 0,
-            child_avail_save: 0,
-        })
-    }
-
-    /// Validates keyed-edge sibling binding, rolls back non-binding branches, and checks fanout.
-    fn finish_edge(
-        &mut self,
-        edge: &CompiledEdge,
-        finished: &ValidateFrame<'_>,
-        parent: &mut ValidateFrame<'_>,
-    ) -> Result<(), DirectCompileError> {
-        if let EdgeKey::Equal { sibling, .. } = edge.key {
-            let bound_inside = match self.bound_at_idx.get(&sibling) {
-                Some(&idx) => idx >= parent.child_seen_save,
-                None => false,
-            };
-            if !bound_inside {
-                return Err(DirectCompileError::CyclicEdgeKey);
-            }
-        }
-        if classify::bind_seal(edge.seal) == Flag::Lowered {
-            for slot in self.seen_log.drain(parent.child_seen_save..) {
-                if !self.seen.remove(&slot) || self.bound_at_idx.remove(&slot).is_none() {
-                    return Err(DirectCompileError::InvalidCapture);
-                }
-            }
-            for slot in self.avail_log.drain(parent.child_avail_save..) {
-                if !self.avail.remove(&slot) {
-                    return Err(DirectCompileError::InvalidCapture);
-                }
-            }
-        }
-        let fans_out = edge_fans_out(edge, self.multi_valued_fields) == Flag::Raised;
-        let is_unkeyed_stream = classify::bind_seal(edge.seal) == Flag::Raised
-            && matches!(edge.seal, Seal::Exists | Seal::MoreThan(_))
-            && finished.has_exported_cap == Flag::Raised
-            && edge.key == EdgeKey::Unkeyed;
-        if is_unkeyed_stream {
-            if fans_out || finished.cardinality == RowCardinality::Unbounded {
-                parent.unbounded_axes += 1;
-                if parent.unbounded_axes >= 2 {
-                    return Err(DirectCompileError::CartesianDescendantScan);
-                }
-            } else if let Navigation::Field(field) = edge.navigation {
-                if !self.streaming_fields.insert((parent.frame_id, field)) {
-                    return Err(DirectCompileError::CartesianDescendantScan);
-                }
+            if key_only.contains(&bound_slot) {
+                Flag::Lowered
             } else {
-                // Single-candidate axes with at-most-one child cardinality do not multiply rows.
+                Flag::Raised
             }
         }
-        if edge.seal != Seal::Absent {
-            if finished.has_exported_cap == Flag::Raised {
-                parent.has_exported_cap = Flag::Raised;
-            }
-            if finished.cardinality == RowCardinality::Unbounded
-                || (matches!(edge.seal, Seal::Exists | Seal::MoreThan(_))
-                    && fans_out
-                    && finished.has_exported_cap == Flag::Raised)
-            {
-                parent.cardinality = RowCardinality::Unbounded;
-            }
+        None => Flag::Lowered,
+    };
+    let cardinality = if matches!(shape.capture_pattern, CapturePattern::Group(_)) {
+        ShapeRowCardinality::Unbounded
+    } else {
+        ShapeRowCardinality::AtMostOne
+    };
+    state.stack.push(ValidateFrame {
+        shape,
+        edge_idx: Count(0),
+        frame_id,
+        cardinality,
+        has_exported_cap,
+        unbounded_axes: Count(0),
+        child_seen_save: Count(0),
+        child_avail_save: Count(0),
+    });
+    Ok(())
+}
+
+/// Validates keyed-edge sibling binding, rolls back non-binding branches, and checks fanout.
+pub(super) fn finish_validate_edge(
+    state: &mut ValidateState<'_>,
+    finished: &ValidateFrame<'_>,
+) -> Result<(), DirectCompileError> {
+    let Some(parent) = state.stack.last_mut() else {
+        return Ok(());
+    };
+    let Some(edge) = parent.shape.edges.get(parent.edge_idx.0) else {
+        parent.edge_idx.0 += 1;
+        return Ok(());
+    };
+    if let EdgeKey::Equal { sibling, .. } = edge.key {
+        let bound_inside = match state.bound_at_idx.get(&sibling) {
+            Some(&idx) => idx.0 >= parent.child_seen_save.0,
+            None => false,
+        };
+        if !bound_inside {
+            return Err(DirectCompileError::CyclicEdgeKey);
         }
-        Ok(())
     }
+    if classify::bind_seal(edge.seal) == Flag::Lowered {
+        for slot in state.seen_log.drain(parent.child_seen_save.0..) {
+            if !state.seen.remove(&slot) || state.bound_at_idx.remove(&slot).is_none() {
+                return Err(DirectCompileError::InvalidCapture);
+            }
+        }
+        for slot in state.avail_log.drain(parent.child_avail_save.0..) {
+            if !state.avail.remove(&slot) {
+                return Err(DirectCompileError::InvalidCapture);
+            }
+        }
+    }
+    let fans_out = edge_fans_out(edge, state.multi_valued_fields) == Flag::Raised;
+    let is_unkeyed_stream = classify::bind_seal(edge.seal) == Flag::Raised
+        && matches!(edge.seal, Seal::Exists | Seal::MoreThan(_))
+        && finished.has_exported_cap == Flag::Raised
+        && edge.key == EdgeKey::Unkeyed;
+    if is_unkeyed_stream {
+        if fans_out || finished.cardinality == ShapeRowCardinality::Unbounded {
+            parent.unbounded_axes.0 += 1;
+            if parent.unbounded_axes.0 >= 2 {
+                return Err(DirectCompileError::CartesianDescendantScan);
+            }
+        } else if let Navigation::Field(field) = edge.navigation {
+            let key = FrameFieldKey {
+                frame_id: parent.frame_id,
+                field,
+            };
+            if !state.streaming_fields.insert(key) {
+                return Err(DirectCompileError::CartesianDescendantScan);
+            }
+        } else {
+            // Single-candidate axes with at-most-one child cardinality do not multiply rows.
+        }
+    }
+    if edge.seal != Seal::Absent {
+        if finished.has_exported_cap == Flag::Raised {
+            parent.has_exported_cap = Flag::Raised;
+        }
+        if finished.cardinality == ShapeRowCardinality::Unbounded
+            || (matches!(edge.seal, Seal::Exists | Seal::MoreThan(_))
+                && fans_out
+                && finished.has_exported_cap == Flag::Raised)
+        {
+            parent.cardinality = ShapeRowCardinality::Unbounded;
+        }
+    }
+    parent.edge_idx.0 += 1;
+    Ok(())
+}
+
+/// Runs the iterative validation loop over `state.stack` starting from `shape`.
+pub(super) fn run_validate_shape<'s>(
+    state: &mut ValidateState<'s>,
+    shape: &'s CompiledShape,
+    key_only: &FxHashSet<Count>,
+) -> Result<(), DirectCompileError> {
+    enter_validate_frame(state, shape, key_only)?;
+    while let Some(frame) = state.stack.last_mut() {
+        if let Some(edge) = frame.shape.edges.get(frame.edge_idx.0) {
+            validate_edge_key_entry(edge, &state.avail)?;
+            frame.child_seen_save = Count(state.seen_log.len());
+            frame.child_avail_save = Count(state.avail_log.len());
+            let target = &edge.target;
+            enter_validate_frame(state, target, key_only)?;
+        } else if let Some(finished) = state.stack.pop() {
+            finish_validate_edge(state, &finished)?;
+        } else {
+            break;
+        }
+    }
+    Ok(())
 }
 
 /// Validates unique slot bindings, keyed edge properties, and bounded Stage-1 axis scans.
@@ -424,69 +389,42 @@ pub(super) fn validate_shape(
     multi_valued_fields: MultiValuedFields,
     key_only: &FxHashSet<Count>,
 ) -> Result<(), DirectCompileError> {
-    let mut validator = ShapeValidator::new(seen, multi_valued_fields, key_only);
-    let root_frame = validator.enter_frame(shape)?;
-    let mut stack = vec![root_frame];
-    while let Some(frame) = stack.last_mut() {
-        if let Some(edge) = frame.shape.edges.get(frame.edge_idx) {
-            validate_edge_key_entry(edge, &validator.avail)?;
-            frame.child_seen_save = validator.seen_log.len();
-            frame.child_avail_save = validator.avail_log.len();
-            let child_frame = validator.enter_frame(&edge.target)?;
-            stack.push(child_frame);
-        } else if let Some(finished) = stack.pop() {
-            if let Some(parent) = stack.last_mut() {
-                if let Some(edge) = parent.shape.edges.get(parent.edge_idx) {
-                    validator.finish_edge(edge, &finished, parent)?;
-                }
-                parent.edge_idx += 1;
-            }
-        } else {
-            break;
-        }
-    }
-    Ok(())
+    let mut state = ValidateState {
+        seen: mem::take(seen),
+        seen_log: Vec::with_capacity(8),
+        bound_at_idx: FxHashMap::default(),
+        avail: BTreeSet::new(),
+        avail_log: Vec::with_capacity(8),
+        streaming_fields: FxHashSet::default(),
+        multi_valued_fields,
+        next_frame_id: Count(0),
+        stack: Vec::with_capacity(8),
+    };
+    let result = run_validate_shape(&mut state, shape, key_only);
+    *seen = state.seen;
+    result
 }
 
-/// Static policy determining whether validation-time edge ordering preserves capture order.
-trait ValidateWindowPolicy {
-    /// Returns [`Flag::Raised`] when multiple binding capturing edges must keep relative order.
-    fn preserve_captures(edges: &[CompiledEdge]) -> Flag;
-}
-
-/// Window-aware validation ordering policy.
-struct ValidateWithWindow;
-
-impl ValidateWindowPolicy for ValidateWithWindow {
-    fn preserve_captures(edges: &[CompiledEdge]) -> Flag {
-        if edges
-            .iter()
-            .filter(|edge| {
-                classify::bind_seal(edge.seal) == Flag::Raised
-                    && edge.target.has_captures == Flag::Raised
-            })
-            .count()
-            > 1
-        {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        }
-    }
-}
-
-/// Free validation ordering policy for clauses without window operators.
-struct ValidateWithoutWindow;
-
-impl ValidateWindowPolicy for ValidateWithoutWindow {
-    fn preserve_captures(_: &[CompiledEdge]) -> Flag {
+/// Returns [`Flag::Raised`] when multiple binding capturing edges must keep relative window order.
+fn preserve_captures_with_window(edges: &[CompiledEdge]) -> Flag {
+    if edges
+        .iter()
+        .filter(|edge| {
+            classify::bind_seal(edge.seal) == Flag::Raised
+                && edge.target.has_captures == Flag::Raised
+        })
+        .count()
+        > 1
+    {
+        Flag::Raised
+    } else {
         Flag::Lowered
     }
 }
 
 /// Returns the static navigation axis priority rank for validation-time edge ordering.
-const fn navigation_axis_rank(nav: Navigation) -> usize {
-    match nav {
+const fn navigation_axis_rank(nav: Navigation) -> Count {
+    Count(match nav {
         Navigation::Parent | Navigation::Declaration | Navigation::Shadowed => 0,
         Navigation::Prev | Navigation::Prior | Navigation::Next | Navigation::Leading => 1,
         Navigation::Field(_) => 2,
@@ -494,281 +432,263 @@ const fn navigation_axis_rank(nav: Navigation) -> usize {
         Navigation::Nearest | Navigation::Ancestor => 4,
         Navigation::After | Navigation::Before => 5,
         Navigation::Descendant => 6,
-    }
+    })
 }
 
-/// Static key-builder policy for validation-time topological edge ordering.
-trait ValidateKeyPolicy {
-    /// Builds the deterministic sort key for edge `idx`.
-    fn key_for(idx: usize, edge: &CompiledEdge) -> ValidateEdgeKey;
-}
-
-/// Validation key policy that preserves relative order of capturing edges.
-struct PreserveCapValidateKey;
-
-impl ValidateKeyPolicy for PreserveCapValidateKey {
-    fn key_for(idx: usize, edge: &CompiledEdge) -> ValidateEdgeKey {
-        let cap = usize::from(
-            classify::bind_seal(edge.seal) == Flag::Raised
-                && edge.target.has_captures == Flag::Raised,
-        );
-        let axis = if cap == 1 {
-            usize::MAX
-        } else {
-            navigation_axis_rank(edge.navigation)
-        };
-        ValidateEdgeKey {
-            cap: Count(cap),
-            axis: Count(axis),
-            original: Count(idx),
-        }
-    }
-}
-
-/// Validation key policy that orders edges strictly by navigation axis rank.
-struct FreeCapValidateKey;
-
-impl ValidateKeyPolicy for FreeCapValidateKey {
-    fn key_for(idx: usize, edge: &CompiledEdge) -> ValidateEdgeKey {
-        ValidateEdgeKey {
-            cap: Count(0),
-            axis: Count(navigation_axis_rank(edge.navigation)),
-            original: Count(idx),
-        }
-    }
-}
-
-/// Builds static validation ordering keys for all edges under policy `K`.
-fn build_validate_keys<K>(edges: &[CompiledEdge]) -> Vec<ValidateEdgeKey>
-where
-    K: ValidateKeyPolicy,
-{
+/// Builds validation ordering keys that preserve relative order of capturing edges.
+fn build_validate_keys_preserving(edges: &[CompiledEdge]) -> Vec<ValidateEdgeKey> {
     edges
         .iter()
         .enumerate()
-        .map(|(idx, edge)| K::key_for(idx, edge))
+        .map(|(idx, edge)| {
+            let cap = usize::from(
+                classify::bind_seal(edge.seal) == Flag::Raised
+                    && edge.target.has_captures == Flag::Raised,
+            );
+            let axis = if cap == 1 {
+                Count(usize::MAX)
+            } else {
+                navigation_axis_rank(edge.navigation)
+            };
+            ValidateEdgeKey {
+                cap: Count(cap),
+                axis,
+                original: Count(idx),
+            }
+        })
         .collect()
 }
 
-/// Stateful topological sorter ordering sibling edges so keyed-edge owners precede dependents.
-struct EdgeTopoOrderer {
-    /// Flat sorted index of `(bound_slot, producer_edge_idx)` pairs.
-    producers: Vec<(Count, usize)>,
-    /// Flat list of `(dependent_edge_idx, required_owner_slot)` pairs.
-    owner_reqs: Vec<(usize, Count)>,
-    /// Adjacency lists from producer edge index to dependent edge indices.
-    dependents: Vec<Vec<usize>>,
-    /// Remaining unsatisfied predecessor count per edge index.
-    in_degree: Vec<usize>,
-    /// Reusable deduplication set for predecessor edges of the current edge.
-    seen_preds: FxHashSet<usize>,
-    /// Reusable scratch set of slots bound along binding-seal paths in one edge target.
-    bound_scratch: FxHashSet<Count>,
-    /// Reusable scratch set of external owner slots referenced in one edge subtree.
-    owners_scratch: FxHashSet<Count>,
-    /// Min-heap of ready edges ordered by deterministic validation key.
-    ready: BinaryHeap<Reverse<ValidateEdgeKey>>,
+/// Builds validation ordering keys strictly by navigation axis rank.
+fn build_validate_keys_free(edges: &[CompiledEdge]) -> Vec<ValidateEdgeKey> {
+    edges
+        .iter()
+        .enumerate()
+        .map(|(idx, edge)| ValidateEdgeKey {
+            cap: Count(0),
+            axis: navigation_axis_rank(edge.navigation),
+            original: Count(idx),
+        })
+        .collect()
 }
 
-impl EdgeTopoOrderer {
-    /// Creates topological ordering state sized for `edge_count` sibling edges.
-    fn new(edge_count: usize) -> Self {
-        Self {
-            producers: Vec::with_capacity(edge_count),
-            owner_reqs: Vec::with_capacity(edge_count),
-            dependents: vec![Vec::new(); edge_count],
-            in_degree: vec![0_usize; edge_count],
-            seen_preds: FxHashSet::default(),
-            bound_scratch: FxHashSet::default(),
-            owners_scratch: FxHashSet::default(),
-            ready: BinaryHeap::with_capacity(edge_count),
-        }
+/// Collects bound slots and external owner dependencies for sibling edge `idx`.
+pub(super) fn collect_edge_topo_deps(
+    state: &mut EdgeTopoState,
+    idx: Count,
+    edge: &CompiledEdge,
+) -> Result<(), DirectCompileError> {
+    state.bound_scratch.clear();
+    if state.bound_scratch.capacity() > RETAIN_CAP_MEDIUM {
+        state.bound_scratch.shrink_to(RETAIN_CAP_MEDIUM);
     }
-
-    /// Collects bound slots and external owner dependencies for edge `idx`.
-    fn collect_edge_deps(
-        &mut self,
-        idx: usize,
-        edge: &CompiledEdge,
-    ) -> Result<(), DirectCompileError> {
-        const RETAIN_CAP: usize = 64;
-        self.bound_scratch.clear();
-        if self.bound_scratch.capacity() > RETAIN_CAP {
-            self.bound_scratch.shrink_to(RETAIN_CAP);
-        }
-        self.owners_scratch.clear();
-        if self.owners_scratch.capacity() > RETAIN_CAP {
-            self.owners_scratch.shrink_to(RETAIN_CAP);
-        }
-        let binds_edge = classify::bind_seal(edge.seal) == Flag::Raised;
-        let mut shape_stack = vec![&edge.target];
-        while let Some(cur) = shape_stack.pop() {
-            let bound_slot = match cur.capture {
-                CaptureMode::Project => Some(Count(0)),
-                CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => Some(slot),
-                CaptureMode::Local => None,
-            };
-            if let Some(slot) = bound_slot
-                && self.bound_scratch.insert(slot)
-                && binds_edge
-            {
-                self.producers.push((slot, idx));
-            }
-            shape_stack.extend(
-                cur.edges
-                    .iter()
-                    .filter(|sub| classify::bind_seal(sub.seal) == Flag::Raised)
-                    .map(|sub| &sub.target),
-            );
-        }
-        if let EdgeKey::Equal { owner, .. } = edge.key
-            && self.bound_scratch.contains(&owner)
-        {
-            return Err(DirectCompileError::CyclicEdgeKey);
-        }
-        if !binds_edge {
-            self.bound_scratch.clear();
-            if self.bound_scratch.capacity() > RETAIN_CAP {
-                self.bound_scratch.shrink_to(RETAIN_CAP);
-            }
-        }
-        let mut edge_stack = vec![edge];
-        while let Some(cur) = edge_stack.pop() {
-            if let EdgeKey::Equal { owner, .. } = cur.key
-                && !self.bound_scratch.contains(&owner)
-                && self.owners_scratch.insert(owner)
-            {
-                self.owner_reqs.push((idx, owner));
-            }
-            edge_stack.extend(cur.target.edges.iter());
-        }
-        if let EdgeKey::Equal { owner, .. } = edge.key
-            && self.owners_scratch.insert(owner)
-        {
-            self.owner_reqs.push((idx, owner));
-        }
-        Ok(())
+    state.owners_scratch.clear();
+    if state.owners_scratch.capacity() > RETAIN_CAP_MEDIUM {
+        state.owners_scratch.shrink_to(RETAIN_CAP_MEDIUM);
     }
-
-    /// Links all producer edges exporting `owner` as predecessors of `idx` (bounded by sibling count).
-    fn link_owner_producers(&mut self, idx: usize, owner: Count) {
-        let start = self.producers.partition_point(|&(slot, _)| slot < owner);
-        let Some(tail) = self.producers.get(start..) else {
-            return;
+    let binds_edge = classify::bind_seal(edge.seal) == Flag::Raised;
+    let mut shape_stack = vec![&edge.target];
+    while let Some(cur) = shape_stack.pop() {
+        let bound_slot = match cur.capture {
+            CaptureMode::Project => Some(Count(0)),
+            CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => Some(slot),
+            CaptureMode::Local => None,
         };
-        for &(slot, pred) in tail {
-            if slot != owner {
-                break;
-            }
-            if pred != idx && self.seen_preds.insert(pred) {
-                if let Some(list) = self.dependents.get_mut(pred) {
-                    list.push(idx);
-                }
-                if let Some(deg) = self.in_degree.get_mut(idx) {
-                    *deg += 1;
-                }
-            }
+        if let Some(slot) = bound_slot
+            && state.bound_scratch.insert(slot)
+            && binds_edge
+        {
+            state.producers.push(SlotProducer {
+                slot,
+                edge_idx: idx,
+            });
         }
+        shape_stack.extend(
+            cur.edges
+                .iter()
+                .filter(|sub| classify::bind_seal(sub.seal) == Flag::Raised)
+                .map(|sub| &sub.target),
+        );
     }
-
-    /// Links unique predecessor edges for every recorded `(idx, owner)` dependency.
-    fn link_all_predecessors(&mut self) {
-        const RETAIN_CAP: usize = 64;
-        self.producers.sort_unstable();
-        self.owner_reqs.sort_unstable_by_key(|&(idx, _)| idx);
-        let mut cur_idx = usize::MAX;
-        for i in 0..self.owner_reqs.len() {
-            let Some(&(idx, owner)) = self.owner_reqs.get(i) else {
-                continue;
-            };
-            if idx != cur_idx {
-                cur_idx = idx;
-                self.seen_preds.clear();
-                if self.seen_preds.capacity() > RETAIN_CAP {
-                    self.seen_preds.shrink_to(RETAIN_CAP);
-                }
-            }
-            self.link_owner_producers(idx, owner);
-        }
-    }
-
-    /// Decrements dependent in-degrees after placing `chosen` and pushes newly ready edges.
-    fn release_dependents(&mut self, chosen: usize, keys: &[ValidateEdgeKey]) {
-        let Some(list) = self.dependents.get(chosen) else {
-            return;
-        };
-        for &dep in list {
-            if let Some(deg) = self.in_degree.get_mut(dep) {
-                *deg = deg.saturating_sub(1);
-                if *deg == 0
-                    && let Some(&key) = keys.get(dep)
-                {
-                    self.ready.push(Reverse(key));
-                }
-            }
-        }
-    }
-
-    /// Topologically orders `edges` under policy `P` so keyed-edge owners are bound before dependents.
-    fn order_edges<P>(edges: &mut Vec<CompiledEdge>) -> Result<(), DirectCompileError>
-    where
-        P: ValidateWindowPolicy,
+    if let EdgeKey::Equal { owner, .. } = edge.key
+        && state.bound_scratch.contains(&owner)
     {
-        let edge_count = edges.len();
-        let mut state = Self::new(edge_count);
-        for (idx, edge) in edges.iter().enumerate() {
-            state.collect_edge_deps(idx, edge)?;
+        return Err(DirectCompileError::CyclicEdgeKey);
+    }
+    if !binds_edge {
+        state.bound_scratch.clear();
+        if state.bound_scratch.capacity() > RETAIN_CAP_MEDIUM {
+            state.bound_scratch.shrink_to(RETAIN_CAP_MEDIUM);
         }
-        if edge_count <= 1 {
-            return Ok(());
+    }
+    let mut edge_stack = vec![edge];
+    while let Some(cur) = edge_stack.pop() {
+        if let EdgeKey::Equal { owner, .. } = cur.key
+            && !state.bound_scratch.contains(&owner)
+            && state.owners_scratch.insert(owner)
+        {
+            state.owner_reqs.push(EdgeOwnerReq {
+                edge_idx: idx,
+                owner,
+            });
         }
-        let keys = if P::preserve_captures(edges) == Flag::Raised {
-            build_validate_keys::<PreserveCapValidateKey>(edges)
-        } else {
-            build_validate_keys::<FreeCapValidateKey>(edges)
+        edge_stack.extend(cur.target.edges.iter());
+    }
+    if let EdgeKey::Equal { owner, .. } = edge.key
+        && state.owners_scratch.insert(owner)
+    {
+        state.owner_reqs.push(EdgeOwnerReq {
+            edge_idx: idx,
+            owner,
+        });
+    }
+    Ok(())
+}
+
+/// Links all producer edges exporting `owner` as predecessors of `idx`.
+pub(super) fn link_owner_producers(state: &mut EdgeTopoState, idx: Count, owner: Count) {
+    let start = state.producers.partition_point(|rec| rec.slot < owner);
+    let Some(tail) = state.producers.get(start..) else {
+        return;
+    };
+    for &rec in tail {
+        if rec.slot != owner {
+            break;
+        }
+        if rec.edge_idx != idx && state.seen_preds.insert(rec.edge_idx) {
+            if let Some(list) = state.dependents.get_mut(rec.edge_idx.0) {
+                list.push(idx);
+            }
+            if let Some(deg) = state.in_degree.get_mut(idx.0) {
+                deg.0 += 1;
+            }
+        }
+    }
+}
+
+/// Links unique predecessor edges for every recorded `(edge_idx, owner)` dependency.
+pub(super) fn link_all_predecessors(state: &mut EdgeTopoState) {
+    state.producers.sort_unstable();
+    state.owner_reqs.sort_unstable_by_key(|req| req.edge_idx);
+    let mut cur_idx = usize::MAX;
+    for i in 0..state.owner_reqs.len() {
+        let Some(&req) = state.owner_reqs.get(i) else {
+            continue;
         };
-        state.link_all_predecessors();
-        for (idx, &deg) in state.in_degree.iter().enumerate() {
-            if deg == 0
-                && let Some(&key) = keys.get(idx)
+        if req.edge_idx.0 != cur_idx {
+            cur_idx = req.edge_idx.0;
+            state.seen_preds.clear();
+            if state.seen_preds.capacity() > RETAIN_CAP_MEDIUM {
+                state.seen_preds.shrink_to(RETAIN_CAP_MEDIUM);
+            }
+        }
+        link_owner_producers(state, req.edge_idx, req.owner);
+    }
+}
+
+/// Decrements dependent in-degrees after placing `chosen` and pushes newly ready edges.
+pub(super) fn release_topo_dependents(
+    state: &mut EdgeTopoState,
+    chosen: Count,
+    keys: &[ValidateEdgeKey],
+) {
+    let Some(list) = state.dependents.get(chosen.0) else {
+        return;
+    };
+    for &dep in list {
+        if let Some(deg) = state.in_degree.get_mut(dep.0) {
+            deg.0 = deg.0.saturating_sub(1);
+            if deg.0 == 0
+                && let Some(&key) = keys.get(dep.0)
             {
                 state.ready.push(Reverse(key));
             }
         }
-        let mut order = Vec::with_capacity(edge_count);
-        while let Some(Reverse(key)) = state.ready.pop() {
-            let chosen = key.original.0;
-            order.push(chosen);
-            state.release_dependents(chosen, &keys);
-        }
-        if order.len() != edge_count {
-            return Err(DirectCompileError::CyclicEdgeKey);
-        }
-        let mut tmp: Vec<EdgeSlot> = edges
-            .drain(..)
-            .map(|edge| EdgeSlot::Edge(Box::new(edge)))
-            .collect();
-        for idx in order {
-            if let Some(slot) = tmp.get_mut(idx)
-                && let EdgeSlot::Edge(edge) = mem::replace(slot, EdgeSlot::Empty)
-            {
-                edges.push(*edge);
-            }
-        }
-        Ok(())
     }
+}
+
+/// Prepares sibling dependency state and validates self-cyclic edge keys across `edges`.
+pub(super) fn prepare_edge_topo(
+    edges: &[CompiledEdge],
+) -> Result<EdgeTopoState, DirectCompileError> {
+    let edge_count = edges.len();
+    let mut state = EdgeTopoState {
+        producers: Vec::with_capacity(edge_count),
+        owner_reqs: Vec::with_capacity(edge_count),
+        dependents: vec![Vec::new(); edge_count],
+        in_degree: vec![Count(0); edge_count],
+        seen_preds: FxHashSet::default(),
+        bound_scratch: FxHashSet::default(),
+        owners_scratch: FxHashSet::default(),
+        ready: BinaryHeap::with_capacity(edge_count),
+    };
+    for (idx, edge) in edges.iter().enumerate() {
+        collect_edge_topo_deps(&mut state, Count(idx), edge)?;
+    }
+    Ok(state)
+}
+
+/// Applies topological Kahn ordering to `edges` using precomputed `state` and `keys`.
+pub(super) fn apply_edge_topo_order(
+    mut state: EdgeTopoState,
+    keys: &[ValidateEdgeKey],
+    edges: &mut Vec<CompiledEdge>,
+) -> Result<(), DirectCompileError> {
+    let edge_count = edges.len();
+    link_all_predecessors(&mut state);
+    for (idx, &deg) in state.in_degree.iter().enumerate() {
+        if deg.0 == 0
+            && let Some(&key) = keys.get(idx)
+        {
+            state.ready.push(Reverse(key));
+        }
+    }
+    let mut order = Vec::with_capacity(edge_count);
+    while let Some(Reverse(key)) = state.ready.pop() {
+        order.push(key.original);
+        release_topo_dependents(&mut state, key.original, keys);
+    }
+    if order.len() != edge_count {
+        return Err(DirectCompileError::CyclicEdgeKey);
+    }
+    let mut tmp: Vec<EdgeSlot> = edges
+        .drain(..)
+        .map(|edge| EdgeSlot::Edge(Box::new(edge)))
+        .collect();
+    for idx in order {
+        if let Some(slot) = tmp.get_mut(idx.0)
+            && let EdgeSlot::Edge(edge) = mem::replace(slot, EdgeSlot::Empty)
+        {
+            edges.push(*edge);
+        }
+    }
+    Ok(())
 }
 
 /// Topologically orders `edges` while preserving window-sensitive capture order.
 pub(super) fn order_edges_with_window(
     edges: &mut Vec<CompiledEdge>,
 ) -> Result<(), DirectCompileError> {
-    EdgeTopoOrderer::order_edges::<ValidateWithWindow>(edges)
+    let state = prepare_edge_topo(edges)?;
+    if edges.len() <= 1 {
+        return Ok(());
+    }
+    let keys = if preserve_captures_with_window(edges) == Flag::Raised {
+        build_validate_keys_preserving(edges)
+    } else {
+        build_validate_keys_free(edges)
+    };
+    apply_edge_topo_order(state, &keys, edges)
 }
 
 /// Topologically orders `edges` without window-order capture constraints.
 pub(super) fn order_edges_without_window(
     edges: &mut Vec<CompiledEdge>,
 ) -> Result<(), DirectCompileError> {
-    EdgeTopoOrderer::order_edges::<ValidateWithoutWindow>(edges)
+    let state = prepare_edge_topo(edges)?;
+    if edges.len() <= 1 {
+        return Ok(());
+    }
+    let keys = build_validate_keys_free(edges);
+    apply_edge_topo_order(state, &keys, edges)
 }

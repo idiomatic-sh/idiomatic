@@ -1,6 +1,8 @@
 //! Factory constructing the flat-preorder `ts_yaml` outbound adapter.
 
-use super::adapter::SyntaxTreeTsYamlAdapter;
+use super::adapter::{
+    SyntaxTreeTsYamlAdapter, TsYamlSessionService, TsYamlTreeService, TsYamlViewSelection,
+};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use ryo_language::Instruments;
 
@@ -10,4 +12,14 @@ where
     I: Instruments,
 {
     SyntaxTreeTsYamlAdapter::new(instruments)
+}
+
+impl<I, C> TsYamlViewSelection<I> for TsYamlSessionService<'_, I, C>
+where
+    I: Instruments,
+{
+    type View<'v>
+        = TsYamlTreeService<'v, I>
+    where
+        I: 'v;
 }

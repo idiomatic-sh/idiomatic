@@ -2,25 +2,40 @@
 
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
+use ryo_language::NameText;
+use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::schema_test::{
+    self as provider_contract, ProviderContractSpec,
+};
 
 /// Scenarios exercised on the crate's public factory.
 #[derive(Clone, Copy)]
 enum Scenario {
     /// Constructing and cloning the canonical provider preserves grammar vocabulary.
     CloneableCanonicalProvider,
+    /// Public provider satisfies shared contract invariants and deep nesting probe.
+    ProviderInvariants,
 }
 
 type Input = Scenario;
 type Value = &'static str;
 type Failure = ();
 
-const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("factory_constructs_cloneable_canonical_provider"),
-    word: Word::Succeeds,
-    input: || Scenario::CloneableCanonicalProvider,
-    expect: Expect::Value("ok"),
-}];
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("factory_constructs_cloneable_canonical_provider"),
+        word: Word::Succeeds,
+        input: || Scenario::CloneableCanonicalProvider,
+        expect: Expect::Value("ok"),
+    },
+    Case {
+        name: CaseName("factory_provider_satisfies_invariants_and_deep_nesting"),
+        word: Word::Succeeds,
+        input: || Scenario::ProviderInvariants,
+        expect: Expect::Value("ok"),
+    },
+];
 
 fn assert_provider<P>(provider: &P)
 where
@@ -34,26 +49,9 @@ where
     );
 }
 
-fn subject(Scenario::CloneableCanonicalProvider: Input) -> Value {
+fn check_invariants() {
     let provider = crate::factory::new(QuietKit);
-    assert_provider(&provider);
-    "ok"
-}
-
-#[test]
-fn succeeds() {
-    cases::run(CASES, Word::Succeeds, |given| Ok(subject(given)));
-}
-
-#[test]
-fn provider_invariants() {
-    use ryo_language::NameText;
-    use ryo_language::author::types::ByteSlice;
-    use ryo_language::walk::concepts::syntax_tree_provider::contract::{
-        ProviderContractSpec, check_deep_nesting_probe, check_provider_invariants,
-    };
-    let provider = crate::factory::new(QuietKit);
-    check_provider_invariants(
+    provider_contract::check_provider_invariants(
         &provider,
         ProviderContractSpec {
             file: "style.css",
@@ -74,9 +72,25 @@ fn provider_invariants() {
         deep.push_str(" }");
     }
     assert!(deep.len() >= 128_usize * 1024_usize);
-    check_deep_nesting_probe(
+    provider_contract::check_deep_nesting_probe(
         &provider,
         NameText::from("deep.css"),
         ByteSlice::from(deep.as_bytes()),
     );
+}
+
+fn subject(scenario: Input) -> Value {
+    match scenario {
+        Scenario::CloneableCanonicalProvider => {
+            let provider = crate::factory::new(QuietKit);
+            assert_provider(&provider);
+        }
+        Scenario::ProviderInvariants => check_invariants(),
+    }
+    "ok"
+}
+
+#[test]
+fn succeeds() {
+    cases::run(CASES, Word::Succeeds, |given| Ok(subject(given)));
 }

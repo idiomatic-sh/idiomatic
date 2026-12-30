@@ -1,24 +1,20 @@
-//! In-place finalization pass aggregating [`SemanticArena`] into compact reusable [`PySemantic`] tables.
+//! In-place finalization pass aggregating [`SemanticArena`] into compact reusable semantic tables.
 
 use super::super::constants::SEMANTIC_AUX_SOFT_CAP;
-use super::super::types::{AccessCount, DeclKind, IdentSlice, ScopeDepth, ScopeIdx, SymbolIdx};
-use super::semantic::{
-    BindingTarget, FinalOcc, FinalResKind, LastOccCache, NO_BINDING_IDX, SymbolSummary,
-};
+use super::super::types::{AccessCount, DeclKind, ScopeDepth, ScopeIdx, SymbolIdx};
 use super::semantic_arena::SemanticArena;
+use super::semantic_arena_resolve;
 use super::semantic_types::{
-    self, ArenaBindingKind, ArenaHandleError, ArenaScopeKind, BindingIdx, BranchAlias,
-    NO_REGION_PARENT, OccResolution, OptBinding, QualPrefix, RecordedOcc, ScopeRegion,
-    SemanticAnchor, SemanticTarget,
+    self, ArenaBindingKind, ArenaHandleError, ArenaScopeKind, BindingIdx, BindingTarget,
+    BranchAlias, DeclCount, DeclOffset, FinalOcc, FinalResKind, NO_BINDING_IDX, NO_REGION_PARENT,
+    OccResolution, OptBinding, QualHeadBloom, QualPrefix, RecordedEntry, RecordedOcc, RegionIdx,
+    ScopeRegion, SemanticAnchor, SemanticTarget, SymbolSummary,
 };
-use core::cell::Cell;
-use core::cmp::Reverse;
 use ruff_python_semantic::{BindingId, ScopeId};
 use rustc_hash::FxHashMap;
-use ryo_language::walk::concepts::syntax_tree::schema::SemanticSummaryMask;
 use ryo_language::{ByteSpan, Flag};
 
-/// Mutable destination buffers owned by reusable [`PySemantic`].
+/// Mutable destination buffers owned by reusable `PySemantic`.
 pub(super) struct FinalizeOut<'a> {
     /// Lexical nesting depth per scope.
     pub(super) scope_depths: &'a mut Vec<ScopeDepth>,
@@ -37,12 +33,10 @@ pub(super) struct FinalizeOut<'a> {
     /// Compact finalized occurrence table keyed by 16-byte `SemanticTarget`.
     pub(super) occurrences_map: &'a mut FxHashMap<SemanticTarget, FinalOcc>,
     /// 256-bit bloom filter of identifier names that resolved to an import or builtin.
-    pub(super) qual_head_bloom: &'a mut [u64; 4],
-    /// Inline 1-slot occurrence cache to reset.
-    pub(super) last_occ: &'a Cell<LastOccCache>,
+    pub(super) qual_head_bloom: &'a mut QualHeadBloom,
 }
 
-/// Reusable scratch slices borrowed from [`SemanticScratch`] during finalization.
+/// Reusable scratch slices borrowed from `SemanticScratch` during finalization.
 pub(super) struct FinalizeScratch<'a> {
     /// Mapping from `BindingId::index()` to its finalized `BindingTarget`.
     pub(super) targets: &'a mut Vec<BindingTarget>,
@@ -53,7 +47,15 @@ pub(super) struct FinalizeScratch<'a> {
     /// Non-global deletion bindings in source order.
     pub(super) deletion_bid: &'a mut Vec<BindingId>,
     /// Active ancestor stack for linking `ScopeRegion::parent` indices.
-    pub(super) region_stack: &'a mut Vec<u32>,
+    pub(super) region_stack: &'a mut Vec<RegionIdx>,
+}
+
+/// Combined mutable scratch and destination buffers passed into [`finalize_into`].
+pub(super) struct FinalizeTarget<'out, 'sc> {
+    /// Reusable per-file scratch buffers.
+    pub(super) scratch: FinalizeScratch<'sc>,
+    /// Reusable output tables owned by `PySemantic`.
+    pub(super) out: FinalizeOut<'out>,
 }
 
 /// Whether a lexical symbol chain includes any `del` binding in its owning scope.
@@ -72,6 +74,22 @@ enum SymbolHit {
     Absent,
     /// First lexical symbol found in the chain.
     Found(SymbolIdx),
+}
+
+/// Outcome of looking up one finalized `SymbolSummary` by typed `SymbolIdx`.
+enum SymbolSlot<'a> {
+    /// No summary exists at that index.
+    Missing,
+    /// Borrowed summary entry.
+    Found(&'a SymbolSummary),
+}
+
+/// Outcome of mutably looking up one finalized `SymbolSummary` by typed `SymbolIdx`.
+enum SymbolSlotMut<'a> {
+    /// No summary exists at that index.
+    Missing,
+    /// Mutable summary entry.
+    Found(&'a mut SymbolSummary),
 }
 
 /// Find the first concrete lexical symbol in `head_bid`'s shadowed binding chain.
@@ -101,10 +119,90 @@ struct Finalizer<'a, 'out, 'sc, 'ast, 's> {
     /// Reusable per-file scratch buffers.
     scratch: FinalizeScratch<'sc>,
     /// Reusable output tables owned by `PySemantic`.
-    out: &'a mut FinalizeOut<'out>,
+    out: FinalizeOut<'out>,
 }
 
 impl Finalizer<'_, '_, '_, '_, '_> {
+    /// Look up one finalized symbol summary immutably by `sym`.
+    #[inline]
+    fn symbol_slot(&self, sym: SymbolIdx) -> SymbolSlot<'_> {
+        let Ok(pos) = usize::try_from(sym.0) else {
+            return SymbolSlot::Missing;
+        };
+        match self.out.symbols.get(pos) {
+            Some(entry) => SymbolSlot::Found(entry),
+            None => SymbolSlot::Missing,
+        }
+    }
+
+    /// Look up one finalized symbol summary mutably by `sym`.
+    #[inline]
+    fn symbol_slot_mut(&mut self, sym: SymbolIdx) -> SymbolSlotMut<'_> {
+        let Ok(pos) = usize::try_from(sym.0) else {
+            return SymbolSlotMut::Missing;
+        };
+        match self.out.symbols.get_mut(pos) {
+            Some(entry) => SymbolSlotMut::Found(entry),
+            None => SymbolSlotMut::Missing,
+        }
+    }
+
+    /// Populate per-binding site read counts, node anchors, and propagate sibling-branch aliases.
+    fn init_site_reads(&mut self, branch_aliases: &[BranchAlias]) -> Result<(), ArenaHandleError> {
+        let binding_count = self.arena.bindings.len();
+        self.out.site_reads.clear();
+        if self.out.site_reads.capacity() > binding_count.max(2048_usize) {
+            self.out.site_reads.shrink_to(binding_count.max(2048_usize));
+        }
+        self.out.site_reads.reserve(binding_count);
+        self.out.site_value_reads.clear();
+        if self.out.site_value_reads.capacity() > binding_count.max(2048_usize) {
+            self.out
+                .site_value_reads
+                .shrink_to(binding_count.max(2048_usize));
+        }
+        self.out.site_value_reads.reserve(binding_count);
+        self.out.binding_nodes.clear();
+        if self.out.binding_nodes.capacity() > binding_count.max(2048_usize) {
+            self.out
+                .binding_nodes
+                .shrink_to(binding_count.max(2048_usize));
+        }
+        self.out.binding_nodes.reserve(binding_count);
+        for binding in self.arena.bindings.iter() {
+            self.out.site_reads.push(binding.all_reads);
+            self.out.site_value_reads.push(binding.value_reads);
+            self.out.binding_nodes.push(binding.decl_node);
+        }
+        for &BranchAlias { older, newer } in branch_aliases.iter().rev() {
+            let add_all = self
+                .out
+                .site_reads
+                .get(newer.index())
+                .ok_or(ArenaHandleError::InvalidBinding(newer))?
+                .0;
+            let older_all = self
+                .out
+                .site_reads
+                .get_mut(older.index())
+                .ok_or(ArenaHandleError::InvalidBinding(older))?;
+            older_all.0 = older_all.0.saturating_add(add_all);
+            let add_val = self
+                .out
+                .site_value_reads
+                .get(newer.index())
+                .ok_or(ArenaHandleError::InvalidBinding(newer))?
+                .0;
+            let older_val = self
+                .out
+                .site_value_reads
+                .get_mut(older.index())
+                .ok_or(ArenaHandleError::InvalidBinding(older))?;
+            older_val.0 = older_val.0.saturating_add(add_val);
+        }
+        Ok(())
+    }
+
     /// Classify `self.scratch.chain` into declaration bindings, local deletion bindings, and deletion status.
     fn classify_binding_chain(&mut self, sid: ScopeId) -> Result<DeletionStatus, ArenaHandleError> {
         self.scratch.decl_bids.clear();
@@ -146,8 +244,13 @@ impl Finalizer<'_, '_, '_, '_, '_> {
             return Ok(());
         };
         let first = self.arena.binding(first_bid)?;
-        let sym_idx = SymbolIdx(u32::try_from(self.out.symbols.len()).unwrap_or(u32::MAX));
-        let add_start = u32::try_from(self.out.additional_decls.len()).unwrap_or(u32::MAX);
+        let Ok(raw_sym) = u32::try_from(self.out.symbols.len()) else {
+            return Err(ArenaHandleError::CapacityOverflow);
+        };
+        let Ok(raw_add_start) = u32::try_from(self.out.additional_decls.len()) else {
+            return Err(ArenaHandleError::CapacityOverflow);
+        };
+        let sym_idx = SymbolIdx(raw_sym);
         let mut total_reads = 0_u32;
         let mut total_value_reads = 0_u32;
         let mut total_writes = 0_u32;
@@ -173,7 +276,7 @@ impl Finalizer<'_, '_, '_, '_, '_> {
                     .push(semantic_types::span_of(binding.range));
                 total_writes = total_writes.saturating_add(1);
             }
-            total_writes = total_writes.saturating_add(binding.extra_writes);
+            total_writes = total_writes.saturating_add(binding.extra_writes.0);
             let slot = self
                 .scratch
                 .targets
@@ -181,9 +284,10 @@ impl Finalizer<'_, '_, '_, '_, '_> {
                 .ok_or(ArenaHandleError::InvalidBinding(bid))?;
             *slot = BindingTarget::Symbol(sym_idx);
         }
-        let add_len = u32::try_from(self.out.additional_decls.len())
-            .unwrap_or(u32::MAX)
-            .saturating_sub(add_start);
+        let Ok(raw_add_end) = u32::try_from(self.out.additional_decls.len()) else {
+            return Err(ArenaHandleError::CapacityOverflow);
+        };
+        let add_len = raw_add_end.saturating_sub(raw_add_start);
         let undeleted = match deletion_status {
             DeletionStatus::Deleted => Flag::Lowered,
             DeletionStatus::Undeleted => Flag::Raised,
@@ -192,8 +296,8 @@ impl Finalizer<'_, '_, '_, '_, '_> {
             primary: semantic_types::span_of(first.range),
             primary_node: first.decl_node,
             shadowed_node: SemanticAnchor::Absent,
-            additional_start: add_start,
-            additional_len: add_len,
+            additional_start: DeclOffset(raw_add_start),
+            additional_len: DeclCount(add_len),
             kind: semantic_types::map_decl_kind(first, scope_kind),
             scope_id,
             reads: AccessCount(total_reads),
@@ -211,7 +315,10 @@ impl Finalizer<'_, '_, '_, '_, '_> {
         del_bid: BindingId,
         scope_id: ScopeIdx,
     ) -> Result<(), ArenaHandleError> {
-        let sym_idx = SymbolIdx(u32::try_from(self.out.symbols.len()).unwrap_or(u32::MAX));
+        let Ok(raw_sym) = u32::try_from(self.out.symbols.len()) else {
+            return Err(ArenaHandleError::CapacityOverflow);
+        };
+        let sym_idx = SymbolIdx(raw_sym);
         let del = self.arena.binding(del_bid)?;
         let slot = self
             .scratch
@@ -223,8 +330,8 @@ impl Finalizer<'_, '_, '_, '_, '_> {
             primary: semantic_types::span_of(del.range),
             primary_node: del.decl_node,
             shadowed_node: SemanticAnchor::Absent,
-            additional_start: 0,
-            additional_len: 0,
+            additional_start: DeclOffset(0),
+            additional_len: DeclCount(0),
             kind: DeclKind::Variable,
             scope_id,
             reads: AccessCount(0),
@@ -239,27 +346,32 @@ impl Finalizer<'_, '_, '_, '_, '_> {
     /// Aggregate all binding chains owned by one lexical scope `sid` into `out` and `scratch.targets`.
     fn build_scope_symbols(
         &mut self,
-        scope_idx: u32,
+        scope_idx: ScopeIdx,
         sid: ScopeId,
     ) -> Result<(), ArenaHandleError> {
         let arena = self.arena;
         let scope_kind = arena.scope_kind(sid)?;
-        for (name, head_bid) in arena.scope_bindings(sid) {
-            debug_assert!(!name.is_empty(), "bound identifier must be non-empty");
+        for entry in arena.scope_bindings(sid) {
+            debug_assert!(
+                !entry.name.0.is_empty(),
+                "bound identifier must be non-empty"
+            );
             self.scratch.chain.clear();
             if self.scratch.chain.capacity() > SEMANTIC_AUX_SOFT_CAP {
                 self.scratch.chain.shrink_to(SEMANTIC_AUX_SOFT_CAP);
             }
-            self.scratch.chain.extend(arena.shadowed_bindings(head_bid));
+            self.scratch
+                .chain
+                .extend(arena.shadowed_bindings(entry.head));
             self.scratch.chain.reverse();
             let deletion_status = self.classify_binding_chain(sid)?;
             if self.scratch.decl_bids.is_empty() {
                 if let Some(&del_bid) = self.scratch.deletion_bid.first() {
-                    self.push_deletion_symbol(del_bid, ScopeIdx(scope_idx))?;
+                    self.push_deletion_symbol(del_bid, scope_idx)?;
                 }
                 continue;
             }
-            self.push_decl_symbol(ScopeIdx(scope_idx), scope_kind, deletion_status)?;
+            self.push_decl_symbol(scope_idx, scope_kind, deletion_status)?;
         }
         Ok(())
     }
@@ -267,14 +379,14 @@ impl Finalizer<'_, '_, '_, '_, '_> {
     /// Populate `shadowed_node` on all symbols declared directly inside one scope `sid`.
     fn populate_scope_shadowed_nodes(&mut self, sid: ScopeId) -> Result<(), ArenaHandleError> {
         let arena = self.arena;
-        for (name, head_bid) in arena.scope_bindings(sid) {
+        for entry in arena.scope_bindings(sid) {
             let SymbolHit::Found(sym_idx) =
-                first_symbol_in_chain(arena, head_bid, self.scratch.targets)?
+                first_symbol_in_chain(arena, entry.head, self.scratch.targets)?
             else {
                 continue;
             };
             if let OptBinding::Some(outer_bid) =
-                semantic_types::find_shadowed_enclosing(arena, sid, IdentSlice(name))?
+                semantic_arena_resolve::find_shadowed_enclosing(arena, sid, entry.name)?
             {
                 let outer_target = self
                     .scratch
@@ -284,17 +396,16 @@ impl Finalizer<'_, '_, '_, '_, '_> {
                     .ok_or(ArenaHandleError::InvalidBinding(outer_bid))?;
                 if let BindingTarget::Symbol(outer_sym) = outer_target
                     && outer_sym != sym_idx
-                    && let Some(SemanticAnchor::Found(outer_node)) = self
-                        .out
-                        .symbols
-                        .get(usize::try_from(outer_sym.0).unwrap_or(usize::MAX))
-                        .map(|sym| sym.primary_node)
-                    && let Some(inner_sym) = self
-                        .out
-                        .symbols
-                        .get_mut(usize::try_from(sym_idx.0).unwrap_or(usize::MAX))
                 {
-                    inner_sym.shadowed_node = SemanticAnchor::Found(outer_node);
+                    let outer_anchor = match self.symbol_slot(outer_sym) {
+                        SymbolSlot::Found(outer_entry) => outer_entry.primary_node,
+                        SymbolSlot::Missing => SemanticAnchor::Absent,
+                    };
+                    if let SemanticAnchor::Found(outer_node) = outer_anchor
+                        && let SymbolSlotMut::Found(inner_sym) = self.symbol_slot_mut(sym_idx)
+                    {
+                        inner_sym.shadowed_node = SemanticAnchor::Found(outer_node);
+                    }
                 }
             }
         }
@@ -381,7 +492,10 @@ impl Finalizer<'_, '_, '_, '_, '_> {
                 | ArenaBindingKind::FromImport
                 | ArenaBindingKind::SubmoduleImport
                 | ArenaBindingKind::BoundException => {
-                    let bidx = BindingIdx(u32::try_from(idx).unwrap_or(u32::MAX));
+                    let Ok(raw_idx) = u32::try_from(idx) else {
+                        return Err(ArenaHandleError::CapacityOverflow);
+                    };
+                    let bidx = BindingIdx(raw_idx);
                     if let Some(&target) = self.directive_targets.get(&bidx) {
                         let target_slot = self
                             .scratch
@@ -392,13 +506,7 @@ impl Finalizer<'_, '_, '_, '_, '_> {
                         if let Some(slot) = self.scratch.targets.get_mut(idx) {
                             *slot = target_slot;
                         }
-                        if let BindingTarget::Symbol(symbol) = target_slot
-                            && let Some(sym) = self
-                                .out
-                                .symbols
-                                .get_mut(usize::try_from(symbol.0).unwrap_or(usize::MAX))
-                        {
-                            sym.writes.0 = sym.writes.0.saturating_add(1);
+                        if let BindingTarget::Symbol(symbol) = target_slot {
                             let reads = match self.out.site_reads.get(idx) {
                                 Some(count) => count.0,
                                 None => 0_u32,
@@ -407,17 +515,27 @@ impl Finalizer<'_, '_, '_, '_, '_> {
                                 Some(count) => count.0,
                                 None => 0_u32,
                             };
-                            sym.reads.0 = sym.reads.0.saturating_add(reads);
-                            sym.value_reads.0 = sym.value_reads.0.saturating_add(val_reads);
+                            if let SymbolSlotMut::Found(sym) = self.symbol_slot_mut(symbol) {
+                                sym.writes.0 = sym.writes.0.saturating_add(1);
+                                sym.reads.0 = sym.reads.0.saturating_add(reads);
+                                sym.value_reads.0 = sym.value_reads.0.saturating_add(val_reads);
+                            }
                         }
                     }
                 }
             }
         }
+        self.propagate_directive_extra_writes()
+    }
 
-        for (idx, binding) in arena.bindings.iter().enumerate() {
-            if binding.extra_writes > 0 {
-                let bidx = BindingIdx(u32::try_from(idx).unwrap_or(u32::MAX));
+    /// Propagate `AugAssign` extra writes on `global`/`nonlocal` proxies onto their target symbols.
+    fn propagate_directive_extra_writes(&mut self) -> Result<(), ArenaHandleError> {
+        for (idx, binding) in self.arena.bindings.iter().enumerate() {
+            if binding.extra_writes.0 > 0 {
+                let Ok(raw_idx) = u32::try_from(idx) else {
+                    return Err(ArenaHandleError::CapacityOverflow);
+                };
+                let bidx = BindingIdx(raw_idx);
                 if let Some(&target) = self.directive_targets.get(&bidx) {
                     let target_slot = self
                         .scratch
@@ -426,12 +544,9 @@ impl Finalizer<'_, '_, '_, '_, '_> {
                         .copied()
                         .ok_or(ArenaHandleError::InvalidBinding(target))?;
                     if let BindingTarget::Symbol(symbol) = target_slot
-                        && let Some(sym) = self
-                            .out
-                            .symbols
-                            .get_mut(usize::try_from(symbol.0).unwrap_or(usize::MAX))
+                        && let SymbolSlotMut::Found(sym) = self.symbol_slot_mut(symbol)
                     {
-                        sym.writes.0 = sym.writes.0.saturating_add(binding.extra_writes);
+                        sym.writes.0 = sym.writes.0.saturating_add(binding.extra_writes.0);
                     }
                 }
             }
@@ -442,12 +557,14 @@ impl Finalizer<'_, '_, '_, '_, '_> {
     /// Pop any regions from `self.scratch.region_stack` that do not enclose `cur`.
     fn pop_closed_regions(&mut self, cur: ScopeRegion) {
         while let Some(&top_idx) = self.scratch.region_stack.last() {
-            let top_pos = usize::try_from(top_idx).unwrap_or(usize::MAX);
-            let keep = self
-                .out
-                .scope_regions
-                .get(top_pos)
-                .is_some_and(|top| top.origin == cur.origin && top.end >= cur.end);
+            let keep = match usize::try_from(top_idx.0) {
+                Ok(top_pos) => self
+                    .out
+                    .scope_regions
+                    .get(top_pos)
+                    .is_some_and(|top| top.origin == cur.origin && top.end >= cur.end),
+                Err(_) => false,
+            };
             if keep {
                 break;
             }
@@ -461,8 +578,12 @@ impl Finalizer<'_, '_, '_, '_, '_> {
         if self.out.scope_regions.is_empty() {
             return;
         }
-        self.out.scope_regions.sort_unstable_by_key(|reg| {
-            (reg.origin.sort_key(), reg.start, Reverse(reg.end), reg.seq)
+        self.out.scope_regions.sort_unstable_by(|left, right| {
+            left.origin
+                .cmp(&right.origin)
+                .then_with(|| left.start.cmp(&right.start))
+                .then_with(|| right.end.cmp(&left.end))
+                .then_with(|| left.seq.cmp(&right.seq))
         });
         self.scratch.region_stack.clear();
         if self.scratch.region_stack.capacity() > SEMANTIC_AUX_SOFT_CAP {
@@ -481,7 +602,7 @@ impl Finalizer<'_, '_, '_, '_, '_> {
                 slot.parent = parent;
             }
             if let Ok(raw_idx) = u32::try_from(idx) {
-                self.scratch.region_stack.push(raw_idx);
+                self.scratch.region_stack.push(RegionIdx(raw_idx));
             }
         }
     }
@@ -490,14 +611,14 @@ impl Finalizer<'_, '_, '_, '_, '_> {
 /// Populate reusable `PySemantic` tables in place from the completed `SemanticArena`.
 pub(super) fn finalize_into(
     arena: &SemanticArena<'_, '_>,
-    raw_occurrences: &[(SemanticTarget, RecordedOcc)],
+    raw_occurrences: &[RecordedEntry],
     directive_targets: &FxHashMap<BindingIdx, BindingId>,
     branch_aliases: &[BranchAlias],
-    qual_head_bloom: [u64; 4],
-    scratch: FinalizeScratch<'_>,
-    out: &mut FinalizeOut<'_>,
+    qual_head_bloom: QualHeadBloom,
+    target: FinalizeTarget<'_, '_>,
 ) -> Result<(), ArenaHandleError> {
-    semantic_types::compute_scope_depths(arena, out.scope_depths)?;
+    let FinalizeTarget { scratch, out } = target;
+    semantic_arena_resolve::compute_scope_depths(arena, out.scope_depths)?;
     let mut finalizer = Finalizer {
         arena,
         directive_targets,
@@ -505,52 +626,9 @@ pub(super) fn finalize_into(
         out,
     };
     finalizer.finalize_scope_regions();
+    finalizer.init_site_reads(branch_aliases)?;
 
     let binding_count = arena.bindings.len();
-    finalizer.out.site_reads.clear();
-    finalizer.out.site_reads.reserve(binding_count);
-    finalizer.out.site_value_reads.clear();
-    finalizer.out.site_value_reads.reserve(binding_count);
-    finalizer.out.binding_nodes.clear();
-    finalizer.out.binding_nodes.reserve(binding_count);
-    for binding in arena.bindings.iter() {
-        finalizer
-            .out
-            .site_reads
-            .push(AccessCount(binding.all_reads));
-        finalizer
-            .out
-            .site_value_reads
-            .push(AccessCount(binding.value_reads));
-        finalizer.out.binding_nodes.push(binding.decl_node);
-    }
-    for &BranchAlias { older, newer } in branch_aliases.iter().rev() {
-        let add_all = finalizer
-            .out
-            .site_reads
-            .get(newer.index())
-            .ok_or(ArenaHandleError::InvalidBinding(newer))?
-            .0;
-        let older_all = finalizer
-            .out
-            .site_reads
-            .get_mut(older.index())
-            .ok_or(ArenaHandleError::InvalidBinding(older))?;
-        older_all.0 = older_all.0.saturating_add(add_all);
-        let add_val = finalizer
-            .out
-            .site_value_reads
-            .get(newer.index())
-            .ok_or(ArenaHandleError::InvalidBinding(newer))?
-            .0;
-        let older_val = finalizer
-            .out
-            .site_value_reads
-            .get_mut(older.index())
-            .ok_or(ArenaHandleError::InvalidBinding(older))?;
-        older_val.0 = older_val.0.saturating_add(add_val);
-    }
-
     finalizer.scratch.targets.clear();
     finalizer
         .scratch
@@ -560,14 +638,14 @@ pub(super) fn finalize_into(
     finalizer.out.additional_decls.clear();
     for scope_idx in 0..arena.scopes.len() {
         let Ok(raw_sid) = u32::try_from(scope_idx) else {
-            break;
+            return Err(ArenaHandleError::CapacityOverflow);
         };
         let sid = ScopeId::from_u32(raw_sid);
-        finalizer.build_scope_symbols(raw_sid, sid)?;
+        finalizer.build_scope_symbols(ScopeIdx(raw_sid), sid)?;
     }
     for scope_idx in 1..arena.scopes.len() {
         let Ok(raw_sid) = u32::try_from(scope_idx) else {
-            break;
+            return Err(ArenaHandleError::CapacityOverflow);
         };
         finalizer.populate_scope_shadowed_nodes(ScopeId::from_u32(raw_sid))?;
     }
@@ -576,12 +654,11 @@ pub(super) fn finalize_into(
 
     finalizer.out.occurrences_map.clear();
     finalizer.out.occurrences_map.reserve(raw_occurrences.len());
-    for &(key, rec) in raw_occurrences {
-        let final_occ = resolve_recorded_occ(rec, arena, finalizer.scratch.targets)?;
+    for &RecordedEntry { target: key, occ } in raw_occurrences {
+        let final_occ = resolve_recorded_occ(occ, arena, finalizer.scratch.targets)?;
         finalizer.out.occurrences_map.extend([(key, final_occ)]);
     }
     *finalizer.out.qual_head_bloom = qual_head_bloom;
-    finalizer.out.last_occ.set(LastOccCache::Empty);
     Ok(())
 }
 
@@ -611,15 +688,15 @@ fn resolve_recorded_occ(
                 .ok_or(ArenaHandleError::InvalidBinding(bid))?;
             match target {
                 BindingTarget::Symbol(symbol) => FinalOcc {
-                    symbol: symbol.0,
-                    bid: raw_bid,
+                    symbol,
+                    bid: BindingIdx(raw_bid),
                     qual_prefix,
                     res_kind: FinalResKind::Symbol,
                     access: rec.access,
                     use_site_reads: rec.use_site_reads,
                 },
                 BindingTarget::ExternalGlobal => FinalOcc {
-                    symbol: 0,
+                    symbol: SymbolIdx(0),
                     bid: NO_BINDING_IDX,
                     qual_prefix,
                     res_kind: FinalResKind::ExternalGlobal,
@@ -627,7 +704,7 @@ fn resolve_recorded_occ(
                     use_site_reads: Flag::Lowered,
                 },
                 BindingTarget::ImplicitBuiltin => FinalOcc {
-                    symbol: 0,
+                    symbol: SymbolIdx(0),
                     bid: NO_BINDING_IDX,
                     qual_prefix: QualPrefix::NONE,
                     res_kind: FinalResKind::Builtin,
@@ -635,7 +712,7 @@ fn resolve_recorded_occ(
                     use_site_reads: Flag::Lowered,
                 },
                 BindingTarget::DeletedUnbound => FinalOcc {
-                    symbol: 0,
+                    symbol: SymbolIdx(0),
                     bid: NO_BINDING_IDX,
                     qual_prefix,
                     res_kind: FinalResKind::Unbound,
@@ -648,7 +725,7 @@ fn resolve_recorded_occ(
             }
         }
         OccResolution::Builtin => FinalOcc {
-            symbol: 0,
+            symbol: SymbolIdx(0),
             bid: NO_BINDING_IDX,
             qual_prefix: QualPrefix::BUILTIN,
             res_kind: FinalResKind::Builtin,
@@ -656,7 +733,7 @@ fn resolve_recorded_occ(
             use_site_reads: Flag::Lowered,
         },
         OccResolution::UnboundDeletedBuiltin => FinalOcc {
-            symbol: 0,
+            symbol: SymbolIdx(0),
             bid: NO_BINDING_IDX,
             qual_prefix: QualPrefix::BUILTIN,
             res_kind: FinalResKind::Unbound,
@@ -664,7 +741,7 @@ fn resolve_recorded_occ(
             use_site_reads: Flag::Lowered,
         },
         OccResolution::ExternalGlobal => FinalOcc {
-            symbol: 0,
+            symbol: SymbolIdx(0),
             bid: NO_BINDING_IDX,
             qual_prefix: QualPrefix::NONE,
             res_kind: FinalResKind::ExternalGlobal,
@@ -672,7 +749,7 @@ fn resolve_recorded_occ(
             use_site_reads: Flag::Lowered,
         },
         OccResolution::Unbound => FinalOcc {
-            symbol: 0,
+            symbol: SymbolIdx(0),
             bid: NO_BINDING_IDX,
             qual_prefix: QualPrefix::NONE,
             res_kind: FinalResKind::Unbound,
@@ -680,61 +757,4 @@ fn resolve_recorded_occ(
             use_site_reads: Flag::Lowered,
         },
     })
-}
-
-/// Classify one finalized occurrence into its exact [`SemanticSummaryMask`] bits.
-pub(super) fn classify_occ(
-    symbols: &[SymbolSummary],
-    site_reads: &[AccessCount],
-    site_value_reads: &[AccessCount],
-    occ: FinalOcc,
-) -> SemanticSummaryMask {
-    let mut mask = SemanticSummaryMask::EMPTY;
-    if occ.res_kind == FinalResKind::Unbound {
-        return mask.with(SemanticSummaryMask::HAS_UNBOUND_NAME);
-    }
-    if occ.res_kind != FinalResKind::Symbol {
-        return mask;
-    }
-    let Some(sym) = symbols.get(usize::try_from(occ.symbol).unwrap_or(usize::MAX)) else {
-        return mask;
-    };
-    let reads = if occ.use_site_reads == Flag::Raised && occ.bid != NO_BINDING_IDX {
-        site_reads
-            .get(usize::try_from(occ.bid).unwrap_or(usize::MAX))
-            .copied()
-    } else {
-        Some(sym.reads)
-    };
-    let value_reads = if occ.use_site_reads == Flag::Raised && occ.bid != NO_BINDING_IDX {
-        site_value_reads
-            .get(usize::try_from(occ.bid).unwrap_or(usize::MAX))
-            .copied()
-    } else {
-        Some(sym.value_reads)
-    };
-    if let Some(count) = reads {
-        if count.0 == 0_u32 {
-            mask = mask.with(SemanticSummaryMask::HAS_ZERO_READ_BINDING);
-            if sym.writes.0 > 0_u32 {
-                mask = mask.with(SemanticSummaryMask::HAS_WRITE_WITHOUT_READ);
-            }
-        } else if count.0 == 1_u32 {
-            mask = mask.with(SemanticSummaryMask::HAS_SINGLE_READ_BINDING);
-        } else {
-            // Two or more reads.
-        }
-    }
-    if let Some(count) = value_reads
-        && count.0 == 0_u32
-    {
-        mask = mask.with(SemanticSummaryMask::HAS_ZERO_VALUE_READ_BINDING);
-    }
-    if sym.additional_len > 0_u32 {
-        mask = mask.with(SemanticSummaryMask::HAS_ALT_DECL_BINDING);
-    }
-    if matches!(sym.shadowed_node, SemanticAnchor::Found(_)) {
-        mask = mask.with(SemanticSummaryMask::HAS_SHADOWED_BINDING);
-    }
-    mask
 }

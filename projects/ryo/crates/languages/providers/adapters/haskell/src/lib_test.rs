@@ -5,15 +5,19 @@ use crate::fixtures::contract::QuietKit;
 use crate::settings::{HaskellEdition, Settings};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, PreorderVisitorServicePort, PreorderWalkServicePort as _,
-    SyntaxTreeServicePort,
+    PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, NodeInterest, WalkDecision};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
+use ryo_language::walk::concepts::syntax_tree_provider::schema_test::{
+    self as provider_contract, ProviderContractSpec,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
@@ -144,7 +148,13 @@ where
     P: SyntaxTreeProviderServicePort,
 {
     let mut storage = provider.storage();
-    let mut session = P::Session::from((provider, consumer, &mut storage));
+    let mut session = P::Session::from((
+        provider,
+        TreeSessionContext {
+            consumer: consumer,
+            storage: &mut storage,
+        },
+    ));
     session.open_tree(NameText::from("Sample.hs"), ByteSlice::from(source))
 }
 
@@ -249,65 +259,9 @@ fn consumer_error_propagates_through_session() -> Result<(), WalkError> {
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-enum Input {
-    Factory,
-    SyntaxError,
-    ConsumerFailure,
-}
-
-type Value = ();
-type Failure = WalkError;
-
-const CASES: &[Case<Input, Value, Failure>] = &[
-    Case {
-        name: CaseName("factory_constructs_cloneable_provider_and_parses_module"),
-        word: Word::Succeeds,
-        input: || Input::Factory,
-        expect: Expect::Value(()),
-    },
-    Case {
-        name: CaseName("syntax_error_is_rejected"),
-        word: Word::Succeeds,
-        input: || Input::SyntaxError,
-        expect: Expect::Value(()),
-    },
-    Case {
-        name: CaseName("consumer_error_propagates_through_session"),
-        word: Word::Refuses,
-        input: || Input::ConsumerFailure,
-        expect: Expect::Error(WalkError::Library),
-    },
-];
-
-fn subject(input: Input) -> Result<Value, Failure> {
-    match input {
-        Input::Factory => factory_constructs_cloneable_provider_and_parses_module(),
-        Input::SyntaxError => {
-            syntax_error_is_rejected();
-            Ok(())
-        }
-        Input::ConsumerFailure => consumer_error_propagates_through_session(),
-    }
-}
-
-#[test]
-fn succeeds() {
-    cases::run(CASES, Word::Succeeds, subject);
-}
-
-#[test]
-fn refuses() {
-    cases::run(CASES, Word::Refuses, subject);
-}
-
-#[test]
-fn provider_invariants() {
-    use ryo_language::walk::concepts::syntax_tree_provider::contract::{
-        ProviderContractSpec, check_deep_nesting_probe, check_provider_invariants,
-    };
+fn check_provider_invariants_case() {
     let provider = crate::factory::new(QuietKit, Settings::latest());
-    check_provider_invariants(
+    provider_contract::check_provider_invariants(
         &provider,
         ProviderContractSpec {
             file: "Main.hs",
@@ -330,9 +284,72 @@ fn provider_invariants() {
     }
     deep.push('\n');
     assert!(deep.len() >= 128_usize * 1024_usize);
-    check_deep_nesting_probe(
+    provider_contract::check_deep_nesting_probe(
         &provider,
         NameText::from("Deep.hs"),
         ByteSlice::from(deep.as_bytes()),
     );
+}
+
+#[derive(Clone, Copy)]
+enum Input {
+    Factory,
+    SyntaxError,
+    ProviderInvariants,
+    ConsumerFailure,
+}
+
+type Value = ();
+type Failure = WalkError;
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("factory_constructs_cloneable_provider_and_parses_module"),
+        word: Word::Succeeds,
+        input: || Input::Factory,
+        expect: Expect::Value(()),
+    },
+    Case {
+        name: CaseName("syntax_error_is_rejected"),
+        word: Word::Succeeds,
+        input: || Input::SyntaxError,
+        expect: Expect::Value(()),
+    },
+    Case {
+        name: CaseName("provider_invariants_and_deep_nesting_probe_hold"),
+        word: Word::Succeeds,
+        input: || Input::ProviderInvariants,
+        expect: Expect::Value(()),
+    },
+    Case {
+        name: CaseName("consumer_error_propagates_through_session"),
+        word: Word::Refuses,
+        input: || Input::ConsumerFailure,
+        expect: Expect::Error(WalkError::Library),
+    },
+];
+
+fn subject(input: Input) -> Result<Value, Failure> {
+    match input {
+        Input::Factory => factory_constructs_cloneable_provider_and_parses_module(),
+        Input::SyntaxError => {
+            syntax_error_is_rejected();
+            Ok(())
+        }
+        Input::ProviderInvariants => {
+            check_provider_invariants_case();
+            Ok(())
+        }
+        Input::ConsumerFailure => consumer_error_propagates_through_session(),
+    }
+}
+
+#[test]
+fn succeeds() {
+    cases::run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    cases::run(CASES, Word::Refuses, subject);
 }

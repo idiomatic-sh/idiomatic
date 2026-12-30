@@ -11,32 +11,38 @@ use ryo_language::connection::concepts::vocabulary::types::{
     FieldNames, WalkKinds, WalkVocabulary,
 };
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    FlowRegion, RawComment, SyntaxValue,
-};
+use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts,
-    NodeInterest, NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge,
-    SiblingEdges, SyntaxToken, TokenKindMasks, TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeLookup,
+    NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxFactBytes,
+    SyntaxToken, TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
-    SyntaxPropertyMask, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::types::{
+    ProviderIdentity, TreeSessionContext,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
 use ryo_language::{
-    ByteSpan, Count, FieldCode, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty,
+    BindingRootSupport, BindingTargetSource, ByteSpan, Count, DirectiveSupport, EscapeIntroducers,
+    FieldCode, Flag, KindBits, MultiValuedFields, NameText, Offset, ProviderCapabilities,
+    RawNameNormalization, StringDecodedSource, SyntaxAcceptance, SyntaxProperty,
+    SyntaxPropertyMask,
 };
-use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
-use ryo_query::inbound::use_cases::query::sealed::SealedQuery;
+use ryo_query::inbound::use_cases::query::errors::QueryError;
+use ryo_query::inbound::use_cases::query::interface::{
+    FileLoaderServicePort, QuerySinkServicePort, QueryUseCase as _,
+};
 use ryo_query::inbound::use_cases::query::types::{
-    BatchBytes, BatchPath, ProfileRecording, QueryRequest, RecordedProfile, SourceFile,
+    AdapterIdentifier, BatchBytes, BatchCache, BatchPath, CompilePackRequest, ExecutionWorkers,
+    FileContextMeta, FileDelivery, FileHitChunk, FileIndex, FileModulePath, LoadedSourceFile,
+    ProfileRecording, QueryRequest, QuerySettings, RecordedProfile, ScreeningPolicy, SourceFile,
 };
 
 struct EmptyTree;
@@ -71,7 +77,7 @@ impl SyntaxTreeServicePort for EmptyTree {
     fn field_children(&self, _: Self::Node, _: FieldCode, _: &mut Vec<Self::Node>) {}
     fn tokens(&self, _: Self::Node, _: TokenSelection, _: &mut Vec<SyntaxToken>) {}
     fn fact(&self, _: Self::Node, _: SyntaxProperty) -> Result<SyntaxValue, WalkError> { Err(WalkError::Unsupported) }
-    fn with_fact_bytes<R>(&self, _: Self::Node, _: SyntaxProperty, _: impl FnMut(&[u8]) -> R) -> Result<FactBytesMatch<R>, WalkError> { Err(WalkError::Unsupported) }
+    fn fact_bytes(&self, _: Self::Node, _: SyntaxProperty) -> Result<SyntaxFactBytes<'_>, WalkError> { Err(WalkError::Unsupported) }
     fn comments(&self) -> &[RawComment] { &[] }
     fn logical_line_end(&self, offset: Offset) -> Offset { offset }
     fn node_kind(&self, _: Self::Node) -> KindBits { KindBits::from(0_u16) }
@@ -93,8 +99,10 @@ impl SyntaxTreeServicePort for EmptyTree {
 
 struct EmptyProvider;
 struct EmptySession<'a, C>(&'a mut C);
-impl<'a, C> From<(&'a EmptyProvider, &'a mut C, &'a mut ())> for EmptySession<'a, C> {
-    fn from((_, consumer, ()): (&'a EmptyProvider, &'a mut C, &'a mut ())) -> Self { Self(consumer) }
+impl<'a, C> From<(&'a EmptyProvider, TreeSessionContext<'a, C, ()>)> for EmptySession<'a, C> {
+    fn from((_, ctx): (&'a EmptyProvider, TreeSessionContext<'a, C, ()>)) -> Self {
+        Self(ctx.consumer)
+    }
 }
 impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for EmptySession<'_, C> {
     fn open_tree(&mut self, _: NameText<'_>, _: ByteSlice<'_>) -> Result<SyntaxAcceptance, WalkError> {
@@ -129,14 +137,55 @@ impl SyntaxTreeProviderServicePort for EmptyProvider {
             multi_valued_fields: MultiValuedFields::EMPTY,
         }
     }
-    fn provider_identity(&self) -> String { String::from("doc:empty") }
+    fn provider_identity(&self) -> ProviderIdentity {
+        ProviderIdentity(Box::from("doc:empty"))
+    }
 }
 
-let sealed = SealedQuery::compile(EmptyProvider, "empty", &[], &[], &[], Off)
-    .expect("empty sealed query compiles");
-let workflow = ryo_query::factory::new(sealed, Off);
+struct EmptyLoader;
+impl FileLoaderServicePort for EmptyLoader {
+    fn load_file(&self, _: FileIndex, _: &BatchPath) -> Result<LoadedSourceFile, QueryError> {
+        Ok(LoadedSourceFile {
+            source: BatchBytes(b"body".to_vec()),
+            meta: FileContextMeta {
+                executable: Flag::Lowered,
+                readable: Flag::Raised,
+                module: FileModulePath(Box::from("")),
+            },
+        })
+    }
+}
+
+struct EmptySink;
+impl QuerySinkServicePort for EmptySink {
+    fn on_file_chunk(&self, _: FileIndex, _: FileHitChunk<'_>) -> Result<(), QueryError> { Ok(()) }
+    fn on_file(&self, _: FileDelivery) -> Result<(), QueryError> { Ok(()) }
+}
+
+let provider = EmptyProvider;
+let workflow = ryo_query::factory::new(
+    QuerySettings {
+        adapter_id: AdapterIdentifier(String::from("empty")),
+        workers: ExecutionWorkers::Single,
+        cache: BatchCache::Off,
+        screening: ScreeningPolicy::Screened,
+        modules: Vec::new(),
+    },
+    &provider,
+    EmptyLoader,
+    EmptySink,
+    Off,
+);
+let pack = workflow
+    .compile(CompilePackRequest::FromPlans {
+        rule_names: Vec::new(),
+        settings: Vec::new(),
+        plans: Vec::new(),
+    })
+    .expect("empty pack compiles");
 let report = workflow
     .query(QueryRequest {
+        program: pack,
         files: vec![SourceFile {
             path: BatchPath(String::from("sample.txt")),
             source: BatchBytes(b"body".to_vec()),
@@ -144,6 +193,6 @@ let report = workflow
         recording: ProfileRecording::Off,
     })
     .expect("batch query succeeds");
-assert!(report.files.is_empty());
+assert_eq!(report.files.len(), 1);
 assert_eq!(report.profile, RecordedProfile::Off);
 ```

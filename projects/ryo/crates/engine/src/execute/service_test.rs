@@ -6,18 +6,22 @@ use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
-    SyntaxPropertyMask,
+use ryo_language::{
+    BindingRootSupport, BindingTargetSource, ByteSpan, DirectiveSupport, EscapeIntroducers,
+    KindBits, MultiValuedFields, NameText, Offset, ProviderCapabilities, RawNameNormalization,
+    StringDecodedSource, SyntaxAcceptance, SyntaxPropertyMask,
 };
-use ryo_language::{ByteSpan, KindBits, NameText, Offset, SyntaxAcceptance};
 use ryo_operators::compare::schema::{ExtractProgram, ExtractedRow};
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
-use ryo_operators::direct_match::interface::DirectMatchServicePort;
+use ryo_operators::direct_match::interface::{
+    DirectHitSinkServicePort, DirectMatchServicePort, DirectMatchStreamServicePort,
+};
 use ryo_operators::direct_match::schema::{
-    DirectHit, DirectHitSink, DirectProgram, ExecutionOptions, ExecutionProfile, ExtractPlan,
-    FileContext, FileExecutionOutcome, NodeIdentity, ProfileSink, RuleOrdinal, ScreenMode,
+    DirectHit, DirectProgram, ExecutionProfile, FileContext, FileExecutionOutcome, NodeIdentity,
+    RuleOrdinal,
+};
+use ryo_operators::direct_match::types::{
+    DirectExtractPlan, DirectMatchStreamBind, ProfiledStreamExecutionRequest,
     StreamExecutionRequest,
 };
 use ryo_operators::direct_walk::schema::WalkAction;
@@ -29,10 +33,82 @@ struct StubDirectMatch {
     hit: DirectHit,
 }
 
-impl DirectMatchServicePort for StubDirectMatch {
-    type Scratch = ();
+/// Streaming session double for `StubDirectMatch`.
+struct StubStreamSession<'a, H> {
+    /// Borrowed matcher double.
+    service: &'a mut StubDirectMatch,
+    /// Borrowed hit sink.
+    sink: &'a mut H,
+}
 
-    fn new_scratch(&self) -> Self::Scratch {}
+impl<'a, H> From<DirectMatchStreamBind<'a, StubDirectMatch, H>> for StubStreamSession<'a, H> {
+    fn from(bind: DirectMatchStreamBind<'a, StubDirectMatch, H>) -> Self {
+        Self {
+            service: bind.service,
+            sink: bind.sink,
+        }
+    }
+}
+
+impl<H: DirectHitSinkServicePort> DirectMatchStreamServicePort for StubStreamSession<'_, H> {
+    fn execute_and_extract_streaming(
+        &mut self,
+        request: StreamExecutionRequest<'_>,
+    ) -> Result<FileExecutionOutcome, WalkError> {
+        let outcome = self.service.execute_and_extract(
+            request.program,
+            request.extract,
+            request.file,
+            request.source,
+        )?;
+        self.sink.on_hits(&outcome.hits)?;
+        Ok(outcome)
+    }
+
+    fn execute_and_extract_diagnosed_streaming(
+        &mut self,
+        request: StreamExecutionRequest<'_>,
+    ) -> Result<FileExecutionOutcome, WalkError> {
+        self.service.execute_and_extract_diagnosed(
+            request.program,
+            request.extract,
+            request.file,
+            request.source,
+        )
+    }
+
+    fn execute_and_extract_profiled_streaming(
+        &mut self,
+        request: ProfiledStreamExecutionRequest<'_>,
+    ) -> Result<FileExecutionOutcome, WalkError> {
+        self.service.execute_and_extract_profiled(
+            request.program,
+            request.extract,
+            request.file,
+            request.source,
+            request.profile,
+        )
+    }
+
+    fn execute_and_extract_diagnosed_profiled_streaming(
+        &mut self,
+        request: ProfiledStreamExecutionRequest<'_>,
+    ) -> Result<FileExecutionOutcome, WalkError> {
+        self.service.execute_and_extract_profiled(
+            request.program,
+            request.extract,
+            request.file,
+            request.source,
+            request.profile,
+        )
+    }
+}
+
+impl DirectMatchServicePort for StubDirectMatch {
+    type StreamSession<'a, H: DirectHitSinkServicePort + 'a>
+        = StubStreamSession<'a, H>
+    where
+        Self: 'a + Sized;
 
     fn enter_directory(
         &self,
@@ -43,12 +119,10 @@ impl DirectMatchServicePort for StubDirectMatch {
     }
 
     fn execute(
-        &self,
-        _scratch: &mut Self::Scratch,
+        &mut self,
         _program: &DirectProgram,
         _file: FileContext<'_>,
         source: ByteSlice<'_>,
-        _mode: ScreenMode,
     ) -> Result<FileExecutionOutcome, WalkError> {
         if <&[u8]>::from(source).is_empty() {
             return Ok(FileExecutionOutcome {
@@ -67,32 +141,28 @@ impl DirectMatchServicePort for StubDirectMatch {
         })
     }
 
+    fn execute_diagnosed(
+        &mut self,
+        program: &DirectProgram,
+        file: FileContext<'_>,
+        source: ByteSlice<'_>,
+    ) -> Result<FileExecutionOutcome, WalkError> {
+        self.execute(program, file, source)
+    }
+
     fn execute_profiled(
-        &self,
-        _scratch: &mut Self::Scratch,
-        _program: &DirectProgram,
-        _file: FileContext<'_>,
+        &mut self,
+        program: &DirectProgram,
+        file: FileContext<'_>,
         source: ByteSlice<'_>,
         profile: &mut ExecutionProfile,
     ) -> Result<FileExecutionOutcome, WalkError> {
         profile.files_seen.0 += 1;
-        if <&[u8]>::from(source).is_empty() {
-            return Ok(FileExecutionOutcome {
-                acceptance: SyntaxAcceptance::Rejected,
-                hits: Vec::new(),
-                diagnostics: Vec::new(),
-            });
-        }
-        Ok(FileExecutionOutcome {
-            acceptance: SyntaxAcceptance::Accepted,
-            hits: vec![self.hit],
-            diagnostics: Vec::new(),
-        })
+        self.execute(program, file, source)
     }
 
     fn extract_rows(
-        &self,
-        _scratch: &mut Self::Scratch,
+        &mut self,
         _program: &ExtractProgram,
         _file: FileContext<'_>,
         source: ByteSlice<'_>,
@@ -105,51 +175,45 @@ impl DirectMatchServicePort for StubDirectMatch {
     }
 
     fn execute_and_extract(
-        &self,
-        _scratch: &mut Self::Scratch,
-        _program: &DirectProgram,
-        _extract: ExtractPlan<'_>,
-        _file: FileContext<'_>,
+        &mut self,
+        program: &DirectProgram,
+        _extract: DirectExtractPlan<'_>,
+        file: FileContext<'_>,
         source: ByteSlice<'_>,
-        options: ExecutionOptions<'_>,
     ) -> Result<FileExecutionOutcome, WalkError> {
-        if let ProfileSink::Profiled(prof) = options.profile {
-            prof.files_seen.0 += 1;
-        }
-        if <&[u8]>::from(source).is_empty() {
-            return Ok(FileExecutionOutcome {
-                acceptance: SyntaxAcceptance::Rejected,
-                hits: Vec::new(),
-                diagnostics: vec![ByteSpan {
-                    start: Offset::from(0_u32),
-                    end: Offset::from(0_u32),
-                }],
-            });
-        }
-        Ok(FileExecutionOutcome {
-            acceptance: SyntaxAcceptance::Accepted,
-            hits: vec![self.hit],
-            diagnostics: Vec::new(),
-        })
+        self.execute(program, file, source)
     }
 
-    fn execute_and_extract_streaming<H>(
-        &self,
-        scratch: &mut Self::Scratch,
-        request: StreamExecutionRequest<'_>,
-        _hit_sink: &mut H,
-    ) -> Result<FileExecutionOutcome, WalkError>
-    where
-        H: DirectHitSink,
-    {
-        self.execute_and_extract(
-            scratch,
-            request.program,
-            request.extract,
-            request.file,
-            request.source,
-            request.options,
-        )
+    fn execute_and_extract_diagnosed(
+        &mut self,
+        program: &DirectProgram,
+        extract: DirectExtractPlan<'_>,
+        file: FileContext<'_>,
+        source: ByteSlice<'_>,
+    ) -> Result<FileExecutionOutcome, WalkError> {
+        self.execute_and_extract(program, extract, file, source)
+    }
+
+    fn execute_and_extract_profiled(
+        &mut self,
+        program: &DirectProgram,
+        _extract: DirectExtractPlan<'_>,
+        file: FileContext<'_>,
+        source: ByteSlice<'_>,
+        profile: &mut ExecutionProfile,
+    ) -> Result<FileExecutionOutcome, WalkError> {
+        self.execute_profiled(program, file, source, profile)
+    }
+
+    fn execute_and_extract_diagnosed_profiled(
+        &mut self,
+        program: &DirectProgram,
+        extract: DirectExtractPlan<'_>,
+        file: FileContext<'_>,
+        source: ByteSlice<'_>,
+        profile: &mut ExecutionProfile,
+    ) -> Result<FileExecutionOutcome, WalkError> {
+        self.execute_and_extract_profiled(program, extract, file, source, profile)
     }
 }
 
@@ -192,9 +256,8 @@ fn sample_hit() -> DirectHit {
     }
 }
 
-/// Verify both quiet and profiled execution through the public contract.
-fn check(service: &impl ExecuteServicePort) {
-    let mut scratch = service.new_scratch();
+/// Verify quiet, profiled, and rejected single-session execution through the public contract.
+fn check(service: &mut impl ExecuteServicePort) {
     let sample = FileInput {
         path: NameText::from("sample.txt"),
         source: ByteSlice::from(b"body".as_slice()),
@@ -204,62 +267,38 @@ fn check(service: &impl ExecuteServicePort) {
         hits: vec![sample_hit()],
         diagnostics: Vec::new(),
     };
-    assert_eq!(service.execute(&mut scratch, sample), Ok(expected.clone()));
-
-    let mut profile = service.new_profile();
     assert_eq!(
-        service.execute_profiled(&mut scratch, sample, &mut profile),
-        Ok(expected)
+        service.execute_and_extract(DirectExtractPlan::None, sample),
+        Ok(expected.clone())
     );
-    assert_eq!(profile.files_seen.0, 1);
+
+    let extract_prog = empty_extract_program();
+    let mut rows = Vec::new();
+    let mut single_profile = service.new_profile();
+    let single_outcome = service
+        .execute_and_extract_profiled(
+            DirectExtractPlan::Extract {
+                program: &extract_prog,
+                rows: &mut rows,
+            },
+            sample,
+            &mut single_profile,
+        )
+        .expect("single-session execution succeeds");
+    assert_eq!(single_outcome, expected);
+    assert_eq!(single_profile.files_seen.0, 1);
 
     let empty = FileInput {
         path: NameText::from("empty.txt"),
         source: ByteSlice::from(b"".as_slice()),
     };
-    let rejected = service
-        .execute(&mut scratch, empty)
-        .expect("rejected file returns structured outcome");
-    assert_eq!(rejected.acceptance, SyntaxAcceptance::Rejected);
-    assert_eq!(rejected.diagnostics.len(), 1);
-
-    let extract_prog = empty_extract_program();
-    let mut rows = Vec::new();
-    assert_eq!(
-        service.extract_rows(&mut scratch, &extract_prog, sample, &mut rows),
-        Ok(())
-    );
-    assert_eq!(
-        service.extract_rows(&mut scratch, &extract_prog, empty, &mut rows),
-        Err(WalkError::Rejected)
-    );
-
-    let mut single_profile = service.new_profile();
-    let single_outcome = service
-        .execute_and_extract(
-            &mut scratch,
-            ExtractPlan::Extract {
-                program: &extract_prog,
-                rows: &mut rows,
-            },
-            sample,
-            ProfileSink::Profiled(&mut single_profile),
-        )
-        .expect("single-session execution succeeds");
-    assert_eq!(single_outcome.acceptance, SyntaxAcceptance::Accepted);
-    assert_eq!(single_outcome.hits, vec![sample_hit()]);
-    assert_eq!(single_outcome.diagnostics.len(), 0);
-    assert_eq!(single_profile.files_seen.0, 1);
-
     let rejected_outcome = service
         .execute_and_extract(
-            &mut scratch,
-            ExtractPlan::Extract {
+            DirectExtractPlan::Extract {
                 program: &extract_prog,
                 rows: &mut rows,
             },
             empty,
-            ProfileSink::Quiet,
         )
         .expect("rejected file returns structured outcome");
     assert_eq!(rejected_outcome.acceptance, SyntaxAcceptance::Rejected);
@@ -268,27 +307,25 @@ fn check(service: &impl ExecuteServicePort) {
 
 #[test]
 fn executes_quiet_and_profiled_files_through_contract() {
-    let service = crate::factory::new(empty_program(), StubDirectMatch { hit: sample_hit() }, Off);
-    check(&service);
+    let mut service =
+        crate::factory::new(empty_program(), StubDirectMatch { hit: sample_hit() }, Off);
+    check(&mut service);
 }
 
 #[test]
 fn records_engine_measurement_points() {
     let recorder = Recorder::default();
-    let service = super::factory::new(
+    let mut service = super::factory::new(
         empty_program(),
         StubDirectMatch { hit: sample_hit() },
         recorder.clone(),
     );
-    check(&service);
+    check(&mut service);
 
     let snapshot = match recorder.snapshot() {
         Ok(snapshot) => snapshot,
         Err(err) => panic!("recorder snapshot failed: {err:?}"),
     };
     let points = &snapshot.threads[&thread::current().id()].points;
-    assert_eq!(points["engine.execute"].calls, 2);
-    assert_eq!(points["engine.execute_profiled"].calls, 1);
-    assert_eq!(points["engine.extract_rows"].calls, 2);
-    assert_eq!(points["engine.execute_and_extract"].calls, 2);
+    assert_eq!(points["engine.execute_and_extract"].calls, 3);
 }

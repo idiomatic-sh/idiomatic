@@ -1,93 +1,21 @@
 //! Pure window-aggregate, file-preorder stream, and row-classification helpers for `evaluator`.
 
-use super::super::types::{
-    EvalInt, EvalReject, FactEntry, FactRow, PreorderKey, PriorBest, WinScalar, WindowValue,
+use super::super::schema::{
+    CfgRank, CfgRankedHeader, ClassicWinWalk, EvalInt, EvalReject, PreorderKey, PriorBest,
+    SeriesOrderKey, SeriesStep,
 };
+use super::super::types::{FactEntry, FactRow, SeriesEvalStack};
 use super::condition;
-use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
-use crate::direct_match::schema::hit_slab::HitHeader;
-use crate::direct_match::schema::internal::AncCountQuery;
-use crate::direct_match::schema::{
-    BoundSlot, CompiledClause, CompiledCondition, CompiledOrGroup, FileContext, SourceBytes,
-};
+use crate::direct_match::concepts::matched_hits::schema::HitHeader;
+use crate::direct_match::schema::{BoundSlot, CompiledClause, CompiledCondition, CompiledOrGroup};
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::{Count, Flag, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{MatchValue, Series};
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
-/// Precomputed group-window values for one condition in a window group.
-pub(super) enum GroupWinResult<'a> {
-    /// Classic single integer window aggregate.
-    Int(WindowValue<'a>),
-    /// General sequence of evaluated scalar window aggregates.
-    Scalars {
-        /// Condition owning these precomputed window values.
-        cond: &'a CompiledCondition,
-        /// Evaluated window values in traversal order.
-        values: Box<[Result<WinScalar, EvalReject>]>,
-    },
-}
-
-/// Per-slot state maintained while streaming file-ordered rows through a file-stream operator.
-pub(super) enum StreamSlotState<'a> {
-    /// Value of the inner expression evaluated on the first row in file order.
-    First {
-        /// Cached first-row scalar result.
-        value: Result<WinScalar, EvalReject>,
-    },
-    /// Rolling previous-row value for `PrevInFile`.
-    Prev {
-        /// Inner expression evaluated per row.
-        inner: &'a MatchValue,
-        /// Inline regex table for `inner`.
-        expr_regexes: &'a [CompiledRegex],
-        /// Starting regex cursor offset for `inner`.
-        rx_offset: Count,
-        /// Value observed on the previous row.
-        prev: Result<WinScalar, EvalReject>,
-    },
-    /// Running count of prior occurrences per key for `PriorCountInFile`.
-    PriorCount {
-        /// Inner expression evaluated per row.
-        inner: &'a MatchValue,
-        /// Inline regex table for `inner`.
-        expr_regexes: &'a [CompiledRegex],
-        /// Starting regex cursor offset for `inner`.
-        rx_offset: Count,
-    },
-    /// Precomputed total occurrences per key across the file for `CountInFile`.
-    TotalCount {
-        /// Inner expression evaluated per row.
-        inner: &'a MatchValue,
-        /// Inline regex table for `inner`.
-        expr_regexes: &'a [CompiledRegex],
-        /// Starting regex cursor offset for `inner`.
-        rx_offset: Count,
-    },
-}
-
-/// Half-open index range into the per-row stream-slot value buffer for one condition.
-#[derive(Clone, Copy)]
-pub(super) struct CondSlotRange {
-    /// Inclusive starting index.
-    pub(super) start: Count,
-    /// Exclusive ending index.
-    pub(super) end: Count,
-}
-
-/// Borrowed file context shared across stream and group-window evaluations.
-#[derive(Clone, Copy)]
-pub(super) struct StreamEnv<'a> {
-    /// File path and attribute metadata.
-    pub(super) file: FileContext<'a>,
-    /// Raw UTF-8 source bytes.
-    pub(super) src: SourceBytes<'a>,
-    /// Physical line-start byte offsets when required.
-    pub(super) starts: &'a [Count],
-    /// Clause-level deduplicated `ancestor_count(slot, kinds)` query descriptors.
-    pub(super) anc_count_queries: &'a [AncCountQuery],
-}
+/// High-water retain capacity for reusable series evaluation buffers.
+const SERIES_BUF_RETAIN_CAP: usize = 256;
 
 /// Return whether `expr` contains any group-window aggregate (`Maximum` or `DistinctCount`).
 pub(super) fn has_group_window_expr(expr: &MatchValue) -> Flag {
@@ -200,30 +128,24 @@ pub(super) fn sort_cfg_hits_first(clauses: &[CompiledClause], headers: &mut [Hit
     if cfg_count == 0 || cfg_count == headers.len() {
         return;
     }
-    let mut indexed: Vec<(u8, usize, HitHeader)> = headers
+    let mut indexed: Vec<CfgRankedHeader> = headers
         .iter()
         .enumerate()
-        .map(|(idx, &hdr)| {
+        .map(|(idx, &header)| {
             let is_cfg = clauses
-                .get(hdr.clause.0)
+                .get(header.clause.0)
                 .is_some_and(|clause| clause.needs_cfg == Flag::Raised);
-            (u8::from(!is_cfg), idx, hdr)
+            CfgRankedHeader {
+                rank: CfgRank(u8::from(!is_cfg)),
+                idx: Count(idx),
+                header,
+            }
         })
         .collect();
-    indexed.sort_unstable_by_key(|&(rank, idx, _)| (rank, idx));
-    for (dst, (_, _, hdr)) in headers.iter_mut().zip(indexed) {
-        *dst = hdr;
+    indexed.sort_unstable_by_key(|entry| (entry.rank, entry.idx));
+    for (dst, entry) in headers.iter_mut().zip(indexed) {
+        *dst = entry.header;
     }
-}
-
-/// Post-order evaluation step for iterative `eval_series` (zero recursion).
-enum SeriesStep<'a> {
-    /// Evaluate `series` and push its vector of values onto `buf`.
-    Eval(&'a Series),
-    /// Pop `(lhs, rhs)` slices from `buf` and write element-wise checked difference in place.
-    CombineDiff,
-    /// Pop `(values, keys)` slices from `buf` and write running prior maximum ordered by `keys`.
-    CombinePriorMax,
 }
 
 /// Looks up the start byte offset of capture `slot` in one row's binding list (O(1) when dense).
@@ -270,14 +192,6 @@ fn find_numeric_fact(
     Err(EvalReject::Undefined)
 }
 
-/// Flat reusable value stack for iterative post-order `Series` evaluation with zero per-step allocations.
-struct SeriesEvalStack {
-    /// Concatenated stack of `row_len`-sized value slices.
-    buf: Vec<EvalInt>,
-    /// Reusable ordered `(key, idx)` tree for `PriorMax` sweeps without per-step sorting.
-    ordered: BTreeSet<(EvalInt, usize)>,
-}
-
 impl SeriesEvalStack {
     /// Append one leaf `Series::Start` or `Series::Column` slice directly onto `self.buf`.
     fn push_leaf<N>(&mut self, series: &Series, rows: &[FactRow<N>]) -> Result<(), EvalReject>
@@ -304,16 +218,15 @@ impl SeriesEvalStack {
     }
 
     /// Replace the top two `row_len` slices `(lhs, rhs)` with their checked element-wise difference.
-    fn combine_diff(&mut self, row_len: usize) -> Result<(), EvalReject> {
-        const SERIES_BUF_RETAIN_CAP: usize = 256;
-        let two_slices = row_len.checked_mul(2).ok_or(EvalReject::Undefined)?;
+    fn combine_diff(&mut self, row_len: Count) -> Result<(), EvalReject> {
+        let two_slices = row_len.0.checked_mul(2).ok_or(EvalReject::Undefined)?;
         let lhs_start = self
             .buf
             .len()
             .checked_sub(two_slices)
             .ok_or(EvalReject::Undefined)?;
-        let rhs_start = lhs_start + row_len;
-        for offset in 0..row_len {
+        let rhs_start = lhs_start + row_len.0;
+        for offset in 0..row_len.0 {
             let left_val = *self
                 .buf
                 .get(lhs_start + offset)
@@ -340,25 +253,27 @@ impl SeriesEvalStack {
     }
 
     /// Replace the top two `row_len` slices `(values, keys)` with running prior maximum ordered by `keys`.
-    fn combine_prior_max(&mut self, row_len: usize) -> Result<(), EvalReject> {
-        const SERIES_BUF_RETAIN_CAP: usize = 256;
-        let two_slices = row_len.checked_mul(2).ok_or(EvalReject::Undefined)?;
+    fn combine_prior_max(&mut self, row_len: Count) -> Result<(), EvalReject> {
+        let two_slices = row_len.0.checked_mul(2).ok_or(EvalReject::Undefined)?;
         let val_start = self
             .buf
             .len()
             .checked_sub(two_slices)
             .ok_or(EvalReject::Undefined)?;
-        let key_start = val_start + row_len;
+        let key_start = val_start + row_len.0;
         self.ordered = BTreeSet::new();
-        if let Some(keys) = self.buf.get(key_start..key_start + row_len) {
-            for (idx, &key) in keys.iter().enumerate() {
-                self.ordered.extend([(key, idx)]);
+        if let Some(keys) = self.buf.get(key_start..key_start + row_len.0) {
+            for (idx, &value) in keys.iter().enumerate() {
+                self.ordered.extend([SeriesOrderKey {
+                    value,
+                    row_idx: Count(idx),
+                }]);
             }
         }
         let mut best = PriorBest::Unset;
         if let Some(vals) = self.buf.get_mut(val_start..key_start) {
-            for &(_, idx) in &self.ordered {
-                if let Some(slot) = vals.get_mut(idx) {
+            for entry in &self.ordered {
+                if let Some(slot) = vals.get_mut(entry.row_idx.0) {
                     let cur = *slot;
                     let prev = match best {
                         PriorBest::Unset => cur,
@@ -390,10 +305,10 @@ pub(super) fn eval_series<N>(
 where
     N: Copy,
 {
-    let row_len = rows.len();
+    let row_len = Count(rows.len());
     let mut work = vec![SeriesStep::Eval(series)];
     let mut stack = SeriesEvalStack {
-        buf: Vec::with_capacity(row_len.saturating_mul(2)),
+        buf: Vec::with_capacity(row_len.0.saturating_mul(2)),
         ordered: BTreeSet::new(),
     };
     while let Some(step) = work.pop() {
@@ -416,7 +331,7 @@ where
             SeriesStep::CombinePriorMax => stack.combine_prior_max(row_len)?,
         }
     }
-    if stack.buf.len() == row_len {
+    if stack.buf.len() == row_len.0 {
         Ok(stack.buf)
     } else {
         Err(EvalReject::Undefined)
@@ -494,14 +409,6 @@ fn series_uses_value(series: &Series) -> Flag {
         }
     }
     Flag::Lowered
-}
-
-/// Worklist item tracking whether a subexpression lies on the top-level `Add`/`Subtract` spine.
-enum ClassicWinWalk<'a> {
-    /// Directly reachable along top-level `Add`/`Subtract` nodes.
-    OnSpine(&'a MatchValue),
-    /// Inside a non-additive wrapper where any group-window node disqualifies the classic fast path.
-    Disallowed(&'a MatchValue),
 }
 
 /// Return whether `expr` can be evaluated by the classic integer window fast path in one O(N) walk.

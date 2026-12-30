@@ -1,23 +1,26 @@
-//! Lazy O(depth) Go import qualification (`pkg.Sym` -> `"import/path.Sym"`) over `&[GoFlatNode]`.
+//! Lazy O(depth) Go import qualification (`pkg.Sym` -> `"import/path.Sym"`) over flat Go nodes.
 
 use super::super::constants::BLANK_IDENT;
 use super::super::schemas;
+#[cfg(test)]
+use super::super::types::GoScanCount;
 use super::super::types::{
-    GoFlatNode, GoNode, ImportPath, NodeSlot, QualifiedParts, QualifiedQuery, QualifiedState,
-    ScopeShadows, SourceText,
+    GoLocalName, GoNode, IdentSlice, ImportPath, NodeSlot, QualifiedParts, QualifiedQuery,
+    QualifiedState, QualifiedTarget, ScopeShadows, SourceText,
 };
 use super::go_scope::{self, NodeKindLookup, ResolvedImport};
+#[cfg(test)]
+use core::cell::Cell;
 use core::cell::RefCell;
 use rustc_hash::{FxBuildHasher, FxHashMap};
-use ryo_language::Flag;
-use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
+use ryo_language::{Flag, Offset};
+use ryo_parser::FlatNode;
 use ryo_parser_go::{GoField, GoNodeKind, GoOperator};
-use std::borrow::Cow;
 
 /// Extract `(pkg, member)` slices from a Go `selector_expression` or `qualified_type` node.
 #[inline]
 pub(in super::super) fn extract_parts<'a>(
-    nodes: &[GoFlatNode],
+    nodes: &[FlatNode<GoNodeKind, GoField>],
     node: GoNode,
     source: SourceText<'a>,
 ) -> QualifiedParts<'a> {
@@ -54,118 +57,121 @@ pub(in super::super) fn extract_parts<'a>(
     }
 }
 
+/// Stateful collector assembling top-level file imports and package-level declarations.
+struct GoImportCollector<'a> {
+    /// Flat preorder Go AST slice.
+    nodes: &'a [FlatNode<GoNodeKind, GoField>],
+    /// Borrowed Go source text.
+    source: SourceText<'a>,
+    /// File-level imported package local name -> canonical import path.
+    imports: FxHashMap<GoLocalName<'a>, ImportPath<'a>>,
+    /// Non-blank top-level package declaration names that shadow file imports.
+    file_decls: Vec<IdentSlice<'a>>,
+}
+
+impl GoImportCollector<'_> {
+    /// Insert resolved imports from one `import_declaration`.
+    fn collect_imports_from_decl(&mut self, decl: GoNode) {
+        for spec in go_scope::import_specs(self.nodes, decl) {
+            if let ResolvedImport::Bound {
+                local_name,
+                import_path,
+                ..
+            } = go_scope::resolve_import_spec(self.nodes, spec, self.source)
+            {
+                drop(self.imports.insert(local_name, import_path));
+            }
+        }
+    }
+
+    /// Push non-blank value declaration names from one `var_declaration` or `const_declaration`.
+    fn collect_value_decl_names(&mut self, decl: GoNode) {
+        for item in go_scope::decl_value_spec_names(self.nodes, decl) {
+            let name = go_scope::text_of(self.nodes, item.name, self.source);
+            if name.0 != BLANK_IDENT {
+                self.file_decls.push(name);
+            }
+        }
+    }
+
+    /// Push non-blank type declaration names from one `type_declaration`.
+    fn collect_type_decl_names(&mut self, decl: GoNode) {
+        for spec_entry in go_scope::type_specs(self.nodes, decl) {
+            let ident = go_scope::text_of(self.nodes, spec_entry.name, self.source);
+            if ident.0 != BLANK_IDENT {
+                self.file_decls.push(ident);
+            }
+        }
+    }
+}
+
 /// Collect top-level file imports (minus package-level shadowing decls) without walking function bodies.
 pub(in super::super) fn collect_file_imports<'a>(
-    nodes: &[GoFlatNode],
+    nodes: &'a [FlatNode<GoNodeKind, GoField>],
     source: SourceText<'a>,
 ) -> QualifiedState<'a> {
-    let mut imports = FxHashMap::with_hasher(FxBuildHasher);
-    let mut file_decls = Vec::new();
-    go_scope::for_each_child(nodes, GoNode(0_u32), |child, cflat| {
-        let kind = cflat.kind();
+    let mut collector = GoImportCollector {
+        nodes,
+        source,
+        imports: FxHashMap::with_hasher(FxBuildHasher),
+        file_decls: Vec::with_capacity(16_usize),
+    };
+    for entry in go_scope::children(nodes, GoNode(0_u32)) {
+        let kind = entry.flat.kind();
         if kind == GoNodeKind::ImportDeclaration {
-            go_scope::for_each_import_spec(nodes, child, |spec| {
-                if let ResolvedImport::Bound {
-                    local_name,
-                    import_path,
-                    ..
-                } = go_scope::resolve_import_spec(nodes, spec, source)
-                {
-                    drop(imports.insert(local_name, import_path));
-                }
-            });
+            collector.collect_imports_from_decl(entry.node);
         } else if kind == GoNodeKind::FunctionDeclaration {
-            if let NodeSlot::Present(name) = schemas::child_by_field(nodes, child, GoField::Name) {
-                file_decls.push(go_scope::text_of(nodes, name, source));
+            if let NodeSlot::Present(name) =
+                schemas::child_by_field(nodes, entry.node, GoField::Name)
+            {
+                collector
+                    .file_decls
+                    .push(go_scope::text_of(nodes, name, source));
             }
         } else if matches!(
             kind,
             GoNodeKind::VarDeclaration | GoNodeKind::ConstDeclaration
         ) {
-            go_scope::for_each_decl_value_spec_name(nodes, child, |name_node, _| {
-                let name = go_scope::text_of(nodes, name_node, source);
-                if name.0 != BLANK_IDENT {
-                    file_decls.push(name);
-                }
-            });
+            collector.collect_value_decl_names(entry.node);
         } else if kind == GoNodeKind::TypeDeclaration {
-            go_scope::for_each_type_spec(nodes, child, |name_node, _| {
-                let ident = go_scope::text_of(nodes, name_node, source);
-                if ident.0 != BLANK_IDENT {
-                    file_decls.push(ident);
-                }
-            });
+            collector.collect_type_decl_names(entry.node);
         } else {
             // Other top-level items do not introduce package-level bindings.
         }
-    });
-    if !imports.is_empty() {
-        for decl_name in file_decls {
-            drop(imports.remove(decl_name.0));
+    }
+    if !collector.imports.is_empty() {
+        for decl_name in collector.file_decls {
+            drop(collector.imports.remove(&go_scope::local_name(decl_name)));
         }
     }
     QualifiedState {
-        imports,
+        imports: collector.imports,
         scope_shadows: RefCell::new(FxHashMap::with_hasher(FxBuildHasher)),
         #[cfg(test)]
-        scanned_items: core::cell::Cell::new(0_usize),
+        scanned_items: Cell::new(GoScanCount(0_usize)),
     }
 }
 
-/// Stack scratch capacity for `"import/path.Member"` assembly before heap fallback.
-const STACK_QUAL_CAP: usize = 256_usize;
-
-/// Format `"import_path.member"` into a stack buffer (or heap fallback) and invoke `inspect`.
+/// Resolve an unshadowed import-qualified `(import_path, member)` pair without allocation.
 #[inline]
-fn emit_qualified_bytes<R>(
-    import_path: &ImportPath<'_>,
-    member: &str,
-    mut inspect: impl FnMut(&[u8]) -> R,
-) -> FactBytesMatch<R> {
-    let pkg_bytes = import_path.0.as_bytes();
-    let mem_bytes = member.as_bytes();
-    let total = pkg_bytes.len() + 1_usize + mem_bytes.len();
-    if total <= STACK_QUAL_CAP {
-        let mut buf = [0_u8; STACK_QUAL_CAP];
-        if let Some(head) = buf.get_mut(..pkg_bytes.len()) {
-            head.copy_from_slice(pkg_bytes);
-        }
-        if let Some(dot) = buf.get_mut(pkg_bytes.len()) {
-            *dot = b'.';
-        }
-        if let Some(tail) = buf.get_mut(pkg_bytes.len() + 1_usize..total) {
-            tail.copy_from_slice(mem_bytes);
-        }
-        if let Some(slice) = buf.get(..total) {
-            return FactBytesMatch::Found(inspect(slice));
-        }
-        return FactBytesMatch::Absent;
-    }
-    let mut buf = Vec::with_capacity(total);
-    buf.extend_from_slice(pkg_bytes);
-    buf.push(b'.');
-    buf.extend_from_slice(mem_bytes);
-    FactBytesMatch::Found(inspect(&buf))
-}
-
-/// Resolve an import-qualified name for one node and pass its UTF-8 bytes directly to `inspect`.
-#[inline]
-pub(in super::super) fn with_qualified_bytes<'a, R>(
-    state: &QualifiedState<'a>,
+pub(in super::super) fn resolve_qualified<'s, 'a>(
+    state: &'s QualifiedState<'a>,
     query: QualifiedQuery<'a>,
-    inspect: impl FnMut(&[u8]) -> R,
-) -> FactBytesMatch<R> {
-    let Some(import_path) = state.imports.get(query.pkg.0) else {
-        return FactBytesMatch::Absent;
+) -> QualifiedTarget<'s, 'a> {
+    let Some(import_path) = state.imports.get(&go_scope::local_name(query.pkg)) else {
+        return QualifiedTarget::Absent;
     };
     let nodes = query.nodes;
     let parents = query.parents;
     let operators = query.operators;
-    let pkg = query.pkg.0;
+    let pkg = query.pkg;
     let Some(&qflat) = nodes.get(schemas::u32_to_usize(query.node.0)) else {
-        return emit_qualified_bytes(import_path, query.member.0, inspect);
+        return QualifiedTarget::Found {
+            import_path,
+            member: query.member,
+        };
     };
-    let query_byte = u32::from(qflat.start());
+    let query_byte = Offset::from(u32::from(qflat.start()));
     let source = query.source;
 
     let mut child = query.node;
@@ -230,48 +236,51 @@ pub(in super::super) fn with_qualified_bytes<'a, R>(
             Flag::Lowered
         };
         if shadowed == Flag::Raised {
-            return FactBytesMatch::Absent;
+            return QualifiedTarget::Absent;
         }
         child = parent;
     }
-    emit_qualified_bytes(import_path, query.member.0, inspect)
+    QualifiedTarget::Found {
+        import_path,
+        member: query.member,
+    }
 }
 
 /// Increment the test-only scanned-item counter when indexing a scope node.
 #[inline]
 fn count_scanned_item(state: &QualifiedState<'_>) {
     #[cfg(test)]
-    state
-        .scanned_items
-        .set(state.scanned_items.get().saturating_add(1_usize));
+    state.scanned_items.set(GoScanCount(
+        state.scanned_items.get().0.saturating_add(1_usize),
+    ));
     let QualifiedState { .. } = state;
 }
 
 /// Start byte offset of `node`, or `0` if out of bounds.
 #[inline]
-fn node_start_or_zero(nodes: &[GoFlatNode], node: GoNode) -> u32 {
+fn node_start_or_zero(nodes: &[FlatNode<GoNodeKind, GoField>], node: GoNode) -> Offset {
     match nodes.get(schemas::u32_to_usize(node.0)) {
-        Some(&flat) => u32::from(flat.start()),
-        None => 0_u32,
+        Some(&flat) => Offset::from(u32::from(flat.start())),
+        None => Offset::from(0_u32),
     }
 }
 
 /// Per-scope earliest-declaration collector mapping imported names to earliest visibility byte.
-struct ShadowMap<'a, 's> {
+struct GoShadowMap<'a, 's> {
     /// File-level imported package names.
-    imports: &'s FxHashMap<Cow<'a, str>, ImportPath<'a>>,
+    imports: &'s FxHashMap<GoLocalName<'a>, ImportPath<'a>>,
     /// Earliest byte offset at which each shadowed package name becomes visible in this scope.
-    decls: FxHashMap<&'a str, u32>,
+    decls: FxHashMap<IdentSlice<'a>, Offset>,
 }
 
-impl<'a> ShadowMap<'a, '_> {
+impl<'a> GoShadowMap<'a, '_> {
     /// Record that local `name` becomes visible at `visible_at` if it matches a file import.
     #[inline]
-    fn record(&mut self, name: &'a str, visible_at: u32) {
-        if name == BLANK_IDENT || !self.imports.contains_key(name) {
+    fn record(&mut self, name: IdentSlice<'a>, visible_at: Offset) {
+        if name.0 == BLANK_IDENT || !self.imports.contains_key(&go_scope::local_name(name)) {
             return;
         }
-        if let Some(existing) = self.decls.get_mut(name) {
+        if let Some(existing) = self.decls.get_mut(&name) {
             if visible_at < *existing {
                 *existing = visible_at;
             }
@@ -279,29 +288,84 @@ impl<'a> ShadowMap<'a, '_> {
             self.decls.extend([(name, visible_at)]);
         }
     }
+
+    /// Record import-shadowing identifiers declared on a `short_var_declaration` LHS.
+    fn record_short_var_shadows(
+        &mut self,
+        nodes: &[FlatNode<GoNodeKind, GoField>],
+        lhs: GoNode,
+        end_byte: Offset,
+        source: SourceText<'a>,
+    ) {
+        for item in go_scope::short_var_idents(nodes, lhs) {
+            self.record(go_scope::text_of(nodes, item, source), end_byte);
+        }
+    }
+
+    /// Record import-shadowing identifiers declared in a local `var_declaration` or `const_declaration`.
+    fn record_value_decl_shadows(
+        &mut self,
+        nodes: &[FlatNode<GoNodeKind, GoField>],
+        decl: GoNode,
+        end_byte: Offset,
+        source: SourceText<'a>,
+    ) {
+        for item in go_scope::decl_value_spec_names(nodes, decl) {
+            self.record(go_scope::text_of(nodes, item.name, source), end_byte);
+        }
+    }
+
+    /// Record import-shadowing identifiers declared in a local `type_declaration`.
+    fn record_type_decl_shadows(
+        &mut self,
+        nodes: &[FlatNode<GoNodeKind, GoField>],
+        decl: GoNode,
+        source: SourceText<'a>,
+    ) {
+        for spec_entry in go_scope::type_specs(nodes, decl) {
+            let start = match nodes.get(schemas::u32_to_usize(spec_entry.decl.0)) {
+                Some(&flat) => Offset::from(u32::from(flat.start())),
+                None => Offset::from(0_u32),
+            };
+            self.record(go_scope::text_of(nodes, spec_entry.name, source), start);
+        }
+    }
+
+    /// Record import-shadowing identifiers declared in one `var_spec` or `const_spec`.
+    fn record_spec_names(
+        &mut self,
+        nodes: &[FlatNode<GoNodeKind, GoField>],
+        spec: GoNode,
+        visible_at: Offset,
+        source: SourceText<'a>,
+    ) {
+        for name_node in go_scope::children_with_field(nodes, spec, GoField::Name) {
+            self.record(go_scope::text_of(nodes, name_node, source), visible_at);
+        }
+    }
 }
 
 /// Check whether `pkg` is shadowed at `query_byte` in a cached [`ScopeShadows`] entry in O(1).
 #[inline]
-fn shadows_at(entry: &ScopeShadows<'_>, pkg: &str, query_byte: u32) -> Flag {
+fn shadows_at(entry: &ScopeShadows<'_>, pkg: IdentSlice<'_>, query_byte: Offset) -> Flag {
     match entry {
         ScopeShadows::Clean => Flag::Lowered,
-        ScopeShadows::EarliestByName(by_name) => match by_name.get(pkg) {
+        ScopeShadows::EarliestByName(by_name) => match by_name.get(&pkg) {
             Some(&visible_at) if visible_at <= query_byte => Flag::Raised,
             Some(_) | None => Flag::Lowered,
         },
     }
 }
 
-/// Cache `decls` under `scope_idx` and return whether `pkg` is already visible at `query_byte`.
+/// Cache `decls` under `scope_node` and return whether `pkg` is already visible at `query_byte`.
 fn finish_scope_cache<'a>(
     state: &QualifiedState<'a>,
-    scope_idx: u32,
-    decls: FxHashMap<&'a str, u32>,
-    pkg: &str,
-    query_byte: u32,
+    scope_node: GoNode,
+    decls: FxHashMap<IdentSlice<'a>, Offset>,
+    pkg: IdentSlice<'_>,
+    query_byte: Offset,
 ) -> Flag {
-    let hit = match decls.get(pkg) {
+    let hit = match decls.get(&pkg) {
         Some(&visible_at) if visible_at <= query_byte => Flag::Raised,
         Some(_) | None => Flag::Lowered,
     };
@@ -313,17 +377,17 @@ fn finish_scope_cache<'a>(
     state
         .scope_shadows
         .borrow_mut()
-        .extend([(scope_idx, entry)]);
+        .extend([(scope_node, entry)]);
     hit
 }
 
 /// Check whether an `if`, `expression_switch`, or `type_switch` header shadows `pkg`.
 fn if_or_switch_shadows(
-    nodes: &[GoFlatNode],
+    nodes: &[FlatNode<GoNodeKind, GoField>],
     parent: GoNode,
     child: GoNode,
     kind: GoNodeKind,
-    pkg: &str,
+    pkg: IdentSlice<'_>,
     source: SourceText<'_>,
 ) -> Flag {
     if let NodeSlot::Present(init) = schemas::child_by_field(nodes, parent, GoField::Initializer)
@@ -339,7 +403,7 @@ fn if_or_switch_shadows(
             NodeKindLookup::Known(GoNodeKind::TypeCase | GoNodeKind::DefaultCase)
         )
         && let NodeSlot::Present(alias) = schemas::child_by_field(nodes, parent, GoField::Alias)
-        && go_scope::text_of(nodes, alias, source).0 == pkg
+        && go_scope::text_of(nodes, alias, source) == pkg
     {
         return Flag::Raised;
     }
@@ -349,173 +413,169 @@ fn if_or_switch_shadows(
 /// Check cached O(1) direct import-shadowing declarations in `stmt_list` visible at `query_byte`.
 fn statement_list_shadows<'a>(
     state: &QualifiedState<'a>,
-    nodes: &[GoFlatNode],
+    nodes: &[FlatNode<GoNodeKind, GoField>],
     stmt_list: GoNode,
-    query_byte: u32,
-    pkg: &str,
+    query_byte: Offset,
+    pkg: IdentSlice<'_>,
     source: SourceText<'a>,
 ) -> Flag {
-    if let Some(cached) = state.scope_shadows.borrow().get(&stmt_list.0) {
+    if let Some(cached) = state.scope_shadows.borrow().get(&stmt_list) {
         return shadows_at(cached, pkg, query_byte);
     }
-    let mut shadows = ShadowMap {
+    let mut shadows = GoShadowMap {
         imports: &state.imports,
         decls: FxHashMap::with_hasher(FxBuildHasher),
     };
-    go_scope::for_each_child(nodes, stmt_list, |stmt, sflat| {
+    for entry in go_scope::children(nodes, stmt_list) {
         count_scanned_item(state);
-        let kind = sflat.kind();
-        let end_byte = u32::from(sflat.end());
+        let kind = entry.flat.kind();
+        let end_byte = Offset::from(u32::from(entry.flat.end()));
         if kind == GoNodeKind::ShortVarDeclaration {
-            if let NodeSlot::Present(lhs) = schemas::child_by_field(nodes, stmt, GoField::Left) {
-                go_scope::for_each_short_var_ident(nodes, lhs, |item| {
-                    shadows.record(go_scope::text_of(nodes, item, source).0, end_byte);
-                });
+            if let NodeSlot::Present(lhs) =
+                schemas::child_by_field(nodes, entry.node, GoField::Left)
+            {
+                shadows.record_short_var_shadows(nodes, lhs, end_byte, source);
             }
         } else if matches!(
             kind,
             GoNodeKind::VarDeclaration | GoNodeKind::ConstDeclaration
         ) {
-            go_scope::for_each_decl_value_spec_name(nodes, stmt, |name_node, _| {
-                shadows.record(go_scope::text_of(nodes, name_node, source).0, end_byte);
-            });
+            shadows.record_value_decl_shadows(nodes, entry.node, end_byte, source);
         } else if kind == GoNodeKind::TypeDeclaration {
-            go_scope::for_each_type_spec(nodes, stmt, |name_node, spec_node| {
-                let start = node_start_or_zero(nodes, spec_node);
-                shadows.record(go_scope::text_of(nodes, name_node, source).0, start);
-            });
+            shadows.record_type_decl_shadows(nodes, entry.node, source);
         } else {
             // Non-declaration statements do not introduce block-level bindings.
         }
-    });
-    finish_scope_cache(state, stmt_list.0, shadows.decls, pkg, query_byte)
+    }
+    finish_scope_cache(state, stmt_list, shadows.decls, pkg, query_byte)
 }
 
 /// Check cached O(1) declaration visibility for grouped `var (...)` / `const (...)` spec lists.
 fn spec_list_shadows<'a>(
     state: &QualifiedState<'a>,
-    nodes: &[GoFlatNode],
+    nodes: &[FlatNode<GoNodeKind, GoField>],
     list: GoNode,
-    query_byte: u32,
-    pkg: &str,
+    query_byte: Offset,
+    pkg: IdentSlice<'_>,
     source: SourceText<'a>,
 ) -> Flag {
-    if let Some(cached) = state.scope_shadows.borrow().get(&list.0) {
+    if let Some(cached) = state.scope_shadows.borrow().get(&list) {
         return shadows_at(cached, pkg, query_byte);
     }
-    let mut shadows = ShadowMap {
+    let mut shadows = GoShadowMap {
         imports: &state.imports,
         decls: FxHashMap::with_hasher(FxBuildHasher),
     };
-    go_scope::for_each_child(nodes, list, |spec, sflat| {
-        if matches!(sflat.kind(), GoNodeKind::VarSpec | GoNodeKind::ConstSpec) {
+    for entry in go_scope::children(nodes, list) {
+        if matches!(
+            entry.flat.kind(),
+            GoNodeKind::VarSpec | GoNodeKind::ConstSpec
+        ) {
             count_scanned_item(state);
-            let visible_at = u32::from(sflat.end());
-            go_scope::for_each_value_spec_name(nodes, spec, |name_node| {
-                shadows.record(go_scope::text_of(nodes, name_node, source).0, visible_at);
-            });
+            let visible_at = Offset::from(u32::from(entry.flat.end()));
+            shadows.record_spec_names(nodes, entry.node, visible_at, source);
         }
-    });
-    finish_scope_cache(state, list.0, shadows.decls, pkg, query_byte)
+    }
+    finish_scope_cache(state, list, shadows.decls, pkg, query_byte)
 }
 
 /// Check cached O(1) declaration visibility for grouped local `type (...)` declarations.
 fn type_decl_shadows<'a>(
     state: &QualifiedState<'a>,
-    nodes: &[GoFlatNode],
+    nodes: &[FlatNode<GoNodeKind, GoField>],
     decl: GoNode,
-    query_byte: u32,
-    pkg: &str,
+    query_byte: Offset,
+    pkg: IdentSlice<'_>,
     source: SourceText<'a>,
 ) -> Flag {
-    if let Some(cached) = state.scope_shadows.borrow().get(&decl.0) {
+    if let Some(cached) = state.scope_shadows.borrow().get(&decl) {
         return shadows_at(cached, pkg, query_byte);
     }
-    let mut shadows = ShadowMap {
+    let mut shadows = GoShadowMap {
         imports: &state.imports,
         decls: FxHashMap::with_hasher(FxBuildHasher),
     };
-    go_scope::for_each_type_spec(nodes, decl, |name_node, spec_node| {
+    for spec_entry in go_scope::type_specs(nodes, decl) {
         count_scanned_item(state);
-        let start = node_start_or_zero(nodes, spec_node);
-        shadows.record(go_scope::text_of(nodes, name_node, source).0, start);
-    });
-    finish_scope_cache(state, decl.0, shadows.decls, pkg, query_byte)
+        let start = node_start_or_zero(nodes, spec_entry.decl);
+        shadows.record(go_scope::text_of(nodes, spec_entry.name, source), start);
+    }
+    finish_scope_cache(state, decl, shadows.decls, pkg, query_byte)
 }
 
 /// Check cached O(1) import-shadowing type params and body-scoped receiver/param/result bindings.
 fn callable_shadows<'a>(
     state: &QualifiedState<'a>,
-    nodes: &[GoFlatNode],
+    nodes: &[FlatNode<GoNodeKind, GoField>],
     callable: GoNode,
-    query_byte: u32,
-    pkg: &str,
+    query_byte: Offset,
+    pkg: IdentSlice<'_>,
     source: SourceText<'a>,
 ) -> Flag {
-    if let Some(cached) = state.scope_shadows.borrow().get(&callable.0) {
+    if let Some(cached) = state.scope_shadows.borrow().get(&callable) {
         return shadows_at(cached, pkg, query_byte);
     }
     let parts = go_scope::callable_parts(nodes, callable);
-    let mut shadows = ShadowMap {
+    let mut shadows = GoShadowMap {
         imports: &state.imports,
         decls: FxHashMap::with_hasher(FxBuildHasher),
     };
 
     if let NodeSlot::Present(tparams) = parts.type_parameters {
         let visible_at = node_start_or_zero(nodes, tparams);
-        go_scope::for_each_type_param_name(nodes, tparams, |name_node, _| {
+        for item in go_scope::type_param_names(nodes, tparams) {
             count_scanned_item(state);
-            shadows.record(go_scope::text_of(nodes, name_node, source).0, visible_at);
-        });
+            shadows.record(go_scope::text_of(nodes, item.name, source), visible_at);
+        }
     }
 
     if let NodeSlot::Present(body) = parts.body {
         let body_start = node_start_or_zero(nodes, body);
         if let NodeSlot::Present(recv) = parts.receiver {
-            go_scope::for_each_param_decl_name(nodes, recv, |name_node, _| {
+            for item in go_scope::param_decl_names(nodes, recv) {
                 count_scanned_item(state);
-                shadows.record(go_scope::text_of(nodes, name_node, source).0, body_start);
-            });
+                shadows.record(go_scope::text_of(nodes, item.name, source), body_start);
+            }
         }
         if let NodeSlot::Present(params) = parts.parameters {
-            go_scope::for_each_param_decl_name(nodes, params, |name_node, _| {
+            for item in go_scope::param_decl_names(nodes, params) {
                 count_scanned_item(state);
-                shadows.record(go_scope::text_of(nodes, name_node, source).0, body_start);
-            });
+                shadows.record(go_scope::text_of(nodes, item.name, source), body_start);
+            }
         }
         if let NodeSlot::Present(result) = parts.result
             && go_scope::kind_of(nodes, result) == NodeKindLookup::Known(GoNodeKind::ParameterList)
         {
-            go_scope::for_each_param_decl_name(nodes, result, |name_node, _| {
+            for item in go_scope::param_decl_names(nodes, result) {
                 count_scanned_item(state);
-                shadows.record(go_scope::text_of(nodes, name_node, source).0, body_start);
-            });
+                shadows.record(go_scope::text_of(nodes, item.name, source), body_start);
+            }
         }
     }
 
-    finish_scope_cache(state, callable.0, shadows.decls, pkg, query_byte)
+    finish_scope_cache(state, callable, shadows.decls, pkg, query_byte)
 }
 
 /// Check whether a `for_statement` header (`for_clause` or `range_clause`) shadows `pkg` inside its body.
 fn for_statement_shadows(
-    nodes: &[GoFlatNode],
+    nodes: &[FlatNode<GoNodeKind, GoField>],
     operators: &[GoOperator],
     for_stmt: GoNode,
     child: GoNode,
-    pkg: &str,
+    pkg: IdentSlice<'_>,
     source: SourceText<'_>,
 ) -> Flag {
     let mut header_node = NodeSlot::Absent;
-    go_scope::for_each_child(nodes, for_stmt, |header, hflat| {
-        if header != child
+    for entry in go_scope::children(nodes, for_stmt) {
+        if entry.node != child
             && matches!(
-                hflat.kind(),
+                entry.flat.kind(),
                 GoNodeKind::ForClause | GoNodeKind::RangeClause
             )
         {
-            header_node = NodeSlot::Present(header);
+            header_node = NodeSlot::Present(entry.node);
         }
-    });
+    }
     let NodeSlot::Present(header) = header_node else {
         return Flag::Lowered;
     };
@@ -543,15 +603,19 @@ fn for_statement_shadows(
 }
 
 /// Check whether `node`'s `left` expression list contains an `identifier` equal to `pkg`.
-fn lhs_declares(nodes: &[GoFlatNode], node: GoNode, pkg: &str, source: SourceText<'_>) -> Flag {
+fn lhs_declares(
+    nodes: &[FlatNode<GoNodeKind, GoField>],
+    node: GoNode,
+    pkg: IdentSlice<'_>,
+    source: SourceText<'_>,
+) -> Flag {
     let NodeSlot::Present(lhs) = schemas::child_by_field(nodes, node, GoField::Left) else {
         return Flag::Lowered;
     };
-    let mut found = Flag::Lowered;
-    go_scope::for_each_short_var_ident(nodes, lhs, |item| {
-        if go_scope::text_of(nodes, item, source).0 == pkg {
-            found = Flag::Raised;
+    for item in go_scope::short_var_idents(nodes, lhs) {
+        if go_scope::text_of(nodes, item, source) == pkg {
+            return Flag::Raised;
         }
-    });
-    found
+    }
+    Flag::Lowered
 }

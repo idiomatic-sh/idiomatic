@@ -1,5 +1,5 @@
-description = "Forbid recursive `struct` or `enum` types (referencing themselves in owning fields such as `Box<SelfType>` or `Vec<SelfType>`) from deriving `Clone` or lacking an explicit `impl Drop` in the same file in production Rust."
-why = "Compiler-generated `#[derive(Clone)]` and implicit recursive `Drop` glue recurse once per nesting level on recursive structs/enums (`Box<Expr>`, `Vec<Node>`, `Option<Box<Self>>`), causing thread stack overflows on deeply nested inputs. Replace `#[derive(Clone)]` with an iterative `Clone` implementation (or flat arena indices) and provide an explicit iterative `impl Drop` using a heap worklist stack. Skips borrowed `&SelfType` fields and `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+description = "Forbid recursive `struct` or `enum` types (referencing themselves in owning fields such as `Box<SelfType>` or `Vec<SelfType>`) from deriving `Clone` or lacking an explicit iterative `impl Drop` in their defining crate in production Rust."
+why = "Compiler-generated `#[derive(Clone)]` and implicit recursive `Drop` glue recurse once per nesting level on recursive structs/enums (`Box<Expr>`, `Vec<Node>`, `Option<Box<Self>>`), causing thread stack overflows on deeply nested inputs. Replace `#[derive(Clone)]` with an iterative `Clone` implementation (or flat arena indices) and provide an explicit iterative `impl Drop` using a heap worklist stack in the defining crate (either in the same file or in a sibling lifecycle module when `types.rs` must stay transparent). Skips borrowed `&SelfType` fields and `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
 
 query = '''
 let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
@@ -83,9 +83,14 @@ let drop-self-segs = select s.file as file, e.child as seg from drop-self-paths 
 let drop-self-nrs = select s.file as file, e.child as nr from drop-self-segs as s join "syntax-child" as e on s.seg = e.parent where e.field = "name-ref";
 let drop-self-toks = select s.file as file, e.child as tok from drop-self-nrs as s join "syntax-child" as e on s.nr = e.parent;
 let drop-implemented = select s.file as file, t.text as name from drop-self-toks as s join idents as t on s.tok = t.id;
+let dropped-same-file = select r.id as id from recursive-types as r join drop-implemented as d on r.file = d.file and r.name = d.name;
+let rec-pkg = select r.id as id, r.name as name, fp.package as pkg from recursive-types as r join "file-package" as fp on r.file = fp.path;
+let drop-pkg = select d.name as name, fp.package as pkg from drop-implemented as d join "file-package" as fp on d.file = fp.path;
+let dropped-same-pkg = select r.id as id from rec-pkg as r join drop-pkg as d on r.pkg = d.pkg and r.name = d.name;
+let dropped-any = union(left=dropped-same-file, right=dropped-same-pkg);
 
-let missing-drop-raw = antijoin(left=recursive-types, right=drop-implemented, left-on=["file", "name"], right-on=["file", "name"]);
-let bad-missing-drop = extend(from=missing-drop-raw, values={"reason": "lacks an explicit iterative `impl Drop` in this file (compiler-generated recursive drop can overflow the stack)"});
+let missing-drop-raw = antijoin(left=recursive-types, right=dropped-any, left-on=["id"], right-on=["id"]);
+let bad-missing-drop = extend(from=missing-drop-raw, values={"reason": "lacks an explicit iterative `impl Drop` in its defining crate (compiler-generated recursive drop can overflow the stack)"});
 
 let candidates = union(left=bad-derive-clone, right=bad-missing-drop);
 
@@ -224,3 +229,45 @@ mod tests {
     struct TestTree(Vec<TestTree>);
 }
 '''
+
+[[scenarios]]
+id = "explicit-drop-in-sibling-module-of-same-crate-passes-and-other-crate-still-fails"
+scenario = "Recursive type in `types.rs` with non-empty `impl Drop` in a sibling lifecycle module of the same crate passes (compatible with `transparent-types`), while an identically named recursive type in another crate without `impl Drop` still fails."
+given.include = ["**/*.rs", "**/Cargo.toml"]
+given.files.'crates/alpha/Cargo.toml' = '''
+[package]
+name = "alpha"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/alpha/src/ast/types.rs' = '''
+pub struct AstNode {
+    pub children: Vec<AstNode>,
+}
+'''
+given.files.'crates/alpha/src/ast/concepts/lifecycle/schema.rs' = '''
+use crate::ast::types::AstNode;
+
+impl Drop for AstNode {
+    fn drop(&mut self) {
+        let mut stack = std::mem::take(&mut self.children);
+        while let Some(mut node) = stack.pop() {
+            stack.append(&mut node.children);
+        }
+    }
+}
+'''
+given.files.'crates/beta/Cargo.toml' = '''
+[package]
+name = "beta"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/beta/src/ast/types.rs' = '''
+pub struct AstNode {
+    pub children: Vec<AstNode>,
+}
+'''
+then.findings = [
+  { path = "crates/beta/src/ast/types.rs", line = 1 },
+]

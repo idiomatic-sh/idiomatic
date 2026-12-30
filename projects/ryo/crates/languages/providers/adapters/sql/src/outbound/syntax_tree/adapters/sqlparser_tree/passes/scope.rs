@@ -1,20 +1,15 @@
-//! Lazy pure SQL lexical scoping for CTEs, FROM/JOIN table sources, and qualified references
-//! backed by the shared `LexicalScopeServicePort`.
+//! Lazy pure SQL lexical scoping collecting ordered `SqlScopeAction`s for `LexicalScopeServicePort`.
 
+use super::super::schemas;
 use super::super::types::{
-    DecodedLookup, FromScopeDepth, NodeLink, SqlBindingKind, SqlBindings, SqlNode, SqlNodeRecord,
-    SqlSlice, SynthScopeSeq,
+    CteKey, CteMark, CteRefCount, DecodedLookup, FoldBuffer, FromScopeDepth, NodeLink,
+    SqlBindingKind, SqlNode, SqlNodeRecord, SqlScopeAction, SqlSlice, SynthScopeSeq,
 };
 use super::facts;
 use crate::domain::nodes::types::Node;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
-use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
-use ryo_language::walk::concepts::lexical_scope::schema::{
-    BuiltinStatus, DeclOutcome, DeclPlacement, DeclSpec, LexicalScopeId, NamespaceId, RefSpec,
-    SymbolResolution,
-};
-use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
-use ryo_language::{ByteSpan, NameText, Offset};
+use ryo_language::walk::concepts::lexical_scope::schema::NamespaceId;
+use ryo_language::{ByteSpan, Offset};
 
 /// Lexical namespace for SQL Common Table Expressions (`WITH`).
 const CTE_NAMESPACE: NamespaceId = NamespaceId(0);
@@ -22,28 +17,26 @@ const CTE_NAMESPACE: NamespaceId = NamespaceId(0);
 /// Lexical namespace for SQL `FROM`/`JOIN` table sources and aliases.
 const TABLE_NAMESPACE: NamespaceId = NamespaceId(1);
 
-/// Pure SQL lexical scope walker feeding the shared `LexicalScopeServicePort`.
-struct ScopeWalker<'a, S> {
+/// Pure-data SQL lexical scope walker recording ordered `SqlScopeAction`s.
+struct ScopeRecorder<'a> {
     /// Borrowed flat AST node records.
     nodes: &'a [SqlNodeRecord],
     /// Borrowed decoded text buffer.
     decoded_text: SqlSlice<'a>,
-    /// Shared arena-backed lexical scope service.
-    scope: S,
-    /// O(1) declaration anchor span -> canonical `SqlNode` table.
-    anchors: FxHashMap<ByteSpan, SqlNode>,
+    /// Recorded scope operations replayed into `LexicalScopeServicePort`.
+    actions: Vec<SqlScopeAction>,
     /// Spans already bound to a scope frame (prevents collisions on same-span wrappers/root).
     scope_spans: FxHashSet<ByteSpan>,
     /// Counter for unique synthetic scope spans when two scope nodes share one byte span.
     synth_scope: SynthScopeSeq,
     /// Flat stack of active CTE names declared across enclosing `WITH` clauses.
-    cte_stack: Vec<Box<str>>,
+    cte_stack: Vec<CteKey>,
     /// Saved `cte_stack.len()` marks for each active `WITH` scope frame.
-    cte_marks: Vec<usize>,
+    cte_marks: Vec<CteMark>,
     /// Reference counts of active CTE names for O(1) visibility checks.
-    cte_counts: FxHashMap<Box<str>, usize>,
+    cte_counts: FxHashMap<CteKey, CteRefCount>,
     /// Reusable ASCII-lowercasing scratch buffer avoiding per-node heap allocation.
-    fold_buf: String,
+    fold_buf: FoldBuffer,
     /// Nesting depth inside enclosing `SELECT` scopes.
     from_depth: FromScopeDepth,
 }
@@ -88,9 +81,9 @@ enum WalkStep {
         cursor: NodeLink,
     },
     /// Close a `WITH` clause scope frame and pop its CTE visibility frame.
-    ExitWith(LexicalScopeId),
+    ExitWith,
     /// Close a `SELECT` scope frame and decrement `from_depth`.
-    ExitSelect(LexicalScopeId),
+    ExitSelect,
 }
 
 /// Append canonical AST ancestors of `target` in root-to-parent order into `ancestors`.
@@ -100,13 +93,13 @@ pub(in super::super) fn push_ancestors(
     ancestors: &mut Vec<SqlNode>,
 ) {
     let base = ancestors.len();
-    let mut cur = match nodes.get(usize::try_from(target.0).unwrap_or(usize::MAX)) {
+    let mut cur = match nodes.get(schemas::u32_to_usize(target.0)) {
         Some(rec) => rec.parent,
         None => NodeLink::None,
     };
     while let NodeLink::Node(parent) = cur {
         ancestors.push(parent);
-        cur = match nodes.get(usize::try_from(parent.0).unwrap_or(usize::MAX)) {
+        cur = match nodes.get(schemas::u32_to_usize(parent.0)) {
             Some(rec) => rec.parent,
             None => NodeLink::None,
         };
@@ -116,30 +109,25 @@ pub(in super::super) fn push_ancestors(
     }
 }
 
-/// Collect SQL lexical scopes, CTE/table bindings, and O(1) declaration anchors lazily.
-pub(in super::super) fn collect_bindings<S>(
-    scope: S,
+/// Collect pure-data SQL lexical-scope actions for lazy replay into `LexicalScopeServicePort`.
+pub(in super::super) fn collect_scope_actions(
     nodes: &[SqlNodeRecord],
     decoded_text: SqlSlice<'_>,
-) -> SqlBindings<S>
-where
-    S: LexicalScopeServicePort,
-{
+) -> Vec<SqlScopeAction> {
     let mut scope_spans = FxHashSet::with_hasher(FxBuildHasher);
     if let Some(root) = nodes.first() {
         scope_spans.extend([root.span]);
     }
-    let mut walker = ScopeWalker {
+    let mut recorder = ScopeRecorder {
         nodes,
         decoded_text,
-        scope,
-        anchors: FxHashMap::with_hasher(FxBuildHasher),
+        actions: Vec::new(),
         scope_spans,
         synth_scope: SynthScopeSeq(0_u32),
         cte_stack: Vec::new(),
         cte_marks: Vec::new(),
         cte_counts: FxHashMap::with_hasher(FxBuildHasher),
-        fold_buf: String::with_capacity(64_usize),
+        fold_buf: FoldBuffer(String::with_capacity(64_usize)),
         from_depth: FromScopeDepth(0_usize),
     };
     if !nodes.is_empty() {
@@ -147,7 +135,7 @@ where
         stack.push(WalkStep::Node(SqlNode(0_u32)));
         while let Some(step) = stack.pop() {
             match step {
-                WalkStep::Node(node) => walker.step_node(node, &mut stack),
+                WalkStep::Node(node) => recorder.step_node(node, &mut stack),
                 WalkStep::Siblings(NodeLink::None)
                 | WalkStep::QueryBody(NodeLink::None)
                 | WalkStep::WithCtes(NodeLink::None)
@@ -155,82 +143,63 @@ where
                 | WalkStep::FromItem(NodeLink::None)
                 | WalkStep::JoinRelation(NodeLink::None) => {}
                 WalkStep::Siblings(NodeLink::Node(child)) => {
-                    if let Some(rec) = walker
-                        .nodes
-                        .get(usize::try_from(child.0).unwrap_or(usize::MAX))
-                    {
+                    if let Some(rec) = recorder.nodes.get(schemas::u32_to_usize(child.0)) {
                         stack.push(WalkStep::Siblings(rec.next_sibling));
                     }
                     stack.push(WalkStep::Node(child));
                 }
                 WalkStep::QueryScanWith { query, cursor } => {
-                    walker.step_query_scan(query, cursor, &mut stack);
+                    recorder.step_query_scan(query, cursor, &mut stack);
                 }
                 WalkStep::QueryBody(NodeLink::Node(child)) => {
-                    walker.step_query_body(child, &mut stack);
+                    recorder.step_query_body(child, &mut stack);
                 }
                 WalkStep::WithCtes(NodeLink::Node(cte)) => {
-                    walker.step_with_ctes(cte, &mut stack);
+                    recorder.step_with_ctes(cte, &mut stack);
                 }
                 WalkStep::Cte(cte) => {
-                    if let Some(&rec) = walker
-                        .nodes
-                        .get(usize::try_from(cte.0).unwrap_or(usize::MAX))
-                    {
-                        walker.declare_cte(cte, rec);
+                    if let Some(&rec) = recorder.nodes.get(schemas::u32_to_usize(cte.0)) {
+                        recorder.declare_cte(cte, rec);
                         stack.push(WalkStep::Siblings(rec.first_child));
                     }
                 }
                 WalkStep::SelectScanFrom { select, cursor } => {
-                    walker.step_select_scan(select, cursor, &mut stack);
+                    recorder.step_select_scan(select, cursor, &mut stack);
                 }
                 WalkStep::FromTwj(NodeLink::Node(twj)) => {
-                    if let Some(twj_rec) = walker
-                        .nodes
-                        .get(usize::try_from(twj.0).unwrap_or(usize::MAX))
-                    {
+                    if let Some(twj_rec) = recorder.nodes.get(schemas::u32_to_usize(twj.0)) {
                         stack.push(WalkStep::FromTwj(twj_rec.next_sibling));
                         stack.push(WalkStep::FromItem(twj_rec.first_child));
                     }
                 }
                 WalkStep::FromItem(NodeLink::Node(item)) => {
-                    walker.step_from_item(item, &mut stack);
+                    recorder.step_from_item(item, &mut stack);
                 }
                 WalkStep::JoinRelation(NodeLink::Node(child)) => {
-                    walker.step_join_relation(child, &mut stack);
+                    recorder.step_join_relation(child, &mut stack);
                 }
                 WalkStep::FactorAlias { factor, cursor } => {
-                    walker.step_factor_alias(factor, cursor, &mut stack);
+                    recorder.step_factor_alias(factor, cursor, &mut stack);
                 }
-                WalkStep::ExitWith(saved) => {
-                    walker.pop_cte_frame();
-                    let restored = walker.scope.pop_scope();
-                    debug_assert!(restored == saved, "popped scope must restore parent");
+                WalkStep::ExitWith => {
+                    recorder.pop_cte_frame();
+                    recorder.actions.push(SqlScopeAction::PopScope);
                 }
-                WalkStep::ExitSelect(saved) => {
-                    walker.from_depth = FromScopeDepth(walker.from_depth.0.saturating_sub(1_usize));
-                    let restored = walker.scope.pop_scope();
-                    debug_assert!(restored == saved, "popped scope must restore parent");
+                WalkStep::ExitSelect => {
+                    recorder.from_depth =
+                        FromScopeDepth(recorder.from_depth.0.saturating_sub(1_usize));
+                    recorder.actions.push(SqlScopeAction::PopScope);
                 }
             }
         }
     }
-    SqlBindings {
-        scope: walker.scope,
-        anchors: walker.anchors,
-    }
+    recorder.actions
 }
 
-impl<S> ScopeWalker<'_, S>
-where
-    S: LexicalScopeServicePort,
-{
+impl ScopeRecorder<'_> {
     /// Dispatch one visited node onto `stack` or resolve table/column references.
     fn step_node(&mut self, node: SqlNode, stack: &mut Vec<WalkStep>) {
-        let Some(&rec) = self
-            .nodes
-            .get(usize::try_from(node.0).unwrap_or(usize::MAX))
-        else {
+        let Some(&rec) = self.nodes.get(schemas::u32_to_usize(node.0)) else {
             return;
         };
         match rec.kind {
@@ -303,20 +272,14 @@ where
     fn step_query_scan(&mut self, query: SqlNode, cursor: NodeLink, stack: &mut Vec<WalkStep>) {
         match cursor {
             NodeLink::Node(child) => {
-                let Some(rec) = self
-                    .nodes
-                    .get(usize::try_from(child.0).unwrap_or(usize::MAX))
-                else {
+                let Some(rec) = self.nodes.get(schemas::u32_to_usize(child.0)) else {
                     return;
                 };
                 if rec.kind == Node::WithClause {
-                    let saved = self.enter_scope(rec.span);
-                    self.cte_marks.push(self.cte_stack.len());
-                    stack.push(WalkStep::ExitWith(saved));
-                    if let Some(q_rec) = self
-                        .nodes
-                        .get(usize::try_from(query.0).unwrap_or(usize::MAX))
-                    {
+                    self.enter_scope(rec.span);
+                    self.cte_marks.push(CteMark(self.cte_stack.len()));
+                    stack.push(WalkStep::ExitWith);
+                    if let Some(q_rec) = self.nodes.get(schemas::u32_to_usize(query.0)) {
                         stack.push(WalkStep::QueryBody(q_rec.first_child));
                     }
                     stack.push(WalkStep::WithCtes(rec.first_child));
@@ -328,10 +291,7 @@ where
                 }
             }
             NodeLink::None => {
-                if let Some(q_rec) = self
-                    .nodes
-                    .get(usize::try_from(query.0).unwrap_or(usize::MAX))
-                {
+                if let Some(q_rec) = self.nodes.get(schemas::u32_to_usize(query.0)) {
                     stack.push(WalkStep::QueryBody(q_rec.first_child));
                 }
             }
@@ -342,30 +302,21 @@ where
     fn step_select_scan(&mut self, select: SqlNode, cursor: NodeLink, stack: &mut Vec<WalkStep>) {
         match cursor {
             NodeLink::Node(child) => {
-                let Some(rec) = self
-                    .nodes
-                    .get(usize::try_from(child.0).unwrap_or(usize::MAX))
-                else {
+                let Some(rec) = self.nodes.get(schemas::u32_to_usize(child.0)) else {
                     return;
                 };
                 if rec.kind == Node::FromClause {
-                    let select_span = self
-                        .nodes
-                        .get(usize::try_from(select.0).unwrap_or(usize::MAX))
-                        .map_or(
-                            ByteSpan {
-                                start: Offset::from(0_u32),
-                                end: Offset::from(0_u32),
-                            },
-                            |sel_rec| sel_rec.span,
-                        );
-                    let saved = self.enter_scope(select_span);
+                    let select_span = match self.nodes.get(schemas::u32_to_usize(select.0)) {
+                        Some(sel_rec) => sel_rec.span,
+                        None => ByteSpan {
+                            start: Offset::from(0_u32),
+                            end: Offset::from(0_u32),
+                        },
+                    };
+                    self.enter_scope(select_span);
                     self.from_depth = FromScopeDepth(self.from_depth.0.saturating_add(1_usize));
-                    stack.push(WalkStep::ExitSelect(saved));
-                    if let Some(s_rec) = self
-                        .nodes
-                        .get(usize::try_from(select.0).unwrap_or(usize::MAX))
-                    {
+                    stack.push(WalkStep::ExitSelect);
+                    if let Some(s_rec) = self.nodes.get(schemas::u32_to_usize(select.0)) {
                         stack.push(WalkStep::Siblings(s_rec.first_child));
                     }
                     stack.push(WalkStep::FromTwj(rec.first_child));
@@ -377,13 +328,10 @@ where
                 }
             }
             NodeLink::None => {
-                if let Some(s_rec) = self
-                    .nodes
-                    .get(usize::try_from(select.0).unwrap_or(usize::MAX))
-                {
-                    let saved = self.enter_scope(s_rec.span);
+                if let Some(s_rec) = self.nodes.get(schemas::u32_to_usize(select.0)) {
+                    self.enter_scope(s_rec.span);
                     self.from_depth = FromScopeDepth(self.from_depth.0.saturating_add(1_usize));
-                    stack.push(WalkStep::ExitSelect(saved));
+                    stack.push(WalkStep::ExitSelect);
                     stack.push(WalkStep::Siblings(s_rec.first_child));
                 }
             }
@@ -392,10 +340,7 @@ where
 
     /// Advance across non-`WithClause` children of a `Query`.
     fn step_query_body(&self, child: SqlNode, stack: &mut Vec<WalkStep>) {
-        if let Some(rec) = self
-            .nodes
-            .get(usize::try_from(child.0).unwrap_or(usize::MAX))
-        {
+        if let Some(rec) = self.nodes.get(schemas::u32_to_usize(child.0)) {
             stack.push(WalkStep::QueryBody(rec.next_sibling));
             if rec.kind != Node::WithClause {
                 stack.push(WalkStep::Node(child));
@@ -405,7 +350,7 @@ where
 
     /// Advance across `Cte` children inside a `WithClause`.
     fn step_with_ctes(&self, cte: SqlNode, stack: &mut Vec<WalkStep>) {
-        if let Some(rec) = self.nodes.get(usize::try_from(cte.0).unwrap_or(usize::MAX)) {
+        if let Some(rec) = self.nodes.get(schemas::u32_to_usize(cte.0)) {
             stack.push(WalkStep::WithCtes(rec.next_sibling));
             if rec.kind == Node::Cte {
                 stack.push(WalkStep::Cte(cte));
@@ -415,10 +360,7 @@ where
 
     /// Advance across a `Join`'s children to locate its target relation factor.
     fn step_join_relation(&self, child: SqlNode, stack: &mut Vec<WalkStep>) {
-        if let Some(rec) = self
-            .nodes
-            .get(usize::try_from(child.0).unwrap_or(usize::MAX))
-        {
+        if let Some(rec) = self.nodes.get(schemas::u32_to_usize(child.0)) {
             if matches!(rec.kind, Node::TableRef | Node::DerivedTable) {
                 stack.push(WalkStep::FactorAlias {
                     factor: child,
@@ -432,10 +374,7 @@ where
 
     /// Inspect one child inside `TableWithJoins` to register its relation or join target.
     fn step_from_item(&self, item: SqlNode, stack: &mut Vec<WalkStep>) {
-        let Some(item_rec) = self
-            .nodes
-            .get(usize::try_from(item.0).unwrap_or(usize::MAX))
-        else {
+        let Some(item_rec) = self.nodes.get(schemas::u32_to_usize(item.0)) else {
             return;
         };
         stack.push(WalkStep::FromItem(item_rec.next_sibling));
@@ -455,10 +394,7 @@ where
     fn step_factor_alias(&mut self, factor: SqlNode, cursor: NodeLink, stack: &mut Vec<WalkStep>) {
         match cursor {
             NodeLink::Node(child) => {
-                if let Some(&rec) = self
-                    .nodes
-                    .get(usize::try_from(child.0).unwrap_or(usize::MAX))
-                {
+                if let Some(&rec) = self.nodes.get(schemas::u32_to_usize(child.0)) {
                     if rec.kind == Node::TableAlias {
                         self.declare_from_binding(child, rec, SqlBindingKind::TableAlias);
                     } else {
@@ -470,19 +406,15 @@ where
                 }
             }
             NodeLink::None => {
-                if let Some(&rec) = self
-                    .nodes
-                    .get(usize::try_from(factor.0).unwrap_or(usize::MAX))
-                {
+                if let Some(&rec) = self.nodes.get(schemas::u32_to_usize(factor.0)) {
                     self.declare_from_binding(factor, rec, SqlBindingKind::Table);
                 }
             }
         }
     }
 
-    /// Push a new lexical scope frame anchored at `raw_span` and return the enclosing scope id.
-    fn enter_scope(&mut self, raw_span: ByteSpan) -> LexicalScopeId {
-        let saved = self.scope.current_scope();
+    /// Record a unique lexical scope frame push anchored at `raw_span`.
+    fn enter_scope(&mut self, raw_span: ByteSpan) {
         let scope_span = if self.scope_spans.insert(raw_span) {
             raw_span
         } else {
@@ -492,9 +424,7 @@ where
                 end: Offset::from(u32::MAX),
             }
         };
-        let pushed = self.scope.push_scope(scope_span);
-        debug_assert!(pushed != saved, "pushed scope must differ from parent");
-        saved
+        self.actions.push(SqlScopeAction::PushScope(scope_span));
     }
 
     /// Close the innermost `WITH` frame and decrement visibility counts for its CTE names.
@@ -502,18 +432,32 @@ where
         let Some(mark) = self.cte_marks.pop() else {
             return;
         };
-        for name in self.cte_stack.drain(mark..) {
+        for name in self.cte_stack.drain(mark.0..) {
             let remove = if let Some(count) = self.cte_counts.get_mut(&name) {
-                *count = count.saturating_sub(1_usize);
-                *count == 0_usize
+                count.0 = count.0.saturating_sub(1_usize);
+                count.0 == 0_usize
             } else {
                 false
             };
             if remove {
                 let removed = self.cte_counts.remove(&name);
-                debug_assert_eq!(removed, Some(0_usize), "popped CTE count should reach zero");
+                debug_assert_eq!(
+                    removed,
+                    Some(CteRefCount(0_usize)),
+                    "popped CTE count should reach zero"
+                );
             }
         }
+    }
+
+    /// Fold `slice` into ASCII lowercase inside `self.fold_buf`.
+    fn fold_ascii_lower(&mut self, slice: SqlSlice<'_>) {
+        self.fold_buf.0.clear();
+        if self.fold_buf.0.capacity() > 256_usize {
+            self.fold_buf.0.shrink_to(256_usize);
+        }
+        self.fold_buf.0.push_str(slice.0);
+        self.fold_buf.0.make_ascii_lowercase();
     }
 
     /// Declare one `Cte` node in the active `WITH` frame and track its visibility count.
@@ -524,30 +468,19 @@ where
         if slice.0.is_empty() {
             return;
         }
-        self.fold_buf.clear();
-        if self.fold_buf.capacity() > 256_usize {
-            self.fold_buf.shrink_to(256_usize);
-        }
-        self.fold_buf.push_str(slice.0);
-        self.fold_buf.make_ascii_lowercase();
-        let key: Box<str> = Box::from(self.fold_buf.as_str());
-        match self.scope.declare(DeclSpec {
+        self.fold_ascii_lower(slice);
+        let key = CteKey(Box::from(self.fold_buf.0.as_str()));
+        self.actions.push(SqlScopeAction::Declare {
             namespace: CTE_NAMESPACE,
-            name: NameText::from(key.as_ref()),
-            kind: NameText::from(<&'static str>::from(SqlBindingKind::Cte)),
-            decl_span: rec.span,
-            node_span: rec.span,
-            placement: DeclPlacement::CurrentScope,
-        }) {
-            DeclOutcome::Primary(_) => {
-                self.anchors.extend([(rec.span, cte)]);
-            }
-            DeclOutcome::Redeclared(_) => {}
-        }
-        if let Some(count) = self.cte_counts.get_mut(key.as_ref()) {
-            *count = count.saturating_add(1_usize);
+            name: key.clone(),
+            kind: SqlBindingKind::Cte,
+            span: rec.span,
+            anchor: cte,
+        });
+        if let Some(count) = self.cte_counts.get_mut(&key) {
+            count.0 = count.0.saturating_add(1_usize);
         } else {
-            let prev = self.cte_counts.insert(Box::from(key.as_ref()), 1_usize);
+            let prev = self.cte_counts.insert(key.clone(), CteRefCount(1_usize));
             debug_assert!(prev.is_none(), "absent CTE key checked before insert");
         }
         self.cte_stack.push(key);
@@ -561,25 +494,14 @@ where
         if slice.0.is_empty() {
             return;
         }
-        self.fold_buf.clear();
-        if self.fold_buf.capacity() > 256_usize {
-            self.fold_buf.shrink_to(256_usize);
-        }
-        self.fold_buf.push_str(slice.0);
-        self.fold_buf.make_ascii_lowercase();
-        match self.scope.declare(DeclSpec {
+        self.fold_ascii_lower(slice);
+        self.actions.push(SqlScopeAction::Declare {
             namespace: TABLE_NAMESPACE,
-            name: NameText::from(self.fold_buf.as_str()),
-            kind: NameText::from(<&'static str>::from(kind)),
-            decl_span: rec.span,
-            node_span: rec.span,
-            placement: DeclPlacement::CurrentScope,
-        }) {
-            DeclOutcome::Primary(_) => {
-                self.anchors.extend([(rec.span, node)]);
-            }
-            DeclOutcome::Redeclared(_) => {}
-        }
+            name: CteKey(Box::from(self.fold_buf.0.as_str())),
+            kind,
+            span: rec.span,
+            anchor: node,
+        });
     }
 
     /// Resolve a `TableRef` against enclosing CTE declarations.
@@ -595,25 +517,16 @@ where
         if name.0.is_empty() {
             return;
         }
-        self.fold_buf.clear();
-        if self.fold_buf.capacity() > 256_usize {
-            self.fold_buf.shrink_to(256_usize);
-        }
-        self.fold_buf.push_str(name.0);
-        self.fold_buf.make_ascii_lowercase();
-        if !self.cte_counts.contains_key(self.fold_buf.as_str()) {
+        self.fold_ascii_lower(name);
+        let probe = CteKey(Box::from(self.fold_buf.0.as_str()));
+        if !self.cte_counts.contains_key(&probe) {
             return;
         }
-        match self.scope.record_ref(RefSpec {
+        self.actions.push(SqlScopeAction::RecordRef {
             namespace: CTE_NAMESPACE,
-            name: NameText::from(self.fold_buf.as_str()),
+            name: probe,
             span: rec.span,
-            access: BindingAccess::Read,
-            builtin: BuiltinStatus::User,
-        }) {
-            SymbolResolution::Symbol(_) | SymbolResolution::Builtin | SymbolResolution::Unbound => {
-            }
-        }
+        });
     }
 
     /// Resolve a qualified `ColumnRef` (`t.col`) or `Wildcard` (`t.*`) against enclosing FROM scopes.
@@ -628,24 +541,14 @@ where
         if qual.0.is_empty() {
             return;
         }
-        self.fold_buf.clear();
-        if self.fold_buf.capacity() > 256_usize {
-            self.fold_buf.shrink_to(256_usize);
-        }
-        self.fold_buf.push_str(qual.0);
-        self.fold_buf.make_ascii_lowercase();
-        let Some(table_qual) = self.fold_buf.rsplit('.').nth(1_usize) else {
+        self.fold_ascii_lower(qual);
+        let Some(table_qual) = self.fold_buf.0.rsplit('.').nth(1_usize) else {
             return;
         };
-        match self.scope.record_ref(RefSpec {
+        self.actions.push(SqlScopeAction::RecordRef {
             namespace: TABLE_NAMESPACE,
-            name: NameText::from(table_qual),
+            name: CteKey(Box::from(table_qual)),
             span: rec.span,
-            access: BindingAccess::Read,
-            builtin: BuiltinStatus::User,
-        }) {
-            SymbolResolution::Symbol(_) | SymbolResolution::Builtin | SymbolResolution::Unbound => {
-            }
-        }
+        });
     }
 }

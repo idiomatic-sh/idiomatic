@@ -1,6 +1,9 @@
 //! Pure span, delimiter, and lexical helper conversions for `pulldown_tree`.
 
-use super::types::{AtxParts, FenceOpenParts, HtmlTagMatch, MdSource, OffsetOverflow, SourcePos};
+use super::types::{
+    AtxParts, FenceOpenParts, HtmlTagMatch, HtmlTagName, MdSource, NormalizedLabel, NumericVal,
+    OffsetOverflow, SourcePos,
+};
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use pulldown_cmark::{HeadingLevel, LinkType};
@@ -44,26 +47,59 @@ pub(super) fn validate_source_len(total_bytes: usize) -> Result<Offset, WalkErro
 #[inline]
 pub(super) fn checked_offset(bom: Offset, pos: SourcePos) -> Result<Offset, OffsetOverflow> {
     let Ok(local) = u32::try_from(pos.0) else {
-        return Err(OffsetOverflow);
+        return Err(OffsetOverflow(pos));
     };
     match u32::from(bom).checked_add(local) {
         Some(total) => Ok(Offset::from(total)),
-        None => Err(OffsetOverflow),
+        None => Err(OffsetOverflow(pos)),
     }
+}
+
+/// Convert a validated `u32` arena index or byte offset into `usize`.
+#[inline]
+pub(super) fn u32_to_usize(value: u32) -> usize {
+    if let Ok(wide) = usize::try_from(value) {
+        return wide;
+    }
+    assert!(
+        usize::try_from(value).is_ok(),
+        "Markdown u32 index {value} does not fit in usize"
+    );
+    std::process::abort()
 }
 
 /// Convert a validated `usize` arena or text-buffer index into `u32` without silent saturation.
 #[inline]
 pub(super) fn checked_u32(value: usize) -> u32 {
     if let Ok(narrow) = u32::try_from(value) {
-        narrow
-    } else {
-        let max_u32 = usize::try_from(u32::MAX).unwrap_or(usize::MAX);
-        assert!(
-            value <= max_u32,
-            "Markdown arena index {value} exceeded u32::MAX despite open_tree source-length check"
-        );
-        0_u32
+        return narrow;
+    }
+    assert!(
+        u32::try_from(value).is_ok(),
+        "Markdown arena index {value} exceeded u32::MAX despite open_tree source-length check"
+    );
+    std::process::abort()
+}
+
+/// Convert a validated `usize` count (fence length, column count) into `i64`.
+#[inline]
+pub(super) fn usize_to_i64(value: usize) -> i64 {
+    if let Ok(signed) = i64::try_from(value) {
+        return signed;
+    }
+    assert!(
+        i64::try_from(value).is_ok(),
+        "Markdown count {value} exceeded i64::MAX"
+    );
+    std::process::abort()
+}
+
+/// Convert an ordered-list starting ordinal (`u64`) into `NumericVal`, clamping at `i64::MAX` on overflow.
+#[inline]
+pub(super) fn u64_to_numeric(value: u64) -> NumericVal {
+    match i64::try_from(value) {
+        Ok(signed) => NumericVal(signed),
+        Err(_) => NumericVal(i64::MAX),
     }
 }
 
@@ -71,17 +107,15 @@ pub(super) fn checked_u32(value: usize) -> u32 {
 #[inline]
 pub(super) fn file_offset(bom: Offset, pos: SourcePos) -> Offset {
     if let Ok(offset) = checked_offset(bom, pos) {
-        offset
-    } else {
-        let max_local = usize::try_from(u32::MAX - u32::from(bom)).unwrap_or(0_usize);
-        assert!(
-            pos.0 <= max_local,
-            "Markdown offset {} plus BOM {} exceeded u32::MAX despite open_tree length check",
-            pos.0,
-            u32::from(bom)
-        );
-        Offset::from(0_u32)
+        return offset;
     }
+    assert!(
+        checked_offset(bom, pos).is_ok(),
+        "Markdown offset {} plus BOM {} exceeded u32::MAX despite open_tree length check",
+        pos.0,
+        u32::from(bom)
+    );
+    std::process::abort()
 }
 
 /// Convert a half-open `[start, end)` byte range in BOM-stripped source to a `ByteSpan`.
@@ -92,14 +126,14 @@ pub(super) fn file_span(bom: Offset, start: SourcePos, end: SourcePos) -> ByteSp
 
 /// Convert `pulldown_cmark::HeadingLevel` to its integer level `1..=6`.
 #[inline]
-pub(super) const fn heading_level_num(level: HeadingLevel) -> i64 {
+pub(super) const fn heading_level_num(level: HeadingLevel) -> NumericVal {
     match level {
-        HeadingLevel::H1 => 1_i64,
-        HeadingLevel::H2 => 2_i64,
-        HeadingLevel::H3 => 3_i64,
-        HeadingLevel::H4 => 4_i64,
-        HeadingLevel::H5 => 5_i64,
-        HeadingLevel::H6 => 6_i64,
+        HeadingLevel::H1 => NumericVal(1_i64),
+        HeadingLevel::H2 => NumericVal(2_i64),
+        HeadingLevel::H3 => NumericVal(3_i64),
+        HeadingLevel::H4 => NumericVal(4_i64),
+        HeadingLevel::H5 => NumericVal(5_i64),
+        HeadingLevel::H6 => NumericVal(6_i64),
     }
 }
 
@@ -140,23 +174,26 @@ pub(super) fn trim_trailing_blank_lines(source: MdSource<'_>, start: usize, end:
     let mut probe = cur;
     while probe > start {
         let prev = probe.saturating_sub(1_usize);
-        match bytes.get(prev).copied() {
-            Some(b' ' | b'\t' | b'\r') => probe = prev,
-            Some(b'\n') => {
-                probe = prev;
-                if probe > start && bytes.get(probe.saturating_sub(1_usize)) == Some(&b'\r') {
-                    probe = probe.saturating_sub(1_usize);
-                }
-                cur = probe;
+        let Some(&byte) = bytes.get(prev) else {
+            break;
+        };
+        if matches!(byte, b' ' | b'\t' | b'\r') {
+            probe = prev;
+        } else if byte == b'\n' {
+            probe = prev;
+            if probe > start && bytes.get(probe.saturating_sub(1_usize)) == Some(&b'\r') {
+                probe = probe.saturating_sub(1_usize);
             }
-            _ => break,
+            cur = probe;
+        } else {
+            break;
         }
     }
     cur
 }
 
 /// Normalize a `CommonMark` link or footnote label (Unicode lowercase + collapsed internal whitespace).
-pub(super) fn normalize_label(raw: &str) -> String {
+pub(super) fn normalize_label(raw: &str) -> NormalizedLabel {
     let mut out = String::with_capacity(raw.len());
     let mut prev_space = false;
     for ch in raw.trim().chars() {
@@ -170,7 +207,7 @@ pub(super) fn normalize_label(raw: &str) -> String {
             prev_space = false;
         }
     }
-    out
+    NormalizedLabel(out)
 }
 
 /// Extract the leading opening HTML element tag name from raw HTML text, if any.
@@ -199,16 +236,18 @@ pub(super) fn opening_html_tag_name(raw: &str) -> HtmlTagMatch<'_> {
     {
         return HtmlTagMatch::None;
     }
-    after_lt
-        .get(..end)
-        .map_or(HtmlTagMatch::None, HtmlTagMatch::Element)
+    if let Some(tag) = after_lt.get(..end) {
+        HtmlTagMatch::Element(HtmlTagName(tag))
+    } else {
+        HtmlTagMatch::None
+    }
 }
 
 /// Count actual written cells in a raw GFM table row line (ignoring `\|` escapes and code spans).
-pub(super) fn count_table_row_cells(raw_line: &str) -> i64 {
+pub(super) fn count_table_row_cells(raw_line: &str) -> NumericVal {
     let trimmed = raw_line.trim();
     if trimmed.is_empty() {
-        return 0_i64;
+        return NumericVal(0_i64);
     }
     let inner = trimmed.strip_prefix('|').unwrap_or(trimmed);
     let inner = if inner.ends_with('|') && !inner.ends_with("\\|") {
@@ -225,14 +264,16 @@ pub(super) fn count_table_row_cells(raw_line: &str) -> i64 {
             idx = idx.saturating_add(2_usize);
             continue;
         }
-        match byte {
-            b'`' => in_code = !in_code,
-            b'|' if !in_code => pipes = pipes.saturating_add(1_i64),
-            _ => {}
+        if byte == b'`' {
+            in_code = !in_code;
+        } else if byte == b'|' && !in_code {
+            pipes = pipes.saturating_add(1_i64);
+        } else {
+            // Non-delimiter byte inside table row cell.
         }
         idx = idx.saturating_add(1_usize);
     }
-    pipes.saturating_add(1_i64)
+    NumericVal(pipes.saturating_add(1_i64))
 }
 
 /// Parse structural byte positions of an ATX heading line within `[line_start, line_end)`.

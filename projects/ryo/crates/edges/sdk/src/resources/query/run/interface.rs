@@ -1,12 +1,14 @@
-//! Public SDK contracts for single-file, streaming, parallel/cached, and multi-file query execution.
+//! Public SDK contracts for compiling and executing single-file, streaming, and multi-file queries.
 
 use super::errors::RunError;
-use super::multi_types::{CorpusFileMeta, MultiFileRunReport, MultiFileRunRequest};
-use super::stream_types::{FileDelivery, LoadedSourceFile, StreamRunReport, StreamRunRequest};
-use super::types::{BatchPath, FileIndex, MatchHit, RunReport, RunRequest};
+use super::types::{
+    BatchPath, CompiledMultiFileQuery, CompiledQuery, FileDelivery, FileIndex, LoadedSourceFile,
+    MultiFilePackSpec, MultiFileRunReport, MultiFileRunRequest, QueryPackSpec, RunReport,
+    RunRequest, SdkHitChunk, StreamRunReport, StreamRunRequest,
+};
 
 /// On-demand per-file loader invoked by streaming workers inside the engine's in-flight byte budget.
-pub trait FileLoaderPort: Send + Sync {
+pub trait FileLoaderServicePort: Send + Sync {
     /// Load raw source bytes and file-context metadata for `(index, path)`.
     ///
     /// # Errors
@@ -15,12 +17,12 @@ pub trait FileLoaderPort: Send + Sync {
 }
 
 /// Thread-safe per-file streaming findings sink receiving bounded mid-file chunks and completed files.
-pub trait QuerySinkPort: Send + Sync {
+pub trait QuerySinkServicePort: Send + Sync {
     /// Consume one bounded mid-file chunk of finalized hits for `file_index` before file completion.
     ///
     /// # Errors
     /// Return [`RunError::SinkFailed`] to abort batch execution cleanly.
-    fn on_file_chunk(&self, file_index: FileIndex, hits: &[MatchHit]) -> Result<(), RunError>;
+    fn on_file_chunk(&self, file_index: FileIndex, hits: SdkHitChunk<'_>) -> Result<(), RunError>;
 
     /// Consume one completed file's acceptance, remaining tail hits, diagnostics, and per-file counters.
     ///
@@ -29,49 +31,40 @@ pub trait QuerySinkPort: Send + Sync {
     fn on_file(&self, delivery: FileDelivery) -> Result<(), RunError>;
 }
 
-/// Execute a batch of source files through the SDK boundary.
+/// Execute single-file, streaming, and 2-stage multi-file queries through the SDK boundary.
 pub trait RunEntryServicePort {
-    /// Check `request` at the edge schema boundary and delegate to the injected query workflow.
+    /// On-demand streaming file loader handle injected at SDK construction.
+    type Loader: FileLoaderServicePort;
+    /// Streaming per-file findings sink handle injected at SDK construction.
+    type Sink: QuerySinkServicePort;
+
+    /// Validate and compile a Stage-1 rule pack against the bound language provider.
     ///
     /// # Errors
-    /// Returns [`RunError`] when the input batch is empty, any path is blank, or the query workflow fails.
-    fn run(&self, request: RunRequest) -> Result<RunReport, RunError>;
-}
+    /// Returns [`RunError::InvalidSpec`] or [`RunError::Compile`] on malformed rules or plans.
+    fn compile(&self, spec: QueryPackSpec) -> Result<CompiledQuery, RunError>;
 
-/// Execute a batch of source files streaming per-file findings immediately into a caller sink.
-pub trait StreamRunEntryServicePort: RunEntryServicePort {
-    /// Validate `request` at the edge boundary and stream every file's outcome through `sink`
-    /// with LPT work-stealing, 96 MiB in-flight byte budgeting, and lazy `pread` warm caching.
+    /// Validate and compile a 2-stage multi-file rule pack against the bound language provider.
+    ///
+    /// # Errors
+    /// Returns [`RunError`] on invalid specs, schema collisions, planning, or compilation errors.
+    fn compile_multi(&self, spec: MultiFilePackSpec) -> Result<CompiledMultiFileQuery, RunError>;
+
+    /// Check `request` at the edge schema boundary and evaluate an in-memory source file batch.
+    ///
+    /// # Errors
+    /// Returns [`RunError`] when the input batch is empty, any path is blank, or execution fails.
+    fn run(&self, request: RunRequest) -> Result<RunReport, RunError>;
+
+    /// Validate `request` at the edge boundary and stream every file's outcome through `Sink`.
     ///
     /// # Errors
     /// Returns [`RunError`] when the batch is empty, any path is blank, or loading/execution/sink fails.
-    fn run_stream<L, S>(
-        &self,
-        request: StreamRunRequest,
-        loader: &L,
-        sink: &S,
-    ) -> Result<StreamRunReport, RunError>
-    where
-        L: FileLoaderPort,
-        S: QuerySinkPort;
-}
+    fn run_stream(&self, request: StreamRunRequest) -> Result<StreamRunReport, RunError>;
 
-/// Execute a 2-stage multi-file query (Stage-1 extract + Stage-2 comparison) through the SDK boundary.
-pub trait MultiFileRunEntryServicePort {
-    /// Validate `request` at the edge schema boundary and execute Stage-1 + Stage-2 comparison.
+    /// Validate `request` at the edge boundary and execute Stage-1 + Stage-2 comparison.
     ///
     /// # Errors
-    /// Returns [`RunError`] when the input request or hosted tables fail validation or execution fails.
+    /// Returns [`RunError`] when validation, hosted table checks, or Stage-1/Stage-2 execution fails.
     fn run_multi(&self, request: MultiFileRunRequest) -> Result<MultiFileRunReport, RunError>;
-
-    /// Validate `request` and `additional_files` (other-language corpus entries exposed in the
-    /// built-in `files` table) and execute Stage-1 + Stage-2 comparison.
-    ///
-    /// # Errors
-    /// Returns [`RunError`] when validation, duplicate-path checks, or execution fails.
-    fn run_multi_with_corpus(
-        &self,
-        request: MultiFileRunRequest,
-        additional_files: Vec<CorpusFileMeta>,
-    ) -> Result<MultiFileRunReport, RunError>;
 }

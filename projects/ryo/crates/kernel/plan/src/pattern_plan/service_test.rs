@@ -14,15 +14,24 @@ mod lifts;
 
 fn patterns(_: Off, _: Off) -> impl PatternPlanServicePort {
     let tokens = ryo_ryoql::query_tokens::factory::new(Off);
+    let lowerer = crate::pattern_lower::factory::new(
+        super::concepts::pattern_lowerer::factory::new(Off),
+        Off,
+    );
     crate::factory::new(
         ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off),
+        lowerer,
         Off,
     )
 }
 
 fn patterns_with_library(_: Off, _: Off, library: PatternLibrary) -> impl PatternPlanServicePort {
     let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-    crate::factory::new(ryo_ryoql::factory::new(tokens, library, Off), Off)
+    let lowerer = crate::pattern_lower::factory::new(
+        super::concepts::pattern_lowerer::factory::new(Off),
+        Off,
+    );
+    crate::factory::new(ryo_ryoql::factory::new(tokens, library, Off), lowerer, Off)
 }
 
 fn sample_caps() -> ProviderCapabilities {

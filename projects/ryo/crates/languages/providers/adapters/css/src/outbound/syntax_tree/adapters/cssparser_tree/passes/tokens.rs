@@ -3,8 +3,8 @@
 use super::super::constants::{IMPORTANT_BANG, IMPORTANT_KEYWORD};
 use super::super::schemas;
 use super::super::types::{
-    CssNode, CssNodeRecord, CssSource, LazyCssTokens, NodeLink, SourcePos, TokenIndex, TokenPieces,
-    TokenRange,
+    CssNode, CssNodeRecord, CssSlice, CssSource, LazyCssTokens, NodeLink, SourcePos, TokenIndex,
+    TokenPieces, TokenRange,
 };
 use crate::domain::extras::types::Extra;
 use crate::domain::fields::types::Role;
@@ -46,6 +46,16 @@ enum PrefixInterval {
     },
 }
 
+/// Leading prefix plan emitted for one CSS node before scanning child gaps.
+struct NodePrefixPlan {
+    /// Optional leading interval to tokenize immediately.
+    interval: PrefixInterval,
+    /// Source cursor immediately after the node's prefix tokens.
+    cursor: SourcePos,
+    /// Field assigned to non-punctuation tokens in subsequent child gaps.
+    gap_field: FieldCode,
+}
+
 /// Active state of the single-loop child-gap tokenizer for one `CssNode`.
 enum GapScan<'a> {
     /// Advance to the next child gap or final tail gap.
@@ -55,11 +65,11 @@ enum GapScan<'a> {
         /// Bounded parser over `slice[rel_shift..]`.
         parser: Parser<'a>,
         /// Full gap slice starting at `from`.
-        slice: &'a str,
+        slice: CssSlice<'a>,
         /// Gap start offset inside `self.source`.
         from: SourcePos,
         /// Current offset inside `slice`.
-        rel_shift: usize,
+        rel_shift: SourcePos,
     },
 }
 
@@ -220,14 +230,14 @@ impl TokenCollector<'_> {
         }
     }
 
-    /// Emit leading prefix tokens for `record` and return `(prefix_interval, cursor_after_prefix, gap_field)`.
+    /// Emit leading prefix tokens for `record` and return its prefix tokenization plan.
     fn emit_node_prefix(
         &mut self,
         record: &CssNodeRecord,
         node_start: SourcePos,
         node_end: SourcePos,
-    ) -> (PrefixInterval, SourcePos, FieldCode) {
-        let bom_shift = usize::try_from(u32::from(self.bom)).unwrap_or(0);
+    ) -> NodePrefixPlan {
+        let bom_shift = schemas::u32_to_usize(u32::from(self.bom));
         let default_field = match record.kind {
             Node::Function | Node::Declaration => FieldCode::from(Role::Value),
             Node::SimpleBlock
@@ -252,7 +262,11 @@ impl TokenCollector<'_> {
                             },
                             TokenSignificance::Significant,
                         );
-                        return (PrefixInterval::None, open_end, default_field);
+                        return NodePrefixPlan {
+                            interval: PrefixInterval::None,
+                            cursor: open_end,
+                            gap_field: default_field,
+                        };
                     }
                 }
             }
@@ -265,11 +279,13 @@ impl TokenCollector<'_> {
                         TokenSignificance::Significant,
                     );
                     let after_open = SourcePos(
-                        usize::try_from(u32::from(span.end))
-                            .unwrap_or(0)
-                            .saturating_sub(bom_shift),
+                        schemas::u32_to_usize(u32::from(span.end)).saturating_sub(bom_shift),
                     );
-                    return (PrefixInterval::None, after_open, default_field);
+                    return NodePrefixPlan {
+                        interval: PrefixInterval::None,
+                        cursor: after_open,
+                        gap_field: default_field,
+                    };
                 }
             }
             Node::Block => {
@@ -284,25 +300,27 @@ impl TokenCollector<'_> {
                         },
                         TokenSignificance::Significant,
                     );
-                    return (PrefixInterval::None, after_brace, default_field);
+                    return NodePrefixPlan {
+                        interval: PrefixInterval::None,
+                        cursor: after_brace,
+                        gap_field: default_field,
+                    };
                 }
             }
             Node::Declaration => {
                 if let NodeOperator::Present { span, .. } = record.operator {
                     let val_start = SourcePos(
-                        usize::try_from(u32::from(span.end))
-                            .unwrap_or(0)
-                            .saturating_sub(bom_shift),
+                        schemas::u32_to_usize(u32::from(span.end)).saturating_sub(bom_shift),
                     );
-                    return (
-                        PrefixInterval::Span {
+                    return NodePrefixPlan {
+                        interval: PrefixInterval::Span {
                             from: node_start,
                             to: val_start,
                             field: FieldCode::from(Role::Name),
                         },
-                        val_start,
-                        default_field,
-                    );
+                        cursor: val_start,
+                        gap_field: default_field,
+                    };
                 }
             }
             Node::AtRule => {
@@ -310,21 +328,25 @@ impl TokenCollector<'_> {
                     let mut parser = schemas::make_parser(slice);
                     if parser.next_including_whitespace_and_comments().is_ok() {
                         let kw_end = SourcePos(node_start.0 + schemas::parser_pos(&parser).0);
-                        return (
-                            PrefixInterval::Span {
+                        return NodePrefixPlan {
+                            interval: PrefixInterval::Span {
                                 from: node_start,
                                 to: kw_end,
                                 field: FieldCode::from(Role::Name),
                             },
-                            kw_end,
-                            default_field,
-                        );
+                            cursor: kw_end,
+                            gap_field: default_field,
+                        };
                     }
                 }
             }
             Node::Stylesheet | Node::QualifiedRule | Node::Prelude => {}
         }
-        (PrefixInterval::None, node_start, default_field)
+        NodePrefixPlan {
+            interval: PrefixInterval::None,
+            cursor: node_start,
+            gap_field: default_field,
+        }
     }
 
     /// Tokenize all gaps between direct children of one node in a single flat loop.
@@ -335,8 +357,8 @@ impl TokenCollector<'_> {
         mut cursor: SourcePos,
         node_end: SourcePos,
         gap_field: FieldCode,
-        bom_shift: usize,
     ) {
+        let bom_shift = schemas::u32_to_usize(u32::from(self.bom));
         let mut child_link = first_child;
         let mut tail_done = Flag::Lowered;
         let mut scan = GapScan::SeekNext;
@@ -344,20 +366,16 @@ impl TokenCollector<'_> {
             match &mut scan {
                 GapScan::SeekNext => {
                     let next_bounds = if let NodeLink::Node(CssNode(child_id)) = child_link {
-                        let Some(child_rec) =
-                            nodes.get(usize::try_from(child_id).unwrap_or(usize::MAX))
-                        else {
+                        let Some(child_rec) = nodes.get(schemas::u32_to_usize(child_id)) else {
                             child_link = NodeLink::None;
                             continue;
                         };
                         let child_start = SourcePos(
-                            usize::try_from(u32::from(child_rec.span.start))
-                                .unwrap_or(0)
+                            schemas::u32_to_usize(u32::from(child_rec.span.start))
                                 .saturating_sub(bom_shift),
                         );
                         let child_end = SourcePos(
-                            usize::try_from(u32::from(child_rec.span.end))
-                                .unwrap_or(0)
+                            schemas::u32_to_usize(u32::from(child_rec.span.end))
                                 .saturating_sub(bom_shift),
                         );
                         child_link = child_rec.next_sibling;
@@ -382,9 +400,9 @@ impl TokenCollector<'_> {
                         }
                         scan = GapScan::Scanning {
                             parser: schemas::make_parser(slice),
-                            slice,
+                            slice: CssSlice(slice),
                             from,
-                            rel_shift: 0_usize,
+                            rel_shift: SourcePos(0_usize),
                         };
                     }
                 }
@@ -400,8 +418,8 @@ impl TokenCollector<'_> {
                         continue;
                     };
                     let local_end = schemas::parser_pos(parser);
-                    let abs_start = SourcePos(from.0 + *rel_shift + local_start.0);
-                    let abs_end = SourcePos(from.0 + *rel_shift + local_end.0);
+                    let abs_start = SourcePos(from.0 + rel_shift.0 + local_start.0);
+                    let abs_end = SourcePos(from.0 + rel_shift.0 + local_end.0);
                     let kind = schemas::token_kind(&token);
                     if self.open_blocks.last() == Some(&kind)
                         && let Some(close_kind) = self.open_blocks.pop()
@@ -422,8 +440,8 @@ impl TokenCollector<'_> {
                     self.emit_token(&token, kind, abs_start, abs_end, gap_field);
                     if schemas::is_opening_kind(kind) == Flag::Raised {
                         self.open_blocks.push(schemas::closing_token_kind(kind));
-                        *rel_shift = rel_shift.saturating_add(local_end.0);
-                        if let Some(rest) = slice.get(*rel_shift..) {
+                        rel_shift.0 = rel_shift.0.saturating_add(local_end.0);
+                        if let Some(rest) = slice.0.get(rel_shift.0..) {
                             *parser = schemas::make_parser(rest);
                         } else {
                             scan = GapScan::SeekNext;
@@ -435,8 +453,8 @@ impl TokenCollector<'_> {
     }
 
     /// Tag the trailing `!important` keyword token on a `Declaration` slice with `Role::Important`.
-    fn mark_declaration_important(&mut self, range_start: usize) {
-        let Some(decl_tokens) = self.tokens.get_mut(range_start..) else {
+    fn mark_declaration_important(&mut self, range_start: TokenIndex) {
+        let Some(decl_tokens) = self.tokens.get_mut(schemas::u32_to_usize(range_start.0)..) else {
             return;
         };
         let mut last_sig_idx = None;
@@ -464,24 +482,16 @@ impl TokenCollector<'_> {
         if kw_tok.kind != ident_bits || bang_tok.kind != delim_bits {
             return;
         }
-        let shift = usize::try_from(u32::from(self.bom)).unwrap_or(0);
+        let shift = schemas::u32_to_usize(u32::from(self.bom));
         let Some(bang_slice) = self.source.0.get(
-            usize::try_from(u32::from(bang_tok.span.start))
-                .unwrap_or(0)
-                .saturating_sub(shift)
-                ..usize::try_from(u32::from(bang_tok.span.end))
-                    .unwrap_or(0)
-                    .saturating_sub(shift),
+            schemas::u32_to_usize(u32::from(bang_tok.span.start)).saturating_sub(shift)
+                ..schemas::u32_to_usize(u32::from(bang_tok.span.end)).saturating_sub(shift),
         ) else {
             return;
         };
         let Some(kw_slice) = self.source.0.get(
-            usize::try_from(u32::from(kw_tok.span.start))
-                .unwrap_or(0)
-                .saturating_sub(shift)
-                ..usize::try_from(u32::from(kw_tok.span.end))
-                    .unwrap_or(0)
-                    .saturating_sub(shift),
+            schemas::u32_to_usize(u32::from(kw_tok.span.start)).saturating_sub(shift)
+                ..schemas::u32_to_usize(u32::from(kw_tok.span.end)).saturating_sub(shift),
         ) else {
             return;
         };
@@ -510,10 +520,10 @@ pub(in super::super) fn collect_tokens(
         bom,
     };
     let mut ranges = Vec::with_capacity(nodes.len());
-    let bom_shift = usize::try_from(u32::from(bom)).unwrap_or(0);
+    let bom_shift = schemas::u32_to_usize(u32::from(bom));
 
     for (idx, record) in nodes.iter().enumerate() {
-        let range_start = collector.tokens.len();
+        let range_start = TokenIndex(schemas::usize_to_u32(collector.tokens.len()));
         if idx == 0 && u32::from(bom) > 0 {
             collector.push(
                 Kind::Extra(Extra::ByteOrderMark),
@@ -528,36 +538,27 @@ pub(in super::super) fn collect_tokens(
         let node_start = if idx == 0 {
             SourcePos(0)
         } else {
-            SourcePos(
-                usize::try_from(u32::from(record.span.start))
-                    .unwrap_or(0)
-                    .saturating_sub(bom_shift),
-            )
+            SourcePos(schemas::u32_to_usize(u32::from(record.span.start)).saturating_sub(bom_shift))
         };
-        let node_end = SourcePos(
-            usize::try_from(u32::from(record.span.end))
-                .unwrap_or(0)
-                .saturating_sub(bom_shift),
-        );
-        let (prefix_interval, cursor, gap_field) =
-            collector.emit_node_prefix(record, node_start, node_end);
-        if let PrefixInterval::Span { from, to, field } = prefix_interval {
+        let node_end =
+            SourcePos(schemas::u32_to_usize(u32::from(record.span.end)).saturating_sub(bom_shift));
+        let plan = collector.emit_node_prefix(record, node_start, node_end);
+        if let PrefixInterval::Span { from, to, field } = plan.interval {
             collector.tokenize_interval(from, to, field);
         }
         collector.tokenize_child_gaps(
             nodes,
             record.first_child,
-            cursor,
+            plan.cursor,
             node_end,
-            gap_field,
-            bom_shift,
+            plan.gap_field,
         );
         if record.kind == Node::Declaration {
             collector.mark_declaration_important(range_start);
         }
         ranges.push(TokenRange {
-            start: TokenIndex(u32::try_from(range_start).unwrap_or(u32::MAX)),
-            end: TokenIndex(u32::try_from(collector.tokens.len()).unwrap_or(u32::MAX)),
+            start: range_start,
+            end: TokenIndex(schemas::usize_to_u32(collector.tokens.len())),
         });
     }
 

@@ -3,14 +3,18 @@
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
+use core::fmt::Write as _;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, SyntaxTreeServicePort,
-};
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
+use ryo_language::walk::concepts::syntax_tree_provider::schema_test::{
+    self as provider_contract, ProviderContractSpec,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
@@ -82,7 +86,13 @@ where
 {
     let mut storage = provider.storage();
     let mut consumer = NoopConsumer::default();
-    let mut session = P::Session::from((provider, &mut consumer, &mut storage));
+    let mut session = P::Session::from((
+        provider,
+        TreeSessionContext {
+            consumer: &mut consumer,
+            storage: &mut storage,
+        },
+    ));
     session.open_tree(NameText::from(file), ByteSlice::from(bytes))
 }
 
@@ -91,6 +101,8 @@ where
 enum Scenario {
     /// Constructing and cloning the canonical provider preserves grammar vocabulary.
     CloneableCanonicalProvider,
+    /// Provider invariants and deep nesting probe hold.
+    ProviderInvariants,
     /// Opening a file with an unsupported extension fails with `WalkError::Unsupported`.
     UnsupportedExtension,
     /// Opening malformed TOML fails with `WalkError::Rejected`.
@@ -114,6 +126,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("factory_constructs_cloneable_canonical_provider"),
         word: Word::Succeeds,
         input: || Scenario::CloneableCanonicalProvider,
+        expect: Expect::Value("ok"),
+    },
+    Case {
+        name: CaseName("provider_invariants_and_deep_nesting_probe_hold"),
+        word: Word::Succeeds,
+        input: || Scenario::ProviderInvariants,
         expect: Expect::Value("ok"),
     },
     Case {
@@ -169,6 +187,40 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             );
             Ok("ok")
         }
+        Scenario::ProviderInvariants => {
+            provider_contract::check_provider_invariants(
+                &provider,
+                ProviderContractSpec {
+                    file: "config.toml",
+                    tiny: "k = 1\n",
+                    prefix: "",
+                    unit: "# note\n[[items]]\nname = \"item\"\ncount = 42\n",
+                    separator: "\n",
+                    suffix: "",
+                },
+            );
+            let depth = 100_usize;
+            let mut nested_val =
+                String::with_capacity(depth.saturating_mul(2_usize).saturating_add(1_usize));
+            for _ in 0..depth {
+                nested_val.push('[');
+            }
+            nested_val.push('0');
+            for _ in 0..depth {
+                nested_val.push(']');
+            }
+            let mut deep = String::with_capacity(140_usize * 1024_usize);
+            for idx in 0_usize..650_usize {
+                writeln!(deep, "k{idx} = {nested_val}").expect("format deep toml");
+            }
+            assert!(deep.len() >= 128_usize * 1024_usize);
+            provider_contract::check_deep_nesting_probe(
+                &provider,
+                NameText::from("deep.toml"),
+                ByteSlice::from(deep.as_bytes()),
+            );
+            Ok("ok")
+        }
         Scenario::UnsupportedExtension => {
             open_one(&provider, "notes.txt", b"a = 1").map(|accepted| {
                 assert_eq!(accepted, SyntaxAcceptance::Accepted, "status");
@@ -204,44 +256,4 @@ fn succeeds() {
 #[test]
 fn refuses() {
     cases::run(CASES, Word::Refuses, subject);
-}
-
-#[test]
-fn provider_invariants() {
-    use core::fmt::Write as _;
-    use ryo_language::walk::concepts::syntax_tree_provider::contract::{
-        ProviderContractSpec, check_deep_nesting_probe, check_provider_invariants,
-    };
-    let provider = crate::factory::new(QuietKit);
-    check_provider_invariants(
-        &provider,
-        ProviderContractSpec {
-            file: "config.toml",
-            tiny: "k = 1\n",
-            prefix: "",
-            unit: "# note\n[[items]]\nname = \"item\"\ncount = 42\n",
-            separator: "\n",
-            suffix: "",
-        },
-    );
-    let depth = 100_usize;
-    let mut nested_val =
-        String::with_capacity(depth.saturating_mul(2_usize).saturating_add(1_usize));
-    for _ in 0..depth {
-        nested_val.push('[');
-    }
-    nested_val.push('0');
-    for _ in 0..depth {
-        nested_val.push(']');
-    }
-    let mut deep = String::with_capacity(140_usize * 1024_usize);
-    for idx in 0_usize..650_usize {
-        writeln!(deep, "k{idx} = {nested_val}").expect("format deep toml");
-    }
-    assert!(deep.len() >= 128_usize * 1024_usize);
-    check_deep_nesting_probe(
-        &provider,
-        NameText::from("deep.toml"),
-        ByteSlice::from(deep.as_bytes()),
-    );
 }

@@ -1,34 +1,18 @@
 //! Bitmask filtering, comment-skipping byte searches, `KindMask` projection, and `#` comment collection for `ts_yaml`.
 
 use super::super::schemas;
-use super::super::types::{FlatYamlNode, SourceText};
+use super::super::types::{DocMarker, SourceText, TargetByte, YamlBytePos, YamlBytes};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::{FieldChild, KindMask, TokenSelection};
 use ryo_language::{ByteSpan, Flag, Offset};
-use ryo_parser_yaml::{
-    YamlCommentSpan, YamlLexToken, YamlNodeFlagEntry, YamlTokenPresence, YamlTokenState,
-};
-
-/// Borrowed YAML AST and metadata view for zero-cache lexical token queries.
-#[derive(Clone, Copy)]
-pub(in super::super) struct TokenView<'a> {
-    /// Flat preorder AST nodes.
-    pub(in super::super) nodes: &'a [FlatYamlNode],
-    /// Sparse sorted per-node scalar/document auxiliary flags.
-    pub(in super::super) node_flags: &'a [YamlNodeFlagEntry],
-    /// Sorted `#` comment spans captured during parsing.
-    pub(in super::super) comments: &'a [YamlCommentSpan],
-    /// Borrowed UTF-8 YAML source text.
-    pub(in super::super) source: SourceText<'a>,
-    /// Compact 4-byte bitset of YAML 1.2 lexical tokens observed during parsing.
-    pub(in super::super) present: YamlTokenPresence,
-}
+use ryo_parser_yaml::{YamlCommentSpan, YamlLexToken, YamlTokenPresence, YamlTokenState};
 
 /// Compact 32-bit filter mask over the 17 YAML lexical tokens emitted by `ts_yaml`.
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(transparent)]
 pub(super) struct TokenBits(u32);
 
 impl TokenBits {
@@ -41,7 +25,7 @@ impl TokenBits {
     /// Mask matching all 17 YAML tokens (significant + `Comment`).
     pub(super) const ALL: Self = Self((1_u32 << 17_u32) - 1_u32);
 
-    /// Single-bit mask for one concrete [`Token`] variant.
+    /// Single-bit mask for one concrete `Token` variant.
     #[inline]
     pub(super) const fn of(token: Token) -> Self {
         match token {
@@ -94,40 +78,42 @@ impl TokenBits {
 
     /// Whether `token` is selected by `self`.
     #[inline]
-    pub(super) const fn contains(self, token: Token) -> Flag {
+    pub(super) const fn has_token(self, token: Token) -> Flag {
         self.intersects(Self::of(token))
     }
 
-    /// Convert parser-computed [`YamlTokenPresence`] into a [`TokenBits`] mask in O(1).
-    pub(super) fn from_presence(present: YamlTokenPresence) -> Self {
-        let mut bits = 0_u32;
-        for (lex, tok) in [
-            (YamlLexToken::DocStart, Token::DocStart),
-            (YamlLexToken::DocEnd, Token::DocEnd),
-            (YamlLexToken::LBrace, Token::LBrace),
-            (YamlLexToken::RBrace, Token::RBrace),
-            (YamlLexToken::LBracket, Token::LBracket),
-            (YamlLexToken::RBracket, Token::RBracket),
-            (YamlLexToken::Colon, Token::Colon),
-            (YamlLexToken::Comma, Token::Comma),
-            (YamlLexToken::Dash, Token::Dash),
-            (YamlLexToken::Question, Token::Question),
-            (YamlLexToken::Ampersand, Token::Ampersand),
-            (YamlLexToken::Star, Token::Star),
-            (YamlLexToken::Pipe, Token::Pipe),
-            (YamlLexToken::Greater, Token::Greater),
-            (YamlLexToken::SingleQuote, Token::SingleQuote),
-            (YamlLexToken::DoubleQuote, Token::DoubleQuote),
-            (YamlLexToken::Comment, Token::Comment),
-        ] {
-            if present.contains(lex) == YamlTokenState::Present {
-                bits |= Self::of(tok).0;
-            }
+    /// Include `token`'s bit if `lex` is present in `present`.
+    #[inline]
+    fn add_if_present(&mut self, present: YamlTokenPresence, lex: YamlLexToken, token: Token) {
+        if present.contains(lex) == YamlTokenState::Present {
+            self.0 |= Self::of(token).0;
         }
-        Self(bits)
     }
 
-    /// Convert a caller [`TokenSelection`] into a [`TokenBits`] mask in O(1).
+    /// Convert parser-computed `YamlTokenPresence` into a `TokenBits` mask in O(1).
+    pub(super) fn from_presence(present: YamlTokenPresence) -> Self {
+        let mut bits = Self::EMPTY;
+        bits.add_if_present(present, YamlLexToken::DocStart, Token::DocStart);
+        bits.add_if_present(present, YamlLexToken::DocEnd, Token::DocEnd);
+        bits.add_if_present(present, YamlLexToken::LBrace, Token::LBrace);
+        bits.add_if_present(present, YamlLexToken::RBrace, Token::RBrace);
+        bits.add_if_present(present, YamlLexToken::LBracket, Token::LBracket);
+        bits.add_if_present(present, YamlLexToken::RBracket, Token::RBracket);
+        bits.add_if_present(present, YamlLexToken::Colon, Token::Colon);
+        bits.add_if_present(present, YamlLexToken::Comma, Token::Comma);
+        bits.add_if_present(present, YamlLexToken::Dash, Token::Dash);
+        bits.add_if_present(present, YamlLexToken::Question, Token::Question);
+        bits.add_if_present(present, YamlLexToken::Ampersand, Token::Ampersand);
+        bits.add_if_present(present, YamlLexToken::Star, Token::Star);
+        bits.add_if_present(present, YamlLexToken::Pipe, Token::Pipe);
+        bits.add_if_present(present, YamlLexToken::Greater, Token::Greater);
+        bits.add_if_present(present, YamlLexToken::SingleQuote, Token::SingleQuote);
+        bits.add_if_present(present, YamlLexToken::DoubleQuote, Token::DoubleQuote);
+        bits.add_if_present(present, YamlLexToken::Comment, Token::Comment);
+        bits
+    }
+
+    /// Convert a caller `TokenSelection` into a `TokenBits` mask in O(1).
     pub(super) fn from_selection(selection: TokenSelection) -> Self {
         match selection {
             TokenSelection::All => Self::ALL,
@@ -167,22 +153,22 @@ impl TokenBits {
 #[derive(Clone, Copy)]
 pub(super) struct TokenRange {
     /// Inclusive UTF-8 start byte offset.
-    pub(super) start: u32,
+    pub(super) start: YamlBytePos,
     /// Exclusive UTF-8 end byte offset.
-    pub(super) end: u32,
+    pub(super) end: YamlBytePos,
 }
 
 impl TokenRange {
     /// Unbounded byte window accepting all tokens in a file.
     pub(super) const FULL: Self = Self {
-        start: 0_u32,
-        end: u32::MAX,
+        start: YamlBytePos(0_u32),
+        end: YamlBytePos(u32::MAX),
     };
 
     /// Whether `[start, end)` is fully contained inside `self`.
     #[inline]
-    pub(super) const fn contains(self, start: u32, end: u32) -> Flag {
-        if start >= self.start && end <= self.end {
+    pub(super) const fn encloses(self, start: YamlBytePos, end: YamlBytePos) -> Flag {
+        if start.0 >= self.start.0 && end.0 <= self.end.0 {
             Flag::Raised
         } else {
             Flag::Lowered
@@ -190,47 +176,87 @@ impl TokenRange {
     }
 }
 
-/// Build the exact file-level lexical `KindMask` in O(1) directly from `YamlTokenPresence`.
-pub(in super::super) fn token_kind_mask(present: YamlTokenPresence) -> KindMask {
-    let mut mask = KindMask::EMPTY;
-    for (lex, kind) in [
-        (YamlLexToken::DocStart, Kind::Token(Token::DocStart)),
-        (YamlLexToken::DocEnd, Kind::Token(Token::DocEnd)),
-        (YamlLexToken::LBrace, Kind::Token(Token::LBrace)),
-        (YamlLexToken::RBrace, Kind::Token(Token::RBrace)),
-        (YamlLexToken::LBracket, Kind::Token(Token::LBracket)),
-        (YamlLexToken::RBracket, Kind::Token(Token::RBracket)),
-        (YamlLexToken::Colon, Kind::Token(Token::Colon)),
-        (YamlLexToken::Comma, Kind::Token(Token::Comma)),
-        (YamlLexToken::Dash, Kind::Token(Token::Dash)),
-        (YamlLexToken::Question, Kind::Token(Token::Question)),
-        (YamlLexToken::Ampersand, Kind::Token(Token::Ampersand)),
-        (YamlLexToken::Star, Kind::Token(Token::Star)),
-        (YamlLexToken::Pipe, Kind::Token(Token::Pipe)),
-        (YamlLexToken::Greater, Kind::Token(Token::Greater)),
-        (YamlLexToken::SingleQuote, Kind::Token(Token::SingleQuote)),
-        (YamlLexToken::DoubleQuote, Kind::Token(Token::DoubleQuote)),
-        (YamlLexToken::Comment, Kind::Token(Token::Comment)),
-        (YamlLexToken::Whitespace, Kind::Extra(Extra::Ws)),
-    ] {
+/// Cohesive builder projecting `YamlTokenPresence` into a vocabulary `KindMask` without loops.
+struct KindMaskBuilder {
+    /// Accumulated vocabulary bitset.
+    mask: KindMask,
+}
+
+impl KindMaskBuilder {
+    /// Set `kind` in `self.mask` if `lex` is present in `present`.
+    #[inline]
+    fn record(&mut self, present: YamlTokenPresence, lex: YamlLexToken, kind: Kind) {
         if present.contains(lex) == YamlTokenState::Present {
-            mask.extend([syntax_types::kind_bits(kind)]);
+            self.mask.extend([syntax_types::kind_bits(kind)]);
         }
     }
-    mask
+}
+
+/// Build the exact file-level lexical `KindMask` in O(1) directly from `YamlTokenPresence`.
+pub(in super::super) fn token_kind_mask(present: YamlTokenPresence) -> KindMask {
+    let mut builder = KindMaskBuilder {
+        mask: KindMask::EMPTY,
+    };
+    builder.record(
+        present,
+        YamlLexToken::DocStart,
+        Kind::Token(Token::DocStart),
+    );
+    builder.record(present, YamlLexToken::DocEnd, Kind::Token(Token::DocEnd));
+    builder.record(present, YamlLexToken::LBrace, Kind::Token(Token::LBrace));
+    builder.record(present, YamlLexToken::RBrace, Kind::Token(Token::RBrace));
+    builder.record(
+        present,
+        YamlLexToken::LBracket,
+        Kind::Token(Token::LBracket),
+    );
+    builder.record(
+        present,
+        YamlLexToken::RBracket,
+        Kind::Token(Token::RBracket),
+    );
+    builder.record(present, YamlLexToken::Colon, Kind::Token(Token::Colon));
+    builder.record(present, YamlLexToken::Comma, Kind::Token(Token::Comma));
+    builder.record(present, YamlLexToken::Dash, Kind::Token(Token::Dash));
+    builder.record(
+        present,
+        YamlLexToken::Question,
+        Kind::Token(Token::Question),
+    );
+    builder.record(
+        present,
+        YamlLexToken::Ampersand,
+        Kind::Token(Token::Ampersand),
+    );
+    builder.record(present, YamlLexToken::Star, Kind::Token(Token::Star));
+    builder.record(present, YamlLexToken::Pipe, Kind::Token(Token::Pipe));
+    builder.record(present, YamlLexToken::Greater, Kind::Token(Token::Greater));
+    builder.record(
+        present,
+        YamlLexToken::SingleQuote,
+        Kind::Token(Token::SingleQuote),
+    );
+    builder.record(
+        present,
+        YamlLexToken::DoubleQuote,
+        Kind::Token(Token::DoubleQuote),
+    );
+    builder.record(present, YamlLexToken::Comment, Kind::Token(Token::Comment));
+    builder.record(present, YamlLexToken::Whitespace, Kind::Extra(Extra::Ws));
+    builder.mask
 }
 
 /// Find the byte offset of the first `target` byte in `bytes[lo..hi]` outside `comments`.
 pub(super) fn find_byte_outside_comments(
-    bytes: &[u8],
+    bytes: YamlBytes<'_>,
     comments: &[YamlCommentSpan],
-    lo: u32,
-    hi: u32,
-    target: u8,
-) -> FieldChild<u32> {
-    let start = schemas::u32_to_usize(lo);
-    let end = schemas::u32_to_usize(hi).min(bytes.len());
-    let mut c_idx = comments.partition_point(|comment| u32::from(comment.end) <= lo);
+    lo: YamlBytePos,
+    hi: YamlBytePos,
+    target: TargetByte,
+) -> FieldChild<YamlBytePos> {
+    let start = schemas::u32_to_usize(lo.0);
+    let end = schemas::u32_to_usize(hi.0).min(bytes.0.len());
+    let mut c_idx = comments.partition_point(|comment| u32::from(comment.end) <= lo.0);
     let mut skip_until = 0_usize;
     for pos in start..end {
         if pos < skip_until {
@@ -245,9 +271,9 @@ pub(super) fn find_byte_outside_comments(
                 continue;
             }
         }
-        if bytes.get(pos) == Some(&target) {
+        if bytes.0.get(pos) == Some(&target.0) {
             if let Ok(found) = u32::try_from(pos) {
-                return FieldChild::Single(found);
+                return FieldChild::Single(YamlBytePos(found));
             }
             return FieldChild::Absent;
         }
@@ -257,15 +283,15 @@ pub(super) fn find_byte_outside_comments(
 
 /// Find a 3-byte document marker (`---` or `...`) in `bytes[lo..hi]` outside `comments`.
 pub(super) fn find_marker_outside_comments(
-    bytes: &[u8],
+    bytes: YamlBytes<'_>,
     comments: &[YamlCommentSpan],
-    lo: u32,
-    hi: u32,
-    marker: [u8; 3],
-) -> FieldChild<u32> {
-    let mut pos = schemas::u32_to_usize(lo);
-    let end = schemas::u32_to_usize(hi).min(bytes.len());
-    let mut c_idx = comments.partition_point(|comment| u32::from(comment.end) <= lo);
+    lo: YamlBytePos,
+    hi: YamlBytePos,
+    marker: DocMarker,
+) -> FieldChild<YamlBytePos> {
+    let mut pos = schemas::u32_to_usize(lo.0);
+    let end = schemas::u32_to_usize(hi.0).min(bytes.0.len());
+    let mut c_idx = comments.partition_point(|comment| u32::from(comment.end) <= lo.0);
     while pos.saturating_add(3_usize) <= end {
         if let Some(&comment) = comments.get(c_idx) {
             let c_start = schemas::u32_to_usize(u32::from(comment.start));
@@ -276,9 +302,9 @@ pub(super) fn find_marker_outside_comments(
                 continue;
             }
         }
-        if bytes.get(pos..pos.saturating_add(3_usize)) == Some(marker.as_slice()) {
+        if bytes.0.get(pos..pos.saturating_add(3_usize)) == Some(marker.0.as_slice()) {
             if let Ok(found) = u32::try_from(pos) {
-                return FieldChild::Single(found);
+                return FieldChild::Single(YamlBytePos(found));
             }
             return FieldChild::Absent;
         }

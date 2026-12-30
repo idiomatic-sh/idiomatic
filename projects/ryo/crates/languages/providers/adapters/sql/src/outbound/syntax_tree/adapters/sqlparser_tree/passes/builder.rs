@@ -1,12 +1,15 @@
 //! Shared AST lowering cursor and span-anchoring helpers.
 
-use super::super::constants::{DOT_SEP, DOT_STAR_SUFFIX, KW_AS};
+use super::super::constants::{
+    DOT_SEP, DOT_STAR_SUFFIX, EMPTY_TEXT, KW_ARRAY, KW_AS, KW_CHARACTER, KW_FORMAT, KW_INT,
+    KW_INTEGER, KW_LOCAL, KW_PRECISION, KW_SET, KW_SIGNED, KW_TIME, KW_UNSIGNED, KW_VARYING,
+    KW_WITH, KW_WITHOUT, KW_ZONE,
+};
 use super::super::schemas;
 use super::super::types::{
-    DecodedRange, LexemeLookup, NodeLink, ObjectNames, SpanLookup, SqlLabel, SqlNode,
-    SqlNodeRecord, SqlSlice, SqlSource, SqlStorage, TextBytePos, TokenLookback,
+    CastFormatPresence, DecodedRange, LexemeLookup, NodeLink, ObjectNames, SpanLookup, SqlLabel,
+    SqlNode, SqlNodeRecord, SqlSlice, SqlSource, SqlStorage, TextBytePos, TokenLookback,
 };
-use super::lower_expr::CastFormatPresence;
 use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
@@ -29,21 +32,22 @@ pub(super) struct CastTailSpans {
 }
 
 /// Whether `word` can continue a multi-word SQL `DataType` after `::` (for example `DOUBLE PRECISION`).
-fn is_sql_type_tail_keyword(word: &str) -> Flag {
-    if word.eq_ignore_ascii_case("precision")
-        || word.eq_ignore_ascii_case("varying")
-        || word.eq_ignore_ascii_case("with")
-        || word.eq_ignore_ascii_case("without")
-        || word.eq_ignore_ascii_case("time")
-        || word.eq_ignore_ascii_case("zone")
-        || word.eq_ignore_ascii_case("local")
-        || word.eq_ignore_ascii_case("array")
-        || word.eq_ignore_ascii_case("unsigned")
-        || word.eq_ignore_ascii_case("signed")
-        || word.eq_ignore_ascii_case("character")
-        || word.eq_ignore_ascii_case("set")
-        || word.eq_ignore_ascii_case("int")
-        || word.eq_ignore_ascii_case("integer")
+fn is_sql_type_tail_keyword(word: SqlSlice<'_>) -> Flag {
+    let raw = word.0;
+    if raw.eq_ignore_ascii_case(KW_PRECISION)
+        || raw.eq_ignore_ascii_case(KW_VARYING)
+        || raw.eq_ignore_ascii_case(KW_WITH)
+        || raw.eq_ignore_ascii_case(KW_WITHOUT)
+        || raw.eq_ignore_ascii_case(KW_TIME)
+        || raw.eq_ignore_ascii_case(KW_ZONE)
+        || raw.eq_ignore_ascii_case(KW_LOCAL)
+        || raw.eq_ignore_ascii_case(KW_ARRAY)
+        || raw.eq_ignore_ascii_case(KW_UNSIGNED)
+        || raw.eq_ignore_ascii_case(KW_SIGNED)
+        || raw.eq_ignore_ascii_case(KW_CHARACTER)
+        || raw.eq_ignore_ascii_case(KW_SET)
+        || raw.eq_ignore_ascii_case(KW_INT)
+        || raw.eq_ignore_ascii_case(KW_INTEGER)
     {
         Flag::Raised
     } else {
@@ -52,7 +56,7 @@ fn is_sql_type_tail_keyword(word: &str) -> Flag {
 }
 
 /// Mutable AST lowering cursor building `SqlStorage::nodes` in preorder.
-pub(super) struct LowerCtx<'a> {
+pub(super) struct SqlLowerCtx<'a> {
     /// Borrowed UTF-8 SQL source after optional BOM.
     pub(super) source: SqlSource<'a>,
     /// Optional leading BOM byte shift.
@@ -65,7 +69,7 @@ pub(super) struct LowerCtx<'a> {
     pub(super) stmt_cursor: Offset,
 }
 
-impl LowerCtx<'_> {
+impl SqlLowerCtx<'_> {
     /// Allocate a new flat node record in `self.storage.nodes`.
     pub(super) fn alloc_node(
         &mut self,
@@ -97,8 +101,8 @@ impl LowerCtx<'_> {
 
     /// Link `child` as the last direct child of `parent` in O(1).
     pub(super) fn attach_child(&mut self, parent: SqlNode, child: SqlNode) {
-        let parent_idx = usize::try_from(parent.0).unwrap_or(usize::MAX);
-        let child_idx = usize::try_from(child.0).unwrap_or(usize::MAX);
+        let parent_idx = schemas::u32_to_usize(parent.0);
+        let child_idx = schemas::u32_to_usize(child.0);
         let Some(prev_last) = self.storage.nodes.get(parent_idx).map(|rec| rec.last_child) else {
             return;
         };
@@ -115,7 +119,7 @@ impl LowerCtx<'_> {
                 }
             }
             NodeLink::Node(prev_id) => {
-                let prev_idx = usize::try_from(prev_id.0).unwrap_or(usize::MAX);
+                let prev_idx = schemas::u32_to_usize(prev_id.0);
                 if let Some(prev_rec) = self.storage.nodes.get_mut(prev_idx) {
                     prev_rec.next_sibling = NodeLink::Node(child);
                 }
@@ -128,7 +132,7 @@ impl LowerCtx<'_> {
 
     /// Update the `field` role on an already-allocated node.
     pub(super) fn set_field(&mut self, node: SqlNode, field: Role) {
-        let idx = usize::try_from(node.0).unwrap_or(usize::MAX);
+        let idx = schemas::u32_to_usize(node.0);
         if let Some(rec) = self.storage.nodes.get_mut(idx) {
             rec.field = FieldCode::from(field);
         }
@@ -136,7 +140,7 @@ impl LowerCtx<'_> {
 
     /// Update the byte span on an already-allocated node.
     pub(super) fn set_span(&mut self, node: SqlNode, span: ByteSpan) {
-        let idx = usize::try_from(node.0).unwrap_or(usize::MAX);
+        let idx = schemas::u32_to_usize(node.0);
         if let Some(rec) = self.storage.nodes.get_mut(idx) {
             rec.span = span;
         }
@@ -144,16 +148,13 @@ impl LowerCtx<'_> {
 
     /// Read the current byte span of an allocated node.
     pub(super) fn node_span(&self, node: SqlNode) -> ByteSpan {
-        self.storage
-            .nodes
-            .get(usize::try_from(node.0).unwrap_or(usize::MAX))
-            .map_or(
-                ByteSpan {
-                    start: self.bom,
-                    end: self.bom,
-                },
-                |rec| rec.span,
-            )
+        match self.storage.nodes.get(schemas::u32_to_usize(node.0)) {
+            Some(rec) => rec.span,
+            None => ByteSpan {
+                start: self.bom,
+                end: self.bom,
+            },
+        }
     }
 
     /// Intern `text` into `self.storage.decoded_text` and return its `DecodedRange`.
@@ -199,14 +200,10 @@ impl LowerCtx<'_> {
 
     /// Return the raw source text slice of a `ByteSpan`.
     pub(super) fn raw_text(&self, span: ByteSpan) -> SqlSlice<'_> {
-        let shift = usize::try_from(u32::from(self.bom)).unwrap_or(0_usize);
-        let low = usize::try_from(u32::from(span.start))
-            .unwrap_or(0_usize)
-            .saturating_sub(shift);
-        let high = usize::try_from(u32::from(span.end))
-            .unwrap_or(0_usize)
-            .saturating_sub(shift);
-        let mut slice = "";
+        let shift = schemas::u32_to_usize(u32::from(self.bom));
+        let low = schemas::u32_to_usize(u32::from(span.start)).saturating_sub(shift);
+        let high = schemas::u32_to_usize(u32::from(span.end)).saturating_sub(shift);
+        let mut slice = EMPTY_TEXT;
         if let Some(sub) = self.source.0.get(low..high) {
             slice = sub;
         }
@@ -459,7 +456,7 @@ impl LowerCtx<'_> {
             } else if depth == 0_usize
                 && has_format == CastFormatPresence::Present
                 && lex.kind == kw_kind
-                && self.raw_text(lex.span).0.eq_ignore_ascii_case("format")
+                && self.raw_text(lex.span).0.eq_ignore_ascii_case(KW_FORMAT)
             {
                 in_format = Flag::Raised;
                 continue;
@@ -529,7 +526,7 @@ impl LowerCtx<'_> {
                 span = Self::union_spans(span, lex.span);
                 expect_member = Flag::Raised;
             } else if lex.kind == kw_kind
-                && is_sql_type_tail_keyword(self.raw_text(lex.span).0) == Flag::Raised
+                && is_sql_type_tail_keyword(self.raw_text(lex.span)) == Flag::Raised
             {
                 span = Self::union_spans(span, lex.span);
             } else {

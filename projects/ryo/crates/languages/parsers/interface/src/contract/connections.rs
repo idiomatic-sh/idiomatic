@@ -1,7 +1,7 @@
 //! Thread-stack boundary and wiring entry point for parser contract verification.
 
 use super::errors::ContractError;
-use super::types::{ContractVerifier, NestingDepth, ParserContractSamples, StackByteBudget};
+use super::types::{ContractVerifier, ParserContractSamples, ProbeNestingDepth, StackByteBudget};
 use crate::parser::interface::ParserServicePort;
 use std::thread::{self, Builder};
 
@@ -12,7 +12,7 @@ use std::thread::{self, Builder};
 /// [`ContractError::StackProbePanicked`] if `probe` panics, or propagates `probe`'s error.
 pub fn run_on_bounded_stack<F>(
     budget: StackByteBudget,
-    depth: NestingDepth,
+    depth: ProbeNestingDepth,
     probe: F,
 ) -> Result<(), ContractError>
 where

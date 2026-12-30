@@ -4,7 +4,9 @@ use super::constants::{
     COMMONJS_EXTENSION, JSX_EXTENSION, MODULE_EXTENSION, PLAIN_EXTENSION,
     SCRIPT_COMMONJS_EXTENSION, SCRIPT_EXTENSION, SCRIPT_JSX_EXTENSION, SCRIPT_MODULE_EXTENSION,
 };
-use super::types::{DeferredFacts, LexicalContext, NodeForm, OxcKind, OxcNode, TagBits};
+use super::types::{
+    DeferredFacts, LeafTokenKind, LexicalContext, NodeForm, OxcKind, OxcNode, TagBits,
+};
 use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{
@@ -57,10 +59,13 @@ pub(super) fn byte_span(span: Span) -> ByteSpan {
 }
 
 /// Omit parenthesized wrapper nodes from the `ESTree` grammar.
-pub(super) fn parse_options() -> ParseOptions {
+pub(super) const fn parse_options() -> ParseOptions {
     ParseOptions {
+        parse_regular_expression: false,
+        allow_return_outside_function: false,
         preserve_parens: false,
-        ..ParseOptions::default()
+        allow_v8_intrinsics: false,
+        enable_ident_hashes: true,
     }
 }
 
@@ -128,15 +133,6 @@ pub(super) fn raw_comment(comment: &Comment, source: &str) -> RawComment {
     }
 }
 
-/// Outcome of classifying a native Oxc AST node as an exact single-token lexical leaf.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum LeafTokenClass {
-    /// Node owns exactly one significant token with identical span and known kind.
-    Exact(Kind),
-    /// Node may own child productions, multiple tokens, or internal trivia.
-    General,
-}
-
 /// Refine tokens whose `ESTree` lexical kind depends on their syntactic context.
 pub(super) const fn lexical_kind(context: LexicalContext, kind: Kind) -> Kind {
     let Kind::Token(token) = kind else {
@@ -166,7 +162,7 @@ pub(super) const fn lexical_kind(context: LexicalContext, kind: Kind) -> Kind {
 }
 
 /// Classify identifier-shaped native Oxc leaves into their exact refined lexical token kind.
-const fn classify_ident_leaf(context: LexicalContext, kind: AstKind<'_>) -> LeafTokenClass {
+const fn classify_ident_leaf(context: LexicalContext, kind: AstKind<'_>) -> LeafTokenKind {
     let base = if matches!(
         kind,
         AstKind::IdentifierReference(_) | AstKind::BindingIdentifier(_)
@@ -187,13 +183,13 @@ const fn classify_ident_leaf(context: LexicalContext, kind: AstKind<'_>) -> Leaf
     } else if matches!(kind, AstKind::PrivateIdentifier(_)) {
         (context, Token::PrivateIdentifier)
     } else {
-        return LeafTokenClass::General;
+        return LeafTokenKind::General;
     };
-    LeafTokenClass::Exact(lexical_kind(base.0, Kind::Token(base.1)))
+    LeafTokenKind::Exact(lexical_kind(base.0, Kind::Token(base.1)))
 }
 
 /// Classify literal and keyword native Oxc leaves into their exact refined lexical token kind.
-const fn classify_literal_leaf(context: LexicalContext, kind: AstKind<'_>) -> LeafTokenClass {
+const fn classify_literal_leaf(context: LexicalContext, kind: AstKind<'_>) -> LeafTokenKind {
     let token = if matches!(kind, AstKind::StringLiteral(_)) {
         Token::String
     } else if matches!(kind, AstKind::NumericLiteral(_) | AstKind::BigIntLiteral(_)) {
@@ -211,25 +207,25 @@ const fn classify_literal_leaf(context: LexicalContext, kind: AstKind<'_>) -> Le
     } else if matches!(kind, AstKind::JSXText(_)) {
         Token::JsxText
     } else {
-        return LeafTokenClass::General;
+        return LeafTokenKind::General;
     };
-    LeafTokenClass::Exact(lexical_kind(context, Kind::Token(token)))
+    LeafTokenKind::Exact(lexical_kind(context, Kind::Token(token)))
 }
 
 /// Single canonical leaf-token classifier shared by both `tokens` enumeration and `token_mask`.
 pub(super) const fn classify_native_leaf(
     context: LexicalContext,
     kind: AstKind<'_>,
-) -> LeafTokenClass {
-    if let LeafTokenClass::Exact(leaf) = classify_ident_leaf(context, kind) {
-        return LeafTokenClass::Exact(leaf);
+) -> LeafTokenKind {
+    if let LeafTokenKind::Exact(leaf) = classify_ident_leaf(context, kind) {
+        return LeafTokenKind::Exact(leaf);
     }
     classify_literal_leaf(context, kind)
 }
 
 /// Single-pass scanner state for skipping whitespace, `)`, and comments before an operator.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum OpSkipState {
+enum OpSkipSchema {
     /// Scanning inter-token trivia or closing parentheses.
     Code,
     /// Skipping a `// ...` line comment until a line terminator.
@@ -253,19 +249,19 @@ fn find_operator_span(
         return OperatorSpanSchema::Absent;
     }
     let mut pos = start_idx;
-    let mut state = OpSkipState::Code;
+    let mut state = OpSkipSchema::Code;
     while pos < end_idx {
         let Some(rest) = source.get(pos..end_idx) else {
             return OperatorSpanSchema::Absent;
         };
         match state {
-            OpSkipState::Code => {
+            OpSkipSchema::Code => {
                 if rest.starts_with("//") {
                     pos += 2;
-                    state = OpSkipState::LineComment;
+                    state = OpSkipSchema::LineComment;
                 } else if rest.starts_with("/*") {
                     pos += 2;
-                    state = OpSkipState::BlockComment;
+                    state = OpSkipSchema::BlockComment;
                 } else if let Some(ch) = rest.chars().next()
                     && (ch.is_whitespace() || ch == ')')
                 {
@@ -274,19 +270,19 @@ fn find_operator_span(
                     break;
                 }
             }
-            OpSkipState::LineComment => {
+            OpSkipSchema::LineComment => {
                 let Some(ch) = rest.chars().next() else {
                     break;
                 };
                 pos += ch.len_utf8();
                 if matches!(ch, '\n' | '\r' | '\u{2028}' | '\u{2029}') {
-                    state = OpSkipState::Code;
+                    state = OpSkipSchema::Code;
                 }
             }
-            OpSkipState::BlockComment => {
+            OpSkipSchema::BlockComment => {
                 if rest.starts_with("*/") {
                     pos += 2;
-                    state = OpSkipState::Code;
+                    state = OpSkipSchema::Code;
                 } else if let Some(ch) = rest.chars().next() {
                     pos += ch.len_utf8();
                 } else {
@@ -295,7 +291,7 @@ fn find_operator_span(
             }
         }
     }
-    if state != OpSkipState::Code {
+    if state != OpSkipSchema::Code {
         return OperatorSpanSchema::Absent;
     }
     let Some(rest) = source.get(pos..end_idx) else {

@@ -19,7 +19,7 @@ name = "ryo_yaml"
 rustc-hash.workspace = true
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.5.0" }
 ryo_parser = { package = "idiomatic-sh-ryo-parser", path = "../../../parsers/interface", version = "0.5.0" }
-ryo_parser_yaml = { package = "idiomatic-sh-ryo-parser-yaml", path = "../../../parsers/adapters/yaml", version = "0.5.0" }
+ryo_parser_yaml = { package = "idiomatic-sh-ryo-parser-yaml", path = "../../../parsers/grammars/yaml", version = "0.5.0" }
 strum.workspace = true
 
 [dev-dependencies]

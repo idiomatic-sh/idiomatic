@@ -1,10 +1,9 @@
 //! Unit tests for `ts_tree::schemas` flat-node layout, field encoding, and span helpers.
 
 use super::super::schemas;
-use super::super::types::HsFlatNode;
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
-use ryo_parser::{NodeIndex, SiblingPosition, SourceOffset, SourceSpan};
+use ryo_parser::{FlatNode, NodeIndex, SiblingPosition, SourceOffset, SourceSpan};
 use ryo_parser_haskell::{HaskellField, HaskellNodeKind};
 
 #[derive(Clone, Copy, Debug)]
@@ -59,8 +58,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(input: Given) -> Seen {
     match input {
-        Given::FlatNodeSize => Seen::Size(size_of::<HsFlatNode>()),
-        Given::FlatSpan => Seen::Span(schemas::flat_span(HsFlatNode::new(
+        Given::FlatNodeSize => Seen::Size(size_of::<FlatNode<HaskellNodeKind, HaskellField>>()),
+        Given::FlatSpan => Seen::Span(schemas::flat_span(FlatNode::new(
             HaskellNodeKind::Variable,
             HaskellField::None,
             SourceSpan::new(SourceOffset::from(4_u32), SourceOffset::from(9_u32)),

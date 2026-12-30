@@ -1,12 +1,11 @@
 //! Vocabulary-bound structural plans.
-pub(crate) mod concepts;
-mod constants;
+pub mod concepts;
+pub(crate) mod constants;
 pub(crate) mod factory;
 pub mod interface;
-pub(crate) mod schema;
-#[cfg(test)]
-mod schema_test;
-pub(crate) mod service;
+mod service;
 #[cfg(test)]
 mod service_test;
 pub mod types;
+#[cfg(test)]
+mod types_test;

@@ -1,8 +1,10 @@
-//! Document finalization: link definitions, reference counts, blank lines, and token bucketing.
+//! Document finalization: link definitions, reference counts, and absent-node mask.
 
 use super::super::schemas;
-use super::super::types::{MdNode, MdNodeRecord, NodeLink, ReadCount, SourcePos, TextRange};
-use super::parse::{self, ArenaBuilder};
+use super::super::types::{
+    MdNode, MdNodeRecord, MdSlice, NodeLink, ReadCount, RefCount, SourcePos, TextRange,
+};
+use super::arena::{self, ArenaBuilder};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
@@ -19,16 +21,17 @@ pub(super) fn finish_document(mut builder: ArenaBuilder<'_>) -> KindMask {
         if rec.kind == Node::FootnoteDefinition
             && let TextRange::Present { start, end } = rec.static_name
         {
-            let start_idx = usize::try_from(start.0).unwrap_or(0_usize);
-            let end_idx = usize::try_from(end.0).unwrap_or(0_usize);
-            let count = builder
-                .storage
-                .text_buf
-                .0
-                .get(start_idx..end_idx)
-                .and_then(|lbl| builder.storage.footnote_ref_counts.get(lbl))
-                .copied()
-                .unwrap_or(0_i64);
+            let start_idx = schemas::u32_to_usize(start.0);
+            let end_idx = schemas::u32_to_usize(end.0);
+            let count = if let Some(lbl) = builder.storage.text_buf.0.get(start_idx..end_idx) {
+                if let Some(&hits) = builder.storage.footnote_ref_counts.get(lbl) {
+                    hits
+                } else {
+                    RefCount(0_i64)
+                }
+            } else {
+                RefCount(0_i64)
+            };
             if let Some(slot) = builder.storage.nodes.get_mut(idx) {
                 slot.binding_reads = ReadCount::Count(count);
             }
@@ -55,12 +58,12 @@ pub(super) fn finish_document(mut builder: ArenaBuilder<'_>) -> KindMask {
                 def.end.0,
             ));
             let span = schemas::file_span(merger.builder.bom, def.start, trim_end);
-            let mut reads = 0_i64;
+            let mut reads = RefCount(0_i64);
             if let Some(&count) = merger.builder.storage.link_ref_counts.get(&def.label) {
                 reads = count;
             }
-            let mut rec = parse::empty_record(Node::LinkDefinition, FieldCode::NO_FIELD, span);
-            let lbl_range = merger.builder.intern(&def.label);
+            let mut rec = arena::empty_record(Node::LinkDefinition, FieldCode::NO_FIELD, span);
+            let lbl_range = merger.builder.intern(MdSlice(&def.label.0));
             rec.static_name = lbl_range;
             rec.qualified_name = lbl_range;
             rec.decoded_text = def.dest;
@@ -105,10 +108,14 @@ impl RootMerger<'_, '_> {
         while let NodeLink::Node(cur) = self.next {
             #[cfg(test)]
             {
-                self.builder.storage.link_def_steps =
-                    self.builder.storage.link_def_steps.saturating_add(1_usize);
+                self.builder.storage.link_def_steps.0 = self
+                    .builder
+                    .storage
+                    .link_def_steps
+                    .0
+                    .saturating_add(1_usize);
             }
-            let cur_idx = usize::try_from(cur.0).unwrap_or(usize::MAX);
+            let cur_idx = schemas::u32_to_usize(cur.0);
             let Some(cur_rec) = self.builder.storage.nodes.get(cur_idx).copied() else {
                 self.next = NodeLink::None;
                 break;
@@ -127,7 +134,7 @@ impl RootMerger<'_, '_> {
         self.link_prev_to_new(new_node);
         match self.next {
             NodeLink::Node(cur) => {
-                let cur_idx = usize::try_from(cur.0).unwrap_or(usize::MAX);
+                let cur_idx = schemas::u32_to_usize(cur.0);
                 if let Some(cur_slot) = self.builder.storage.nodes.get_mut(cur_idx) {
                     cur_slot.prev_sibling = NodeLink::Node(new_node);
                 }
@@ -145,7 +152,7 @@ impl RootMerger<'_, '_> {
     fn link_prev_to_new(&mut self, new_node: MdNode) {
         match self.prev {
             NodeLink::Node(prev_node) => {
-                let prev_idx = usize::try_from(prev_node.0).unwrap_or(usize::MAX);
+                let prev_idx = schemas::u32_to_usize(prev_node.0);
                 if let Some(prev_slot) = self.builder.storage.nodes.get_mut(prev_idx) {
                     prev_slot.next_sibling = NodeLink::Node(new_node);
                 }

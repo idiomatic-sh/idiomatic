@@ -3,4 +3,5 @@
 pub(super) mod facts;
 pub(super) mod parse;
 pub(super) mod path;
+pub(super) mod path_table;
 pub(super) mod tokens;

@@ -1,20 +1,20 @@
 //! Static RyoQL cost profile (`EXPLAIN`) builder for compiled packs.
 
 use super::super::constants::{HIGH_FANOUT_LIMIT, SHARED_PREFIX_LIMIT};
-use super::super::types::DraftClause;
-use super::super::types::local::{
-    ClassifiedFirstStep, FirstStepOrder, PruneStats, RankedPrefixGroup, SharedPrefixBucket,
-    SharedPrefixKey,
+use super::super::schema::{
+    ClassifiedFirstStep, FirstStepOrder, RankedPrefixGroup, SharedPrefixBucket, SharedPrefixKey,
 };
+use super::super::types::{DraftClause, ProfileBuilder, RuleProfileTrack};
 use super::classify;
-use crate::direct_match::concepts::vm_ir::schema::{CapturePattern, OpSpellingFilter};
-use crate::direct_match::schema::internal::{
-    ByteProfilePredicate, CompiledEdge, CompiledShape, ConditionRegex, LiteralLane, LiteralScreen,
-    RegexScreen,
+use crate::direct_match::concepts::compiler_screening::types::PruneStats;
+use crate::direct_match::concepts::program_ir::schema::{CompiledShape, ConditionRegex};
+use crate::direct_match::concepts::screen_ir::schema::{
+    ByteProfilePredicate, LiteralLane, LiteralScreen, RegexScreen, RegexScreenEntry,
 };
+use crate::direct_match::concepts::vm_ir::schema::{CapturePattern, ClauseId, OpSpellingFilter};
 use crate::direct_match::schema::{
-    ClauseId, ClauseOwner, CompiledClause, CompiledCondition, FirstStepSignature, KindFanout,
-    ProgramProfile, RuleOrdinal, ScreenSummary, SharedPrefixGroup, TargetKindSummary,
+    ClauseOwner, CompiledClause, CompiledCondition, FirstStepSignature, KindFanout, ProgramProfile,
+    RuleOrdinal, ScreenSummary, SharedPrefixGroup, TargetKindSummary,
 };
 use ryo_language::{FieldCode, Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
@@ -23,32 +23,10 @@ use ryo_plan::pattern_plan::types::{
 use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 
-/// Per-rule profile accumulator tracking rule-level cost counters and unscreened/CFG presence.
-struct RuleProfileTrack {
-    /// Static cost profile for this rule.
-    profile: PlanProfile,
-    /// Raised if at least one clause in this rule has no pre-parse or file screens.
-    unscreened: Flag,
-    /// Raised if at least one clause in this rule requires CFG analysis.
-    cfg: Flag,
-}
-
-/// Stateful profile accumulator with a reusable edge traversal stack.
-struct ProfileBuilder<'a> {
-    /// Pack-level aggregate profile being populated.
-    prof: ProgramProfile,
-    /// Per-rule profile trackers indexed by rule ordinal.
-    rule_tracks: Vec<RuleProfileTrack>,
-    /// Clause-to-rule ownership table.
-    owners: Vec<ClauseOwner>,
-    /// Reusable edge-slice traversal stack.
-    edge_stack: Vec<&'a [CompiledEdge]>,
-}
-
 impl<'a> ProfileBuilder<'a> {
     /// Iteratively tallies pushed predicates, regexes, and structural edge kinds for `root`.
-    fn tally_shape(&mut self, root: &'a CompiledShape, rule_idx: usize) {
-        let Some(track) = self.rule_tracks.get_mut(rule_idx) else {
+    fn tally_shape(&mut self, root: &'a CompiledShape, rule: RuleOrdinal) {
+        let Some(track) = self.rule_tracks.get_mut(rule.0) else {
             return;
         };
         let profile = &mut track.profile;
@@ -114,8 +92,7 @@ impl<'a> ProfileBuilder<'a> {
     /// Accumulates per-clause and per-rule profile counters for a single compiled draft clause.
     fn accumulate_draft(&mut self, draft: &'a DraftClause) {
         let clause = &draft.clause;
-        let rule_idx = clause.rule.0;
-        let Some(track) = self.rule_tracks.get_mut(rule_idx) else {
+        let Some(track) = self.rule_tracks.get_mut(clause.rule.0) else {
             return;
         };
         self.owners.push(ClauseOwner {
@@ -168,7 +145,7 @@ impl<'a> ProfileBuilder<'a> {
                 // Non-flow, non-semantic fact reads are tracked by unpushed_fact_predicates.
             }
         }
-        self.tally_shape(&draft.root, rule_idx);
+        self.tally_shape(&draft.root, clause.rule);
     }
 }
 
@@ -182,11 +159,13 @@ fn build_high_fanout_kinds(by_kind: &[Vec<ClauseId>]) -> Box<[KindFanout]> {
             if total == 0 {
                 return None;
             }
-            let code = u16::try_from(kind_idx).ok()?;
-            Some(KindFanout {
-                kind: KindBits(code),
-                clauses: Count(total),
-            })
+            match u16::try_from(kind_idx) {
+                Ok(code) => Some(KindFanout {
+                    kind: KindBits(code),
+                    clauses: Count(total),
+                }),
+                Err(..) => None,
+            }
         })
         .collect();
     fanout_vec.sort_unstable_by(|lhs, rhs| {
@@ -302,7 +281,7 @@ fn build_shared_prefix_groups(
         .filter(|(_, bucket)| bucket.len() >= 2)
         .filter_map(|(kind_idx, bucket)| match u16::try_from(kind_idx) {
             Ok(code) => Some((KindBits(code), bucket)),
-            Err(_) => None,
+            Err(..) => None,
         })
         .flat_map(|(root_kind, bucket)| bucket.iter().map(move |&cid| (root_kind, cid)));
     for (root_kind, cid) in entries {
@@ -401,12 +380,7 @@ pub(super) fn build_screen_summary(
         } => {
             let general_pats = entries
                 .iter()
-                .filter(|entry| {
-                    matches!(
-                        entry,
-                        crate::direct_match::schema::internal::RegexScreenEntry::General(_)
-                    )
-                })
+                .filter(|entry| matches!(entry, RegexScreenEntry::General(_)))
                 .count();
             (0_usize, general_pats, ci_chunks.len())
         }

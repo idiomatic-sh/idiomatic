@@ -3,8 +3,8 @@
 use super::super::constants::{HEX_ESCAPE, UNICODE_ESCAPE};
 use super::super::schemas;
 use super::super::types::{
-    CachedItem, CachedPattern, OwnedFlags, OxcPatternBody, OxcPatternCarrier, OxcPatternInput,
-    SourceText,
+    CachedItem, CachedPattern, CodePoint, OwnedFlags, OxcBytePos, OxcPatternBody,
+    OxcPatternCarrier, OxcPatternInput, PatternCharEntry, SourceText,
 };
 use oxc_allocator::Allocator;
 use oxc_regular_expression::ast::{
@@ -14,7 +14,7 @@ use oxc_regular_expression::ast::{
 use oxc_regular_expression::visit::RegExpAstKind;
 use oxc_regular_expression::{ConstructorParser, LiteralParser};
 use oxc_span::Span;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::SyntaxProperty;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     CharacterEscape, PatternClass, PatternReference, PatternSequence, PatternStatus, SyntaxItem,
@@ -185,32 +185,26 @@ impl<'a> RegexNodeCollector<'a> {
     }
 }
 
+/// Dense index into the flat named-capture span chain (`usize::MAX` terminates).
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(transparent)]
+struct GroupNodeIdx(usize);
+
+/// Named capturing group label used as key in `named_heads`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+struct GroupLabel<'a>(&'a str);
+
 /// Collected regex pattern AST items before freezing into `CachedPattern`.
 struct PatternItems {
     /// Parsed character items.
-    characters: Vec<CachedItem<(CharacterEscape, u32)>>,
+    characters: Vec<CachedItem<PatternCharEntry>>,
     /// Parsed character-class items.
     classes: Vec<CachedItem<PatternClass>>,
     /// Parsed backreference items.
     references: Vec<CachedItem<PatternReference>>,
     /// Parsed character-sequence items.
     sequences: Vec<CachedItem<PatternSequence>>,
-}
-
-/// Materialize one slice of compact `Copy` cached items into `SyntaxValue::Items`.
-fn materialize_items<K>(items: &[CachedItem<K>], to_key: fn(K) -> SyntaxItemKey) -> SyntaxValue
-where
-    K: Copy,
-{
-    SyntaxValue::Items(
-        items
-            .iter()
-            .map(|item| SyntaxItem {
-                span: item.span,
-                key: to_key(item.key),
-            })
-            .collect(),
-    )
 }
 
 /// Project one requested column from a `CachedPattern`.
@@ -229,17 +223,63 @@ pub(in super::super) fn project_cached_pattern(
     } else if property == SyntaxProperty::PatternFlags {
         SyntaxValue::Text(cached.flags.0.as_str().into())
     } else if property == SyntaxProperty::PatternCharacter {
-        materialize_items(&cached.characters, |(escape, code_point)| {
-            SyntaxItemKey::PatternCharacter { escape, code_point }
-        })
+        SyntaxValue::Items(
+            cached
+                .characters
+                .iter()
+                .map(|item| SyntaxItem {
+                    span: item.span,
+                    key: SyntaxItemKey::PatternCharacter {
+                        escape: item.key.escape,
+                        code_point: item.key.code_point.0,
+                    },
+                })
+                .collect(),
+        )
     } else if property == SyntaxProperty::PatternClass {
-        materialize_items(&cached.classes, SyntaxItemKey::PatternClass)
+        SyntaxValue::Items(
+            cached
+                .classes
+                .iter()
+                .map(|item| SyntaxItem {
+                    span: item.span,
+                    key: SyntaxItemKey::PatternClass(item.key),
+                })
+                .collect(),
+        )
     } else if property == SyntaxProperty::PatternReference {
-        materialize_items(&cached.references, SyntaxItemKey::PatternReference)
+        SyntaxValue::Items(
+            cached
+                .references
+                .iter()
+                .map(|item| SyntaxItem {
+                    span: item.span,
+                    key: SyntaxItemKey::PatternReference(item.key),
+                })
+                .collect(),
+        )
     } else if property == SyntaxProperty::PatternSequence {
-        materialize_items(&cached.sequences, SyntaxItemKey::PatternSequence)
+        SyntaxValue::Items(
+            cached
+                .sequences
+                .iter()
+                .map(|item| SyntaxItem {
+                    span: item.span,
+                    key: SyntaxItemKey::PatternSequence(item.key),
+                })
+                .collect(),
+        )
     } else if property == SyntaxProperty::PatternIssue {
-        materialize_items(&cached.issues, SyntaxItemKey::PatternIssue)
+        SyntaxValue::Items(
+            cached
+                .issues
+                .iter()
+                .map(|item| SyntaxItem {
+                    span: item.span,
+                    key: SyntaxItemKey::PatternIssue(item.key),
+                })
+                .collect(),
+        )
     } else {
         SyntaxValue::Absent
     }
@@ -337,9 +377,9 @@ pub(in super::super) fn parse_pattern(
 #[derive(Clone, Copy)]
 struct NamedGroupChain {
     /// First entry index for this group name.
-    head: usize,
+    head: GroupNodeIdx,
     /// Last entry index for this group name.
-    tail: usize,
+    tail: GroupNodeIdx,
 }
 
 /// One node in the flat singly-linked chain of duplicate named capture spans.
@@ -347,8 +387,8 @@ struct NamedGroupChain {
 struct NamedGroupNode {
     /// Byte span of the capturing group.
     span: Span,
-    /// Next entry index (`usize::MAX` terminates the chain).
-    next: usize,
+    /// Next entry index (`GroupNodeIdx(usize::MAX)` terminates the chain).
+    next: GroupNodeIdx,
 }
 
 /// Deferred backreference resolved in a single flat pass preserving AST order.
@@ -364,7 +404,7 @@ enum PendingRef {
     /// Named backreference linked to the head of its flat group-span chain.
     Chain {
         /// Head index in `named_chain`.
-        head: usize,
+        head: GroupNodeIdx,
         /// Span of the backreference node.
         reference: Span,
     },
@@ -380,7 +420,7 @@ impl PatternItems {
         pending_refs: &[PendingRef],
     ) {
         let mut ref_idx = 0_usize;
-        let mut chain_cur = usize::MAX;
+        let mut chain_cur = GroupNodeIdx(usize::MAX);
         while let Some(item) = pending_refs.get(ref_idx) {
             match *item {
                 PendingRef::Single { group, reference } => {
@@ -392,25 +432,25 @@ impl PatternItems {
                     ref_idx += 1;
                 }
                 PendingRef::Chain { head, reference } => {
-                    let cur = if chain_cur == usize::MAX {
+                    let cur = if chain_cur.0 == usize::MAX {
                         head
                     } else {
                         chain_cur
                     };
-                    if let Some(&entry) = named_chain.get(cur) {
+                    if let Some(&entry) = named_chain.get(cur.0) {
                         self.references.push(rel_item(
                             owner,
                             reference,
                             ref_relation(nodes, entry.span, reference),
                         ));
-                        if entry.next == usize::MAX {
-                            chain_cur = usize::MAX;
+                        if entry.next.0 == usize::MAX {
+                            chain_cur = GroupNodeIdx(usize::MAX);
                             ref_idx += 1;
                         } else {
                             chain_cur = entry.next;
                         }
                     } else {
-                        chain_cur = usize::MAX;
+                        chain_cur = GroupNodeIdx(usize::MAX);
                         ref_idx += 1;
                     }
                 }
@@ -458,11 +498,11 @@ impl PatternItems {
                 {
                     self.sequences.push(rel_item(
                         owner,
-                        Span::new(start, next.span.end),
+                        Span::new(start.0, next.span.end),
                         PatternSequence::JoinedCluster,
                     ));
                 }
-                prefix = PrefixStart::At(left.span.start);
+                prefix = PrefixStart::At(OxcBytePos(left.span.start));
             }
             prev = PrevChar::Char(next);
         }
@@ -481,25 +521,27 @@ impl PatternItems {
             sequences: Vec::with_capacity(4),
         };
         let mut group_spans: Vec<Span> = Vec::with_capacity(4);
-        let mut named_heads: FxHashMap<&str, NamedGroupChain> = FxHashMap::default();
+        let mut named_heads: FxHashMap<GroupLabel<'_>, NamedGroupChain> =
+            FxHashMap::with_hasher(FxBuildHasher);
         let mut named_chain: Vec<NamedGroupNode> = Vec::with_capacity(4);
         for node in nodes {
             if let RegExpAstKind::CapturingGroup(group) = node {
                 group_spans.push(group.span);
                 if let Some(label) = group.name.as_deref() {
-                    let entry_idx = named_chain.len();
+                    let entry_idx = GroupNodeIdx(named_chain.len());
                     named_chain.push(NamedGroupNode {
                         span: group.span,
-                        next: usize::MAX,
+                        next: GroupNodeIdx(usize::MAX),
                     });
-                    if let Some(chain) = named_heads.get_mut(label) {
-                        if let Some(prev) = named_chain.get_mut(chain.tail) {
+                    let key = GroupLabel(label);
+                    if let Some(chain) = named_heads.get_mut(&key) {
+                        if let Some(prev) = named_chain.get_mut(chain.tail.0) {
                             prev.next = entry_idx;
                         }
                         chain.tail = entry_idx;
                     } else {
                         named_heads.extend([(
-                            label,
+                            key,
                             NamedGroupChain {
                                 head: entry_idx,
                                 tail: entry_idx,
@@ -536,7 +578,7 @@ impl PatternItems {
                     });
                 }
             } else if let RegExpAstKind::NamedReference(ref_node) = node {
-                if let Some(chain) = named_heads.get(ref_node.name.as_str()) {
+                if let Some(chain) = named_heads.get(&GroupLabel(ref_node.name.as_str())) {
                     pending_refs.push(PendingRef::Chain {
                         head: chain.head,
                         reference: ref_node.span,
@@ -552,7 +594,7 @@ impl PatternItems {
 }
 
 /// Classify a parsed regex character escape form.
-fn char_key(character: &Character, source: SourceText<'_>) -> (CharacterEscape, u32) {
+fn char_key(character: &Character, source: SourceText<'_>) -> PatternCharEntry {
     let raw = character.span.source_text(source.0);
     let escape = match character.kind {
         CharacterKind::HexadecimalEscape => CharacterEscape::Hex,
@@ -572,7 +614,10 @@ fn char_key(character: &Character, source: SourceText<'_>) -> (CharacterEscape, 
             }
         }
     };
-    (escape, character.value)
+    PatternCharEntry {
+        escape,
+        code_point: CodePoint(character.value),
+    }
 }
 
 /// Immediately preceding character inside a regex character-class sequence scan.
@@ -588,7 +633,7 @@ enum PrefixStart {
     /// No preceding prefix character start is active.
     None,
     /// Byte offset where the prefix character starts.
-    At(u32),
+    At(OxcBytePos),
 }
 
 /// Matched multi-codepoint sequence category between two adjacent class characters.

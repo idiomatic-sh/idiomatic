@@ -1,19 +1,17 @@
 //! Lazy stable initializer-target resolution for `SyntaxProperty::BindingTarget` in Python.
 
-mod collect;
-mod storage;
-
-use self::storage::{
-    BindingInit, BindingInitTable, BindingStability, CachedInitQual, DirectName, InitChain, InitId,
-    InitLookup, MemoSlot, QualChain,
+use super::super::constants::{EMPTY_STR, SEMANTIC_AUX_SOFT_CAP, TARGET_STRING};
+use super::super::types::{IdentSlice, RenderBuf, ScopedSpan, SymbolIdx};
+use super::binding_target_collect;
+use super::binding_target_storage::{
+    BindingInit, BindingInitTable, BindingStability, BindingTargetBuild, BindingTargetTable,
+    CachedInitQual, DirectName, InitChain, InitId, InitLookup, MemoSlot, QualChain,
+    ResolvedBindingTarget, SymbolPos, TargetTextEntry, TargetTextId, VisitEpoch,
 };
-pub(in super::super) use self::storage::{BindingTargetScratch, BindingTargetTable};
-pub(super) use self::storage::{ResolvedBindingTarget, TargetTextEntry, TargetTextId};
-use super::super::constants::{SEMANTIC_AUX_SOFT_CAP, TARGET_STRING};
-use super::super::types::{ScopedSpan, StringAnnotations, SymbolIdx};
-use super::semantic::{FinalResKind, PySemantic};
+use super::dismantle::StringAnnotations;
+use super::semantic::{OccLookup, PySemantic};
 use super::semantic_qual;
-use super::semantic_types::{ImportPrefixEntry, QualPrefix, QualPrefixKind, SemanticTarget};
+use super::semantic_types::{FinalResKind, QualPrefix, QualPrefixKind, SemanticTarget, TailText};
 use compact_str::CompactString;
 use ruff_python_ast::{Mod, NodeKind as RuffNodeKind};
 use rustc_hash::FxHashMap;
@@ -36,10 +34,10 @@ enum DirectCallee<'a> {
     /// No direct bare callee name recorded.
     None,
     /// Direct identifier name to return if callee resolution yields no deeper symbolic target.
-    Ident(&'a str),
+    Ident(IdentSlice<'a>),
 }
 
-/// Closed optional `SymbolIdx` returned by symbol lookup callbacks.
+/// Closed optional `SymbolIdx` returned by symbol lookup helpers.
 #[derive(Clone, Copy)]
 enum SymbolLookup {
     /// Expression span does not resolve to a lexical symbol.
@@ -59,13 +57,22 @@ enum QualProbe {
     Prefix(QualPrefix),
 }
 
+/// Closed result of interning a [`TargetTextEntry`] into `out_texts`.
+#[derive(Clone, Copy)]
+enum InternedTarget {
+    /// Interned successfully at `TargetTextId`.
+    Stored(TargetTextId),
+    /// Interner table reached `u32::MAX` capacity.
+    Overflow,
+}
+
 /// Terminal outcome produced by the zero-allocation alias/call resolution loop before post-loop interning.
 #[derive(Clone, Copy)]
 enum LoopExit<'a> {
     /// Already resolved to a concrete `ResolvedBindingTarget`.
     Ready(ResolvedBindingTarget),
     /// Terminal bare identifier name requiring post-loop interning.
-    DirectName(&'a str),
+    DirectName(IdentSlice<'a>),
     /// Terminal qualified chain requiring post-loop tail formatting and interning.
     Qual {
         /// Shared initializer slot index to cache the interned `TargetTextId`.
@@ -78,7 +85,23 @@ enum LoopExit<'a> {
     /// Terminal fallback to the retained direct callee identifier, if any.
     Callee(DirectCallee<'a>),
     /// Terminal cycle fallback carrying a direct callee name that must not memoize `alias_path`.
-    CyclicCallee(&'a str),
+    CyclicCallee(IdentSlice<'a>),
+}
+
+/// Single step transition emitted while chasing an alias or call initializer.
+#[derive(Clone, Copy)]
+enum TraceStep<'a> {
+    /// Advance to the next lexical symbol in the alias/call chain.
+    Continue {
+        /// Next symbol table offset to inspect.
+        next: SymbolPos,
+        /// Target expectation for subsequent hops.
+        expect: TargetExpectation,
+        /// Retained direct callee identifier, if any.
+        direct_callee: DirectCallee<'a>,
+    },
+    /// Terminate the trace loop with a concrete [`LoopExit`].
+    Done(LoopExit<'a>),
 }
 
 /// Mutable state shared across iterative symbol-target resolution passes, borrowing pooled scratch.
@@ -96,11 +119,11 @@ struct ResolveState<'a> {
     /// Reusable per-symbol memoization slots enabling `O(N)` resolution of arbitrary-length chains.
     memo: &'a mut Vec<MemoSlot>,
     /// Reusable per-symbol active visit epoch for `O(1)` unbounded cycle detection.
-    visit_mark: &'a mut Vec<u32>,
+    visit_mark: &'a mut Vec<VisitEpoch>,
     /// Monotonic epoch counter incremented per root symbol.
-    epoch: u32,
+    epoch: VisitEpoch,
     /// Reusable stack of leading pure-alias symbols eligible for path-compression memoization.
-    alias_path: &'a mut Vec<usize>,
+    alias_path: &'a mut Vec<SymbolPos>,
 }
 
 /// Optional leading identifier prepended before attribute segments in [`ResolveState::join_tail`].
@@ -109,16 +132,16 @@ enum TailHead<'a> {
     /// Join attribute segments only (import prefix supplies the module/member root).
     None,
     /// Prepend root builtin identifier before attribute segments.
-    Ident(&'a str),
+    Ident(IdentSlice<'a>),
 }
 
 impl<'a> ResolveState<'a> {
-    /// Classify whether `semantic.symbols[idx]` is never reassigned or deleted after initial binding.
+    /// Classify whether `semantic.symbols[pos]` is never reassigned or deleted after initial binding.
     #[inline]
-    fn symbol_stability(&self, idx: usize) -> BindingStability {
-        match self.semantic.symbols.get(idx) {
+    fn symbol_stability(&self, pos: SymbolPos) -> BindingStability {
+        match self.semantic.symbols.get(pos.0) {
             Some(sym)
-                if sym.additional_len == 0
+                if sym.additional_len.0 == 0
                     && sym.writes.0 == 0
                     && sym.undeleted == Flag::Raised =>
             {
@@ -128,49 +151,30 @@ impl<'a> ResolveState<'a> {
         }
     }
 
-    /// Intern structured `entry` into `self.text_intern` and `self.out_texts`, returning its shared `TargetTextId`.
-    fn intern_entry(&mut self, entry: TargetTextEntry) -> TargetTextId {
+    /// Intern structured `entry` into `self.text_intern` and `self.out_texts`, returning its shared handle.
+    fn intern_entry(&mut self, entry: TargetTextEntry) -> InternedTarget {
         if let Some(&id) = self.text_intern.get(&entry) {
-            return id;
+            return InternedTarget::Stored(id);
         }
-        let id = TargetTextId(u32::try_from(self.out_texts.len()).unwrap_or(u32::MAX));
+        let Ok(raw) = u32::try_from(self.out_texts.len()) else {
+            return InternedTarget::Overflow;
+        };
+        let id = TargetTextId(raw);
         self.out_texts.push(entry.clone());
         self.text_intern.extend([(entry, id)]);
-        id
-    }
-
-    /// Whether `rhs` resolves to another stable symbol that carries its own tracked initializer.
-    fn next_alias_symbol(&self, rhs: ScopedSpan, cur_idx: usize) -> SymbolLookup {
-        if let SymbolLookup::Found(next_sym) = self.occ_symbol(rhs)
-            && let Ok(next_idx) = usize::try_from(next_sym.0)
-            && next_idx != cur_idx
-            && self.symbol_stability(next_idx) == BindingStability::Stable
-            && self
-                .semantic
-                .symbols
-                .get(next_idx)
-                .is_some_and(|next_info| {
-                    self.init_table
-                        .by_binding
-                        .contains_key(&next_info.primary_bid)
-                })
-        {
-            SymbolLookup::Found(next_sym)
-        } else {
-            SymbolLookup::Absent
-        }
+        InternedTarget::Stored(id)
     }
 
     /// Join `attrs` (and optional `head` for builtins) into a compact dotted tail without copying any module prefix.
     fn join_tail(head: TailHead<'_>, attrs: &[CompactString]) -> CompactString {
         let head_len = match head {
             TailHead::None => 0_usize,
-            TailHead::Ident(first) => first.len(),
+            TailHead::Ident(first) => first.0.len(),
         };
         let attrs_len: usize = attrs.iter().map(|part| part.len() + 1_usize).sum();
         let mut tail = CompactString::with_capacity(head_len + attrs_len);
         if let TailHead::Ident(first) = head {
-            tail.push_str(first);
+            tail.push_str(first.0);
         }
         let has_head = matches!(head, TailHead::Ident(_));
         for (idx, part) in attrs.iter().enumerate() {
@@ -184,7 +188,9 @@ impl<'a> ResolveState<'a> {
 
     /// Probe whether `init_id`'s `QualChain` has a valid import/builtin prefix without allocating.
     fn probe_init_qual(&mut self, init_id: InitId, chain: &QualChain) -> QualProbe {
-        let pos = usize::try_from(init_id.0).unwrap_or(usize::MAX);
+        let Ok(pos) = usize::try_from(init_id.0) else {
+            return QualProbe::Absent;
+        };
         match self.init_qual_cache.get(pos).copied() {
             Some(CachedInitQual::Text(id)) => return QualProbe::Cached(id),
             Some(CachedInitQual::Absent) => return QualProbe::Absent,
@@ -220,19 +226,17 @@ impl<'a> ResolveState<'a> {
             kind: RuffNodeKind::ExprName,
         };
         match self.semantic.occurrences.get(&key) {
-            Some(occ) if occ.res_kind == FinalResKind::Symbol => {
-                SymbolLookup::Found(SymbolIdx(occ.symbol))
-            }
+            Some(occ) if occ.res_kind == FinalResKind::Symbol => SymbolLookup::Found(occ.symbol),
             Some(_) | None => SymbolLookup::Absent,
         }
     }
 
     /// Advance the cycle-detection epoch and clear the reusable alias path buffer.
-    fn begin_trace(&mut self) -> u32 {
-        self.epoch = self.epoch.wrapping_add(1);
-        if self.epoch == 0 {
-            self.visit_mark.fill(0);
-            self.epoch = 1;
+    fn begin_trace(&mut self) -> VisitEpoch {
+        self.epoch = VisitEpoch(self.epoch.0.wrapping_add(1_u32));
+        if self.epoch == VisitEpoch::ZERO {
+            self.visit_mark.fill(VisitEpoch::ZERO);
+            self.epoch = VisitEpoch::ONE;
         }
         self.alias_path.clear();
         if self.alias_path.capacity() > SEMANTIC_AUX_SOFT_CAP {
@@ -258,23 +262,83 @@ impl<'a> ResolveState<'a> {
         }
     }
 
-    /// Trace unreassigned alias and call chains iteratively from `start_idx` without allocating.
-    fn trace_symbol(&mut self, start_idx: usize) -> LoopExit<'a> {
-        if let Some(MemoSlot::Done(cached)) = self.memo.get(start_idx).copied() {
+    /// Advance one alias or call hop after qualified-prefix probing yields no immediate prefix.
+    fn step_init(
+        &self,
+        cur: SymbolPos,
+        init: &'a BindingInit,
+        expect: TargetExpectation,
+        direct_callee: DirectCallee<'a>,
+    ) -> TraceStep<'a> {
+        match init {
+            BindingInit::Alias {
+                rhs, direct_name, ..
+            } => {
+                if let SymbolLookup::Found(next_sym) = self.occ_symbol(*rhs)
+                    && let Ok(next_idx) = usize::try_from(next_sym.0)
+                    && next_idx != cur.0
+                    && self.symbol_stability(SymbolPos(next_idx)) == BindingStability::Stable
+                    && self
+                        .semantic
+                        .symbols
+                        .get(next_idx)
+                        .is_some_and(|next_info| {
+                            self.init_table
+                                .by_binding
+                                .contains_key(&next_info.primary_bid)
+                        })
+                {
+                    return TraceStep::Continue {
+                        next: SymbolPos(next_idx),
+                        expect,
+                        direct_callee,
+                    };
+                }
+                TraceStep::Done(match direct_name {
+                    DirectName::Ident(text) => LoopExit::DirectName(IdentSlice(text.as_str())),
+                    DirectName::None => LoopExit::Callee(direct_callee),
+                })
+            }
+            BindingInit::Call {
+                func, direct_name, ..
+            } => {
+                let next_callee = match direct_name {
+                    DirectName::Ident(text) => DirectCallee::Ident(IdentSlice(text.as_str())),
+                    DirectName::None => direct_callee,
+                };
+                if let SymbolLookup::Found(callee_sym) = self.occ_symbol(*func)
+                    && let Ok(next_idx) = usize::try_from(callee_sym.0)
+                    && next_idx != cur.0
+                {
+                    return TraceStep::Continue {
+                        next: SymbolPos(next_idx),
+                        expect: TargetExpectation::TextOnly,
+                        direct_callee: next_callee,
+                    };
+                }
+                TraceStep::Done(LoopExit::Callee(next_callee))
+            }
+            BindingInit::StringLiteral(_) => TraceStep::Done(LoopExit::Callee(direct_callee)),
+        }
+    }
+
+    /// Trace unreassigned alias and call chains iteratively from `start` without allocating.
+    fn trace_symbol(&mut self, start: SymbolPos) -> LoopExit<'a> {
+        if let Some(MemoSlot::Done(cached)) = self.memo.get(start.0).copied() {
             return LoopExit::Ready(cached);
         }
         let epoch = self.begin_trace();
-        let (mut cur_idx, mut expect) = (start_idx, TargetExpectation::Any);
+        let (mut cur, mut expect) = (start, TargetExpectation::Any);
         let (mut direct_callee, mut recording_pure_aliases) = (DirectCallee::None, Flag::Raised);
 
         loop {
-            if let Some(MemoSlot::Done(cached)) = self.memo.get(cur_idx).copied() {
+            if let Some(MemoSlot::Done(cached)) = self.memo.get(cur.0).copied() {
                 break Self::cached_exit(cached, expect, direct_callee);
             }
-            if self.symbol_stability(cur_idx) != BindingStability::Stable {
+            if self.symbol_stability(cur) != BindingStability::Stable {
                 break LoopExit::Callee(direct_callee);
             }
-            let Some(mark) = self.visit_mark.get_mut(cur_idx) else {
+            let Some(mark) = self.visit_mark.get_mut(cur.0) else {
                 break LoopExit::Callee(direct_callee);
             };
             if *mark == epoch {
@@ -284,7 +348,7 @@ impl<'a> ResolveState<'a> {
                 };
             }
             *mark = epoch;
-            let Some(sym) = self.semantic.symbols.get(cur_idx) else {
+            let Some(sym) = self.semantic.symbols.get(cur.0) else {
                 break LoopExit::Callee(direct_callee);
             };
             let InitLookup::Found(init_id, init) = self.init_table.get_by_binding(sym.primary_bid)
@@ -302,7 +366,7 @@ impl<'a> ResolveState<'a> {
                 break LoopExit::Callee(direct_callee);
             };
             if matches!(init, BindingInit::Alias { .. }) && recording_pure_aliases == Flag::Raised {
-                self.alias_path.push(cur_idx);
+                self.alias_path.push(cur);
             }
             if matches!(init, BindingInit::Call { .. }) {
                 recording_pure_aliases = Flag::Lowered;
@@ -322,55 +386,35 @@ impl<'a> ResolveState<'a> {
                     QualProbe::Absent => {}
                 }
             }
-            match init {
-                BindingInit::Alias {
-                    rhs, direct_name, ..
+            match self.step_init(cur, init, expect, direct_callee) {
+                TraceStep::Continue {
+                    next,
+                    expect: next_expect,
+                    direct_callee: next_callee,
                 } => {
-                    if let SymbolLookup::Found(next_sym) = self.next_alias_symbol(*rhs, cur_idx)
-                        && let Ok(next_idx) = usize::try_from(next_sym.0)
-                    {
-                        cur_idx = next_idx;
-                        continue;
-                    }
-                    break match direct_name {
-                        DirectName::Ident(text) => LoopExit::DirectName(text.as_str()),
-                        DirectName::None => LoopExit::Callee(direct_callee),
-                    };
+                    cur = next;
+                    expect = next_expect;
+                    direct_callee = next_callee;
                 }
-                BindingInit::Call {
-                    func, direct_name, ..
-                } => {
-                    if let DirectName::Ident(text) = direct_name {
-                        direct_callee = DirectCallee::Ident(text.as_str());
-                    }
-                    if let SymbolLookup::Found(callee_sym) = self.occ_symbol(*func)
-                        && let Ok(next_idx) = usize::try_from(callee_sym.0)
-                        && next_idx != cur_idx
-                    {
-                        expect = TargetExpectation::TextOnly;
-                        cur_idx = next_idx;
-                        continue;
-                    }
-                    break LoopExit::Callee(direct_callee);
-                }
-                BindingInit::StringLiteral(_) => break LoopExit::Callee(direct_callee),
+                TraceStep::Done(exit) => break exit,
             }
         }
     }
 
-    /// Materialize and memoize the terminal [`LoopExit`] for `start_idx` and its pure-alias prefix.
-    fn finish_symbol(&mut self, start_idx: usize, exit: LoopExit<'a>) -> ResolvedBindingTarget {
+    /// Materialize and memoize the terminal [`LoopExit`] for `start` and its pure-alias prefix.
+    fn finish_symbol(&mut self, start: SymbolPos, exit: LoopExit<'a>) -> ResolvedBindingTarget {
         let memoize_alias_path = !matches!(exit, LoopExit::CyclicCallee(_));
         let outcome = match exit {
             LoopExit::Ready(target) => target,
             LoopExit::DirectName(text)
             | LoopExit::Callee(DirectCallee::Ident(text))
-            | LoopExit::CyclicCallee(text) => {
-                ResolvedBindingTarget::Text(self.intern_entry(TargetTextEntry {
-                    prefix: QualPrefix::NONE,
-                    tail: CompactString::from(text),
-                }))
-            }
+            | LoopExit::CyclicCallee(text) => match self.intern_entry(TargetTextEntry {
+                prefix: QualPrefix::NONE,
+                tail: CompactString::from(text.0),
+            }) {
+                InternedTarget::Stored(id) => ResolvedBindingTarget::Text(id),
+                InternedTarget::Overflow => ResolvedBindingTarget::Absent,
+            },
             LoopExit::Callee(DirectCallee::None) => ResolvedBindingTarget::Absent,
             LoopExit::Qual {
                 init_id,
@@ -378,27 +422,33 @@ impl<'a> ResolveState<'a> {
                 prefix,
             } => {
                 let tail = match prefix.decode() {
-                    QualPrefixKind::Builtin => {
-                        Self::join_tail(TailHead::Ident(chain.head_name.as_str()), &chain.attrs)
-                    }
+                    QualPrefixKind::Builtin => Self::join_tail(
+                        TailHead::Ident(IdentSlice(chain.head_name.as_str())),
+                        &chain.attrs,
+                    ),
                     QualPrefixKind::Import(_) => Self::join_tail(TailHead::None, &chain.attrs),
-                    QualPrefixKind::None => CompactString::const_new(""),
+                    QualPrefixKind::None => CompactString::const_new(EMPTY_STR),
                 };
-                let id = self.intern_entry(TargetTextEntry { prefix, tail });
-                let pos = usize::try_from(init_id.0).unwrap_or(usize::MAX);
-                if let Some(slot) = self.init_qual_cache.get_mut(pos) {
-                    *slot = CachedInitQual::Text(id);
+                match self.intern_entry(TargetTextEntry { prefix, tail }) {
+                    InternedTarget::Stored(id) => {
+                        if let Ok(pos) = usize::try_from(init_id.0)
+                            && let Some(slot) = self.init_qual_cache.get_mut(pos)
+                        {
+                            *slot = CachedInitQual::Text(id);
+                        }
+                        ResolvedBindingTarget::Text(id)
+                    }
+                    InternedTarget::Overflow => ResolvedBindingTarget::Absent,
                 }
-                ResolvedBindingTarget::Text(id)
             }
         };
 
-        if let Some(slot) = self.memo.get_mut(start_idx) {
+        if let Some(slot) = self.memo.get_mut(start.0) {
             *slot = MemoSlot::Done(outcome);
         }
         if memoize_alias_path {
-            for &path_idx in self.alias_path.iter() {
-                if let Some(slot) = self.memo.get_mut(path_idx) {
+            for &path_pos in &*self.alias_path {
+                if let Some(slot) = self.memo.get_mut(path_pos.0) {
                     *slot = MemoSlot::Done(outcome);
                 }
             }
@@ -412,92 +462,84 @@ pub(in super::super) fn build_lazy_targets_into(
     module: &Mod,
     annotations: &StringAnnotations,
     semantic: &PySemantic,
-    scratch: &mut BindingTargetScratch,
-    out: &mut BindingTargetTable,
+    build: BindingTargetBuild<'_>,
 ) {
-    out.texts.clear();
-    out.per_symbol.clear();
-    collect::collect_all_inits_into(
-        module,
-        annotations,
-        semantic,
-        &mut scratch.init_table,
-        &mut scratch.binding_links,
-        &mut scratch.attr_scratch,
-        &mut scratch.slot_inits,
-    );
+    let BindingTargetBuild { scratch, targets } = build;
+    targets.reset_bounded();
+    binding_target_collect::collect_all_inits_into(module, annotations, semantic, scratch);
     let count = semantic.symbols.len();
-    scratch.text_intern.clear();
-    scratch.init_qual_cache.clear();
+    scratch.reset_resolve_buffers();
     scratch
         .init_qual_cache
         .resize(scratch.init_table.inits.len(), CachedInitQual::Unchecked);
-    scratch.memo.clear();
     scratch.memo.resize(count, MemoSlot::Pending);
-    scratch.visit_mark.clear();
-    scratch.visit_mark.resize(count, 0_u32);
-    scratch.alias_path.clear();
+    scratch.visit_mark.resize(count, VisitEpoch::ZERO);
 
     let mut state = ResolveState {
         init_table: &scratch.init_table,
         semantic,
         text_intern: &mut scratch.text_intern,
-        out_texts: &mut out.texts,
+        out_texts: &mut targets.texts,
         init_qual_cache: &mut scratch.init_qual_cache,
         memo: &mut scratch.memo,
         visit_mark: &mut scratch.visit_mark,
-        epoch: 0,
+        epoch: VisitEpoch::ZERO,
         alias_path: &mut scratch.alias_path,
     };
-    out.per_symbol.reserve(count);
+    targets.per_symbol.reserve(count);
     for idx in 0..count {
-        let exit = state.trace_symbol(idx);
-        out.per_symbol.push(state.finish_symbol(idx, exit));
+        let pos = SymbolPos(idx);
+        let exit = state.trace_symbol(pos);
+        targets.per_symbol.push(state.finish_symbol(pos, exit));
     }
     scratch.reset_bounded();
 }
 
-/// Render a finalized `ResolvedBindingTarget` text into caller-owned `out` bytes on demand.
-pub(super) fn render_target_into(
+/// Render a finalized [`ResolvedBindingTarget`] text into caller-owned `buf` on demand.
+pub(super) fn render_resolved_target_into(
     target: ResolvedBindingTarget,
-    texts: &[TargetTextEntry],
-    module_prefixes: &[Box<str>],
-    import_prefixes: &[ImportPrefixEntry],
-    out: &mut Vec<u8>,
+    targets: &BindingTargetTable,
+    sem: &PySemantic,
+    buf: &mut RenderBuf,
 ) -> Result<Flag, WalkError> {
     let ResolvedBindingTarget::Text(id) = target else {
         return Ok(Flag::Lowered);
     };
-    let Some(entry) = usize::try_from(id.0).ok().and_then(|pos| texts.get(pos)) else {
+    let Ok(pos) = usize::try_from(id.0) else {
+        return Err(WalkError::Library);
+    };
+    let Some(entry) = targets.texts.get(pos) else {
         return Err(WalkError::Library);
     };
     semantic_qual::render_prefix_tail_into(
         entry.prefix,
-        entry.tail.as_str(),
-        module_prefixes,
-        import_prefixes,
-        out,
+        TailText(entry.tail.as_str()),
+        &sem.module_prefixes,
+        &sem.import_prefixes,
+        buf,
     )
 }
 
-/// Convert a finalized `ResolvedBindingTarget` into an owned Ryo `SyntaxValue` on demand.
-pub(super) fn to_syntax_value(
+/// Convert a finalized [`ResolvedBindingTarget`] into an owned Ryo `SyntaxValue` on demand.
+pub(super) fn resolved_target_to_syntax_value(
     target: ResolvedBindingTarget,
-    texts: &[TargetTextEntry],
-    module_prefixes: &[Box<str>],
-    import_prefixes: &[ImportPrefixEntry],
+    targets: &BindingTargetTable,
+    sem: &PySemantic,
 ) -> Result<SyntaxValue, WalkError> {
     match target {
         ResolvedBindingTarget::Absent => Ok(SyntaxValue::Absent),
         ResolvedBindingTarget::Text(id) => {
-            let Some(entry) = usize::try_from(id.0).ok().and_then(|pos| texts.get(pos)) else {
+            let Ok(pos) = usize::try_from(id.0) else {
+                return Err(WalkError::Library);
+            };
+            let Some(entry) = targets.texts.get(pos) else {
                 return Err(WalkError::Library);
             };
             semantic_qual::format_prefix_tail_value(
                 entry.prefix,
-                entry.tail.as_str(),
-                module_prefixes,
-                import_prefixes,
+                TailText(entry.tail.as_str()),
+                &sem.module_prefixes,
+                &sem.import_prefixes,
             )
         }
         ResolvedBindingTarget::StringLiteral(span) => {
@@ -507,4 +549,47 @@ pub(super) fn to_syntax_value(
             }])))
         }
     }
+}
+
+/// Render `SyntaxProperty::BindingTarget` text for a pre-looked-up occurrence into `buf`.
+pub(in super::super) fn render_binding_target_for_occ(
+    sem: &PySemantic,
+    occ: OccLookup,
+    targets: &BindingTargetTable,
+    buf: &mut RenderBuf,
+) -> Result<Flag, WalkError> {
+    let OccLookup::Found(occ) = occ else {
+        return Ok(Flag::Lowered);
+    };
+    if occ.res_kind != FinalResKind::Symbol {
+        return Ok(Flag::Lowered);
+    }
+    let Ok(sym_pos) = usize::try_from(occ.symbol.0) else {
+        return Err(WalkError::Library);
+    };
+    let Some(&target) = targets.per_symbol.get(sym_pos) else {
+        return Err(WalkError::Library);
+    };
+    render_resolved_target_into(target, targets, sem, buf)
+}
+
+/// Answer `SyntaxProperty::BindingTarget` for a pre-looked-up occurrence.
+pub(in super::super) fn query_binding_target_for_occ(
+    sem: &PySemantic,
+    occ: OccLookup,
+    targets: &BindingTargetTable,
+) -> Result<SyntaxValue, WalkError> {
+    let OccLookup::Found(occ) = occ else {
+        return Ok(SyntaxValue::Absent);
+    };
+    if occ.res_kind != FinalResKind::Symbol {
+        return Ok(SyntaxValue::Absent);
+    }
+    let Ok(sym_pos) = usize::try_from(occ.symbol.0) else {
+        return Err(WalkError::Library);
+    };
+    let Some(&target) = targets.per_symbol.get(sym_pos) else {
+        return Err(WalkError::Library);
+    };
+    resolved_target_to_syntax_value(target, targets, sem)
 }

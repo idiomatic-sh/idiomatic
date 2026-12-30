@@ -4,23 +4,22 @@ use super::super::constants::{
     KW_FALSE, KW_IS, KW_NOT, KW_NULL, KW_TRUE, KW_UNKNOWN, PRED_IS_NOT_NULL, PRED_IS_NULL,
     STAR_TEXT,
 };
-use super::super::types::{DecodedRange, LowerError, SqlLabel, SqlNode};
-use super::builder::LowerCtx;
-pub(super) use super::lower_driver::{
-    CaseSpec, CastFormatPresence, Negation, OptionalExpr, OrderByPresence, WindowOrigin,
+use super::super::types::{CastFormatPresence, DecodedRange, LowerError, SqlLabel};
+use super::builder::SqlLowerCtx;
+use super::lower_expr_nodes;
+use super::lower_expr_other;
+use super::lower_state::{
+    CaseSpec, ExprStep, LowerStep, Lowerer, Negation, OptionalExpr, OptionalExprSlice, QueryStep,
 };
-use super::lower_driver::{LowerStep, Lowerer};
-use super::lower_expr_nodes::ExprNodeLower;
-use super::lower_expr_other::{ExprOtherLower, OptionalExprSlice};
-use super::lower_query::QueryStep;
 use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
 use ryo_language::ByteSpan;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeOperator;
 use sqlparser::ast::{
-    BinaryOperator, CastKind, DataType, DictionaryField, Expr as Ex, FunctionArg, Ident, InTarget,
-    MapEntry, NamedWindowDefinition, ObjectName, Query, UnaryOperator, ValueWithSpan, WindowType,
+    BinaryOperator, DictionaryField, Expr as Ex, Ident, InTarget, LambdaFunction, MapEntry,
+    ObjectName, Query, ValueWithSpan,
 };
+use sqlparser::tokenizer::Span;
 
 /// Trailing keywords for `IS TRUE`.
 const TAIL_IS_TRUE: &[SqlLabel] = &[SqlLabel(KW_IS), SqlLabel(KW_TRUE)];
@@ -39,140 +38,6 @@ const TAIL_IS_NULL: &[SqlLabel] = &[SqlLabel(KW_IS), SqlLabel(KW_NULL)];
 /// Trailing keywords for `IS NOT NULL`.
 const TAIL_IS_NOT_NULL: &[SqlLabel] = &[SqlLabel(KW_IS), SqlLabel(KW_NOT), SqlLabel(KW_NULL)];
 
-/// Pending work item for iterative SQL expression lowering on `LowerDriver`.
-#[derive(Clone, Copy)]
-pub(super) enum ExprStep<'a> {
-    /// Lower an `Expr` under `role` and push the resulting `SqlNode` onto `results`.
-    EnterExpr(&'a Ex, Role),
-    /// Extend `node`'s span across an ordered sequence of immediately following keywords.
-    ExtendKeywords {
-        /// Pre-allocated node whose children have already unioned their spans.
-        node: SqlNode,
-        /// Ordered trailing keywords to union into `node`.
-        keywords: &'static [SqlLabel],
-    },
-    /// Finalize `Expr::BinaryOp` from two operands on `results`.
-    FinishBinary {
-        /// Binary operator from the source AST.
-        op: &'a BinaryOperator,
-        /// Structural role of the resulting node.
-        role: Role,
-    },
-    /// Finalize `Expr::UnaryOp` from one operand on `results`.
-    FinishUnary {
-        /// Unary operator from the source AST.
-        op: UnaryOperator,
-        /// Structural role of the resulting node.
-        role: Role,
-    },
-    /// Finalize `IS NULL` / `IS NOT NULL` from one operand on `results`.
-    FinishIsNull {
-        /// Structural role of the resulting node.
-        role: Role,
-        /// Canonical `is-null` or `is-not-null` label.
-        label: SqlLabel,
-        /// Whether `NOT` appears between `IS` and `NULL`.
-        negation: Negation,
-    },
-    /// Finalize `BETWEEN low AND high` from three operands on `results`.
-    FinishBetween {
-        /// Structural role of the resulting node.
-        role: Role,
-    },
-    /// Dispatch `Expr::In` after its target expression has been lowered onto `results`.
-    FinishInTarget {
-        /// Right-hand `IN` target.
-        in_target: &'a InTarget,
-        /// Structural role of the resulting node.
-        role: Role,
-    },
-    /// Finalize `IN (SELECT ...)` after its subquery has been lowered onto `results`.
-    FinishInSubquery {
-        /// Already-lowered LHS target operand.
-        target_node: SqlNode,
-        /// Structural role of the resulting node.
-        role: Role,
-    },
-    /// Finalize `IN UNNEST(expr)` after its unnest argument has been lowered onto `results`.
-    FinishInUnnest {
-        /// Already-lowered LHS target operand.
-        target_node: SqlNode,
-        /// Structural role of the resulting node.
-        role: Role,
-    },
-    /// Finalize `EXISTS (SELECT ...)` after its subquery has been lowered onto `results`.
-    FinishExists {
-        /// Structural role of the resulting node.
-        role: Role,
-        /// Whether `NOT EXISTS` was written.
-        negation: Negation,
-    },
-    /// Finalize scalar `(SELECT ...)` subquery after its query has been lowered onto `results`.
-    FinishSubquery {
-        /// Structural role of the resulting node.
-        role: Role,
-    },
-    /// Finalize one `WHEN cond THEN result` branch from two operands on `results`.
-    FinishWhenBranch,
-    /// Finalize an `ELSE result` branch from one operand on `results`.
-    FinishElseBranch,
-    /// Finalize `CAST(expr AS type)` or `expr::type` from one operand on `results`.
-    FinishCast {
-        /// Cast syntax variant.
-        kind: &'a CastKind,
-        /// Target SQL data type.
-        data_type: &'a DataType,
-        /// Whether a `FORMAT` clause follows `data_type`.
-        has_format: CastFormatPresence,
-        /// Structural role of the resulting node.
-        role: Role,
-    },
-    /// Finalize a parenthesized `Expr::Nested` from one operand on `results`.
-    FinishNested {
-        /// Structural role of the resulting node.
-        role: Role,
-    },
-    /// Lower one `FunctionArg` and attach it to `func_node`.
-    EnterFunctionArg {
-        /// Pre-allocated `Node::FunctionCall` (or parent `TableRef`).
-        func_node: SqlNode,
-        /// Borrowed function argument AST item.
-        arg: &'a FunctionArg,
-    },
-    /// Expand a node's span to cover an immediately following `)` token when present.
-    FinishRparen {
-        /// Pre-allocated parent node (`FunctionCall` or `InListExpr`).
-        node: SqlNode,
-    },
-    /// Lower an `OVER (...)` window specification and attach it to `func_node`.
-    EnterWindow {
-        /// Pre-allocated `Node::FunctionCall`.
-        func_node: SqlNode,
-        /// Borrowed window specification.
-        window: &'a WindowType,
-    },
-    /// Lower a `SELECT ... WINDOW w AS (...)` named window definition and attach it to `select_node`.
-    EnterNamedWindow {
-        /// Pre-allocated `Node::Select`.
-        select_node: SqlNode,
-        /// Borrowed named window definition.
-        def: &'a NamedWindowDefinition,
-    },
-    /// Finalize a `WindowSpec` after its partition, order, and frame bound expressions lowered.
-    FinishWindowSpec {
-        /// Pre-allocated parent node (`FunctionCall` or `Select`).
-        parent_node: SqlNode,
-        /// Whether this spec came from `OVER (...)` or `WINDOW w AS (...)`.
-        origin: WindowOrigin,
-        /// Number of lowered `PARTITION BY` expressions on `results`.
-        part_count: usize,
-        /// Whether an `ORDER BY` clause node sits atop `results`.
-        order_by: OrderByPresence,
-        /// Number of lowered `WindowFrame` boundary expressions (`0..=2`) on `results`.
-        frame_count: usize,
-    },
-}
-
 /// Execute one iterative expression-lowering step on `lo.driver`.
 ///
 /// # Errors
@@ -189,8 +54,8 @@ pub(super) fn step_expr<'a>(
                 .extend_span_keywords(lo.ctx.node_span(node), keywords);
             lo.ctx.set_span(node, extended);
         }
-        ExprStep::FinishBinary { op, role } => ExprNodeLower(lo).finish_binary(op, role)?,
-        ExprStep::FinishUnary { op, role } => ExprNodeLower(lo).finish_unary(op, role)?,
+        ExprStep::FinishBinary { op, role } => lower_expr_nodes::finish_binary(lo, op, role)?,
+        ExprStep::FinishUnary { op, role } => lower_expr_nodes::finish_unary(lo, op, role)?,
         ExprStep::FinishIsNull {
             role,
             label,
@@ -200,40 +65,40 @@ pub(super) fn step_expr<'a>(
                 Negation::Positive => TAIL_IS_NULL,
                 Negation::Negated => TAIL_IS_NOT_NULL,
             };
-            ExprNodeLower(lo).finish_is_null(role, label, tail)?;
+            lower_expr_nodes::finish_is_null(lo, role, label, tail)?;
         }
-        ExprStep::FinishBetween { role } => ExprNodeLower(lo).finish_between(role)?,
+        ExprStep::FinishBetween { role } => lower_expr_nodes::finish_between(lo, role)?,
         ExprStep::FinishInTarget { in_target, role } => {
-            ExprOtherLower(lo).finish_in_target(in_target, role)?;
+            lower_expr_other::finish_in_target(lo, in_target, role)?;
         }
         ExprStep::FinishInSubquery { target_node, role } => {
-            ExprNodeLower(lo).finish_in_subquery(target_node, role)?;
+            lower_expr_nodes::finish_in_subquery(lo, target_node, role)?;
         }
         ExprStep::FinishInUnnest { target_node, role } => {
-            ExprNodeLower(lo).finish_in_unnest(target_node, role)?;
+            lower_expr_nodes::finish_in_unnest(lo, target_node, role)?;
         }
         ExprStep::FinishExists { role, negation } => {
-            ExprNodeLower(lo).finish_exists(role, negation)?;
+            lower_expr_nodes::finish_exists(lo, role, negation)?;
         }
-        ExprStep::FinishSubquery { role } => ExprNodeLower(lo).finish_subquery(role)?,
-        ExprStep::FinishWhenBranch => ExprNodeLower(lo).finish_when_branch()?,
-        ExprStep::FinishElseBranch => ExprNodeLower(lo).finish_else_branch()?,
+        ExprStep::FinishSubquery { role } => lower_expr_nodes::finish_subquery(lo, role)?,
+        ExprStep::FinishWhenBranch => lower_expr_nodes::finish_when_branch(lo)?,
+        ExprStep::FinishElseBranch => lower_expr_nodes::finish_else_branch(lo)?,
         ExprStep::FinishCast {
             kind,
             data_type,
             has_format,
             role,
-        } => ExprNodeLower(lo).finish_cast(kind, data_type, has_format, role)?,
-        ExprStep::FinishNested { role } => ExprNodeLower(lo).finish_nested(role)?,
+        } => lower_expr_nodes::finish_cast(lo, kind, data_type, has_format, role)?,
+        ExprStep::FinishNested { role } => lower_expr_nodes::finish_nested(lo, role)?,
         ExprStep::EnterFunctionArg { func_node, arg } => {
-            ExprOtherLower(lo).enter_function_arg(func_node, arg);
+            lower_expr_other::enter_function_arg(lo, func_node, arg);
         }
-        ExprStep::FinishRparen { node } => ExprNodeLower(lo).finish_rparen(node),
+        ExprStep::FinishRparen { node } => lower_expr_nodes::finish_rparen(lo, node),
         ExprStep::EnterWindow { func_node, window } => {
-            ExprOtherLower(lo).enter_window(func_node, window);
+            lower_expr_other::enter_window(lo, func_node, window);
         }
         ExprStep::EnterNamedWindow { select_node, def } => {
-            ExprOtherLower(lo).enter_named_window(select_node, def);
+            lower_expr_other::enter_named_window(lo, select_node, def);
         }
         ExprStep::FinishWindowSpec {
             parent_node,
@@ -241,7 +106,8 @@ pub(super) fn step_expr<'a>(
             part_count,
             order_by,
             frame_count,
-        } => ExprNodeLower(lo).finish_window_spec(
+        } => lower_expr_nodes::finish_window_spec(
+            lo,
             parent_node,
             origin,
             part_count,
@@ -292,7 +158,7 @@ impl<'a> ExprLower<'_, 'a, '_, '_> {
             Ex::Nested(inner) => self.unary_step(ExprStep::FinishNested { role }, inner),
             Ex::Exists { .. } => self.enter_exists(expr),
             Ex::Subquery(sq) => self.subq(sq),
-            Ex::Function(func) => ExprOtherLower(self.lowerer).enter_function(func, role),
+            Ex::Function(func) => lower_expr_other::enter_function(self.lowerer, func, role),
             Ex::IsFalse(_)
             | Ex::IsNotFalse(_)
             | Ex::IsTrue(_)
@@ -336,18 +202,23 @@ impl<'a> ExprLower<'_, 'a, '_, '_> {
             | Ex::Overlay { .. } => self.enter_structured(expr)?,
             Ex::Convert { .. } => self.enter_convert(expr),
             Ex::CompoundFieldAccess { root, access_chain } => {
-                ExprOtherLower(self.lowerer).enter_compound_field_access(role, root, access_chain);
+                lower_expr_other::enter_compound_field_access(
+                    self.lowerer,
+                    role,
+                    root,
+                    access_chain,
+                );
             }
             Ex::JsonAccess { value, path } => {
-                ExprOtherLower(self.lowerer).enter_json_access(role, value, path);
+                lower_expr_other::enter_json_access(self.lowerer, role, value, path);
             }
             Ex::GroupingSets(sets) | Ex::Cube(sets) | Ex::Rollup(sets) => {
-                ExprOtherLower(self.lowerer).enter_other_nested_slices(role, sets);
+                lower_expr_other::enter_other_nested_slices(self.lowerer, role, sets);
             }
             Ex::Tuple(exprs) | Ex::Struct { values: exprs, .. } => {
-                ExprOtherLower(self.lowerer).enter_other_slice(role, exprs);
+                lower_expr_other::enter_other_slice(self.lowerer, role, exprs);
             }
-            Ex::Array(arr) => ExprOtherLower(self.lowerer).enter_other_slice(role, &arr.elem),
+            Ex::Array(arr) => lower_expr_other::enter_other_slice(self.lowerer, role, &arr.elem),
             Ex::Dictionary(fields) => self.dict(fields),
             Ex::Map(map) => self.map(&map.entries),
             Ex::Lambda(lam) => self.lambda(lam),
@@ -365,19 +236,19 @@ impl<'a> ExprLower<'_, 'a, '_, '_> {
 
     /// Lower identifier leaf.
     fn ident(&mut self, id: &Ident) {
-        let node = ExprNodeLower(self.lowerer).lower_ident(id, self.role);
+        let node = lower_expr_nodes::lower_ident(self.lowerer, id, self.role);
         self.lowerer.driver.push_node(node);
     }
 
     /// Lower compound identifier leaf.
     fn compound_ident(&mut self, ids: &[Ident]) {
-        let node = ExprNodeLower(self.lowerer).lower_compound_ident(ids, self.role);
+        let node = lower_expr_nodes::lower_compound_ident(self.lowerer, ids, self.role);
         self.lowerer.driver.push_node(node);
     }
 
     /// Lower literal value leaf.
     fn val(&mut self, val: &ValueWithSpan) {
-        let node = ExprNodeLower(self.lowerer).lower_value(val, self.role);
+        let node = lower_expr_nodes::lower_value(self.lowerer, val, self.role);
         self.lowerer.driver.push_node(node);
     }
 
@@ -495,23 +366,23 @@ impl<'a> ExprLower<'_, 'a, '_, '_> {
             start: self.lowerer.ctx.bom,
             end: self.lowerer.ctx.bom,
         };
-        ExprOtherLower(self.lowerer).enter_other_unary(self.role, empty, inner, tail);
+        lower_expr_other::enter_other_unary(self.lowerer, self.role, empty, inner, tail);
     }
 
     /// Schedule a single-child `OtherExpr` with optional trailing keywords.
     fn other1(&mut self, child: &'a Ex, kw: &'static [SqlLabel]) {
         let empty = self.empty();
-        ExprOtherLower(self.lowerer).enter_other_unary(self.role, empty, child, kw);
+        lower_expr_other::enter_other_unary(self.lowerer, self.role, empty, child, kw);
     }
 
     /// Schedule a single-child `OtherExpr` anchored with a leaf token span.
     fn other1_span(&mut self, span: ByteSpan, child: &'a Ex) {
-        ExprOtherLower(self.lowerer).enter_other_unary(self.role, span, child, &[]);
+        lower_expr_other::enter_other_unary(self.lowerer, self.role, span, child, &[]);
     }
 
     /// Schedule a two-child `OtherExpr`.
     fn other2(&mut self, first: &'a Ex, second: &'a Ex) {
-        ExprOtherLower(self.lowerer).enter_other_binary(self.role, first, second);
+        lower_expr_other::enter_other_binary(self.lowerer, self.role, first, second);
     }
 
     /// Schedule `Expr::Convert` with optional `charset` anchor span and style expressions.
@@ -528,40 +399,40 @@ impl<'a> ExprLower<'_, 'a, '_, '_> {
         let init_span = charset
             .as_ref()
             .map_or_else(|| self.empty(), |cs| self.lowerer.ctx.object_name_span(cs));
-        let node = ExprOtherLower(self.lowerer).alloc_other_container(self.role, init_span);
+        let node = lower_expr_other::alloc_other_container(self.lowerer, self.role, init_span);
         for style in styles.iter().rev() {
-            ExprOtherLower(self.lowerer).push_other_child(node, style);
+            lower_expr_other::push_other_child(self.lowerer, node, style);
         }
-        ExprOtherLower(self.lowerer).push_other_child(node, inner);
+        lower_expr_other::push_other_child(self.lowerer, node, inner);
     }
 
     /// Schedule `Expr::Dictionary`.
     fn dict(&mut self, fields: &'a [DictionaryField]) {
         let mut span = self.empty();
         for field in fields {
-            span = LowerCtx::union_spans(span, self.lowerer.ctx.raw_span(field.key.span));
+            span = SqlLowerCtx::union_spans(span, self.lowerer.ctx.raw_span(field.key.span));
         }
-        let node = ExprOtherLower(self.lowerer).alloc_other_container(self.role, span);
+        let node = lower_expr_other::alloc_other_container(self.lowerer, self.role, span);
         for field in fields.iter().rev() {
-            ExprOtherLower(self.lowerer).push_other_child(node, &field.value);
+            lower_expr_other::push_other_child(self.lowerer, node, &field.value);
         }
     }
 
     /// Schedule `Expr::Map`.
     fn map(&mut self, entries: &'a [MapEntry]) {
         let empty = self.empty();
-        let node = ExprOtherLower(self.lowerer).alloc_other_container(self.role, empty);
+        let node = lower_expr_other::alloc_other_container(self.lowerer, self.role, empty);
         for entry in entries.iter().rev() {
-            ExprOtherLower(self.lowerer).push_other_child(node, &entry.value);
-            ExprOtherLower(self.lowerer).push_other_child(node, &entry.key);
+            lower_expr_other::push_other_child(self.lowerer, node, &entry.value);
+            lower_expr_other::push_other_child(self.lowerer, node, &entry.key);
         }
     }
 
     /// Schedule `Expr::Lambda`.
-    fn lambda(&mut self, lambda: &'a sqlparser::ast::LambdaFunction) {
+    fn lambda(&mut self, lambda: &'a LambdaFunction) {
         let mut span = self.empty();
         for param in &lambda.params {
-            span = LowerCtx::union_spans(span, self.lowerer.ctx.raw_span(param.name.span));
+            span = SqlLowerCtx::union_spans(span, self.lowerer.ctx.raw_span(param.name.span));
         }
         self.other1_span(span, &lambda.body);
     }
@@ -582,7 +453,7 @@ impl<'a> ExprLower<'_, 'a, '_, '_> {
     fn match_against(&mut self, columns: &[ObjectName], match_value: &ValueWithSpan) {
         let mut span = self.lowerer.ctx.raw_span(match_value.span);
         for col in columns {
-            span = LowerCtx::union_spans(span, self.lowerer.ctx.object_name_span(col));
+            span = SqlLowerCtx::union_spans(span, self.lowerer.ctx.object_name_span(col));
         }
         self.leaf_other(span);
     }
@@ -601,8 +472,8 @@ impl<'a> ExprLower<'_, 'a, '_, '_> {
     }
 
     /// Lower `Expr::QualifiedWildcard`.
-    fn qual_wildcard(&mut self, obj: &ObjectName, tok: sqlparser::tokenizer::Span) {
-        let span = LowerCtx::union_spans(
+    fn qual_wildcard(&mut self, obj: &ObjectName, tok: Span) {
+        let span = SqlLowerCtx::union_spans(
             self.lowerer.ctx.object_name_span(obj),
             self.lowerer.ctx.raw_span(tok),
         );
@@ -665,7 +536,7 @@ impl<'a> ExprLower<'_, 'a, '_, '_> {
                     .as_deref()
                     .map_or(OptionalExpr::Absent, OptionalExpr::Present),
             };
-            ExprOtherLower(self.lowerer).enter_case(&spec, self.role);
+            lower_expr_other::enter_case(self.lowerer, &spec, self.role);
         } else if let Ex::Like {
             expr: target,
             pattern,
@@ -685,10 +556,15 @@ impl<'a> ExprLower<'_, 'a, '_, '_> {
             ..
         } = expr
         {
-            let esc = escape_char
-                .as_deref()
-                .map_or(OptionalExpr::Absent, OptionalExpr::Present);
-            ExprOtherLower(self.lowerer).enter_other_ternary_opt(self.role, target, pattern, esc);
+            lower_expr_other::enter_other_ternary_opt(
+                self.lowerer,
+                self.role,
+                target,
+                pattern,
+                escape_char
+                    .as_deref()
+                    .map_or(OptionalExpr::Absent, OptionalExpr::Present),
+            );
         } else if let Ex::Substring {
             expr: inner,
             substring_from,
@@ -696,14 +572,17 @@ impl<'a> ExprLower<'_, 'a, '_, '_> {
             ..
         } = expr
         {
-            let from = substring_from
-                .as_deref()
-                .map_or(OptionalExpr::Absent, OptionalExpr::Present);
-            let for_len = substring_for
-                .as_deref()
-                .map_or(OptionalExpr::Absent, OptionalExpr::Present);
-            ExprOtherLower(self.lowerer)
-                .enter_other_one_plus_two_opt(self.role, inner, from, for_len);
+            lower_expr_other::enter_other_one_plus_two_opt(
+                self.lowerer,
+                self.role,
+                inner,
+                substring_from
+                    .as_deref()
+                    .map_or(OptionalExpr::Absent, OptionalExpr::Present),
+                substring_for
+                    .as_deref()
+                    .map_or(OptionalExpr::Absent, OptionalExpr::Present),
+            );
         } else if let Ex::Trim {
             trim_what,
             expr: inner,
@@ -711,13 +590,18 @@ impl<'a> ExprLower<'_, 'a, '_, '_> {
             ..
         } = expr
         {
-            let what = trim_what
-                .as_deref()
-                .map_or(OptionalExpr::Absent, OptionalExpr::Present);
             let chars = trim_characters
                 .as_deref()
                 .map_or(OptionalExprSlice::Absent, OptionalExprSlice::Present);
-            ExprOtherLower(self.lowerer).enter_trim(self.role, what, inner, chars);
+            lower_expr_other::enter_trim(
+                self.lowerer,
+                self.role,
+                trim_what
+                    .as_deref()
+                    .map_or(OptionalExpr::Absent, OptionalExpr::Present),
+                inner,
+                chars,
+            );
         } else if let Ex::Overlay {
             expr: target,
             overlay_what,
@@ -725,15 +609,15 @@ impl<'a> ExprLower<'_, 'a, '_, '_> {
             overlay_for,
         } = expr
         {
-            let for_len = overlay_for
-                .as_deref()
-                .map_or(OptionalExpr::Absent, OptionalExpr::Present);
-            ExprOtherLower(self.lowerer).enter_overlay(
+            lower_expr_other::enter_overlay(
+                self.lowerer,
                 self.role,
                 target,
                 overlay_what,
                 overlay_from,
-                for_len,
+                overlay_for
+                    .as_deref()
+                    .map_or(OptionalExpr::Absent, OptionalExpr::Present),
             );
         } else {
             return Err(LowerError::UnexpectedVariant);

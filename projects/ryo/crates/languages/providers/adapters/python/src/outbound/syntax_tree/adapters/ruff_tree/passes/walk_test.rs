@@ -1,17 +1,90 @@
 //! Deep-chain stack-safety and preorder equivalence tests for `ruff_tree::passes::walk`.
 
+use super::super::factory;
 use super::super::schemas;
 use super::super::types::{AnnotationOrigin, ParentNode, PyInterestTable, PyNode, StringContext};
-use super::{annotations, children, walk};
+use super::dismantle::StringAnnotations;
+use super::walk::{PreorderTraversal, WalkStep};
+use super::{annotations, children};
 use crate::domain::labels::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
+use crate::outbound::syntax_tree::fixtures::contract::NoopLexicalWalk;
+use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use crate::outbound::syntax_tree::types::SessionState;
+use crate::settings::Settings;
 use ruff_python_ast::{AnyNodeRef, Mod};
 use ruff_python_parser::{Mode, ParseOptions};
+use ruff_text_size::Ranged;
+use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::interface::PreorderVisitorServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, NodeInterest, WalkDecision};
-use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
+use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
+use ryo_language::walk::concepts::syntax_tree::interface::{
+    PreorderVisitorServicePort, SyntaxTreeServicePort,
+};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    NodeFacts, NodeInterest, SyntaxFactBytesView, TokenSelection, WalkDecision,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
+use ryo_language::walk::concepts::tree_consumer::interface::{
+    TreeConsumerServicePort, TreeWalkServicePort,
+};
+use ryo_language::{
+    ByteSpan, FieldCode, Flag, Instruments, KindBits, MeasurementCount, NameText, Offset,
+    OutcomeName, PointName, SyntaxAcceptance, SyntaxProperty,
+};
+use std::sync::{Arc, Mutex};
+use std::thread::Builder;
+
+fn run_walk<'ast, V: PreorderVisitorServicePort<PyNode<'ast>>>(
+    root: PyNode<'ast>,
+    source_len: Offset,
+    annotations: &'ast StringAnnotations,
+    active_table: &PyInterestTable,
+    structural_table: &PyInterestTable,
+    visitor: &mut V,
+) -> Result<(), WalkError> {
+    let mut traversal = PreorderTraversal::new(
+        root,
+        source_len,
+        annotations,
+        active_table,
+        structural_table,
+    );
+    loop {
+        match traversal.next_step() {
+            WalkStep::Done => break,
+            WalkStep::Leave(node) => visitor.leave(node),
+            WalkStep::VisitLeaf { node, facts } => visitor.visit_leaf(node, facts)?,
+            WalkStep::EnterAncestor { node, kind } => {
+                let decision = visitor.enter_ancestor(node, kind)?;
+                traversal.descend(node, decision);
+            }
+            WalkStep::EnterBranch { node, facts } => {
+                let decision = visitor.enter(node, facts)?;
+                traversal.descend(node, decision);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn table_from_fn(mut interest: impl FnMut(KindBits) -> NodeInterest) -> PyInterestTable {
+    let mut table = [NodeInterest::Visit; 256];
+    for (raw, slot) in table.iter_mut().enumerate() {
+        *slot = interest(KindBits(u16::try_from(raw).unwrap_or(u16::MAX)));
+    }
+    PyInterestTable(table)
+}
+
+fn table_get(table: &PyInterestTable, kind: KindBits) -> NodeInterest {
+    table
+        .0
+        .get(usize::from(u16::from(kind)))
+        .copied()
+        .unwrap_or(NodeInterest::Visit)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WalkEvent {
@@ -77,7 +150,7 @@ fn reference_preorder(
             Step::Leave(kind) => events.push(WalkEvent::Leave(kind)),
             Step::Enter(node) => {
                 let kind = schemas::node_kind_bits(node.ast, node.strings);
-                let interest = table.get(kind);
+                let interest = table_get(table, kind);
                 if interest == NodeInterest::SkipSubtree {
                     continue;
                 }
@@ -88,7 +161,7 @@ fn reference_preorder(
                         end: source_len,
                     },
                     ParentNode::Node(_) => {
-                        let range = ruff_text_size::Ranged::range(&node.ast);
+                        let range = Ranged::range(&node.ast);
                         ByteSpan {
                             start: Offset::from(range.start().to_u32()),
                             end: Offset::from(range.end().to_u32()),
@@ -157,13 +230,13 @@ fn deep_attribute_chain_walks_iteratively_on_512kib_thread_stack() {
         origin: AnnotationOrigin::Main,
     };
 
-    let all_visit = PyInterestTable::from_fn(|_| NodeInterest::Visit);
+    let all_visit = table_from_fn(|_| NodeInterest::Visit);
     let expected_all = reference_preorder(root, source_len, &all_visit);
 
     let attr_kind = syntax_types::kind_bits(Kind::Node(Node::Attribute));
     let name_kind = syntax_types::kind_bits(Kind::Node(Node::Name));
     let expr_kind = syntax_types::kind_bits(Kind::Node(Node::Expr));
-    let mixed = PyInterestTable::from_fn(|bits| {
+    let mixed = table_from_fn(|bits| {
         if bits == attr_kind || bits == name_kind {
             NodeInterest::Visit
         } else if bits == expr_kind {
@@ -175,12 +248,12 @@ fn deep_attribute_chain_walks_iteratively_on_512kib_thread_stack() {
     let expected_mixed = reference_preorder(root, source_len, &mixed);
 
     std::thread::scope(|scope| {
-        let handle = std::thread::Builder::new()
+        let handle = Builder::new()
             .name(String::from("py-deep-walk"))
             .stack_size(512_usize * 1_024_usize)
             .spawn_scoped(scope, || {
                 let mut full_visitor = TraceVisitor { events: Vec::new() };
-                walk::walk_preorder(
+                run_walk(
                     root,
                     source_len,
                     &empty_ann,
@@ -191,7 +264,7 @@ fn deep_attribute_chain_walks_iteratively_on_512kib_thread_stack() {
                 .expect("iterative deep walk succeeds without stack overflow");
 
                 let mut mixed_visitor = TraceVisitor { events: Vec::new() };
-                walk::walk_preorder(
+                run_walk(
                     root,
                     source_len,
                     &empty_ann,
@@ -269,10 +342,10 @@ fn leading_leaf_inline_dispatch_preserves_preorder_and_propagates_error() {
         origin: AnnotationOrigin::Main,
     };
 
-    let all_visit = PyInterestTable::from_fn(|_| NodeInterest::Visit);
+    let all_visit = table_from_fn(|_| NodeInterest::Visit);
     let expected = reference_preorder(root, source_len, &all_visit);
     let mut actual = TraceVisitor { events: Vec::new() };
-    walk::walk_preorder(
+    run_walk(
         root,
         source_len,
         &empty_ann,
@@ -290,7 +363,7 @@ fn leading_leaf_inline_dispatch_preserves_preorder_and_propagates_error() {
         NodeInterest::AncestorsOnly,
         NodeInterest::SkipSubtree,
     ] {
-        let table = PyInterestTable::from_fn(|bits| {
+        let table = table_from_fn(|bits| {
             if bits == call_kind {
                 call_interest
             } else {
@@ -299,7 +372,7 @@ fn leading_leaf_inline_dispatch_preserves_preorder_and_propagates_error() {
         });
         let expected_call = reference_preorder(root, source_len, &table);
         let mut actual_call = TraceVisitor { events: Vec::new() };
-        walk::walk_preorder(
+        run_walk(
             root,
             source_len,
             &empty_ann,
@@ -315,7 +388,7 @@ fn leading_leaf_inline_dispatch_preserves_preorder_and_propagates_error() {
         leaves_seen: 0,
         fail_at: 1,
     };
-    let res = walk::walk_preorder(
+    let res = run_walk(
         root,
         source_len,
         &empty_ann,
@@ -331,18 +404,18 @@ fn leading_leaf_inline_dispatch_preserves_preorder_and_propagates_error() {
 }
 
 #[derive(Clone, Default)]
-struct TestPointSpy(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+struct TestPointSpy(Arc<Mutex<Vec<String>>>);
 
-impl ryo_language::Instruments for TestPointSpy {
+impl Instruments for TestPointSpy {
     type Start = ();
-    fn enter(&self, point: ryo_language::PointName) -> Self::Start {
+    fn enter(&self, point: PointName) -> Self::Start {
         self.0
             .lock()
             .expect("spy lock")
             .push(<&str>::from(point).to_owned());
     }
-    fn leave(&self, (): Self::Start, _: &[ryo_language::MeasurementCount]) {}
-    fn outcome(&self, _: ryo_language::PointName, _: ryo_language::OutcomeName) {}
+    fn leave(&self, (): Self::Start, _: &[MeasurementCount]) {}
+    fn outcome(&self, _: PointName, _: OutcomeName) {}
 }
 
 struct QualCollector {
@@ -359,36 +432,21 @@ impl<'a, T> From<(&'a mut QualCollector, &'a T)> for QualWalk<'a, T> {
     }
 }
 
-impl ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort
-    for QualCollector
-{
+impl TreeConsumerServicePort for QualCollector {
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _: ByteSpan) {}
-    type Walk<
-        'a,
-        T: ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort + 'a,
-    >
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = QualWalk<'a, T>
     where
         Self: 'a;
-    type LexicalWalk<
-        'a,
-        L: ryo_language::walk::concepts::syntax_tree::interface::LexicalFileServicePort + 'a,
-    >
-        = crate::outbound::syntax_tree::fixtures::contract::NoopLexicalWalk
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
     where
         Self: 'a;
 }
 
-impl<T: ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort>
-    ryo_language::walk::concepts::tree_consumer::interface::TreeWalkServicePort
-    for QualWalk<'_, T>
-{
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for QualWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
-        use ryo_language::SyntaxProperty;
-        use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-        use ryo_language::walk::concepts::syntax_tree::schema::{FactBytesMatch, TokenSelection};
-
         let mut ftoks = Vec::new();
         self.1.file_tokens(TokenSelection::All, &mut ftoks);
         self.0.file_token_count = ftoks.len();
@@ -416,15 +474,15 @@ impl<T: ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServiceP
                     | SyntaxValue::FloatOrder { .. }
                     | SyntaxValue::Items(_) => None,
                 };
-                let borrowed =
-                    match self
-                        .1
-                        .with_fact_bytes(node, SyntaxProperty::QualifiedName, |bytes| {
-                            std::str::from_utf8(bytes).expect("utf8").to_owned()
-                        })? {
-                        FactBytesMatch::Found(text) => Some(text),
-                        FactBytesMatch::Absent => None,
-                    };
+                let qn_fact = self.1.fact_bytes(node, SyntaxProperty::QualifiedName)?;
+                let borrowed = match SyntaxFactBytesView::from(&qn_fact) {
+                    SyntaxFactBytesView::Bytes(bytes) => Some(
+                        std::str::from_utf8(<&[u8]>::from(bytes))
+                            .expect("utf8")
+                            .to_owned(),
+                    ),
+                    SyntaxFactBytesView::Absent => None,
+                };
                 assert_eq!(owned, borrowed);
                 self.0.names.push((format!("{:?}", info.span), owned));
             }
@@ -442,26 +500,17 @@ fn open_py<P, C>(
     storage: &mut P::Storage,
     file: &str,
     source: &[u8],
-) -> Result<ryo_language::SyntaxAcceptance, WalkError>
+) -> Result<SyntaxAcceptance, WalkError>
 where
-    P: crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort,
-    C: ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort,
+    P: SyntaxTreeOutboundPort,
+    C: TreeConsumerServicePort,
 {
-    use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
-    let mut session = P::Session::from((adapter, consumer, storage));
-    session.open_tree(
-        ryo_language::NameText::from(file),
-        ryo_language::author::types::ByteSlice::from(source),
-    )
+    let mut session = P::Session::from((adapter, SessionState { consumer, storage }));
+    session.open_tree(NameText::from(file), ByteSlice::from(source))
 }
 
 #[test]
 fn string_free_annotation_skip_and_zero_import_qualified_name_dormancy() {
-    use super::super::factory;
-    use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort as _;
-    use crate::settings::Settings;
-    use ryo_language::SyntaxAcceptance;
-
     let spy = TestPointSpy::default();
     let nodes = crate::domain::node::factory::new(spy.clone());
     let adapter = factory::new(Settings::latest(), spy.clone(), nodes);
@@ -595,7 +644,6 @@ impl<'ast> PreorderVisitorServicePort<PyNode<'ast>> for StructuralOnlyVisitor {
 
 #[test]
 fn descend_structural_only_prunes_cold_subtree_and_restores_active_table() {
-    use ruff_text_size::Ranged as _;
     let source = concat!(
         "def hot1():\n",
         "    x = 1 + 2\n",
@@ -644,9 +692,9 @@ fn descend_structural_only_prunes_cold_subtree_and_restores_active_table() {
         seen_cold: Vec::new(),
         seen_hot2: Vec::new(),
     };
-    let active_table = PyInterestTable::from_fn(|bits| visitor.interest(bits));
-    let structural_table = PyInterestTable::from_fn(|bits| visitor.structural_interest(bits));
-    walk::walk_preorder(
+    let active_table = table_from_fn(|bits| visitor.interest(bits));
+    let structural_table = table_from_fn(|bits| visitor.structural_interest(bits));
+    run_walk(
         root,
         source_len,
         &empty_ann,

@@ -53,21 +53,3 @@ pub enum PythonTargetVersion {
     /// The newest version supported by the linked parser library.
     Latest,
 }
-
-impl PythonTargetVersion {
-    /// Stable ASCII tag identifying this target version in cache keys.
-    pub(crate) const fn identity_tag(self) -> &'static str {
-        match self {
-            Self::Py37 => "Py37",
-            Self::Py38 => "Py38",
-            Self::Py39 => "Py39",
-            Self::Py310 => "Py310",
-            Self::Py311 => "Py311",
-            Self::Py312 => "Py312",
-            Self::Py313 => "Py313",
-            Self::Py314 => "Py314",
-            Self::Py315 => "Py315",
-            Self::Latest => "Latest",
-        }
-    }
-}

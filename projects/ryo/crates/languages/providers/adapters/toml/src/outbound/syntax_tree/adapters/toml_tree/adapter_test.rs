@@ -1,5 +1,9 @@
-//! Unit and contract tests for `SyntaxTreeTomlTreeAdapter`.
+//! Unit, capability, path-scaling, laziness, and bounded-storage proofs for `SyntaxTreeTomlTreeAdapter`.
 
+use super::adapter::SyntaxTreeTomlTreeAdapter;
+use super::constants::{ARENA_RETAIN_NODES, ARENA_RETAIN_TEXT_BYTES};
+use super::passes::{parse, path};
+use super::types::{AstNode, SourceText, TomlNodeId, TomlTreeStorage};
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
@@ -7,23 +11,77 @@ use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use crate::outbound::syntax_tree::types::TomlSessionState;
+use core::fmt::Write as _;
+use core::sync::atomic::{AtomicUsize, Ordering};
 use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, PreorderVisitorServicePort, PreorderWalkServicePort as _,
-    SyntaxTreeServicePort,
+    PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    FieldChild, NodeFacts, NodeInterest, WalkDecision,
+    FieldChild, NodeFacts, NodeInterest, SyntaxFactBytesView, SyntaxToken, TokenSelection,
+    WalkDecision,
 };
-use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::schema_test::{
+    self as provider_contract, ProviderContractSpec, ProviderTelemetryProbe, StorageTelemetry,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::types::{
+    ProviderIdentity, TreeSessionContext,
+};
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{
-    ByteSpan, FieldCode, Flag, KindBits, NameText, SyntaxAcceptance, SyntaxProperty,
+    ByteSpan, FieldCode, Flag, Instruments, KindBits, MeasurementCount, NameText, Offset,
+    OutcomeName, PointName, SyntaxAcceptance, SyntaxProperty,
 };
+use ryo_language::{ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask};
+use std::sync::Arc;
+
+struct NoopLexicalWalk;
+
+impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
+    fn from(_: (&'a mut C, &'a L)) -> Self {
+        Self
+    }
+}
+
+impl TreeWalkServicePort for NoopLexicalWalk {
+    fn run(&mut self) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
+macro_rules! impl_toml_consumer {
+    ($consumer:ty, $walk:ident) => {
+        impl<'a, T> From<(&'a mut $consumer, &'a T)> for $walk<'a, T> {
+            fn from((consumer, tree): (&'a mut $consumer, &'a T)) -> Self {
+                Self(consumer, tree)
+            }
+        }
+        impl TreeConsumerServicePort for $consumer {
+            fn finish_unreported(&mut self) {}
+            fn syntax_diagnostic(&mut self, span: ByteSpan) {
+                let ByteSpan { .. } = span;
+            }
+            type Walk<'a, T: SyntaxTreeServicePort + 'a>
+                = $walk<'a, T>
+            where
+                Self: 'a;
+            type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+                = NoopLexicalWalk
+            where
+                Self: 'a;
+        }
+    };
+}
 
 #[derive(Default)]
 struct InspectConsumer {
@@ -31,14 +89,8 @@ struct InspectConsumer {
     int_values: Vec<i64>,
     comment_count: usize,
 }
-
 struct InspectWalk<'a, T>(&'a mut InspectConsumer, &'a T);
-
-impl<'a, T> From<(&'a mut InspectConsumer, &'a T)> for InspectWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut InspectConsumer, &'a T)) -> Self {
-        Self(consumer, tree)
-    }
-}
+impl_toml_consumer!(InspectConsumer, InspectWalk);
 
 struct RecordVisitor<'a, T> {
     tree: &'a T,
@@ -49,26 +101,17 @@ impl<T: SyntaxTreeServicePort> PreorderVisitorServicePort<T::Node> for RecordVis
     fn interest(&self, _kind: KindBits) -> NodeInterest {
         NodeInterest::Visit
     }
-
     fn structural_interest(&self, _kind: KindBits) -> NodeInterest {
         NodeInterest::Visit
     }
-
     fn enter(&mut self, node: T::Node, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
         self.record_node(node, facts)?;
         Ok(WalkDecision::Descend)
     }
-
-    fn enter_ancestor(
-        &mut self,
-        _node: T::Node,
-        _kind: KindBits,
-    ) -> Result<WalkDecision, WalkError> {
+    fn enter_ancestor(&mut self, _: T::Node, _: KindBits) -> Result<WalkDecision, WalkError> {
         Ok(WalkDecision::Descend)
     }
-
-    fn leave(&mut self, _node: T::Node) {}
-
+    fn leave(&mut self, _: T::Node) {}
     fn visit_leaf(&mut self, node: T::Node, facts: NodeFacts) -> Result<(), WalkError> {
         self.record_node(node, facts)
     }
@@ -78,7 +121,6 @@ impl<T: SyntaxTreeServicePort> RecordVisitor<'_, T> {
     fn record_node(&mut self, node: T::Node, facts: NodeFacts) -> Result<(), WalkError> {
         let pair_bits = syntax_types::kind_bits(Kind::Node(Node::Pair));
         let int_bits = syntax_types::kind_bits(Kind::Node(Node::Integer));
-
         if facts.kind == pair_bits {
             if let SyntaxValue::Text(path) = self.tree.fact(node, SyntaxProperty::QualifiedName)? {
                 self.out.pair_paths.push(path.to_string());
@@ -95,43 +137,9 @@ impl<T: SyntaxTreeServicePort> RecordVisitor<'_, T> {
             && let SyntaxValue::Number(val) = self.tree.fact(node, SyntaxProperty::NumericValue)?
         {
             self.out.int_values.push(i64::from(val));
-        } else {
-            // Other TOML nodes carry no summary fields checked here.
         }
         Ok(())
     }
-}
-
-struct NoopLexicalWalk;
-
-impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
-    fn from(_: (&'a mut C, &'a L)) -> Self {
-        Self
-    }
-}
-
-impl TreeWalkServicePort for NoopLexicalWalk {
-    fn run(&mut self) -> Result<(), WalkError> {
-        Ok(())
-    }
-}
-
-impl TreeConsumerServicePort for InspectConsumer {
-    fn finish_unreported(&mut self) {}
-
-    fn syntax_diagnostic(&mut self, span: ByteSpan) {
-        let ByteSpan { .. } = span;
-    }
-
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = InspectWalk<'a, T>
-    where
-        Self: 'a;
-
-    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
-        = NoopLexicalWalk
-    where
-        Self: 'a;
 }
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for InspectWalk<'_, T> {
@@ -151,89 +159,39 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for InspectWalk<'_, T> {
     }
 }
 
-fn open_inspect<P>(
+fn open_consumer<P, C>(
     adapter: &P,
-    consumer: &mut InspectConsumer,
-    source: &str,
+    consumer: &mut C,
+    file: &str,
+    source: &[u8],
 ) -> Result<SyntaxAcceptance, WalkError>
 where
     P: SyntaxTreeOutboundPort,
+    C: TreeConsumerServicePort,
 {
     let mut storage = adapter.storage();
-    let mut session = P::Session::from((adapter, consumer, &mut storage));
-    session.open_tree(
-        NameText::from("Cargo.toml"),
-        ByteSlice::from(source.as_bytes()),
-    )
-}
-
-type Input = &'static str;
-type Value = (Vec<String>, Vec<i64>, usize);
-type Failure = WalkError;
-
-const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("parses_toml_tables_pairs_numbers_and_comments"),
-    word: Word::Succeeds,
-    input: || "# header\n[package]\nname = \"demo\"\nedition = 2024\n",
-    expect: Expect::Value((Vec::new(), Vec::new(), 1_usize)),
-}];
-
-fn subject(source: Input) -> Result<Value, Failure> {
-    let adapter = super::factory::new(QuietKit);
-    let mut consumer = InspectConsumer::default();
-    let status = open_inspect(&adapter, &mut consumer, source)?;
-    assert_eq!(status, SyntaxAcceptance::Accepted);
-    assert_eq!(consumer.pair_paths, vec!["package.name", "package.edition"]);
-    assert_eq!(consumer.int_values, vec![2024_i64]);
-    Ok((Vec::new(), Vec::new(), consumer.comment_count))
-}
-
-#[test]
-fn succeeds() {
-    crate::outbound::syntax_tree::fixtures::contract::check(&super::factory::new(QuietKit));
-    cases::run(CASES, Word::Succeeds, subject);
+    P::Session::from((
+        adapter,
+        TomlSessionState {
+            consumer,
+            storage: &mut storage,
+        },
+    ))
+    .open_tree(NameText::from(file), ByteSlice::from(source))
 }
 
 struct TokenFactProbe {
-    caps: ryo_language::walk::concepts::syntax_tree_provider::interface::ProviderCapabilities,
+    caps: ProviderCapabilities,
     checked_tokens: usize,
 }
-
 struct ProbeWalk<'a, T>(&'a mut TokenFactProbe, &'a T);
-
-impl<'a, T> From<(&'a mut TokenFactProbe, &'a T)> for ProbeWalk<'a, T> {
-    fn from((probe, tree): (&'a mut TokenFactProbe, &'a T)) -> Self {
-        Self(probe, tree)
-    }
-}
-
-impl TreeConsumerServicePort for TokenFactProbe {
-    fn finish_unreported(&mut self) {}
-
-    fn syntax_diagnostic(&mut self, span: ByteSpan) {
-        let ByteSpan { .. } = span;
-    }
-
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = ProbeWalk<'a, T>
-    where
-        Self: 'a;
-
-    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
-        = NoopLexicalWalk
-    where
-        Self: 'a;
-}
+impl_toml_consumer!(TokenFactProbe, ProbeWalk);
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ProbeWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
-        use ryo_language::walk::concepts::syntax_tree::schema::{SyntaxToken, TokenSelection};
-        use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxPropertyMask;
-
-        let supported_state = SyntaxPropertyMask::ALL.support(SyntaxProperty::StaticName);
-        let unsupported_state = SyntaxPropertyMask::ALL
-            .without(SyntaxProperty::StaticName)
-            .support(SyntaxProperty::StaticName);
+        let supported_state = SyntaxPropertyMask::ALL[SyntaxProperty::StaticName];
+        let unsupported_state =
+            (SyntaxPropertyMask::ALL - SyntaxProperty::StaticName)[SyntaxProperty::StaticName];
         let mut stack = vec![self.1.root()];
         let mut children = Vec::new();
         let mut toks: Vec<SyntaxToken> = Vec::new();
@@ -243,27 +201,14 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ProbeWalk<'_, T> {
             for &tok in &toks {
                 self.0.checked_tokens += 1_usize;
                 for prop in SyntaxProperty::ALL {
-                    let advertised = self.0.caps.token_properties.support(prop);
+                    let advertised = self.0.caps.token_properties[prop];
                     let res = self.1.token_fact(node, tok, prop);
                     if prop == SyntaxProperty::StaticName {
-                        assert_eq!(
-                            advertised, supported_state,
-                            "TOML must advertise StaticName in token_properties"
-                        );
-                        assert!(
-                            matches!(res, Ok(SyntaxValue::Text(_))),
-                            "TOML token_fact(StaticName) must succeed with text, got {res:?}"
-                        );
+                        assert_eq!(advertised, supported_state);
+                        assert!(matches!(res, Ok(SyntaxValue::Text(_))));
                     } else {
-                        assert_eq!(
-                            advertised, unsupported_state,
-                            "TOML must not advertise {prop:?} in token_properties"
-                        );
-                        assert_eq!(
-                            res,
-                            Err(WalkError::Unsupported),
-                            "TOML token_fact({prop:?}) must return Err(Unsupported)"
-                        );
+                        assert_eq!(advertised, unsupported_state);
+                        assert_eq!(res, Err(WalkError::Unsupported));
                     }
                 }
             }
@@ -275,88 +220,48 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ProbeWalk<'_, T> {
     }
 }
 
-fn open_probe<P>(adapter: &P, probe: &mut TokenFactProbe) -> Result<SyntaxAcceptance, WalkError>
-where
-    P: SyntaxTreeOutboundPort,
-{
-    let mut storage = adapter.storage();
-    let mut session = P::Session::from((adapter, probe, &mut storage));
-    session.open_tree(
-        NameText::from("Cargo.toml"),
-        ByteSlice::from(b"[package]\nname = \"demo\"\nedition = 2024\n".as_slice()),
-    )
-}
-
-#[test]
-fn toml_capabilities_token_properties_match_token_fact_exactly() {
-    use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxPropertyMask;
-
+fn check_token_properties_contract() -> Result<&'static str, WalkError> {
     let adapter = super::factory::new(QuietKit);
-    assert_eq!(adapter.provider_identity(), "toml:toml_tree");
-
+    assert_eq!(<&str>::from(adapter.provider_identity()), "toml:toml_tree");
     let caps = adapter.capabilities();
-    let supported_state = SyntaxPropertyMask::ALL.support(SyntaxProperty::StaticName);
-    let unsupported_state = SyntaxPropertyMask::ALL
-        .without(SyntaxProperty::StaticName)
-        .support(SyntaxProperty::StaticName);
-
+    let supported_state = SyntaxPropertyMask::ALL[SyntaxProperty::StaticName];
+    let unsupported_state =
+        (SyntaxPropertyMask::ALL - SyntaxProperty::StaticName)[SyntaxProperty::StaticName];
     let mut probe = TokenFactProbe {
         caps,
         checked_tokens: 0_usize,
     };
-    let status = open_probe(&adapter, &mut probe).expect("TOML parse succeeds");
+    let status = open_consumer(
+        &adapter,
+        &mut probe,
+        "Cargo.toml",
+        b"[package]\nname = \"demo\"\nedition = 2024\n",
+    )?;
     assert_eq!(status, SyntaxAcceptance::Accepted);
-    assert!(
-        probe.checked_tokens > 0_usize,
-        "must verify at least one parsed TOML token"
-    );
+    assert!(probe.checked_tokens > 0_usize);
     assert_eq!(
-        caps.supported_properties
-            .support(SyntaxProperty::QualifiedName),
+        caps.supported_properties[SyntaxProperty::QualifiedName],
         supported_state
     );
     assert_eq!(
-        caps.token_properties.support(SyntaxProperty::QualifiedName),
+        caps.token_properties[SyntaxProperty::QualifiedName],
         unsupported_state
     );
     assert_eq!(
         caps.static_name_raw_bytes,
-        ryo_language::walk::concepts::syntax_tree_provider::interface::RawNameNormalization::VerbatimOrBackslashEscaped
+        RawNameNormalization::VerbatimOrBackslashEscaped
     );
+    Ok("ok")
 }
 
 struct QNameVerify {
     int_paths: Vec<(i64, String)>,
 }
-
 struct QNameVerifyWalk<'a, T>(&'a mut QNameVerify, &'a T);
-
-impl<'a, T> From<(&'a mut QNameVerify, &'a T)> for QNameVerifyWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut QNameVerify, &'a T)) -> Self {
-        Self(consumer, tree)
-    }
-}
-
-impl TreeConsumerServicePort for QNameVerify {
-    fn finish_unreported(&mut self) {}
-    fn syntax_diagnostic(&mut self, span: ByteSpan) {
-        let ByteSpan { .. } = span;
-    }
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = QNameVerifyWalk<'a, T>
-    where
-        Self: 'a;
-
-    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
-        = NoopLexicalWalk
-    where
-        Self: 'a;
-}
+impl_toml_consumer!(QNameVerify, QNameVerifyWalk);
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for QNameVerifyWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
-        use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
-
         let int_kind = syntax_types::kind_bits(Kind::Node(Node::Integer));
         let mut stack = vec![self.1.root()];
         let mut kids = Vec::new();
@@ -371,14 +276,14 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for QNameVerifyWalk<'_, T> {
                 else {
                     panic!("expected QualifiedName text");
                 };
-                let FactBytesMatch::Found(bytes_path) =
-                    self.1
-                        .with_fact_bytes(node, SyntaxProperty::QualifiedName, |bytes| {
-                            str::from_utf8(bytes).expect("utf8 path").to_owned()
-                        })?
+                let path_fact = self.1.fact_bytes(node, SyntaxProperty::QualifiedName)?;
+                let SyntaxFactBytesView::Bytes(path_bytes) = SyntaxFactBytesView::from(&path_fact)
                 else {
-                    panic!("expected with_fact_bytes Found");
+                    panic!("expected fact_bytes Bytes");
                 };
+                let bytes_path = str::from_utf8(<&[u8]>::from(path_bytes))
+                    .expect("utf8 path")
+                    .to_owned();
                 assert_eq!(fact_path.as_str(), bytes_path.as_str());
                 self.0.int_paths.push((i64::from(num), bytes_path));
             }
@@ -390,13 +295,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for QNameVerifyWalk<'_, T> {
     }
 }
 
-#[test]
-fn parent_linked_path_table_scales_linearly_for_long_key_wide_array_and_deep_dotted_key() {
-    use super::passes::{parse, path};
-    use super::types::SourceText;
-    use core::fmt::Write as _;
-    use ryo_language::Offset;
-
+fn check_parent_linked_path_scaling() -> Result<&'static str, WalkError> {
     let long_key = "k".repeat(500_usize);
     let array_len = 1_000_usize;
     let mut array_toml = format!("{long_key} = [");
@@ -408,7 +307,7 @@ fn parent_linked_path_table_scales_linearly_for_long_key_wide_array_and_deep_dot
     }
     array_toml.push_str("]\n");
 
-    let adapter = super::adapter::SyntaxTreeTomlTreeAdapter::new(QuietKit);
+    let adapter = SyntaxTreeTomlTreeAdapter::new(QuietKit);
     let mut storage = adapter.storage();
     let len_u32 = u32::try_from(array_toml.len()).expect("len fits u32");
     parse::parse_into_storage(
@@ -418,10 +317,9 @@ fn parent_linked_path_table_scales_linearly_for_long_key_wide_array_and_deep_dot
         &mut storage,
     );
     assert_eq!(storage.errors, Vec::new());
-    let array_table = path::collect_paths(&storage.arena);
-    let (array_nodes, array_seg_bytes) = array_table.stats();
-    assert_eq!(array_seg_bytes, long_key.len());
-    assert_eq!(array_nodes, array_len + 1_usize);
+    let array_stats = path::collect_paths(&storage.arena).stats();
+    assert_eq!(array_stats.segment_bytes.0, long_key.len());
+    assert_eq!(array_stats.node_count.0, array_len + 1_usize);
 
     let depth = 100_usize;
     let mut deep_toml = String::new();
@@ -446,32 +344,15 @@ fn parent_linked_path_table_scales_linearly_for_long_key_wide_array_and_deep_dot
         &mut storage2,
     );
     assert_eq!(storage2.errors, Vec::new());
-    let deep_table = path::collect_paths(&storage2.arena);
-    let (deep_nodes, deep_seg_bytes) = deep_table.stats();
-    assert_eq!(deep_nodes, depth);
-    assert_eq!(deep_seg_bytes, depth * 7_usize);
+    let deep_stats = path::collect_paths(&storage2.arena).stats();
+    assert_eq!(deep_stats.node_count.0, depth);
+    assert_eq!(deep_stats.segment_bytes.0, depth * 7_usize);
 
     let combined = format!("{array_toml}{deep_toml}[[items.sub]]\nk = 10\n[[items.sub]]\nk = 20\n");
     let mut consumer = QNameVerify {
         int_paths: Vec::new(),
     };
-    let mut walk_storage = adapter.storage();
-    let status = {
-        let mut session =
-            <crate::outbound::syntax_tree::adapters::toml_tree::adapter::SyntaxTreeTomlTreeAdapter<
-                QuietKit,
-            > as SyntaxTreeOutboundPort>::Session::from((
-                &adapter,
-                &mut consumer,
-                &mut walk_storage,
-            ));
-        session
-            .open_tree(
-                NameText::from("paths.toml"),
-                ByteSlice::from(combined.as_bytes()),
-            )
-            .expect("toml walk succeeds")
-    };
+    let status = open_consumer(&adapter, &mut consumer, "paths.toml", combined.as_bytes())?;
     assert_eq!(status, SyntaxAcceptance::Accepted);
     assert_eq!(consumer.int_paths[0], (0_i64, format!("{long_key}.0")));
     assert_eq!(
@@ -491,4 +372,211 @@ fn parent_linked_path_table_scales_linearly_for_long_key_wide_array_and_deep_dot
         consumer.int_paths[1_002],
         (20_i64, String::from("items.sub.1.k"))
     );
+    Ok("ok")
+}
+
+#[derive(Clone)]
+struct LazyCountingKit(Arc<AtomicUsize>);
+
+impl Instruments for LazyCountingKit {
+    type Start = ();
+    fn enter(&self, point: PointName) -> Self::Start {
+        let leaf = <&str>::from(point).rsplit('.').next();
+        if matches!(leaf, Some("comments" | "paths")) {
+            let prev = self.0.fetch_add(1_usize, Ordering::Relaxed);
+            assert!(prev < usize::MAX);
+        }
+    }
+    fn leave(&self, (): Self::Start, _: &[MeasurementCount]) {}
+    fn outcome(&self, _: PointName, _: OutcomeName) {}
+}
+
+struct TomlAdapterProvider<P>(P);
+struct TomlProbeSession<'a, P: SyntaxTreeOutboundPort, C: TreeConsumerServicePort + 'a>(
+    P::Session<'a, C>,
+);
+
+impl<'a, P: SyntaxTreeOutboundPort, C: TreeConsumerServicePort + 'a>
+    From<(
+        &'a TomlAdapterProvider<P>,
+        TreeSessionContext<'a, C, P::Storage>,
+    )> for TomlProbeSession<'a, P, C>
+{
+    fn from(
+        (provider, context): (
+            &'a TomlAdapterProvider<P>,
+            TreeSessionContext<'a, C, P::Storage>,
+        ),
+    ) -> Self {
+        Self(P::Session::from((
+            &provider.0,
+            TomlSessionState {
+                consumer: context.consumer,
+                storage: context.storage,
+            },
+        )))
+    }
+}
+
+impl<P: SyntaxTreeOutboundPort, C: TreeConsumerServicePort> SyntaxTreeSessionServicePort
+    for TomlProbeSession<'_, P, C>
+{
+    fn open_tree(
+        &mut self,
+        file: NameText<'_>,
+        source: ByteSlice<'_>,
+    ) -> Result<SyntaxAcceptance, WalkError> {
+        self.0.open_tree(file, source)
+    }
+}
+
+impl<P: SyntaxTreeOutboundPort> SyntaxTreeProviderServicePort for TomlAdapterProvider<P> {
+    type Storage = P::Storage;
+    fn storage(&self) -> Self::Storage {
+        self.0.storage()
+    }
+    fn grammar(&self) -> WalkVocabulary {
+        let mut vocab = WalkVocabulary::empty();
+        vocab.kinds.0.push(NameText::from("document"));
+        vocab
+    }
+    fn capabilities(&self) -> ProviderCapabilities {
+        self.0.capabilities()
+    }
+    fn provider_identity(&self) -> ProviderIdentity {
+        ProviderIdentity::from(self.0.provider_identity())
+    }
+    type Session<'a, C: TreeConsumerServicePort + 'a>
+        = TomlProbeSession<'a, P, C>
+    where
+        Self: 'a;
+}
+
+struct TomlStorageProbe {
+    lazy_calls: Arc<AtomicUsize>,
+    cap_bytes: usize,
+}
+
+impl ProviderTelemetryProbe<TomlTreeStorage> for TomlStorageProbe {
+    fn sample(&self, storage: &TomlTreeStorage) -> StorageTelemetry {
+        let retained_bytes = storage
+            .arena
+            .nodes
+            .capacity()
+            .saturating_mul(size_of::<AstNode>())
+            .saturating_add(storage.arena.decoded_text.0.capacity())
+            .saturating_add(
+                storage
+                    .errors
+                    .capacity()
+                    .saturating_mul(size_of::<ByteSpan>()),
+            )
+            .saturating_add(storage.decode_buf.0.capacity())
+            .saturating_add(
+                storage
+                    .open_stack
+                    .capacity()
+                    .saturating_mul(size_of::<TomlNodeId>()),
+            );
+        StorageTelemetry {
+            retained_bytes,
+            lazy_pass_calls: self.lazy_calls.load(Ordering::Relaxed),
+        }
+    }
+    fn max_retained_after_tiny(&self) -> usize {
+        self.cap_bytes
+    }
+}
+
+fn check_probed_laziness_and_storage() -> Result<&'static str, WalkError> {
+    let lazy_calls = Arc::new(AtomicUsize::new(0_usize));
+    let adapter = SyntaxTreeTomlTreeAdapter::new(LazyCountingKit(Arc::clone(&lazy_calls)));
+    let provider = TomlAdapterProvider(adapter);
+    let cap_bytes = ARENA_RETAIN_NODES
+        .saturating_mul(size_of::<AstNode>())
+        .saturating_add(ARENA_RETAIN_TEXT_BYTES)
+        .saturating_add(64_usize.saturating_mul(size_of::<ByteSpan>()))
+        .saturating_add(1_024_usize)
+        .saturating_add(64_usize.saturating_mul(size_of::<TomlNodeId>()));
+    let probe = TomlStorageProbe {
+        lazy_calls,
+        cap_bytes,
+    };
+    provider_contract::check_provider_invariants_with_probe(
+        &provider,
+        ProviderContractSpec {
+            file: "config.toml",
+            tiny: "k = 1\n",
+            prefix: "",
+            unit: "# note\n[[items]]\nname = \"item\"\ncount = 42\n",
+            separator: "\n",
+            suffix: "",
+        },
+        &probe,
+    );
+    Ok("ok")
+}
+
+#[derive(Clone, Copy)]
+enum Input {
+    TablesPairsAndComments(&'static str),
+    TokenPropertiesContract,
+    ParentLinkedPathScaling,
+    ProbedLazinessAndStorage,
+}
+
+type Value = &'static str;
+type Failure = WalkError;
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("parses_toml_tables_pairs_numbers_and_comments"),
+        word: Word::Succeeds,
+        input: || {
+            Input::TablesPairsAndComments("# header\n[package]\nname = \"demo\"\nedition = 2024\n")
+        },
+        expect: Expect::Value("ok"),
+    },
+    Case {
+        name: CaseName("toml_capabilities_token_properties_match_token_fact_exactly"),
+        word: Word::Succeeds,
+        input: || Input::TokenPropertiesContract,
+        expect: Expect::Value("ok"),
+    },
+    Case {
+        name: CaseName("parent_linked_path_table_scales_linearly"),
+        word: Word::Succeeds,
+        input: || Input::ParentLinkedPathScaling,
+        expect: Expect::Value("ok"),
+    },
+    Case {
+        name: CaseName("toml_adapter_satisfies_probed_laziness_and_bounded_storage"),
+        word: Word::Succeeds,
+        input: || Input::ProbedLazinessAndStorage,
+        expect: Expect::Value("ok"),
+    },
+];
+
+fn subject(input: Input) -> Result<Value, Failure> {
+    match input {
+        Input::TablesPairsAndComments(source) => {
+            let adapter = super::factory::new(QuietKit);
+            let mut consumer = InspectConsumer::default();
+            let status = open_consumer(&adapter, &mut consumer, "Cargo.toml", source.as_bytes())?;
+            assert_eq!(status, SyntaxAcceptance::Accepted);
+            assert_eq!(consumer.pair_paths, vec!["package.name", "package.edition"]);
+            assert_eq!(consumer.int_values, vec![2024_i64]);
+            assert_eq!(consumer.comment_count, 1_usize);
+            Ok("ok")
+        }
+        Input::TokenPropertiesContract => check_token_properties_contract(),
+        Input::ParentLinkedPathScaling => check_parent_linked_path_scaling(),
+        Input::ProbedLazinessAndStorage => check_probed_laziness_and_storage(),
+    }
+}
+
+#[test]
+fn succeeds() {
+    crate::outbound::syntax_tree::fixtures::contract::check(&super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, subject);
 }

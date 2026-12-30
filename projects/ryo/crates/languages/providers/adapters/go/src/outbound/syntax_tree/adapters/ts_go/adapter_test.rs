@@ -1,26 +1,34 @@
 //! Contract, dormancy, preorder-walk, and pure-fact proofs for `SyntaxTreeTsGoAdapter`.
 
+use super::adapter::TsGoTreeService;
+use super::schemas;
+use super::types::{GoNode, SourceText, TsGoStorage, TsGoTreeInput};
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax_tree::fixtures::contract::NoopLexicalWalk;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use crate::outbound::syntax_tree::types::GoSessionState;
+use ryo_language::RawNameNormalization;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, BindingState, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, PreorderVisitorServicePort, PreorderWalkServicePort as _,
-    SyntaxTreeServicePort,
+    PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    FieldChild, NodeFacts, NodeInterest, NodeLookup, NodeOperator, SemanticEdge, SiblingEdges,
-    WalkDecision,
+    FieldChild, MaskAvailability, NodeFacts, NodeInterest, NodeLookup, NodeOperator, SemanticEdge,
+    SiblingEdges, SyntaxFactBytesView, WalkDecision,
 };
-use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    SyntaxTreeProviderServicePort as _, SyntaxTreeSessionServicePort as _,
+};
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
@@ -28,6 +36,9 @@ use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, MeasurementCount, NameText, Offset,
     OutcomeName, PointName, SyntaxAcceptance, SyntaxProperty,
 };
+use ryo_parser::ParserSource;
+use ryo_parser_go::GoParserStorage;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Mutex};
 
 /// Recorder capturing entered instrumentation point names.
@@ -61,7 +72,7 @@ where
     P: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort,
 {
-    let mut session = P::Session::from((adapter, consumer, storage));
+    let mut session = P::Session::from((adapter, GoSessionState { consumer, storage }));
     session.open_tree(file, source)
 }
 
@@ -124,20 +135,6 @@ impl<'a, T> From<(&'a mut FactsConsumer, &'a T)> for FactsWalk<'a, T> {
     }
 }
 
-struct NoopLexicalWalk;
-
-impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
-    fn from((_consumer, _lexical): (&'a mut C, &'a L)) -> Self {
-        Self
-    }
-}
-
-impl TreeWalkServicePort for NoopLexicalWalk {
-    fn run(&mut self) -> Result<(), WalkError> {
-        Ok(())
-    }
-}
-
 impl TreeConsumerServicePort for FactsConsumer {
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
@@ -177,14 +174,12 @@ where
     T: SyntaxTreeServicePort,
 {
     let name = tree.fact(node, SyntaxProperty::StaticName)?;
-    let name_bytes = tree.with_fact_bytes(node, SyntaxProperty::StaticName, <[u8]>::to_vec)?;
+    let name_fact = tree.fact_bytes(node, SyntaxProperty::StaticName)?;
     if let SyntaxValue::Text(text) = &name {
-        assert_eq!(
-            name_bytes,
-            ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch::Found(
-                text.as_bytes().to_vec()
-            )
-        );
+        let SyntaxFactBytesView::Bytes(name_bytes) = SyntaxFactBytesView::from(&name_fact) else {
+            panic!("expected StaticName fact_bytes");
+        };
+        assert_eq!(<&[u8]>::from(name_bytes), text.as_bytes());
     }
     let access = tree.fact(node, SyntaxProperty::BindingAccess)?;
     let reads = tree.fact(node, SyntaxProperty::BindingReads)?;
@@ -254,14 +249,19 @@ where
     T: SyntaxTreeServicePort,
 {
     if kind == syntax_types::kind_bits(Kind::Node(Node::SelectorExpression)) {
-        use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
         let qn = tree.fact(node, SyntaxProperty::QualifiedName)?;
-        let qn_bytes = tree.with_fact_bytes(node, SyntaxProperty::QualifiedName, <[u8]>::to_vec)?;
+        let qn_fact = tree.fact_bytes(node, SyntaxProperty::QualifiedName)?;
         if qn == SyntaxValue::Text("fmt.Sprintf".into()) {
-            assert_eq!(qn_bytes, FactBytesMatch::Found(b"fmt.Sprintf".to_vec()));
+            let SyntaxFactBytesView::Bytes(qn_bytes) = SyntaxFactBytesView::from(&qn_fact) else {
+                panic!("expected QualifiedName fact_bytes");
+            };
+            assert_eq!(<&[u8]>::from(qn_bytes), b"fmt.Sprintf");
             checks.qualified_fmt += 1;
         } else if qn == SyntaxValue::Absent {
-            assert_eq!(qn_bytes, FactBytesMatch::Absent);
+            assert_eq!(
+                SyntaxFactBytesView::from(&qn_fact),
+                SyntaxFactBytesView::Absent
+            );
             checks.shadowed_fmt += 1;
         } else {
             // Other selector expressions.
@@ -270,34 +270,31 @@ where
         if tree.fact(node, SyntaxProperty::QualifiedName)?
             == SyntaxValue::Text("context.Context".into())
         {
-            assert_eq!(
-                tree.with_fact_bytes(node, SyntaxProperty::QualifiedName, <[u8]>::to_vec)?,
-                ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch::Found(
-                    b"context.Context".to_vec()
-                )
-            );
+            let ctx_fact = tree.fact_bytes(node, SyntaxProperty::QualifiedName)?;
+            let SyntaxFactBytesView::Bytes(ctx_bytes) = SyntaxFactBytesView::from(&ctx_fact) else {
+                panic!("expected context.Context fact_bytes");
+            };
+            assert_eq!(<&[u8]>::from(ctx_bytes), b"context.Context");
             checks.ctx_type += 1;
         }
     } else if kind == syntax_types::kind_bits(Kind::Node(Node::InterpretedStringLiteral)) {
         if tree.fact(node, SyntaxProperty::StringDecoded)?
             == SyntaxValue::Text("hello\nworld".into())
         {
-            assert_eq!(
-                tree.with_fact_bytes(node, SyntaxProperty::StringDecoded, <[u8]>::to_vec)?,
-                ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch::Found(
-                    b"hello\nworld".to_vec()
-                )
-            );
+            let str_fact = tree.fact_bytes(node, SyntaxProperty::StringDecoded)?;
+            let SyntaxFactBytesView::Bytes(str_bytes) = SyntaxFactBytesView::from(&str_fact) else {
+                panic!("expected StringDecoded fact_bytes");
+            };
+            assert_eq!(<&[u8]>::from(str_bytes), b"hello\nworld");
             checks.decoded_string += 1;
         }
     } else if kind == syntax_types::kind_bits(Kind::Node(Node::IntLiteral)) {
         if tree.fact(node, SyntaxProperty::NumericValue)? == SyntaxValue::Number(1_i64.into()) {
-            assert_eq!(
-                tree.with_fact_bytes(node, SyntaxProperty::NumericDigits, <[u8]>::to_vec)?,
-                ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch::Found(
-                    b"1".to_vec()
-                )
-            );
+            let num_fact = tree.fact_bytes(node, SyntaxProperty::NumericDigits)?;
+            let SyntaxFactBytesView::Bytes(num_bytes) = SyntaxFactBytesView::from(&num_fact) else {
+                panic!("expected NumericDigits fact_bytes");
+            };
+            assert_eq!(<&[u8]>::from(num_bytes), b"1");
             checks.int_one += 1;
         }
     } else if kind == syntax_types::kind_bits(Kind::Node(Node::AssignmentStatement)) {
@@ -331,13 +328,9 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for FactsWalk<'_, T> {
         assert!(visitor.ancestor_enters > 0);
         assert!(visitor.leaf_visits > 0);
         let masks = self.1.token_kind_masks();
+        assert_eq!(masks.availability, MaskAvailability::Supported);
         assert_eq!(
-            masks.availability,
-            ryo_language::walk::concepts::syntax_tree::schema::MaskAvailability::Supported
-        );
-        let mask = masks.present;
-        assert_eq!(
-            mask[syntax_types::kind_bits(Kind::Token(Token::AddAssign))],
+            masks.present[syntax_types::kind_bits(Kind::Token(Token::AddAssign))],
             Flag::Raised
         );
         assert_eq!(
@@ -430,12 +423,74 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DormancyWalk<'_, T> {
     }
 }
 
+/// Consumer checking `fs[i]()` emits `IndexExpression` and value reads on both `fs` and `i`.
+struct IndexCallCheck {
+    fs_reads: i64,
+    i_reads: i64,
+    saw_index_expr: bool,
+}
+
+struct IndexCallWalk<'a, T>(&'a mut IndexCallCheck, &'a T);
+
+impl<'a, T> From<(&'a mut IndexCallCheck, &'a T)> for IndexCallWalk<'a, T> {
+    fn from((check, tree): (&'a mut IndexCallCheck, &'a T)) -> Self {
+        Self(check, tree)
+    }
+}
+
+impl TreeConsumerServicePort for IndexCallCheck {
+    fn finish_unreported(&mut self) {}
+    fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
+    type Walk<'a, T: SyntaxTreeServicePort + 'a>
+        = IndexCallWalk<'a, T>
+    where
+        Self: 'a;
+    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
+        = NoopLexicalWalk
+    where
+        Self: 'a;
+}
+
+impl<T: SyntaxTreeServicePort> TreeWalkServicePort for IndexCallWalk<'_, T> {
+    fn run(&mut self) -> Result<(), WalkError> {
+        let ident_kind = syntax_types::kind_bits(Kind::Node(Node::Identifier));
+        let index_kind = syntax_types::kind_bits(Kind::Node(Node::IndexExpression));
+        let mut stack = vec![self.1.root()];
+        let mut children = Vec::new();
+        while let Some(node) = stack.pop() {
+            let facts = self.1.node(node);
+            if facts.kind == index_kind {
+                self.0.saw_index_expr = true;
+            }
+            if facts.kind == ident_kind
+                && let SyntaxValue::Text(name) = self.1.fact(node, SyntaxProperty::StaticName)?
+                && self.1.fact(node, SyntaxProperty::BindingAccess)?
+                    == SyntaxValue::BindingAccess(BindingAccess::Read)
+            {
+                if name == "fs" {
+                    self.0.fs_reads += 1_i64;
+                } else if name == "i" {
+                    self.0.i_reads += 1_i64;
+                } else {
+                    // Other identifier.
+                }
+            }
+            children.clear();
+            self.1.children(node, &mut children);
+            for child in children.iter().rev().copied() {
+                stack.push(child);
+            }
+        }
+        Ok(())
+    }
+}
+
 type Input = fn() -> Result<&'static str, WalkError>;
 type Value = &'static str;
 type Failure = WalkError;
 
 /// Construct a Go outbound adapter wired to native zero-copy bindings.
-fn make_adapter<I>(instruments: I) -> impl SyntaxTreeOutboundPort + Clone
+fn make_adapter<I>(instruments: I) -> impl SyntaxTreeOutboundPort<Storage = TsGoStorage> + Clone
 where
     I: Instruments,
 {
@@ -513,6 +568,81 @@ fn run_lazy_dormancy() -> Result<&'static str, WalkError> {
     Ok("dormant")
 }
 
+fn run_capabilities_static_names() -> Result<&'static str, WalkError> {
+    let provider = crate::factory::new(QuietKit);
+    assert_eq!(
+        provider.capabilities().static_name_raw_bytes,
+        RawNameNormalization::VerbatimOrBackslashEscaped
+    );
+    Ok("caps_ok")
+}
+
+fn run_invalid_node_lookup_panics() -> Result<&'static str, WalkError> {
+    let src = "package p\n";
+    let mut parser_storage = GoParserStorage::empty();
+    let summary = {
+        parser_storage
+            .parse(ParserSource::from(src))
+            .expect("parse valid Go source")
+            .extra
+    };
+    let flat_tree = parser_storage.tree().expect("valid flat tree");
+    let nodes = flat_tree.as_slice();
+    let root_node = nodes[0];
+    let kit = QuietKit;
+    let mut bindings = super::passes::bindings_scope::new_bindings_buf();
+    let mut comments = Vec::new();
+    let tree = TsGoTreeService::from(TsGoTreeInput {
+        nodes,
+        root_node,
+        parents: parser_storage.parents(),
+        operators: parser_storage.operators(),
+        tokens: parser_storage.tokens(),
+        token_kinds: schemas::build_token_mask(summary),
+        source: SourceText(src),
+        instruments: &kit,
+        bindings: &mut bindings,
+        comments: &mut comments,
+    });
+    let outcome = panic::catch_unwind(AssertUnwindSafe(|| tree.node(GoNode(999_999_u32))));
+    let Err(payload) = outcome else {
+        panic!("out-of-bounds GoNode lookup must panic");
+    };
+    let msg = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied())
+        .unwrap_or("");
+    assert!(
+        msg.contains("invalid GoNode index 999999"),
+        "unexpected panic message: {msg}"
+    );
+    Ok("panicked_loudly")
+}
+
+fn run_index_call_value_reads() -> Result<&'static str, WalkError> {
+    let src = "package p\nfunc f(fs []func(), i int) { fs[i]() }\n";
+    let adapter = make_adapter(QuietKit);
+    let mut storage = adapter.storage();
+    let mut check = IndexCallCheck {
+        fs_reads: 0_i64,
+        i_reads: 0_i64,
+        saw_index_expr: false,
+    };
+    let status = open_outbound(
+        &adapter,
+        &mut check,
+        &mut storage,
+        NameText::from("index_call.go"),
+        ByteSlice::from(src.as_bytes()),
+    )?;
+    assert_eq!(status, SyntaxAcceptance::Accepted);
+    assert!(check.saw_index_expr, "fs[i]() must emit IndexExpression");
+    assert_eq!(check.fs_reads, 1_i64, "fs must have 1 value Read");
+    assert_eq!(check.i_reads, 1_i64, "i must have 1 value Read");
+    Ok("index_call_ok")
+}
+
 fn run_syntax_error() -> Result<&'static str, WalkError> {
     let adapter = make_adapter(QuietKit);
     let mut storage = adapter.storage();
@@ -548,6 +678,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value("dormant"),
     },
     Case {
+        name: CaseName("capabilities_declare_verbatim_or_backslash_escaped_static_names"),
+        word: Word::Succeeds,
+        input: || run_capabilities_static_names,
+        expect: Expect::Value("caps_ok"),
+    },
+    Case {
+        name: CaseName("r6_20_invalid_go_node_lookup_panics_instead_of_fabricating_source_file"),
+        word: Word::Succeeds,
+        input: || run_invalid_node_lookup_panics,
+        expect: Expect::Value("panicked_loudly"),
+    },
+    Case {
+        name: CaseName("r6_18_index_call_records_value_binding_reads_on_callee_and_index"),
+        word: Word::Succeeds,
+        input: || run_index_call_value_reads,
+        expect: Expect::Value("index_call_ok"),
+    },
+    Case {
         name: CaseName("rejects_malformed_go_syntax"),
         word: Word::Refuses,
         input: || run_syntax_error,
@@ -568,136 +716,4 @@ fn succeeds() {
 #[test]
 fn refuses() {
     cases::run(CASES, Word::Refuses, subject);
-}
-
-#[test]
-fn capabilities_declare_verbatim_or_backslash_escaped_static_names() {
-    use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-        RawNameNormalization, SyntaxTreeProviderServicePort as _,
-    };
-
-    let provider = crate::factory::new(QuietKit);
-    assert_eq!(
-        provider.capabilities().static_name_raw_bytes,
-        RawNameNormalization::VerbatimOrBackslashEscaped
-    );
-}
-
-#[test]
-#[should_panic(expected = "invalid GoNode index 999999")]
-fn r6_20_invalid_go_node_lookup_fails_loudly_instead_of_fabricating_source_file() {
-    use super::adapter::{SyntaxTreeTsGoAdapter, TsGoTreeService};
-    use super::schemas;
-    use super::types::{GoNode, SourceText, TsGoTreeInput};
-    use ryo_parser::{ParserSessionServicePort as _, ParserSource};
-    use ryo_parser_go::{GoParser, GoParserSession};
-
-    let src = "package p\n";
-    let mut storage = SyntaxTreeTsGoAdapter::new(QuietKit).storage();
-    let summary = {
-        let mut session = GoParserSession::from((&GoParser, &mut storage.parser));
-        let parsed = session
-            .parse(ParserSource::from(src))
-            .expect("parse valid Go source");
-        parsed.extra
-    };
-    let flat_tree = storage.parser.tree().expect("valid flat tree");
-    let nodes = flat_tree.as_slice();
-    let root_node = nodes[0];
-    let kit = QuietKit;
-    let tree = TsGoTreeService::from(TsGoTreeInput {
-        nodes,
-        root_node,
-        parents: storage.parser.parents(),
-        operators: storage.parser.operators(),
-        tokens: storage.parser.tokens(),
-        token_kinds: schemas::build_token_mask(summary),
-        source: SourceText(src),
-        instruments: &kit,
-        bindings: &mut storage.bindings,
-        comments: &mut storage.comments,
-    });
-    let _facts = tree.node(GoNode(999_999_u32));
-}
-
-#[test]
-fn r6_18_index_call_records_value_binding_reads_on_callee_and_index() {
-    struct IndexCallCheck {
-        fs_reads: i64,
-        i_reads: i64,
-        saw_index_expr: bool,
-    }
-    struct IndexCallWalk<'a, T>(&'a mut IndexCallCheck, &'a T);
-    impl<'a, T> From<(&'a mut IndexCallCheck, &'a T)> for IndexCallWalk<'a, T> {
-        fn from((check, tree): (&'a mut IndexCallCheck, &'a T)) -> Self {
-            Self(check, tree)
-        }
-    }
-    impl TreeConsumerServicePort for IndexCallCheck {
-        fn finish_unreported(&mut self) {}
-        fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
-        type Walk<'a, T: SyntaxTreeServicePort + 'a>
-            = IndexCallWalk<'a, T>
-        where
-            Self: 'a;
-        type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
-            = NoopLexicalWalk
-        where
-            Self: 'a;
-    }
-    impl<T: SyntaxTreeServicePort> TreeWalkServicePort for IndexCallWalk<'_, T> {
-        fn run(&mut self) -> Result<(), WalkError> {
-            let ident_kind = syntax_types::kind_bits(Kind::Node(Node::Identifier));
-            let index_kind = syntax_types::kind_bits(Kind::Node(Node::IndexExpression));
-            let mut stack = vec![self.1.root()];
-            let mut children = Vec::new();
-            while let Some(node) = stack.pop() {
-                let facts = self.1.node(node);
-                if facts.kind == index_kind {
-                    self.0.saw_index_expr = true;
-                }
-                if facts.kind == ident_kind
-                    && let SyntaxValue::Text(name) =
-                        self.1.fact(node, SyntaxProperty::StaticName)?
-                    && self.1.fact(node, SyntaxProperty::BindingAccess)?
-                        == SyntaxValue::BindingAccess(BindingAccess::Read)
-                {
-                    if name == "fs" {
-                        self.0.fs_reads += 1_i64;
-                    } else if name == "i" {
-                        self.0.i_reads += 1_i64;
-                    } else {
-                        // Other identifier.
-                    }
-                }
-                children.clear();
-                self.1.children(node, &mut children);
-                for child in children.iter().rev().copied() {
-                    stack.push(child);
-                }
-            }
-            Ok(())
-        }
-    }
-
-    let src = "package p\nfunc f(fs []func(), i int) { fs[i]() }\n";
-    let adapter = make_adapter(QuietKit);
-    let mut storage = adapter.storage();
-    let mut check = IndexCallCheck {
-        fs_reads: 0_i64,
-        i_reads: 0_i64,
-        saw_index_expr: false,
-    };
-    let status = open_outbound(
-        &adapter,
-        &mut check,
-        &mut storage,
-        NameText::from("index_call.go"),
-        ByteSlice::from(src.as_bytes()),
-    )
-    .expect("parse index call");
-    assert_eq!(status, SyntaxAcceptance::Accepted);
-    assert!(check.saw_index_expr, "fs[i]() must emit IndexExpression");
-    assert_eq!(check.fs_reads, 1_i64, "fs must have 1 value Read");
-    assert_eq!(check.i_reads, 1_i64, "i must have 1 value Read");
 }

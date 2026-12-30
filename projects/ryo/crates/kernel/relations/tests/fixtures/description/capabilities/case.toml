@@ -1,0 +1,26 @@
+format = 1
+corpus = "Description capability contract"
+corpus_revision = "915984f09179b52b8eba8992e378960f2b9e8efe"
+engine_revision = "915984f09179b52b8eba8992e378960f2b9e8efe"
+workload = "Single capability mask and field multiplicity lookup."
+producer = "Handwritten capability fixture."
+
+[[files]]
+path = "capabilities.txt"
+roles = ["input", "expected"]
+sha256 = "8eb5b1ec9cbfb103ab4166952d3a849b11a3169baf36ea9f0ecd85f0d8dc2284"
+
+[components]
+"relations.description" = "src/description/service.rs"
+
+[operations]
+"relations.description" = 1
+
+[expected_outputs]
+"relations.description" = ["capabilities"]
+
+[[points]]
+operation = "relations.description"
+point = "ryo_relations::description::service"
+calls = 2
+counts = {}

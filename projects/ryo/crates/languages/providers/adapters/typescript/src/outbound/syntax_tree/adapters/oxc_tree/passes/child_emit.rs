@@ -1,10 +1,11 @@
 //! Shared zero-copy `ESTree` child-emission primitives over plain `ChildCollector` buffers.
 
-use super::super::constants::{IMPORT_META, IMPORT_OPTIONS_KEY, NEW_TARGET};
+use super::super::constants::{IMPORT_META_LENS, IMPORT_OPTIONS_KEY, NEW_TARGET_LENS};
 use super::super::schemas;
 use super::super::types::{
-    ChildCollector, DeferredFacts, FieldFilter, InterestFilter, LexicalContext, ListIndex, ListLen,
-    MetaKind, NodeForm, OptionalNode, OxcKind, OxcNode, ParentContext, PrevSibling, TagBits,
+    ChildCollector, ChildSink, DeferredFacts, FieldFilter, InterestFilter, LexicalContext,
+    ListIndex, ListLen, MetaKind, NodeForm, OptionalNode, OxcKind, OxcNode, ParentContext,
+    PrevSibling, TagBits, WalkFrame,
 };
 use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
@@ -85,28 +86,9 @@ pub(super) const fn list_sib_edges(
     }
 }
 
-/// Monomorphized zero-alloc child sink (vector collection or direct iterative preorder walk).
-pub(in super::super) trait NodeSink<'ast> {
-    /// Accept one fully classified `ESTree` child node.
-    fn accept(&mut self, node: OxcNode<'ast>);
-
-    /// Accept one `ESTree` child node paired with its pre-evaluated `NodeInterest`.
-    #[inline]
-    fn accept_classified(&mut self, node: OxcNode<'ast>, _: NodeInterest) {
-        self.accept(node);
-    }
-}
-
-impl<'ast> NodeSink<'ast> for Vec<OxcNode<'ast>> {
-    #[inline]
-    fn accept(&mut self, node: OxcNode<'ast>) {
-        self.push(node);
-    }
-}
-
 /// Whether `collector` wants children occupying `field`.
 #[inline]
-pub(super) fn wants<S>(collector: &ChildCollector<'_, S>, field: Field) -> Flag {
+pub(super) fn wants(collector: &ChildCollector<'_, '_>, field: Field) -> Flag {
     match collector.wanted {
         FieldFilter::All => Flag::Raised,
         FieldFilter::Only(wanted) if FieldCode::from(field) == wanted => Flag::Raised,
@@ -116,7 +98,7 @@ pub(super) fn wants<S>(collector: &ChildCollector<'_, S>, field: Field) -> Flag 
 
 /// Lookup engine `NodeInterest` for `node` under `collector.interest`.
 #[inline]
-pub(super) fn interest_of<S>(collector: &ChildCollector<'_, S>, node: Node) -> NodeInterest {
+pub(super) fn interest_of(collector: &ChildCollector<'_, '_>, node: Node) -> NodeInterest {
     match collector.interest {
         InterestFilter::All => NodeInterest::Visit,
         InterestFilter::Table(table) => {
@@ -129,35 +111,9 @@ pub(super) fn interest_of<S>(collector: &ChildCollector<'_, S>, node: Node) -> N
     }
 }
 
-/// Push one `OxcNode` with pre-evaluated `NodeInterest` into `collector` if it passes the field filter.
-#[inline]
-fn push_item_classified<'ast, S>(
-    collector: &mut ChildCollector<'_, S>,
-    mut node: OxcNode<'ast>,
-    interest: NodeInterest,
-) where
-    S: NodeSink<'ast>,
-{
-    let accepted = match collector.wanted {
-        FieldFilter::All => Flag::Raised,
-        FieldFilter::Only(wanted) if node.field == wanted => Flag::Raised,
-        FieldFilter::Only(_) => Flag::Lowered,
-    };
-    if accepted == Flag::Raised {
-        if collector.parent_ctx != ParentContext::Normal {
-            node.context = refined_child_context(collector.parent_ctx, node.kind, node.context);
-        }
-        node.sib_edges = collector.sib_edges;
-        collector.out.accept_classified(node, interest);
-    }
-}
-
 /// Push one `OxcNode` into `collector` if it passes the field and interest filters.
 #[inline]
-pub(super) fn push_item<'ast, S>(collector: &mut ChildCollector<'_, S>, node: OxcNode<'ast>)
-where
-    S: NodeSink<'ast>,
-{
+pub(super) fn push_item<'ast>(collector: &mut ChildCollector<'_, 'ast>, node: OxcNode<'ast>) {
     let interest = if collector.wanted == FieldFilter::All {
         let interest = interest_of(collector, node.node);
         if interest == NodeInterest::SkipSubtree
@@ -169,7 +125,7 @@ where
     } else {
         NodeInterest::Visit
     };
-    push_item_classified(collector, node, interest);
+    collector.accept_classified(node, interest);
 }
 
 /// Whether a native `AstKind` is guaranteed to have zero direct child productions.
@@ -216,6 +172,25 @@ pub(super) const fn is_native_leaf(kind: AstKind<'_>) -> Flag {
     }
 }
 
+/// Build a temporary `OxcNode` wrapper for traversing a live `AstKind`.
+pub(super) fn wrap_ast_node(kind: AstKind<'_>) -> OxcNode<'_> {
+    let node = match schemas::map_node_kind(kind) {
+        NodeForm::Emit(emitted) => emitted,
+        NodeForm::Transparent => Node::Identifier,
+    };
+    OxcNode {
+        kind: OxcKind::Native(kind),
+        node,
+        field: FieldCode::from(Field::None),
+        span: schemas::byte_span(kind.span()),
+        tag_raw: TagBits(u16::MAX),
+        context: LexicalContext::Normal,
+        leaf: Flag::Lowered,
+        sib_edges: SiblingEdges::Both,
+        facts_state: DeferredFacts::Materialized,
+    }
+}
+
 /// Construct a native `OxcNode` directly for single-child lookups.
 #[inline]
 pub(super) fn make_native(kind: AstKind<'_>, field: Field, len: Offset) -> OptionalNode<'_> {
@@ -247,14 +222,12 @@ pub(super) fn make_native(kind: AstKind<'_>, field: Field, len: Offset) -> Optio
 
 /// Push one native `AstKind` child with its exact `ESTree` field and span.
 #[inline]
-pub(super) fn push_native<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_native<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     kind: AstKind<'ast>,
     field: Field,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     if wants(out, field) == Flag::Lowered {
         return;
     }
@@ -299,8 +272,7 @@ pub(super) fn push_native<'ast, S>(
             DeferredFacts::Deferred,
         )
     };
-    push_item_classified(
-        out,
+    out.accept_classified(
         OxcNode {
             kind: oxc_kind,
             node,
@@ -318,13 +290,11 @@ pub(super) fn push_native<'ast, S>(
 
 /// Push one `JSXIdentifier` override child.
 #[inline]
-pub(super) fn push_jsx_ident<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_jsx_ident<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     kind: AstKind<'ast>,
     field: Field,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     push_item(
         out,
         OxcNode {
@@ -343,10 +313,7 @@ pub(super) fn push_jsx_ident<'ast, S>(
 
 /// Push a synthetic `Identifier` child (`import`/`meta`, `new`/`target`, or `global`).
 #[inline]
-pub(super) fn push_synth<'ast, S>(out: &mut ChildCollector<'_, S>, span: Span, field: Field)
-where
-    S: NodeSink<'ast>,
-{
+pub(super) fn push_synth(out: &mut ChildCollector<'_, '_>, span: Span, field: Field) {
     push_item(
         out,
         OxcNode {
@@ -364,16 +331,11 @@ where
 }
 
 /// Push the two synthetic identifiers of `import.meta` or `new.target`.
-pub(super) fn push_meta<'ast, S>(out: &mut ChildCollector<'_, S>, span: Span, meta: MetaKind)
-where
-    S: NodeSink<'ast>,
-{
-    let words = match meta {
-        MetaKind::ImportMeta => IMPORT_META,
-        MetaKind::NewTarget => NEW_TARGET,
+pub(super) fn push_meta(out: &mut ChildCollector<'_, '_>, span: Span, meta: MetaKind) {
+    let [first, last] = match meta {
+        MetaKind::ImportMeta => IMPORT_META_LENS,
+        MetaKind::NewTarget => NEW_TARGET_LENS,
     };
-    let first = u32::try_from(words[0].len()).unwrap_or(0);
-    let last = u32::try_from(words[1].len()).unwrap_or(0);
     push_synth(out, Span::new(span.start, span.start + first), Field::Meta);
     push_synth(out, Span::new(span.end - last, span.end), Field::Property);
 }
@@ -386,18 +348,54 @@ pub(super) fn source_order(left: Span, right: Span) -> Ordering {
         .then_with(|| right.end.cmp(&left.end))
 }
 
-impl<'ast, S> ChildCollector<'_, S>
-where
-    S: NodeSink<'ast>,
-{
+impl<'ast> ChildCollector<'_, 'ast> {
+    /// Accept one classified `OxcNode` into the underlying concrete sink if it passes the field filter.
+    #[inline]
+    pub(super) fn accept_classified(&mut self, mut node: OxcNode<'ast>, interest: NodeInterest) {
+        let accepted = match self.wanted {
+            FieldFilter::All => Flag::Raised,
+            FieldFilter::Only(wanted) if node.field == wanted => Flag::Raised,
+            FieldFilter::Only(_) => Flag::Lowered,
+        };
+        if accepted == Flag::Lowered {
+            return;
+        }
+        if self.parent_ctx != ParentContext::Normal {
+            node.context = refined_child_context(self.parent_ctx, node.kind, node.context);
+        }
+        node.sib_edges = self.sib_edges;
+        match &mut self.out {
+            ChildSink::Nodes(nodes) => nodes.push(node),
+            ChildSink::Frames(frames) => match interest {
+                NodeInterest::SkipSubtree => {}
+                NodeInterest::DescendOnly => {
+                    if node.leaf == Flag::Lowered {
+                        frames.push(WalkFrame::Descend(node));
+                    }
+                }
+                NodeInterest::AncestorsOnly => {
+                    if node.leaf == Flag::Lowered {
+                        let kind = syntax_types::kind_bits(Kind::Node(node.node));
+                        frames.push(WalkFrame::EnterAncestor { node, kind });
+                    }
+                }
+                NodeInterest::Visit if node.leaf == Flag::Raised => {
+                    frames.push(WalkFrame::VisitLeaf(node));
+                }
+                NodeInterest::Visit => {
+                    frames.push(WalkFrame::EnterBranch(node));
+                }
+            },
+        }
+    }
+
     /// Push a fast-path leaf expression node without running full `map_node_kind`/`operator_tag`.
     #[inline]
     fn push_fast_leaf(&mut self, kind: AstKind<'ast>, node: Node, field: FieldCode, span: Span) {
         if self.wanted == FieldFilter::All && interest_of(self, node) != NodeInterest::Visit {
             return;
         }
-        push_item_classified(
-            self,
+        self.accept_classified(
             OxcNode {
                 kind: OxcKind::Native(kind),
                 node,
@@ -425,8 +423,7 @@ where
         } else {
             NodeInterest::Visit
         };
-        push_item_classified(
-            self,
+        self.accept_classified(
             OxcNode {
                 kind: OxcKind::Native(kind),
                 node,
@@ -537,14 +534,12 @@ where
 
 /// Push an unwrapped `Expression` child.
 #[inline]
-pub(super) fn push_expr<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_expr<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     expr: &'ast Expression<'ast>,
     field: Field,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     if wants(out, field) == Flag::Lowered {
         return;
     }
@@ -557,14 +552,12 @@ pub(super) fn push_expr<'ast, S>(
 }
 
 /// Push a call/new `Argument`.
-pub(super) fn push_arg<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_arg<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     arg: &'ast Argument<'ast>,
     field: Field,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     match arg {
         Argument::SpreadElement(spread) => {
             push_native(out, AstKind::SpreadElement(spread), field, len);
@@ -574,14 +567,12 @@ pub(super) fn push_arg<'ast, S>(
 }
 
 /// Push a `PropertyKey` child.
-pub(super) fn push_prop_key<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_prop_key<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     key: &'ast PropertyKey<'ast>,
     field: Field,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     if wants(out, field) == Flag::Lowered {
         return;
     }

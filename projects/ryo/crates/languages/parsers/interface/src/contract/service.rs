@@ -5,10 +5,8 @@ use super::constants::{
     DEEP_NESTING_DEPTH, RESILIENCE_INPUTS, SHALLOW_NESTING_DEPTH, STACK_PROBE_BYTES,
 };
 use super::errors::ContractError;
-use super::types::{ContractVerifier, NestingDepth, ParserContractSamples, StackByteBudget};
-use crate::parser::interface::{
-    ParserServicePort, ParserSessionServicePort as _, ParserStorageServicePort as _,
-};
+use super::types::{ContractVerifier, ParserContractSamples, ProbeNestingDepth, StackByteBudget};
+use crate::parser::interface::{ParserServicePort, ParserSessionServicePort as _};
 use crate::tree::constants as tree_constants;
 use crate::tree::errors::ParseError;
 use crate::tree::schema::{DEFAULT_WALK_STACK_CAPACITY, NodeIndex, SourceOffset};
@@ -112,19 +110,19 @@ where
         self.verify_resilience()?;
         self.probe_deep_valid(
             samples.deep_valid_250,
-            NestingDepth::from(SHALLOW_NESTING_DEPTH),
+            ProbeNestingDepth::from(SHALLOW_NESTING_DEPTH),
         )?;
         self.probe_deep_valid(
             samples.deep_valid_1000,
-            NestingDepth::from(DEEP_NESTING_DEPTH),
+            ProbeNestingDepth::from(DEEP_NESTING_DEPTH),
         )?;
         self.probe_deep_unclosed(
             samples.deep_unclosed_250,
-            NestingDepth::from(SHALLOW_NESTING_DEPTH),
+            ProbeNestingDepth::from(SHALLOW_NESTING_DEPTH),
         )?;
         self.probe_deep_unclosed(
             samples.deep_unclosed_1000,
-            NestingDepth::from(DEEP_NESTING_DEPTH),
+            ProbeNestingDepth::from(DEEP_NESTING_DEPTH),
         )?;
         self.verify_bounded_storage_reuse(samples)
     }
@@ -142,9 +140,9 @@ where
             Vec::with_capacity(DEFAULT_WALK_STACK_CAPACITY);
 
         for (sample_index, &source) in samples.valid_samples.iter().enumerate() {
-            storage.reset_storage();
             {
                 let mut session = P::Session::from((self.parser, &mut storage));
+                session.reset_storage();
                 let first_parsed = match session.parse(source) {
                     Ok(parsed) => parsed,
                     Err(error) => {
@@ -164,8 +162,8 @@ where
                 snapshot.extend_from_slice(first_parsed.tree.as_slice());
             }
 
-            storage.reset_storage();
             let mut session = P::Session::from((self.parser, &mut storage));
+            session.reset_storage();
             let second_parsed = match session.parse(source) {
                 Ok(parsed) => parsed,
                 Err(error) => {
@@ -207,8 +205,8 @@ where
     ) -> Result<(), ContractError> {
         let mut storage = self.parser.storage();
         for (sample_index, &source) in samples.malformed_samples.iter().enumerate() {
-            storage.reset_storage();
             let mut session = P::Session::from((self.parser, &mut storage));
+            session.reset_storage();
             match session.parse(source) {
                 Ok(_) => return Err(ContractError::MalformedSampleAccepted { sample_index }),
                 Err(error) => validate_syntax_error(NodeCount::from(sample_index), error, source)?,
@@ -223,8 +221,8 @@ where
         for (case_index, &raw) in RESILIENCE_INPUTS.iter().enumerate() {
             let source = ParserSource::from(raw);
             let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
-                storage.reset_storage();
                 let mut session = P::Session::from((self.parser, &mut storage));
+                session.reset_storage();
                 match session.parse(source) {
                     Ok(parsed) => match validation::validate_flat_tree(parsed.tree, source) {
                         Ok(()) => Ok(()),
@@ -248,7 +246,7 @@ where
     fn probe_deep_valid(
         &self,
         source: ParserSource<'_>,
-        depth: NestingDepth,
+        depth: ProbeNestingDepth,
     ) -> Result<(), ContractError> {
         let budget = StackByteBudget::from(STACK_PROBE_BYTES);
         connections::run_on_bounded_stack(budget, depth, || {
@@ -271,7 +269,7 @@ where
                     });
                 }
             }
-            storage.reset_storage();
+            P::Session::from((self.parser, &mut storage)).reset_storage();
             Ok(())
         })
     }
@@ -280,7 +278,7 @@ where
     fn probe_deep_unclosed(
         &self,
         source: ParserSource<'_>,
-        depth: NestingDepth,
+        depth: ProbeNestingDepth,
     ) -> Result<(), ContractError> {
         let budget = StackByteBudget::from(STACK_PROBE_BYTES);
         connections::run_on_bounded_stack(budget, depth, || {
@@ -298,7 +296,7 @@ where
                     }
                 }
             }
-            storage.reset_storage();
+            P::Session::from((self.parser, &mut storage)).reset_storage();
             Ok(())
         })
     }
@@ -328,8 +326,11 @@ where
                 });
             }
         }
-        storage.reset_storage();
-        let retained_after_huge = storage.retained_capacity();
+        let retained_after_huge = {
+            let mut session = P::Session::from((self.parser, &mut storage));
+            session.reset_storage();
+            session.retained_capacity()
+        };
         if retained_after_huge > samples.max_retained_capacity {
             return Err(ContractError::UnboundedStorageRetention {
                 retained: retained_after_huge,
@@ -357,8 +358,11 @@ where
                 });
             }
         }
-        storage.reset_storage();
-        let retained_after_small = storage.retained_capacity();
+        let retained_after_small = {
+            let mut session = P::Session::from((self.parser, &mut storage));
+            session.reset_storage();
+            session.retained_capacity()
+        };
         if retained_after_small > samples.max_retained_capacity {
             return Err(ContractError::UnboundedStorageRetention {
                 retained: retained_after_small,

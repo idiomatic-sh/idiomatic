@@ -1,64 +1,74 @@
-//! Request, fingerprint, streaming delivery, diagnostic, and report data types for batch execution.
+//! Public request, compiled pack, streaming delivery, multi-file, and report data contracts.
 
-use super::constants::QUERY_RUN_POINT;
+use super::constants::{QUERY_COMPILE_POINT, QUERY_MULTI_POINT, QUERY_RUN_POINT};
 use instrumentation::PointName;
-use ryo_language::{ByteSpan, Count, Flag, SyntaxAcceptance};
-use ryo_operators::direct_match::schema::{
-    DirectHit, DirectProgram, ExecutionProfile, ProfileSink, ScreenMode,
+use ryo_language::{ByteSpan, Flag, SyntaxAcceptance};
+use ryo_operators::compare::schema::{CompareHit, CompareProgram, ExtractProgram, RelationSet};
+use ryo_operators::direct_match::schema::{DirectHit, DirectProgram};
+use ryo_plan::compare_plan::types::{
+    CompareCellType, ComparePlan, ExtractPlan, ParameterBindings, QueryPlan,
 };
-use sha2::{Digest as _, Sha256};
+use ryo_plan::pattern_plan::types::MatchPlan;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
-/// Domain-separated SHA-256 fingerprint derived internally from a sealed compiled executable.
+/// Domain-separated SHA-256 fingerprint derived internally from a compiled executable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ProgramFingerprint([u8; 32]);
+pub struct ProgramFingerprint(pub [u8; 32]);
 
-impl ProgramFingerprint {
-    /// Wrap a derived SHA-256 digest computed internally from a sealed compiled executable.
-    pub(super) const fn from_digest(digest: [u8; 32]) -> Self {
-        Self(digest)
-    }
+/// Count of compiled rules enforced during warm-cache validation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PackRuleCount(pub usize);
 
-    /// Borrow the 32-byte fingerprint digest.
-    #[must_use]
-    pub const fn as_bytes(&self) -> &[u8; 32] {
-        &self.0
-    }
-
-    /// Derive a domain-separated fingerprint incorporating `mode` so `Screened` and `Diagnosed`
-    /// warm-cache files never collide.
-    #[must_use]
-    pub(super) fn for_screen_mode(self, mode: ScreenMode) -> Self {
-        match mode {
-            ScreenMode::Screened => self,
-            ScreenMode::Diagnosed => {
-                let mut hasher = Sha256::new();
-                hasher.update(self.0);
-                hasher.update(b"\x01diagnosed");
-                let digest: [u8; 32] = hasher.finalize().into();
-                Self(digest)
-            }
-        }
-    }
-}
+/// Count of vocabulary syntax kinds enforced during warm-cache validation (`0` when unbounded).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct KindCount(pub usize);
 
 /// Validated hit-identity domain enforced when decoding or inserting warm-cache outcomes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CacheIdentityDomain {
-    /// Number of compiled rules (`DirectHit::rule.0 < rule_count`).
-    pub rule_count: usize,
-    /// Number of vocabulary syntax kinds (`DirectHit::id.kind < kind_count`, or `0` when unbounded).
-    pub kind_count: usize,
+    /// Number of compiled rules (`DirectHit::rule.0 < rule_count.0`).
+    pub rule_count: PackRuleCount,
+    /// Number of vocabulary syntax kinds (`DirectHit::id.kind < kind_count.0`, or `0` when unbounded).
+    pub kind_count: KindCount,
 }
 
-/// One configuration key-value setting bound into a sealed compiled query.
+/// Logical adapter or dialect name baked into derived cache fingerprints.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AdapterIdentifier(pub String);
+
+/// Shared RyoQL fragment module name referenced by `use <name>;`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ModuleName(pub String);
+
+/// Shared RyoQL fragment module source body.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ModuleSourceText(pub String);
+
+/// Shared RyoQL fragment module supplied at workflow composition.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct QueryModuleSource {
+    /// Canonical module identifier referenced by `use <name>;` in rules.
+    pub name: ModuleName,
+    /// RyoQL fragment definitions exported by this module.
+    pub source: ModuleSourceText,
+}
+
+/// Setting key name baked into a compiled pack descriptor.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SettingKeyName(pub Box<str>);
+
+/// Canonical setting value text baked into a compiled pack descriptor.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SettingValueText(pub Box<str>);
+
+/// One configuration key-value setting bound into a compiled pack.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DescriptorSetting {
     /// Setting or parameter key name.
-    pub key: Box<str>,
+    pub key: SettingKeyName,
     /// Canonical serialized setting value.
-    pub value: Box<str>,
+    pub value: SettingValueText,
 }
 
 /// Content-addressed warm cache storage configuration for batch query execution.
@@ -68,6 +78,39 @@ pub enum BatchCache {
     Off,
     /// Persist one packed binary cache file per [`ProgramFingerprint`] inside this directory.
     Directory(PathBuf),
+}
+
+/// Pre-parse screening policy for Stage-1 execution.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ScreeningPolicy {
+    /// Pre-parse screening gates may skip parsing files that cannot match.
+    Screened,
+    /// Always open syntax trees to collect full parser diagnostics.
+    Diagnosed,
+}
+
+/// Worker concurrency strategy for batch query execution.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ExecutionWorkers {
+    /// Evaluate files sequentially on the calling thread.
+    Single,
+    /// Evaluate files in parallel across `NonZeroUsize` threads with longest-first work-stealing.
+    Parallel(NonZeroUsize),
+}
+
+/// Composition settings supplied once to `ryo_query::factory::new`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuerySettings {
+    /// Logical adapter identifier baked into derived cache fingerprints.
+    pub adapter_id: AdapterIdentifier,
+    /// Worker concurrency strategy (`Single` or `Parallel(n)`).
+    pub workers: ExecutionWorkers,
+    /// Content-addressed warm cache storage configuration.
+    pub cache: BatchCache,
+    /// Pre-parse screening policy (`Screened` or `Diagnosed`).
+    pub screening: ScreeningPolicy,
+    /// Shared RyoQL fragment modules bound into the pattern library.
+    pub modules: Vec<QueryModuleSource>,
 }
 
 /// Result of initializing the warm cache for a batch run.
@@ -90,18 +133,13 @@ pub enum CacheDisposition {
     Replayed,
 }
 
-/// Worker concurrency strategy for batch query execution.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ExecutionWorkers {
-    /// Evaluate files sequentially on the calling thread.
-    Single,
-    /// Evaluate files in parallel across `NonZeroUsize` threads with longest-first work-stealing.
-    Parallel(NonZeroUsize),
-}
-
 /// Zero-based index into the caller's batch file list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FileIndex(pub usize);
+
+/// Caller-assigned pack rule ordinal mapped onto compiled Stage-1 and Stage-2 findings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PackRuleOrdinal(pub usize);
 
 /// Repository-relative UTF-8 file path for a batch source entry.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -110,6 +148,74 @@ pub struct BatchPath(pub String);
 /// Raw source bytes for one batch source entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BatchBytes(pub Vec<u8>);
+
+/// Logical module path assigned to one file in host context metadata.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FileModulePath(pub Box<str>);
+
+/// Canonical rule name submitted for compilation.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RuleName(pub Box<str>);
+
+/// RyoQL rule source text submitted for compilation.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RuleSourceText(pub Box<str>);
+
+/// Vocabulary syntax kind name indexed by `KindBits`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SyntaxKindName(pub Box<str>);
+
+/// Hosted relation column name validated prior to Stage-2 comparison.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct HostedColumnName(pub Box<str>);
+
+/// Hosted relation name validated prior to Stage-2 comparison.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct HostedRelationName(pub Box<str>);
+
+/// Borrowed bounded slice of finalized hits delivered via `QuerySinkServicePort::on_file_chunk`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileHitChunk<'a>(pub &'a [DirectHit]);
+
+/// Byte length or estimated byte weight of a source file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ByteLength(pub u64);
+
+/// Logical line count of a corpus source file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CorpusLineCount(pub u64);
+
+/// Exact corpus file byte length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CorpusByteCount(pub usize);
+
+/// Per-file elapsed duration in nanoseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DurationNanos(pub u64);
+
+/// Per-file visited AST node delta.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct VisitedNodeCount(pub usize);
+
+/// Per-file anchor dispatch delta.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AnchorDispatchCount(pub usize);
+
+/// Per-file structural hit delta.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct StructuralHitCount(pub usize);
+
+/// Count of files accounted in batch execution statistics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FileCount(pub usize);
+
+/// Count of summary rows extracted during Stage 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ExtractedRowCount(pub usize);
+
+/// Count of Stage-1 or Stage-2 clauses compiled or executed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ClauseCount(pub usize);
 
 /// One owned source file submitted for batch structural evaluation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,23 +233,11 @@ pub struct FileContextMeta {
     pub executable: Flag,
     /// Whether the file was readable on disk.
     pub readable: Flag,
-    /// Logical module path (for example, dotted package path) when applicable.
-    pub module: Box<str>,
+    /// Logical module path when applicable.
+    pub module: FileModulePath,
 }
 
-impl FileContextMeta {
-    /// Default file metadata: non-executable, readable, empty module name.
-    #[must_use]
-    pub fn standard() -> Self {
-        Self {
-            executable: Flag::Lowered,
-            readable: Flag::Raised,
-            module: Box::from(""),
-        }
-    }
-}
-
-/// Loaded raw bytes and file-context metadata returned by a caller's [`super::interface::FileLoaderPort`].
+/// Loaded raw bytes and file-context metadata returned by `FileLoaderServicePort`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoadedSourceFile {
     /// Raw file source bytes loaded on demand under `InFlightByteBudget`.
@@ -158,10 +252,10 @@ pub struct StreamFileEntry {
     /// Repository-relative UTF-8 file path.
     pub path: BatchPath,
     /// Estimated byte length used for LPT work scheduling and in-flight byte budgeting.
-    pub estimated_bytes: u64,
+    pub estimated_bytes: ByteLength,
 }
 
-/// Per-file outcome delivered immediately to [`super::interface::QuerySinkPort`] on completion.
+/// Per-file outcome delivered immediately to `QuerySinkServicePort` on completion.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileDelivery {
     /// Zero-based index of the file in the batch request.
@@ -177,15 +271,15 @@ pub struct FileDelivery {
     /// Whether this file was executed live or replayed from warm cache.
     pub cache_disposition: CacheDisposition,
     /// Exact source byte length observed for this file.
-    pub source_bytes: u64,
-    /// Per-file wall time in nanoseconds when profiling is enabled (0 otherwise).
-    pub wall_ns: u64,
-    /// Per-file visited AST node delta when profiling is enabled (0 otherwise).
-    pub nodes_visited: usize,
-    /// Per-file anchor dispatch delta when profiling is enabled (0 otherwise).
-    pub anchor_dispatches: usize,
-    /// Per-file structural hit delta when profiling is enabled (0 otherwise).
-    pub structural_hits: usize,
+    pub source_bytes: ByteLength,
+    /// Per-file wall time in nanoseconds (0 when disabled).
+    pub wall_ns: DurationNanos,
+    /// Per-file visited AST node delta when profiling is enabled.
+    pub nodes_visited: VisitedNodeCount,
+    /// Per-file anchor dispatch delta when profiling is enabled.
+    pub anchor_dispatches: AnchorDispatchCount,
+    /// Per-file structural hit delta when profiling is enabled.
+    pub structural_hits: StructuralHitCount,
 }
 
 /// Deduplicated structural hits emitted for one file in a batch.
@@ -232,30 +326,17 @@ pub struct RejectedFile {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BatchExecutionStats {
     /// Files evaluated live by the execution engine.
-    pub files_executed: usize,
+    pub files_executed: FileCount,
     /// Files satisfied directly from the packed warm cache.
-    pub files_from_cache: usize,
+    pub files_from_cache: FileCount,
     /// Total files rejected by the language parser (`Live` + `Replayed`).
-    pub files_rejected: usize,
-    /// Live-evaluated files rejected by the language parser (`files_executed - files_rejected_live == accepted live`).
-    pub files_rejected_live: usize,
-}
-
-impl BatchExecutionStats {
-    /// Create zeroed batch execution counters.
-    #[must_use]
-    pub const fn zero() -> Self {
-        Self {
-            files_executed: 0_usize,
-            files_from_cache: 0_usize,
-            files_rejected: 0_usize,
-            files_rejected_live: 0_usize,
-        }
-    }
+    pub files_rejected: FileCount,
+    /// Live-evaluated files rejected by the language parser.
+    pub files_rejected_live: FileCount,
 }
 
 /// Whether batch execution records granular `ExecutionProfile` counters.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ProfileRecording {
     /// Execute without per-stage profiling counters.
     Off,
@@ -263,260 +344,102 @@ pub enum ProfileRecording {
     On,
 }
 
+/// Aggregated Stage-1 execution profile counters emitted when profiling is enabled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QueryExecutionProfile {
+    /// Total files seen by live or cached execution.
+    pub files_seen: FileCount,
+    /// Files screened out before parsing.
+    pub files_screened_out: FileCount,
+    /// Files parsed into live syntax trees.
+    pub files_parsed: FileCount,
+    /// Total syntax nodes visited.
+    pub nodes_visited: VisitedNodeCount,
+    /// Total clause anchor dispatches.
+    pub anchor_dispatches: AnchorDispatchCount,
+    /// Total structural candidate hits.
+    pub structural_hits: StructuralHitCount,
+    /// Total emitted deduplicated findings.
+    pub emitted_hits: StructuralHitCount,
+    /// Total walk time in nanoseconds.
+    pub total_walk_ns: DurationNanos,
+}
+
 /// Profile output produced by a batch query run.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecordedProfile {
     /// Profiling counters were not requested.
     Off,
-    /// Aggregated RyoQL execution counters and stage timings.
-    Recorded(Box<ExecutionProfile>),
+    /// Aggregated RyoQL execution counters recorded during batch evaluation.
+    Recorded(QueryExecutionProfile),
 }
 
-/// Snapshot of per-file counter baselines captured before evaluating a single file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct FileProfileBaseline {
-    /// Cumulative `nodes_visited` before this file.
-    pub(crate) nodes: usize,
-    /// Cumulative `anchor_dispatches` before this file.
-    pub(crate) dispatches: usize,
-    /// Cumulative `structural_hits` before this file.
-    pub(crate) structural_hits: usize,
-}
-
-/// Per-file counter deltas recorded when profiling is active.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct FileProfileDelta {
-    /// Visited AST nodes for this file.
-    pub(crate) nodes: usize,
-    /// Anchor dispatches for this file.
-    pub(crate) dispatches: usize,
-    /// Structural candidate hits for this file.
-    pub(crate) structural_hits: usize,
-}
-
-/// A file can deliver zero or more intermediate chunks and always has one final tail.
-pub(crate) enum ReplayPart<'a> {
-    /// Intermediate hits from a streamed cache entry.
-    Chunk(&'a [DirectHit]),
-    /// Final hits, possibly empty, completing the replay of one file.
-    Tail(&'a [DirectHit]),
-}
-
-/// Static ZST profiling strategy eliminating runtime mode-flag branching inside batch loops.
-pub(crate) trait ProfileRecorder {
-    /// Worker-local profile accumulator (`QuietProfileState` for quiet runs, `Box<ExecutionProfile>` when active).
-    type State: Send;
-
-    /// Allocate fresh worker-local profile state directly from a compiled [`DirectProgram`].
-    fn new_program_state(program: &DirectProgram) -> Self::State;
-
-    /// Construct placeholder profile state for a panicked worker.
-    fn panicked_state() -> Self::State;
-
-    /// Borrow a `ProfileSink` for one live engine execution step.
-    fn sink(state: &mut Self::State) -> ProfileSink<'_>;
-
-    /// Capture counter baselines before evaluating one live file.
-    fn snapshot_before(state: &Self::State) -> FileProfileBaseline;
-
-    /// Compute counter deltas after evaluating one live file.
-    fn delta_after(state: &Self::State, before: FileProfileBaseline) -> FileProfileDelta;
-
-    /// Whether per-file wall-clock timing should be captured.
-    fn measures_per_file_wall() -> Flag;
-
-    /// Count every replayed hit and each completed file once.
-    fn record_cache_replay(state: &mut Self::State, part: ReplayPart<'_>);
-
-    /// Account for one post-screen syntax validation parse in multi-file comparison mode.
-    fn record_after_screen_parse(state: &mut Self::State);
-
-    /// Account for one compare-only syntax validation parse in multi-file comparison mode.
-    fn record_compare_only_parse(state: &mut Self::State);
-
-    /// Merge every worker's profile state into the final [`RecordedProfile`].
-    fn finish<I>(states: I) -> RecordedProfile
-    where
-        I: IntoIterator<Item = Self::State>;
-}
-
-/// Zero-sized placeholder state carried by workers during quiet (non-profiled) batches.
-pub(crate) struct QuietProfileState;
-
-/// Zero-overhead ZST profiling strategy for quiet (non-profiled) batches.
-pub(crate) struct QuietProfileRecorder;
-
-impl ProfileRecorder for QuietProfileRecorder {
-    type State = QuietProfileState;
-
-    #[inline]
-    fn new_program_state(_: &DirectProgram) -> Self::State {
-        QuietProfileState
-    }
-
-    #[inline]
-    fn panicked_state() -> Self::State {
-        QuietProfileState
-    }
-
-    #[inline]
-    fn sink(_: &mut Self::State) -> ProfileSink<'_> {
-        ProfileSink::Quiet
-    }
-
-    #[inline]
-    fn snapshot_before(_: &Self::State) -> FileProfileBaseline {
-        FileProfileBaseline {
-            nodes: 0_usize,
-            dispatches: 0_usize,
-            structural_hits: 0_usize,
-        }
-    }
-
-    #[inline]
-    fn delta_after(_: &Self::State, _: FileProfileBaseline) -> FileProfileDelta {
-        FileProfileDelta {
-            nodes: 0_usize,
-            dispatches: 0_usize,
-            structural_hits: 0_usize,
-        }
-    }
-
-    #[inline]
-    fn measures_per_file_wall() -> Flag {
-        Flag::Lowered
-    }
-
-    #[inline]
-    fn record_cache_replay(_: &mut Self::State, _: ReplayPart<'_>) {}
-
-    #[inline]
-    fn record_after_screen_parse(_: &mut Self::State) {}
-
-    #[inline]
-    fn record_compare_only_parse(_: &mut Self::State) {}
-
-    #[inline]
-    fn finish<I>(_: I) -> RecordedProfile
-    where
-        I: IntoIterator<Item = Self::State>,
-    {
-        RecordedProfile::Off
-    }
-}
-
-/// Active ZST profiling strategy accumulating granular RyoQL counters across workers.
-pub(crate) struct ActiveProfileRecorder;
-
-impl ProfileRecorder for ActiveProfileRecorder {
-    type State = Box<ExecutionProfile>;
-
-    fn new_program_state(program: &DirectProgram) -> Self::State {
-        Box::new(ExecutionProfile::from(program))
-    }
-
-    fn panicked_state() -> Self::State {
-        Box::new(ExecutionProfile::empty())
-    }
-
-    #[inline]
-    fn sink(state: &mut Self::State) -> ProfileSink<'_> {
-        ProfileSink::Profiled(state.as_mut())
-    }
-
-    #[inline]
-    fn snapshot_before(state: &Self::State) -> FileProfileBaseline {
-        FileProfileBaseline {
-            nodes: state.nodes_visited.0,
-            dispatches: state.anchor_dispatches.0,
-            structural_hits: state.structural_hits.0,
-        }
-    }
-
-    #[inline]
-    fn delta_after(state: &Self::State, before: FileProfileBaseline) -> FileProfileDelta {
-        FileProfileDelta {
-            nodes: state.nodes_visited.0.saturating_sub(before.nodes),
-            dispatches: state.anchor_dispatches.0.saturating_sub(before.dispatches),
-            structural_hits: state
-                .structural_hits
-                .0
-                .saturating_sub(before.structural_hits),
-        }
-    }
-
-    #[inline]
-    fn measures_per_file_wall() -> Flag {
-        Flag::Raised
-    }
-
-    fn record_cache_replay(state: &mut Self::State, part: ReplayPart<'_>) {
-        let hits = match part {
-            ReplayPart::Chunk(hits) => hits,
-            ReplayPart::Tail(hits) => {
-                state.files_seen.0 = state.files_seen.0.saturating_add(1_usize);
-                hits
-            }
-        };
-        for hit in hits {
-            state.emitted_hits.0 = state.emitted_hits.0.saturating_add(1_usize);
-            if state.per_rule_emitted.len() <= hit.rule.0 {
-                state
-                    .per_rule_emitted
-                    .resize(hit.rule.0 + 1_usize, Count(0_usize));
-            }
-            if let Some(slot) = state.per_rule_emitted.get_mut(hit.rule.0) {
-                slot.0 = slot.0.saturating_add(1_usize);
-            }
-        }
-    }
-
-    #[inline]
-    fn record_after_screen_parse(state: &mut Self::State) {
-        state.files_screened_out.0 = state.files_screened_out.0.saturating_sub(1_usize);
-        state.files_parsed.0 = state.files_parsed.0.saturating_add(1_usize);
-    }
-
-    #[inline]
-    fn record_compare_only_parse(state: &mut Self::State) {
-        state.files_seen.0 = state.files_seen.0.saturating_add(1_usize);
-        state.files_parsed.0 = state.files_parsed.0.saturating_add(1_usize);
-    }
-
-    fn finish<I>(states: I) -> RecordedProfile
-    where
-        I: IntoIterator<Item = Self::State>,
-    {
-        let mut iter = states.into_iter();
-        let Some(mut total) = iter.next() else {
-            return RecordedProfile::Recorded(Box::new(ExecutionProfile::empty()));
-        };
-        for part in iter {
-            *total += part.as_ref();
-        }
-        RecordedProfile::Recorded(total)
-    }
-}
-
-/// Batch evaluation request supplied to `QueryUseCase`.
+/// One rule name and RyoQL source string compiled into a Stage-1 pack.
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuleSourceEntry {
+    /// Canonical rule identifier.
+    pub name: RuleName,
+    /// RyoQL rule source text.
+    pub source: RuleSourceText,
+}
+
+/// Request compiling a Stage-1 rule pack from RyoQL sources or pre-lowered [`MatchPlan`]s.
+#[derive(Clone, Debug)]
+pub enum CompilePackRequest {
+    /// Lower and compile ordered RyoQL rule sources and settings.
+    FromSources {
+        /// Ordered rule sources.
+        rules: Vec<RuleSourceEntry>,
+        /// Ordered execution settings affecting cache identity.
+        settings: Vec<DescriptorSetting>,
+    },
+    /// Physically compile pre-lowered Stage-1 [`MatchPlan`]s.
+    FromPlans {
+        /// Ordered rule names matching `plans`.
+        rule_names: Vec<RuleName>,
+        /// Ordered execution settings affecting cache identity.
+        settings: Vec<DescriptorSetting>,
+        /// Pre-lowered match plans.
+        plans: Vec<MatchPlan>,
+    },
+}
+
+/// Pure passive compiled Stage-1 executable returned by `QueryUseCase::compile`.
+#[derive(Clone, Debug)]
+pub struct CompiledPack {
+    /// Physically compiled Stage-1 direct-match program.
+    pub program: DirectProgram,
+    /// Internally derived content-addressed fingerprint.
+    pub fingerprint: ProgramFingerprint,
+    /// Validated hit-identity domain enforced on warm-cache decode and insertion.
+    pub domain: CacheIdentityDomain,
+    /// Ordered vocabulary syntax kind names indexed by `KindBits`.
+    pub kind_names: Box<[SyntaxKindName]>,
+}
+
+/// Batch evaluation request supplied to `QueryUseCase::query`.
+#[derive(Clone, Debug)]
 pub struct QueryRequest {
+    /// Compiled Stage-1 pack executed against `files`.
+    pub program: CompiledPack,
     /// Ordered repository files to evaluate.
     pub files: Vec<SourceFile>,
     /// Whether to record granular execution counters.
     pub recording: ProfileRecording,
 }
 
-/// Streaming batch evaluation request supplied to [`super::interface::StreamingQueryUseCase`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Streaming batch evaluation request supplied to `QueryUseCase::query_stream`.
+#[derive(Clone, Debug)]
 pub struct StreamQueryRequest {
-    /// Ordered file entries loaded lazily by the caller's [`super::interface::FileLoaderPort`].
-    pub files: Vec<StreamFileEntry>,
+    /// Compiled Stage-1 pack executed against `entries`.
+    pub stream_program: CompiledPack,
+    /// Ordered file entries loaded lazily by the injected `FileLoaderServicePort`.
+    pub entries: Vec<StreamFileEntry>,
     /// Whether to record granular execution counters.
-    pub recording: ProfileRecording,
+    pub stream_recording: ProfileRecording,
 }
 
-/// Complete batch evaluation output emitted by `QueryUseCase`.
+/// Complete batch evaluation output emitted by `QueryUseCase::query`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QueryReport {
     /// Per-file findings in deterministic input order.
@@ -537,7 +460,7 @@ pub struct QueryReport {
     pub profile: RecordedProfile,
 }
 
-/// Summary report emitted after streaming every per-file outcome through [`super::interface::QuerySinkPort`].
+/// Summary report emitted after streaming every per-file outcome through `QuerySinkServicePort`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StreamQueryReport {
     /// Deterministic sorted indices of files evaluated live in this batch.
@@ -552,17 +475,205 @@ pub struct StreamQueryReport {
     pub profile: RecordedProfile,
 }
 
+/// Whether a hosted relation column permits `CompareCell::Absent` values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ColumnNullability {
+    /// Every row must provide a non-absent cell matching the declared `CompareCellType`.
+    NonNull,
+    /// Rows may supply `CompareCell::Absent` in addition to the declared `CompareCellType`.
+    Nullable,
+}
+
+/// One expected column definition inside an [`ExpectedHostedSchema`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ExpectedHostedColumn {
+    /// Exact required column name at this positional index.
+    pub name: HostedColumnName,
+    /// Exact required logical cell type.
+    pub cell_type: CompareCellType,
+    /// Whether `CompareCell::Absent` is permitted for this column.
+    pub nullability: ColumnNullability,
+}
+
+/// Complete expected schema of one caller-hosted relation validated before Stage-2 execution.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ExpectedHostedSchema {
+    /// Exact required relation name.
+    pub name: HostedRelationName,
+    /// Exact required ordered column definitions.
+    pub columns: Box<[ExpectedHostedColumn]>,
+}
+
+/// One multi-file rule source paired with its per-rule static parameter bindings.
+#[derive(Clone, Debug)]
+pub struct MultiRuleSourceEntry {
+    /// Canonical rule identifier.
+    pub name: RuleName,
+    /// RyoQL rule source text.
+    pub source: RuleSourceText,
+    /// Per-rule static parameter bindings.
+    pub bindings: ParameterBindings,
+}
+
+/// Request compiling a 2-stage multi-file pack from RyoQL sources, one [`QueryPlan`], or raw plans.
+#[derive(Clone, Debug)]
+pub enum CompileMultiRequest {
+    /// Lower and compile a fused multi-rule 2-stage pack.
+    FromSources {
+        /// Ordered multi-file rule sources and parameter bindings.
+        rules: Vec<MultiRuleSourceEntry>,
+        /// Expected caller-hosted relation schemas validated before Stage-2 execution.
+        expected_hosted_schemas: Vec<ExpectedHostedSchema>,
+    },
+    /// Physically compile one pre-lowered [`QueryPlan`].
+    FromQueryPlan {
+        /// Pre-lowered query plan.
+        query_plan: QueryPlan,
+        /// Expected caller-hosted relation schemas.
+        expected_hosted_schemas: Vec<ExpectedHostedSchema>,
+    },
+    /// Physically compile pre-lowered multi-rule Stage-1 and Stage-2 plans.
+    FromPlans {
+        /// Stage-1 ordinary match plans.
+        match_plans: Vec<MatchPlan>,
+        /// Caller-assigned pack rule ordinals for `match_plans`.
+        match_rule_ordinals: Vec<PackRuleOrdinal>,
+        /// Merged Stage-1 extraction plan.
+        extract_plan: ExtractPlan,
+        /// Stage-2 comparison plans.
+        compare_plans: Vec<ComparePlan>,
+        /// Caller-assigned pack rule ordinals for `compare_plans`.
+        compare_rule_ordinals: Vec<PackRuleOrdinal>,
+        /// Expected caller-hosted relation schemas.
+        expected_hosted_schemas: Vec<ExpectedHostedSchema>,
+    },
+}
+
+/// Pure passive compiled 2-stage multi-file executable returned by `QueryUseCase::compile_multi`.
+#[derive(Clone, Debug)]
+pub struct CompiledMultiPack {
+    /// Whether an ordinary Stage-1 match program is present.
+    pub has_match_program: Flag,
+    /// Active Stage-1 match program (`empty_program` when extract-only or compare-only).
+    pub match_program: DirectProgram,
+    /// Mapping from compiled Stage-1 match rule ordinal to caller pack rule ordinal.
+    pub match_rule_ordinals: Box<[PackRuleOrdinal]>,
+    /// Compiled Stage-1 summary extraction program.
+    pub extract: ExtractProgram,
+    /// Compiled Stage-2 hash-indexed comparison program.
+    pub compare: CompareProgram,
+    /// Mapping from compiled Stage-2 compare rule ordinal to caller pack rule ordinal.
+    pub compare_rule_ordinals: Box<[PackRuleOrdinal]>,
+    /// Expected caller-hosted relation schemas validated before Stage-2 execution.
+    pub expected_hosted_schemas: Vec<ExpectedHostedSchema>,
+    /// Internally derived SHA-256 fingerprint covering all stages and schemas.
+    pub fingerprint: ProgramFingerprint,
+    /// Number of Stage-1 extraction clauses compiled.
+    pub extract_clauses: ClauseCount,
+    /// Number of Stage-2 comparison clauses compiled.
+    pub compare_clauses: ClauseCount,
+}
+
+/// Explicit Stage-2 comparison policy when one or more Stage-1 files were syntax-rejected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RejectedFilePolicy {
+    /// Exclude syntax-rejected files from `files` and hosted tables before Stage-2 comparison.
+    ExcludeFromComparison,
+    /// Fail Stage-2 comparison with `IncompleteStageOne` if any Stage-1 file was rejected.
+    FailComparison,
+}
+
+/// Explicit completeness status of Stage-1 data supplied to Stage-2 comparison.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ComparisonCompleteness {
+    /// Every input file was accepted in Stage 1.
+    Complete,
+    /// One or more syntax-rejected files were excluded from Stage-2 comparison tables.
+    PartialExcludedRejected {
+        /// Number of syntax-rejected files excluded.
+        excluded_files: FileCount,
+    },
+}
+
+/// Honest accounting counters for 2-stage multi-file execution.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MultiFileExecutionStats {
+    /// Files evaluated by Stage-1 rule matching.
+    pub files_executed: FileCount,
+    /// Files evaluated by Stage-1 row extraction.
+    pub files_extracted: FileCount,
+    /// Files rejected by the language parser.
+    pub files_rejected: FileCount,
+    /// Total Stage-1 summary rows extracted across accepted files.
+    pub rows_extracted: ExtractedRowCount,
+    /// Number of Stage-2 comparison clauses evaluated.
+    pub compare_clauses_executed: ClauseCount,
+}
+
+/// Lightweight metadata for an additional corpus file exposed in the built-in `files` table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CorpusFileMeta {
+    /// Repository-relative UTF-8 path of the file.
+    pub path: BatchPath,
+    /// Logical line count using the canonical Stage-1 `FileLines` line-start definition.
+    pub lines: CorpusLineCount,
+    /// Exact source byte length.
+    pub bytes: CorpusByteCount,
+}
+
+/// Multi-file 2-stage query request carrying compiled pack, source files, hosted tables, and policy.
+#[derive(Clone, Debug)]
+pub struct MultiFileRequest {
+    /// Compiled 2-stage multi-file executable.
+    pub program: CompiledMultiPack,
+    /// Ordered repository source files to evaluate in Stage 1.
+    pub files: Vec<SourceFile>,
+    /// Additional corpus files exposed in the built-in `files` table.
+    pub additional_files: Vec<CorpusFileMeta>,
+    /// Caller-supplied hosted relation tables visible to Stage-2 `compare` clauses.
+    pub hosted_tables: Vec<RelationSet>,
+    /// Whether to record granular Stage-1 execution counters.
+    pub recording: ProfileRecording,
+    /// Policy governing Stage-2 comparison when any Stage-1 file is syntax-rejected.
+    pub rejected_policy: RejectedFilePolicy,
+}
+
+/// Complete 2-stage evaluation report carrying Stage-1 findings, rejections, diagnostics, and Stage-2 hits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MultiFileReport {
+    /// Stage-1 single-file findings in deterministic input order.
+    pub files: Vec<FileFindings>,
+    /// Stage-1 files rejected by the language parser in deterministic input order.
+    pub rejected_files: Vec<RejectedFile>,
+    /// Diagnostics collected per file and execution stage in deterministic input order.
+    pub diagnostics: Vec<FileDiagnostic>,
+    /// Stage-2 deterministically sorted and deduplicated cross-file / hosted-relation hits.
+    pub compare_hits: Vec<CompareHit>,
+    /// Explicit completeness status of Stage-1 inputs seen by Stage-2 comparison.
+    pub completeness: ComparisonCompleteness,
+    /// Honest accounting of Stage-1 matching, extraction, rejections, and Stage-2 clauses.
+    pub stats: MultiFileExecutionStats,
+    /// Optional aggregated Stage-1 execution profile.
+    pub profile: RecordedProfile,
+}
+
 /// Closed instrumentation point vocabulary for batch query execution.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum QueryPoint {
-    /// Run a batch query across source files.
+    /// Compile a Stage-1 or 2-stage query pack.
+    Compile,
+    /// Run a Stage-1 batch or streaming query.
     Run,
+    /// Run a 2-stage multi-file query.
+    Multi,
 }
 
 impl From<QueryPoint> for PointName {
     fn from(point: QueryPoint) -> Self {
         match point {
-            QueryPoint::Run => instrumentation::point_literal(QUERY_RUN_POINT),
+            QueryPoint::Compile => instrumentation::point_literal(QUERY_COMPILE_POINT.as_bytes()),
+            QueryPoint::Run => instrumentation::point_literal(QUERY_RUN_POINT.as_bytes()),
+            QueryPoint::Multi => instrumentation::point_literal(QUERY_MULTI_POINT.as_bytes()),
         }
     }
 }

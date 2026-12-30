@@ -14,7 +14,7 @@ use super::super::constants::{
     PUNCT_SPREAD, PUNCT_STRICT_EQ, PUNCT_STRICT_NE, PUNCT_SUB_ASSIGN, PUNCT_USHR,
     PUNCT_USHR_ASSIGN,
 };
-use super::super::types::{BytePos, GapChar, GapToken, SourceText};
+use super::super::types::{GapChar, GapToken, OxcBytePos, SourceText};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -48,6 +48,21 @@ const fn is_gap_ws(ch: GapChar) -> Flag {
     }
 }
 
+/// Byte offset of an opening `\u{...}` escape inside `scan_ident_len`.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+struct EscapeOffset(usize);
+
+/// Count of hex digits scanned inside `\u{...}`.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+struct HexDigitCount(usize);
+
+/// Byte length returned by `scan_ident_len`.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+struct IdentByteLen(usize);
+
 /// Single-pass scanner state for identifier `\u{...}` escapes.
 #[derive(Clone, Copy)]
 enum IdentScanState {
@@ -56,15 +71,33 @@ enum IdentScanState {
     /// Scanning hex digits inside `\u{...}` starting at `escape_start`.
     BracedUnicode {
         /// Byte index of the opening `\`.
-        escape_start: usize,
+        escape_start: EscapeOffset,
         /// Number of ASCII hex digits consumed after `{`.
-        hex_count: usize,
+        hex_count: HexDigitCount,
     },
 }
 
-/// Scan the byte length of an ECMAScript identifier, including `\uXXXX` and `\u{...}` escapes.
-fn scan_ident_len(rest: &str) -> usize {
-    let bytes = rest.as_bytes();
+/// Convert an `IdentByteLen` width to `OxcBytePos` without lossy `.unwrap_or`.
+#[inline]
+fn ident_len_to_pos(val: IdentByteLen, fallback: OxcBytePos) -> OxcBytePos {
+    match u32::try_from(val.0) {
+        Ok(v) => OxcBytePos(v),
+        Err(_) => fallback,
+    }
+}
+
+/// Convert a `OxcBytePos` offset to `EscapeOffset` clamped at `fallback` without lossy `.unwrap_or`.
+#[inline]
+fn pos_to_escape_offset(val: OxcBytePos, fallback: EscapeOffset) -> EscapeOffset {
+    match usize::try_from(val.0) {
+        Ok(v) => EscapeOffset(v),
+        Err(_) => fallback,
+    }
+}
+
+/// Scan the byte length of an ECMAScript identifier, including `\uHHHH` and `\u{...}` escapes.
+fn scan_ident_len(rest: SourceText<'_>) -> IdentByteLen {
+    let bytes = rest.0.as_bytes();
     let mut idx = 0_usize;
     let mut state = IdentScanState::Normal;
     while let Some(&byte) = bytes.get(idx) {
@@ -76,24 +109,24 @@ fn scan_ident_len(rest: &str) -> usize {
             if byte.is_ascii_hexdigit() {
                 state = IdentScanState::BracedUnicode {
                     escape_start,
-                    hex_count: hex_count + 1,
+                    hex_count: HexDigitCount(hex_count.0 + 1),
                 };
                 idx += 1;
                 continue;
             }
-            if byte == b'}' && hex_count > 0 {
+            if byte == b'}' && hex_count.0 > 0 {
                 state = IdentScanState::Normal;
                 idx += 1;
                 continue;
             }
-            return escape_start;
+            return IdentByteLen(escape_start.0);
         }
         if byte == b'\\' {
             if bytes.get(idx + 1) == Some(&b'u') {
                 if bytes.get(idx + 2) == Some(&b'{') {
                     state = IdentScanState::BracedUnicode {
-                        escape_start: idx,
-                        hex_count: 0,
+                        escape_start: EscapeOffset(idx),
+                        hex_count: HexDigitCount(0),
                     };
                     idx += 3;
                     continue;
@@ -116,7 +149,7 @@ fn scan_ident_len(rest: &str) -> usize {
             } else {
                 break;
             }
-        } else if let Some(ch) = rest.get(idx..).and_then(|tail| tail.chars().next()) {
+        } else if let Some(ch) = rest.0.get(idx..).and_then(|tail| tail.chars().next()) {
             if is_gap_ws(GapChar(ch)) == Flag::Raised {
                 break;
             }
@@ -126,9 +159,9 @@ fn scan_ident_len(rest: &str) -> usize {
         }
     }
     if let IdentScanState::BracedUnicode { escape_start, .. } = state {
-        escape_start
+        IdentByteLen(escape_start.0)
     } else {
-        idx
+        IdentByteLen(idx)
     }
 }
 
@@ -279,7 +312,7 @@ fn non_angle_punctuator_probe(slice: ByteSlice<'_>) -> PunctuatorProbe {
 }
 
 /// Scan an ASCII-leading whitespace gap token starting at `cursor`.
-fn scan_ascii_ws_gap(rest: SourceText<'_>, cursor: BytePos) -> GapToken {
+fn scan_ascii_ws_gap(rest: SourceText<'_>, cursor: OxcBytePos) -> GapToken {
     let bytes = rest.0.as_bytes();
     let mut idx = 1_usize;
     while let Some(&byte) = bytes.get(idx) {
@@ -299,7 +332,7 @@ fn scan_ascii_ws_gap(rest: SourceText<'_>, cursor: BytePos) -> GapToken {
             .unwrap_or(rest.0.len() - idx);
         idx += extra;
     }
-    let end = cursor.0 + u32::try_from(idx).unwrap_or(0);
+    let end = cursor.0 + ident_len_to_pos(IdentByteLen(idx), OxcBytePos(0_u32)).0;
     GapToken {
         span: Span::new(cursor.0, end),
         kind: Kind::Extra(Extra::Whitespace),
@@ -307,7 +340,7 @@ fn scan_ascii_ws_gap(rest: SourceText<'_>, cursor: BytePos) -> GapToken {
 }
 
 /// Scan a quoted string literal starting at `cursor`.
-fn scan_quoted_gap(slice: ByteSlice<'_>, cursor: BytePos) -> GapToken {
+fn scan_quoted_gap(slice: ByteSlice<'_>, cursor: OxcBytePos) -> GapToken {
     let bytes = <&[u8]>::from(slice);
     let quote = bytes.first().copied().unwrap_or(b'"');
     let mut idx = 1_usize;
@@ -321,7 +354,7 @@ fn scan_quoted_gap(slice: ByteSlice<'_>, cursor: BytePos) -> GapToken {
             idx += 1;
         }
     }
-    let end = cursor.0 + u32::try_from(idx).unwrap_or(0);
+    let end = cursor.0 + ident_len_to_pos(IdentByteLen(idx), OxcBytePos(0_u32)).0;
     GapToken {
         span: Span::new(cursor.0, end),
         kind: Kind::Token(Token::String),
@@ -329,7 +362,7 @@ fn scan_quoted_gap(slice: ByteSlice<'_>, cursor: BytePos) -> GapToken {
 }
 
 /// Scan a template literal chunk starting at `cursor`.
-fn scan_template_gap(slice: ByteSlice<'_>, cursor: BytePos) -> GapToken {
+fn scan_template_gap(slice: ByteSlice<'_>, cursor: OxcBytePos) -> GapToken {
     let bytes = <&[u8]>::from(slice);
     let mut idx = 1_usize;
     while let Some(&byte) = bytes.get(idx) {
@@ -345,7 +378,7 @@ fn scan_template_gap(slice: ByteSlice<'_>, cursor: BytePos) -> GapToken {
             idx += 1;
         }
     }
-    let end = cursor.0 + u32::try_from(idx).unwrap_or(0);
+    let end = cursor.0 + ident_len_to_pos(IdentByteLen(idx), OxcBytePos(0_u32)).0;
     GapToken {
         span: Span::new(cursor.0, end),
         kind: Kind::Token(Token::Template),
@@ -353,7 +386,7 @@ fn scan_template_gap(slice: ByteSlice<'_>, cursor: BytePos) -> GapToken {
 }
 
 /// Scan a numeric literal starting at `cursor`.
-fn scan_numeric_gap(slice: ByteSlice<'_>, cursor: BytePos) -> GapToken {
+fn scan_numeric_gap(slice: ByteSlice<'_>, cursor: OxcBytePos) -> GapToken {
     let bytes = <&[u8]>::from(slice);
     let mut idx = 1_usize;
     while let Some(&byte) = bytes.get(idx) {
@@ -367,7 +400,7 @@ fn scan_numeric_gap(slice: ByteSlice<'_>, cursor: BytePos) -> GapToken {
             break;
         }
     }
-    let end = cursor.0 + u32::try_from(idx).unwrap_or(0);
+    let end = cursor.0 + ident_len_to_pos(IdentByteLen(idx), OxcBytePos(0_u32)).0;
     GapToken {
         span: Span::new(cursor.0, end),
         kind: Kind::Token(Token::Numeric),
@@ -383,10 +416,14 @@ pub(super) enum GapProbe {
 }
 
 /// Scan the next non-angle lexical token or whitespace run inside `source[cursor..limit]`.
-pub(super) fn probe_gap_token(source: SourceText<'_>, cursor: BytePos, limit: BytePos) -> GapProbe {
-    let lo = usize::try_from(cursor.0).unwrap_or(source.0.len());
-    let hi = usize::try_from(limit.0)
-        .unwrap_or(source.0.len())
+pub(super) fn probe_gap_token(
+    source: SourceText<'_>,
+    cursor: OxcBytePos,
+    limit: OxcBytePos,
+) -> GapProbe {
+    let lo = pos_to_escape_offset(cursor, EscapeOffset(source.0.len())).0;
+    let hi = pos_to_escape_offset(limit, EscapeOffset(source.0.len()))
+        .0
         .min(source.0.len());
     let rest = match source.0.get(lo..hi) {
         Some(slice) => slice,
@@ -409,7 +446,7 @@ pub(super) fn probe_gap_token(source: SourceText<'_>, cursor: BytePos, limit: By
         let len = rest
             .find(|ch_cur| is_gap_ws(GapChar(ch_cur)) == Flag::Lowered)
             .unwrap_or(rest.len());
-        let end = cursor.0 + u32::try_from(len).unwrap_or(0);
+        let end = cursor.0 + ident_len_to_pos(IdentByteLen(len), OxcBytePos(0_u32)).0;
         return GapProbe::Token(GapToken {
             span: Span::new(cursor.0, end),
             kind: Kind::Extra(Extra::Whitespace),
@@ -434,9 +471,9 @@ pub(super) fn probe_gap_token(source: SourceText<'_>, cursor: BytePos, limit: By
             Some(slice) => slice,
             None => EMPTY,
         };
-        let tail_len = scan_ident_len(tail);
+        let tail_len = scan_ident_len(SourceText(tail)).0;
         if tail_len > 0 {
-            let end = cursor.0 + u32::try_from(1 + tail_len).unwrap_or(1);
+            let end = cursor.0 + ident_len_to_pos(IdentByteLen(1 + tail_len), OxcBytePos(1_u32)).0;
             return GapProbe::Token(GapToken {
                 span: Span::new(cursor.0, end),
                 kind: Kind::Token(Token::PrivateIdentifier),
@@ -444,13 +481,13 @@ pub(super) fn probe_gap_token(source: SourceText<'_>, cursor: BytePos, limit: By
         }
     }
     if b0.is_ascii_alphabetic() || matches!(b0, b'_' | b'$' | b'\\') || !b0.is_ascii() {
-        let len = scan_ident_len(rest);
+        let len = scan_ident_len(SourceText(rest)).0;
         if len > 0 {
             let word = match rest.get(..len) {
                 Some(slice) => slice,
                 None => EMPTY,
             };
-            let end = cursor.0 + u32::try_from(len).unwrap_or(0);
+            let end = cursor.0 + ident_len_to_pos(IdentByteLen(len), OxcBytePos(0_u32)).0;
             return GapProbe::Token(GapToken {
                 span: Span::new(cursor.0, end),
                 kind: classify_word(SourceText(word)),
@@ -462,7 +499,7 @@ pub(super) fn probe_gap_token(source: SourceText<'_>, cursor: BytePos, limit: By
     }
     match non_angle_punctuator_probe(ByteSlice::from(bytes)) {
         PunctuatorProbe::Width(width) if width.0 > 0 => {
-            let end = cursor.0 + u32::try_from(width.0).unwrap_or(1);
+            let end = cursor.0 + ident_len_to_pos(IdentByteLen(width.0), OxcBytePos(1_u32)).0;
             return GapProbe::Token(GapToken {
                 span: Span::new(cursor.0, end),
                 kind: Kind::Token(Token::Punctuator),
@@ -472,7 +509,7 @@ pub(super) fn probe_gap_token(source: SourceText<'_>, cursor: BytePos, limit: By
         PunctuatorProbe::Width(_) | PunctuatorProbe::None => {}
     }
     let ch_len = rest.chars().next().map_or(1, char::len_utf8);
-    let end = cursor.0 + u32::try_from(ch_len).unwrap_or(1);
+    let end = cursor.0 + ident_len_to_pos(IdentByteLen(ch_len), OxcBytePos(1_u32)).0;
     GapProbe::Token(GapToken {
         span: Span::new(cursor.0, end),
         kind: Kind::Extra(Extra::Error),
@@ -482,8 +519,8 @@ pub(super) fn probe_gap_token(source: SourceText<'_>, cursor: BytePos, limit: By
 /// Scan the next gap token treating `<` and `>` as single-byte punctuators (type params / JSX).
 pub(super) fn next_gap_token_single_angle(
     source: SourceText<'_>,
-    cursor: BytePos,
-    limit: BytePos,
+    cursor: OxcBytePos,
+    limit: OxcBytePos,
 ) -> GapToken {
     match probe_gap_token(source, cursor, limit) {
         GapProbe::Token(token) => token,
@@ -497,22 +534,22 @@ pub(super) fn next_gap_token_single_angle(
 /// Scan the next gap token allowing multi-byte shift and comparison operators (`<<`, `>>>=`, etc.).
 pub(super) fn next_gap_token_multi_angle(
     source: SourceText<'_>,
-    cursor: BytePos,
-    limit: BytePos,
+    cursor: OxcBytePos,
+    limit: OxcBytePos,
 ) -> GapToken {
     match probe_gap_token(source, cursor, limit) {
         GapProbe::Token(token) => token,
         GapProbe::AngleBracket => {
-            let lo = usize::try_from(cursor.0).unwrap_or(source.0.len());
-            let hi = usize::try_from(limit.0)
-                .unwrap_or(source.0.len())
+            let lo = pos_to_escape_offset(cursor, EscapeOffset(source.0.len())).0;
+            let hi = pos_to_escape_offset(limit, EscapeOffset(source.0.len()))
+                .0
                 .min(source.0.len());
             let rest = match source.0.get(lo..hi) {
                 Some(slice) => slice,
                 None => EMPTY,
             };
             let width = multi_angle_width(ByteSlice::from(rest.as_bytes())).0;
-            let end = cursor.0 + u32::try_from(width).unwrap_or(1);
+            let end = cursor.0 + ident_len_to_pos(IdentByteLen(width), OxcBytePos(1_u32)).0;
             GapToken {
                 span: Span::new(cursor.0, end),
                 kind: Kind::Token(Token::Punctuator),

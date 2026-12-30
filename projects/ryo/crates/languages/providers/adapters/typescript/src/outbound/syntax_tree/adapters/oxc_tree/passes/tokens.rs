@@ -3,8 +3,9 @@
 use super::super::constants::{IMPORT_OPTIONS_KEY, PAREN_CLOSE, PAREN_OPEN};
 use super::super::schemas;
 use super::super::types::{
-    BytePos, ContextRange, ContextRank, GapToken, LexicalContext, OperatorEmitted, OperatorWindow,
-    OxcKind, OxcNode, OxcSpanBounds, SourceText, TokenScratch, TriviaEntry,
+    ContextRange, ContextRank, GapToken, LeafTokenKind, LexicalContext, OperatorEmitted,
+    OperatorWindow, OxcBytePos, OxcKind, OxcNode, OxcSpanBounds, SourceText, TokenScratch,
+    TriviaEntry,
 };
 use super::{children, tokens_scan};
 use crate::domain::extras::types::Extra;
@@ -15,12 +16,12 @@ use crate::domain::tokens::types::Token;
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
     ArrayExpressionElement, BindingPattern, JSXAttributeValue, JSXElementName,
-    JSXMemberExpressionObject, ObjectPropertyKind, PropertyKey,
+    JSXMemberExpressionObject, ObjectPropertyKind, PropertyKey, WithClause,
 };
 use oxc_parser::ParserReturn;
 use oxc_span::{GetSpan as _, Span};
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, SyntaxToken, TokenSelection, TokenSignificance,
+    KindMask, SyntaxToken, TokenProbe, TokenSelection, TokenSignificance,
 };
 use ryo_language::{Count, FieldCode, Flag, Offset};
 
@@ -65,14 +66,14 @@ fn operator_window_for(
 }
 
 /// Classify strict single-token AST leaves using the shared canonical leaf classifier.
-const fn single_token_leaf(node: OxcNode<'_>) -> schemas::LeafTokenClass {
+const fn single_token_leaf(node: OxcNode<'_>) -> LeafTokenKind {
     let OxcKind::Native(kind) = node.kind else {
-        return schemas::LeafTokenClass::General;
+        return LeafTokenKind::General;
     };
     if let AstKind::BindingIdentifier(ident) = kind
         && node.span.end.0 != ident.span.end
     {
-        return schemas::LeafTokenClass::General;
+        return LeafTokenKind::General;
     }
     schemas::classify_native_leaf(node.context, kind)
 }
@@ -120,8 +121,10 @@ fn selection_wants_trivia(selection: TokenSelection) -> Flag {
         Kind::Extra(Extra::Error),
     ];
     for kind in TRIVIA {
-        if selection.accepts(syntax_types::kind_bits(kind), TokenSignificance::Trivia)
-            == Flag::Raised
+        if selection[TokenProbe {
+            kind: syntax_types::kind_bits(kind),
+            significance: TokenSignificance::Trivia,
+        }] == Flag::Raised
         {
             return Flag::Raised;
         }
@@ -164,8 +167,8 @@ fn skip_by_template_or_regex_owner(node: OxcNode<'_>, selection: TokenSelection)
 fn scan_gap_for_node(
     kind: OxcKind<'_>,
     source: SourceText<'_>,
-    cursor: BytePos,
-    limit: BytePos,
+    cursor: OxcBytePos,
+    limit: OxcBytePos,
 ) -> GapToken {
     if matches!(
         kind,
@@ -251,7 +254,11 @@ impl GapEmitCtx<'_> {
             return;
         }
         let bits = syntax_types::kind_bits(entry.kind);
-        if self.selection.accepts(bits, TokenSignificance::Trivia) == Flag::Raised {
+        if self.selection[TokenProbe {
+            kind: bits,
+            significance: TokenSignificance::Trivia,
+        }] == Flag::Raised
+        {
             out.push(SyntaxToken {
                 kind: bits,
                 field: FieldCode::NO_FIELD,
@@ -283,7 +290,11 @@ impl GapEmitCtx<'_> {
         };
         let field = self.token_field(gap.span, kind);
         let bits = syntax_types::kind_bits(kind);
-        if self.selection.accepts(bits, significance) == Flag::Raised {
+        if self.selection[TokenProbe {
+            kind: bits,
+            significance: significance,
+        }] == Flag::Raised
+        {
             out.push(SyntaxToken {
                 kind: bits,
                 field,
@@ -297,8 +308,11 @@ impl GapEmitCtx<'_> {
 impl<'ast> TokenScratch<'ast> {
     /// Record any contextual lexical overrides contributed directly by `kind` into `self.contexts`.
     fn record_node_context(&mut self, kind: AstKind<'_>) {
-        let mut push_with = |clause: &oxc_ast::ast::WithClause<'_>| {
-            let kw_len = u32::try_from(clause.keyword.as_str().len()).unwrap_or(0);
+        let mut push_with = |clause: &WithClause<'_>| {
+            let kw_len = match u32::try_from(clause.keyword.as_str().len()) {
+                Ok(v) => v,
+                Err(_) => 0_u32,
+            };
             self.contexts.push(ContextRange {
                 span: Span::new(clause.span.start, clause.span.start + kw_len),
                 context: LexicalContext::ImportOptions,
@@ -452,8 +466,8 @@ impl<'ast> TokenScratch<'ast> {
                     let sp = elem.span();
                     if sp.start < sp.end {
                         self.child_spans.push(OxcSpanBounds {
-                            start: BytePos(sp.start),
-                            end: BytePos(sp.end),
+                            start: OxcBytePos(sp.start),
+                            end: OxcBytePos(sp.end),
                         });
                     }
                 }
@@ -470,8 +484,8 @@ impl<'ast> TokenScratch<'ast> {
             let hi = u32::from(child.span.end);
             if lo < hi {
                 self.child_spans.push(OxcSpanBounds {
-                    start: BytePos(lo),
-                    end: BytePos(hi),
+                    start: OxcBytePos(lo),
+                    end: OxcBytePos(hi),
                 });
             }
         }
@@ -558,9 +572,13 @@ impl<'ast> TokenScratch<'ast> {
             return;
         }
 
-        if let schemas::LeafTokenClass::Exact(mapped) = single_token_leaf(node) {
+        if let LeafTokenKind::Exact(mapped) = single_token_leaf(node) {
             let bits = syntax_types::kind_bits(mapped);
-            if selection.accepts(bits, TokenSignificance::Significant) == Flag::Raised {
+            if selection[TokenProbe {
+                kind: bits,
+                significance: TokenSignificance::Significant,
+            }] == Flag::Raised
+            {
                 out.push(SyntaxToken {
                     kind: bits,
                     field: FieldCode::NO_FIELD,
@@ -575,8 +593,8 @@ impl<'ast> TokenScratch<'ast> {
             return;
         }
         let bounds = OxcSpanBounds {
-            start: BytePos(start),
-            end: BytePos(end),
+            start: OxcBytePos(start),
+            end: OxcBytePos(end),
         };
         self.fill_direct_child_spans(node, source_len);
         let wants_trivia = selection_wants_trivia(selection);
@@ -621,9 +639,11 @@ impl<'ast> TokenScratch<'ast> {
                     continue;
                 }
             }
-            let child_limit = child_spans
-                .get(child_idx)
-                .map_or(end, |child_bounds| child_bounds.start.0.min(end));
+            let child_limit = if let Some(child_bounds) = child_spans.get(child_idx) {
+                child_bounds.start.0.min(end)
+            } else {
+                end
+            };
             if let Some(entry) = trivia_vec.get(triv_idx) {
                 if entry.span.end <= cursor {
                     triv_idx += 1;
@@ -636,9 +656,11 @@ impl<'ast> TokenScratch<'ast> {
                     continue;
                 }
             }
-            let triv_limit = trivia_vec
-                .get(triv_idx)
-                .map_or(child_limit, |entry| entry.span.start.min(child_limit));
+            let triv_limit = if let Some(entry) = trivia_vec.get(triv_idx) {
+                entry.span.start.min(child_limit)
+            } else {
+                child_limit
+            };
             if wants_trivia == Flag::Lowered
                 && let Ok(pos) = usize::try_from(cursor)
                 && let Some(&byte) = bytes.get(pos)
@@ -647,7 +669,12 @@ impl<'ast> TokenScratch<'ast> {
                 cursor = cursor.saturating_add(1);
                 continue;
             }
-            let gap = scan_gap_for_node(node.kind, source, BytePos(cursor), BytePos(triv_limit));
+            let gap = scan_gap_for_node(
+                node.kind,
+                source,
+                OxcBytePos(cursor),
+                OxcBytePos(triv_limit),
+            );
             cursor = cursor.max(gap.span.end);
             emit_ctx.emit_gap_token(gap, out);
         }

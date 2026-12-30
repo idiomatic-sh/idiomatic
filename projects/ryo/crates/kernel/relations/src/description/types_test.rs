@@ -2,10 +2,10 @@
 
 use super::types::{
     BindingRootSupport, BindingTargetSource, ChildOrdinal, DirectiveSupport, EscapeIntroducers,
-    FieldCode, FieldMultiplicity, FieldWord, FixedName, FlowOperator, GrammarClosure, KindBits,
-    KindVocabulary, KindWord, LanguageName, MultiValuedFields, PropertyId, PropertySupport,
-    ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxAcceptance,
-    SyntaxProperty, SyntaxPropertyMask, UnknownFlowOperator,
+    FieldCode, FieldMultiplicity, FieldWord, FixedName, GrammarClosure, KindBits, KindVocabulary,
+    KindWord, LanguageName, MultiValuedFields, PropertyId, PropertySupport, ProviderCapabilities,
+    RawNameNormalization, StringDecodedSource, SyntaxAcceptance, SyntaxProperty,
+    SyntaxPropertyMask,
 };
 use strum::{EnumCount as _, IntoEnumIterator as _};
 
@@ -100,23 +100,21 @@ fn syntax_property_surface_is_frozen() {
     assert_eq!(SyntaxProperty::ALL, properties);
     assert_eq!(SyntaxProperty::iter().collect::<Vec<_>>(), properties);
     assert_eq!(size_of_val(&properties), properties.len());
-    let mut union_bits = 0_u64;
-    for (idx, prop) in properties.iter().copied().enumerate() {
-        let shift = u32::try_from(idx).unwrap_or(u32::MAX);
-        let expected_bit = 1_u64 << shift;
+    let mut combined = SyntaxPropertyMask::EMPTY;
+    for prop in properties {
         assert_eq!(
-            SyntaxPropertyMask::bit(prop),
-            expected_bit,
-            "SyntaxProperty::{prop:?} bit index drifted from {idx}"
+            combined[prop],
+            PropertySupport::Unsupported,
+            "duplicate mask bit for {prop:?}"
         );
+        combined |= prop;
         assert_eq!(
-            union_bits & expected_bit,
-            0_u64,
-            "duplicate bit for {prop:?}"
+            combined[prop],
+            PropertySupport::Supported,
+            "mask failed to set bit for {prop:?}"
         );
-        union_bits |= expected_bit;
     }
-    assert_eq!(union_bits, (1_u64 << 41_u32) - 1_u64);
+    assert_eq!(combined, SyntaxPropertyMask::ALL);
 }
 
 #[test]
@@ -175,67 +173,47 @@ fn provider_capabilities_and_flow_operator_contracts() {
     assert_eq!(caps.scoped_directives, DirectiveSupport::ScopedAttributes);
     assert_eq!(caps.binding_root_axis, BindingRootSupport::Supported);
     for prop in SyntaxProperty::iter() {
-        assert_eq!(
-            caps.supported_properties.support(prop),
-            PropertySupport::Supported
-        );
+        assert_eq!(caps.supported_properties[prop], PropertySupport::Supported);
     }
-    let restricted = SyntaxPropertyMask::ALL.without(SyntaxProperty::RangeStart);
+    let restricted = SyntaxPropertyMask::ALL - SyntaxProperty::RangeStart;
     assert_eq!(
-        restricted.support(SyntaxProperty::RangeStart),
+        restricted[SyntaxProperty::RangeStart],
         PropertySupport::Unsupported
     );
     assert_eq!(
-        restricted.support(SyntaxProperty::StaticName),
+        restricted[SyntaxProperty::StaticName],
         PropertySupport::Supported
     );
     let rebuilt: SyntaxPropertyMask = [SyntaxProperty::StaticName].into_iter().collect();
     assert_eq!(
         rebuilt,
-        SyntaxPropertyMask::EMPTY.with(SyntaxProperty::StaticName)
+        SyntaxPropertyMask::EMPTY | SyntaxProperty::StaticName
+    );
+    assert_eq!(
+        rebuilt & SyntaxPropertyMask::ALL,
+        SyntaxPropertyMask::from(SyntaxProperty::StaticName)
     );
 
-    let fields = MultiValuedFields::EMPTY.with(FieldCode::from(3_u16));
-    assert_eq!(
-        fields.multiplicity(FieldCode::from(3_u16)),
-        FieldMultiplicity::Multiple
-    );
-    assert_eq!(
-        fields.multiplicity(FieldCode::from(1_u16)),
-        FieldMultiplicity::Single
-    );
+    let fields = MultiValuedFields::EMPTY | FieldCode::from(3_u16);
+    assert_eq!(fields[FieldCode::from(3_u16)], FieldMultiplicity::Multiple);
+    assert_eq!(fields[FieldCode::from(1_u16)], FieldMultiplicity::Single);
     let collected: MultiValuedFields = [FieldCode::from(7_u16)].into_iter().collect();
     assert_eq!(
-        collected.multiplicity(FieldCode::from(7_u16)),
+        collected[FieldCode::from(7_u16)],
         FieldMultiplicity::Multiple
     );
-
-    let mut bounded = MultiValuedFields::EMPTY;
-    assert_eq!(bounded.try_insert(FieldCode::from(511_u16)), Ok(()));
+    let merged = fields | collected;
+    assert_eq!(merged[FieldCode::from(3_u16)], FieldMultiplicity::Multiple);
+    assert_eq!(merged[FieldCode::from(7_u16)], FieldMultiplicity::Multiple);
     assert_eq!(
-        bounded.multiplicity(FieldCode::from(511_u16)),
+        merged[FieldCode::from(512_u16)],
         FieldMultiplicity::Multiple
     );
-    assert_eq!(
-        bounded.try_insert(FieldCode::from(512_u16)),
-        Err(FieldCode::from(512_u16))
-    );
-    assert_eq!(
-        bounded.multiplicity(FieldCode::from(512_u16)),
-        FieldMultiplicity::Multiple
-    );
-
-    assert_eq!(FlowOperator::parse("&&"), Ok(FlowOperator::LogicalAnd));
-    assert_eq!(FlowOperator::from_spelling(""), Ok(FlowOperator::Absent));
-    assert_eq!(FlowOperator::try_from("==="), Ok(FlowOperator::StrictEqual));
-    assert_eq!(FlowOperator::parse("bogus"), Err(UnknownFlowOperator));
-    assert_eq!(FlowOperator::LogicalAnd.as_str(), "&&");
-    assert_eq!(FlowOperator::Absent.as_str(), "");
 }
 
 #[test]
 #[should_panic(expected = "MultiValuedFields capacity (512) exceeded by field code 512")]
 fn multi_valued_fields_insert_panics_at_capacity_bound() {
     let mut fields = MultiValuedFields::EMPTY;
-    fields.insert(FieldCode::from(512_u16));
+    fields |= FieldCode::from(512_u16);
 }

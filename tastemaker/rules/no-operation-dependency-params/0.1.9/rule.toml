@@ -2876,3 +2876,39 @@ then.findings = [
   { path = "src/factory.rs", line = 12 },
   { path = "src/service.rs", line = 4 },
 ]
+
+[[scenarios]]
+id = "callback-reader-rejected-and-borrowed-value-return-passes"
+scenario = "Zero-alloc readers must return a borrowed value view rather than accepting an `impl FnMut` callback parameter."
+given.files.'src/tree.rs' = '''
+pub enum FactBytes<'a> {
+    Absent,
+    Borrowed(&'a [u8]),
+}
+
+pub trait GoodTreePort {
+    fn fact_bytes(&self, id: u32) -> FactBytes<'_>;
+}
+
+pub trait BadTreePort {
+    fn with_fact_bytes<R>(&self, id: u32, inspect: impl FnMut(&[u8]) -> R) -> R;
+}
+
+pub struct Tree;
+
+impl GoodTreePort for Tree {
+    fn fact_bytes(&self, _id: u32) -> FactBytes<'_> {
+        FactBytes::Absent
+    }
+}
+
+impl BadTreePort for Tree {
+    fn with_fact_bytes<R>(&self, _id: u32, mut inspect: impl FnMut(&[u8]) -> R) -> R {
+        inspect(&[])
+    }
+}
+'''
+then.findings = [
+  { path = "src/tree.rs", line = 11 },
+  { path = "src/tree.rs", line = 23 },
+]

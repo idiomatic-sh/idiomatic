@@ -6,12 +6,58 @@ use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SyntaxToken};
 use ryo_language::{ByteSpan, Offset, PointName};
 
 /// Borrowed UTF-8 TOML source slice (after optional BOM).
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SourceText<'a>(pub(super) &'a str);
 
-/// Opaque zero-copy `SyntaxTreeServicePort::Node` handle indexing into `TomlTreeArena`.
+/// Borrowed UTF-8 TOML literal, key segment, or slice.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct TomlText<'a>(pub(super) &'a str);
+
+/// Reusable owned UTF-8 scratch buffer for TOML decoding and key serialization.
+#[repr(transparent)]
+#[derive(Debug)]
+pub(crate) struct TomlTextBuf(pub(crate) String);
+
+/// Byte length inside `TomlTreeArena::decoded_text`.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct TextByteLen(pub(crate) u32);
+
+/// Signed 64-bit integer value decoded from a TOML integer literal.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct TomlIntValue(pub(crate) i64);
+
+/// Static punctuation slice used during canonical expression-key serialization.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct TomlPunct(pub(super) &'static str);
+
+/// Byte offset inside a temporary formatting arena.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct TomlKeyPos(pub(super) usize);
+
+/// Index into sorted inline-table entries.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct TomlEntryIdx(pub(super) usize);
+
+/// Opaque zero-copy `SyntaxTreeServicePort::Node` handle indexing into `TomlTreeArena`.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct TomlNodeId(pub(crate) u32);
+
+/// Outcome of looking up an arena node by `TomlNodeId`.
+#[derive(Clone, Copy)]
+pub(super) enum AstNodeLookup<'a> {
+    /// Arena node exists at the requested index.
+    Found(&'a AstNode),
+    /// Index is out of bounds for this arena.
+    Absent,
+}
 
 /// Optional link to another node inside `TomlTreeArena`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -26,9 +72,9 @@ pub(crate) enum NodeLink {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct TextSlice {
     /// Inclusive start byte offset in `decoded_text`.
-    pub(crate) start: u32,
+    pub(crate) start: Offset,
     /// Byte length in `decoded_text`.
-    pub(crate) len: u32,
+    pub(crate) len: TextByteLen,
 }
 
 /// Syntactic quoting form of a TOML string literal or key segment.
@@ -96,7 +142,7 @@ pub(crate) enum NodeDetail {
         /// Source integer radix.
         radix: IntegerRadixKind,
         /// Exact decoded 64-bit signed integer value.
-        value: i64,
+        value: TomlIntValue,
     },
     /// Floating-point literal node.
     Float,
@@ -145,7 +191,7 @@ pub(crate) struct TomlTreeArena {
     /// All AST nodes for the current file (`TomlNodeId(0)` is always `Document`).
     pub(crate) nodes: Vec<AstNode>,
     /// Contiguous UTF-8 buffer holding decoded strings and key segments.
-    pub(crate) decoded_text: String,
+    pub(crate) decoded_text: TomlTextBuf,
 }
 
 /// Reusable worker-local scratch storage for TOML walks.
@@ -156,7 +202,7 @@ pub(crate) struct TomlTreeStorage {
     /// Reusable buffer of syntax-error spans across files.
     pub(crate) errors: Vec<ByteSpan>,
     /// Reusable temporary decode buffer for `toml_parser::Raw`.
-    pub(crate) decode_buf: String,
+    pub(crate) decode_buf: TomlTextBuf,
     /// Reusable stack of open container node ids while streaming parser events.
     pub(crate) open_stack: Vec<TomlNodeId>,
 }
@@ -171,7 +217,7 @@ pub(super) struct TomlViewSpec<'ast> {
     pub(super) bom: Offset,
 }
 
-/// Input bundle constructing a borrowed `TomlTreeReader` for one parsed file.
+/// Input bundle constructing a borrowed `TomlTreeService` for one parsed file.
 pub(super) struct TomlTreeInput<'ast, I> {
     /// Populated flat TOML syntax tree arena for this file.
     pub(super) arena: &'ast TomlTreeArena,
@@ -188,6 +234,10 @@ pub(super) struct TomlTreeInput<'ast, I> {
 pub(super) enum TomlPoint {
     /// Allocate worker-local parser storage.
     Storage,
+    /// Advertise provider capabilities.
+    Capabilities,
+    /// Report provider behavioral identity.
+    ProviderIdentity,
     /// Parse one TOML file via `toml_parser`.
     Parse,
     /// Lazily scan TOML `#` comments on demand.
@@ -201,6 +251,12 @@ impl From<TomlPoint> for PointName {
         match point {
             TomlPoint::Storage => {
                 concat!(module_path!(), stringify!(.), stringify!(storage)).into()
+            }
+            TomlPoint::Capabilities => {
+                concat!(module_path!(), stringify!(.), stringify!(capabilities)).into()
+            }
+            TomlPoint::ProviderIdentity => {
+                concat!(module_path!(), stringify!(.), stringify!(provider_identity)).into()
             }
             TomlPoint::Parse => concat!(module_path!(), stringify!(.), stringify!(parse)).into(),
             TomlPoint::Comments => {

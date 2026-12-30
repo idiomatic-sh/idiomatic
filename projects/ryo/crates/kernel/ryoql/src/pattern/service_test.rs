@@ -7,6 +7,7 @@ use super::types::{
 };
 use crate::query_tokens;
 use instrumentation::Off;
+use std::thread::Builder as ThreadBuilder;
 
 #[test]
 fn retains_nested_scopes_and_policy_arguments() {
@@ -90,7 +91,7 @@ fn imported_declarations_are_typed_and_single() {
                 .is_none()
         );
     }
-    let parser = super::factory::new(query_tokens::factory::new(Off), library, Off);
+    let parser = crate::factory::new(query_tokens::factory::new(Off), library, Off);
     let source = "import step peel from path; import pattern leaf from items; match n: root {has through(peel)* @leaf}; emit n;";
     let rule = parser.parse(source.into()).expect("linked definitions");
     assert_eq!((rule.steps.len(), rule.patterns.len()), (1, 1));
@@ -122,7 +123,7 @@ fn imported_comment_policy_is_a_closed_declaration() {
         "marks".to_owned().into(),
         r#"comments("(?P<same>mute)","(?P<name>.+)");"#.to_owned().into(),
     );
-    let parser = super::factory::new(query_tokens::factory::new(Off), library, Off);
+    let parser = crate::factory::new(query_tokens::factory::new(Off), library, Off);
     let rule = parser
         .parse("match x: name; emit x suppress comments(example) from marks;".into())
         .expect("declared policy");
@@ -136,7 +137,7 @@ fn imported_comment_policy_is_a_closed_declaration() {
 
 #[test]
 fn keyed_sibling_by_parses_only_on_after_and_before() {
-    let parser = super::factory::new(
+    let parser = crate::factory::new(
         query_tokens::factory::new(Off),
         PatternLibrary::empty(),
         Off,
@@ -175,7 +176,7 @@ fn const_aliases_parse_locally_and_from_imports() {
             )
             .is_none()
     );
-    let parser = super::factory::new(query_tokens::factory::new(Off), library, Off);
+    let parser = crate::factory::new(query_tokens::factory::new(Off), library, Off);
     let src = r#"
         const OPS = ["+", "-"];
         import const IMMUTABLE from "pkg/frag";
@@ -216,7 +217,7 @@ fn disjunctive_pattern_bodies_and_inline_edge_alternatives_parse() {
             )
             .is_none()
     );
-    let parser = super::factory::new(query_tokens::factory::new(Off), library, Off);
+    let parser = crate::factory::new(query_tokens::factory::new(Off), library, Off);
     let rule = parser
         .parse(
             r#"
@@ -241,7 +242,7 @@ fn disjunctive_pattern_bodies_and_inline_edge_alternatives_parse() {
 
 #[test]
 fn contains_self_parses_standalone_and_field_rooted() {
-    let parser = super::factory::new(
+    let parser = crate::factory::new(
         query_tokens::factory::new(Off),
         PatternLibrary::empty(),
         Off,
@@ -272,7 +273,7 @@ fn multi_branch_unfielded_and_predicated_steps_parse() {
             )
             .is_none()
     );
-    let parser = super::factory::new(query_tokens::factory::new(Off), library, Off);
+    let parser = crate::factory::new(query_tokens::factory::new(Off), library, Off);
     let rule = parser
         .parse(
             r#"import step peel from "peel"; match m: decl { type: through(peel)* t: ident }; emit t;"#.into(),
@@ -295,7 +296,7 @@ fn multi_branch_unfielded_and_predicated_steps_parse() {
 
 #[test]
 fn inline_where_regex_matches_and_excludes_parse_in_not_exists() {
-    let parser = super::factory::new(
+    let parser = crate::factory::new(
         query_tokens::factory::new(Off),
         PatternLibrary::empty(),
         Off,
@@ -325,7 +326,7 @@ fn inline_where_regex_matches_and_excludes_parse_in_not_exists() {
 
 #[test]
 fn scalar_transforms_file_stream_calls_and_inline_joins_parse() {
-    let parser = super::factory::new(
+    let parser = crate::factory::new(
         query_tokens::factory::new(Off),
         PatternLibrary::empty(),
         Off,
@@ -391,7 +392,7 @@ fn wave_c_syntax_parses_and_rejects_invalid_forms() {
             )
             .is_none()
     );
-    let parser = super::factory::new(query_tokens::factory::new(Off), library, Off);
+    let parser = crate::factory::new(query_tokens::factory::new(Off), library, Off);
     // C1: spatial line containment & line prev/next navigation
     let c1 = parser
         .parse(
@@ -456,7 +457,7 @@ fn wave_c_syntax_parses_and_rejects_invalid_forms() {
 
 #[test]
 fn params_extract_and_compare_clauses_parse_cleanly() {
-    let parser = super::factory::new(
+    let parser = crate::factory::new(
         query_tokens::factory::new(Off),
         PatternLibrary::empty(),
         Off,
@@ -557,7 +558,7 @@ fn params_extract_and_compare_clauses_parse_cleanly() {
 #[test]
 fn r3_13_depth_3000_pattern_parse_clone_drop_on_512kib_stack() {
     const DEPTH: usize = 3_000;
-    let handle = std::thread::Builder::new()
+    let handle = ThreadBuilder::new()
         .name(String::from("r3-13-ryoql-512k"))
         .stack_size(512 * 1024)
         .spawn(|| {
@@ -572,7 +573,7 @@ fn r3_13_depth_3000_pattern_parse_clone_drop_on_512kib_stack() {
             src.push_str("; emit r;");
 
             let tokens = query_tokens::factory::new(Off);
-            let parser = super::factory::new(tokens, PatternLibrary::empty(), Off);
+            let parser = crate::factory::new(tokens, PatternLibrary::empty(), Off);
             let rule = parser
                 .parse(src.as_str().into())
                 .expect("depth-3000 pattern parses iteratively");

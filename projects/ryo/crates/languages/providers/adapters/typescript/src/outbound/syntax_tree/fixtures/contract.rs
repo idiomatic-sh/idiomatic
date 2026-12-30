@@ -1,13 +1,14 @@
 //! Shared independent behavioral contract for every `SyntaxTreeOutboundPort` implementation.
 
 use super::super::interface::SyntaxTreeOutboundPort;
+use super::super::types::SessionState;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Dialect, Kind};
+use ryo_language::EscapeIntroducers;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, SyntaxTreeServicePort,
-};
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::TokenSelection;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -101,12 +102,16 @@ where
     P: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort,
 {
-    let mut session = P::Session::from((adapter, consumer, storage));
+    let mut session = P::Session::from((adapter, SessionState { consumer, storage }));
     session.open_tree(file, source)
 }
 
 /// Verify that any `SyntaxTreeOutboundPort` satisfies the shared language-fact contract.
 pub(crate) fn check(adapter: &impl SyntaxTreeOutboundPort) {
+    let caps = adapter.capabilities();
+    assert_eq!(caps.escape_introducers, EscapeIntroducers::Backslash);
+    let identity = adapter.provider_identity();
+    assert!(!identity.0.is_empty());
     assert_eq!(
         adapter.dialect(NameText::from("sample.ts")),
         Ok(Dialect::TypeScript)

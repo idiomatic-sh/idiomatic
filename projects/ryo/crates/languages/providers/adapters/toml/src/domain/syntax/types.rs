@@ -1,11 +1,10 @@
 //! TOML `Kind` vocabulary and file recognition.
 
+use super::constants::{EXT_TOML, FILE_CARGO_LOCK, FILE_PIPFILE, FILE_POETRY_LOCK, FILE_UV_LOCK};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::NameText;
-use std::ffi::OsStr;
-use std::path::Path;
 
 /// Every element kind in a TOML syntax tree: AST production, lexical token, or whitespace extra.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -36,10 +35,15 @@ impl From<NameText<'_>> for TomlFileRecognition {
             return Self::Unsupported;
         }
         let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
-        let path = Path::new(base);
-        let ext = path.extension().and_then(OsStr::to_str);
-        let is_toml_ext = ext.is_some_and(|item| item.eq_ignore_ascii_case("toml"));
-        let is_known_file = matches!(base, "Cargo.lock" | "uv.lock" | "poetry.lock" | "Pipfile");
+        let ext = base
+            .rsplit_once('.')
+            .filter(|(stem, _)| !stem.is_empty())
+            .map(|(_, extension)| extension);
+        let is_toml_ext = ext.is_some_and(|item| item.eq_ignore_ascii_case(EXT_TOML));
+        let is_known_file = base == FILE_CARGO_LOCK
+            || base == FILE_UV_LOCK
+            || base == FILE_POETRY_LOCK
+            || base == FILE_PIPFILE;
         if is_toml_ext || is_known_file {
             Self::Supported
         } else {

@@ -8,7 +8,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::ByteSpan;
 use ryo_language::author::concepts::symbol_table::types::SymbolText;
-use ryo_language::author::types::ValidatedSource;
+use ryo_language::author::types::{ValidatedSource, ValidatedSpan};
 use std::borrow::Cow;
 
 /// What a node or a token of a Rust syntax tree is: a node or a token of rust-analyzer's parser, or an extra it lacks.
@@ -34,14 +34,18 @@ pub(crate) struct Repaired<'a>(pub(crate) Cow<'a, str>);
 /// Borrow intact ranges, and copy only the requested range across malformed runs.
 impl<'a> From<(&ValidatedSource<'a>, ByteSpan)> for Repaired<'a> {
     fn from((source, span): (&ValidatedSource<'a>, ByteSpan)) -> Self {
-        match SymbolText::from((source, span)) {
+        match SymbolText::from(ValidatedSpan { source, span }) {
             SymbolText::Text(text) => return Self(Cow::Borrowed(text.into())),
             SymbolText::NoBytes => return Self(Cow::Borrowed(<&str>::default())),
             SymbolText::NotUtf8 => {}
         }
-        let start = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
-        let end = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
-        let mut text = String::with_capacity(end - start);
+        let Ok(start) = usize::try_from(u32::from(span.start)) else {
+            return Self(Cow::Borrowed(<&str>::default()));
+        };
+        let Ok(end) = usize::try_from(u32::from(span.end)) else {
+            return Self(Cow::Borrowed(<&str>::default()));
+        };
+        let mut text = String::with_capacity(end.saturating_sub(start));
         let prefix: &str = source.into();
         if let Some(first) = prefix.get(start..) {
             text.push_str(first);

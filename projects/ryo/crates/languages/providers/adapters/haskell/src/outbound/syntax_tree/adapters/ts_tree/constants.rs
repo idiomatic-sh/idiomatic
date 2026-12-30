@@ -1,5 +1,55 @@
 //! Constants for the pure-Rust flat-preorder Haskell syntax-tree adapter.
 
+/// Provider identity digest for Haskell 98.
+pub(super) const PROVIDER_IDENTITY_HASKELL98: &str = "haskell:flat_rust:edition=Haskell98";
+/// Provider identity digest for Haskell 2010.
+pub(super) const PROVIDER_IDENTITY_HASKELL2010: &str = "haskell:flat_rust:edition=Haskell2010";
+/// Provider identity digest for GHC 2021.
+pub(super) const PROVIDER_IDENTITY_GHC2021: &str = "haskell:flat_rust:edition=Ghc2021";
+/// Provider identity digest for GHC 2024.
+pub(super) const PROVIDER_IDENTITY_GHC2024: &str = "haskell:flat_rust:edition=Ghc2024";
+
+/// Binding category label for functions.
+pub(super) const CATEGORY_FUNCTION: &str = "function";
+/// Binding category label for variables.
+pub(super) const CATEGORY_VARIABLE: &str = "variable";
+/// Binding category label for parameters.
+pub(super) const CATEGORY_PARAMETER: &str = "parameter";
+/// Binding category label for generators.
+pub(super) const CATEGORY_GENERATOR: &str = "generator";
+
+/// Debug struct label for `TsTreeStorage`.
+pub(super) const DEBUG_STORAGE_STRUCT: &str = "TsTreeStorage";
+/// Debug field label for retained parser capacity.
+pub(super) const DEBUG_PARSER_RETAINED: &str = "parser_retained";
+/// Debug field label for comments buffer capacity.
+pub(super) const DEBUG_COMMENTS_CAP: &str = "comments_cap";
+/// Debug field label for diagnostics buffer capacity.
+pub(super) const DEBUG_DIAGNOSTICS_CAP: &str = "diagnostics_cap";
+
+/// Opening delimiter of a Haskell pragma.
+pub(super) const PRAGMA_OPEN: &str = "{-#";
+/// Closing delimiter of a Haskell pragma.
+pub(super) const PRAGMA_CLOSE: &str = "#-}";
+/// Language extension disabling implicit `Prelude` imports.
+pub(super) const NO_IMPLICIT_PRELUDE: &str = "NoImplicitPrelude";
+/// Fixity keyword `infixl`.
+pub(super) const KW_INFIXL: &str = "infixl";
+/// Fixity keyword `infixr`.
+pub(super) const KW_INFIXR: &str = "infixr";
+/// Fixity keyword `infix`.
+pub(super) const KW_INFIX: &str = "infix";
+/// Line comment prefix `--`.
+pub(super) const LINE_COMMENT_PREFIX: &str = "--";
+/// Block comment opening delimiter `{-`.
+pub(super) const BLOCK_COMMENT_OPEN: &str = "{-";
+/// Block comment closing delimiter `-}`.
+pub(super) const BLOCK_COMMENT_CLOSE: &str = "-}";
+/// Compound node prefix in canonical `ExpressionKey` serialization.
+pub(super) const NODE_KEY_PREFIX: &str = "N(";
+/// Empty string constant.
+pub(super) const EMPTY_TEXT: &str = "";
+
 /// Prefix for hexadecimal integer literals (`0x`).
 pub(super) const HEX_LOWER: &str = "0x";
 /// Prefix for uppercase hexadecimal integer literals (`0X`).

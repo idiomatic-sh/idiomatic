@@ -1,17 +1,110 @@
 //! Leaf compiled kind filter, needle/regex, join, and axis-mode IR contracts for `vm_ir`.
 
-use super::search::{CompiledByteFinder, CompiledByteRegex};
+use crate::direct_match::concepts::vm_search::schema::{
+    CompiledByteFinder, CompiledByteRegex, SingleNeedleBytes,
+};
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSelection};
 use ryo_language::{FieldCode, Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{Comparison, MatchProperty};
 use ryo_table::table::types::Count;
+use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::slice;
+
+/// Zero-sized marker node type used on lexical-only walks (zero AST nodes ever allocated or fabricated).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct LexicalNoNode;
+
+impl Display for LexicalNoNode {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.write_str("LexicalNoNode")
+    }
+}
+
+/// Zero-copy borrowed UTF-8 source byte slice.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SourceBytes<'a>(pub(crate) &'a [u8]);
+
+impl<'a> From<&'a [u8]> for SourceBytes<'a> {
+    #[inline]
+    fn from(bytes: &'a [u8]) -> Self {
+        Self(bytes)
+    }
+}
+
+/// Zero-copy borrowed slice of admitted-clause bitmask words.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug)]
+pub struct AdmittedMask<'a>(pub(crate) &'a [u64]);
+
+/// Deduplication generation counter for trie multi-child dispatch.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DedupGen(pub(crate) u32);
+
+/// Single 64-bit bitmask word for clause admission bitsets.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BitWord(pub(crate) u64);
+
+/// Per-kind active/descend/token-cache flag byte.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct KindFlagBits(pub(crate) u8);
+
+/// Empty per-kind flag byte with no activity, descent, or token-cache bits set.
+pub const KIND_FLAG_EMPTY: KindFlagBits = KindFlagBits(0);
+
+/// Per-kind active root-token clause count.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct KindTokCount(pub(crate) u16);
+
+/// Fast-gate flag bitmask wrapper.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct GateFlags(pub(crate) u8);
+
+/// Monotonic nanosecond duration wrapper.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Nanos(pub(crate) u64);
+
+/// Zero-based flat clause index inside a compiled program.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ClauseId(pub(crate) usize);
+
+/// Bitset of AST kind codes whose subtrees may contain active clause roots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DescendBits(pub(crate) [u64; 16]);
+
+/// Empty descend bitset with no active kind bits.
+pub const DESCEND_BITS_EMPTY: DescendBits = DescendBits([0_u64; 16]);
+
+/// Optional adjacent same-kind lexical token kind required by a clause.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RequiredAdjacentToken {
+    /// Clause does not require adjacent same-kind tokens.
+    Any,
+    /// Clause requires at least one pair of adjacent tokens of this kind.
+    Kind(KindBits),
+}
 
 /// Sentinel in `InlineKinds` meaning no kind constraint on this slot.
 pub(crate) const KIND_WILDCARD: u16 = u16::MAX;
 
 /// Sentinel `TrieId` meaning no trie node.
 pub(crate) const TRIE_EMPTY: TrieId = TrieId(u32::MAX);
+
+/// Unrestricted zero-initialized fast gate.
+pub(crate) const CLAUSE_FAST_GATE_EMPTY: ClauseFastGate = ClauseFastGate {
+    min_len: 0,
+    needle_a: 0,
+    needle_b: 0,
+    flags: 0,
+    max_end: 0,
+};
 
 /// Unique compiled edge identifier within one clause.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -34,19 +127,6 @@ pub struct ClauseFastGate {
     pub(crate) flags: u8,
     /// Maximum allowed end byte offset when `FG_HAS_MAX_END` is set.
     pub(crate) max_end: u32,
-}
-
-impl ClauseFastGate {
-    /// Create an unrestricted zero-initialized fast gate.
-    pub(crate) const fn empty() -> Self {
-        Self {
-            min_len: 0,
-            needle_a: 0,
-            needle_b: 0,
-            flags: 0,
-            max_end: 0,
-        }
-    }
 }
 
 /// Optional exact 1-based line-number requirement on a shape.
@@ -97,7 +177,7 @@ impl From<Box<[u8]>> for CompiledNeedle {
             [] => Self::Empty,
             [single] => Self::Byte(*single),
             slice => {
-                let finder = CompiledByteFinder::new(slice);
+                let finder = CompiledByteFinder::from(SingleNeedleBytes(slice));
                 Self::Finder(bytes, finder)
             }
         }
@@ -303,27 +383,6 @@ pub(crate) enum KindFilter {
     Two(KindBits, KindBits),
     /// Match any kind whose bit is set in the 1024-bit `KindMask`.
     Mask(Box<KindMask>),
-}
-
-impl From<(&[KindBits], TokenSelection)> for KindFilter {
-    fn from((kinds, mask): (&[KindBits], TokenSelection)) -> Self {
-        match kinds {
-            [] => Self::Any,
-            [first] => Self::One(*first),
-            [first, second] => Self::Two(*first, *second),
-            _ => {
-                let bits = match mask {
-                    TokenSelection::Only(bits) => bits,
-                    TokenSelection::All | TokenSelection::SignificantOnly => {
-                        let mut built = KindMask::EMPTY;
-                        built.extend(kinds.iter().copied());
-                        built
-                    }
-                };
-                Self::Mask(Box::new(bits))
-            }
-        }
-    }
 }
 
 impl From<&KindFilter> for InlineKindsMatch {

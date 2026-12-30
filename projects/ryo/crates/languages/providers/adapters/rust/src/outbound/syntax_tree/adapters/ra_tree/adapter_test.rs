@@ -1,10 +1,7 @@
 //! Behavioral, fact-parity, dormancy, and adversarial tests for `ra_tree`.
 
-mod semantic;
-
 use super::factory;
-use crate::cases;
-use crate::cases::{Case, CaseName, Expect, Word};
+use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::fields::factory as fields_factory;
 use crate::domain::fields::interface::FieldsServicePort as _;
 use crate::domain::labels::factory as labels_factory;
@@ -14,19 +11,22 @@ use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use crate::outbound::syntax_tree::types::RustSessionState;
+use ryo_language::RawNameNormalization;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     ExpressionKey, FloatPrecision, LiteralKey, SyntaxItemKey, SyntaxValue,
 };
-use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, SyntaxTreeServicePort,
-};
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     NodeOperator, OperatorTag, TokenSelection,
 };
-use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    SyntaxTreeProviderServicePort as _, SyntaxTreeSessionServicePort as _,
+};
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
@@ -43,9 +43,13 @@ where
 {
     let labels = labels_factory::new(kit.clone());
     let fields = fields_factory::new(kit.clone(), labels);
-    factory::new(kit, fields, |scope_kit: I, root_span: ByteSpan| {
-        lexical_scope_factory::new(scope_kit, root_span)
-    })
+    let connection = ryo_language::factory::new(kit.clone());
+    factory::new(
+        kit,
+        fields,
+        connection,
+        |scope_kit: I, root_span: ByteSpan| lexical_scope_factory::new(scope_kit, root_span),
+    )
 }
 
 /// Recording instruments capturing point names visited during a file walk.
@@ -85,7 +89,7 @@ impl<'a, F, T> From<(&'a mut InspectConsumer<F>, &'a T)> for InspectWalk<'a, F, 
     }
 }
 
-pub(super) struct NoopLexicalWalk;
+struct NoopLexicalWalk;
 
 impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
     fn from((_consumer, _lexical): (&'a mut C, &'a L)) -> Self {
@@ -323,7 +327,7 @@ where
     P: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort,
 {
-    let mut session = P::Session::from((adapter, consumer, storage));
+    let mut session = P::Session::from((adapter, RustSessionState { consumer, storage }));
     session.open_tree(NameText::from(file), ByteSlice::from(source))
 }
 
@@ -346,10 +350,8 @@ enum Scenario {
     BomAndSyntaxErrors,
     /// `operator()` matches `tokens()` on binary, prefix, and range nodes.
     OperatorParity,
-    /// `QualifiedName` resolves aliases, scoping, discard, and shadowing.
-    QualifiedNames,
-    /// Pure-Rust lexical scope bindings (`Binding*`, `ScopeId`, `Declaration`, `Shadowed`, ancestors).
-    LexicalBindings,
+    /// Capabilities declare verbatim or backslash-escaped static names.
+    CapabilitiesStaticNames,
     /// Null byte in file path is refused with `WalkError::Library`.
     NullBytePathRefused,
 }
@@ -408,17 +410,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value("ok"),
     },
     Case {
-        name: CaseName("qualified_name_resolves_rust_use_aliases_scoping_discard_and_shadowing"),
+        name: CaseName("capabilities_declare_verbatim_or_backslash_escaped_static_names"),
         word: Word::Succeeds,
-        input: || Scenario::QualifiedNames,
-        expect: Expect::Value("ok"),
-    },
-    Case {
-        name: CaseName(
-            "lexical_bindings_resolve_declarations_reads_writes_shadowing_and_ancestors",
-        ),
-        word: Word::Succeeds,
-        input: || Scenario::LexicalBindings,
+        input: || Scenario::CapabilitiesStaticNames,
         expect: Expect::Value("ok"),
     },
     Case {
@@ -705,8 +699,13 @@ fn subject(given: Input) -> Result<Value, Failure> {
         Scenario::RangesNumbersStrings => verify_ranges_numbers_strings(),
         Scenario::BomAndSyntaxErrors => verify_bom_and_syntax_errors(),
         Scenario::OperatorParity => verify_operator_parity(),
-        Scenario::QualifiedNames => semantic::verify_qualified_names(),
-        Scenario::LexicalBindings => semantic::verify_lexical_bindings(),
+        Scenario::CapabilitiesStaticNames => {
+            let provider = crate::factory::new(QuietKit);
+            assert_eq!(
+                provider.capabilities().static_name_raw_bytes,
+                RawNameNormalization::VerbatimOrBackslashEscaped
+            );
+        }
         Scenario::NullBytePathRefused => {
             let adapter = make_adapter(QuietKit);
             let mut storage = adapter.storage();
@@ -733,17 +732,4 @@ fn succeeds() {
 #[test]
 fn refuses() {
     cases::run(CASES, Word::Refuses, subject);
-}
-
-#[test]
-fn capabilities_declare_verbatim_or_backslash_escaped_static_names() {
-    use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-        RawNameNormalization, SyntaxTreeProviderServicePort as _,
-    };
-
-    let provider = crate::factory::new(QuietKit);
-    assert_eq!(
-        provider.capabilities().static_name_raw_bytes,
-        RawNameNormalization::VerbatimOrBackslashEscaped
-    );
 }

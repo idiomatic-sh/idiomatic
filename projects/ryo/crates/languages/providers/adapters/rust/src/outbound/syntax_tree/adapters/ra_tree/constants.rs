@@ -1,6 +1,13 @@
 //! Fixed constants for the zero-copy `ra_ap_syntax` tree adapter.
 
 use super::types::Radix;
+use crate::domain::labels::types::Field;
+
+/// Behavioral identity digest for the `ra_ap_syntax` Rust adapter.
+pub(super) const PROVIDER_IDENTITY: &str = "rust:ra_tree";
+
+/// Empty text constant used when a literal or attribute path has no suffix/segment.
+pub(super) const EMPTY_TEXT: &str = "";
 
 /// Leading UTF-8 BOM preserved on the root `SOURCE_FILE` span.
 pub(super) const BOM: &str = "\u{feff}";
@@ -32,21 +39,24 @@ pub(super) const WARN_LEVEL: &str = "warn";
 /// Explicit error lint attribute level names.
 pub(super) const ERROR_LEVELS: [&str; 2] = ["deny", "forbid"];
 
+/// Initial capacity of the explicit preorder traversal stack.
+pub(super) const WALK_STACK_INIT_CAP: usize = 32;
+
 /// Measurement point for worker storage allocation.
 pub(super) const POINT_STORAGE: &str =
     "ryo_rust::outbound::syntax_tree::adapters::ra_tree::adapter.storage";
 
-/// Measurement point for source lexing.
-pub(super) const POINT_LEX: &str =
-    "ryo_rust::outbound::syntax_tree::adapters::ra_tree::adapter.lex";
+/// Measurement point for capability contract construction.
+pub(super) const POINT_CAPABILITIES: &str =
+    "ryo_rust::outbound::syntax_tree::adapters::ra_tree::adapter.capabilities";
+
+/// Measurement point for provider identity lookup.
+pub(super) const POINT_PROVIDER_IDENTITY: &str =
+    "ryo_rust::outbound::syntax_tree::adapters::ra_tree::adapter.provider_identity";
 
 /// Measurement point for grammar parsing.
 pub(super) const POINT_PARSE: &str =
     "ryo_rust::outbound::syntax_tree::adapters::ra_tree::adapter.parse";
-
-/// Measurement point for Rowan green tree construction.
-pub(super) const POINT_BUILD_GREEN: &str =
-    "ryo_rust::outbound::syntax_tree::adapters::ra_tree::adapter.build_green";
 
 /// Measurement point for lazy comment materialization.
 pub(super) const POINT_COMMENTS: &str =
@@ -59,6 +69,21 @@ pub(super) const POINT_BINDINGS: &str =
 /// Measurement point for scoped directive extraction.
 pub(super) const POINT_DIRECTIVES: &str =
     "ryo_rust::outbound::syntax_tree::adapters::ra_tree::adapter.directives";
+
+/// Rust multi-valued grammar fields declared in `ProviderCapabilities`.
+pub(super) const MULTI_VALUED_FIELDS: [Field; 11] = [
+    Field::Attrs,
+    Field::Items,
+    Field::Statements,
+    Field::Fields,
+    Field::Variants,
+    Field::Params,
+    Field::Args,
+    Field::Arms,
+    Field::Bounds,
+    Field::Predicates,
+    Field::UseTree,
+];
 
 /// Rust defaults unconstrained integer operands to 32-bit signed integers.
 pub(super) const I32_SUFFIX: &str = "i32";
@@ -80,6 +105,9 @@ pub(super) const F64_SUFFIX: &str = "f64";
 
 /// The prefixes of integer literals in bases other than ten, each with its base.
 pub(super) const BASES: [(&str, u32); 3] = [("0x", 16), ("0o", 8), ("0b", 2)];
+
+/// Invalid uppercase radix prefixes rejected when splitting integer literal parts.
+pub(super) const UPPER_BASES: [&str; 3] = ["0X", "0O", "0B"];
 
 /// The base of an integer literal written without a prefix.
 pub(super) const DECIMAL: Radix = Radix(10);

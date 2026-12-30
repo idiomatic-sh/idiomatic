@@ -11,12 +11,12 @@ Every Ryo standalone parser crate compiles with **zero dependencies on Ryo's ker
 - **Incremental `FlatTreeBuilder<K, F>`**: O(1) amortized `open_node` / `close_node` / `push_leaf` with incremental sibling linking, strict LIFO frame validation, and bounded capacity `reset`.
 - **Pre-lend structural validator (`validate_flat_tree`)**: strictly iterative O(N) single-pass verifier checking non-emptiness, root bounds, UTF-8 character boundaries on source text, monotonic sibling spans, parent-covers-child span containment, valid `subtree_end` nesting (zero cycles), and exact `SiblingPosition` consistency.
 - **Strictly iterative walker (`FlatPreorderWalk`)**: O(1) call-stack preorder traversal honoring `WalkInterest` (`SkipSubtree`, `DescendOnly`, `AncestorsOnly`, `Visit`) and `WalkControl` (`Descend`, `SkipSubtree`), invoking `leave` strictly on completed `Descend` branches (never on `SkipSubtree` or early error abort) and failing loudly with `FlatWalkError::InvalidTree` on any structural violation.
-- **Stateless `ParserServicePort`**: immutable `&self` trait paired with caller-owned reusable `Storage: ParserStorageServicePort` (`retained_capacity` + `reset_storage`) and a borrowed `Session<'a>: ParserSessionServicePort + From<(&'a Self, &'a mut Self::Storage)>` whose `parse(ParserSource<'a>) -> Result<ParsedTree<'a, K, F, E>, ParseError>` takes only per-file input.
+- **Stateless `ParserServicePort`**: immutable `&self` trait paired with passive caller-owned reusable `Storage` and a borrowed `Session<'a>: ParserSessionServicePort + From<(&'a Self, &'a mut Self::Storage)>` whose `parse(ParserSource<'a>) -> Result<ParsedTree<'a, K, F, E>, ParseError>`, `retained_capacity`, and `reset_storage` manage per-file parsing and bounded retention.
 
 ## Contributing a New `idiomatic-sh-ryo-parser-<lang>` Crate
 
-1. Create a new crate under `crates/languages/parsers/adapters/<lang>/` depending only on `idiomatic-sh-ryo-parser` (zero Ryo kernel/engine dependencies).
-2. Define compact `#[repr(u8)]` (or `#[repr(u16)]`) `Kind` and `Field` enums and a worker-local `Storage` struct implementing `ParserStorageServicePort`.
+1. Create a new crate under `crates/languages/parsers/grammars/<lang>/` depending only on `idiomatic-sh-ryo-parser` (zero Ryo kernel/engine dependencies).
+2. Define compact `#[repr(u8)]` (or `#[repr(u16)]`) `Kind` and `Field` enums and a passive worker-local `Storage` struct.
 3. Implement `ParserServicePort` on a stateless parser unit struct (`&self` only) and `ParserSessionServicePort` on its borrowed session using strictly iterative parsing (explicit heap stack, zero recursion) and `FlatTreeBuilder` + `validate_flat_tree` before returning `ParsedTree`.
 4. Add a unit test calling `ryo_parser::check_parser_invariants(&MyParser, &samples)` to prove all hard parser laws automatically:
    - **128 KiB thread-stack deep-nesting probe** at depths 250 and 1,000 for both valid and unclosed malformed inputs (zero stack overflow).
@@ -31,8 +31,8 @@ Every Ryo standalone parser crate compiles with **zero dependencies on Ryo's ker
 ```rust
 use ryo_parser::{
     BufferCapacity, FlatTreeBuilder, NodeCount, ParseError, ParsedTree, ParserServicePort,
-    ParserSessionServicePort, ParserSource, ParserStorageServicePort, SourceOffset, SourceSpan,
-    checked_offset, validate_flat_tree,
+    ParserSessionServicePort, ParserSource, SourceOffset, SourceSpan, checked_offset,
+    validate_flat_tree,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,7 +52,7 @@ struct MiniStorage {
     builder: FlatTreeBuilder<MiniKind, MiniField>,
 }
 
-impl ParserStorageServicePort for MiniStorage {
+impl MiniStorage {
     fn retained_capacity(&self) -> BufferCapacity {
         self.builder.retained_capacity()
     }
@@ -98,6 +98,14 @@ impl ParserSessionServicePort<MiniKind, MiniField, ()> for MiniSession<'_> {
         let tree = self.storage.builder.finish()?;
         validate_flat_tree(tree, source)?;
         Ok(ParsedTree { tree, extra: () })
+    }
+
+    fn retained_capacity(&self) -> BufferCapacity {
+        self.storage.retained_capacity()
+    }
+
+    fn reset_storage(&mut self) {
+        self.storage.reset_storage();
     }
 }
 

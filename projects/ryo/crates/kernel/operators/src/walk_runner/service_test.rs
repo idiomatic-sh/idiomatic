@@ -11,10 +11,11 @@ use crate::direct_match::concepts::flow_reachability::factory as flow_factory;
 use crate::direct_match::concepts::matcher::factory as matcher_factory;
 use crate::direct_match::concepts::screener::factory as screener_factory;
 use crate::direct_match::concepts::token_roots::factory as token_roots_factory;
-use crate::direct_match::schema::{FileContext, SourceBytes};
+use crate::direct_match::schema::FileContext;
 use instrumentation::Off;
 use ryo_language::Flag;
-use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+use ryo_language::author::types::ByteSlice;
+use ryo_language::{
     BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
@@ -45,7 +46,7 @@ fn check(subject: &impl WalkRunnerServicePort) {
         &mut scratch,
         &program,
         FileContext::from("empty.rs"),
-        SourceBytes(b""),
+        ByteSlice::from(b"".as_slice()),
     );
     assert_eq!(admitted, Flag::Lowered);
     let flags = subject.file_flags(&scratch);

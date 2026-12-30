@@ -1,12 +1,14 @@
 //! Parameter binding, Stage-1 summary extraction, Stage-2 comparison plans, and query validation.
 
+pub mod concepts;
 pub mod errors;
-mod extract;
+#[cfg(test)]
+mod errors_test;
 pub mod factory;
 pub mod interface;
-mod lower;
-pub mod service;
+mod service;
 #[cfg(test)]
 mod service_test;
-mod substitute;
 pub mod types;
+#[cfg(test)]
+mod types_test;

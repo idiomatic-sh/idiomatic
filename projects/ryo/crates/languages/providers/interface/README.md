@@ -2,14 +2,6 @@
 
 Direct-tree language provider contract, grammar vocabulary helpers, and value-decoding utilities for Ryo.
 
-## Canonical provider contract
-
-Language providers implement the static, zero-copy tree walk ports exposed by this crate so Ryo's `DecisionDag` and structural matcher can evaluate RyoQL packs directly over each parser's native syntax tree:
-
-- `walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort` and `SyntaxTreeSessionServicePort` declare a provider's static `WalkVocabulary`, `ProviderCapabilities`, reusable per-worker `Storage`, and per-file `open_tree` entry point.
-- `walk::concepts::syntax_tree::interface::SyntaxTreeServicePort`, `PreorderWalkServicePort`, and `PreorderVisitorServicePort` expose native node facts, field/child navigation, token slices, lazy semantic facts, and `NodeInterest`-pruned preorder traversal directly to Ryo's `TreeConsumerServicePort`.
-- Providers never materialize intermediate relational tables or numbered visits; all pattern screening, `DecisionDag` dispatch, and structural matching run in-place during the native walk.
-
 ## Usage example
 
 ```rust

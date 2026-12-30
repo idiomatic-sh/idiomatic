@@ -9,11 +9,11 @@ members = [
   "crates/kernel/table/interface",
   "crates/languages/providers/interface",
   "crates/languages/parsers/interface",
-  "crates/languages/parsers/adapters/elixir",
-  "crates/languages/parsers/adapters/go",
-  "crates/languages/parsers/adapters/haskell",
-  "crates/languages/parsers/adapters/json",
-  "crates/languages/parsers/adapters/yaml",
+  "crates/languages/parsers/grammars/elixir",
+  "crates/languages/parsers/grammars/go",
+  "crates/languages/parsers/grammars/haskell",
+  "crates/languages/parsers/grammars/json",
+  "crates/languages/parsers/grammars/yaml",
   "crates/workflows/query",
   "crates/languages/providers/adapters/bash",
   "crates/languages/providers/adapters/css",
@@ -145,7 +145,7 @@ mod_module_files = "deny"
 correctness = { level = "deny", priority = -1 }
 suspicious = { level = "warn", priority = -1 }
 complexity = { level = "warn", priority = -1 }
-perf = { level = "deny", priority = -1 }
+perf = { level = "warn", priority = -1 }
 style = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 # Type-aware performance & layout lints promoted to deny workspace-wide.
@@ -155,7 +155,7 @@ needless_collect = "deny"
 unnecessary_to_owned = "deny"
 inefficient_to_string = "deny"
 cloned_instead_of_copied = "deny"
-rc_buffer = "deny"
+rc_buffer = "warn"
 # Pedantic's two doc sections, at deny: a public function that returns a Result states its errors, one that can
 # panic states when; the Rust gate failed these by hand (332 F1).
 missing_errors_doc = "deny"

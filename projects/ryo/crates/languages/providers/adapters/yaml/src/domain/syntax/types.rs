@@ -1,11 +1,10 @@
 //! YAML `Kind` vocabulary and file recognition.
 
+use super::constants::{YAML_EXTENSION, YML_EXTENSION};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::NameText;
-use std::ffi::OsStr;
-use std::path::Path;
 
 /// Every element kind in a YAML syntax tree: AST production, lexical token, or extra trivia.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -36,9 +35,11 @@ impl From<NameText<'_>> for YamlFileRecognition {
             return Self::Unsupported;
         }
         let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
-        let ext = Path::new(base).extension().and_then(OsStr::to_str);
+        let ext = base
+            .rsplit_once('.')
+            .and_then(|(stem, suffix)| if stem.is_empty() { None } else { Some(suffix) });
         if ext.is_some_and(|item| {
-            item.eq_ignore_ascii_case("yaml") || item.eq_ignore_ascii_case("yml")
+            item.eq_ignore_ascii_case(YAML_EXTENSION) || item.eq_ignore_ascii_case(YML_EXTENSION)
         }) {
             Self::Recognized
         } else {

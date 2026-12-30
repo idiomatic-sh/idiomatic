@@ -1,5 +1,5 @@
-description = "A `schema.rs` file declares at least one type (`struct`, `enum`, or `type` alias) and holds no free/nested functions, inherent `impl` blocks, or non-standard business-logic trait `impl`s."
-why = "A `schema.rs` file defines data contracts and wire or storage shapes. Standard value/conversion/formatting/lifecycle trait implementations (`From`, `TryFrom`, `AsRef`, `Display`, `Drop`, etc.) and `const` definitions are permitted, while behavior (free/nested functions, inherent `impl` blocks, non-standard trait `impl`s, or `macro_rules!` generating functions) belongs in `service.rs`."
+description = "A `schema.rs` file declares pure data contracts (`struct`, `enum`, `type` alias, `const`) with no free/nested functions, inherent `impl` blocks, non-standard trait `impl`s, or algorithms smuggled inside `From`/`TryFrom` conversions."
+why = "A `schema.rs` file defines data contracts and wire or storage shapes, never algorithms. Standard value/formatting/lifecycle trait implementations (`Display`, `Debug`, `Clone`, `Drop`, `AsRef`, etc.) and trivial 1-to-1 value conversions (`From<T>`/`TryFrom<T>`) are permitted, while behavior belongs in `service.rs`. To prevent smuggling compilers, parsers, or executors into `schema.rs` via conversion traits, `From`/`TryFrom`/`Into`/`TryInto` impls in `schema.rs` cannot take tuple inputs `From<(A, B)>`, cannot borrow `&mut` state, and cannot contain imperative loops (`for`/`while`/`loop`); iterative loops remain allowed in `Clone`/`Drop` lifecycle impls."
 
 query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
@@ -50,6 +50,24 @@ let allowed-trait-impl-ids = select l."impl_id" as "id" from impl-traits as l wh
 let disallowed-trait-impls-raw = antijoin(left=trait-impls, right=allowed-trait-impl-ids, left-on=["impl_id"], right-on=["id"]);
 let disallowed-trait-proj = project(from=disallowed-trait-impls-raw, columns=["file", "span"]);
 let disallowed-trait-impls = extend(from=disallowed-trait-proj, values={"problem": "declares a non-standard trait `impl` block"});
+let conversion-impls = select l."impl_id" as "impl_id", l."file" as "file", l."span" as "span" from impl-traits as l where glob_any(l."trait_name", "{From,TryFrom,Into,TryInto}");
+let conv-before-for = select l."impl_id" as "impl_id", l."file" as "file", l."span" as "span", r."child" as "id" from conversion-impls as l join before-for as r on l."impl_id" = r."impl_id";
+let conv-header-roots = select l."id" as "id" from conv-before-for as l;
+let tuple-types = select id from tree-nodes where kind = "tuple-type";
+let conv-tuple-desc = axis(from=conv-header-roots, relation="syntax-child", direction=descendant, domain=tuple-types);
+let conv-tuple-raw = select l."file" as "file", l."span" as "span" from conv-before-for as l join conv-tuple-desc as r on l."id" = r."id";
+let conv-tuple = extend(from=conv-tuple-raw, values={"problem": "smuggles multi-argument logic through a tuple `From`/`TryFrom` conversion"});
+let mut-kws = select id from tree-tokens where kind = "mut-kw";
+let conv-mut-desc = axis(from=conv-header-roots, relation="syntax-child", direction=descendant, domain=mut-kws);
+let conv-mut-raw = select l."file" as "file", l."span" as "span" from conv-before-for as l join conv-mut-desc as r on l."id" = r."id";
+let conv-mut = extend(from=conv-mut-raw, values={"problem": "smuggles stateful `&mut` mutation through a `From`/`TryFrom` conversion"});
+let conv-impl-roots = select l."impl_id" as "id" from conversion-impls as l;
+let loop-nodes = select id from tree-nodes where glob_any(kind, "{for-expr,while-expr,loop-expr}");
+let conv-loop-desc = axis(from=conv-impl-roots, relation="syntax-child", direction=descendant, domain=loop-nodes);
+let conv-loop-raw = select l."file" as "file", l."span" as "span" from conversion-impls as l join conv-loop-desc as r on l."impl_id" = r."id";
+let conv-loop = extend(from=conv-loop-raw, values={"problem": "smuggles imperative loop logic inside a `From`/`TryFrom` conversion"});
+let smuggled-a = union(left=conv-tuple, right=conv-mut);
+let smuggled-conv = union(left=smuggled-a, right=conv-loop);
 let all-fns = select * from tree-nodes where kind = "fn" and glob_any(file, "{**/schema.rs,schema.rs}");
 let assoc-lists = select * from tree-nodes where kind = "assoc-item-list";
 let impl-child-edges = select l."id" as "impl_id", r."child" as "child" from schema-impls as l join "syntax-child" as r on l."id" = r."parent";
@@ -60,7 +78,8 @@ let free-fns-proj = project(from=free-fns-raw, columns=["file", "span"]);
 let free-fns = extend(from=free-fns-proj, values={"problem": "declares a function outside a standard trait `impl`"});
 let u1 = union(left=free-fns, right=inherent-impls);
 let u2 = union(left=disallowed-trait-impls, right=fn-macros);
-let behavior = union(left=u1, right=u2);
+let u3 = union(left=u1, right=u2);
+let behavior = union(left=u3, right=smuggled-conv);
 let findings = union(left=typeless, right=behavior);
 emit findings subject "file" key("span", "problem");
 '''
@@ -68,7 +87,7 @@ emit findings subject "file" key("span", "problem");
 [diagnostic]
 primary = "span"
 message = "`{file}` {problem}"
-help = "`schema.rs` holds data contracts (`struct`, `enum`, `type` aliases, `const` items, and standard trait `impl`s); move behavior (functions, inherent `impl` blocks, business-logic trait `impl`s, and function-generating macros) into `service.rs`, or remove an empty `schema.rs`."
+help = "`schema.rs` holds pure data contracts (`struct`, `enum`, `type` aliases, `const` items, lifecycle `Clone`/`Drop`, formatting, and simple 1-to-1 value `From`/`TryFrom` conversions). Move algorithms, stateful `&mut` operations, multi-argument tuple conversions, loops, functions, inherent `impl` blocks, and business-logic traits into `service.rs`."
 
 [given]
 include = ['**/schema.rs']
@@ -193,4 +212,80 @@ then.findings = [
   { path = 'src/table/schema.rs', line = 15 },
   { path = 'src/table/schema.rs', line = 22 },
   { path = 'src/table/schema.rs', line = 26 },
+]
+
+[[scenarios]]
+id = 'iterative-drop-and-simple-value-from-pass'
+scenario = 'Simple 1-to-1 value From/TryFrom conversions and iterative Drop/Clone lifecycle loops pass in schema.rs.'
+given.files.'src/ast/schema.rs' = '''
+pub struct WireRow {
+    pub id: u32,
+}
+
+pub struct DomainRow {
+    pub id: u32,
+}
+
+impl From<WireRow> for DomainRow {
+    fn from(wire: WireRow) -> Self {
+        Self { id: wire.id }
+    }
+}
+
+pub struct TreeNode {
+    pub children: Vec<TreeNode>,
+}
+
+impl Drop for TreeNode {
+    fn drop(&mut self) {
+        let mut stack = std::mem::take(&mut self.children);
+        while let Some(mut node) = stack.pop() {
+            stack.append(&mut node.children);
+        }
+    }
+}
+'''
+
+[[scenarios]]
+id = 'smuggled-algorithm-in-from-try-from-fails'
+scenario = 'Tuple From/TryFrom, mutable-borrow From/TryFrom, and loop-bearing From/TryFrom in schema.rs are rejected.'
+given.files.'src/exec/schema.rs' = '''
+pub struct Cursor {
+    pub pos: usize,
+}
+pub struct Input {
+    pub items: Vec<u32>,
+}
+pub struct Output {
+    pub total: u32,
+}
+
+impl From<(Input, u32)> for Output {
+    fn from((input, bias): (Input, u32)) -> Self {
+        Self { total: bias }
+    }
+}
+
+impl TryFrom<&mut Cursor> for Output {
+    type Error = ();
+    fn try_from(cursor: &mut Cursor) -> Result<Self, Self::Error> {
+        cursor.pos += 1;
+        Ok(Self { total: 0 })
+    }
+}
+
+impl From<Input> for Output {
+    fn from(input: Input) -> Self {
+        let mut total = 0;
+        for item in input.items {
+            total += item;
+        }
+        Self { total }
+    }
+}
+'''
+then.findings = [
+  { path = 'src/exec/schema.rs', line = 11 },
+  { path = 'src/exec/schema.rs', line = 17 },
+  { path = 'src/exec/schema.rs', line = 25 },
 ]

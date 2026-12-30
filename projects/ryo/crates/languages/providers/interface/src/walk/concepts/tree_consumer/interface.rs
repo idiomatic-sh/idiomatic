@@ -2,9 +2,8 @@
 
 use crate::ByteSpan;
 use crate::connection::errors::WalkError;
-use crate::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, SyntaxTreeServicePort,
-};
+use crate::walk::concepts::lexical_file::interface::LexicalFileServicePort;
+use crate::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 
 /// Engine consumer invoked once per parsed file inside the parser's storage scope.
 pub trait TreeConsumerServicePort: Sized {

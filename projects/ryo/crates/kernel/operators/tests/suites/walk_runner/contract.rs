@@ -3,12 +3,13 @@
 use crate::composition::{self, FixtureProvider};
 use instrumentation::Off;
 use ryo_language::Flag;
+use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort as _;
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use ryo_operators::direct_match::concepts::{
     compiler, decision_dag, evaluator, flow_reachability, matcher, screener, token_roots,
 };
-use ryo_operators::direct_match::schema::{FileContext, SourceBytes};
+use ryo_operators::direct_match::schema::FileContext;
 use ryo_operators::walk_runner;
 use ryo_operators::walk_runner::interface::WalkRunnerServicePort as _;
 
@@ -41,7 +42,7 @@ fn walk_runner_screens_matching_and_non_matching_sources() {
             &mut scratch,
             &program,
             FileContext::from("sample.rs"),
-            SourceBytes::from(source.as_bytes()),
+            ByteSlice::from(source.as_bytes()),
         ),
         Flag::Raised
     );
@@ -50,7 +51,7 @@ fn walk_runner_screens_matching_and_non_matching_sources() {
             &mut scratch,
             &program,
             FileContext::from("sample.rs"),
-            SourceBytes::from(b"unrelated".as_slice()),
+            ByteSlice::from(b"unrelated".as_slice()),
         ),
         Flag::Lowered
     );

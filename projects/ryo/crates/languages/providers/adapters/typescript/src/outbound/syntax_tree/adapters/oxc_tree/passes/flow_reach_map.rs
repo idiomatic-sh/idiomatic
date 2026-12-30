@@ -1,5 +1,6 @@
 //! O(log N) flat disjoint reachability index with Euler-tour LCA for zero-parent-walk lookups.
 
+use super::super::types::OxcBytePos;
 use oxc_allocator::{Address, GetAddress as _};
 use oxc_ast::AstKind;
 use oxc_span::{GetSpan as _, Span};
@@ -7,13 +8,38 @@ use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_language::Flag;
 use ryo_language::connection::errors::WalkError;
 
+/// Dense 32-bit index into `ReachabilityMap::regions`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(transparent)]
+struct RegionRawIdx(u32);
+
+/// Euler-tour position of a region's first visit.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(transparent)]
+struct EulerPos(u32);
+
+/// Nesting depth in the laminar region tree (`0` = `RegionIdx::None`).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(transparent)]
+struct EulerDepth(u32);
+
+/// Leaf count of the bottom-up Euler-tour segment tree.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(transparent)]
+struct SegTreeLen(usize);
+
+/// Euler-tour query cursor index.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(transparent)]
+struct EulerCursor(usize);
+
 /// Dense index into `ReachabilityMap::regions` for O(log N) laminar-region lookup.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RegionIdx {
     /// No enclosing region (top-level reachable code).
     None,
     /// Index into `ReachabilityMap::regions`.
-    At(u32),
+    At(RegionRawIdx),
 }
 
 /// One dead statement or nested fresh-root interval in the laminar reachability hierarchy.
@@ -24,14 +50,14 @@ struct ReachRegion {
     /// Reachability verdict for nodes strictly inside this region (`Lowered` = dead, `Raised` = live).
     reachable: Flag,
     /// First occurrence index of this region in the laminar Euler tour for O(log N) LCA queries.
-    euler_pos: u32,
+    euler_pos: EulerPos,
 }
 
 /// Disjoint half-open source offset boundary mapping `[start, next_start)` to its tightest active region.
 #[derive(Clone, Copy)]
 struct ReachSegment {
     /// Inclusive starting byte offset of this segment.
-    start: u32,
+    start: OxcBytePos,
     /// Tightest active region covering `[start, next_start)`.
     region: RegionIdx,
 }
@@ -40,7 +66,7 @@ struct ReachSegment {
 #[derive(Clone, Copy)]
 struct EulerEntry {
     /// Nesting depth in the laminar region tree (`0` = `RegionIdx::None`).
-    depth: u32,
+    depth: EulerDepth,
     /// Active region at this Euler-tour position.
     region: RegionIdx,
 }
@@ -48,10 +74,28 @@ struct EulerEntry {
 /// Return whichever `EulerEntry` has the smaller laminar nesting depth.
 #[inline]
 const fn min_euler(left: EulerEntry, right: EulerEntry) -> EulerEntry {
-    if left.depth <= right.depth {
+    if left.depth.0 <= right.depth.0 {
         left
     } else {
         right
+    }
+}
+
+/// Saturating `SegTreeLen` -> `EulerDepth` conversion without lossy `.unwrap_or`.
+#[inline]
+fn stack_depth_sat(val: SegTreeLen) -> EulerDepth {
+    match u32::try_from(val.0) {
+        Ok(v) => EulerDepth(v),
+        Err(_) => EulerDepth(u32::MAX),
+    }
+}
+
+/// Saturating `SegTreeLen` -> `EulerPos` conversion without lossy `.unwrap_or`.
+#[inline]
+fn euler_pos_sat(val: SegTreeLen) -> EulerPos {
+    match u32::try_from(val.0) {
+        Ok(v) => EulerPos(v),
+        Err(_) => EulerPos(u32::MAX),
     }
 }
 
@@ -60,7 +104,7 @@ struct LaminarSweep<'a> {
     /// Sorted laminar dead/fresh-root regions whose `euler_pos` fields are populated in place.
     regions: &'a mut [ReachRegion],
     /// Stack of currently open region indices.
-    stack: Vec<u32>,
+    stack: Vec<RegionRawIdx>,
     /// Output disjoint offset boundary segments.
     segments: &'a mut Vec<ReachSegment>,
     /// Output Euler tour sequence for bottom-up LCA construction.
@@ -70,7 +114,7 @@ struct LaminarSweep<'a> {
 impl LaminarSweep<'_> {
     /// Push or overwrite the boundary segment at `start` in strictly increasing offset order.
     #[inline]
-    fn push_segment(&mut self, start: u32, region: RegionIdx) {
+    fn push_segment(&mut self, start: OxcBytePos, region: RegionIdx) {
         if let Some(last) = self.segments.last_mut()
             && last.start == start
         {
@@ -81,10 +125,16 @@ impl LaminarSweep<'_> {
     }
 
     /// Pop all active regions ending at or before `offset`, emitting segment boundaries and Euler exits.
-    fn close_ended_regions(&mut self, offset: u32) {
+    fn close_ended_regions(&mut self, offset: OxcBytePos) {
         while let Some(&top) = self.stack.last() {
-            let top_idx = usize::try_from(top).unwrap_or(usize::MAX);
-            let Some(top_end) = self.regions.get(top_idx).map(|reg| reg.span.end) else {
+            let Ok(top_idx) = usize::try_from(top.0) else {
+                break;
+            };
+            let Some(top_end) = self
+                .regions
+                .get(top_idx)
+                .map(|reg| OxcBytePos(reg.span.end))
+            else {
                 break;
             };
             if top_end > offset {
@@ -98,7 +148,7 @@ impl LaminarSweep<'_> {
                 .last()
                 .copied()
                 .map_or(RegionIdx::None, RegionIdx::At);
-            let next_depth = u32::try_from(self.stack.len()).unwrap_or(u32::MAX);
+            let next_depth = stack_depth_sat(SegTreeLen(self.stack.len()));
             self.push_segment(top_end, next_region);
             self.euler.push(EulerEntry {
                 depth: next_depth,
@@ -110,39 +160,46 @@ impl LaminarSweep<'_> {
     /// Run the single sweep across all sorted regions and return the completed Euler tour.
     fn run(mut self) -> Vec<EulerEntry> {
         self.euler.push(EulerEntry {
-            depth: 0,
+            depth: EulerDepth(0),
             region: RegionIdx::None,
         });
         for idx in 0..self.regions.len() {
             let Some(cur_span) = self.regions.get(idx).map(|reg| reg.span) else {
                 break;
             };
-            self.close_ended_regions(cur_span.start);
+            self.close_ended_regions(OxcBytePos(cur_span.start));
             if cur_span.start < cur_span.end
                 && let Ok(raw) = u32::try_from(idx)
             {
-                let euler_pos = u32::try_from(self.euler.len()).unwrap_or(u32::MAX);
+                let raw_id = RegionRawIdx(raw);
+                let euler_pos = euler_pos_sat(SegTreeLen(self.euler.len()));
                 if let Some(slot) = self.regions.get_mut(idx) {
                     slot.euler_pos = euler_pos;
                 }
-                self.push_segment(cur_span.start, RegionIdx::At(raw));
-                self.stack.push(raw);
-                let depth = u32::try_from(self.stack.len()).unwrap_or(u32::MAX);
+                self.push_segment(OxcBytePos(cur_span.start), RegionIdx::At(raw_id));
+                self.stack.push(raw_id);
+                let depth = stack_depth_sat(SegTreeLen(self.stack.len()));
                 self.euler.push(EulerEntry {
                     depth,
-                    region: RegionIdx::At(raw),
+                    region: RegionIdx::At(raw_id),
                 });
             }
         }
         while let Some(top) = self.stack.pop() {
-            let top_idx = usize::try_from(top).unwrap_or(usize::MAX);
-            if let Some(top_end) = self.regions.get(top_idx).map(|reg| reg.span.end) {
+            let Ok(top_idx) = usize::try_from(top.0) else {
+                continue;
+            };
+            if let Some(top_end) = self
+                .regions
+                .get(top_idx)
+                .map(|reg| OxcBytePos(reg.span.end))
+            {
                 let next_region = self
                     .stack
                     .last()
                     .copied()
                     .map_or(RegionIdx::None, RegionIdx::At);
-                let next_depth = u32::try_from(self.stack.len()).unwrap_or(u32::MAX);
+                let next_depth = stack_depth_sat(SegTreeLen(self.stack.len()));
                 self.push_segment(top_end, next_region);
                 self.euler.push(EulerEntry {
                     depth: next_depth,
@@ -167,7 +224,7 @@ pub(in super::super) struct ReachabilityMap {
     /// Flat bottom-up min-depth segment tree (`2 * segtree_len` entries) over the Euler tour.
     segtree: Vec<EulerEntry>,
     /// Number of Euler-tour leaf entries in `segtree`.
-    segtree_len: usize,
+    segtree_len: SegTreeLen,
 }
 
 impl ReachabilityMap {
@@ -178,7 +235,7 @@ impl ReachabilityMap {
             regions: Vec::new(),
             segments: Vec::new(),
             segtree: Vec::new(),
-            segtree_len: 0,
+            segtree_len: SegTreeLen(0),
         }
     }
 
@@ -188,7 +245,7 @@ impl ReachabilityMap {
         self.regions.push(ReachRegion {
             span,
             reachable: Flag::Lowered,
-            euler_pos: 0,
+            euler_pos: EulerPos(0),
         });
     }
 
@@ -197,7 +254,7 @@ impl ReachabilityMap {
         self.regions.push(ReachRegion {
             span,
             reachable: Flag::Raised,
-            euler_pos: 0,
+            euler_pos: EulerPos(0),
         });
     }
 
@@ -232,9 +289,9 @@ impl ReachabilityMap {
     /// Build the iterative bottom-up min-depth segment tree over `euler` in O(M) time and space.
     fn build_segtree(&mut self, euler: &[EulerEntry]) {
         let len = euler.len();
-        self.segtree_len = len;
+        self.segtree_len = SegTreeLen(len);
         let sentinel = EulerEntry {
-            depth: u32::MAX,
+            depth: EulerDepth(u32::MAX),
             region: RegionIdx::None,
         };
         self.segtree = vec![sentinel; len.saturating_mul(2)];
@@ -255,7 +312,7 @@ impl ReachabilityMap {
 
     /// Look up the tightest active region covering byte `offset` in O(log M) time.
     #[inline]
-    fn region_at_offset(&self, offset: u32) -> RegionIdx {
+    fn region_at_offset(&self, offset: OxcBytePos) -> RegionIdx {
         let pos = self.segments.partition_point(|seg| seg.start <= offset);
         pos.checked_sub(1)
             .and_then(|idx| self.segments.get(idx))
@@ -263,11 +320,11 @@ impl ReachabilityMap {
     }
 
     /// Compute minimum-depth LCA region over Euler range `[left, right]` in O(log M) time.
-    fn query_lca(&self, left: usize, right: usize) -> RegionIdx {
-        let mut lo_idx = left.saturating_add(self.segtree_len);
-        let mut hi_idx = right.saturating_add(self.segtree_len);
+    fn query_lca(&self, left: EulerCursor, right: EulerCursor) -> RegionIdx {
+        let mut lo_idx = left.0.saturating_add(self.segtree_len.0);
+        let mut hi_idx = right.0.saturating_add(self.segtree_len.0);
         let mut best = EulerEntry {
-            depth: u32::MAX,
+            depth: EulerDepth(u32::MAX),
             region: RegionIdx::None,
         };
         while lo_idx <= hi_idx {
@@ -298,7 +355,7 @@ impl ReachabilityMap {
         match region {
             RegionIdx::None => Ok(Flag::Raised),
             RegionIdx::At(raw) => {
-                let Ok(idx) = usize::try_from(raw) else {
+                let Ok(idx) = usize::try_from(raw.0) else {
                     return Err(WalkError::Library);
                 };
                 self.regions
@@ -311,17 +368,17 @@ impl ReachabilityMap {
 
     /// Euler-tour position of region `raw`, failing loudly if the index is invalid.
     #[inline]
-    fn euler_pos_of(&self, raw: u32) -> Result<usize, WalkError> {
-        let Ok(idx) = usize::try_from(raw) else {
+    fn euler_pos_of(&self, raw: RegionRawIdx) -> Result<EulerCursor, WalkError> {
+        let Ok(idx) = usize::try_from(raw.0) else {
             return Err(WalkError::Library);
         };
         let Some(reg) = self.regions.get(idx) else {
             return Err(WalkError::Library);
         };
-        let Ok(pos) = usize::try_from(reg.euler_pos) else {
+        let Ok(pos) = usize::try_from(reg.euler_pos.0) else {
             return Err(WalkError::Library);
         };
-        Ok(pos)
+        Ok(EulerCursor(pos))
     }
 
     /// Whether `kind` is reachable (`Flag::Raised`) or unreachable (`Flag::Lowered`) in strict O(log N) time.
@@ -337,11 +394,11 @@ impl ReachabilityMap {
             return Ok(Flag::Raised);
         }
         let span = kind.span();
-        let left_reg = self.region_at_offset(span.start);
+        let left_reg = self.region_at_offset(OxcBytePos(span.start));
         if span.start >= span.end {
             return self.flag_of(left_reg);
         }
-        let right_reg = self.region_at_offset(span.end.saturating_sub(1));
+        let right_reg = self.region_at_offset(OxcBytePos(span.end.saturating_sub(1)));
         if left_reg == right_reg {
             return self.flag_of(left_reg);
         }

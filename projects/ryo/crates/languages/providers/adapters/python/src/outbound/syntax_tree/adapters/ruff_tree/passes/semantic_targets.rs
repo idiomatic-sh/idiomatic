@@ -3,7 +3,7 @@
 use super::super::types::IdentSlice;
 use super::semantic_arena::OptIdent;
 use super::semantic_driver::SemanticDriver;
-use super::semantic_expr;
+use super::semantic_expr::ExprWalker;
 use super::semantic_types::{
     self, ArenaBindingKind, ArenaHandleError, DirectiveLookup, OccResolution, OccSite, OptBinding,
     QualPrefix, RecordedOcc,
@@ -33,7 +33,7 @@ impl<'ast> SemanticDriver<'ast, '_> {
                 }
             }
             DirectiveLookup::Local => {
-                let before = self.arena.scope_get(scope, ident.0)?;
+                let before = self.arena.scope_get(scope, ident)?;
                 if let OptBinding::Some(id) = before {
                     self.arena.add_ref_del(id)?;
                 }
@@ -67,7 +67,7 @@ impl<'ast> SemanticDriver<'ast, '_> {
             QualPrefix::NONE,
             OptIdent::None,
             OptIdent::None,
-        );
+        )?;
         self.add_to_scope(scope, ident, del_bid)?;
         let occ_target = semantic_types::target(self.origin, name.range(), RuffNodeKind::ExprName);
         self.set_binding_node(del_bid, occ_target)?;
@@ -86,21 +86,20 @@ impl<'ast> SemanticDriver<'ast, '_> {
 
 /// Iteratively visit a `del` target expression.
 pub(super) fn visit_delete_target<'ast>(
-    driver: &mut SemanticDriver<'ast, '_>,
-    expr_queue: &mut semantic_expr::ExprQueue<'ast>,
+    walker: &mut ExprWalker<'ast, '_, '_, '_>,
     root: &'ast Expr,
 ) -> Result<(), ArenaHandleError> {
     if let Expr::Name(name) = root {
-        return driver.visit_delete_name(name);
+        return walker.driver.visit_delete_name(name);
     }
     let mut stack = vec![root];
     while let Some(target) = stack.pop() {
         match target {
-            Expr::Name(name) => driver.visit_delete_name(name)?,
-            Expr::Attribute(attr) => semantic_expr::visit_expr(driver, expr_queue, &attr.value)?,
+            Expr::Name(name) => walker.driver.visit_delete_name(name)?,
+            Expr::Attribute(attr) => walker.visit_expr(&attr.value)?,
             Expr::Subscript(sub) => {
-                semantic_expr::visit_expr(driver, expr_queue, &sub.value)?;
-                semantic_expr::visit_expr(driver, expr_queue, &sub.slice)?;
+                walker.visit_expr(&sub.value)?;
+                walker.visit_expr(&sub.slice)?;
             }
             Expr::Tuple(tup) => stack.extend(tup.elts.iter().rev()),
             Expr::List(list) => stack.extend(list.elts.iter().rev()),
@@ -131,7 +130,7 @@ pub(super) fn visit_delete_target<'ast>(
             | Expr::NoneLiteral(_)
             | Expr::EllipsisLiteral(_)
             | Expr::Slice(_)
-            | Expr::IpyEscapeCommand(_) => semantic_expr::visit_expr(driver, expr_queue, target)?,
+            | Expr::IpyEscapeCommand(_) => walker.visit_expr(target)?,
         }
     }
     Ok(())
@@ -149,17 +148,16 @@ enum PatternWork<'ast> {
 
 /// Iteratively visit a structural `match` pattern.
 pub(super) fn visit_pattern<'ast>(
-    driver: &mut SemanticDriver<'ast, '_>,
-    expr_queue: &mut semantic_expr::ExprQueue<'ast>,
+    walker: &mut ExprWalker<'ast, '_, '_, '_>,
     root: &'ast Pattern,
 ) -> Result<(), ArenaHandleError> {
-    let scope = driver.arena.scope_id;
+    let scope = walker.driver.arena.scope_id;
     let mut stack = vec![PatternWork::Pat(root)];
     while let Some(work) = stack.pop() {
         match work {
-            PatternWork::Expr(expr) => semantic_expr::visit_expr(driver, expr_queue, expr)?,
+            PatternWork::Expr(expr) => walker.visit_expr(expr)?,
             PatternWork::Bind(name) => {
-                driver.bind_in_scope(
+                walker.driver.bind_in_scope(
                     scope,
                     IdentSlice(name.as_str()),
                     name.range(),
@@ -173,7 +171,7 @@ pub(super) fn visit_pattern<'ast>(
             }
             PatternWork::Pat(pat) => match pat {
                 Pattern::MatchValue(node) => {
-                    semantic_expr::visit_expr(driver, expr_queue, &node.value)?;
+                    walker.visit_expr(&node.value)?;
                 }
                 Pattern::MatchSingleton(_) => {}
                 Pattern::MatchSequence(node) => {

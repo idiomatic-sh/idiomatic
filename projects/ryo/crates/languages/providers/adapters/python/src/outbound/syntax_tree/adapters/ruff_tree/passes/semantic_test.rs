@@ -1,32 +1,27 @@
 //! Semantic, qualified-name, LEGB hoisting, and binding tests for `ruff_tree`.
 
-mod hardening;
-mod round2;
-mod round3;
-mod round3_codex;
-mod round4_codex;
-mod round6_codex;
-
 use super::super::factory;
+use super::{semantic_round2_test, semantic_round3_test};
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax_tree::fixtures::contract::NoopLexicalWalk as NoopLex;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use crate::outbound::syntax_tree::types::SessionState;
 use crate::settings::{PythonTargetVersion, Settings};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingState, SyntaxItem, SyntaxItemKey, SyntaxValue,
 };
-use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, SyntaxTreeServicePort,
-};
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
-use ryo_language::{ByteSpan, NameText, SyntaxAcceptance, SyntaxProperty};
+use ryo_language::{ByteSpan, NameText, Offset, SyntaxAcceptance, SyntaxProperty};
 
 /// Consumer that collects one property across every node of `target_kind`.
 struct SemanticFactCollector {
@@ -42,8 +37,6 @@ impl<'a, T> From<(&'a mut SemanticFactCollector, &'a T)> for SemanticFactWalk<'a
         Self(consumer, tree)
     }
 }
-
-pub(super) use crate::outbound::syntax_tree::fixtures::contract::NoopLexicalWalk as NoopLex;
 
 impl TreeConsumerServicePort for SemanticFactCollector {
     fn finish_unreported(&mut self) {}
@@ -92,7 +85,7 @@ where
     P: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort,
 {
-    let mut session = P::Session::from((adapter, consumer, storage));
+    let mut session = P::Session::from((adapter, SessionState { consumer, storage }));
     session.open_tree(NameText::from(file), ByteSlice::from(source))
 }
 
@@ -568,8 +561,8 @@ fn run_value_reads_and_binding_target() {
     assert!(
         targets.contains(&Ok(SyntaxValue::Items(Box::new([SyntaxItem {
             span: ByteSpan {
-                start: ryo_language::Offset::from(82),
-                end: ryo_language::Offset::from(89),
+                start: Offset::from(82),
+                end: Offset::from(89),
             },
             key: SyntaxItemKey::Text("string".into()),
         }]))))
@@ -745,22 +738,22 @@ fn subject(scenario: Input) {
             run_stringized_carriers_deferred_scope_and_numeric_order();
         }
         Scenario::Round2QualificationAndDifferentialFacts => {
-            round2::run_qualification_invalidation_and_differential_facts();
+            semantic_round2_test::run_qualification_invalidation_and_differential_facts();
         }
         Scenario::Round2LocateAnnotationsAndTokenOrder => {
-            round2::run_locate_annotations_and_token_order();
+            semantic_round2_test::run_locate_annotations_and_token_order();
         }
         Scenario::Round3EagerClassAndScopeInvalidation => {
-            round3::run_round3_eager_class_and_scope_invalidation();
+            semantic_round3_test::run_round3_eager_class_and_scope_invalidation();
         }
         Scenario::Round3SourceEdgeIdentityAndWideLocate => {
-            round3::run_round3_source_edge_identity_and_wide_locate();
+            semantic_round3_test::run_round3_source_edge_identity_and_wide_locate();
         }
         Scenario::Round3ExactWhitespaceMasks => {
-            round3::run_round3_exact_whitespace_masks();
+            semantic_round3_test::run_round3_exact_whitespace_masks();
         }
         Scenario::Round3GlobalSynthesisAndExceptHandlerRedef => {
-            round3::run_round3_global_synthesis_and_except_handler_redef();
+            semantic_round3_test::run_round3_global_synthesis_and_except_handler_redef();
         }
     }
 }

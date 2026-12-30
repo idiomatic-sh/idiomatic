@@ -1,6 +1,6 @@
 //! Lexical token reader for structural RyoQL.
 use super::interface::QueryTokensServicePort;
-use super::schema::QueryCursor;
+use super::schema::{CursorStep, QueryCursor};
 use super::types::{BareWord, ByteOffset, GrammarFault};
 use instrumentation::{Instruments, PointName};
 use ryo_relations::cells::types::Integer;
@@ -29,7 +29,10 @@ impl<I: Instruments> QueryTokensService<I> {
             return Err(GrammarFault::Backtrack);
         }
         let slice = rest.get(..end).ok_or(GrammarFault::Cut)?;
-        *cursor = QueryCursor::try_from((*cursor, ByteOffset::from(end)))?;
+        *cursor = QueryCursor::try_from(CursorStep {
+            cursor: *cursor,
+            amount: ByteOffset::from(end),
+        })?;
         Ok(BareWord(slice))
     }
 
@@ -43,7 +46,10 @@ impl<I: Instruments> QueryTokensService<I> {
             return Err(GrammarFault::Cut);
         };
         let slice = inner.get(..close).ok_or(GrammarFault::Cut)?;
-        *cursor = QueryCursor::try_from((*cursor, ByteOffset::from(close + 2)))?;
+        *cursor = QueryCursor::try_from(CursorStep {
+            cursor: *cursor,
+            amount: ByteOffset::from(close + 2),
+        })?;
         Ok(BareWord(slice))
     }
 
@@ -65,7 +71,10 @@ impl<I: Instruments> QueryTokensService<I> {
         let Ok(parsed) = num_str.parse::<i64>() else {
             return Err(GrammarFault::Cut);
         };
-        *cursor = QueryCursor::try_from((*cursor, ByteOffset::from(len)))?;
+        *cursor = QueryCursor::try_from(CursorStep {
+            cursor: *cursor,
+            amount: ByteOffset::from(len),
+        })?;
         Ok(Integer::from(parsed))
     }
 }
@@ -110,7 +119,10 @@ impl<'i> From<QueryCursor<'i>> for &'i str {
         let raw: &'i str = cursor.original.into();
         let pos: usize = cursor.position.into();
         let Some(slice) = raw.get(pos..) else {
-            return "";
+            return match raw.get(raw.len()..) {
+                Some(empty) => empty,
+                None => raw,
+            };
         };
         slice
     }

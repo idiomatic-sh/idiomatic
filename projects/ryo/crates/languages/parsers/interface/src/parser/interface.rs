@@ -4,15 +4,6 @@ use crate::tree::errors::ParseError;
 use crate::tree::types::{BufferCapacity, ParsedTree, ParserSource};
 use core::fmt::Debug;
 
-/// Reusable worker-local scratch storage contract owned by a parser caller.
-pub trait ParserStorageServicePort {
-    /// Total retained element capacity across primary reusable AST/parser buffers.
-    fn retained_capacity(&self) -> BufferCapacity;
-
-    /// Clear all per-file state and shrink retained scratch capacities back to bounded caps.
-    fn reset_storage(&mut self);
-}
-
 /// Bound parse session pairing an immutable parser with caller-owned reusable storage.
 pub trait ParserSessionServicePort<K, F, E> {
     /// Parse `source` iteratively into the bound storage and lend a validated flat preorder tree.
@@ -24,21 +15,27 @@ pub trait ParserSessionServicePort<K, F, E> {
         &'a mut self,
         source: ParserSource<'a>,
     ) -> Result<ParsedTree<'a, K, F, E>, ParseError>;
+
+    /// Total retained element capacity across primary reusable AST/parser buffers.
+    fn retained_capacity(&self) -> BufferCapacity;
+
+    /// Clear all per-file state and shrink retained scratch capacities back to bounded caps.
+    fn reset_storage(&mut self);
 }
 
 /// Stateless flat preorder parser contract implemented by standalone `idiomatic-sh-ryo-parser-*` crates.
 ///
 /// Implementations hold no per-file mutable state (`&self` only); callers allocate one
-/// [`Self::Storage`] per worker thread, bind a borrowed [`Self::Session`] via `From`,
+/// passive [`Self::Storage`] per worker thread, bind a borrowed [`Self::Session`] via `From`,
 /// invoke [`ParserSessionServicePort::parse`] on each file, and call
-/// [`ParserStorageServicePort::reset_storage`] between files to enforce bounded retention.
+/// [`ParserSessionServicePort::reset_storage`] between files to enforce bounded retention.
 pub trait ParserServicePort: Sized {
     /// Compact language-specific AST node kind.
     type Kind: Copy + Eq + Debug;
     /// Compact language-specific structural field role.
     type Field: Copy + Eq + Debug;
-    /// Reusable worker-local parser and flat-node scratch storage.
-    type Storage: ParserStorageServicePort;
+    /// Passive reusable worker-local parser and flat-node scratch storage.
+    type Storage;
     /// Optional borrowed language-specific metadata returned alongside the flat tree.
     type Extra;
     /// Borrowed parse session binding `&self` and `&mut Self::Storage`.

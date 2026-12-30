@@ -27,11 +27,36 @@ pub(super) const EMPTY: &str = "";
 /// Keyword key marking TypeScript `import("...", { with: ... })` options.
 pub(super) const IMPORT_OPTIONS_KEY: &str = "with";
 
-/// Synthetic meta-property identifiers for `import.meta`.
-pub(super) const IMPORT_META: [&str; 2] = ["import", "meta"];
+/// Behavioral identity digest encoding parser dialect/settings for warm-cache isolation.
+pub(super) const PROVIDER_IDENTITY: &str = "typescript:oxc_tree:v2";
 
-/// Synthetic meta-property identifiers for `new.target`.
-pub(super) const NEW_TARGET: [&str; 2] = ["new", "target"];
+/// Initial explicit traversal stack capacity for iterative preorder walking.
+pub(super) const WALK_STACK_INIT_CAP: usize = 64_usize;
+
+/// Strict-mode directive literal `"use strict"`.
+pub(super) const USE_STRICT_DIRECTIVE: &str = "use strict";
+
+/// Default export suffix appended to ES module specifiers.
+pub(super) const DEFAULT_EXPORT_SUFFIX: &str = ".default";
+
+/// Exclusive counter name for scoping-only semantic builds.
+pub(super) const COUNT_SCOPING_SEMANTIC_BUILDS: &str = "scoping_semantic_builds";
+/// Exclusive counter name for scoping-only semantic scopes.
+pub(super) const COUNT_SCOPING_SEMANTIC_SCOPES: &str = "scoping_semantic_scopes";
+/// Exclusive counter name for scoping-only semantic symbols.
+pub(super) const COUNT_SCOPING_SEMANTIC_SYMBOLS: &str = "scoping_semantic_symbols";
+/// Exclusive counter name for scoping-only semantic references.
+pub(super) const COUNT_SCOPING_SEMANTIC_REFERENCES: &str = "scoping_semantic_references";
+/// Exclusive counter name for full semantic builds.
+pub(super) const COUNT_FULL_SEMANTIC_BUILDS: &str = "full_semantic_builds";
+/// Exclusive counter name for CFG builds.
+pub(super) const COUNT_CFG_BUILDS: &str = "cfg_builds";
+
+/// Synthetic meta-property byte lengths for `import.meta`.
+pub(super) const IMPORT_META_LENS: [u32; 2] = [6_u32, 4_u32];
+
+/// Synthetic meta-property byte lengths for `new.target`.
+pub(super) const NEW_TARGET_LENS: [u32; 2] = [3_u32, 6_u32];
 
 /// Base64url alphabet for inline 128-bit `ExpressionKey` digests.
 pub(super) const BASE64URL_ALPHABET: &[u8; 64] =
@@ -366,6 +391,22 @@ pub(super) const KEY_ASYNC: &str = "async";
 pub(super) const KEY_IMPORT_META: &str = "import.meta";
 /// `new.target` key tag.
 pub(super) const KEY_NEW_TARGET: &str = "new.target";
+/// Identifier hash prefix for `ExpressionKey`.
+pub(super) const KEY_IDENT_PREFIX: &[u8] = b"(identifier:";
+/// `this` expression hash prefix for `ExpressionKey`.
+pub(super) const KEY_THIS_PREFIX: &[u8] = b"(this-expression:";
+/// Closing colon-paren tag for `ExpressionKey`.
+pub(super) const KEY_CLOSE_COLON: &[u8] = b":)";
+/// Member expression hash prefix for `ExpressionKey`.
+pub(super) const KEY_MEMBER_PREFIX: &[u8] = b"(member-expression:";
+/// Literal hash prefix for `ExpressionKey`.
+pub(super) const KEY_LITERAL_PREFIX: &[u8] = b"(literal";
+/// Array expression hash prefix for `ExpressionKey`.
+pub(super) const KEY_ARRAY_EXPR_PREFIX: &[u8] = b"(array-expression:";
+/// Array pattern hash prefix for `ExpressionKey`.
+pub(super) const KEY_ARRAY_PAT_PREFIX: &[u8] = b"(array-pattern:";
+/// Elision element tag for `ExpressionKey`.
+pub(super) const KEY_ELISION: &[u8] = b"(elision)";
 
 /// Extensions mapped to Oxc `SourceType`.
 pub(super) const PLAIN_EXTENSION: &str = "ts";

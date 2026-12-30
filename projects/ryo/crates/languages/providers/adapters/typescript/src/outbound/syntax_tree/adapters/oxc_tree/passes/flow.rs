@@ -14,9 +14,10 @@ use oxc_span::GetSpan as _;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    FileFlow, FlowBlock, FlowEnd, FlowKind, FlowOperator, FlowRegion, FlowSite,
+    FileFlow, FlowBlock, FlowEnd, FlowKind, FlowRegion, FlowSite,
 };
 use ryo_language::{ByteSpan, Count, Flag, Offset};
+use ryo_language::{FlowOperator, OptionalFlowOperatorSpelling};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -217,9 +218,11 @@ pub(in super::super) fn build_flow_region(
 /// Map a binary or logical expression AST node to its closed `FlowOperator`.
 fn flow_operator_of(node_kind: AstKind<'_>) -> Result<FlowOperator, WalkError> {
     if let AstKind::LogicalExpression(expr) = node_kind {
-        FlowOperator::from_spelling(expr.operator.as_str()).or(Err(WalkError::Library))
+        FlowOperator::try_from(OptionalFlowOperatorSpelling::from(expr.operator.as_str()))
+            .or(Err(WalkError::Library))
     } else if let AstKind::BinaryExpression(expr) = node_kind {
-        FlowOperator::from_spelling(expr.operator.as_str()).or(Err(WalkError::Library))
+        FlowOperator::try_from(OptionalFlowOperatorSpelling::from(expr.operator.as_str()))
+            .or(Err(WalkError::Library))
     } else {
         Ok(FlowOperator::Absent)
     }

@@ -1,11 +1,13 @@
 //! Service port for parameterized planning, Stage-1 extraction, Stage-2 comparison plans, and query validation.
 
 use super::errors::ComparePlanError;
-use super::types::{ParameterBindings, QueryPlan, RelationSchema, ValidatedQuery};
+use super::types::{
+    CompareExpr, ParameterBindings, QueryPlan, RelationSchema, ScalarEquiDir, ValidatedQuery,
+};
 use crate::pattern_plan::types::MatchPlan;
 use ryo_relations::description::types::{KindVocabulary, ProviderCapabilities};
 use ryo_ryoql::pattern::types::ParamDefinition;
-use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_ryoql::query_tokens::types::{QueryView, WordText};
 use ryo_table::table::types::Count;
 
 /// Compile and validate single-file, parameterized, and multi-stage RyoQL queries without opening source files.
@@ -55,4 +57,16 @@ pub trait ComparePlanServicePort: Send + Sync {
         declared_params: &[ParamDefinition],
         capabilities: ProviderCapabilities,
     ) -> Result<ValidatedQuery, ComparePlanError>;
+
+    /// Classify whether two scalar expressions form a non-constant equi-join key between `joined` and `next_binding`.
+    fn classify_scalar_equi_pair(
+        &self,
+        left: &CompareExpr,
+        right: &CompareExpr,
+        joined: &[Count],
+        next_binding: Count,
+    ) -> ScalarEquiDir;
+
+    /// Convert a wildcard glob pattern (`*`, `**`, `?`, `{a,b}`) into an anchored regex source.
+    fn glob_to_regex_source(&self, glob: &WordText) -> WordText;
 }

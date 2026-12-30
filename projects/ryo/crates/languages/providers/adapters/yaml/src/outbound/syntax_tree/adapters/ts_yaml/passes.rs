@@ -7,7 +7,10 @@ pub(super) mod scalar;
 pub(super) mod scalar_schema;
 pub(super) mod token_bits;
 pub(super) mod tokens;
-pub(super) mod walk;
 
 #[cfg(test)]
 mod lower_test;
+#[cfg(test)]
+mod probe_test;
+#[cfg(test)]
+mod round6_test;

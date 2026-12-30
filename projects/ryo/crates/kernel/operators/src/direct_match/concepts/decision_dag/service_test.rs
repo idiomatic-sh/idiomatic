@@ -1,35 +1,46 @@
 //! Unit proofs for `DecisionDagService`.
 
-mod bounded_fanout;
-mod dead_branch_pruning;
-mod multi_branch;
-
 use super::factory;
 use super::interface::{
-    DecisionDagInput, DecisionDagOutput, DecisionDagServicePort, DecisionDagSessionServicePort as _,
+    DecisionDagInput, DecisionDagOutput, DecisionDagServicePort,
+    DecisionDagSessionServicePort as _, ScopedGuardMask,
 };
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
+use crate::direct_match::concepts::matched_hits::schema::MatchedHits;
 use crate::direct_match::concepts::screener::types::ActiveScreenView;
-use crate::direct_match::concepts::vm_ir::schema::{ClauseFastGate, TRIE_EMPTY, TrieId};
-use crate::direct_match::concepts::vm_ir::trie::{
-    ClauseSet, KindLut, MultiLeafData, SplitKey, TextTrie, TrieNode,
+use crate::direct_match::concepts::vm_ir::schema::{
+    BitWord, CLAUSE_FAST_GATE_EMPTY, ClauseFastGate, ClauseId, SourceBytes, TRIE_EMPTY, TrieId,
 };
-use crate::direct_match::schema::hit_slab::HitSlab;
-use crate::direct_match::schema::{BitWord, ClauseId, DirectProgram, SourceBytes};
+use crate::direct_match::concepts::vm_trie::schema::{
+    ClauseSet, KindLut, MultiLeafData, SplitKey, TextHashData, TextTrie, TrieNode,
+};
+use crate::direct_match::schema::DirectProgram;
 use crate::direct_walk::schema::AncestorFrame;
 use instrumentation::Off;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts, NodeLookup,
-    NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxToken,
-    TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeLookup,
+    NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxFactBytes,
+    SyntaxToken, TokenKindMasks, TokenSelection,
 };
+use ryo_language::walk::concepts::token_collector::factory as token_collector_factory;
+use ryo_language::walk::concepts::token_collector::interface::TokenCollectorServicePort;
 use ryo_language::{ByteSpan, Count, FieldCode, Flag, KindBits, Offset, SyntaxProperty};
+use ryo_relations::description::types::{
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxPropertyMask,
+};
+
+mod bounded_fanout;
+mod dead_branch_pruning;
+mod multi_branch;
 
 struct TinyWalk;
 
@@ -113,13 +124,12 @@ impl SyntaxTreeServicePort for TinyTree {
         Ok(SyntaxValue::Absent)
     }
 
-    fn with_fact_bytes<R>(
+    fn fact_bytes(
         &self,
         _node: Self::Node,
         _property: SyntaxProperty,
-        _inspect: impl FnMut(&[u8]) -> R,
-    ) -> Result<FactBytesMatch<R>, WalkError> {
-        Ok(FactBytesMatch::Absent)
+    ) -> Result<SyntaxFactBytes<'_>, WalkError> {
+        Ok(SyntaxFactBytes::Absent)
     }
 
     fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
@@ -155,27 +165,28 @@ impl SyntaxTreeServicePort for TinyTree {
         selection: TokenSelection,
         out: &mut Vec<SyntaxToken>,
     ) {
-        ryo_language::walk::concepts::syntax_tree::service::collect_span_tokens(
-            self, node, selection, out,
+        TokenCollectorServicePort::collect_span_tokens(
+            &token_collector_factory::new(Off, self),
+            node,
+            selection,
+            out,
         );
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        ryo_language::walk::concepts::syntax_tree::service::collect_file_tokens(
-            self, selection, out,
+        TokenCollectorServicePort::collect_file_tokens(
+            &token_collector_factory::new(Off, self),
+            selection,
+            out,
         );
     }
 
-    fn absent_node_mask(
-        &self,
-    ) -> ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask {
-        ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask::Unsupported
+    fn absent_node_mask(&self) -> AbsentNodeMask {
+        AbsentNodeMask::Unsupported
     }
 
-    fn token_kind_masks(
-        &self,
-    ) -> ryo_language::walk::concepts::syntax_tree::schema::TokenKindMasks {
-        ryo_language::walk::concepts::syntax_tree::schema::TokenKindMasks::UNSUPPORTED
+    fn token_kind_masks(&self) -> TokenKindMasks {
+        TokenKindMasks::UNSUPPORTED
     }
 
     fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> {
@@ -196,12 +207,83 @@ impl SyntaxTreeServicePort for TinyTree {
     }
 }
 
+pub(super) const fn empty_hits<Node>() -> MatchedHits<Node> {
+    MatchedHits {
+        headers: Vec::new(),
+        bindings: Vec::new(),
+        anc_counts: Vec::new(),
+    }
+}
+
+pub(super) fn test_clause_set(cids: &[u16]) -> ClauseSet {
+    let mut mask0 = 0_u64;
+    for &cid in cids {
+        mask0 |= 1_u64 << (cid & 63);
+    }
+    ClauseSet {
+        word0: 0,
+        mask0,
+        extra: Box::new([]),
+    }
+}
+
+pub(super) fn test_plain_leaf(cids: &[u16]) -> MultiLeafData {
+    MultiLeafData {
+        clauses: test_clause_set(cids),
+        overrides_start: 0,
+        overrides_len: 0,
+    }
+}
+
+pub(super) fn test_text_trie_one(word: &[u8], id: TrieId) -> TextTrie {
+    TextTrie::One {
+        first_byte: word.first().copied().unwrap_or(0),
+        len: u16::try_from(word.len()).expect("test word fits u16"),
+        id,
+        word: word.to_vec().into_boxed_slice(),
+    }
+}
+
+pub(super) fn test_text_trie_hash(
+    entries: &[(&[u8], TrieId)],
+    branch_clauses: ClauseSet,
+) -> TextTrie {
+    let mut map = FxHashMap::with_capacity_and_hasher(entries.len(), FxBuildHasher);
+    let mut min_len = usize::MAX;
+    let mut max_len = 0_usize;
+    let mut len_mask = 0_u64;
+    let mut first_byte = [0_u64; 2];
+    let mut last_byte = [0_u64; 2];
+    for &(word, id) in entries {
+        min_len = min_len.min(word.len());
+        max_len = max_len.max(word.len());
+        if word.len() < 64 {
+            len_mask |= 1_u64 << word.len();
+        }
+        if let Some(&b) = word.first()
+            && b < 128
+        {
+            first_byte[usize::from(b >> 6_u8)] |= 1_u64 << (b & 63_u8);
+        }
+        if let Some(&b) = word.last()
+            && b < 128
+        {
+            last_byte[usize::from(b >> 6_u8)] |= 1_u64 << (b & 63_u8);
+        }
+        assert!(map.insert(word.to_vec().into_boxed_slice(), id).is_none());
+    }
+    TextTrie::Hash(Box::new(TextHashData {
+        min_len,
+        max_len,
+        len_mask,
+        first_byte,
+        last_byte,
+        map,
+        branch_clauses,
+    }))
+}
+
 fn empty_program_with_arena(arena: Vec<TrieNode>, gates: Vec<ClauseFastGate>) -> DirectProgram {
-    use ryo_relations::description::types::{
-        BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
-        MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
-        SyntaxPropertyMask,
-    };
     let comp = compiler::factory::new(Off);
     let caps = ProviderCapabilities {
         supported_properties: SyntaxPropertyMask::ALL,
@@ -261,7 +343,7 @@ where
     svc.reset_file(&mut scratch, Count(8));
     let mut session = D::Session::from((svc, &mut scratch, fixture.tree));
     let mut resumes = Vec::new();
-    let mut hits = HitSlab::new();
+    let mut hits = empty_hits();
     session
         .dispatch(
             fixture.active,
@@ -273,7 +355,7 @@ where
                 root_facts: fixture.tree.node(0),
                 nbytes: SourceBytes(fixture.source),
                 trie_id,
-                active_guards: 0,
+                active_guards: ScopedGuardMask(0),
             },
             DecisionDagOutput {
                 candidates: out,
@@ -319,7 +401,7 @@ fn fast_path_test_program() -> (TinyTree, DirectProgram) {
         field_child: FieldChild::Absent,
         edges: SiblingEdges::Both,
     };
-    let trivial = ClauseFastGate::empty();
+    let trivial = CLAUSE_FAST_GATE_EMPTY;
     let arena = vec![
         TrieNode::SingleLeaf {
             cid: 0,
@@ -327,19 +409,13 @@ fn fast_path_test_program() -> (TinyTree, DirectProgram) {
             bit: 1_u64,
             gate: trivial,
         },
-        TrieNode::Leaf(MultiLeafData::plain(ClauseSet::from(vec![1_u16, 2_u16]))),
+        TrieNode::Leaf(test_plain_leaf(&[1_u16, 2_u16])),
         TrieNode::Split {
-            key: SplitKey::Text(TextTrie::from(vec![(
-                b"ping".to_vec().into_boxed_slice(),
-                TrieId(0),
-            )])),
+            key: SplitKey::Text(test_text_trie_one(b"ping", TrieId(0))),
             wildcard: TRIE_EMPTY,
         },
         TrieNode::Split {
-            key: SplitKey::Text(TextTrie::from(vec![(
-                b"ping".to_vec().into_boxed_slice(),
-                TrieId(0),
-            )])),
+            key: SplitKey::Text(test_text_trie_one(b"ping", TrieId(0))),
             wildcard: TrieId(1),
         },
         TrieNode::Parent {
@@ -445,7 +521,7 @@ where
     svc.reset_file(&mut scratch, Count(8));
     let mut session = D::Session::from((svc, &mut scratch, fixture.tree));
     let mut resumes = Vec::new();
-    let mut hits = HitSlab::new();
+    let mut hits = empty_hits();
     session.dispatch(
         fixture.active,
         DecisionDagInput {
@@ -456,7 +532,7 @@ where
             root_facts: fixture.tree.node(0),
             nbytes: SourceBytes(fixture.source),
             trie_id,
-            active_guards: 0,
+            active_guards: ScopedGuardMask(0),
         },
         DecisionDagOutput {
             candidates: out,
@@ -498,13 +574,10 @@ fn reset_to_root_keeps_the_deferred_child_and_restores_the_outer_wildcard() {
     tree.nodes[1].span.end = Offset::from(8_u32);
     tree.field_child = FieldChild::Single(1);
     let split = |word: &[u8], next| TrieNode::Split {
-        key: SplitKey::Text(TextTrie::from(vec![(
-            word.to_vec().into_boxed_slice(),
-            next,
-        )])),
+        key: SplitKey::Text(test_text_trie_one(word, next)),
         wildcard: TRIE_EMPTY,
     };
-    let gate = ClauseFastGate::empty();
+    let gate = CLAUSE_FAST_GATE_EMPTY;
     let arena = vec![
         TrieNode::SingleLeaf {
             cid: 0,

@@ -1,64 +1,29 @@
-//! Lazy O(N + L) parent-linked canonical dotted `QualifiedName` path table for TOML trees.
+//! Lazy O(N + L) parent-linked canonical dotted `QualifiedName` path table builder for TOML trees.
 
 use super::super::schemas;
-use super::super::types::{NodeDetail, NodeLink, TomlNodeId, TomlTreeArena};
+use super::super::types::{
+    AstNodeLookup, NodeDetail, NodeLink, TomlKeyPos, TomlNodeId, TomlText, TomlTextBuf,
+    TomlTreeArena,
+};
+use super::path_table::{
+    ArrayElemIdx, ParentPath, PathDepth, PathNode, PathNodeIdx, PathSegment, PathTable, SegmentId,
+    SegmentRange,
+};
 use crate::domain::nodes::types::Node;
-use core::cell::RefCell;
-use core::fmt::Write as _;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 
-/// Upper bound on scratch UTF-8 output buffer retained between path materializations.
-const SCRATCH_RETAIN_BYTES: usize = 4_096_usize;
-
-/// Upper bound on scratch segment-stack slots retained between path materializations.
-const SCRATCH_RETAIN_SEGMENTS: usize = 128_usize;
-
-/// Explicit internal invariant failure during TOML path materialization.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in super::super) struct PathInvariantError;
-
-/// Closed outcome of looking up one TOML node's canonical dotted path.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in super::super) enum PathLookup<T> {
-    /// Node id is out of bounds for this arena.
-    Absent,
-    /// Exact canonical dotted path passed to the caller's inspection closure.
-    Found(T),
-}
-
-/// Dense index into [`PathTable::segments`].
+/// 64-bit FNV-1a hash of one interned canonical key segment.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct SegmentId(u32);
+struct SegmentHash(u64);
 
-/// Dense index into [`PathTable::nodes`].
+/// Deduplicated trie edge key `(parent, segment)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct PathNodeIdx(u32);
-
-/// Parent link in the O(N) parent-linked canonical TOML path trie.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum ParentPath {
-    /// Document root / empty canonical path (`""`).
-    Root,
-    /// Child of an existing [`PathNode`].
-    Node(PathNodeIdx),
-}
-
-/// Single canonical path step (either an interned key segment or an array/array-table index).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum PathSegment {
-    /// Interned canonical key segment stored once in [`PathTable::segment_buf`].
-    Text(SegmentId),
-    /// Zero-based array element or `[[array-table]]` occurrence index.
-    Index(usize),
-}
-
-/// Half-open UTF-8 byte range inside [`PathTable::segment_buf`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct SegmentRange {
-    /// Inclusive start byte offset in `segment_buf`.
-    start: usize,
-    /// Exclusive end byte offset in `segment_buf`.
-    end: usize,
+struct TrieEdgeKey {
+    /// Parent path slot.
+    parent: ParentPath,
+    /// Canonical edge segment.
+    segment: PathSegment,
 }
 
 /// Linked-list pointer inside a hash bucket for collision-safe segment interning.
@@ -70,76 +35,41 @@ enum BucketLink {
     Next(SegmentId),
 }
 
-/// One segment node in the parent-linked canonical TOML path trie.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PathNode {
-    /// Parent path node (or root).
-    parent: ParentPath,
-    /// Canonical segment added at this edge.
-    segment: PathSegment,
-    /// Segment depth from root (`1` for top-level keys).
-    depth: usize,
-}
-
-/// Reusable scratch buffers for on-demand canonical path materialization without per-call allocation.
-struct PathScratch {
-    /// Bottom-up segments collected from leaf to root, formatted in reverse.
-    segments: Vec<PathSegment>,
-    /// Reused UTF-8 materialization buffer.
-    output: String,
-}
-
-impl PathScratch {
-    /// Construct an empty scratch buffer pair.
-    const fn empty() -> Self {
-        Self {
-            segments: Vec::new(),
-            output: String::new(),
-        }
-    }
-}
-
-/// Lazily constructed O(N + L) parent-linked canonical dotted path table indexed by `TomlNodeId`.
-pub(in super::super) struct PathTable {
-    /// Contiguous UTF-8 storage for all distinct canonical key segments.
-    segment_buf: Box<str>,
-    /// Byte ranges inside `segment_buf` indexed by `SegmentId`.
-    segments: Box<[SegmentRange]>,
-    /// Parent-linked canonical path trie nodes (`O(N)` nodes even for wide arrays or deep keys).
-    nodes: Box<[PathNode]>,
-    /// Canonical path slot per `TomlNodeId`.
-    slot_by_id: Box<[ParentPath]>,
-    /// Reusable per-file scratch buffers for on-demand `with_path` materialization.
-    scratch: RefCell<PathScratch>,
-}
-
 /// Compute a fast deterministic 64-bit FNV-1a hash of one canonical key segment.
 #[inline]
-fn hash_segment(text: &str) -> u64 {
+fn hash_segment(text: TomlText<'_>) -> SegmentHash {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    for &byte in text.as_bytes() {
+    for &byte in text.0.as_bytes() {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x0100_0000_01b3_u64);
     }
-    hash
+    SegmentHash(hash)
+}
+
+/// Outcome of interning one canonical segment string.
+enum InternOutcome {
+    /// Existing or newly allocated segment id.
+    Interned(SegmentId),
+    /// Segment table overflowed `u32::MAX`.
+    Overflow,
 }
 
 /// Single-pass O(N + L) builder populating a parent-linked [`PathTable`].
 struct PathBuilder {
     /// Contiguous UTF-8 buffer holding all distinct canonical key segments.
-    segment_buf: String,
+    segment_buf: TomlTextBuf,
     /// Reusable scratch buffer formatting one canonical key segment at a time.
-    seg_scratch: String,
+    seg_scratch: TomlTextBuf,
     /// Byte ranges inside `segment_buf` indexed by `SegmentId`.
     segments: Vec<SegmentRange>,
     /// Collision-chain links parallel to `segments`.
     seg_next: Vec<BucketLink>,
     /// Hash bucket heads mapping 64-bit segment hash to first `SegmentId`.
-    seg_buckets: FxHashMap<u64, SegmentId>,
+    seg_buckets: FxHashMap<SegmentHash, SegmentId>,
     /// Deduplicated trie edges `(parent, segment) -> PathNodeIdx`.
-    trie_children: FxHashMap<(ParentPath, PathSegment), PathNodeIdx>,
+    trie_children: FxHashMap<TrieEdgeKey, PathNodeIdx>,
     /// Next occurrence index per `[[array-table]]` header path slot.
-    array_table_counts: FxHashMap<ParentPath, usize>,
+    array_table_counts: FxHashMap<ParentPath, ArrayElemIdx>,
     /// Parent-linked canonical path nodes in creation order.
     nodes: Vec<PathNode>,
     /// Assigned path slot per `TomlNodeId`.
@@ -148,47 +78,49 @@ struct PathBuilder {
 
 impl PathBuilder {
     /// Allocate a builder with all node slots initialized to `ParentPath::Root`.
-    fn new(node_count: usize) -> Self {
+    fn new(node_count: ArrayElemIdx) -> Self {
         Self {
-            segment_buf: String::new(),
-            seg_scratch: String::new(),
+            segment_buf: TomlTextBuf(String::new()),
+            seg_scratch: TomlTextBuf(String::new()),
             segments: Vec::new(),
             seg_next: Vec::new(),
             seg_buckets: FxHashMap::with_hasher(FxBuildHasher),
             trie_children: FxHashMap::with_hasher(FxBuildHasher),
             array_table_counts: FxHashMap::with_hasher(FxBuildHasher),
             nodes: Vec::new(),
-            slot_by_id: vec![ParentPath::Root; node_count],
+            slot_by_id: vec![ParentPath::Root; node_count.0],
         }
     }
 
     /// Return the next zero-based occurrence index for an `[[array-table]]` header path slot.
-    fn next_array_table_index(&mut self, header: ParentPath) -> usize {
+    fn next_array_table_index(&mut self, header: ParentPath) -> ArrayElemIdx {
         if let Some(entry) = self.array_table_counts.get_mut(&header) {
             let index = *entry;
-            *entry = index.saturating_add(1_usize);
+            entry.0 = index.0.saturating_add(1_usize);
             return index;
         }
-        let prev = self.array_table_counts.insert(header, 1_usize);
+        let prev = self
+            .array_table_counts
+            .insert(header, ArrayElemIdx(1_usize));
         debug_assert!(prev.is_none(), "header checked absent before insert");
-        0_usize
+        ArrayElemIdx(0_usize)
     }
 
     /// Intern `self.seg_scratch` into `self.segment_buf` with exact collision checking.
-    fn intern_segment_scratch(&mut self) -> Result<SegmentId, PathInvariantError> {
-        let candidate = self.seg_scratch.as_str();
-        let hash = hash_segment(candidate);
-        let mut cursor = self
-            .seg_buckets
-            .get(&hash)
-            .copied()
-            .map_or(BucketLink::End, BucketLink::Next);
+    fn intern_segment_scratch(&mut self) -> InternOutcome {
+        let candidate = self.seg_scratch.0.as_str();
+        let hash = hash_segment(TomlText(candidate));
+        let mut cursor = if let Some(&head) = self.seg_buckets.get(&hash) {
+            BucketLink::Next(head)
+        } else {
+            BucketLink::End
+        };
         while let BucketLink::Next(seg_id) = cursor {
-            let idx = usize::try_from(seg_id.0).unwrap_or(usize::MAX);
+            let idx = schemas::u32_to_usize(seg_id.0);
             if let Some(range) = self.segments.get(idx)
-                && self.segment_buf.get(range.start..range.end) == Some(candidate)
+                && self.segment_buf.0.get(range.start.0..range.end.0) == Some(candidate)
             {
-                return Ok(seg_id);
+                return InternOutcome::Interned(seg_id);
             }
             let mut next_cursor = BucketLink::End;
             if let Some(&next) = self.seg_next.get(idx) {
@@ -197,32 +129,37 @@ impl PathBuilder {
             cursor = next_cursor;
         }
         let Ok(new_id) = u32::try_from(self.segments.len()) else {
-            return Err(PathInvariantError);
+            return InternOutcome::Overflow;
         };
         let seg_id = SegmentId(new_id);
-        let start = self.segment_buf.len();
-        self.segment_buf.push_str(candidate);
-        let end = self.segment_buf.len();
+        let start = TomlKeyPos(self.segment_buf.0.len());
+        self.segment_buf.0.push_str(candidate);
+        let end = TomlKeyPos(self.segment_buf.0.len());
         self.segments.push(SegmentRange { start, end });
-        let prev_head = self
-            .seg_buckets
-            .insert(hash, seg_id)
-            .map_or(BucketLink::End, BucketLink::Next);
+        let prev_head = if let Some(prev) = self.seg_buckets.insert(hash, seg_id) {
+            BucketLink::Next(prev)
+        } else {
+            BucketLink::End
+        };
         self.seg_next.push(prev_head);
-        Ok(seg_id)
+        InternOutcome::Interned(seg_id)
     }
 
     /// Resolve or allocate the deduplicated child path node for `(parent, segment)`.
     fn child_path(&mut self, parent: ParentPath, segment: PathSegment) -> ParentPath {
-        if let Some(&existing) = self.trie_children.get(&(parent, segment)) {
+        let edge_key = TrieEdgeKey { parent, segment };
+        if let Some(&existing) = self.trie_children.get(&edge_key) {
             return ParentPath::Node(existing);
         }
         let parent_depth = match parent {
-            ParentPath::Root => 0_usize,
-            ParentPath::Node(idx) => self
-                .nodes
-                .get(usize::try_from(idx.0).unwrap_or(usize::MAX))
-                .map_or(0_usize, |node| node.depth),
+            ParentPath::Root => PathDepth(0_usize),
+            ParentPath::Node(idx) => {
+                if let Some(node) = self.nodes.get(schemas::u32_to_usize(idx.0)) {
+                    node.depth
+                } else {
+                    PathDepth(0_usize)
+                }
+            }
         };
         let Ok(raw_idx) = u32::try_from(self.nodes.len()) else {
             return parent;
@@ -231,29 +168,26 @@ impl PathBuilder {
         self.nodes.push(PathNode {
             parent,
             segment,
-            depth: parent_depth.saturating_add(1_usize),
+            depth: PathDepth(parent_depth.0.saturating_add(1_usize)),
         });
-        self.trie_children.extend([((parent, segment), node_idx)]);
+        self.trie_children.extend([(edge_key, node_idx)]);
         ParentPath::Node(node_idx)
     }
 
     /// Format and intern one raw decoded key segment under `parent`.
-    fn push_key_segment(&mut self, parent: ParentPath, raw_segment: &str) -> ParentPath {
-        self.seg_scratch.clear();
-        self.seg_scratch.shrink_to(256_usize);
+    fn push_key_segment(&mut self, parent: ParentPath, raw_segment: TomlText<'_>) -> ParentPath {
+        self.seg_scratch.0.clear();
+        self.seg_scratch.0.shrink_to(256_usize);
         schemas::push_canonical_segment(raw_segment, &mut self.seg_scratch);
         match self.intern_segment_scratch() {
-            Ok(seg_id) => self.child_path(parent, PathSegment::Text(seg_id)),
-            Err(PathInvariantError) => parent,
+            InternOutcome::Interned(seg_id) => self.child_path(parent, PathSegment::Text(seg_id)),
+            InternOutcome::Overflow => parent,
         }
     }
 
     /// Assign canonical path `slot` to `node_id`.
     fn assign(&mut self, node_id: TomlNodeId, slot: ParentPath) {
-        if let Some(target) = self
-            .slot_by_id
-            .get_mut(usize::try_from(node_id.0).unwrap_or(usize::MAX))
-        {
+        if let Some(target) = self.slot_by_id.get_mut(schemas::u32_to_usize(node_id.0)) {
             *target = slot;
         }
     }
@@ -265,10 +199,7 @@ impl PathBuilder {
         child_id: TomlNodeId,
         stack: &mut Vec<PathWork>,
     ) {
-        let Some(child) = arena
-            .nodes
-            .get(usize::try_from(child_id.0).unwrap_or(0_usize))
-        else {
+        let AstNodeLookup::Found(child) = schemas::node_at(arena, child_id) else {
             return;
         };
         if let NodeLink::Node(next) = child.next_sibling {
@@ -338,10 +269,7 @@ impl PathBuilder {
         base_slot: ParentPath,
         stack: &mut Vec<PathWork>,
     ) {
-        let Some(pair) = arena
-            .nodes
-            .get(usize::try_from(pair_id.0).unwrap_or(0_usize))
-        else {
+        let AstNodeLookup::Found(pair) = schemas::node_at(arena, pair_id) else {
             return;
         };
         match pair.key_child {
@@ -421,10 +349,7 @@ impl PathBuilder {
         slot: ParentPath,
         stack: &mut Vec<PathWork>,
     ) {
-        let Some(node) = arena
-            .nodes
-            .get(usize::try_from(node_id.0).unwrap_or(0_usize))
-        else {
+        let AstNodeLookup::Found(node) = schemas::node_at(arena, node_id) else {
             return;
         };
         self.assign(node_id, slot);
@@ -436,7 +361,7 @@ impl PathBuilder {
             Node::Array => stack.push(PathWork::ArrayElem {
                 cursor: node.first_child,
                 array_slot: slot,
-                index: 0_usize,
+                index: ArrayElemIdx(0_usize),
             }),
             Node::Document
             | Node::Table
@@ -458,18 +383,16 @@ impl PathBuilder {
         arena: &TomlTreeArena,
         elem_id: TomlNodeId,
         array_slot: ParentPath,
-        index: usize,
+        index: ArrayElemIdx,
         stack: &mut Vec<PathWork>,
     ) {
-        if let Some(elem) = arena
-            .nodes
-            .get(usize::try_from(elem_id.0).unwrap_or(0_usize))
+        if let AstNodeLookup::Found(elem) = schemas::node_at(arena, elem_id)
             && let NodeLink::Node(next) = elem.next_sibling
         {
             stack.push(PathWork::ArrayElem {
                 cursor: NodeLink::Node(next),
                 array_slot,
-                index: index.saturating_add(1_usize),
+                index: ArrayElemIdx(index.0.saturating_add(1_usize)),
             });
         }
         let elem_slot = self.child_path(array_slot, PathSegment::Index(index));
@@ -482,102 +405,11 @@ impl PathBuilder {
     /// Freeze this builder into an immutable O(N + L) [`PathTable`].
     fn finish(self) -> PathTable {
         PathTable {
-            segment_buf: self.segment_buf.into_boxed_str(),
+            segment_buf: self.segment_buf,
             segments: self.segments.into_boxed_slice(),
             nodes: self.nodes.into_boxed_slice(),
             slot_by_id: self.slot_by_id.into_boxed_slice(),
-            scratch: RefCell::new(PathScratch::empty()),
         }
-    }
-}
-
-impl PathTable {
-    /// Materialize the canonical dotted path for `node` into reusable scratch and pass it to `inspect`.
-    #[inline]
-    pub(in super::super) fn with_path<R>(
-        &self,
-        node: TomlNodeId,
-        inspect: impl FnOnce(&str) -> R,
-    ) -> Result<PathLookup<R>, PathInvariantError> {
-        let idx = usize::try_from(node.0).unwrap_or(usize::MAX);
-        let Some(&slot) = self.slot_by_id.get(idx) else {
-            return Ok(PathLookup::Absent);
-        };
-        let leaf_idx = match slot {
-            ParentPath::Root => return Ok(PathLookup::Found(inspect(""))),
-            ParentPath::Node(node_idx) => node_idx,
-        };
-        let Some(leaf) = self
-            .nodes
-            .get(usize::try_from(leaf_idx.0).unwrap_or(usize::MAX))
-        else {
-            return Err(PathInvariantError);
-        };
-        let Ok(mut scratch_guard) = self.scratch.try_borrow_mut() else {
-            return Err(PathInvariantError);
-        };
-        let PathScratch { segments, output } = &mut *scratch_guard;
-        segments.clear();
-        output.clear();
-
-        let mut remaining = leaf.depth;
-        let mut cursor = ParentPath::Node(leaf_idx);
-        while let ParentPath::Node(node_idx) = cursor {
-            let Some(next_remaining) = remaining.checked_sub(1_usize) else {
-                return Err(PathInvariantError);
-            };
-            remaining = next_remaining;
-            let Some(path_node) = self
-                .nodes
-                .get(usize::try_from(node_idx.0).unwrap_or(usize::MAX))
-            else {
-                return Err(PathInvariantError);
-            };
-            segments.push(path_node.segment);
-            cursor = path_node.parent;
-        }
-        if remaining != 0_usize {
-            return Err(PathInvariantError);
-        }
-
-        for (step, &seg) in segments.iter().rev().enumerate() {
-            if step > 0_usize {
-                output.push('.');
-            }
-            match seg {
-                PathSegment::Text(seg_id) => {
-                    let seg_pos = usize::try_from(seg_id.0).unwrap_or(usize::MAX);
-                    let Some(range) = self.segments.get(seg_pos) else {
-                        return Err(PathInvariantError);
-                    };
-                    let Some(text) = self.segment_buf.get(range.start..range.end) else {
-                        return Err(PathInvariantError);
-                    };
-                    output.push_str(text);
-                }
-                PathSegment::Index(index) => {
-                    if write!(output, "{index}").is_err() {
-                        return Err(PathInvariantError);
-                    }
-                }
-            }
-        }
-        let result = inspect(output.as_str());
-        if output.capacity() > SCRATCH_RETAIN_BYTES {
-            output.clear();
-            output.shrink_to(SCRATCH_RETAIN_BYTES);
-        }
-        if segments.capacity() > SCRATCH_RETAIN_SEGMENTS {
-            segments.clear();
-            segments.shrink_to(SCRATCH_RETAIN_SEGMENTS);
-        }
-        Ok(PathLookup::Found(result))
-    }
-
-    /// Return `(node_count, interned_segment_bytes)` for asymptotic memory tests.
-    #[cfg(test)]
-    pub(in super::super) const fn stats(&self) -> (usize, usize) {
-        (self.nodes.len(), self.segment_buf.len())
     }
 }
 
@@ -650,22 +482,23 @@ enum PathWork {
         /// Canonical path of the enclosing array.
         array_slot: ParentPath,
         /// Zero-based index of the current element.
-        index: usize,
+        index: ArrayElemIdx,
     },
 }
 
 /// Read the `first_child` link of `node_id` in `arena`.
 #[inline]
 fn first_child_of(arena: &TomlTreeArena, node_id: TomlNodeId) -> NodeLink {
-    arena
-        .nodes
-        .get(usize::try_from(node_id.0).unwrap_or(0_usize))
-        .map_or(NodeLink::Absent, |node| node.first_child)
+    if let AstNodeLookup::Found(node) = schemas::node_at(arena, node_id) {
+        node.first_child
+    } else {
+        NodeLink::Absent
+    }
 }
 
 /// Build the complete canonical dotted `QualifiedName` table for `arena` in one linear O(N + L) pass.
 pub(in super::super) fn collect_paths(arena: &TomlTreeArena) -> PathTable {
-    let mut builder = PathBuilder::new(arena.nodes.len());
+    let mut builder = PathBuilder::new(ArrayElemIdx(arena.nodes.len()));
     let Some(root) = arena.nodes.first() else {
         return builder.finish();
     };
@@ -689,10 +522,7 @@ pub(in super::super) fn collect_paths(arena: &TomlTreeArena) -> PathTable {
                 cursor: NodeLink::Node(entry_id),
                 slot,
             } => {
-                if let Some(entry) = arena
-                    .nodes
-                    .get(usize::try_from(entry_id.0).unwrap_or(0_usize))
-                {
+                if let AstNodeLookup::Found(entry) = schemas::node_at(arena, entry_id) {
                     if let NodeLink::Node(next) = entry.next_sibling {
                         stack.push(PathWork::PairList {
                             cursor: NodeLink::Node(next),
@@ -716,26 +546,20 @@ pub(in super::super) fn collect_paths(arena: &TomlTreeArena) -> PathTable {
                 mut acc_slot,
                 owner,
             } => {
-                let Some(seg) = arena
-                    .nodes
-                    .get(usize::try_from(seg_id.0).unwrap_or(0_usize))
-                else {
-                    stack.push(PathWork::KeySegments {
-                        key_id,
-                        seg_cursor: NodeLink::Absent,
-                        acc_slot,
-                        owner,
-                    });
-                    continue;
+                let next_cursor = if let AstNodeLookup::Found(seg) = schemas::node_at(arena, seg_id)
+                {
+                    if let NodeDetail::String { decoded, .. } = seg.detail {
+                        acc_slot = builder
+                            .push_key_segment(acc_slot, schemas::decoded_str(arena, decoded));
+                    }
+                    builder.assign(seg_id, acc_slot);
+                    seg.next_sibling
+                } else {
+                    NodeLink::Absent
                 };
-                if let NodeDetail::String { decoded, .. } = seg.detail {
-                    acc_slot =
-                        builder.push_key_segment(acc_slot, schemas::decoded_str(arena, decoded));
-                }
-                builder.assign(seg_id, acc_slot);
                 stack.push(PathWork::KeySegments {
                     key_id,
-                    seg_cursor: seg.next_sibling,
+                    seg_cursor: next_cursor,
                     acc_slot,
                     owner,
                 });
@@ -745,15 +569,19 @@ pub(in super::super) fn collect_paths(arena: &TomlTreeArena) -> PathTable {
                 seg_cursor: NodeLink::Absent,
                 acc_slot,
                 owner,
-            } => builder.step_key_done(key_id, acc_slot, owner, &mut stack),
+            } => {
+                builder.step_key_done(key_id, acc_slot, owner, &mut stack);
+            }
             PathWork::Value { node_id, slot } => {
-                builder.step_value(arena, node_id, slot, &mut stack);
+                builder.step_value(arena, node_id, slot, &mut stack)
             }
             PathWork::ArrayElem {
                 cursor: NodeLink::Node(elem_id),
                 array_slot,
                 index,
-            } => builder.step_array_elem(arena, elem_id, array_slot, index, &mut stack),
+            } => {
+                builder.step_array_elem(arena, elem_id, array_slot, index, &mut stack);
+            }
         }
     }
     builder.finish()

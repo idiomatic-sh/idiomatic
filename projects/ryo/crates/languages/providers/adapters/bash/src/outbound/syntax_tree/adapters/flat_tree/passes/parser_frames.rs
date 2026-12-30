@@ -1,8 +1,9 @@
 //! Closed typed continuation frames and mode enums for the strictly iterative O(1)-stack Bash parser.
 
+use super::super::types::{BashBytePos, ItemCount, NodeIdx, PrecLevel, SliceIdx, SourcePos};
 use crate::domain::labels::types::Field;
 use crate::domain::tokens::types::Token;
-use ryo_language::{Count, Flag};
+use ryo_language::Flag;
 
 /// Stop delimiter terminating a statement list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +62,15 @@ pub(crate) enum StmtListReq {
     NonEmpty,
 }
 
+/// Whether an assignment LHS subscript has an index expression pushed on `parser.frames`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AssignSubscriptIndex {
+    /// Empty `[]` subscript.
+    Empty,
+    /// Non-empty `[idx]` subscript whose expression frame was pushed.
+    Present,
+}
+
 /// Delimiter style of an arithmetic expansion (`$((...))` vs legacy `$[...]`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ArithExpStyle {
@@ -113,18 +123,18 @@ pub(crate) enum ExprBinOp {
         /// Vocabulary token kind.
         kind: Token,
         /// Inclusive byte start.
-        start: u32,
+        start: BashBytePos,
         /// Exclusive byte end.
-        end: u32,
+        end: BashBytePos,
     },
     /// Test operator node (`-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge`, `-nt`, older-than, `-ef`).
     TestOp {
         /// Draft index of the `Node::TestOperator` child.
-        node: u32,
+        node: NodeIdx,
         /// Inclusive byte start.
-        start: u32,
+        start: BashBytePos,
         /// Exclusive byte end.
-        end: u32,
+        end: BashBytePos,
     },
 }
 
@@ -136,18 +146,18 @@ pub(crate) enum ExprUnaryOp {
         /// Vocabulary token kind.
         kind: Token,
         /// Inclusive byte start.
-        start: u32,
+        start: BashBytePos,
         /// Exclusive byte end.
-        end: u32,
+        end: BashBytePos,
     },
     /// Test unary operator (`-f`, `-z`, `-n`, etc.).
     TestOp {
         /// Draft index of `Node::TestOperator`.
-        node: u32,
+        node: NodeIdx,
         /// Inclusive byte start.
-        start: u32,
+        start: BashBytePos,
         /// Exclusive byte end.
-        end: u32,
+        end: BashBytePos,
     },
 }
 
@@ -214,17 +224,17 @@ pub(crate) enum SimpleCmdKind {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SimpleCmdState {
     /// Draft index of the working command/declaration/unset node, or `NONE_NODE` until first body item.
-    pub(crate) cmd_node: u32,
+    pub(crate) cmd_node: NodeIdx,
     /// Optional draft index of `Node::RedirectedStatement`, or `NONE_NODE`.
-    pub(crate) redir_stmt: u32,
+    pub(crate) redir_stmt: NodeIdx,
     /// Simple vs declaration vs unset mode.
     pub(crate) kind: SimpleCmdKind,
     /// Whether a `CommandName` has been seen yet.
     pub(crate) saw_name: Flag,
     /// Number of leading `VariableAssignment`s.
-    pub(crate) assign_count: u32,
+    pub(crate) assign_count: ItemCount,
     /// First `VariableAssignment` draft index.
-    pub(crate) first_assign: u32,
+    pub(crate) first_assign: NodeIdx,
     /// Enclosing statement stop delimiter.
     pub(crate) stop: StmtStop,
 }
@@ -235,7 +245,7 @@ pub(crate) enum CmdFrame {
     /// Parse a sequence of statements until `stop` and attach each to `parent` with `field`.
     StmtList {
         /// Draft index of owning container node.
-        parent: u32,
+        parent: NodeIdx,
         /// Stop delimiter for this statement list.
         stop: StmtStop,
         /// Incoming field role for each parsed statement.
@@ -243,18 +253,18 @@ pub(crate) enum CmdFrame {
         /// Whether at least one statement is required.
         req: StmtListReq,
         /// Number of statements attached so far.
-        count: u32,
+        count: ItemCount,
     },
     /// Attach completed statement from `values` onto `parent` and continue `StmtList`.
     StmtListAfter {
         /// Draft index of owning container node.
-        parent: u32,
+        parent: NodeIdx,
         /// Stop delimiter for this statement list.
         stop: StmtStop,
         /// Incoming field role for each parsed statement.
         field: Field,
         /// Number of statements attached so far.
-        count: u32,
+        count: ItemCount,
     },
     /// Parse a single `&&` / `||` command list.
     ParseList {
@@ -269,13 +279,13 @@ pub(crate) enum CmdFrame {
     /// Join completed RHS onto LHS with `&&` or `||` to form a left-associative `Node::List`.
     ListJoin {
         /// Draft index of LHS node.
-        lhs: u32,
+        lhs: NodeIdx,
         /// `Token::AndAnd` or `Token::OrOr`.
         op_tok: Token,
         /// Operator start byte offset.
-        op_start: u32,
+        op_start: BashBytePos,
         /// Operator end byte offset.
-        op_end: u32,
+        op_end: BashBytePos,
         /// Enclosing statement stop delimiter.
         stop: StmtStop,
     },
@@ -287,7 +297,7 @@ pub(crate) enum CmdFrame {
     /// Check for `|` or `|&` following a pipeline element.
     PipelineTail {
         /// Draft index of active `Node::Pipeline`, or `NONE_NODE`.
-        pipe_node: u32,
+        pipe_node: NodeIdx,
         /// Enclosing statement stop delimiter.
         stop: StmtStop,
     },
@@ -299,9 +309,9 @@ pub(crate) enum CmdFrame {
     /// Wrap completed command in `Node::NegatedCommand`.
     FinishNegated {
         /// Byte start of `!`.
-        bang_start: u32,
+        bang_start: BashBytePos,
         /// Byte end of `!`.
-        bang_end: u32,
+        bang_end: BashBytePos,
     },
     /// Optionally wrap completed compound command in `Node::RedirectedStatement`.
     MaybeTrailingRedirects {
@@ -311,7 +321,7 @@ pub(crate) enum CmdFrame {
     /// Continue parsing trailing redirections on `redir_stmt`.
     TrailingRedirectsLoop {
         /// Draft index of `Node::RedirectedStatement`.
-        redir_stmt: u32,
+        redir_stmt: NodeIdx,
         /// Enclosing statement stop delimiter.
         stop: StmtStop,
     },
@@ -322,40 +332,45 @@ pub(crate) enum CmdFrame {
     /// Finish a `VariableAssignment` after its RHS value word/array completes.
     FinishAssign {
         /// Draft index of `Node::VariableAssignment`.
-        assign_node: u32,
+        assign_node: NodeIdx,
     },
     /// Finish a `Subscript` after its index expression completes.
     FinishSubscript {
         /// Draft index of `Node::Subscript`.
-        sub_node: u32,
+        sub_node: NodeIdx,
     },
     /// Finish an assignment LHS `Subscript` (`arr[idx]=rhs`), consuming `]`, `=`/`+=`, and RHS.
     FinishAssignSubscript {
         /// Draft index of `Node::VariableAssignment`.
-        assign_node: u32,
+        assign_node: NodeIdx,
         /// Draft index of `Node::Subscript`.
-        sub_node: u32,
+        sub_node: NodeIdx,
         /// Whether an index expression was pushed for parsing.
-        has_index: Flag,
+        index_state: AssignSubscriptIndex,
     },
     /// Skip whitespace, comments, and newlines, pausing to flush any pending here-documents.
     SkipWsAndNewlines,
     /// Flush pending here-document bodies from the active queue floor iteratively.
     FlushHeredocs,
+    /// Resume flushing pending here-document bodies starting at queue index `next`.
+    FlushHeredocsFrom {
+        /// Next pending here-document index in `parser.heredocs`.
+        next: SliceIdx,
+    },
     /// Finish an `Array` literal `( elem1 elem2 ... )`.
     ArrayLoop {
         /// Draft index of `Node::Array`.
-        arr_node: u32,
+        arr_node: NodeIdx,
     },
     /// Attach one array element and resume `ArrayLoop`.
     ArrayAfterElem {
         /// Draft index of `Node::Array`.
-        arr_node: u32,
+        arr_node: NodeIdx,
     },
     /// Finish a `FileRedirect` or `HerestringRedirect` after its destination word completes.
     FinishRedirectDest {
         /// Draft index of `Node::FileRedirect` or `Node::HerestringRedirect`.
-        redir_node: u32,
+        redir_node: NodeIdx,
         /// Field to assign to the completed destination.
         field: Field,
     },
@@ -367,114 +382,114 @@ pub(crate) enum CompoundFrame {
     /// Finish a `Subshell` `( ... )` expecting closing `)`.
     FinishSubshell {
         /// Draft index of `Node::Subshell`.
-        node: u32,
+        node: NodeIdx,
     },
     /// Finish a braced `CompoundStatement` `{ ...; }` expecting closing `}`.
     FinishBraceGroup {
         /// Draft index of `Node::CompoundStatement`.
-        node: u32,
+        node: NodeIdx,
     },
     /// Continue parsing `(( expr, ... ))` arithmetic `CompoundStatement`.
     ArithCmdLoop {
         /// Draft index of `Node::CompoundStatement`.
-        node: u32,
+        node: NodeIdx,
     },
     /// Continue parsing `if ... then ... elif ... else ... fi`.
     IfAfterCond {
         /// Draft index of `Node::IfStatement`.
-        if_node: u32,
+        if_node: NodeIdx,
     },
     /// Continue after `if` or `elif` body, checking for `elif`, `else`, or `fi`.
     IfAfterBody {
         /// Draft index of `Node::IfStatement`.
-        if_node: u32,
+        if_node: NodeIdx,
         /// Draft index of active `Node::ElifClause`, or `NONE_NODE`.
-        elif_node: u32,
+        elif_node: NodeIdx,
     },
     /// Continue after `elif` condition, expecting `then`.
     ElifAfterCond {
         /// Draft index of `Node::IfStatement`.
-        if_node: u32,
+        if_node: NodeIdx,
         /// Draft index of `Node::ElifClause`.
-        elif_node: u32,
+        elif_node: NodeIdx,
     },
     /// Finish `else` clause expecting `fi`.
     IfAfterElse {
         /// Draft index of `Node::IfStatement`.
-        if_node: u32,
+        if_node: NodeIdx,
         /// Draft index of `Node::ElseClause`.
-        else_node: u32,
+        else_node: NodeIdx,
     },
     /// Continue `while` / `until` after condition, expecting `do ... done`.
     WhileAfterCond {
         /// Draft index of `Node::WhileStatement`.
-        while_node: u32,
+        while_node: NodeIdx,
     },
     /// Finish `do ... done` group expecting `done`.
     FinishDoGroup {
         /// Draft index of `Node::DoGroup`.
-        do_node: u32,
+        do_node: NodeIdx,
         /// Enclosing loop node.
-        loop_node: u32,
+        loop_node: NodeIdx,
     },
     /// Continue `for var in ...; do ... done`.
     ForLoop {
         /// Draft index of `Node::ForStatement`.
-        for_node: u32,
+        for_node: NodeIdx,
         /// Current phase (`Values` or `Body`).
         phase: ForPhase,
     },
     /// Attach one `for` value word and resume `ForLoop`.
     ForAfterVal {
         /// Draft index of `Node::ForStatement`.
-        for_node: u32,
+        for_node: NodeIdx,
     },
     /// Continue C-style `for (( init; cond; update )) body`.
     CForLoop {
         /// Draft index of `Node::CStyleForStatement`.
-        for_node: u32,
+        for_node: NodeIdx,
         /// Current phase (`Init`, `Cond`, `Update`, `Body`).
         phase: CForPhase,
     },
     /// Attach one C-style `for` expression or body and resume `CForLoop`.
     CForAfterPart {
         /// Draft index of `Node::CStyleForStatement`.
-        for_node: u32,
+        for_node: NodeIdx,
         /// Phase whose expression/body just completed.
         phase: CForPhase,
     },
     /// Continue `case word in ... esac`.
     CaseLoop {
         /// Draft index of `Node::CaseStatement`.
-        case_node: u32,
+        case_node: NodeIdx,
         /// Current phase (`ExpectIn` or `Items`).
         phase: CasePhase,
     },
     /// Finish one `case_item` body terminator (`;;`, `;&`, `;;&`, or implicit before `esac`).
     CaseItemAfterBody {
         /// Draft index of `Node::CaseStatement`.
-        case_node: u32,
+        case_node: NodeIdx,
         /// Draft index of `Node::CaseItem`.
-        item_node: u32,
+        item_node: NodeIdx,
     },
     /// Attach completed `case` pattern word and continue patterns or body.
     CaseItemAfterPat {
         /// Draft index of `Node::CaseStatement`.
-        case_node: u32,
+        case_node: NodeIdx,
         /// Draft index of `Node::CaseItem`.
-        item_node: u32,
+        item_node: NodeIdx,
     },
     /// Finish `function_definition` after its body command completes.
     FinishFunction {
         /// Draft index of `Node::FunctionDefinition`.
-        fn_node: u32,
+        fn_node: NodeIdx,
         /// Enclosing statement stop delimiter.
         stop: StmtStop,
     },
     /// Finish `test_command` (`[ ... ]` or `[[ ... ]]`) after its inner expression completes.
     FinishTestCommand {
         /// Draft index of `Node::TestCommand`.
-        test_node: u32,
+        test_node: NodeIdx,
         /// Single vs double bracket style.
         style: TestStyle,
     },
@@ -484,21 +499,21 @@ pub(crate) enum CompoundFrame {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct HeredocFinishState {
     /// Draft index of owning `Node::HeredocRedirect`.
-    pub(crate) redir_node: u32,
+    pub(crate) redir_node: NodeIdx,
     /// Start byte offset of closing delimiter line (valid when `found_end == Flag::Raised`).
-    pub(crate) end_delim_start: u32,
+    pub(crate) end_delim_start: BashBytePos,
     /// Exclusive end byte offset of closing delimiter line.
-    pub(crate) end_delim_end: u32,
+    pub(crate) end_delim_end: BashBytePos,
     /// Whether a closing delimiter line was found before EOF.
     pub(crate) found_end: Flag,
     /// Byte position to resume parsing immediately after the closing delimiter line.
-    pub(crate) resume_pos: usize,
+    pub(crate) resume_pos: SourcePos,
     /// Saved outer `parser.bytes.len()` before slicing to `body_end`.
-    pub(crate) saved_bytes_len: usize,
+    pub(crate) saved_bytes_len: SourcePos,
     /// Saved outer `parser.heredoc_floor` before entering nested heredoc body.
-    pub(crate) saved_heredoc_floor: usize,
+    pub(crate) saved_heredoc_floor: SliceIdx,
     /// First pending redirect after this body in the outer queue.
-    pub(crate) next_heredoc: Count,
+    pub(crate) next_heredoc: SliceIdx,
 }
 
 /// Word, string, expansion, and command/process substitution frames.
@@ -512,66 +527,66 @@ pub(crate) enum WordFrame {
     /// Continue collecting adjacent word parts into a single word or `Concatenation`.
     WordLoop {
         /// Draft index of first part (`NONE_NODE` before first part).
-        first_part: u32,
+        first_part: NodeIdx,
         /// Draft index of `Node::Concatenation` (`NONE_NODE` until second part arrives).
-        concat_node: u32,
+        concat_node: NodeIdx,
         /// Word termination context.
         context: WordContext,
     },
     /// Continue parsing a double-quoted string `"..."` until closing `"`.
     DoubleStringLoop {
         /// Draft index of `Node::String`.
-        str_node: u32,
+        str_node: NodeIdx,
     },
     /// Attach completed interpolation inside `"..."` and resume `DoubleStringLoop`.
     DoubleStringAfterInterp {
         /// Draft index of `Node::String`.
-        str_node: u32,
+        str_node: NodeIdx,
     },
     /// Finish `TranslatedString` `$"..."` or prefixed numeric expansion after inner node completes.
     FinishWrappedChild {
         /// Draft index of outer node.
-        outer_node: u32,
+        outer_node: NodeIdx,
     },
     /// Finish `CommandSubstitution` (`$(...)`, `` `...` ``, `` $`...` ``).
     FinishCmdSubst {
         /// Draft index of `Node::CommandSubstitution`.
-        subst_node: u32,
+        subst_node: NodeIdx,
         /// Opening style determining expected closing delimiter.
         style: CmdSubstStyle,
     },
     /// Finish `ProcessSubstitution` (`<(...)` or `>(...)`).
     FinishProcSubst {
         /// Draft index of `Node::ProcessSubstitution`.
-        proc_node: u32,
+        proc_node: NodeIdx,
     },
     /// Continue `${ ... }` parameter expansion parsing.
     ExpandLoop {
         /// Draft index of `Node::Expansion`.
-        exp_node: u32,
+        exp_node: NodeIdx,
         /// Current phase inside `${...}`.
         phase: ExpandPhase,
     },
     /// Continue `$(( expr, ... ))` or `$[ expr ]` arithmetic expansion parsing.
     ArithExpLoop {
         /// Draft index of `Node::ArithmeticExpansion`.
-        exp_node: u32,
+        exp_node: NodeIdx,
         /// Opening delimiter style (`$((...))` vs `$[...]`).
         style: ArithExpStyle,
     },
     /// Continue scanning an unquoted here-document body for literal chunks and expansions.
     HeredocBodyLoop {
         /// Draft index of `Node::HeredocBody`.
-        body_node: u32,
+        body_node: NodeIdx,
         /// Exclusive byte end of the here-document body.
-        body_end: usize,
+        body_end: SourcePos,
     },
     /// Attach one completed expansion inside an unquoted here-document and resume `HeredocBodyLoop`.
     HeredocBodyAfterInterp {
         /// Draft index of `Node::HeredocBody`.
-        body_node: u32,
+        body_node: NodeIdx,
         /// Exclusive byte end of the here-document body.
-        body_end: usize,
+        body_end: SourcePos,
     },
     /// Restore outer byte bounds and attach `HeredocEnd` after an unquoted here-document completes.
     FinishHeredocBody(HeredocFinishState),
@@ -585,7 +600,7 @@ pub(crate) enum ArithFrame {
         /// Stop delimiter for this arithmetic expression.
         stop: ArithStop,
         /// Minimum operator precedence to bind (`1` at entry).
-        min_prec: u8,
+        min_prec: PrecLevel,
     },
     /// Wrap completed arithmetic operand in a `UnaryExpression`.
     FinishUnary {
@@ -597,43 +612,43 @@ pub(crate) enum ArithFrame {
         /// Stop delimiter.
         stop: ArithStop,
         /// Minimum operator precedence to bind.
-        min_prec: u8,
+        min_prec: PrecLevel,
     },
     /// Combine completed RHS with LHS and `op` into `Node::BinaryExpression`.
     FinishBinary {
         /// Draft index of LHS expression.
-        lhs: u32,
+        lhs: NodeIdx,
         /// Binary operator descriptor.
         op: ExprBinOp,
         /// Stop delimiter.
         stop: ArithStop,
         /// Outer minimum precedence.
-        min_prec: u8,
+        min_prec: PrecLevel,
     },
     /// After `? consequence` of ternary; expect `:` and parse alternative.
     TernaryColon {
         /// Draft index of condition expression.
-        cond: u32,
+        cond: NodeIdx,
         /// Stop delimiter.
         stop: ArithStop,
         /// Outer minimum precedence.
-        min_prec: u8,
+        min_prec: PrecLevel,
     },
     /// After `: alternative` of ternary; build `Node::TernaryExpression`.
     TernaryFinish {
         /// Draft index of condition expression.
-        cond: u32,
+        cond: NodeIdx,
         /// Draft index of consequence expression.
-        cons: u32,
+        cons: NodeIdx,
         /// Stop delimiter.
         stop: ArithStop,
         /// Outer minimum precedence.
-        min_prec: u8,
+        min_prec: PrecLevel,
     },
     /// Finish parenthesized arithmetic expression `( expr )`.
     FinishParen {
         /// Start byte offset of `(`.
-        open_start: u32,
+        open_start: BashBytePos,
     },
 }
 
@@ -645,7 +660,7 @@ pub(crate) enum TestFrame {
         /// Single vs double bracket style.
         style: TestStyle,
         /// Minimum precedence (`1` at entry).
-        min_prec: u8,
+        min_prec: PrecLevel,
     },
     /// Wrap completed test operand in `Node::UnaryExpression`.
     FinishUnary {
@@ -657,23 +672,23 @@ pub(crate) enum TestFrame {
         /// Single vs double bracket style.
         style: TestStyle,
         /// Minimum precedence.
-        min_prec: u8,
+        min_prec: PrecLevel,
     },
     /// Combine completed test RHS with LHS into `Node::BinaryExpression`.
     FinishBinary {
         /// Draft index of LHS expression.
-        lhs: u32,
+        lhs: NodeIdx,
         /// Binary operator descriptor.
         op: ExprBinOp,
         /// Single vs double bracket style.
         style: TestStyle,
         /// Outer minimum precedence.
-        min_prec: u8,
+        min_prec: PrecLevel,
     },
     /// Finish parenthesized test expression `( expr )` or `\( expr \)`.
     FinishParen {
         /// Start byte offset of opening paren.
-        open_start: u32,
+        open_start: BashBytePos,
         /// Single vs double bracket style.
         style: TestStyle,
     },

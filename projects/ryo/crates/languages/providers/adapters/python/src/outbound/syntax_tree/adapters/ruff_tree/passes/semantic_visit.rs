@@ -1,38 +1,68 @@
-//! Thin statement/scope AST driver populating [`SemanticArena`] and finalizing into [`PySemantic`].
-
-mod control;
-mod imports;
+//! Thin statement/scope AST driver populating `SemanticArena` and finalizing into reusable semantic tables.
 
 use super::super::constants::SEMANTIC_AUX_SOFT_CAP;
-use super::super::types::{IdentSlice, StringAnnotations};
-use super::semantic::PySemantic;
+use super::super::types::{AccessCount, IdentSlice, ScopeDepth};
+use super::dismantle::StringAnnotations;
 use super::semantic_arena::OptIdent;
 use super::semantic_driver::{DriverBuffers, SemanticDriver};
-use super::semantic_expr;
-use super::semantic_finalize;
+use super::semantic_expr::ExprWalker;
+use super::semantic_expr_params;
+use super::semantic_expr_queue::{
+    DeferredBody, DeferredExpr, DeferredScopePolicy, ExprQueue, TargetBindingKind,
+};
+use super::semantic_finalize::{self, FinalizeOut, FinalizeScratch, FinalizeTarget};
 use super::semantic_targets;
 use super::semantic_types::{
-    self, ArenaBindingKind, ArenaHandleError, ArenaScopeKind, DeferredBody, DeferredExpr,
-    DeferredScopePolicy, DirectiveLookup, FunctionRead, OccResolution, OccSite, OptBinding,
-    OptBranchId, QualPrefix, RecordedOcc, SemanticScratch,
+    self, ArenaBindingKind, ArenaHandleError, ArenaScopeKind, DirectiveLookup, FinalOcc,
+    ImportPrefixEntry, ModulePrefixText, OccResolution, OccSite, OptBinding, QualHeadBloom,
+    QualPrefix, RecordedOcc, ScopeRegion, SemanticAnchor, SemanticScratch, SemanticTarget,
+    SymbolSummary,
 };
+use super::semantic_visit_control::{DeferredCursor, StmtVisitor, StmtWork};
+use super::semantic_visit_imports;
 use super::symtable_decls;
 use ruff_python_ast::{
-    ElifElseClause, ExceptHandler, Expr, Identifier, MatchCase, Mod, NodeKind as RuffNodeKind,
-    PySourceType, PythonVersion, Stmt, StmtAnnAssign, StmtAugAssign, StmtClassDef, StmtFunctionDef,
-    StmtTypeAlias,
+    Expr, Identifier, Mod, NodeKind as RuffNodeKind, PySourceType, PythonVersion, Stmt,
+    StmtAnnAssign, StmtAugAssign, StmtClassDef, StmtFunctionDef, StmtTypeAlias,
 };
 use ruff_python_semantic::{BindingFlags, ScopeId, SemanticModelFlags};
 use ruff_text_size::Ranged as _;
-use ryo_language::Flag;
+use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
+use ryo_language::{ByteSpan, Flag};
+
+/// Mutable destination tables owned by `PySemantic` and populated in place by [`run_into`].
+pub(super) struct SemanticOut<'a> {
+    /// Lexical nesting depth per scope.
+    pub(super) scope_depths: &'a mut Vec<ScopeDepth>,
+    /// Contiguous scope-span regions.
+    pub(super) scope_regions: &'a mut Vec<ScopeRegion>,
+    /// Compact per-symbol summaries.
+    pub(super) symbols: &'a mut Vec<SymbolSummary>,
+    /// Flattened additional declaration spans.
+    pub(super) additional_decls: &'a mut Vec<ByteSpan>,
+    /// Per-`BindingId` finalized site read counts.
+    pub(super) site_reads: &'a mut Vec<AccessCount>,
+    /// Per-`BindingId` finalized site value-read counts.
+    pub(super) site_value_reads: &'a mut Vec<AccessCount>,
+    /// Dense `BindingId::index()` -> canonical AST node anchor.
+    pub(super) binding_nodes: &'a mut Vec<SemanticAnchor>,
+    /// Compact finalized occurrence table keyed by `SemanticTarget`.
+    pub(super) occurrences: &'a mut FxHashMap<SemanticTarget, FinalOcc>,
+    /// Deduplicated module-prefix strings shared by `import_prefixes`.
+    pub(super) module_prefixes: &'a mut Vec<ModulePrefixText>,
+    /// Interned import prefixes referenced by `FinalOcc::qual_prefix`.
+    pub(super) import_prefixes: &'a mut Vec<ImportPrefixEntry>,
+    /// 256-bit bloom filter of identifier names that resolved to an import or builtin.
+    pub(super) qual_head_bloom: &'a mut QualHeadBloom,
+}
 
 /// Reusable scratch and output destination buffers passed into [`run_into`].
 pub(super) struct RunBuffers<'a> {
     /// Worker-local reusable transient semantic-driver scratch.
     pub(super) scratch: &'a mut SemanticScratch,
     /// Reusable per-file semantic output tables.
-    pub(super) out: &'a mut PySemantic,
+    pub(super) out: SemanticOut<'a>,
 }
 
 /// Phase of deferred-queue draining after the active statement stack empties.
@@ -42,46 +72,6 @@ enum DrainPhase {
     Bodies,
     /// Draining deferred annotations and PEP 695 type-alias values.
     Exprs,
-}
-
-/// Explicit heap worklist item driving iterative statement and class-body traversal.
-pub(super) enum StmtWork<'ast> {
-    /// Visit one Python statement.
-    Stmt(&'ast Stmt),
-    /// Pop class (and optional PEP 695 type-param) scopes and bind the class definition in `enclosing_scope`.
-    FinishClassDef(&'ast StmtClassDef, ScopeId),
-    /// Apply `CPython` local-hoist fixups after a deferred function body completes.
-    FinishDeferredBody,
-    /// Push a fresh branch frame and execute `stmts` before restoring the previous branch.
-    BranchBody(&'ast [Stmt]),
-    /// Restore a saved branch frame after a control-flow arm finishes.
-    RestoreBranch(OptBranchId),
-    /// Decrement `driver.branch_depth` after a branching statement finishes.
-    DecBranchDepth,
-    /// Evaluate one `elif`/`else` clause test and body inside a fresh branch frame.
-    ElifElse(&'ast ElifElseClause),
-    /// Visit one `match` case pattern, guard, and body inside a fresh branch frame.
-    MatchCase(&'ast MatchCase),
-    /// Visit one `try` `except` handler type, optional name binding, body, and cleanup.
-    ExceptHandler(&'ast ExceptHandler),
-    /// Push an `UnboundException` cleanup binding after an `except ... as name:` body finishes.
-    UnbindExcept(&'ast Identifier, OptBinding),
-}
-
-/// Unified iterative statement and deferred-body/expression visitor sharing one reusable stack.
-pub(super) struct StmtVisitor<'ast, 'd, 's> {
-    /// Active semantic driver accumulating scopes, bindings, and occurrences.
-    pub(super) driver: &'d mut SemanticDriver<'ast, 's>,
-    /// Single reusable statement worklist stack shared across the module and all deferred bodies.
-    pub(super) stack: Vec<StmtWork<'ast>>,
-    /// Single reusable expression worklist queue shared across every expression/target traversal.
-    pub(super) expr_queue: semantic_expr::ExprQueue<'ast>,
-    /// Single reusable per-function read buffer recycled across deferred function/lambda bodies.
-    read_buf: Vec<FunctionRead<'ast>>,
-    /// Next unvisited index into `driver.deferred_bodies`.
-    body_cursor: usize,
-    /// Next unvisited index into `driver.deferred_exprs`.
-    expr_cursor: usize,
 }
 
 /// Run the unified semantic driver over `module` and finalize directly into `bufs.out`.
@@ -101,13 +91,13 @@ pub(super) fn run_into(
             scopes: &mut scratch.scopes,
             bindings: &mut scratch.bindings,
             occurrences: &mut scratch.occurrences,
-            scope_regions: &mut out.scope_regions,
+            scope_regions: out.scope_regions,
             directive_targets: &mut scratch.directive_targets,
             branch_aliases: &mut scratch.branch_aliases,
             invalidated_qual: &mut scratch.invalidated_qual,
             invalidated_scope_qual: &mut scratch.invalidated_scope_qual,
-            module_prefixes: &mut out.module_prefixes,
-            import_prefixes: &mut out.import_prefixes,
+            module_prefixes: out.module_prefixes,
+            import_prefixes: out.import_prefixes,
         },
     );
     {
@@ -118,10 +108,10 @@ pub(super) fn run_into(
         let mut visitor = StmtVisitor {
             driver: &mut driver,
             stack: Vec::with_capacity(initial_cap),
-            expr_queue: semantic_expr::ExprQueue::new(),
+            expr_queue: ExprQueue::new(),
             read_buf: Vec::new(),
-            body_cursor: 0,
-            expr_cursor: 0,
+            body_cursor: DeferredCursor(0),
+            expr_cursor: DeferredCursor(0),
         };
         match module {
             Mod::Module(mod_body) => {
@@ -136,7 +126,7 @@ pub(super) fn run_into(
                     .driver
                     .arena
                     .collect_globals_from_body(&mod_body.body)?;
-                control::push_stmts(&mut visitor, &mod_body.body);
+                visitor.push_stmts(&mod_body.body);
             }
             Mod::Expression(expr_mod) => {
                 visitor.visit_expr(&expr_mod.body)?;
@@ -153,24 +143,25 @@ pub(super) fn run_into(
         branch_aliases,
         ..
     } = driver;
-    let mut finalize_out = semantic_finalize::FinalizeOut {
-        scope_depths: &mut out.scope_depths,
-        scope_regions,
-        symbols: &mut out.symbols,
-        additional_decls: &mut out.additional_decls,
-        site_reads: &mut out.site_reads,
-        site_value_reads: &mut out.site_value_reads,
-        binding_nodes: &mut out.binding_nodes,
-        occurrences_map: &mut out.occurrences,
-        qual_head_bloom: &mut out.qual_head_bloom,
-        last_occ: &out.last_occ,
-    };
-    let finalize_scratch = semantic_finalize::FinalizeScratch {
-        targets: &mut scratch.targets,
-        chain: &mut scratch.chain,
-        decl_bids: &mut scratch.decl_bids,
-        deletion_bid: &mut scratch.deletion_bid,
-        region_stack: &mut scratch.region_stack,
+    let finalize_target = FinalizeTarget {
+        scratch: FinalizeScratch {
+            targets: &mut scratch.targets,
+            chain: &mut scratch.chain,
+            decl_bids: &mut scratch.decl_bids,
+            deletion_bid: &mut scratch.deletion_bid,
+            region_stack: &mut scratch.region_stack,
+        },
+        out: FinalizeOut {
+            scope_depths: out.scope_depths,
+            scope_regions,
+            symbols: out.symbols,
+            additional_decls: out.additional_decls,
+            site_reads: out.site_reads,
+            site_value_reads: out.site_value_reads,
+            binding_nodes: out.binding_nodes,
+            occurrences_map: out.occurrences,
+            qual_head_bloom: out.qual_head_bloom,
+        },
     };
     semantic_finalize::finalize_into(
         &arena,
@@ -178,30 +169,13 @@ pub(super) fn run_into(
         directive_targets,
         branch_aliases,
         qual_head_bloom,
-        finalize_scratch,
-        &mut finalize_out,
+        finalize_target,
     )
 }
 
 impl<'ast> StmtVisitor<'ast, '_, '_> {
-    /// Iteratively visit one expression reusing `self.expr_queue`.
-    #[inline]
-    pub(super) fn visit_expr(&mut self, expr: &'ast Expr) -> Result<(), ArenaHandleError> {
-        semantic_expr::visit_expr(self.driver, &mut self.expr_queue, expr)
-    }
-
-    /// Iteratively visit one assignment/loop/with target reusing `self.expr_queue`.
-    #[inline]
-    pub(super) fn visit_target(
-        &mut self,
-        target: &'ast Expr,
-        kind: semantic_expr::TargetBindingKind,
-    ) -> Result<(), ArenaHandleError> {
-        semantic_expr::visit_target(self.driver, &mut self.expr_queue, target, kind)
-    }
-
     /// Drain the unified statement worklist together with all deferred bodies and expressions.
-    pub(super) fn drain_all(&mut self) -> Result<(), ArenaHandleError> {
+    fn drain_all(&mut self) -> Result<(), ArenaHandleError> {
         let mut phase = DrainPhase::Bodies;
         loop {
             if let Some(work) = self.stack.pop() {
@@ -214,17 +188,15 @@ impl<'ast> StmtVisitor<'ast, '_, '_> {
                     StmtWork::BranchBody(body) => {
                         let saved = self.driver.arena.push_branch();
                         self.stack.push(StmtWork::RestoreBranch(saved));
-                        control::push_stmts(self, body);
+                        self.push_stmts(body);
                     }
                     StmtWork::RestoreBranch(saved) => {
                         self.driver.arena.restore_branch(saved);
                     }
                     StmtWork::DecBranchDepth => self.driver.branch_depth.0 -= 1,
-                    StmtWork::ElifElse(clause) => control::step_elif_else(self, clause)?,
-                    StmtWork::MatchCase(case) => control::step_match_case(self, case)?,
-                    StmtWork::ExceptHandler(handler) => {
-                        control::step_except_handler(self, handler)?;
-                    }
+                    StmtWork::ElifElse(clause) => self.step_elif_else(clause)?,
+                    StmtWork::MatchCase(case) => self.step_match_case(case)?,
+                    StmtWork::ExceptHandler(handler) => self.step_except_handler(handler)?,
                     StmtWork::UnbindExcept(name, restored) => {
                         self.unbind_except(name, restored)?;
                     }
@@ -236,7 +208,7 @@ impl<'ast> StmtVisitor<'ast, '_, '_> {
                     if self.step_next_deferred_body()? == Flag::Raised {
                         continue;
                     }
-                    if self.expr_cursor < self.driver.deferred_exprs.len() {
+                    if self.expr_cursor.0 < self.driver.deferred_exprs.len() {
                         phase = DrainPhase::Exprs;
                         continue;
                     }
@@ -246,7 +218,7 @@ impl<'ast> StmtVisitor<'ast, '_, '_> {
                     if self.step_next_deferred_expr()? == Flag::Raised {
                         continue;
                     }
-                    if self.body_cursor < self.driver.deferred_bodies.len() {
+                    if self.body_cursor.0 < self.driver.deferred_bodies.len() {
                         phase = DrainPhase::Bodies;
                         continue;
                     }
@@ -256,6 +228,7 @@ impl<'ast> StmtVisitor<'ast, '_, '_> {
         }
         Ok(())
     }
+
     /// Pop class (and optional PEP 695 type-param) scopes and bind the class in `enclosing_scope`.
     fn finish_class_def(
         &mut self,
@@ -301,7 +274,7 @@ impl<'ast> StmtVisitor<'ast, '_, '_> {
             QualPrefix::NONE,
             OptIdent::None,
             OptIdent::None,
-        );
+        )?;
         let cur = self.driver.arena.scope_id;
         self.driver
             .add_to_scope(cur, IdentSlice(name.as_str()), unbind)
@@ -309,7 +282,7 @@ impl<'ast> StmtVisitor<'ast, '_, '_> {
 
     /// Schedule the next queued deferred function body onto `self.stack` or visit the next deferred lambda.
     fn step_next_deferred_body(&mut self) -> Result<Flag, ArenaHandleError> {
-        let Some(entry) = self.driver.deferred_bodies.get(self.body_cursor) else {
+        let Some(entry) = self.driver.deferred_bodies.get(self.body_cursor.0) else {
             return Ok(Flag::Lowered);
         };
         let item = match entry {
@@ -332,7 +305,7 @@ impl<'ast> StmtVisitor<'ast, '_, '_> {
                 origin: *origin,
             },
         };
-        self.body_cursor += 1;
+        self.body_cursor.0 += 1;
         self.read_buf.clear();
         if self.read_buf.capacity() > SEMANTIC_AUX_SOFT_CAP {
             self.read_buf.shrink_to(SEMANTIC_AUX_SOFT_CAP);
@@ -350,7 +323,7 @@ impl<'ast> StmtVisitor<'ast, '_, '_> {
                 self.driver.origin = origin;
                 self.driver.deferred_policy = DeferredScopePolicy::Standard;
                 self.stack.push(StmtWork::FinishDeferredBody);
-                control::push_stmts(self, body);
+                self.push_stmts(body);
             }
             DeferredBody::Lambda {
                 body,
@@ -373,7 +346,7 @@ impl<'ast> StmtVisitor<'ast, '_, '_> {
 
     /// Visit the next queued deferred annotation or type-alias expression.
     fn step_next_deferred_expr(&mut self) -> Result<Flag, ArenaHandleError> {
-        let Some(entry) = self.driver.deferred_exprs.get(self.expr_cursor) else {
+        let Some(entry) = self.driver.deferred_exprs.get(self.expr_cursor.0) else {
             return Ok(Flag::Lowered);
         };
         let item = DeferredExpr {
@@ -383,7 +356,7 @@ impl<'ast> StmtVisitor<'ast, '_, '_> {
             extra_flags: entry.extra_flags,
             scope_policy: entry.scope_policy,
         };
-        self.expr_cursor += 1;
+        self.expr_cursor.0 += 1;
         self.driver.arena.restore(item.snapshot);
         self.driver.arena.flags.insert(item.extra_flags);
         self.driver.origin = item.origin;
@@ -398,12 +371,12 @@ impl<'ast> StmtVisitor<'ast, '_, '_> {
         match stmt {
             Stmt::FunctionDef(def) => self.visit_function_def(def)?,
             Stmt::ClassDef(cls) => self.visit_class_def(cls)?,
-            Stmt::Import(imp) => imports::visit_import(self.driver, imp)?,
-            Stmt::ImportFrom(imp) => imports::visit_import_from(self.driver, imp)?,
+            Stmt::Import(imp) => semantic_visit_imports::visit_import(self.driver, imp)?,
+            Stmt::ImportFrom(imp) => semantic_visit_imports::visit_import_from(self.driver, imp)?,
             Stmt::Assign(asg) => {
                 self.visit_expr(&asg.value)?;
                 for target in &asg.targets {
-                    self.visit_target(target, semantic_expr::TargetBindingKind::Assignment)?;
+                    self.visit_target(target, TargetBindingKind::Assignment)?;
                 }
             }
             Stmt::AnnAssign(ann) => self.visit_ann_assign(ann)?,
@@ -414,18 +387,18 @@ impl<'ast> StmtVisitor<'ast, '_, '_> {
             | Stmt::If(_)
             | Stmt::With(_)
             | Stmt::Match(_)
-            | Stmt::Try(_) => control::visit_control_stmt(self, stmt)?,
+            | Stmt::Try(_) => self.visit_control_stmt(stmt)?,
             Stmt::Delete(del) => {
                 for target in &del.targets {
-                    semantic_targets::visit_delete_target(
-                        self.driver,
-                        &mut self.expr_queue,
-                        target,
-                    )?;
+                    let mut walker = ExprWalker {
+                        driver: self.driver,
+                        queue: &mut self.expr_queue,
+                    };
+                    semantic_targets::visit_delete_target(&mut walker, target)?;
                 }
             }
-            Stmt::Global(glob) => control::visit_global_stmt(self, glob)?,
-            Stmt::Nonlocal(nonloc) => control::visit_nonlocal_stmt(self, nonloc)?,
+            Stmt::Global(glob) => self.visit_global_stmt(glob)?,
+            Stmt::Nonlocal(nonloc) => self.visit_nonlocal_stmt(nonloc)?,
             Stmt::Return(ret) => {
                 if let Some(val) = &ret.value {
                     self.visit_expr(val)?;
@@ -460,12 +433,12 @@ impl<'ast> StmtVisitor<'ast, '_, '_> {
         let in_class = self.driver.arena.scope_kind(enclosing_scope)? == ArenaScopeKind::Class;
         let has_type_params = def.type_params.is_some();
         if in_class && has_type_params {
-            control::push_dunder_class_cell(self, def.name.range())?;
+            self.push_dunder_class_cell(def.name.range())?;
         }
         if let Some(tp) = &def.type_params {
-            let type_scope = self.driver.arena.push_scope(ArenaScopeKind::Type);
-            self.driver.record_scope_region(tp.range(), type_scope);
-            semantic_expr::bind_type_params(self.driver, tp)?;
+            let type_scope = self.driver.arena.push_scope(ArenaScopeKind::Type)?;
+            self.driver.record_scope_region(tp.range(), type_scope)?;
+            semantic_expr_params::bind_type_params(self.driver, tp)?;
         }
         let header_scope = self.driver.arena.scope_id;
         let ann_policy = if in_class {
@@ -473,26 +446,32 @@ impl<'ast> StmtVisitor<'ast, '_, '_> {
         } else {
             DeferredScopePolicy::Standard
         };
-        semantic_expr::visit_param_defaults_and_annotations(
-            self.driver,
-            &mut self.expr_queue,
+        ExprWalker {
+            driver: self.driver,
+            queue: &mut self.expr_queue,
+        }
+        .visit_param_defaults_and_annotations(
             &def.parameters,
             ann_policy,
             enclosing_scope,
         )?;
         if let Some(ret) = &def.returns {
             if header_scope != enclosing_scope {
-                self.driver.record_scope_region(ret.range(), header_scope);
+                self.driver.record_scope_region(ret.range(), header_scope)?;
             }
-            semantic_expr::visit_annotation(self.driver, &mut self.expr_queue, ret, ann_policy)?;
+            ExprWalker {
+                driver: self.driver,
+                queue: &mut self.expr_queue,
+            }
+            .visit_annotation(ret, ann_policy)?;
         }
         if in_class && !has_type_params {
-            control::push_dunder_class_cell(self, def.name.range())?;
+            self.push_dunder_class_cell(def.name.range())?;
         }
-        let fn_scope = self.driver.arena.push_scope(ArenaScopeKind::Function);
+        let fn_scope = self.driver.arena.push_scope(ArenaScopeKind::Function)?;
         self.driver.arena.collect_globals_from_body(&def.body)?;
-        semantic_expr::bind_parameters(self.driver, &def.parameters, header_scope)?;
-        control::record_body_scope_region(self, &def.body, fn_scope);
+        semantic_expr_params::bind_parameters(self.driver, &def.parameters, header_scope)?;
+        self.record_body_scope_region(&def.body, fn_scope)?;
         let snapshot = self.driver.arena.snapshot();
         let origin = self.driver.origin;
         self.driver.deferred_bodies.push(DeferredBody::Function {
@@ -530,23 +509,27 @@ impl<'ast> StmtVisitor<'ast, '_, '_> {
         }
         let enclosing_scope = self.driver.arena.scope_id;
         if let Some(tp) = &cls.type_params {
-            let type_scope = self.driver.arena.push_scope(ArenaScopeKind::Type);
-            self.driver.record_scope_region(tp.range(), type_scope);
-            semantic_expr::bind_type_params(self.driver, tp)?;
+            let type_scope = self.driver.arena.push_scope(ArenaScopeKind::Type)?;
+            self.driver.record_scope_region(tp.range(), type_scope)?;
+            semantic_expr_params::bind_type_params(self.driver, tp)?;
         }
         if let Some(args) = &cls.arguments {
             if cls.type_params.is_some() {
                 let type_scope = self.driver.arena.scope_id;
-                self.driver.record_scope_region(args.range(), type_scope);
+                self.driver.record_scope_region(args.range(), type_scope)?;
             }
-            semantic_expr::visit_arguments(self.driver, &mut self.expr_queue, args)?;
+            ExprWalker {
+                driver: self.driver,
+                queue: &mut self.expr_queue,
+            }
+            .visit_arguments(args)?;
         }
-        let cls_scope = self.driver.arena.push_scope(ArenaScopeKind::Class);
+        let cls_scope = self.driver.arena.push_scope(ArenaScopeKind::Class)?;
         self.driver.arena.collect_globals_from_body(&cls.body)?;
-        control::record_body_scope_region(self, &cls.body, cls_scope);
+        self.record_body_scope_region(&cls.body, cls_scope)?;
         self.stack
             .push(StmtWork::FinishClassDef(cls, enclosing_scope));
-        control::push_stmts(self, &cls.body);
+        self.push_stmts(&cls.body);
         Ok(())
     }
 
@@ -566,13 +549,13 @@ impl<'ast> StmtVisitor<'ast, '_, '_> {
                 },
             )?;
         }
-        let type_scope = self.driver.arena.push_scope(ArenaScopeKind::Type);
+        let type_scope = self.driver.arena.push_scope(ArenaScopeKind::Type)?;
         if let Some(tp) = &alias.type_params {
-            self.driver.record_scope_region(tp.range(), type_scope);
-            semantic_expr::bind_type_params(self.driver, tp)?;
+            self.driver.record_scope_region(tp.range(), type_scope)?;
+            semantic_expr_params::bind_type_params(self.driver, tp)?;
         }
         self.driver
-            .record_scope_region(alias.value.range(), type_scope);
+            .record_scope_region(alias.value.range(), type_scope)?;
         let snapshot = self.driver.arena.snapshot();
         let origin = self.driver.origin;
         self.driver.deferred_exprs.push(DeferredExpr {
@@ -587,19 +570,18 @@ impl<'ast> StmtVisitor<'ast, '_, '_> {
 
     /// Visit `x: T` or `x: T = value`.
     fn visit_ann_assign(&mut self, ann: &'ast StmtAnnAssign) -> Result<(), ArenaHandleError> {
-        semantic_expr::visit_annotation(
-            self.driver,
-            &mut self.expr_queue,
-            &ann.annotation,
-            DeferredScopePolicy::Standard,
-        )?;
+        ExprWalker {
+            driver: self.driver,
+            queue: &mut self.expr_queue,
+        }
+        .visit_annotation(&ann.annotation, DeferredScopePolicy::Standard)?;
         if let Some(value) = &ann.value {
             self.visit_expr(value)?;
-            self.visit_target(&ann.target, semantic_expr::TargetBindingKind::Assignment)?;
+            self.visit_target(&ann.target, TargetBindingKind::Assignment)?;
         } else if let Expr::Name(name) = ann.target.as_ref() {
+            let ident = IdentSlice(name.id.as_str());
             let scope = self.driver.arena.scope_id;
-            if let OptBinding::Some(existing) =
-                self.driver.arena.scope_get(scope, name.id.as_str())?
+            if let OptBinding::Some(existing) = self.driver.arena.scope_get(scope, ident)?
                 && !matches!(
                     self.driver.arena.binding(existing)?.kind,
                     ArenaBindingKind::Deletion | ArenaBindingKind::UnboundException(_)
@@ -629,7 +611,7 @@ impl<'ast> StmtVisitor<'ast, '_, '_> {
             } else {
                 self.driver.bind_in_scope(
                     scope,
-                    IdentSlice(name.id.as_str()),
+                    ident,
                     name.range(),
                     ArenaBindingKind::Annotation,
                     BindingFlags::empty(),
@@ -640,7 +622,7 @@ impl<'ast> StmtVisitor<'ast, '_, '_> {
                 )?;
             }
         } else {
-            self.visit_target(&ann.target, semantic_expr::TargetBindingKind::Annotation)?;
+            self.visit_target(&ann.target, TargetBindingKind::Annotation)?;
         }
         Ok(())
     }
@@ -649,6 +631,7 @@ impl<'ast> StmtVisitor<'ast, '_, '_> {
     fn visit_aug_assign(&mut self, aug: &'ast StmtAugAssign) -> Result<(), ArenaHandleError> {
         self.visit_expr(&aug.value)?;
         if let Expr::Name(name) = aug.target.as_ref() {
+            let ident = IdentSlice(name.id.as_str());
             let read_res = self.driver.resolve_name_load(name)?;
             let occ_target =
                 semantic_types::target(self.driver.origin, name.range(), RuffNodeKind::ExprName);
@@ -660,10 +643,8 @@ impl<'ast> StmtVisitor<'ast, '_, '_> {
                 OccResolution::Binding(bid)
                     if self.driver.arena.binding(bid)?.scope == self.driver.arena.scope_id
                         || !matches!(
-                            self.driver.directive_in_scope(
-                                self.driver.arena.scope_id,
-                                IdentSlice(name.id.as_str()),
-                            )?,
+                            self.driver
+                                .directive_in_scope(self.driver.arena.scope_id, ident)?,
                             DirectiveLookup::Local
                         ) =>
                 {
@@ -698,9 +679,8 @@ impl<'ast> StmtVisitor<'ast, '_, '_> {
                     QualPrefix::NONE,
                     OptIdent::None,
                     OptIdent::None,
-                );
-                self.driver
-                    .add_to_scope(scope, IdentSlice(name.id.as_str()), new_bid)?;
+                )?;
+                self.driver.add_to_scope(scope, ident, new_bid)?;
                 self.driver.set_binding_node(new_bid, occ_target)?;
                 let resolution = if in_function {
                     OccResolution::Binding(new_bid)
@@ -718,7 +698,7 @@ impl<'ast> StmtVisitor<'ast, '_, '_> {
                 );
             }
         } else {
-            self.visit_target(&aug.target, semantic_expr::TargetBindingKind::Assignment)?;
+            self.visit_target(&aug.target, TargetBindingKind::Assignment)?;
         }
         Ok(())
     }

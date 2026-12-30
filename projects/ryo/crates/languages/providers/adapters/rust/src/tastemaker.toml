@@ -1,1 +1,1 @@
-imports-allow = ["ra_ap_syntax::*", "ra_ap_parser::*"]
+imports-allow = ["ra_ap_syntax::*", "ra_ap_parser::*", "rustc_hash::*"]

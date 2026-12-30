@@ -1,22 +1,129 @@
-//! Shared compact indices, scope regions, scratch buffers, and formatting helpers for Python semantics.
+//! Shared compact indices, scope regions, scratch buffers, and value types for Python semantics.
 
 use super::super::constants::{
     SEMANTIC_AUX_SOFT_CAP, SEMANTIC_BINDINGS_SOFT_CAP, SEMANTIC_OCC_SOFT_CAP,
     SEMANTIC_SCOPES_SOFT_CAP,
 };
 use super::super::types::{
-    AnnotationOrigin, DeclKind, IdentSlice, PackedOrigin, QualifiedText, ScopeDepth, ScopedSpan,
-    SpanKey,
+    AccessCount, AnnotationOrigin, DeclKind, PackedOrigin, ScopeIdx, ScopedSpan, SpanKey, SymbolIdx,
 };
-use super::semantic::BindingTarget;
-use super::semantic_arena::{HeadIdx, SemanticArena};
 use compact_str::CompactString;
-use ruff_python_ast::{Expr, NodeKind as RuffNodeKind, Stmt};
+use ruff_python_ast::NodeKind as RuffNodeKind;
 use ruff_python_semantic::{BindingFlags, BindingId, ScopeId, SemanticModelFlags};
 use ruff_text_size::TextRange;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
 use ryo_language::{ByteSpan, Flag, Offset};
+
+/// Typed index into `SemanticArena::scope_heads`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub(super) struct HeadIdx(pub(super) u32);
+
+/// Monotonic branch arm ordinal for O(1) sibling-branch alias detection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub(super) struct BranchId(pub(super) u32);
+
+/// Start index into `SemanticArena::scope_globals`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub(super) struct GlobalDeclIdx(pub(super) u32);
+
+/// Count of entries in `SemanticArena::scope_globals` for one scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub(super) struct GlobalDeclCount(pub(super) u32);
+
+/// Start offset into `PySemantic::additional_decls`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub(in super::super) struct DeclOffset(pub(in super::super) u32);
+
+/// Count of subsequent declarations in `PySemantic::additional_decls` for one symbol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(transparent)]
+pub(in super::super) struct DeclCount(pub(in super::super) u32);
+
+/// Index into `PySemantic::scope_regions` (with [`NO_REGION_PARENT`] as top-level sentinel).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub(super) struct RegionIdx(pub(super) u32);
+
+/// Sentinel indicating a top-level [`ScopeRegion`] with no enclosing region.
+pub(super) const NO_REGION_PARENT: RegionIdx = RegionIdx(u32::MAX);
+
+/// Insertion sequence tiebreaker for identical-span [`ScopeRegion`] records.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(transparent)]
+pub(super) struct RegionSeq(pub(super) u32);
+
+/// Index into `SemanticScratch::occurrences` for deferred local-hoist fixups.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub(super) struct OccIdx(pub(super) usize);
+
+/// Index into `PySemantic::import_prefixes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(transparent)]
+pub(in super::super) struct ImportPrefixIdx(pub(super) u32);
+
+/// Typed index into `PySemantic::module_prefixes` sharing one module path across imported members.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub(in super::super) struct ModulePrefixId(pub(super) u32);
+
+/// Shared deduplicated module-prefix string stored once in `PySemantic::module_prefixes`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub(in super::super) struct ModulePrefixText(pub(in super::super) Box<str>);
+
+/// Compact imported member identifier stored in [`ImportPrefixEntry::FromMember`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub(in super::super) struct MemberName(pub(in super::super) CompactString);
+
+/// Borrowed dotted tail slice passed to qualified-name rendering helpers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub(in super::super) struct TailText<'a>(pub(in super::super) &'a str);
+
+/// 256-bit bloom filter of identifier names that resolved to an import or builtin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub(super) struct QualHeadBloom(pub(super) [u64; 4]);
+
+impl QualHeadBloom {
+    /// Empty bloom filter with all bits cleared.
+    pub(super) const EMPTY: Self = Self([0_u64; 4]);
+}
+
+/// Compact 4-byte arena index corresponding to `ruff_python_semantic::BindingId::index()`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub(in super::super) struct BindingIdx(pub(in super::super) u32);
+
+/// Sentinel [`FinalOcc::bid`] indicating no concrete `BindingId` is attached.
+pub(in super::super) const NO_BINDING_IDX: BindingIdx = BindingIdx(u32::MAX);
+
+impl From<BindingId> for BindingIdx {
+    #[inline]
+    fn from(id: BindingId) -> Self {
+        match u32::try_from(id.index()) {
+            Ok(raw) => Self(raw),
+            Err(_) => NO_BINDING_IDX,
+        }
+    }
+}
+
+/// Composite key pairing a lexical `ScopeId` with a `BindingId` for import invalidation tracking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct ScopeBindingKey {
+    /// Scope where the overwriting `global`/`nonlocal` write occurred.
+    pub(super) scope: ScopeId,
+    /// Target binding whose import qualification was invalidated in `scope`.
+    pub(super) binding: BindingId,
+}
 
 /// Exact occurrence span and native Ruff AST discriminant passed into `SemanticDriver::bind_in_scope`.
 #[derive(Clone, Copy)]
@@ -45,7 +152,7 @@ pub(in super::super) enum SemanticAnchor {
     Found(SemanticTarget),
 }
 
-/// Internal invariant error raised when an arena lookup receives an invalid or unresolved handle.
+/// Internal invariant error raised when an arena lookup receives an invalid or overflowed handle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ArenaHandleError {
     /// `BindingId` did not index a live entry in `SemanticArena::bindings`.
@@ -53,14 +160,12 @@ pub(super) enum ArenaHandleError {
     /// `ScopeId` did not index a live entry in `SemanticArena::scopes`.
     InvalidScope(ScopeId),
     /// Intrusive scope-head index did not index a live entry in `SemanticArena::scope_heads`.
-    InvalidHead(u32),
+    InvalidHead(HeadIdx),
     /// Finalized occurrence referenced a `BindingId` that received no concrete `BindingTarget`.
     UnresolvedBinding(BindingId),
+    /// An internal 32-bit arena table index exceeded `u32::MAX`.
+    CapacityOverflow,
 }
-
-/// Typed index into `PySemantic::module_prefixes` sharing one module path across imported members.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct ModulePrefixId(pub(super) u32);
 
 /// Closed optional [`ModulePrefixId`] (zero bare `Option` in production structs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -73,7 +178,7 @@ pub(super) enum OptModulePrefix {
 
 /// Compact `O(K + L)` representation of an interned import qualified-name prefix.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) enum ImportPrefixEntry {
+pub(in super::super) enum ImportPrefixEntry {
     /// Whole module prefix (`import pkg.sub as ps` or `import pkg`): shares `module_prefixes[id]`.
     Module(ModulePrefixId),
     /// Member imported from a shared module (`from long_mod import member`): stores `long_mod` once.
@@ -81,23 +186,13 @@ pub(super) enum ImportPrefixEntry {
         /// Shared index into `PySemantic::module_prefixes`.
         module: ModulePrefixId,
         /// Imported member identifier without duplicating the module prefix.
-        member: CompactString,
+        member: MemberName,
     },
-}
-
-/// Compact 4-byte arena index corresponding to `ruff_python_semantic::BindingId::index()`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct BindingIdx(pub(super) u32);
-
-impl From<BindingId> for BindingIdx {
-    #[inline]
-    fn from(id: BindingId) -> Self {
-        Self(u32::try_from(id.index()).unwrap_or(u32::MAX))
-    }
 }
 
 /// Nesting depth inside branching control-flow statements (`if`/`for`/`while`/`try`/`match`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
 pub(super) struct BranchDepth(pub(super) usize);
 
 /// Compact 4-byte optional `ScopeId` (zero bare `Option`).
@@ -124,7 +219,7 @@ pub(super) enum OptBranchId {
     /// Outside any branching control-flow arm.
     None,
     /// Active unique branch arm ordinal.
-    Some(u32),
+    Some(BranchId),
 }
 
 /// Compact lexical scope kind tag stored flat in [`ArenaScope`].
@@ -146,7 +241,7 @@ pub(super) enum ArenaScopeKind {
     Lambda,
 }
 
-/// Compact per-scope metadata stored flat in [`SemanticArena::scopes`].
+/// Compact per-scope metadata stored flat in `SemanticArena::scopes`.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ArenaScope {
     /// Lexical scope kind.
@@ -156,9 +251,9 @@ pub(super) struct ArenaScope {
     /// Raised if this scope contains `from ... import *`.
     pub(super) uses_star_imports: Flag,
     /// Start index into `SemanticArena::scope_globals`.
-    pub(super) globals_start: u32,
+    pub(super) globals_start: GlobalDeclIdx,
     /// Count of entries in `SemanticArena::scope_globals`.
-    pub(super) globals_len: u32,
+    pub(super) globals_len: GlobalDeclCount,
     /// Head of intrusive unique-name list for this scope.
     pub(super) head_list: OptHeadIdx,
 }
@@ -236,50 +331,43 @@ pub(super) enum OccResolution {
 
 /// Compact 4-byte per-occurrence qualified-name prefix tag (zero per-node heap alloc).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(super) struct QualPrefix(u32);
+#[repr(transparent)]
+pub(in super::super) struct QualPrefix(u32);
 
 impl QualPrefix {
     /// Not an import or builtin reference.
-    pub(super) const NONE: Self = Self(u32::MAX);
+    pub(in super::super) const NONE: Self = Self(u32::MAX);
     /// Python builtin (`builtins.<head>[.<attrs>...]`).
-    pub(super) const BUILTIN: Self = Self(u32::MAX - 1);
+    pub(in super::super) const BUILTIN: Self = Self(u32::MAX - 1);
 
     /// Construct an interned import prefix tag pointing into `PySemantic::import_prefixes`.
     #[inline]
-    pub(super) const fn import(idx: u32) -> Self {
-        Self(idx)
+    pub(super) const fn import(idx: ImportPrefixIdx) -> Self {
+        Self(idx.0)
     }
 
     /// Decode into an unpacked `QualPrefixKind` for exhaustive matching.
     #[inline]
-    pub(super) const fn decode(self) -> QualPrefixKind {
+    pub(in super::super) const fn decode(self) -> QualPrefixKind {
         if self.0 == u32::MAX {
             QualPrefixKind::None
         } else if self.0 == u32::MAX - 1 {
             QualPrefixKind::Builtin
         } else {
-            QualPrefixKind::Import(self.0)
+            QualPrefixKind::Import(ImportPrefixIdx(self.0))
         }
     }
 }
 
 /// Unpacked classification of a [`QualPrefix`] tag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum QualPrefixKind {
+pub(in super::super) enum QualPrefixKind {
     /// Not an import or builtin reference.
     None,
     /// Python builtin reference.
     Builtin,
     /// Interned import prefix index.
-    Import(u32),
-}
-
-/// Closed lookup result for lazy qualified-name resolution.
-pub(super) enum QualMatch {
-    /// Expression has no imported or builtin qualified name.
-    Absent,
-    /// Resolved dotted qualified name.
-    Found(QualifiedText),
+    Import(ImportPrefixIdx),
 }
 
 /// Raw binding occurrence captured during traversal (16 bytes).
@@ -293,6 +381,15 @@ pub(super) struct RecordedOcc {
     pub(super) use_site_reads: Flag,
     /// Raised when import-derived qualification remains valid at this occurrence (not overwritten).
     pub(super) qual_eligible: Flag,
+}
+
+/// Walk-order recorded occurrence pairing its AST [`SemanticTarget`] with its [`RecordedOcc`].
+#[derive(Clone, Copy, Debug)]
+pub(super) struct RecordedEntry {
+    /// AST node target identity.
+    pub(super) target: SemanticTarget,
+    /// Raw occurrence resolution and access mode.
+    pub(super) occ: RecordedOcc,
 }
 
 /// Sibling-branch reaching-definition link (`newer` shadows `older` across non-dominating branches).
@@ -310,19 +407,16 @@ pub(super) struct ScopeRegion {
     /// Owning tree origin (`Main` or `SubAst`).
     pub(super) origin: PackedOrigin,
     /// Inclusive start byte offset within `origin`.
-    pub(super) start: u32,
+    pub(super) start: Offset,
     /// Exclusive end byte offset within `origin`.
-    pub(super) end: u32,
+    pub(super) end: Offset,
     /// Lexical `ScopeId` owning nodes strictly inside `start..end`.
-    pub(super) scope_id: u32,
-    /// Precomputed enclosing region index in `PySemantic::scope_regions` (`u32::MAX` if top-level).
-    pub(super) parent: u32,
+    pub(super) scope_id: ScopeIdx,
+    /// Precomputed enclosing region index in `PySemantic::scope_regions` (`NO_REGION_PARENT` if top-level).
+    pub(super) parent: RegionIdx,
     /// Insertion sequence tiebreaker for identical spans.
-    pub(super) seq: u32,
+    pub(super) seq: RegionSeq,
 }
-
-/// Sentinel indicating a top-level `ScopeRegion` with no enclosing region.
-pub(super) const NO_REGION_PARENT: u32 = u32::MAX;
 
 /// Compact 48-byte `'static` binding record stored flat and reused across files.
 #[derive(Clone, Copy, Debug)]
@@ -340,11 +434,11 @@ pub(super) struct ArenaBinding {
     /// Prior binding of the same name shadowed in the same scope (intrusive chain).
     pub(super) shadowed_in_scope: OptBinding,
     /// Total resolved references (loads + deletions) targeting this binding site.
-    pub(super) all_reads: u32,
+    pub(super) all_reads: AccessCount,
     /// Resolved runtime value loads (`ExprContext::Load`) targeting this binding site.
-    pub(super) value_reads: u32,
+    pub(super) value_reads: AccessCount,
     /// Extra write occurrences (`AugAssign`) targeting this binding site.
-    pub(super) extra_writes: u32,
+    pub(super) extra_writes: AccessCount,
     /// Compact interned import/builtin prefix for O(1) `QualifiedName` lookup.
     pub(super) qual_prefix: QualPrefix,
     /// Exact AST node anchor for O(1) `SemanticEdge::Declaration` / `Shadowed` navigation.
@@ -398,6 +492,80 @@ impl ArenaBinding {
     }
 }
 
+/// Compact per-symbol summary aggregated from a lexical scope binding chain (zero heap sub-allocs).
+#[derive(Clone, Copy, Debug)]
+pub(in super::super) struct SymbolSummary {
+    /// Earliest declaration span in the owning lexical scope (`start` is `BindingId`).
+    pub(in super::super) primary: ByteSpan,
+    /// Exact AST anchor of the primary declaration production, if recorded.
+    pub(in super::super) primary_node: SemanticAnchor,
+    /// Nearest enclosing-scope binding's AST node span shadowed by this symbol, if any.
+    pub(in super::super) shadowed_node: SemanticAnchor,
+    /// Start offset into `PySemantic::additional_decls`.
+    pub(in super::super) additional_start: DeclOffset,
+    /// Count of subsequent declaration spans in `PySemantic::additional_decls`.
+    pub(in super::super) additional_len: DeclCount,
+    /// Owning lexical scope ordinal.
+    pub(in super::super) scope_id: ScopeIdx,
+    /// Total resolved reads across every binding site of this symbol.
+    pub(in super::super) reads: AccessCount,
+    /// Total resolved runtime value loads (excluding `del` targets) across this symbol.
+    pub(in super::super) value_reads: AccessCount,
+    /// Total write/rebind occurrences after the primary declaration.
+    pub(in super::super) writes: AccessCount,
+    /// Primary declaration `BindingIdx` for lazy `BindingTarget` resolution.
+    pub(in super::super) primary_bid: BindingIdx,
+    /// Canonical declaration kind from the primary binding.
+    pub(in super::super) kind: DeclKind,
+    /// Raised when this symbol is never deleted in its owning scope.
+    pub(in super::super) undeleted: Flag,
+}
+
+/// Mapping from a `BindingId` to its finalized `SymbolSummary`.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum BindingTarget {
+    /// Slot not yet assigned during finalization (invariant error if observed on a live occurrence).
+    Unresolved,
+    /// Resolved to lexical symbol `SymbolIdx`.
+    Symbol(SymbolIdx),
+    /// Explicit `global name` with no static module declaration.
+    ExternalGlobal,
+    /// Language-provided implicit closure cell (e.g. `__class__`) with no user declaration node.
+    ImplicitBuiltin,
+    /// Explicit `del name` or `except` cleanup leaving the name unbound with no lexical symbol slot.
+    DeletedUnbound,
+}
+
+/// Compact 1-byte resolution kind stored in [`FinalOcc`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in super::super) enum FinalResKind {
+    /// Resolved to concrete lexical symbol `FinalOcc::symbol`.
+    Symbol,
+    /// Resolved to a Python builtin.
+    Builtin,
+    /// Resolved to an explicit `global` name without a static module binding.
+    ExternalGlobal,
+    /// Unbound name.
+    Unbound,
+}
+
+/// Compact 16-byte finalized occurrence record stored per `SemanticTarget`.
+#[derive(Clone, Copy, Debug)]
+pub(in super::super) struct FinalOcc {
+    /// Lexical symbol index when `res_kind == FinalResKind::Symbol`.
+    pub(in super::super) symbol: SymbolIdx,
+    /// Concrete `BindingId::index()` for site reads and `binding_nodes` lookup (`NO_BINDING_IDX` if none).
+    pub(in super::super) bid: BindingIdx,
+    /// Compact 4-byte import/builtin prefix tag for lazy O(1) `QualifiedName` resolution.
+    pub(in super::super) qual_prefix: QualPrefix,
+    /// Resolution category.
+    pub(in super::super) res_kind: FinalResKind,
+    /// Access mode at this occurrence.
+    pub(in super::super) access: BindingAccess,
+    /// Raised when `BindingReads`/`BindingValueReads` report site-specific counts.
+    pub(in super::super) use_site_reads: Flag,
+}
+
 /// Worker-local reusable transient semantic-driver scratch retained across Python files.
 #[derive(Debug)]
 pub(crate) struct SemanticScratch {
@@ -406,7 +574,7 @@ pub(crate) struct SemanticScratch {
     /// Reusable flat binding arena.
     pub(super) bindings: Vec<ArenaBinding>,
     /// Reusable raw occurrence log populated during traversal.
-    pub(super) occurrences: Vec<(SemanticTarget, RecordedOcc)>,
+    pub(super) occurrences: Vec<RecordedEntry>,
     /// Reusable proxy binding -> target outer binding map for `global`/`nonlocal` writes.
     pub(super) directive_targets: FxHashMap<BindingIdx, BindingId>,
     /// Reusable sibling-branch reaching-definition links.
@@ -414,7 +582,7 @@ pub(crate) struct SemanticScratch {
     /// Reusable per-binding import-qualification invalidation flags.
     pub(super) invalidated_qual: Vec<Flag>,
     /// Reusable per-`(ScopeId, BindingId)` import-qualification invalidation set.
-    pub(super) invalidated_scope_qual: FxHashSet<(ScopeId, BindingId)>,
+    pub(super) invalidated_scope_qual: FxHashSet<ScopeBindingKey>,
     /// Reusable finalize `BindingId -> BindingTarget` mapping.
     pub(super) targets: Vec<BindingTarget>,
     /// Reusable finalize chain scratch (reversed shadowed chain).
@@ -424,7 +592,7 @@ pub(crate) struct SemanticScratch {
     /// Reusable finalize local-deletion scratch.
     pub(super) deletion_bid: Vec<BindingId>,
     /// Reusable finalize region parent-pointer stack.
-    pub(super) region_stack: Vec<u32>,
+    pub(super) region_stack: Vec<RegionIdx>,
 }
 
 impl SemanticScratch {
@@ -499,63 +667,6 @@ impl SemanticScratch {
     }
 }
 
-/// Deferred function body or lambda body queued for post-scope resolution.
-pub(super) enum DeferredBody<'ast> {
-    /// Deferred `def` / `async def` statement body.
-    Function {
-        /// Function body statements.
-        body: &'ast [Stmt],
-        /// Captured arena state at function scope entry.
-        snapshot: ArenaSnapshot,
-        /// Owning AST origin.
-        origin: AnnotationOrigin,
-    },
-    /// Deferred `lambda` expression body.
-    Lambda {
-        /// Lambda body expression.
-        body: &'ast Expr,
-        /// Captured arena state at lambda scope entry.
-        snapshot: ArenaSnapshot,
-        /// Owning AST origin.
-        origin: AnnotationOrigin,
-    },
-}
-
-/// Scope-lookup policy for deferred PEP 563 / `.pyi` annotations.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum DeferredScopePolicy {
-    /// Standard Python LEGB lookup.
-    Standard,
-    /// Deferred method annotation inside a class: prefer enclosing non-class user bindings over class-body bindings.
-    MethodSkipClass,
-}
-
-/// Deferred expression (PEP 563 / `.pyi` annotation, PEP 484 stringized annotation, or PEP 695 RHS).
-pub(super) struct DeferredExpr<'ast> {
-    /// Expression AST to visit after enclosing declarations complete.
-    pub(super) expr: &'ast Expr,
-    /// Captured arena snapshot at the annotation/alias site.
-    pub(super) snapshot: ArenaSnapshot,
-    /// Owning AST origin (main file or parsed stringized annotation sub-AST).
-    pub(super) origin: AnnotationOrigin,
-    /// Semantic flags to activate while visiting this deferred expression.
-    pub(super) extra_flags: SemanticModelFlags,
-    /// Scope-lookup policy for this deferred expression.
-    pub(super) scope_policy: DeferredScopePolicy,
-}
-
-/// Read recorded inside a function/lambda before local bindings finish, for `CPython` local hoisting.
-pub(super) struct FunctionRead<'ast> {
-    /// Index into `SemanticScratch::occurrences` for this read `ExprName`.
-    pub(super) occ_idx: usize,
-    /// Byte start offset of this read `ExprName`.
-    pub(super) occ_start: u32,
-    /// Identifier text.
-    pub(super) name: IdentSlice<'ast>,
-    /// Previous outer `BindingId` whose read count must be subtracted if hoisted locally.
-    pub(super) prev_outer: OptBinding,
-}
-
 /// Closed optional `BindingId` (zero bare `Option` in production structs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum OptBinding {
@@ -580,7 +691,7 @@ pub(super) enum DirectiveLookup {
 #[inline]
 pub(super) fn scoped_span(origin: AnnotationOrigin, range: TextRange) -> ScopedSpan {
     ScopedSpan {
-        origin: PackedOrigin::from_origin(origin),
+        origin: PackedOrigin::from(origin),
         span: SpanKey::from(range),
     }
 }
@@ -639,68 +750,6 @@ pub(super) const fn map_decl_kind(binding: &ArenaBinding, scope_kind: ArenaScope
         | ArenaBindingKind::UnboundException(_)
         | ArenaBindingKind::DunderClassCell => DeclKind::Variable,
     }
-}
-
-/// Populate `out_depths` with lexical nesting depth for every scope in `arena.scopes`.
-pub(super) fn compute_scope_depths(
-    arena: &SemanticArena<'_, '_>,
-    out_depths: &mut Vec<ScopeDepth>,
-) -> Result<(), ArenaHandleError> {
-    out_depths.clear();
-    out_depths.resize(arena.scopes.len(), ScopeDepth(0));
-    for (idx, scope) in arena.scopes.iter().enumerate().skip(1) {
-        let parent_depth = match scope.parent {
-            OptScopeId::Some(parent) => {
-                out_depths
-                    .get(parent.index())
-                    .ok_or(ArenaHandleError::InvalidScope(parent))?
-                    .0
-            }
-            OptScopeId::None => 0,
-        };
-        if let Some(slot) = out_depths.get_mut(idx) {
-            *slot = ScopeDepth(parent_depth.saturating_add(1));
-        }
-    }
-    Ok(())
-}
-
-/// Return the first non-proxy lexical binding in `scope`'s chain starting at `head_bid`.
-fn first_lexical_binding(
-    arena: &SemanticArena<'_, '_>,
-    head_bid: BindingId,
-) -> Result<OptBinding, ArenaHandleError> {
-    for bid in arena.shadowed_bindings(head_bid) {
-        if !matches!(
-            arena.binding(bid)?.kind,
-            ArenaBindingKind::Deletion
-                | ArenaBindingKind::UnboundException(_)
-                | ArenaBindingKind::Global(_)
-                | ArenaBindingKind::Nonlocal(_)
-        ) {
-            return Ok(OptBinding::Some(bid));
-        }
-    }
-    Ok(OptBinding::None)
-}
-
-/// Find the nearest enclosing-scope lexical binding shadowed by `name` in `scope_id`.
-pub(super) fn find_shadowed_enclosing(
-    arena: &SemanticArena<'_, '_>,
-    scope_id: ScopeId,
-    name: IdentSlice<'_>,
-) -> Result<OptBinding, ArenaHandleError> {
-    for anc_id in arena.ancestor_ids(scope_id).skip(1) {
-        if arena.scope_kind(anc_id)? == ArenaScopeKind::Class {
-            continue;
-        }
-        if let OptBinding::Some(head_bid) = arena.scope_get(anc_id, name.0)?
-            && let OptBinding::Some(found) = first_lexical_binding(arena, head_bid)?
-        {
-            return Ok(OptBinding::Some(found));
-        }
-    }
-    Ok(OptBinding::None)
 }
 
 /// Whether an `ArenaBindingKind` represents a concrete lexical declaration/write site.

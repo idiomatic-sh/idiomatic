@@ -3,7 +3,9 @@
 
 /// Parameter binding, Stage-1 summary extraction, Stage-2 comparison plans, and query validation.
 pub mod compare_plan;
-/// Construct the structural planner with caller-selected parser and instruments.
+/// Construct the structural planner with caller-selected parser, lowerer, and instruments.
 pub mod factory;
+/// Top-level structural pattern lowering contract and shared lowering vocabulary types.
+pub mod pattern_lower;
 /// Vocabulary-bound structural pattern plans and static cost profiles (`EXPLAIN`).
 pub mod pattern_plan;

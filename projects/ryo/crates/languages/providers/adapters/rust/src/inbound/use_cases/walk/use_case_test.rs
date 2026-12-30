@@ -4,16 +4,18 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_stream::schema::{Compatibility, SyntaxValue};
-use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, SyntaxTreeServicePort,
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
+use ryo_language::walk::concepts::syntax_stream::schema::{
+    Compatibility, ExpressionKeyPair, SyntaxValue,
 };
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     DirectiveEffect, DirectiveTarget, ScopedDirective,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
@@ -107,7 +109,13 @@ where
     P: SyntaxTreeProviderServicePort,
     C: TreeConsumerServicePort + 'a,
 {
-    P::Session::from((provider, consumer, storage))
+    P::Session::from((
+        provider,
+        TreeSessionContext {
+            consumer: consumer,
+            storage: storage,
+        },
+    ))
 }
 
 /// Probe a single `SyntaxProperty` on one wrapped Rust expression.
@@ -176,8 +184,14 @@ fn verify_expression_compatibility() {
         else {
             panic!("missing expression")
         };
-        Compatibility::from((&left, &right)) == Compatibility::Compatible
-            && Compatibility::from((&right, &left)) == Compatibility::Compatible
+        Compatibility::from(ExpressionKeyPair {
+            left: &left,
+            right: &right,
+        }) == Compatibility::Compatible
+            && Compatibility::from(ExpressionKeyPair {
+                left: &right,
+                right: &left,
+            }) == Compatibility::Compatible
     };
     for (left, right, expected) in [
         ("1", "1_u32", true),

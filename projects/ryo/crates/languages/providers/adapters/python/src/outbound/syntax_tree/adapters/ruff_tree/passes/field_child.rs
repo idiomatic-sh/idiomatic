@@ -1,97 +1,13 @@
 //! Zero-alloc singleton field-child lookup for `ruff_tree`.
 
 use super::super::schemas;
-use super::super::types::{AnnotationOrigin, KnownEmit, ParentNode, PyNode, StringContext};
+use super::super::types::{ParentNode, PyNode};
 use super::children;
-use super::children_expr::ChildEmit;
+use super::children_expr::ChildSink;
 use crate::domain::labels::types::Field;
-use ruff_python_ast::{AnyNodeRef, ArgOrKeyword, Expr, Identifier};
+use ruff_python_ast::{Alias, AnyNodeRef, ArgOrKeyword, Decorator, DictItem, Expr, Keyword};
 use ryo_language::walk::concepts::syntax_tree::schema::FieldChild;
 use ryo_language::{FieldCode, Flag};
-
-/// Zero-alloc sink capturing at most one matching direct field child.
-struct SingleFieldSink<'ast> {
-    /// Target vocabulary field code to match.
-    wanted: FieldCode,
-    /// Accumulated singleton-or-multiple lookup result.
-    found: FieldChild<PyNode<'ast>>,
-}
-
-impl<'ast> ChildEmit<'ast> for SingleFieldSink<'ast> {
-    #[inline]
-    fn emit(
-        &mut self,
-        parent_ast: AnyNodeRef<'ast>,
-        child_strings: StringContext,
-        origin: AnnotationOrigin,
-        ast: AnyNodeRef<'ast>,
-        field: Field,
-    ) {
-        let field_code = FieldCode::from(field);
-        if field_code != self.wanted {
-            return;
-        }
-        self.found = match self.found {
-            FieldChild::Absent => FieldChild::Single(PyNode {
-                ast,
-                parent: ParentNode::Node(parent_ast),
-                kind: schemas::node_kind_bits(ast, child_strings),
-                field,
-                field_code,
-                strings: child_strings,
-                origin,
-            }),
-            FieldChild::Single(_) | FieldChild::Multiple => FieldChild::Multiple,
-        };
-    }
-
-    #[inline]
-    fn emit_known(&mut self, child: KnownEmit<'ast>) {
-        if FieldCode::from(child.field) != self.wanted {
-            return;
-        }
-        self.found = match self.found {
-            FieldChild::Absent => FieldChild::Single(child.into_py_node()),
-            FieldChild::Single(_) | FieldChild::Multiple => FieldChild::Multiple,
-        };
-    }
-
-    #[inline]
-    fn emit_ident(
-        &mut self,
-        parent_ast: AnyNodeRef<'ast>,
-        child_strings: StringContext,
-        origin: AnnotationOrigin,
-        ident: &'ast Identifier,
-        field: Field,
-    ) {
-        self.emit(
-            parent_ast,
-            child_strings,
-            origin,
-            AnyNodeRef::Identifier(ident),
-            field,
-        );
-    }
-
-    #[inline]
-    fn emit_expr(
-        &mut self,
-        parent_ast: AnyNodeRef<'ast>,
-        child_strings: StringContext,
-        origin: AnnotationOrigin,
-        expr: &'ast Expr,
-        field: Field,
-    ) {
-        self.emit(
-            parent_ast,
-            child_strings,
-            origin,
-            AnyNodeRef::from(expr),
-            field,
-        );
-    }
-}
 
 /// Outcome of inspecting a node's singleton field slot without allocating.
 enum SlotLookup<'ast> {
@@ -99,6 +15,20 @@ enum SlotLookup<'ast> {
     Resolved(FieldChild<PyNode<'ast>>),
     /// Field is multi-valued or composite; inspect via `children::emit_children`.
     Multi,
+}
+
+/// Closed slice of AST items inspectable for singleton field resolution without callbacks.
+enum NodeSlice<'ast> {
+    /// Expression slice (`targets`, `elts`, `values`).
+    Exprs(&'ast [Expr]),
+    /// Dict item slice yielding value expressions.
+    DictValues(&'ast [DictItem]),
+    /// Call keyword slice.
+    Keywords(&'ast [Keyword]),
+    /// Decorator slice.
+    Decorators(&'ast [Decorator]),
+    /// Import alias slice.
+    Aliases(&'ast [Alias]),
 }
 
 /// Build a `FieldChild::Single` when `field` matches `wanted`.
@@ -149,35 +79,44 @@ fn check_slot<'ast>(
     }
 }
 
-/// Resolve a singleton field from an optional slice of AST items.
+/// Resolve a singleton field from a closed slice of AST items.
 #[inline]
-fn single_slice<'ast, T>(
+fn single_slice<'ast>(
     parent: PyNode<'ast>,
     wanted: FieldCode,
-    items: &'ast [T],
+    items: NodeSlice<'ast>,
     field: Field,
-    to_ref: impl FnOnce(&'ast T) -> AnyNodeRef<'ast>,
 ) -> SlotLookup<'ast> {
     let code = FieldCode::from(field);
     if code != wanted {
         return SlotLookup::Resolved(FieldChild::Absent);
     }
-    match items {
-        [] => SlotLookup::Resolved(FieldChild::Absent),
-        [only] => {
-            let ast = to_ref(only);
-            SlotLookup::Resolved(FieldChild::Single(PyNode {
-                ast,
-                parent: ParentNode::Node(parent.ast),
-                kind: schemas::node_kind_bits(ast, parent.strings),
-                field,
-                field_code: code,
-                strings: parent.strings,
-                origin: parent.origin,
-            }))
-        }
-        _ => SlotLookup::Resolved(FieldChild::Multiple),
-    }
+    let sole_ast = match items {
+        NodeSlice::Exprs([])
+        | NodeSlice::DictValues([])
+        | NodeSlice::Keywords([])
+        | NodeSlice::Decorators([])
+        | NodeSlice::Aliases([]) => return SlotLookup::Resolved(FieldChild::Absent),
+        NodeSlice::Exprs([only]) => AnyNodeRef::from(only),
+        NodeSlice::DictValues([only]) => AnyNodeRef::from(&only.value),
+        NodeSlice::Keywords([only]) => AnyNodeRef::Keyword(only),
+        NodeSlice::Decorators([only]) => AnyNodeRef::Decorator(only),
+        NodeSlice::Aliases([only]) => AnyNodeRef::Alias(only),
+        NodeSlice::Exprs(_)
+        | NodeSlice::DictValues(_)
+        | NodeSlice::Keywords(_)
+        | NodeSlice::Decorators(_)
+        | NodeSlice::Aliases(_) => return SlotLookup::Resolved(FieldChild::Multiple),
+    };
+    SlotLookup::Resolved(FieldChild::Single(PyNode {
+        ast: sole_ast,
+        parent: ParentNode::Node(parent.ast),
+        kind: schemas::node_kind_bits(sole_ast, parent.strings),
+        field,
+        field_code: code,
+        strings: parent.strings,
+        origin: parent.origin,
+    }))
 }
 
 /// Singleton field lookup for assignment, return, expression, and container nodes.
@@ -235,9 +174,8 @@ fn try_assign_and_container_slot<'ast>(
             single_slice(
                 parent,
                 wanted,
-                &stmt.targets,
+                NodeSlice::Exprs(&stmt.targets),
                 Field::Targets,
-                AnyNodeRef::from,
             )
         }
     } else if let AnyNodeRef::ExprDict(dict) = parent.ast {
@@ -258,23 +196,25 @@ fn try_assign_and_container_slot<'ast>(
             }
             SlotLookup::Resolved(found)
         } else {
-            single_slice(parent, wanted, &dict.items, Field::Values, |item| {
-                AnyNodeRef::from(&item.value)
-            })
+            single_slice(
+                parent,
+                wanted,
+                NodeSlice::DictValues(&dict.items),
+                Field::Values,
+            )
         }
     } else if let AnyNodeRef::ExprTuple(expr) = parent.ast {
-        single_slice(parent, wanted, &expr.elts, Field::Elts, AnyNodeRef::from)
+        single_slice(parent, wanted, NodeSlice::Exprs(&expr.elts), Field::Elts)
     } else if let AnyNodeRef::ExprList(expr) = parent.ast {
-        single_slice(parent, wanted, &expr.elts, Field::Elts, AnyNodeRef::from)
+        single_slice(parent, wanted, NodeSlice::Exprs(&expr.elts), Field::Elts)
     } else if let AnyNodeRef::ExprSet(expr) = parent.ast {
-        single_slice(parent, wanted, &expr.elts, Field::Elts, AnyNodeRef::from)
+        single_slice(parent, wanted, NodeSlice::Exprs(&expr.elts), Field::Elts)
     } else if let AnyNodeRef::ExprBoolOp(expr) = parent.ast {
         single_slice(
             parent,
             wanted,
-            &expr.values,
+            NodeSlice::Exprs(&expr.values),
             Field::Values,
-            AnyNodeRef::from,
         )
     } else {
         SlotLookup::Multi
@@ -328,9 +268,8 @@ fn try_decl_and_param_slot<'ast>(parent: PyNode<'ast>, wanted: FieldCode) -> Slo
             single_slice(
                 parent,
                 wanted,
-                &args.keywords,
+                NodeSlice::Keywords(&args.keywords),
                 Field::Keywords,
-                AnyNodeRef::Keyword,
             )
         }
     } else {
@@ -365,9 +304,8 @@ fn try_def_and_import_slot<'ast>(parent: PyNode<'ast>, wanted: FieldCode) -> Slo
             single_slice(
                 parent,
                 wanted,
-                &func.decorator_list,
+                NodeSlice::Decorators(&func.decorator_list),
                 Field::DecoratorList,
-                AnyNodeRef::Decorator,
             )
         } else {
             SlotLookup::Multi
@@ -384,15 +322,19 @@ fn try_def_and_import_slot<'ast>(parent: PyNode<'ast>, wanted: FieldCode) -> Slo
             single_slice(
                 parent,
                 wanted,
-                &cls.decorator_list,
+                NodeSlice::Decorators(&cls.decorator_list),
                 Field::DecoratorList,
-                AnyNodeRef::Decorator,
             )
         } else {
             SlotLookup::Multi
         }
     } else if let AnyNodeRef::StmtImport(stmt) = parent.ast {
-        single_slice(parent, wanted, &stmt.names, Field::Names, AnyNodeRef::Alias)
+        single_slice(
+            parent,
+            wanted,
+            NodeSlice::Aliases(&stmt.names),
+            Field::Names,
+        )
     } else if let AnyNodeRef::StmtImportFrom(stmt) = parent.ast {
         if FieldCode::from(Field::Module) == wanted {
             match &stmt.module {
@@ -400,7 +342,12 @@ fn try_def_and_import_slot<'ast>(parent: PyNode<'ast>, wanted: FieldCode) -> Slo
                 None => SlotLookup::Resolved(FieldChild::Absent),
             }
         } else {
-            single_slice(parent, wanted, &stmt.names, Field::Names, AnyNodeRef::Alias)
+            single_slice(
+                parent,
+                wanted,
+                NodeSlice::Aliases(&stmt.names),
+                Field::Names,
+            )
         }
     } else {
         SlotLookup::Multi
@@ -747,10 +694,16 @@ pub(in super::super) fn single_field_child(
     if let SlotLookup::Resolved(hit) = try_tail_expr_and_pattern_slot(parent, wanted) {
         return hit;
     }
-    let mut sink = SingleFieldSink {
+    let mut sink = ChildSink::SingleField {
         wanted,
         found: FieldChild::Absent,
     };
     children::emit_children(parent, &mut sink);
-    sink.found
+    match sink {
+        ChildSink::SingleField { found, .. } => found,
+        ChildSink::All(_)
+        | ChildSink::Filtered { .. }
+        | ChildSink::Spans { .. }
+        | ChildSink::WalkStack { .. } => FieldChild::Absent,
+    }
 }

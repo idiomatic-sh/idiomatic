@@ -1,7 +1,7 @@
 //! Schema conversion tests for `read_encoding`, `read_radix`, and TOML token classification.
 
-use super::schemas;
-use super::types::{IntegerRadixKind, StringForm};
+use super::super::schemas;
+use super::super::types::{IntegerRadixKind, StringForm};
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::tokens::types::Token;
 use toml_parser::decoder::{Encoding, IntegerRadix};

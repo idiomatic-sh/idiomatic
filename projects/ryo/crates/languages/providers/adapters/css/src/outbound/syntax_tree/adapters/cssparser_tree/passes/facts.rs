@@ -1,16 +1,17 @@
 //! Pure CSS Syntax Level 3 node and lexical-token language facts.
 
 use super::super::constants::{EMPTY_SUFFIX, PERCENT_SUFFIX};
+use super::super::schemas;
 use super::super::types::{
     CssFloat, CssInt, CssNodeRecord, CssSlice, CssSource, DecodedRange, FactMiss, NumericParts,
 };
 use crate::domain::fields::types::Role;
 use cssparser::{Parser, Token};
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    ExpressionKey, SyntaxValue, encode_float_order,
+    ExpressionKey, FloatOrderValue, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::SyntaxToken;
-use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+use ryo_language::{
     BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
@@ -22,14 +23,18 @@ pub(in super::super) fn borrowed_node_text<'a>(
     record: &CssNodeRecord,
     decoded_text: CssSlice<'a>,
     property: SyntaxProperty,
-) -> Result<&'a str, FactMiss> {
+) -> Result<CssSlice<'a>, FactMiss> {
     match property {
         SyntaxProperty::StaticName => match record.name {
             DecodedRange::Absent => Err(FactMiss::Inapplicable),
             DecodedRange::Present { start, end } => {
-                let from = usize::try_from(start.0).unwrap_or(0);
-                let to = usize::try_from(end.0).unwrap_or(0);
-                decoded_text.0.get(from..to).ok_or(FactMiss::Inapplicable)
+                let from = schemas::u32_to_usize(start.0);
+                let to = schemas::u32_to_usize(end.0);
+                decoded_text
+                    .0
+                    .get(from..to)
+                    .map(CssSlice)
+                    .ok_or(FactMiss::Inapplicable)
             }
         },
         SyntaxProperty::ExpressionKey
@@ -92,7 +97,7 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
     .into_iter()
     .collect::<SyntaxPropertyMask>();
     let mut multi_valued_fields = MultiValuedFields::EMPTY;
-    multi_valued_fields.insert(FieldCode::from(Role::Value));
+    multi_valued_fields |= FieldCode::from(Role::Value);
     ProviderCapabilities {
         supported_properties,
         token_properties: supported_properties,
@@ -193,13 +198,9 @@ pub(super) fn span_slice(
     bom: Offset,
     span: ByteSpan,
 ) -> Result<CssSlice<'_>, FactMiss> {
-    let shift = usize::try_from(u32::from(bom)).unwrap_or(0);
-    let start = usize::try_from(u32::from(span.start))
-        .unwrap_or(0)
-        .saturating_sub(shift);
-    let end = usize::try_from(u32::from(span.end))
-        .unwrap_or(0)
-        .saturating_sub(shift);
+    let shift = schemas::u32_to_usize(u32::from(bom));
+    let start = schemas::u32_to_usize(u32::from(span.start)).saturating_sub(shift);
+    let end = schemas::u32_to_usize(u32::from(span.end)).saturating_sub(shift);
     source
         .0
         .get(start..end)
@@ -457,7 +458,7 @@ fn token_numeric_fact(
             }
             Err(FactMiss::Inapplicable)
         }
-        SyntaxProperty::NumericOrder => Ok(encode_float_order(extracted.value.0)),
+        SyntaxProperty::NumericOrder => Ok(SyntaxValue::from(FloatOrderValue(extracted.value.0))),
         SyntaxProperty::ExpressionKey
         | SyntaxProperty::ExpressionPure
         | SyntaxProperty::NumericRadix
@@ -530,7 +531,7 @@ fn split_numeric_parts(raw: CssSlice<'_>) -> NumericParts<'_> {
             pos = exp_pos;
         }
     }
-    let mut digit_slice = "";
+    let mut digit_slice = EMPTY_SUFFIX;
     if let Some(slice) = raw.0.get(digits_start..pos) {
         digit_slice = slice;
     }

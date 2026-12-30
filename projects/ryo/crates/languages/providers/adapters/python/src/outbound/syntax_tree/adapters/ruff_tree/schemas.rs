@@ -1,14 +1,20 @@
 //! Wire-shape conversions between `ruff_python_parser` / `ruff_python_ast` and Ryo's Python vocabulary.
 
-use super::constants::{PYPROJECT_NAME, PYPROJECT_SUFFIX, STUB_EXTENSION, UNREADABLE_BYTE};
-use super::types::{ManifestDiagnostic, ManifestFileKind, SourceText, StringContext};
+use super::constants::{
+    PYPROJECT_NAME, PYPROJECT_SUFFIX, STUB_EXTENSION, TAG_LATEST, TAG_PY37, TAG_PY38, TAG_PY39,
+    TAG_PY310, TAG_PY311, TAG_PY312, TAG_PY313, TAG_PY314, TAG_PY315, UNREADABLE_BYTE,
+};
+use super::types::{ManifestDiagnostic, ManifestFileKind, SourceText, StmtKindInfo, StringContext};
+use crate::domain::extras::types::Extra;
+use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use crate::settings::{PythonTargetVersion, Settings};
 use pyproject_toml::PyProjectToml;
 use ruff_python_ast::token::{Token as RuffToken, TokenKind};
 use ruff_python_ast::{
-    AnyNodeRef, BoolOp, CmpOp, NodeKind as RuffNode, Operator, PySourceType, PythonVersion, UnaryOp,
+    AnyNodeRef, BoolOp, CmpOp, NodeKind as RuffNode, Operator, PySourceType, PythonVersion, Stmt,
+    UnaryOp,
 };
 use ruff_python_parser::ParseOptions;
 use ruff_text_size::Ranged as _;
@@ -61,6 +67,22 @@ impl From<ParseInputSchema<'_>> for ParseOptions {
     }
 }
 
+/// Stable ASCII tag identifying a configured `PythonTargetVersion` in cache keys.
+pub(super) const fn target_version_tag(version: PythonTargetVersion) -> &'static str {
+    match version {
+        PythonTargetVersion::Py37 => TAG_PY37,
+        PythonTargetVersion::Py38 => TAG_PY38,
+        PythonTargetVersion::Py39 => TAG_PY39,
+        PythonTargetVersion::Py310 => TAG_PY310,
+        PythonTargetVersion::Py311 => TAG_PY311,
+        PythonTargetVersion::Py312 => TAG_PY312,
+        PythonTargetVersion::Py313 => TAG_PY313,
+        PythonTargetVersion::Py314 => TAG_PY314,
+        PythonTargetVersion::Py315 => TAG_PY315,
+        PythonTargetVersion::Latest => TAG_LATEST,
+    }
+}
+
 /// Normalize a Python identifier to NFKC per PEP 3131, borrowing ASCII directly.
 pub(super) fn nfkc_ident(name: &str) -> Cow<'_, str> {
     if name.is_ascii() {
@@ -110,11 +132,340 @@ pub(super) fn readable(source: ByteSlice<'_>) -> Cow<'_, str> {
     Cow::Owned(repaired)
 }
 
-mod node_map;
-mod token_map;
+/// Build a non-leaf `StmtKindInfo` for a statement `Node`.
+#[inline]
+const fn stmt_branch(node: Node) -> StmtKindInfo {
+    StmtKindInfo::NoTag(syntax_types::kind_bits(Kind::Node(node)), Flag::Lowered)
+}
 
-pub(super) use node_map::{StmtKindInfo, map_ruff_node, node_kind_bits, stmt_kind_info};
-pub(super) use token_map::{token_kind, token_kind_bits};
+/// Build a leaf `StmtKindInfo` for a statement `Node`.
+#[inline]
+const fn stmt_leaf(node: Node) -> StmtKindInfo {
+    StmtKindInfo::NoTag(syntax_types::kind_bits(Kind::Node(node)), Flag::Raised)
+}
+
+/// Classify a Python `Stmt` directly without going through `AnyNodeRef::kind()`.
+#[inline]
+pub(super) const fn stmt_kind_info(stmt: &Stmt) -> StmtKindInfo {
+    match stmt {
+        Stmt::AugAssign(_) => StmtKindInfo::WithTag,
+        Stmt::Assign(_) => const { stmt_branch(Node::Assign) },
+        Stmt::Expr(_) => const { stmt_branch(Node::Expr) },
+        Stmt::If(_) => const { stmt_branch(Node::If) },
+        Stmt::Return(_) => const { stmt_branch(Node::Return) },
+        Stmt::FunctionDef(node) if node.is_async => const { stmt_branch(Node::AsyncFunctionDef) },
+        Stmt::FunctionDef(_) => const { stmt_branch(Node::FunctionDef) },
+        Stmt::For(node) if node.is_async => const { stmt_branch(Node::AsyncFor) },
+        Stmt::For(_) => const { stmt_branch(Node::For) },
+        Stmt::AnnAssign(_) => const { stmt_branch(Node::AnnAssign) },
+        Stmt::With(node) if node.is_async => const { stmt_branch(Node::AsyncWith) },
+        Stmt::With(_) => const { stmt_branch(Node::With) },
+        Stmt::ImportFrom(_) => const { stmt_branch(Node::ImportFrom) },
+        Stmt::Import(_) => const { stmt_branch(Node::Import) },
+        Stmt::ClassDef(_) => const { stmt_branch(Node::ClassDef) },
+        Stmt::Assert(_) => const { stmt_branch(Node::Assert) },
+        Stmt::Raise(_) => const { stmt_branch(Node::Raise) },
+        Stmt::Try(_) => const { stmt_branch(Node::Try) },
+        Stmt::While(_) => const { stmt_branch(Node::While) },
+        Stmt::Delete(_) => const { stmt_branch(Node::Delete) },
+        Stmt::TypeAlias(_) => const { stmt_branch(Node::TypeAlias) },
+        Stmt::Match(_) => const { stmt_branch(Node::Match) },
+        Stmt::Global(_) => const { stmt_branch(Node::Global) },
+        Stmt::Nonlocal(_) => const { stmt_branch(Node::Nonlocal) },
+        Stmt::Pass(_) => const { stmt_leaf(Node::Pass) },
+        Stmt::Break(_) => const { stmt_leaf(Node::Break) },
+        Stmt::Continue(_) => const { stmt_leaf(Node::Continue) },
+        Stmt::IpyEscapeCommand(_) => {
+            const {
+                StmtKindInfo::NoTag(
+                    syntax_types::kind_bits(Kind::Extra(Extra::IpyEscapeCommand)),
+                    Flag::Raised,
+                )
+            }
+        }
+    }
+}
+
+/// Expands exhaustive single-table O(1) `base_any_node_kind_bits` and `map_ruff_node` functions.
+macro_rules! node_kind_map {
+    (
+        nodes { $( $nd_src:ident => $nd_dst:ident, )* }
+        node_groups { $( [ $( $ng_src:ident ),+ $(,)? ] => $ng_dst:ident, )* }
+        extras { $( $ex_src:ident => $ex_dst:ident, )* }
+        extra_groups { $( [ $( $eg_src:ident ),+ $(,)? ] => $eg_dst:ident, )* }
+    ) => {
+        /// Pure constant-table mapping from `AnyNodeRef` discriminant directly to `KindBits`.
+        #[inline]
+        const fn base_any_node_kind_bits(node: AnyNodeRef<'_>) -> KindBits {
+            match node {
+                $( AnyNodeRef::$nd_src(_) => const {
+                    syntax_types::kind_bits(Kind::Node(Node::$nd_dst))
+                }, )*
+                $( $( AnyNodeRef::$ng_src(_) )|+ => const {
+                    syntax_types::kind_bits(Kind::Node(Node::$ng_dst))
+                }, )*
+                $( AnyNodeRef::$ex_src(_) => const {
+                    syntax_types::kind_bits(Kind::Extra(Extra::$ex_dst))
+                }, )*
+                $( $( AnyNodeRef::$eg_src(_) )|+ => const {
+                    syntax_types::kind_bits(Kind::Extra(Extra::$eg_dst))
+                }, )*
+                AnyNodeRef::InterpolatedElement(_) => const {
+                    syntax_types::kind_bits(Kind::Node(Node::FormattedValue))
+                },
+            }
+        }
+
+        /// Exhaustively map `ruff_python_ast::NodeKind` into Ryo's Python `Kind` vocabulary.
+        #[inline]
+        pub(super) const fn map_ruff_node(kind: RuffNode, strings: StringContext) -> Kind {
+            match kind {
+                $( RuffNode::$nd_src => Kind::Node(Node::$nd_dst), )*
+                $( $( RuffNode::$ng_src )|+ => Kind::Node(Node::$ng_dst), )*
+                $( RuffNode::$ex_src => Kind::Extra(Extra::$ex_dst), )*
+                $( $( RuffNode::$eg_src )|+ => Kind::Extra(Extra::$eg_dst), )*
+                RuffNode::InterpolatedElement => match strings {
+                    StringContext::Template => Kind::Node(Node::Interpolation),
+                    StringContext::Formatted => Kind::Node(Node::FormattedValue),
+                },
+            }
+        }
+    };
+}
+
+node_kind_map! {
+    nodes {
+        ModModule => Module,
+        ModExpression => Expression,
+        StmtFunctionDef => FunctionDef,
+        StmtClassDef => ClassDef,
+        StmtReturn => Return,
+        StmtDelete => Delete,
+        StmtTypeAlias => TypeAlias,
+        StmtAssign => Assign,
+        StmtAugAssign => AugAssign,
+        StmtAnnAssign => AnnAssign,
+        StmtFor => For,
+        StmtWhile => While,
+        StmtIf => If,
+        StmtWith => With,
+        StmtMatch => Match,
+        StmtRaise => Raise,
+        StmtTry => Try,
+        StmtAssert => Assert,
+        StmtImport => Import,
+        StmtImportFrom => ImportFrom,
+        StmtGlobal => Global,
+        StmtNonlocal => Nonlocal,
+        StmtExpr => Expr,
+        StmtPass => Pass,
+        StmtBreak => Break,
+        StmtContinue => Continue,
+        ExceptHandlerExceptHandler => ExceptHandler,
+        PatternMatchValue => MatchValue,
+        PatternMatchSingleton => MatchSingleton,
+        PatternMatchSequence => MatchSequence,
+        PatternMatchMapping => MatchMapping,
+        PatternMatchClass => MatchClass,
+        PatternMatchStar => MatchStar,
+        PatternMatchAs => MatchAs,
+        PatternMatchOr => MatchOr,
+        TypeParamTypeVar => TypeVar,
+        TypeParamTypeVarTuple => TypeVarTuple,
+        TypeParamParamSpec => ParamSpec,
+        Comprehension => Comprehension,
+        Parameters => Arguments,
+        Parameter => Arg,
+        Keyword => Keyword,
+        Alias => Alias,
+        WithItem => Withitem,
+        MatchCase => MatchCase,
+        ExprBoolOp => BoolOp,
+        ExprNamed => NamedExpr,
+        ExprBinOp => BinOp,
+        ExprUnaryOp => UnaryOp,
+        ExprLambda => Lambda,
+        ExprIf => IfExp,
+        ExprDict => Dict,
+        ExprSet => Set,
+        ExprListComp => ListComp,
+        ExprSetComp => SetComp,
+        ExprDictComp => DictComp,
+        ExprGenerator => GeneratorExp,
+        ExprAwait => Await,
+        ExprYield => Yield,
+        ExprYieldFrom => YieldFrom,
+        ExprCompare => Compare,
+        ExprCall => Call,
+        ExprTString => TemplateStr,
+        ExprAttribute => Attribute,
+        ExprSubscript => Subscript,
+        ExprStarred => Starred,
+        ExprName => Name,
+        ExprList => List,
+        ExprTuple => Tuple,
+        ExprSlice => Slice,
+    }
+    node_groups {
+        [ExprFString, InterpolatedStringFormatSpec] => JoinedStr,
+        [
+            ExprStringLiteral,
+            ExprBytesLiteral,
+            ExprNumberLiteral,
+            ExprBooleanLiteral,
+            ExprNoneLiteral,
+            ExprEllipsisLiteral,
+            InterpolatedStringLiteralElement,
+        ] => Constant,
+    }
+    extras {
+        PatternArguments => PatternArguments,
+        PatternKeyword => PatternKeyword,
+        Arguments => CallArguments,
+        ParameterWithDefault => ParameterWithDefault,
+        Decorator => Decorator,
+        ElifElseClause => ElifElseClause,
+        TypeParams => TypeParams,
+        FString => FStringPart,
+        TString => TStringPart,
+        StringLiteral => StringPart,
+        BytesLiteral => BytesPart,
+        Identifier => Identifier,
+    }
+    extra_groups {
+        [StmtIpyEscapeCommand, ExprIpyEscapeCommand] => IpyEscapeCommand,
+    }
+}
+
+/// Map a Ruff AST node directly to compile-time `KindBits`, preserving async and template-string forms.
+#[inline]
+pub(super) fn node_kind_bits(node: AnyNodeRef<'_>, strings: StringContext) -> KindBits {
+    if let AnyNodeRef::StmtFunctionDef(stmt) = node
+        && stmt.is_async
+    {
+        return const { syntax_types::kind_bits(Kind::Node(Node::AsyncFunctionDef)) };
+    }
+    if let AnyNodeRef::StmtFor(stmt) = node
+        && stmt.is_async
+    {
+        return const { syntax_types::kind_bits(Kind::Node(Node::AsyncFor)) };
+    }
+    if let AnyNodeRef::StmtWith(stmt) = node
+        && stmt.is_async
+    {
+        return const { syntax_types::kind_bits(Kind::Node(Node::AsyncWith)) };
+    }
+    if matches!(node, AnyNodeRef::InterpolatedElement(_)) && strings == StringContext::Template {
+        return const { syntax_types::kind_bits(Kind::Node(Node::Interpolation)) };
+    }
+    base_any_node_kind_bits(node)
+}
+
+/// Expands exhaustive single-table O(1) `token_kind_bits` and `token_kind` functions from one map.
+macro_rules! token_kind_map {
+    (
+        groups { $( [ $( $grp_src:ident ),+ $(,)? ] => $grp_dst:ident, )* }
+        direct { $( $src:ident => $dst:ident, )* }
+    ) => {
+        /// Exhaustively map `ruff_python_ast::token::TokenKind` directly to compile-time `KindBits`.
+        #[inline]
+        pub(super) const fn token_kind_bits(kind: TokenKind) -> KindBits {
+            match kind {
+                $( $( TokenKind::$grp_src )|+ => const {
+                    syntax_types::kind_bits(Kind::Token(Token::$grp_dst))
+                }, )*
+                $( TokenKind::$src => const {
+                    syntax_types::kind_bits(Kind::Token(Token::$dst))
+                }, )*
+            }
+        }
+
+        /// Exhaustively map `ruff_python_ast::token::TokenKind` into Ryo's Python `Kind` vocabulary.
+        #[inline]
+        pub(super) const fn token_kind(kind: TokenKind) -> Kind {
+            match kind {
+                $( $( TokenKind::$grp_src )|+ => Kind::Token(Token::$grp_dst), )*
+                $( TokenKind::$src => Kind::Token(Token::$dst), )*
+            }
+        }
+    };
+}
+
+token_kind_map! {
+    groups {
+        [
+            Identifier, And, As, Assert, Async, Await, Break, Class, Continue, Def, Del, Elif,
+            Else, Except, False, Finally, For, From, Global, If, Import, In, Is, Lambda, None,
+            Nonlocal, Not, Or, Pass, Raise, Return, True, Try, While, With, Yield, Case, Lazy,
+            Match, Type,
+        ] => Name,
+        [Int, Float, Complex] => Number,
+        [IpyEscapeCommand, Question, Unknown] => Errortoken,
+    }
+    direct {
+        String => String,
+        FStringStart => FstringStart,
+        FStringMiddle => FstringMiddle,
+        FStringEnd => FstringEnd,
+        TStringStart => TstringStart,
+        TStringMiddle => TstringMiddle,
+        TStringEnd => TstringEnd,
+        Comment => Comment,
+        Newline => Newline,
+        NonLogicalNewline => Nl,
+        Indent => Indent,
+        Dedent => Dedent,
+        EndOfFile => Endmarker,
+        Exclamation => Exclamation,
+        Lpar => Lpar,
+        Rpar => Rpar,
+        Lsqb => Lsqb,
+        Rsqb => Rsqb,
+        Colon => Colon,
+        Comma => Comma,
+        Semi => Semi,
+        Dot => Dot,
+        Lbrace => Lbrace,
+        Rbrace => Rbrace,
+        Rarrow => Rarrow,
+        Ellipsis => Ellipsis,
+        Plus => Plus,
+        Minus => Minus,
+        Star => Star,
+        Slash => Slash,
+        Vbar => Vbar,
+        Amper => Amper,
+        Less => Less,
+        Greater => Greater,
+        Equal => Equal,
+        Percent => Percent,
+        Tilde => Tilde,
+        CircumFlex => Circumflex,
+        At => At,
+        EqEqual => Eqequal,
+        NotEqual => Notequal,
+        LessEqual => Lessequal,
+        GreaterEqual => Greaterequal,
+        LeftShift => Leftshift,
+        RightShift => Rightshift,
+        DoubleStar => Doublestar,
+        DoubleSlash => Doubleslash,
+        ColonEqual => Colonequal,
+        DoubleStarEqual => Doublestarequal,
+        PlusEqual => Plusequal,
+        MinusEqual => Minequal,
+        StarEqual => Starequal,
+        SlashEqual => Slashequal,
+        PercentEqual => Percentequal,
+        AmperEqual => Amperequal,
+        VbarEqual => Vbarequal,
+        CircumflexEqual => Circumflexequal,
+        LeftShiftEqual => Leftshiftequal,
+        RightShiftEqual => Rightshiftequal,
+        DoubleSlashEqual => Doubleslashequal,
+        AtEqual => Atequal,
+    }
+}
 
 /// Extract O(1) operator tag directly from operator-bearing Python AST nodes.
 #[inline]
@@ -277,7 +628,7 @@ pub(super) const fn is_leaf(node: AnyNodeRef<'_>) -> Flag {
 }
 
 /// Collect raw `#` comments from Ruff's pre-lexed token stream lazily on demand.
-pub(super) fn collect_comments(tokens: &[RuffToken], source: &str) -> Box<[RawComment]> {
+pub(super) fn collect_comments(tokens: &[RuffToken], source: SourceText<'_>) -> Box<[RawComment]> {
     let comment_count = tokens
         .iter()
         .filter(|tok| tok.kind() == TokenKind::Comment)
@@ -289,12 +640,12 @@ pub(super) fn collect_comments(tokens: &[RuffToken], source: &str) -> Box<[RawCo
         }
         let start = tok.start().to_u32();
         let end = tok.end().to_u32();
-        let body_end = match source.get(
-            usize::try_from(start).unwrap_or(usize::MAX)
-                ..usize::try_from(end).unwrap_or(usize::MAX),
-        ) {
-            Some(text) => end.saturating_sub(u32::from(text.ends_with('\r'))),
-            None => end,
+        let body_end = match (usize::try_from(start), usize::try_from(end)) {
+            (Ok(lo), Ok(hi)) => match source.0.get(lo..hi) {
+                Some(text) => end.saturating_sub(u32::from(text.ends_with('\r'))),
+                None => end,
+            },
+            (Err(_), _) | (_, Err(_)) => end,
         };
         out.push(RawComment {
             span: ByteSpan {

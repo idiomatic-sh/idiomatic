@@ -1,157 +1,469 @@
 //! Zero-alloc direct child enumeration for Python expressions, strings, and patterns.
 
 use super::super::schemas;
-use super::super::types::{AnnotationOrigin, KnownEmit, ParentNode, PyNode, StringContext};
+use super::super::types::{
+    AnnotationOrigin, KnownEmit, ParentNode, PyInterestTable, PyNode, StringContext,
+};
+use super::dismantle::{AnnotationSource, StringAnnotations};
 use crate::domain::extras::types::Extra;
 use crate::domain::labels::types::Field;
+use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
-use ruff_python_ast::{AnyNodeRef, Expr, FStringPartRef, Identifier, PatternOrKeyword};
-use ruff_text_size::Ranged as _;
-use ryo_language::{FieldCode, Flag};
+use ruff_python_ast::{AnyNodeRef, Expr, ExprCall, Identifier};
+use ruff_text_size::{Ranged as _, TextRange};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    FieldChild, NodeFacts, NodeInterest, OperatorTag,
+};
+use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
 
-/// Monomorphized zero-alloc child sink (collection or direct recursive preorder walk).
-pub(super) trait ChildEmit<'ast> {
-    /// Emit one general direct child production.
-    fn emit(
+/// Explicit enter/leave frame for iterative preorder traversal with zero AST-depth recursion.
+pub(super) enum WalkFrame<'ast> {
+    /// Terminal leaf node interested in `visit_leaf`.
+    VisitLeaf {
+        /// Borrowed AST node handle.
+        node: PyNode<'ast>,
+        /// Precomputed structural facts for `visit_leaf`.
+        facts: NodeFacts,
+    },
+    /// Non-leaf node interested in `enter` / `leave`.
+    EnterBranch {
+        /// Borrowed AST node handle.
+        node: PyNode<'ast>,
+        /// Precomputed structural facts for `enter`.
+        facts: NodeFacts,
+    },
+    /// Non-leaf ancestor node interested in `enter_ancestor` / `leave`.
+    EnterAncestor {
+        /// Borrowed AST node handle.
+        node: PyNode<'ast>,
+        /// Precomputed vocabulary kind bits.
+        kind: KindBits,
+    },
+    /// Non-leaf node skipped by visitor callbacks whose descendants must still be visited.
+    Descend(PyNode<'ast>),
+    /// Post-order notification closing an entered non-leaf node.
+    Leave(PyNode<'ast>),
+    /// Post-order notification closing a `DescendStructuralOnly` non-leaf node.
+    LeaveStructural(PyNode<'ast>),
+}
+
+/// Look up the dense per-kind `NodeInterest` entry inside `table`.
+#[inline]
+pub(super) fn interest_of(table: &PyInterestTable, kind: KindBits) -> NodeInterest {
+    match table.0.get(usize::from(u16::from(kind))) {
+        Some(&interest) => interest,
+        None => NodeInterest::SkipSubtree,
+    }
+}
+
+/// Resolve main-file byte span for a child node within `origin`.
+#[inline]
+pub(super) fn child_span(
+    annotations: &StringAnnotations,
+    origin: AnnotationOrigin,
+    range: TextRange,
+) -> ByteSpan {
+    if let AnnotationOrigin::SubAst(idx) = origin
+        && let Some(entry) = annotations.entries.get(idx.0)
+        && let AnnotationSource::Decoded { outer_span, .. } = &entry.source
+    {
+        return *outer_span;
+    }
+    ByteSpan {
+        start: Offset::from(range.start().to_u32()),
+        end: Offset::from(range.end().to_u32()),
+    }
+}
+
+/// Closed outcome of preparing one `WalkFrame` for `ChildSink::WalkStack`.
+enum WalkFramePush<'ast> {
+    /// Subtree is skipped or uninterested leaf; push nothing onto the stack.
+    Skip,
+    /// Push this traversal frame onto the explicit stack.
+    Push(WalkFrame<'ast>),
+}
+
+/// Build a `WalkFrame` for a guaranteed terminal leaf child.
+#[inline]
+fn build_leaf_frame<'ast>(
+    annotations: &StringAnnotations,
+    table: &PyInterestTable,
+    node: PyNode<'ast>,
+    tag: OperatorTag,
+    range: TextRange,
+) -> WalkFramePush<'ast> {
+    if interest_of(table, node.kind) != NodeInterest::Visit {
+        return WalkFramePush::Skip;
+    }
+    let facts = NodeFacts {
+        kind: node.kind,
+        field: node.field_code,
+        tag,
+        span: child_span(annotations, node.origin, range),
+    };
+    WalkFramePush::Push(WalkFrame::VisitLeaf { node, facts })
+}
+
+/// Build a `WalkFrame` for a non-leaf branch child.
+#[inline]
+fn build_branch_frame<'ast>(
+    annotations: &StringAnnotations,
+    table: &PyInterestTable,
+    node: PyNode<'ast>,
+    tag: OperatorTag,
+    range: TextRange,
+) -> WalkFramePush<'ast> {
+    match interest_of(table, node.kind) {
+        NodeInterest::SkipSubtree => WalkFramePush::Skip,
+        NodeInterest::DescendOnly => WalkFramePush::Push(WalkFrame::Descend(node)),
+        NodeInterest::AncestorsOnly => WalkFramePush::Push(WalkFrame::EnterAncestor {
+            node,
+            kind: node.kind,
+        }),
+        NodeInterest::Visit => {
+            let facts = NodeFacts {
+                kind: node.kind,
+                field: node.field_code,
+                tag,
+                span: child_span(annotations, node.origin, range),
+            };
+            WalkFramePush::Push(WalkFrame::EnterBranch { node, facts })
+        }
+    }
+}
+
+/// Build a leaf or branch walk frame for one general AST child node.
+#[inline]
+fn build_general_walk_frame<'ast>(
+    annotations: &'ast StringAnnotations,
+    table: &PyInterestTable,
+    node: PyNode<'ast>,
+) -> WalkFramePush<'ast> {
+    if schemas::is_leaf(node.ast) == Flag::Raised {
+        build_leaf_frame(
+            annotations,
+            table,
+            node,
+            schemas::operator_tag(node.ast),
+            node.ast.range(),
+        )
+    } else {
+        build_branch_frame(
+            annotations,
+            table,
+            node,
+            schemas::operator_tag(node.ast),
+            node.ast.range(),
+        )
+    }
+}
+
+/// Closed fast-path classification for high-frequency Python expression variants.
+enum FastExpr<'ast> {
+    /// Expression with compile-time known vocabulary kind, leaf-ness, and byte range.
+    Known {
+        /// Borrowed child AST reference.
+        ast: AnyNodeRef<'ast>,
+        /// Compile-time known vocabulary kind bits.
+        kind: KindBits,
+        /// Raw byte range within the owning parsed buffer.
+        range: TextRange,
+        /// Raised when this expression is a guaranteed terminal leaf.
+        leaf: Flag,
+    },
+    /// Call expression whose `range()` is deferred unless visited.
+    Call(&'ast ExprCall),
+    /// General expression requiring full schema classification.
+    General,
+}
+
+/// Classify high-frequency `Expr` variants without dynamic schema dispatch.
+#[inline]
+fn classify_fast_expr(expr: &Expr) -> FastExpr<'_> {
+    if let Expr::Name(node) = expr {
+        FastExpr::Known {
+            ast: AnyNodeRef::ExprName(node),
+            kind: const { syntax_types::kind_bits(Kind::Node(Node::Name)) },
+            range: node.range,
+            leaf: Flag::Raised,
+        }
+    } else if let Expr::NumberLiteral(node) = expr {
+        FastExpr::Known {
+            ast: AnyNodeRef::ExprNumberLiteral(node),
+            kind: const { syntax_types::kind_bits(Kind::Node(Node::Constant)) },
+            range: node.range,
+            leaf: Flag::Raised,
+        }
+    } else if let Expr::BooleanLiteral(node) = expr {
+        FastExpr::Known {
+            ast: AnyNodeRef::ExprBooleanLiteral(node),
+            kind: const { syntax_types::kind_bits(Kind::Node(Node::Constant)) },
+            range: node.range,
+            leaf: Flag::Raised,
+        }
+    } else if let Expr::NoneLiteral(node) = expr {
+        FastExpr::Known {
+            ast: AnyNodeRef::ExprNoneLiteral(node),
+            kind: const { syntax_types::kind_bits(Kind::Node(Node::Constant)) },
+            range: node.range,
+            leaf: Flag::Raised,
+        }
+    } else if let Expr::EllipsisLiteral(node) = expr {
+        FastExpr::Known {
+            ast: AnyNodeRef::ExprEllipsisLiteral(node),
+            kind: const { syntax_types::kind_bits(Kind::Node(Node::Constant)) },
+            range: node.range,
+            leaf: Flag::Raised,
+        }
+    } else if let Expr::Call(node) = expr {
+        FastExpr::Call(node)
+    } else if let Expr::Attribute(node) = expr {
+        FastExpr::Known {
+            ast: AnyNodeRef::ExprAttribute(node),
+            kind: const { syntax_types::kind_bits(Kind::Node(Node::Attribute)) },
+            range: node.range,
+            leaf: Flag::Lowered,
+        }
+    } else if let Expr::Subscript(node) = expr {
+        FastExpr::Known {
+            ast: AnyNodeRef::ExprSubscript(node),
+            kind: const { syntax_types::kind_bits(Kind::Node(Node::Subscript)) },
+            range: node.range,
+            leaf: Flag::Lowered,
+        }
+    } else if let Expr::StringLiteral(node) = expr {
+        FastExpr::Known {
+            ast: AnyNodeRef::ExprStringLiteral(node),
+            kind: const { syntax_types::kind_bits(Kind::Node(Node::Constant)) },
+            range: node.range,
+            leaf: Flag::Lowered,
+        }
+    } else if let Expr::Tuple(node) = expr {
+        FastExpr::Known {
+            ast: AnyNodeRef::ExprTuple(node),
+            kind: const { syntax_types::kind_bits(Kind::Node(Node::Tuple)) },
+            range: node.range,
+            leaf: Flag::Lowered,
+        }
+    } else if let Expr::List(node) = expr {
+        FastExpr::Known {
+            ast: AnyNodeRef::ExprList(node),
+            kind: const { syntax_types::kind_bits(Kind::Node(Node::List)) },
+            range: node.range,
+            leaf: Flag::Lowered,
+        }
+    } else if let Expr::Dict(node) = expr {
+        FastExpr::Known {
+            ast: AnyNodeRef::ExprDict(node),
+            kind: const { syntax_types::kind_bits(Kind::Node(Node::Dict)) },
+            range: node.range,
+            leaf: Flag::Lowered,
+        }
+    } else {
+        FastExpr::General
+    }
+}
+
+/// Closed zero-alloc destination for direct child enumeration across all `ruff_tree` passes.
+pub(super) enum ChildSink<'a, 'ast> {
+    /// Collect every direct child in source order.
+    All(&'a mut Vec<PyNode<'ast>>),
+    /// Collect only direct children matching `wanted`.
+    Filtered {
+        /// Target vocabulary field code to keep.
+        wanted: FieldCode,
+        /// Destination child vector.
+        out: &'a mut Vec<PyNode<'ast>>,
+    },
+    /// Capture at most one direct child matching `wanted` without heap allocation.
+    SingleField {
+        /// Target vocabulary field code to match.
+        wanted: FieldCode,
+        /// Accumulated singleton-or-multiple lookup result.
+        found: FieldChild<PyNode<'ast>>,
+    },
+    /// Collect non-empty direct child byte spans and track monotonicity.
+    Spans {
+        /// Destination byte-span scratch buffer.
+        child_spans: &'a mut Vec<ByteSpan>,
+        /// Start offset of the previously pushed child span.
+        prev_start: Offset,
+        /// Raised while pushed child starts remain monotonically non-decreasing.
+        sorted: Flag,
+    },
+    /// Filter direct children against `table` and push frames onto the preorder traversal stack.
+    WalkStack {
+        /// Per-file parsed PEP 484 stringized annotations for decoded span mapping.
+        annotations: &'ast StringAnnotations,
+        /// Dense per-kind interest table active for this frame.
+        table: &'a PyInterestTable,
+        /// Explicit iterative traversal frame stack.
+        stack: &'a mut Vec<WalkFrame<'ast>>,
+    },
+}
+
+impl<'ast> ChildSink<'_, 'ast> {
+    /// Emit one general direct child production into the active sink variant.
+    #[inline]
+    pub(super) fn emit(
         &mut self,
         parent_ast: AnyNodeRef<'ast>,
         child_strings: StringContext,
         origin: AnnotationOrigin,
         ast: AnyNodeRef<'ast>,
         field: Field,
-    );
-
-    /// Emit one child whose `KindBits` and leaf-ness are compile-time known (`OperatorTag::Absent`).
-    fn emit_known(&mut self, child: KnownEmit<'ast>);
-
-    /// Emit one `Identifier` child with compile-time known leaf/kind/tag metadata.
-    fn emit_ident(
-        &mut self,
-        parent_ast: AnyNodeRef<'ast>,
-        child_strings: StringContext,
-        origin: AnnotationOrigin,
-        ident: &'ast Identifier,
-        field: Field,
-    );
-
-    /// Emit one `Expr` child with fast specialization for high-frequency expression variants.
-    fn emit_expr(
-        &mut self,
-        parent_ast: AnyNodeRef<'ast>,
-        child_strings: StringContext,
-        origin: AnnotationOrigin,
-        expr: &'ast Expr,
-        field: Field,
-    );
-}
-
-/// Unfiltered child sink collecting every direct child into a `Vec<PyNode>`.
-pub(super) struct AllSink<'a, 'ast>(pub(super) &'a mut Vec<PyNode<'ast>>);
-
-impl<'ast> ChildEmit<'ast> for AllSink<'_, 'ast> {
-    #[inline]
-    fn emit(
-        &mut self,
-        parent_ast: AnyNodeRef<'ast>,
-        child_strings: StringContext,
-        origin: AnnotationOrigin,
-        ast: AnyNodeRef<'ast>,
-        field: Field,
     ) {
-        self.0.push(PyNode {
-            ast,
-            parent: ParentNode::Node(parent_ast),
-            kind: schemas::node_kind_bits(ast, child_strings),
-            field,
-            field_code: FieldCode::from(field),
-            strings: child_strings,
-            origin,
-        });
-    }
-
-    #[inline]
-    fn emit_known(&mut self, child: KnownEmit<'ast>) {
-        self.0.push(child.into_py_node());
-    }
-
-    #[inline]
-    fn emit_ident(
-        &mut self,
-        parent_ast: AnyNodeRef<'ast>,
-        child_strings: StringContext,
-        origin: AnnotationOrigin,
-        ident: &'ast Identifier,
-        field: Field,
-    ) {
-        self.emit(
-            parent_ast,
-            child_strings,
-            origin,
-            AnyNodeRef::Identifier(ident),
-            field,
-        );
-    }
-
-    #[inline]
-    fn emit_expr(
-        &mut self,
-        parent_ast: AnyNodeRef<'ast>,
-        child_strings: StringContext,
-        origin: AnnotationOrigin,
-        expr: &'ast Expr,
-        field: Field,
-    ) {
-        self.emit(
-            parent_ast,
-            child_strings,
-            origin,
-            AnyNodeRef::from(expr),
-            field,
-        );
-    }
-}
-
-/// Field-filtered child sink collecting only direct children matching `wanted`.
-pub(super) struct FilteredSink<'a, 'ast> {
-    /// Target vocabulary field code to keep.
-    pub(super) wanted: FieldCode,
-    /// Destination child vector.
-    pub(super) out: &'a mut Vec<PyNode<'ast>>,
-}
-
-impl<'ast> ChildEmit<'ast> for FilteredSink<'_, 'ast> {
-    #[inline]
-    fn emit(
-        &mut self,
-        parent_ast: AnyNodeRef<'ast>,
-        child_strings: StringContext,
-        origin: AnnotationOrigin,
-        ast: AnyNodeRef<'ast>,
-        field: Field,
-    ) {
-        let field_code = FieldCode::from(field);
-        if field_code == self.wanted {
-            self.out.push(PyNode {
+        match self {
+            Self::All(out) => out.push(PyNode {
                 ast,
                 parent: ParentNode::Node(parent_ast),
                 kind: schemas::node_kind_bits(ast, child_strings),
                 field,
-                field_code,
+                field_code: FieldCode::from(field),
                 strings: child_strings,
                 origin,
-            });
+            }),
+            Self::Filtered { wanted, out } => {
+                let field_code = FieldCode::from(field);
+                if field_code == *wanted {
+                    out.push(PyNode {
+                        ast,
+                        parent: ParentNode::Node(parent_ast),
+                        kind: schemas::node_kind_bits(ast, child_strings),
+                        field,
+                        field_code,
+                        strings: child_strings,
+                        origin,
+                    });
+                }
+            }
+            Self::SingleField { wanted, found } => {
+                let field_code = FieldCode::from(field);
+                if field_code == *wanted {
+                    *found = match *found {
+                        FieldChild::Absent => FieldChild::Single(PyNode {
+                            ast,
+                            parent: ParentNode::Node(parent_ast),
+                            kind: schemas::node_kind_bits(ast, child_strings),
+                            field,
+                            field_code,
+                            strings: child_strings,
+                            origin,
+                        }),
+                        FieldChild::Single(_) | FieldChild::Multiple => FieldChild::Multiple,
+                    };
+                }
+            }
+            Self::Spans {
+                child_spans,
+                prev_start,
+                sorted,
+            } => {
+                let range = ast.range();
+                let lo = Offset::from(range.start().to_u32());
+                let hi = Offset::from(range.end().to_u32());
+                if lo < hi {
+                    if lo < *prev_start {
+                        *sorted = Flag::Lowered;
+                    }
+                    *prev_start = lo;
+                    child_spans.push(ByteSpan { start: lo, end: hi });
+                }
+            }
+            Self::WalkStack {
+                annotations,
+                table,
+                stack,
+            } => {
+                let kind = schemas::node_kind_bits(ast, child_strings);
+                if interest_of(table, kind) == NodeInterest::SkipSubtree {
+                    return;
+                }
+                let node = PyNode {
+                    ast,
+                    parent: ParentNode::Node(parent_ast),
+                    kind,
+                    field,
+                    field_code: FieldCode::from(field),
+                    strings: child_strings,
+                    origin,
+                };
+                if let WalkFramePush::Push(frame) =
+                    build_general_walk_frame(annotations, table, node)
+                {
+                    stack.push(frame);
+                }
+            }
         }
     }
 
+    /// Emit one child whose vocabulary `KindBits` and leaf-ness are compile-time known (`OperatorTag::Absent`).
     #[inline]
-    fn emit_known(&mut self, child: KnownEmit<'ast>) {
-        if FieldCode::from(child.field) == self.wanted {
-            self.out.push(child.into_py_node());
+    pub(super) fn emit_known(&mut self, child: KnownEmit<'ast>) {
+        match self {
+            Self::All(out) => out.push(PyNode::from(child)),
+            Self::Filtered { wanted, out } => {
+                if FieldCode::from(child.field) == *wanted {
+                    out.push(PyNode::from(child));
+                }
+            }
+            Self::SingleField { wanted, found } => {
+                if FieldCode::from(child.field) == *wanted {
+                    *found = match *found {
+                        FieldChild::Absent => FieldChild::Single(PyNode::from(child)),
+                        FieldChild::Single(_) | FieldChild::Multiple => FieldChild::Multiple,
+                    };
+                }
+            }
+            Self::Spans {
+                child_spans,
+                prev_start,
+                sorted,
+            } => {
+                let range = child.ast.range();
+                let lo = Offset::from(range.start().to_u32());
+                let hi = Offset::from(range.end().to_u32());
+                if lo < hi {
+                    if lo < *prev_start {
+                        *sorted = Flag::Lowered;
+                    }
+                    *prev_start = lo;
+                    child_spans.push(ByteSpan { start: lo, end: hi });
+                }
+            }
+            Self::WalkStack {
+                annotations,
+                table,
+                stack,
+            } => {
+                let node = PyNode::from(child);
+                let pushed = if child.leaf == Flag::Raised {
+                    build_leaf_frame(
+                        annotations,
+                        table,
+                        node,
+                        OperatorTag::Absent,
+                        child.ast.range(),
+                    )
+                } else {
+                    build_branch_frame(
+                        annotations,
+                        table,
+                        node,
+                        OperatorTag::Absent,
+                        child.ast.range(),
+                    )
+                };
+                if let WalkFramePush::Push(frame) = pushed {
+                    stack.push(frame);
+                }
+            }
         }
     }
 
+    /// Emit one `Identifier` child with compile-time known leaf/kind/tag metadata.
     #[inline]
-    fn emit_ident(
+    pub(super) fn emit_ident(
         &mut self,
         parent_ast: AnyNodeRef<'ast>,
         child_strings: StringContext,
@@ -159,17 +471,60 @@ impl<'ast> ChildEmit<'ast> for FilteredSink<'_, 'ast> {
         ident: &'ast Identifier,
         field: Field,
     ) {
-        self.emit(
-            parent_ast,
-            child_strings,
-            origin,
-            AnyNodeRef::Identifier(ident),
-            field,
-        );
+        let kind = const { syntax_types::kind_bits(Kind::Extra(Extra::Identifier)) };
+        match self {
+            Self::Spans {
+                child_spans,
+                prev_start,
+                sorted,
+            } => {
+                let lo = Offset::from(ident.range.start().to_u32());
+                let hi = Offset::from(ident.range.end().to_u32());
+                if lo < hi {
+                    if lo < *prev_start {
+                        *sorted = Flag::Lowered;
+                    }
+                    *prev_start = lo;
+                    child_spans.push(ByteSpan { start: lo, end: hi });
+                }
+            }
+            Self::WalkStack {
+                annotations,
+                table,
+                stack,
+            } => {
+                let node = PyNode {
+                    ast: AnyNodeRef::Identifier(ident),
+                    parent: ParentNode::Node(parent_ast),
+                    kind,
+                    field,
+                    field_code: FieldCode::from(field),
+                    strings: child_strings,
+                    origin,
+                };
+                if let WalkFramePush::Push(frame) =
+                    build_leaf_frame(annotations, table, node, OperatorTag::Absent, ident.range)
+                {
+                    stack.push(frame);
+                }
+            }
+            Self::All(_) | Self::Filtered { .. } | Self::SingleField { .. } => {
+                self.emit_known(KnownEmit {
+                    parent_ast,
+                    child_strings,
+                    origin,
+                    ast: AnyNodeRef::Identifier(ident),
+                    field,
+                    kind,
+                    leaf: Flag::Raised,
+                });
+            }
+        }
     }
 
+    /// Emit one `Expr` child with fast specialization for high-frequency expression variants.
     #[inline]
-    fn emit_expr(
+    pub(super) fn emit_expr(
         &mut self,
         parent_ast: AnyNodeRef<'ast>,
         child_strings: StringContext,
@@ -177,603 +532,95 @@ impl<'ast> ChildEmit<'ast> for FilteredSink<'_, 'ast> {
         expr: &'ast Expr,
         field: Field,
     ) {
-        self.emit(
-            parent_ast,
-            child_strings,
-            origin,
-            AnyNodeRef::from(expr),
-            field,
-        );
-    }
-}
-
-/// Stateful emitter for expression, comprehension, string-part, and pattern direct children.
-struct ExprChildEmitter<'a, S> {
-    /// Destination child sink.
-    sink: &'a mut S,
-}
-
-impl<'ast, S> ExprChildEmitter<'_, S>
-where
-    S: ChildEmit<'ast>,
-{
-    /// Emit a single `Expr` element slice under `field`.
-    #[inline]
-    fn emit_expr_slice(
-        &mut self,
-        parent_ast: AnyNodeRef<'ast>,
-        strings: StringContext,
-        origin: AnnotationOrigin,
-        items: &'ast [Expr],
-        field: Field,
-    ) {
-        for item in items {
-            self.sink
-                .emit_expr(parent_ast, strings, origin, item, field);
-        }
-    }
-
-    /// Emit direct children for operator, container, and conditional expressions.
-    fn emit_core_expr_children(
-        &mut self,
-        parent_ast: AnyNodeRef<'ast>,
-        strings: StringContext,
-        origin: AnnotationOrigin,
-    ) -> Flag {
-        if let AnyNodeRef::ExprBoolOp(expr) = parent_ast {
-            self.emit_expr_slice(parent_ast, strings, origin, &expr.values, Field::Values);
-        } else if let AnyNodeRef::ExprNamed(expr) = parent_ast {
-            self.sink.emit_expr(
-                parent_ast,
-                strings,
-                origin,
-                expr.target.as_ref(),
-                Field::Target,
-            );
-            self.sink.emit_expr(
-                parent_ast,
-                strings,
-                origin,
-                expr.value.as_ref(),
-                Field::Value,
-            );
-        } else if let AnyNodeRef::ExprBinOp(expr) = parent_ast {
-            self.sink
-                .emit_expr(parent_ast, strings, origin, expr.left.as_ref(), Field::Left);
-            self.sink.emit_expr(
-                parent_ast,
-                strings,
-                origin,
-                expr.right.as_ref(),
-                Field::Right,
-            );
-        } else if let AnyNodeRef::ExprUnaryOp(expr) = parent_ast {
-            self.sink.emit_expr(
-                parent_ast,
-                strings,
-                origin,
-                expr.operand.as_ref(),
-                Field::Operand,
-            );
-        } else if let AnyNodeRef::ExprLambda(expr) = parent_ast {
-            if let Some(params) = &expr.parameters {
-                self.sink.emit(
-                    parent_ast,
-                    strings,
-                    origin,
-                    AnyNodeRef::Parameters(params.as_ref()),
-                    Field::Args,
-                );
-            }
-            self.sink
-                .emit_expr(parent_ast, strings, origin, expr.body.as_ref(), Field::Body);
-        } else if let AnyNodeRef::ExprIf(expr) = parent_ast {
-            self.sink
-                .emit_expr(parent_ast, strings, origin, expr.body.as_ref(), Field::Body);
-            self.sink
-                .emit_expr(parent_ast, strings, origin, expr.test.as_ref(), Field::Test);
-            self.sink.emit_expr(
-                parent_ast,
-                strings,
-                origin,
-                expr.orelse.as_ref(),
-                Field::Orelse,
-            );
-        } else if let AnyNodeRef::ExprDict(expr) = parent_ast {
-            for item in &expr.items {
-                if let Some(key) = &item.key {
-                    self.sink
-                        .emit_expr(parent_ast, strings, origin, key, Field::Keys);
-                }
-                self.sink
-                    .emit_expr(parent_ast, strings, origin, &item.value, Field::Values);
-            }
-        } else if let AnyNodeRef::ExprSet(expr) = parent_ast {
-            self.emit_expr_slice(parent_ast, strings, origin, &expr.elts, Field::Elts);
-        } else if let AnyNodeRef::ExprList(expr) = parent_ast {
-            self.emit_expr_slice(parent_ast, strings, origin, &expr.elts, Field::Elts);
-        } else if let AnyNodeRef::ExprTuple(expr) = parent_ast {
-            self.emit_expr_slice(parent_ast, strings, origin, &expr.elts, Field::Elts);
-        } else {
-            return Flag::Lowered;
-        }
-        Flag::Raised
-    }
-
-    /// Emit direct children for comprehensions and generator expressions.
-    fn emit_comp_children(
-        &mut self,
-        parent_ast: AnyNodeRef<'ast>,
-        strings: StringContext,
-        origin: AnnotationOrigin,
-    ) -> Flag {
-        if let AnyNodeRef::ExprListComp(expr) = parent_ast {
-            self.sink
-                .emit_expr(parent_ast, strings, origin, expr.elt.as_ref(), Field::Elt);
-            for clause in &expr.generators {
-                self.sink.emit(
-                    parent_ast,
-                    strings,
-                    origin,
-                    AnyNodeRef::Comprehension(clause),
-                    Field::Generators,
-                );
-            }
-        } else if let AnyNodeRef::ExprSetComp(expr) = parent_ast {
-            self.sink
-                .emit_expr(parent_ast, strings, origin, expr.elt.as_ref(), Field::Elt);
-            for clause in &expr.generators {
-                self.sink.emit(
-                    parent_ast,
-                    strings,
-                    origin,
-                    AnyNodeRef::Comprehension(clause),
-                    Field::Generators,
-                );
-            }
-        } else if let AnyNodeRef::ExprGenerator(expr) = parent_ast {
-            self.sink
-                .emit_expr(parent_ast, strings, origin, expr.elt.as_ref(), Field::Elt);
-            for clause in &expr.generators {
-                self.sink.emit(
-                    parent_ast,
-                    strings,
-                    origin,
-                    AnyNodeRef::Comprehension(clause),
-                    Field::Generators,
-                );
-            }
-        } else if let AnyNodeRef::ExprDictComp(expr) = parent_ast {
-            if let Some(key) = &expr.key {
-                self.sink
-                    .emit_expr(parent_ast, strings, origin, key.as_ref(), Field::Key);
-                self.sink.emit_expr(
-                    parent_ast,
-                    strings,
-                    origin,
-                    expr.value.as_ref(),
-                    Field::Value,
-                );
-            } else {
-                self.sink
-                    .emit_expr(parent_ast, strings, origin, expr.value.as_ref(), Field::Key);
-            }
-            for clause in &expr.generators {
-                self.sink.emit(
-                    parent_ast,
-                    strings,
-                    origin,
-                    AnyNodeRef::Comprehension(clause),
-                    Field::Generators,
-                );
-            }
-        } else if let AnyNodeRef::Comprehension(clause) = parent_ast {
-            self.sink
-                .emit_expr(parent_ast, strings, origin, &clause.target, Field::Target);
-            self.sink
-                .emit_expr(parent_ast, strings, origin, &clause.iter, Field::Iter);
-            for cond in &clause.ifs {
-                self.sink
-                    .emit_expr(parent_ast, strings, origin, cond, Field::Ifs);
-            }
-        } else {
-            return Flag::Lowered;
-        }
-        Flag::Raised
-    }
-
-    /// Emit direct children for await/yield, compare, call, attribute, subscript, starred, and slice expressions.
-    fn emit_access_and_yield_children(
-        &mut self,
-        parent_ast: AnyNodeRef<'ast>,
-        strings: StringContext,
-        origin: AnnotationOrigin,
-    ) -> Flag {
-        if let AnyNodeRef::ExprAwait(expr) = parent_ast {
-            self.sink.emit_expr(
-                parent_ast,
-                strings,
-                origin,
-                expr.value.as_ref(),
-                Field::Value,
-            );
-        } else if let AnyNodeRef::ExprYield(expr) = parent_ast {
-            if let Some(val) = &expr.value {
-                self.sink
-                    .emit_expr(parent_ast, strings, origin, val.as_ref(), Field::Value);
-            }
-        } else if let AnyNodeRef::ExprYieldFrom(expr) = parent_ast {
-            self.sink.emit_expr(
-                parent_ast,
-                strings,
-                origin,
-                expr.value.as_ref(),
-                Field::Value,
-            );
-        } else if let AnyNodeRef::ExprCompare(expr) = parent_ast {
-            if let Some((first, rest)) = expr.operands.split_first() {
-                self.sink
-                    .emit_expr(parent_ast, strings, origin, first, Field::Left);
-                for operand in rest {
-                    self.sink
-                        .emit_expr(parent_ast, strings, origin, operand, Field::Comparators);
+        match self {
+            Self::Spans {
+                child_spans,
+                prev_start,
+                sorted,
+            } => {
+                let range = expr.range();
+                let lo = Offset::from(range.start().to_u32());
+                let hi = Offset::from(range.end().to_u32());
+                if lo < hi {
+                    if lo < *prev_start {
+                        *sorted = Flag::Lowered;
+                    }
+                    *prev_start = lo;
+                    child_spans.push(ByteSpan { start: lo, end: hi });
                 }
             }
-        } else if let AnyNodeRef::ExprCall(expr) = parent_ast {
-            self.sink
-                .emit_expr(parent_ast, strings, origin, expr.func.as_ref(), Field::Func);
-            self.sink.emit_known(KnownEmit {
-                parent_ast,
-                child_strings: strings,
-                origin,
-                ast: AnyNodeRef::Arguments(&expr.arguments),
-                field: Field::None,
-                kind: const { syntax_types::kind_bits(Kind::Extra(Extra::CallArguments)) },
-                leaf: Flag::Lowered,
-            });
-        } else if let AnyNodeRef::ExprAttribute(expr) = parent_ast {
-            self.sink.emit_expr(
-                parent_ast,
-                strings,
-                origin,
-                expr.value.as_ref(),
-                Field::Value,
-            );
-            self.sink
-                .emit_ident(parent_ast, strings, origin, &expr.attr, Field::Attr);
-        } else if let AnyNodeRef::ExprSubscript(expr) = parent_ast {
-            self.sink.emit_expr(
-                parent_ast,
-                strings,
-                origin,
-                expr.value.as_ref(),
-                Field::Value,
-            );
-            self.sink.emit_expr(
-                parent_ast,
-                strings,
-                origin,
-                expr.slice.as_ref(),
-                Field::Slice,
-            );
-        } else if let AnyNodeRef::ExprStarred(expr) = parent_ast {
-            self.sink.emit_expr(
-                parent_ast,
-                strings,
-                origin,
-                expr.value.as_ref(),
-                Field::Value,
-            );
-        } else if let AnyNodeRef::ExprSlice(expr) = parent_ast {
-            if let Some(lower) = &expr.lower {
-                self.sink
-                    .emit_expr(parent_ast, strings, origin, lower.as_ref(), Field::Lower);
-            }
-            if let Some(upper) = &expr.upper {
-                self.sink
-                    .emit_expr(parent_ast, strings, origin, upper.as_ref(), Field::Upper);
-            }
-            if let Some(step) = &expr.step {
-                self.sink
-                    .emit_expr(parent_ast, strings, origin, step.as_ref(), Field::Step);
-            }
-        } else {
-            return Flag::Lowered;
-        }
-        Flag::Raised
-    }
-
-    /// Emit direct children for string, bytes, f-string, and t-string literals.
-    fn emit_string_children(
-        &mut self,
-        parent_ast: AnyNodeRef<'ast>,
-        strings: StringContext,
-        origin: AnnotationOrigin,
-    ) -> Flag {
-        if let AnyNodeRef::ExprStringLiteral(expr) = parent_ast {
-            let kind = const { syntax_types::kind_bits(Kind::Extra(Extra::StringPart)) };
-            for part in &expr.value {
-                let ast = AnyNodeRef::StringLiteral(part);
-                let leaf = Flag::Raised;
-                let (child_strings, field) = (strings, Field::Value);
-                self.sink.emit_known(KnownEmit {
+            Self::WalkStack {
+                annotations,
+                table,
+                stack,
+            } => match classify_fast_expr(expr) {
+                FastExpr::Known {
+                    ast,
+                    kind,
+                    range,
+                    leaf,
+                } => {
+                    let node = PyNode {
+                        ast,
+                        parent: ParentNode::Node(parent_ast),
+                        kind,
+                        field,
+                        field_code: FieldCode::from(field),
+                        strings: child_strings,
+                        origin,
+                    };
+                    let pushed = if leaf == Flag::Raised {
+                        build_leaf_frame(annotations, table, node, OperatorTag::Absent, range)
+                    } else {
+                        build_branch_frame(annotations, table, node, OperatorTag::Absent, range)
+                    };
+                    if let WalkFramePush::Push(frame) = pushed {
+                        stack.push(frame);
+                    }
+                }
+                FastExpr::Call(call) => {
+                    let kind = const { syntax_types::kind_bits(Kind::Node(Node::Call)) };
+                    if interest_of(table, kind) == NodeInterest::SkipSubtree {
+                        return;
+                    }
+                    let node = PyNode {
+                        ast: AnyNodeRef::ExprCall(call),
+                        parent: ParentNode::Node(parent_ast),
+                        kind,
+                        field,
+                        field_code: FieldCode::from(field),
+                        strings: child_strings,
+                        origin,
+                    };
+                    if let WalkFramePush::Push(frame) = build_branch_frame(
+                        annotations,
+                        table,
+                        node,
+                        OperatorTag::Absent,
+                        call.range(),
+                    ) {
+                        stack.push(frame);
+                    }
+                }
+                FastExpr::General => {
+                    self.emit(
+                        parent_ast,
+                        child_strings,
+                        origin,
+                        AnyNodeRef::from(expr),
+                        field,
+                    );
+                }
+            },
+            Self::All(_) | Self::Filtered { .. } | Self::SingleField { .. } => {
+                self.emit(
                     parent_ast,
                     child_strings,
                     origin,
-                    ast,
+                    AnyNodeRef::from(expr),
                     field,
-                    kind,
-                    leaf,
-                });
-            }
-        } else if let AnyNodeRef::ExprBytesLiteral(expr) = parent_ast {
-            let kind = const { syntax_types::kind_bits(Kind::Extra(Extra::BytesPart)) };
-            for part in &expr.value {
-                let ast = AnyNodeRef::BytesLiteral(part);
-                let leaf = Flag::Raised;
-                let (child_strings, field) = (strings, Field::Value);
-                self.sink.emit_known(KnownEmit {
-                    parent_ast,
-                    child_strings,
-                    origin,
-                    ast,
-                    field,
-                    kind,
-                    leaf,
-                });
-            }
-        } else if let AnyNodeRef::ExprFString(expr) = parent_ast {
-            for part in &expr.value {
-                match part {
-                    FStringPartRef::Literal(lit) => {
-                        self.sink.emit(
-                            parent_ast,
-                            strings,
-                            origin,
-                            AnyNodeRef::StringLiteral(lit),
-                            Field::Values,
-                        );
-                    }
-                    FStringPartRef::FString(fstr) => {
-                        self.sink.emit(
-                            parent_ast,
-                            strings,
-                            origin,
-                            AnyNodeRef::FString(fstr),
-                            Field::None,
-                        );
-                    }
-                }
-            }
-        } else if let AnyNodeRef::ExprTString(expr) = parent_ast {
-            for tstr in &expr.value {
-                self.sink.emit(
-                    parent_ast,
-                    strings,
-                    origin,
-                    AnyNodeRef::TString(tstr),
-                    Field::None,
                 );
             }
-        } else {
-            return Flag::Lowered;
-        }
-        Flag::Raised
-    }
-
-    /// Emit interpolated string elements under `Field::Values`.
-    fn emit_interpolated_elements(
-        &mut self,
-        parent_ast: AnyNodeRef<'ast>,
-        strings: StringContext,
-        origin: AnnotationOrigin,
-        elements: &'ast ruff_python_ast::InterpolatedStringElements,
-    ) {
-        for element in elements {
-            self.sink.emit(
-                parent_ast,
-                strings,
-                origin,
-                AnyNodeRef::from(element),
-                Field::Values,
-            );
         }
     }
-
-    /// Emit direct children for interpolated string bodies and elements.
-    fn emit_interpolated_children(
-        &mut self,
-        parent_ast: AnyNodeRef<'ast>,
-        strings: StringContext,
-        origin: AnnotationOrigin,
-    ) -> Flag {
-        if let AnyNodeRef::FString(expr) = parent_ast {
-            self.emit_interpolated_elements(parent_ast, strings, origin, &expr.elements);
-        } else if let AnyNodeRef::TString(expr) = parent_ast {
-            self.emit_interpolated_elements(parent_ast, strings, origin, &expr.elements);
-        } else if let AnyNodeRef::InterpolatedStringFormatSpec(expr) = parent_ast {
-            self.emit_interpolated_elements(parent_ast, strings, origin, &expr.elements);
-        } else if let AnyNodeRef::InterpolatedElement(element) = parent_ast {
-            self.sink.emit_expr(
-                parent_ast,
-                strings,
-                origin,
-                element.expression.as_ref(),
-                Field::Value,
-            );
-            if let Some(spec) = &element.format_spec {
-                self.sink.emit(
-                    parent_ast,
-                    strings,
-                    origin,
-                    AnyNodeRef::InterpolatedStringFormatSpec(spec.as_ref()),
-                    Field::FormatSpec,
-                );
-            }
-        } else {
-            return Flag::Lowered;
-        }
-        Flag::Raised
-    }
-
-    /// Emit direct children for structural pattern-matching AST nodes.
-    fn emit_pattern_children(
-        &mut self,
-        parent_ast: AnyNodeRef<'ast>,
-        strings: StringContext,
-        origin: AnnotationOrigin,
-    ) -> Flag {
-        if let AnyNodeRef::PatternMatchValue(pat) = parent_ast {
-            self.sink.emit_expr(
-                parent_ast,
-                strings,
-                origin,
-                pat.value.as_ref(),
-                Field::Value,
-            );
-        } else if let AnyNodeRef::PatternMatchClass(pat) = parent_ast {
-            self.sink
-                .emit_expr(parent_ast, strings, origin, pat.cls.as_ref(), Field::Cls);
-            self.sink.emit(
-                parent_ast,
-                strings,
-                origin,
-                AnyNodeRef::PatternArguments(&pat.arguments),
-                Field::None,
-            );
-        } else if let AnyNodeRef::PatternArguments(args) = parent_ast {
-            for item in args.iter_source_order() {
-                match item {
-                    PatternOrKeyword::Pattern(pat) => {
-                        self.sink.emit(
-                            parent_ast,
-                            strings,
-                            origin,
-                            AnyNodeRef::from(pat),
-                            Field::Patterns,
-                        );
-                    }
-                    PatternOrKeyword::Keyword(kw) => {
-                        self.sink.emit(
-                            parent_ast,
-                            strings,
-                            origin,
-                            AnyNodeRef::PatternKeyword(kw),
-                            Field::None,
-                        );
-                    }
-                }
-            }
-        } else if let AnyNodeRef::PatternKeyword(kw) = parent_ast {
-            self.sink
-                .emit_ident(parent_ast, strings, origin, &kw.attr, Field::KwdAttrs);
-            self.sink.emit(
-                parent_ast,
-                strings,
-                origin,
-                AnyNodeRef::from(&kw.pattern),
-                Field::KwdPatterns,
-            );
-        } else {
-            return Flag::Lowered;
-        }
-        Flag::Raised
-    }
-
-    /// Emit direct children for sequence, mapping, or, as, and star match patterns.
-    fn emit_compound_pattern_children(
-        &mut self,
-        parent_ast: AnyNodeRef<'ast>,
-        strings: StringContext,
-        origin: AnnotationOrigin,
-    ) {
-        if let AnyNodeRef::PatternMatchOr(pat) = parent_ast {
-            for item in &pat.patterns {
-                self.sink.emit(
-                    parent_ast,
-                    strings,
-                    origin,
-                    AnyNodeRef::from(item),
-                    Field::Patterns,
-                );
-            }
-        } else if let AnyNodeRef::PatternMatchSequence(pat) = parent_ast {
-            for item in &pat.patterns {
-                self.sink.emit(
-                    parent_ast,
-                    strings,
-                    origin,
-                    AnyNodeRef::from(item),
-                    Field::Patterns,
-                );
-            }
-        } else if let AnyNodeRef::PatternMatchMapping(pat) = parent_ast {
-            let mut rest = pat.rest.as_ref();
-            for (key, value) in pat.keys.iter().zip(&pat.patterns) {
-                if let Some(rest_ident) = rest
-                    && rest_ident.start() < key.start()
-                {
-                    self.sink
-                        .emit_ident(parent_ast, strings, origin, rest_ident, Field::Rest);
-                    rest = None;
-                }
-                self.sink
-                    .emit_expr(parent_ast, strings, origin, key, Field::Keys);
-                self.sink.emit(
-                    parent_ast,
-                    strings,
-                    origin,
-                    AnyNodeRef::from(value),
-                    Field::Patterns,
-                );
-            }
-            if let Some(rest_ident) = rest {
-                self.sink
-                    .emit_ident(parent_ast, strings, origin, rest_ident, Field::Rest);
-            }
-        } else if let AnyNodeRef::PatternMatchAs(pat) = parent_ast {
-            if let Some(inner) = &pat.pattern {
-                self.sink.emit(
-                    parent_ast,
-                    strings,
-                    origin,
-                    AnyNodeRef::from(inner.as_ref()),
-                    Field::Pattern,
-                );
-            }
-            if let Some(name) = &pat.name {
-                self.sink
-                    .emit_ident(parent_ast, strings, origin, name, Field::Name);
-            }
-        } else if let AnyNodeRef::PatternMatchStar(pat) = parent_ast {
-            if let Some(name) = &pat.name {
-                self.sink
-                    .emit_ident(parent_ast, strings, origin, name, Field::Name);
-            }
-        } else {
-            // Leaf or statement variants carry no expression/pattern children here.
-        }
-    }
-}
-
-/// Direct children of Python expression, comprehension, string-part, and pattern AST nodes.
-pub(super) fn emit_expr_and_pattern_children<'ast, S>(
-    parent_ast: AnyNodeRef<'ast>,
-    strings: StringContext,
-    origin: AnnotationOrigin,
-    sink: &mut S,
-) where
-    S: ChildEmit<'ast>,
-{
-    let mut emitter = ExprChildEmitter { sink };
-    if emitter.emit_core_expr_children(parent_ast, strings, origin) == Flag::Raised
-        || emitter.emit_comp_children(parent_ast, strings, origin) == Flag::Raised
-        || emitter.emit_access_and_yield_children(parent_ast, strings, origin) == Flag::Raised
-        || emitter.emit_string_children(parent_ast, strings, origin) == Flag::Raised
-        || emitter.emit_interpolated_children(parent_ast, strings, origin) == Flag::Raised
-        || emitter.emit_pattern_children(parent_ast, strings, origin) == Flag::Raised
-    {
-        return;
-    }
-    emitter.emit_compound_pattern_children(parent_ast, strings, origin);
 }

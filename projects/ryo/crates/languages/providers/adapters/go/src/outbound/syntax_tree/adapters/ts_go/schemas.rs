@@ -1,6 +1,6 @@
 //! Exhaustive `ryo_parser_go` -> `ryo_go` vocabulary projections and flat-node query helpers.
 
-use super::types::{BindingNodeAction, GoFlatNode, GoNode, NodeSlot, SingleMatch, SourceText};
+use super::types::{BindingNodeAction, GoNode, NodeSlot, SingleMatch, SourceText};
 use crate::domain::extras::types::Extra;
 use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
@@ -8,13 +8,49 @@ use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    FieldChild, KindMask, OperatorTag, SiblingEdges,
+    FieldChild, KindMask, NodeFacts, OperatorTag, SiblingEdges,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
-use ryo_parser::{NO_NODE, SiblingPosition};
+use ryo_parser::{FlatNode, NO_NODE, SiblingPosition};
 use ryo_parser_go::{
     GoField, GoFlag, GoNodeKind, GoOperator, GoParseSummary, GoTokenKind, GoWhitespacePresence,
 };
+
+/// Parser-side Go node kind schema projected into this provider's [`Node`] vocabulary.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct GoNodeSchema(pub(super) GoNodeKind);
+
+/// Parser-side Go field schema projected into this provider's [`Role`] vocabulary.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct GoFieldSchema(pub(super) GoField);
+
+/// Parser-side Go token schema projected into this provider's [`Token`] vocabulary.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct GoTokenSchema(pub(super) GoTokenKind);
+
+impl From<GoNodeSchema> for Node {
+    #[inline]
+    fn from(schema: GoNodeSchema) -> Self {
+        go_node_to_node(schema.0)
+    }
+}
+
+impl From<GoFieldSchema> for Role {
+    #[inline]
+    fn from(schema: GoFieldSchema) -> Self {
+        go_field_to_role(schema.0)
+    }
+}
+
+impl From<GoTokenSchema> for Token {
+    #[inline]
+    fn from(schema: GoTokenSchema) -> Self {
+        go_token_to_token(schema.0)
+    }
+}
 
 /// Convert a `u32` preorder index or byte offset into `usize` without `as` or lossy fallbacks.
 #[inline]
@@ -286,13 +322,13 @@ pub(super) const fn go_token_to_token(tok: GoTokenKind) -> Token {
 /// Convert a [`GoNodeKind`] directly to its Ryo [`KindBits`].
 #[inline]
 pub(super) fn flat_kind_bits(kind: GoNodeKind) -> KindBits {
-    syntax_types::kind_bits(Kind::Node(go_node_to_node(kind)))
+    syntax_types::kind_bits(Kind::Node(Node::from(GoNodeSchema(kind))))
 }
 
 /// Convert a [`GoField`] directly to its Ryo [`FieldCode`].
 #[inline]
 pub(super) fn flat_field_code(field: GoField) -> FieldCode {
-    FieldCode::from(go_field_to_role(field))
+    FieldCode::from(Role::from(GoFieldSchema(field)))
 }
 
 /// Map a [`SiblingPosition`] directly to [`SiblingEdges`].
@@ -313,10 +349,29 @@ pub(super) fn flat_operator_tag(kind: GoNodeKind, op: GoOperator) -> OperatorTag
         return OperatorTag::Absent;
     }
     match op {
-        GoOperator::Token(tok) => {
-            OperatorTag::Kind(syntax_types::kind_bits(Kind::Token(go_token_to_token(tok))))
-        }
+        GoOperator::Token(tok) => OperatorTag::Kind(syntax_types::kind_bits(Kind::Token(
+            Token::from(GoTokenSchema(tok)),
+        ))),
         GoOperator::None => OperatorTag::Absent,
+    }
+}
+
+/// Build [`NodeFacts`] for a fetched flat Go AST node at preorder index `idx`.
+#[inline]
+pub(super) fn flat_node_facts(
+    operators: &[GoOperator],
+    idx: usize,
+    flat: FlatNode<GoNodeKind, GoField>,
+) -> NodeFacts {
+    let op = match operators.get(idx) {
+        Some(&found) => found,
+        None => GoOperator::None,
+    };
+    NodeFacts {
+        kind: flat_kind_bits(flat.kind()),
+        field: flat_field_code(flat.field()),
+        tag: flat_operator_tag(flat.kind(), op),
+        span: flat_span(flat),
     }
 }
 
@@ -326,14 +381,14 @@ pub(super) fn build_token_mask(summary: GoParseSummary) -> KindMask {
     if summary.whitespace == GoWhitespacePresence::Present {
         mask.extend([syntax_types::kind_bits(Kind::Extra(Extra::Whitespace))]);
     }
-    let mut remaining = summary.tokens.bits();
+    let mut remaining = u128::from(summary.tokens);
     while remaining != 0_u128 {
         let shift = remaining.trailing_zeros();
         if let Ok(idx) = usize::try_from(shift)
             && let Some(&go_tok) = GoTokenKind::ALL.get(idx)
         {
-            mask.extend([syntax_types::kind_bits(Kind::Token(go_token_to_token(
-                go_tok,
+            mask.extend([syntax_types::kind_bits(Kind::Token(Token::from(
+                GoTokenSchema(go_tok),
             )))]);
         }
         remaining &= remaining - 1_u128;
@@ -442,7 +497,7 @@ pub(super) const fn binding_action_of(kind: GoNodeKind) -> BindingNodeAction {
 
 /// Borrow source text slice covered by `flat`.
 #[inline]
-pub(super) fn flat_text(flat: GoFlatNode, source: SourceText<'_>) -> &str {
+pub(super) fn flat_text(flat: FlatNode<GoNodeKind, GoField>, source: SourceText<'_>) -> &str {
     let start = u32_to_usize(u32::from(flat.start()));
     let end = u32_to_usize(u32::from(flat.end()));
     let Some(text) = source.0.get(start..end) else {
@@ -451,9 +506,58 @@ pub(super) fn flat_text(flat: GoFlatNode, source: SourceText<'_>) -> &str {
     text
 }
 
+/// Append all direct child handles of `parent` to `out` in source order.
+#[inline]
+pub(super) fn collect_children(
+    nodes: &[FlatNode<GoNodeKind, GoField>],
+    parent: GoNode,
+    out: &mut Vec<GoNode>,
+) {
+    let Some(&flat) = nodes.get(u32_to_usize(parent.0)) else {
+        return;
+    };
+    let end = u32::from(flat.subtree_end());
+    let mut child = parent.0.saturating_add(1_u32);
+    while child < end {
+        out.push(GoNode(child));
+        let Some(&cflat) = nodes.get(u32_to_usize(child)) else {
+            break;
+        };
+        child = u32::from(cflat.subtree_end());
+    }
+}
+
+/// Append direct child handles of `parent` matching `field` to `out` in source order.
+#[inline]
+pub(super) fn collect_field_children(
+    nodes: &[FlatNode<GoNodeKind, GoField>],
+    parent: GoNode,
+    field: FieldCode,
+    out: &mut Vec<GoNode>,
+) {
+    let Some(&flat) = nodes.get(u32_to_usize(parent.0)) else {
+        return;
+    };
+    let end = u32::from(flat.subtree_end());
+    let mut child = parent.0.saturating_add(1_u32);
+    while child < end {
+        let Some(&cflat) = nodes.get(u32_to_usize(child)) else {
+            break;
+        };
+        if flat_field_code(cflat.field()) == field {
+            out.push(GoNode(child));
+        }
+        child = u32::from(cflat.subtree_end());
+    }
+}
+
 /// Look up the first direct child of `parent` whose field matches `field`.
 #[inline]
-pub(super) fn child_by_field(nodes: &[GoFlatNode], parent: GoNode, field: GoField) -> NodeSlot {
+pub(super) fn child_by_field(
+    nodes: &[FlatNode<GoNodeKind, GoField>],
+    parent: GoNode,
+    field: GoField,
+) -> NodeSlot {
     let Some(&pflat) = nodes.get(u32_to_usize(parent.0)) else {
         return NodeSlot::Absent;
     };
@@ -473,7 +577,7 @@ pub(super) fn child_by_field(nodes: &[GoFlatNode], parent: GoNode, field: GoFiel
 
 /// Look up the first direct child of `parent` regardless of field role.
 #[inline]
-pub(super) fn first_child(nodes: &[GoFlatNode], parent: GoNode) -> NodeSlot {
+pub(super) fn first_child(nodes: &[FlatNode<GoNodeKind, GoField>], parent: GoNode) -> NodeSlot {
     let Some(&pflat) = nodes.get(u32_to_usize(parent.0)) else {
         return NodeSlot::Absent;
     };
@@ -488,7 +592,7 @@ pub(super) fn first_child(nodes: &[GoFlatNode], parent: GoNode) -> NodeSlot {
 /// Find the unique direct child of `parent` with matching `field` code.
 #[inline]
 pub(super) fn find_field_child(
-    nodes: &[GoFlatNode],
+    nodes: &[FlatNode<GoNodeKind, GoField>],
     parent: GoNode,
     field: FieldCode,
 ) -> FieldChild<GoNode> {
@@ -518,18 +622,37 @@ pub(super) fn find_field_child(
     }
 }
 
-/// Convert a [`GoFlatNode`] byte range into a Ryo [`ByteSpan`].
+/// Convert a flat Go node's byte range into a Ryo [`ByteSpan`].
 #[inline]
-pub(super) fn flat_span(flat: GoFlatNode) -> ByteSpan {
+pub(super) fn flat_span(flat: FlatNode<GoNodeKind, GoField>) -> ByteSpan {
     ByteSpan {
         start: Offset::from(u32::from(flat.start())),
         end: Offset::from(u32::from(flat.end())),
     }
 }
 
+/// Resolve a `GoNode` handle to its validated flat node, failing loudly on out-of-bounds indices.
+#[inline]
+pub(super) fn require_node(
+    nodes: &[FlatNode<GoNodeKind, GoField>],
+    node: GoNode,
+    root_node: FlatNode<GoNodeKind, GoField>,
+) -> FlatNode<GoNodeKind, GoField> {
+    let idx = u32_to_usize(node.0);
+    assert!(
+        idx < nodes.len(),
+        "invalid GoNode index {idx} out of {} flat nodes",
+        nodes.len()
+    );
+    match nodes.get(idx) {
+        Some(&flat) => flat,
+        None => root_node,
+    }
+}
+
 /// Convert a `GoNode` inside `nodes` into its Ryo [`ByteSpan`].
 #[inline]
-pub(super) fn node_span(nodes: &[GoFlatNode], node: GoNode) -> ByteSpan {
+pub(super) fn node_span(nodes: &[FlatNode<GoNodeKind, GoField>], node: GoNode) -> ByteSpan {
     match nodes.get(u32_to_usize(node.0)) {
         Some(&flat) => flat_span(flat),
         None => ByteSpan {

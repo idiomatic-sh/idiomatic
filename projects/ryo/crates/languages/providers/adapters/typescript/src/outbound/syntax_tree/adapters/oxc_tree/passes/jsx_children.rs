@@ -5,7 +5,6 @@ use super::super::types::{
     ChildCollector, DeferredFacts, LexicalContext, ListIndex, ListLen, OptionalKind, OxcKind,
     OxcNode, ParentContext, PrevSibling, TagBits,
 };
-use super::child_emit::NodeSink;
 use super::{child_emit, child_stmt};
 use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
@@ -24,14 +23,12 @@ use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
 use ryo_language::{FieldCode, Flag, Offset};
 
 /// Push a `JSXElementName` child.
-pub(super) fn push_jsx_name<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_jsx_name<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     name: &'ast JSXElementName<'ast>,
     field: Field,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     match name {
         JSXElementName::Identifier(item) => {
             child_emit::push_jsx_ident(out, AstKind::JSXIdentifier(item), field);
@@ -63,13 +60,11 @@ fn jsx_child_kind<'ast>(child: &'ast JSXChild<'ast>) -> AstKind<'ast> {
 }
 
 /// Push `ESTree` children of shorthand destructuring `({ x } = obj)` or `({ x = 1 } = obj)`.
-pub(super) fn push_assign_ident_prop<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_assign_ident_prop<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     prop: &'ast AssignmentTargetPropertyIdentifier<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     child_emit::push_item(
         out,
         OxcNode {
@@ -110,13 +105,11 @@ pub(super) fn push_assign_ident_prop<'ast, S>(
 }
 
 /// Push children of an `ObjectAssignmentTarget`.
-pub(super) fn push_object_assign_target<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_object_assign_target<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     obj: &'ast ObjectAssignmentTarget<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     for prop in &obj.properties {
         match prop {
             AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(item) => {
@@ -148,13 +141,11 @@ pub(super) fn push_object_assign_target<'ast, S>(
 }
 
 /// Push children of a `JSXOpeningElement`.
-pub(super) fn push_jsx_opening<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_jsx_opening<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     open: &'ast JSXOpeningElement<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     push_jsx_name(out, &open.name, Field::Name, len);
     if let Some(args) = open.type_arguments.as_deref() {
         child_emit::push_native(
@@ -182,13 +173,11 @@ pub(super) fn push_jsx_opening<'ast, S>(
 }
 
 /// Push children of a `JSXAttribute`.
-pub(super) fn push_jsx_attr<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_jsx_attr<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     attr: &'ast JSXAttribute<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     match &attr.name {
         JSXAttributeName::Identifier(ident) => {
             child_emit::push_jsx_ident(out, AstKind::JSXIdentifier(ident), Field::Name);
@@ -209,13 +198,11 @@ pub(super) fn push_jsx_attr<'ast, S>(
 }
 
 /// Push children of a `JSXMemberExpression`.
-pub(super) fn push_jsx_member<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_jsx_member<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     expr: &'ast JSXMemberExpression<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     match &expr.object {
         JSXMemberExpressionObject::IdentifierReference(ident) => {
             child_emit::push_jsx_ident(out, AstKind::IdentifierReference(ident), Field::Object);
@@ -236,13 +223,11 @@ pub(super) fn push_jsx_member<'ast, S>(
 }
 
 /// Push children of a `SwitchCase`.
-pub(super) fn push_switch_case<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_switch_case<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     case: &'ast SwitchCase<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     if let Some(test) = case.test.as_ref() {
         child_emit::push_expr(out, test, Field::Test, len);
     }
@@ -260,26 +245,22 @@ pub(super) fn push_switch_case<'ast, S>(
 }
 
 /// Push a slice of `SwitchCase`s.
-pub(super) fn push_switch_cases<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_switch_cases<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     branches: &'ast [SwitchCase<'ast>],
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     for branch in branches {
         child_emit::push_native(out, AstKind::SwitchCase(branch), Field::Cases, len);
     }
 }
 
 /// Push children of a `VariableDeclaration`.
-pub(super) fn push_var_decl<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_var_decl<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     decl: &'ast VariableDeclaration<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     for item in &decl.declarations {
         child_emit::push_native(
             out,
@@ -291,13 +272,11 @@ pub(super) fn push_var_decl<'ast, S>(
 }
 
 /// Push children of a `VariableDeclarator`.
-pub(super) fn push_var_declarator<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_var_declarator<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     decl: &'ast VariableDeclarator<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     let annotated = if decl.type_annotation.is_some() {
         OptionalKind::Present(OxcKind::AnnotatedVarDecl(decl))
     } else {
@@ -317,13 +296,11 @@ pub(super) fn push_var_declarator<'ast, S>(
 }
 
 /// Push children of an `ImportAttribute`.
-pub(super) fn push_import_attr<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_import_attr<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     attr: &'ast ImportAttribute<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     let key = match &attr.key {
         ImportAttributeKey::Identifier(ident) => AstKind::IdentifierName(ident),
         ImportAttributeKey::StringLiteral(lit) => AstKind::StringLiteral(lit),
@@ -333,13 +310,11 @@ pub(super) fn push_import_attr<'ast, S>(
 }
 
 /// Push children of an `ArrayAssignmentTarget`.
-pub(super) fn push_array_assign_target<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_array_assign_target<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     arr: &'ast ArrayAssignmentTarget<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     for elem in arr.elements.iter().flatten() {
         child_stmt::push_target_default(out, elem, Field::Elements, len);
     }
@@ -354,13 +329,11 @@ pub(super) fn push_array_assign_target<'ast, S>(
 }
 
 /// Push children of an `AssignmentTargetPropertyProperty`.
-pub(super) fn push_assign_prop<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_assign_prop<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     prop: &'ast AssignmentTargetPropertyProperty<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     if child_emit::source_order(prop.binding.span(), prop.name.span()) == Ordering::Less {
         child_stmt::push_target_default(out, &prop.binding, Field::Value, len);
         child_emit::push_prop_key(out, &prop.name, Field::Key, len);
@@ -371,13 +344,11 @@ pub(super) fn push_assign_prop<'ast, S>(
 }
 
 /// Push children of a `BindingProperty`, marking shorthand key as a non-owning lexical alias.
-pub(super) fn push_binding_prop<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_binding_prop<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     prop: &'ast BindingProperty<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     if prop.shorthand {
         let prev = out.parent_ctx;
         out.parent_ctx = ParentContext::ForceAlias;
@@ -409,13 +380,11 @@ pub(super) fn push_binding_prop<'ast, S>(
 }
 
 /// Push children of an `ObjectPattern`.
-pub(super) fn push_object_pattern<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_object_pattern<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     obj: &'ast ObjectPattern<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     for prop in &obj.properties {
         child_emit::push_native(out, AstKind::BindingProperty(prop), Field::Properties, len);
     }
@@ -430,13 +399,11 @@ pub(super) fn push_object_pattern<'ast, S>(
 }
 
 /// Push children of an `ArrayPattern`.
-pub(super) fn push_array_pattern<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_array_pattern<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     arr: &'ast ArrayPattern<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     for elem in arr.elements.iter().flatten() {
         child_emit::push_native(out, child_stmt::binding_kind(elem), Field::Elements, len);
     }
@@ -446,13 +413,11 @@ pub(super) fn push_array_pattern<'ast, S>(
 }
 
 /// Push children of a `JSXElement`.
-pub(super) fn push_jsx_element<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_jsx_element<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     elem: &'ast JSXElement<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     child_emit::push_native(
         out,
         AstKind::JSXOpeningElement(&elem.opening_element),
@@ -473,13 +438,11 @@ pub(super) fn push_jsx_element<'ast, S>(
 }
 
 /// Push children of a `JSXFragment`.
-pub(super) fn push_jsx_fragment<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_jsx_fragment<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     frag: &'ast JSXFragment<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     child_emit::push_native(
         out,
         AstKind::JSXOpeningFragment(&frag.opening_fragment),
@@ -498,13 +461,11 @@ pub(super) fn push_jsx_fragment<'ast, S>(
 }
 
 /// Push children of a `JSXExpressionContainer`.
-pub(super) fn push_jsx_expr_container<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_jsx_expr_container<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     container: &'ast JSXExpressionContainer<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     match &container.expression {
         JSXExpression::EmptyExpression(empty) => {
             child_emit::push_native(
@@ -526,14 +487,11 @@ pub(super) fn push_jsx_expr_container<'ast, S>(
 }
 
 /// Dispatch destructuring-pattern and JSX `AstKind` children; returns `Flag::Raised` if handled.
-pub(super) fn push_pattern_and_jsx_ast_children<'ast, S>(
+pub(super) fn push_pattern_and_jsx_ast_children<'ast>(
     kind: AstKind<'ast>,
     len: Offset,
-    out: &mut ChildCollector<'_, S>,
-) -> Flag
-where
-    S: NodeSink<'ast>,
-{
+    out: &mut ChildCollector<'_, 'ast>,
+) -> Flag {
     if let AstKind::ArrayAssignmentTarget(it) = kind {
         push_array_assign_target(out, it, len);
     } else if let AstKind::ObjectAssignmentTarget(it) = kind {

@@ -1,8 +1,9 @@
 //! Outbound contract for borrowing a parsed Bash syntax tree without a shadow copy.
 
-use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    ProviderCapabilities, SyntaxTreeSessionServicePort,
-};
+use super::types::BashSessionState;
+use ryo_language::NameText;
+use ryo_language::ProviderCapabilities;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 
 /// Parser-backed native syntax-tree provider for Bash files.
@@ -12,7 +13,7 @@ pub(crate) trait SyntaxTreeOutboundPort: Send + Sync + 'static {
 
     /// Bound session lending one parsed native tree to `C` per file.
     type Session<'a, C: TreeConsumerServicePort + 'a>: SyntaxTreeSessionServicePort
-        + From<(&'a Self, &'a mut C, &'a mut Self::Storage)>
+        + From<(&'a Self, BashSessionState<'a, C, Self::Storage>)>
     where
         Self: 'a;
 
@@ -23,5 +24,5 @@ pub(crate) trait SyntaxTreeOutboundPort: Send + Sync + 'static {
     fn capabilities(&self) -> ProviderCapabilities;
 
     /// Behavioral identity digest encoding parser dialect/settings for warm-cache isolation.
-    fn provider_identity(&self) -> String;
+    fn provider_identity(&self) -> NameText<'static>;
 }

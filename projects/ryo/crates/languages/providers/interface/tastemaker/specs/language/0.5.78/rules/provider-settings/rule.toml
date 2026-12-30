@@ -1,5 +1,5 @@
-description = "Publish one defaultable Settings record with named fields and its configuration values."
-why = "Settings are caller-selected data. A second service or a forwarded API here would bypass the provider factory. The compiler checks the field types and the derived default. This check examines declarations as written."
+description = "Publish one Settings record with named fields and its configuration values."
+why = "Settings are caller-selected data. A second service or a forwarded API here would bypass the provider factory. The compiler checks the field types; explicit named constructors replace Default per no-default-impl. This check examines declarations as written."
 query = '''
 let nodes = select id, kind, file, span from "syntax-tree" where text = "";
 let roots = select id, file, span from nodes where kind = "source-file";
@@ -9,9 +9,7 @@ let public = select t.file as file, t.id as id, t.kind as kind from top as t joi
 let declared = select p.file as file, p.id as id from public as p join "defines" as d on p.id = d.id where p.kind = "struct" and d.name = "Settings";
 let guards = select declaration as id from "decorates" where glob_any(target, "{cfg,cfg_attr}");
 let records = antijoin(left=declared, right=guards, left-on=["id"], right-on=["id"]);
-let defaults = select declaration as id from "decorates" where target = "derive" and matches(arguments, "(^|,)\s*Default\s*(,|$)");
-let defaultable = select r.file as file, r.id as id from records as r join defaults as d on r.id = d.id;
-let lists = select d.file as file, c.id as id from defaultable as d join children as c on d.id = c.parent where c.kind = "record-field-list";
+let lists = select d.file as file, c.id as id from records as d join children as c on d.id = c.parent where c.kind = "record-field-list";
 let members = select l.file as file, c.id as id from lists as l join children as c on l.id = c.parent where c.kind = "record-field";
 let fields = antijoin(left=members, right=guards, left-on=["id"], right-on=["id"]);
 let values = select f.file as file from fields as f join children as c on f.id = c.parent where c.kind = "path-type";
@@ -36,8 +34,8 @@ emit findings subject "file" key("span");
 
 [diagnostic]
 primary = "span"
-message = "Provider settings require one public Settings record with named values and a derived Default."
-help = "Declare #[derive(Default)] pub struct Settings with typed fields. Keep only its value enums, imports, inherent Settings methods and conversions into Settings here. Omit the file for a provider with no settings."
+message = "Provider settings require one public Settings record with named typed fields."
+help = "Declare pub struct Settings with typed fields and explicit constructors. Keep only its value enums, imports, inherent Settings methods and conversions into Settings here. Omit the file for a provider with no settings."
 
 [given]
 include = ["src/settings.rs"]
@@ -107,10 +105,9 @@ given.files.'src/settings.rs' = '#[derive(Default)] pub(crate) struct Settings {
 then.findings = [{ path = "src/settings.rs", line = 1 }]
 
 [[scenarios]]
-id = "default"
-scenario = "Deriving Default on an enum alone does not default the record."
-given.files.'src/settings.rs' = '#[derive(Default)] pub enum Mode { #[default] Current } pub struct Settings { mode: Mode }'
-then.findings = [{ path = "src/settings.rs", line = 1 }]
+id = "no-default-allowed"
+scenario = "Explicitly constructed settings without Default are valid."
+given.files.'src/settings.rs' = 'pub enum Mode { Current } pub struct Settings { mode: Mode }'
 
 [[scenarios]]
 id = "alternate"

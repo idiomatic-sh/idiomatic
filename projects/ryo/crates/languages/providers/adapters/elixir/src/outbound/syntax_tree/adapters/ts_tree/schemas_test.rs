@@ -1,6 +1,5 @@
 //! Unit tests for pure-Rust Elixir vocabulary mapping, sibling edges, and flat-node size.
 
-use super::schemas;
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::labels::types::Field;
 use crate::domain::nodes::types::Node;
@@ -66,27 +65,27 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(input: Given) -> Result<Seen, WalkError> {
     match input {
         Given::OperatorTagMapping => Ok(Seen::Flag(
-            schemas::flat_operator_tag(ElixirOperator::Pipe)
-                == OperatorTag::Kind(schemas::token_kind_bits(ElixirTokenKind::OpPipe))
-                && schemas::flat_operator_tag(ElixirOperator::None) == OperatorTag::Absent
-                && schemas::token_from_parser(ElixirTokenKind::OpPipe) == Token::OpPipe,
+            super::flat_operator_tag(ElixirOperator::Pipe)
+                == OperatorTag::Kind(super::token_kind_bits(ElixirTokenKind::OpPipe))
+                && super::flat_operator_tag(ElixirOperator::None) == OperatorTag::Absent
+                && super::token_from_parser(ElixirTokenKind::OpPipe) == Token::OpPipe,
         )),
         Given::FieldAndNodeMapping => Ok(Seen::Flag(
-            schemas::flat_field_code(ElixirField::Operator) == FieldCode::from(Field::Operator)
-                && schemas::node_from_kind(ElixirNodeKind::BinaryOperator) == Node::BinaryOperator,
+            super::flat_field_code(ElixirField::Operator) == FieldCode::from(Field::Operator)
+                && super::node_from_kind(ElixirNodeKind::BinaryOperator) == Node::BinaryOperator,
         )),
         Given::SiblingEdgeMapping => Ok(Seen::Flag(
-            schemas::flat_sibling_edges(SiblingPosition::Only) == SiblingEdges::Neither
-                && schemas::flat_sibling_edges(SiblingPosition::First) == SiblingEdges::NoPrev
-                && schemas::flat_sibling_edges(SiblingPosition::Middle) == SiblingEdges::Both
-                && schemas::flat_sibling_edges(SiblingPosition::Last) == SiblingEdges::NoNext,
+            super::flat_sibling_edges(SiblingPosition::Only) == SiblingEdges::Neither
+                && super::flat_sibling_edges(SiblingPosition::First) == SiblingEdges::NoPrev
+                && super::flat_sibling_edges(SiblingPosition::Middle) == SiblingEdges::Both
+                && super::flat_sibling_edges(SiblingPosition::Last) == SiblingEdges::NoNext,
         )),
         Given::FlatNodeSize => Ok(Seen::Size(
             size_of::<FlatNode<ElixirNodeKind, ElixirField>>(),
         )),
         Given::InvalidSentinelIndex => {
             let raw = usize::try_from(NO_NODE).unwrap_or(usize::MAX);
-            let idx = schemas::try_node_index(raw)?;
+            let idx = super::try_node_index(raw)?;
             Ok(Seen::Flag(idx == 0_u32))
         }
     }

@@ -1,5 +1,5 @@
 //! Structural match syntax, retained through planning.
-mod concepts;
+pub mod concepts;
 mod constants;
 pub(crate) mod factory;
 pub mod interface;

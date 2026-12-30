@@ -5,15 +5,19 @@ use crate::fixtures::contract::QuietKit;
 use crate::settings::{BashVersion, Settings};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, PreorderVisitorServicePort, PreorderWalkServicePort as _,
-    SyntaxTreeServicePort,
+    PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, NodeInterest, WalkDecision};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
+use ryo_language::walk::concepts::syntax_tree_provider::schema_test::{
+    self as provider_contract, ProviderContractSpec,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
@@ -177,7 +181,13 @@ where
     P: SyntaxTreeProviderServicePort,
 {
     let mut storage = provider.storage();
-    let mut session = P::Session::from((provider, consumer, &mut storage));
+    let mut session = P::Session::from((
+        provider,
+        TreeSessionContext {
+            consumer: consumer,
+            storage: &mut storage,
+        },
+    ));
     session.open_tree(NameText::from("script.sh"), ByteSlice::from(source))
 }
 
@@ -295,6 +305,8 @@ enum Input {
     Factory,
     /// Malformed syntax rejection.
     SyntaxError,
+    /// Public provider invariants and deep-nesting probe.
+    ProviderInvariants,
     /// Consumer error propagation.
     ConsumerFailure,
 }
@@ -319,6 +331,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(()),
     },
     Case {
+        name: CaseName("provider_satisfies_invariants_and_deep_nesting"),
+        word: Word::Succeeds,
+        input: || Input::ProviderInvariants,
+        expect: Expect::Value(()),
+    },
+    Case {
         name: CaseName("consumer_error_propagates_through_session"),
         word: Word::Refuses,
         input: || Input::ConsumerFailure,
@@ -326,32 +344,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-/// Dispatch one table row.
-fn subject(input: Input) -> Result<Value, Failure> {
-    match input {
-        Input::Factory => factory_constructs_cloneable_provider_and_parses_script(),
-        Input::SyntaxError => syntax_error_is_rejected(),
-        Input::ConsumerFailure => consumer_error_propagates_through_session(),
-    }
-}
-
-#[test]
-fn succeeds() {
-    cases::run(CASES, Word::Succeeds, subject);
-}
-
-#[test]
-fn refuses() {
-    cases::run(CASES, Word::Refuses, subject);
-}
-
-#[test]
-fn provider_invariants() {
-    use ryo_language::walk::concepts::syntax_tree_provider::contract::{
-        ProviderContractSpec, check_deep_nesting_probe, check_provider_invariants,
-    };
+fn check_provider_invariants_case() -> Result<Value, Failure> {
     let provider = crate::factory::new(QuietKit, Settings::latest());
-    check_provider_invariants(
+    provider_contract::check_provider_invariants(
         &provider,
         ProviderContractSpec {
             file: "script.sh",
@@ -372,9 +367,30 @@ fn provider_invariants() {
         deep.push_str("fi\n");
     }
     assert!(deep.len() >= 128_usize * 1024_usize);
-    check_deep_nesting_probe(
+    provider_contract::check_deep_nesting_probe(
         &provider,
         NameText::from("deep.sh"),
         ByteSlice::from(deep.as_bytes()),
     );
+    Ok(())
+}
+
+/// Dispatch one table row.
+fn subject(input: Input) -> Result<Value, Failure> {
+    match input {
+        Input::Factory => factory_constructs_cloneable_provider_and_parses_script(),
+        Input::SyntaxError => syntax_error_is_rejected(),
+        Input::ProviderInvariants => check_provider_invariants_case(),
+        Input::ConsumerFailure => consumer_error_propagates_through_session(),
+    }
+}
+
+#[test]
+fn succeeds() {
+    cases::run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    cases::run(CASES, Word::Refuses, subject);
 }

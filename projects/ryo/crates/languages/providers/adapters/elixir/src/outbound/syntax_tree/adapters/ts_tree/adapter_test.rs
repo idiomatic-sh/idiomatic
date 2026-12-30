@@ -1,23 +1,27 @@
-//! Unit tests for pure-Rust Elixir adapter facts, operators, lexical scopes, and semantic edges.
+//! Unit and contract tests for pure-Rust Elixir adapter facts, operators, lexical scopes, and semantic edges.
 
+use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::fixtures::contract::QuietKit;
+use ryo_language::RawNameNormalization;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
+use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, BindingState, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, PreorderVisitorServicePort, PreorderWalkServicePort as _,
-    SyntaxTreeServicePort,
+    PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
     NodeFacts, NodeInterest, NodeLookup, NodeOperator, SemanticEdge, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    RawNameNormalization, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
+    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
@@ -194,12 +198,17 @@ where
     P: SyntaxTreeProviderServicePort,
 {
     let mut storage = provider.storage();
-    let mut session = P::Session::from((provider, report, &mut storage));
+    let mut session = P::Session::from((
+        provider,
+        TreeSessionContext {
+            consumer: report,
+            storage: &mut storage,
+        },
+    ));
     session.open_tree(NameText::from("demo.ex"), ByteSlice::from(source))
 }
 
-#[test]
-fn elixir_facts_rebinding_and_shadowing_work_end_to_end() {
+fn check_facts_rebinding_and_shadowing() {
     let source = concat!(
         "defmodule Demo do\n",
         "  @moduledoc \"hello\\nworld\"\n",
@@ -383,12 +392,17 @@ where
     P: SyntaxTreeProviderServicePort,
 {
     let mut storage = provider.storage();
-    let mut session = P::Session::from((provider, report, &mut storage));
+    let mut session = P::Session::from((
+        provider,
+        TreeSessionContext {
+            consumer: report,
+            storage: &mut storage,
+        },
+    ));
     session.open_tree(NameText::from("ranges.ex"), ByteSlice::from(source))
 }
 
-#[test]
-fn elixir_range_start_and_end_facts() {
+fn check_range_start_and_end_facts() {
     let source = concat!(
         "defmodule Ranges do\n",
         "  def demo(a, b) do\n",
@@ -514,12 +528,17 @@ where
     P: SyntaxTreeProviderServicePort,
 {
     let mut storage = provider.storage();
-    let mut session = P::Session::from((provider, report, &mut storage));
+    let mut session = P::Session::from((
+        provider,
+        TreeSessionContext {
+            consumer: report,
+            storage: &mut storage,
+        },
+    ));
     session.open_tree(NameText::from(file), ByteSlice::from(source))
 }
 
-#[test]
-fn elixir_whitespace_token_presence_tracks_actual_gaps() {
+fn check_whitespace_token_presence() {
     let provider = crate::factory::new(QuietKit);
     let mut tight = ExWsReport(Flag::Raised);
     assert_eq!(
@@ -536,11 +555,75 @@ fn elixir_whitespace_token_presence_tracks_actual_gaps() {
     assert_eq!(spaced.0, Flag::Raised);
 }
 
-#[test]
-fn capabilities_declare_verbatim_or_backslash_escaped_static_names() {
+fn check_capabilities_static_name_normalization() {
     let provider = crate::factory::new(QuietKit);
     assert_eq!(
         provider.capabilities().static_name_raw_bytes,
         RawNameNormalization::VerbatimOrBackslashEscaped
     );
+}
+
+/// Scenarios exercised on `SyntaxTreeTsTreeAdapter`.
+#[derive(Clone, Copy)]
+enum Scenario {
+    /// End-to-end facts, rebinding, and shadowing verification.
+    FactsRebindingAndShadowing,
+    /// RangeStart and RangeEnd extraction across range and integer expressions.
+    RangeStartAndEndFacts,
+    /// Whitespace token presence tracks actual gaps in source.
+    WhitespaceTokenPresence,
+    /// Capabilities advertise VerbatimOrBackslashEscaped static names.
+    CapabilitiesStaticNameNormalization,
+}
+
+type Input = Scenario;
+type Value = &'static str;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("elixir_facts_rebinding_and_shadowing_work_end_to_end"),
+        word: Word::Succeeds,
+        input: || Scenario::FactsRebindingAndShadowing,
+        expect: Expect::Value("ok"),
+    },
+    Case {
+        name: CaseName("elixir_range_start_and_end_facts"),
+        word: Word::Succeeds,
+        input: || Scenario::RangeStartAndEndFacts,
+        expect: Expect::Value("ok"),
+    },
+    Case {
+        name: CaseName("elixir_whitespace_token_presence_tracks_actual_gaps"),
+        word: Word::Succeeds,
+        input: || Scenario::WhitespaceTokenPresence,
+        expect: Expect::Value("ok"),
+    },
+    Case {
+        name: CaseName("capabilities_declare_verbatim_or_backslash_escaped_static_names"),
+        word: Word::Succeeds,
+        input: || Scenario::CapabilitiesStaticNameNormalization,
+        expect: Expect::Value("ok"),
+    },
+];
+
+fn subject(scenario: Input) -> Value {
+    match scenario {
+        Scenario::FactsRebindingAndShadowing => check_facts_rebinding_and_shadowing(),
+        Scenario::RangeStartAndEndFacts => check_range_start_and_end_facts(),
+        Scenario::WhitespaceTokenPresence => check_whitespace_token_presence(),
+        Scenario::CapabilitiesStaticNameNormalization => {
+            check_capabilities_static_name_normalization();
+        }
+    }
+    "ok"
+}
+
+#[test]
+fn succeeds() {
+    crate::outbound::syntax_tree::fixtures::contract::check(&super::factory::new(
+        QuietKit,
+        |kit, root_span| lexical_scope_factory::new(kit, root_span),
+    ));
+    cases::run(CASES, Word::Succeeds, |given| Ok(subject(given)));
 }

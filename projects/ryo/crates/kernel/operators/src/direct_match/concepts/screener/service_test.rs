@@ -1,15 +1,16 @@
 //! Unit proofs for `ScreenerService`.
 
-mod token_and_tables;
-
 use super::factory;
 use super::interface::ScreenerServicePort;
+use super::service as screener_service;
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use crate::direct_match::concepts::evaluator;
 use crate::direct_match::concepts::flow_reachability;
-use crate::direct_match::schema::SourceBytes;
-use crate::direct_match::schema::internal::{LiteralScreen, RegexScreen, RegexScreenEntry};
+use crate::direct_match::concepts::screen_ir::schema::{
+    ByteProfilePredicate, LiteralLane, LiteralScreen, RegexScreen, RegexScreenEntry,
+};
+use crate::direct_match::concepts::vm_ir::schema::SourceBytes;
 use instrumentation::Off;
 use ryo_language::{Flag, KindBits};
 use ryo_plan::pattern_plan::types::{
@@ -22,6 +23,9 @@ use ryo_relations::description::types::{
     SyntaxPropertyMask,
 };
 use ryo_ryoql::query_tokens::types::WordText;
+use ryo_table::table::types::Count as TableCount;
+
+mod token_and_tables;
 
 const fn test_caps() -> ProviderCapabilities {
     ProviderCapabilities {
@@ -46,7 +50,7 @@ fn check(subject: &impl ScreenerServicePort) {
     let admitted = subject.screen_file(
         &mut scratch,
         &program,
-        "sample.rs".into(),
+        "sample.src".into(),
         SourceBytes(b"fn main() {}"),
     );
     assert_eq!(admitted, Flag::Lowered);
@@ -113,7 +117,7 @@ fn unicode_char_class_screen_matches_adjacent_multibyte_utf8_at_every_swar_align
             screener.screen_file(
                 &mut scratch,
                 &program,
-                "sample.py".into(),
+                "sample.src".into(),
                 SourceBytes(adjacent.as_bytes())
             ),
             Flag::Raised,
@@ -124,7 +128,7 @@ fn unicode_char_class_screen_matches_adjacent_multibyte_utf8_at_every_swar_align
             screener.screen_file(
                 &mut scratch,
                 &program,
-                "sample.py".into(),
+                "sample.src".into(),
                 SourceBytes(two_then_three.as_bytes()),
             ),
             Flag::Raised,
@@ -135,7 +139,7 @@ fn unicode_char_class_screen_matches_adjacent_multibyte_utf8_at_every_swar_align
             screener.screen_file(
                 &mut scratch,
                 &program,
-                "sample.py".into(),
+                "sample.src".into(),
                 SourceBytes(four_then_three.as_bytes()),
             ),
             Flag::Raised,
@@ -146,7 +150,7 @@ fn unicode_char_class_screen_matches_adjacent_multibyte_utf8_at_every_swar_align
             screener.screen_file(
                 &mut scratch,
                 &program,
-                "sample.py".into(),
+                "sample.src".into(),
                 SourceBytes(non_matching.as_bytes()),
             ),
             Flag::Lowered,
@@ -205,7 +209,7 @@ fn literal_chunk_overlapping_scan_is_linear_and_exact_on_overlapping_needles() {
         screener.screen_file(
             &mut scratch,
             &prog,
-            "rep.rs".into(),
+            "rep.src".into(),
             SourceBytes(hay_4000.as_bytes())
         ),
         Flag::Raised
@@ -220,7 +224,7 @@ fn literal_chunk_overlapping_scan_is_linear_and_exact_on_overlapping_needles() {
         screener.screen_file(
             &mut scratch,
             &prog,
-            "rep.rs".into(),
+            "rep.src".into(),
             SourceBytes(hay_1999.as_bytes())
         ),
         Flag::Lowered
@@ -231,7 +235,12 @@ fn literal_chunk_overlapping_scan_is_linear_and_exact_on_overlapping_needles() {
     );
 
     assert_eq!(
-        screener.screen_file(&mut scratch, &prog, "rep.rs".into(), SourceBytes(b"bbbbbb")),
+        screener.screen_file(
+            &mut scratch,
+            &prog,
+            "rep.src".into(),
+            SourceBytes(b"bbbbbb")
+        ),
         Flag::Raised
     );
     assert_eq!(
@@ -268,7 +277,7 @@ fn literal_chunk_overlapping_scan_preserves_substring_parity() {
         screener.screen_file(
             &mut scratch,
             &overlap_prog,
-            "ov.rs".into(),
+            "ov.src".into(),
             SourceBytes(b"abcdefgh")
         ),
         Flag::Raised
@@ -282,7 +291,7 @@ fn literal_chunk_overlapping_scan_preserves_substring_parity() {
         screener.screen_file(
             &mut scratch,
             &overlap_prog,
-            "ov.rs".into(),
+            "ov.src".into(),
             SourceBytes(b"abcdef")
         ),
         Flag::Raised
@@ -296,7 +305,7 @@ fn literal_chunk_overlapping_scan_preserves_substring_parity() {
         screener.screen_file(
             &mut scratch,
             &overlap_prog,
-            "ov.rs".into(),
+            "ov.src".into(),
             SourceBytes(b"acdefgh")
         ),
         Flag::Raised
@@ -356,7 +365,7 @@ fn general_regex_chunks_batch_and_match_independently_across_files() {
         screener.screen_file(
             &mut scratch,
             &prog,
-            "a.py".into(),
+            "a.src".into(),
             SourceBytes(b"nothing matches here")
         ),
         Flag::Lowered
@@ -370,7 +379,7 @@ fn general_regex_chunks_batch_and_match_independently_across_files() {
         screener.screen_file(
             &mut scratch,
             &prog,
-            "b.py".into(),
+            "b.src".into(),
             SourceBytes(b"x = ab42cd\ny = efae:99\n"),
         ),
         Flag::Raised
@@ -384,7 +393,7 @@ fn general_regex_chunks_batch_and_match_independently_across_files() {
         screener.screen_file(
             &mut scratch,
             &prog,
-            "c.py".into(),
+            "c.src".into(),
             SourceBytes(b"cd123:456 and xyAB:07"),
         ),
         Flag::Raised
@@ -419,8 +428,6 @@ fn literal_free_unanchored_regex_patterns_skip_whole_file_general_nfa_screen() {
 
 #[test]
 fn general_regex_hoists_required_literals_into_tiered_teddy_and_byte_profile() {
-    use crate::direct_match::schema::internal::{ByteProfilePredicate, LiteralLane};
-
     let comp = compiler::factory::new(Off);
     let plans = vec![
         // 2-byte prefix literal `"ab"` hoisted into short-tier Teddy chunk.
@@ -443,10 +450,7 @@ fn general_regex_hoists_required_literals_into_tiered_teddy_and_byte_profile() {
         ),
         "expected 2 length-tiered Teddy chunks (long + short) and 1 ByteProfile lane for `$`"
     );
-    assert_eq!(
-        prog.profile.screen_summary.literal_finders,
-        ryo_table::table::types::Count(0)
-    );
+    assert_eq!(prog.profile.screen_summary.literal_finders, TableCount(0));
 
     let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
     let screener = factory::new(eval, Off);
@@ -456,7 +460,7 @@ fn general_regex_hoists_required_literals_into_tiered_teddy_and_byte_profile() {
         screener.screen_file(
             &mut scratch,
             &prog,
-            "a.rs".into(),
+            "a.src".into(),
             SourceBytes(b"plain text")
         ),
         Flag::Lowered
@@ -465,7 +469,7 @@ fn general_regex_hoists_required_literals_into_tiered_teddy_and_byte_profile() {
         screener.screen_file(
             &mut scratch,
             &prog,
-            "b.rs".into(),
+            "b.src".into(),
             SourceBytes(b"price is $420")
         ),
         Flag::Raised
@@ -474,21 +478,19 @@ fn general_regex_hoists_required_literals_into_tiered_teddy_and_byte_profile() {
         screener.screen_file(
             &mut scratch,
             &prog,
-            "c.rs".into(),
+            "c.src".into(),
             SourceBytes(b"price is $xx")
         ),
         Flag::Lowered
     );
     assert_eq!(
-        screener.screen_file(&mut scratch, &prog, "d.rs".into(), SourceBytes(b"ab99zz")),
+        screener.screen_file(&mut scratch, &prog, "d.src".into(), SourceBytes(b"ab99zz")),
         Flag::Raised
     );
 }
 
 #[test]
 fn byte_profile_stops_at_first_block_on_early_hit_and_stays_lazy_when_unused() {
-    use super::service::byte_profile_scanned_up_to_for_test;
-
     let comp = compiler::factory::new(Off);
     let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
     let screener = factory::new(eval, Off);
@@ -507,12 +509,15 @@ fn byte_profile_stops_at_first_block_on_early_hit_and_stays_lazy_when_unused() {
         screener.screen_file(
             &mut scratch,
             &teddy_prog,
-            "big.json".into(),
+            "big.txt".into(),
             SourceBytes(&big_plain)
         ),
         Flag::Lowered
     );
-    assert_eq!(byte_profile_scanned_up_to_for_test(&scratch), 0);
+    assert_eq!(
+        screener_service::byte_profile_scanned_up_to_for_test(&scratch).0,
+        0
+    );
 
     // 2. Pack with AsciiMask (`[\$]`) stops immediately at offset 41 via SIMD `memchr`.
     let mask_prog = comp
@@ -524,12 +529,15 @@ fn byte_profile_stops_at_first_block_on_early_hit_and_stays_lazy_when_unused() {
         screener.screen_file(
             &mut scratch,
             &mask_prog,
-            "big.json".into(),
+            "big.txt".into(),
             SourceBytes(&big_early_hit)
         ),
         Flag::Raised
     );
-    assert_eq!(byte_profile_scanned_up_to_for_test(&scratch), 41);
+    assert_eq!(
+        screener_service::byte_profile_scanned_up_to_for_test(&scratch).0,
+        41
+    );
 
     // 3. Pack with MinLineLen stops immediately via SIMD `memchr` as soon as threshold is reached.
     let min_line_prog = comp
@@ -541,10 +549,13 @@ fn byte_profile_stops_at_first_block_on_early_hit_and_stays_lazy_when_unused() {
         screener.screen_file(
             &mut scratch,
             &min_line_prog,
-            "big.py".into(),
+            "big.src".into(),
             SourceBytes(&big_long_line)
         ),
         Flag::Raised
     );
-    assert_eq!(byte_profile_scanned_up_to_for_test(&scratch), 40);
+    assert_eq!(
+        screener_service::byte_profile_scanned_up_to_for_test(&scratch).0,
+        40
+    );
 }

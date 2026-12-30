@@ -11,14 +11,14 @@ use ryo_relations::description::types::{
     SyntaxPropertyMask,
 };
 
-let mask = SyntaxPropertyMask::EMPTY.with(SyntaxProperty::StaticName);
+let mask = SyntaxPropertyMask::EMPTY | SyntaxProperty::StaticName;
 assert_eq!(
-    mask.support(SyntaxProperty::StaticName),
+    mask[SyntaxProperty::StaticName],
     PropertySupport::Supported
 );
-let fields = MultiValuedFields::EMPTY.with(FieldCode::from(2_u16));
+let fields = MultiValuedFields::EMPTY | FieldCode::from(2_u16);
 assert_eq!(
-    fields.multiplicity(FieldCode::from(2_u16)),
+    fields[FieldCode::from(2_u16)],
     FieldMultiplicity::Multiple
 );
 assert_eq!(i64::from(Integer::from(7_i64)), 7_i64);

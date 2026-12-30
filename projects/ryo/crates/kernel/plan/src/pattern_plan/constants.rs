@@ -10,7 +10,7 @@ pub(super) const SOURCE: &str = "source";
 /// The `line` terminal.
 pub(super) const LINE: &str = "line";
 /// The `start_line` terminal.
-pub(super) const START_LINE: &str = "start_line";
+pub(crate) const START_LINE: &str = "start_line";
 /// The `end_line` terminal.
 pub(super) const END_LINE: &str = "end_line";
 /// Position in a matched field.
@@ -50,9 +50,9 @@ pub(super) const IN: &str = "in";
 /// The `not` terminal.
 pub(super) const NOT: &str = "not";
 /// The `starts_with` terminal.
-pub(super) const STARTS_WITH: &str = "starts_with";
+pub(crate) const STARTS_WITH: &str = "starts_with";
 /// The `ends_with` terminal.
-pub(super) const ENDS_WITH: &str = "ends_with";
+pub(crate) const ENDS_WITH: &str = "ends_with";
 /// The `glob` wildcard comparison terminal.
 pub(super) const GLOB: &str = "glob";
 /// The `len` scalar string-length function.

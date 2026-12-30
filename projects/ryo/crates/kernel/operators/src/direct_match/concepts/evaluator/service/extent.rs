@@ -1,54 +1,43 @@
 //! Extent span projection, line-index, and hit-recording helpers for `evaluator`.
 
-use super::super::types::{
-    AuditRequest, EvalSpanKey, ExcludedKey, GovernedHit, HitAnchor, HitKey, OutState, ProjectedHit,
-    PublishedHit, RecordAction, ScopedDirectivesCache,
+use super::super::schema::{
+    AuditRequest, EvalProjectedHit, EvalSpanKey, ExcludedKey, GovernedHit, HitAnchor, HitKey,
+    LogicalLineCount, PublishedHit, RawOffsetUsize, RecordAction,
 };
-use crate::direct_match::schema::internal::CompiledPolicy;
-use crate::direct_match::schema::{BoundSlot, ClauseId, CompiledClause, DirectHit, SourceBytes};
-use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::Offset;
-use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, SyntaxTreeServicePort,
-};
+use super::super::types::{ExtentProjector, OutState};
+use crate::direct_match::concepts::program_ir::schema::{CompiledPolicy, DirectBoundNode};
+use crate::direct_match::concepts::vm_ir::schema::{ClauseId, SourceBytes};
+use crate::direct_match::schema::{BoundSlot, CompiledClause, DirectHit};
+use ryo_language::{Flag, Offset};
 use ryo_plan::pattern_plan::types::{MatchExtent, SpanBound};
 use ryo_table::table::types::Count;
 
-/// Narrow read-only logical-line source shared by syntax trees and lexical-only rejected files.
-pub(super) trait LogicalLineSource {
-    /// Logical-line end offset for a construct starting at `offset`.
-    fn logical_line_end(&self, offset: Offset) -> Offset;
-}
-
-/// Adapter exposing `SyntaxTreeServicePort::logical_line_end` as a `LogicalLineSource`.
-#[derive(Clone, Copy)]
-pub(super) struct TreeLineSource<'a, T>(pub(super) &'a T);
-
-impl<T: SyntaxTreeServicePort> LogicalLineSource for TreeLineSource<'_, T> {
-    #[inline]
-    fn logical_line_end(&self, offset: Offset) -> Offset {
-        self.0.logical_line_end(offset)
-    }
-}
-
-/// Adapter exposing `LexicalFileServicePort::logical_line_end` as a `LogicalLineSource`.
-#[derive(Clone, Copy)]
-pub(super) struct LexicalLineSource<'a, L>(pub(super) &'a L);
-
-impl<L: LexicalFileServicePort> LogicalLineSource for LexicalLineSource<'_, L> {
-    #[inline]
-    fn logical_line_end(&self, offset: Offset) -> Offset {
-        self.0.logical_line_end(offset)
-    }
-}
-
 /// Convert a byte index into a `u32` `Offset` or return `Err(())` on overflow.
 #[inline]
-fn offset_from_usize(byte_pos: usize) -> Result<Offset, ()> {
-    let Ok(raw) = u32::try_from(byte_pos) else {
+fn offset_from_usize(byte_pos: RawOffsetUsize) -> Result<Offset, ()> {
+    let Ok(raw) = u32::try_from(byte_pos.0) else {
         return Err(());
     };
     Ok(Offset(raw))
+}
+
+/// Convert an `Offset` into a saturated `usize` for line-start binary search.
+#[inline]
+fn offset_to_usize_sat(off: Offset) -> RawOffsetUsize {
+    match usize::try_from(off.0) {
+        Ok(val) => RawOffsetUsize(val),
+        Err(_) => RawOffsetUsize(usize::MAX),
+    }
+}
+
+/// Build a compact `HitAnchor` from a `DirectBoundNode`.
+#[inline]
+fn hit_anchor_from_bound<N>(bound: DirectBoundNode<N>) -> HitAnchor<N> {
+    match bound {
+        DirectBoundNode::Node(node) => HitAnchor::Node(node),
+        DirectBoundNode::Token { owner, .. } => HitAnchor::Token(owner),
+        DirectBoundNode::Leaf => HitAnchor::Leaf,
+    }
 }
 
 /// Lazily populate the physical line-start byte offsets for `src`.
@@ -83,168 +72,32 @@ pub(super) fn ensure_lines<'s>(
 
 /// Compute logical line count from a `line_starts` slice built by `ensure_lines`.
 #[inline]
-pub(super) fn logical_line_count_from_starts(src: SourceBytes<'_>, line_starts: &[Count]) -> usize {
+pub(super) fn logical_line_count_from_starts(
+    src: SourceBytes<'_>,
+    line_starts: &[Count],
+) -> LogicalLineCount {
     if src.0.is_empty() {
-        0_usize
+        LogicalLineCount(0)
     } else if matches!(src.0.last(), Some(b'\n' | b'\r')) {
-        line_starts.len().saturating_sub(1_usize)
+        LogicalLineCount(line_starts.len().saturating_sub(1))
     } else {
-        line_starts.len()
-    }
-}
-
-/// Count logical lines in `bytes` using the canonical Stage-1 line-start definition (LF, CRLF, CR).
-#[must_use]
-pub fn count_logical_lines(bytes: &[u8]) -> u64 {
-    if bytes.is_empty() {
-        return 0_u64;
-    }
-    let mut lines = 0_u64;
-    let mut next_allowed = 0_usize;
-    for pos in memchr::memchr2_iter(b'\n', b'\r', bytes) {
-        if pos < next_allowed {
-            continue;
-        }
-        lines = lines.saturating_add(1_u64);
-        next_allowed = if bytes.get(pos) == Some(&b'\r') && bytes.get(pos + 1_usize) == Some(&b'\n')
-        {
-            pos + 2_usize
-        } else {
-            pos + 1_usize
-        };
-    }
-    if matches!(bytes.last(), Some(b'\n' | b'\r')) {
-        lines
-    } else {
-        lines.saturating_add(1_u64)
-    }
-}
-
-/// Construct an empty per-file evaluation accumulator.
-pub(super) fn empty_out<N>() -> OutState<N> {
-    OutState {
-        published: Vec::new(),
-        governed: Vec::new(),
-        audits: Vec::new(),
-        excluded: FxHashSet::default(),
-        earliest: FxHashMap::default(),
-        scoped_directives: ScopedDirectivesCache::Unloaded,
+        LogicalLineCount(line_starts.len())
     }
 }
 
 /// Return whether projecting `clause.extent` requires the physical line-start index.
 #[inline]
-pub(super) const fn extent_needs_lines(extent: MatchExtent) -> ryo_language::Flag {
+pub(super) const fn extent_needs_lines(extent: MatchExtent) -> Flag {
     if matches!(
         extent,
         MatchExtent::Line
             | MatchExtent::Bounds(SpanBound::LineStart(_) | SpanBound::NextLine(_), _,)
             | MatchExtent::Bounds(_, SpanBound::LineStart(_) | SpanBound::NextLine(_),)
     ) {
-        ryo_language::Flag::Raised
+        Flag::Raised
     } else {
-        ryo_language::Flag::Lowered
+        Flag::Lowered
     }
-}
-
-/// Project `bindings` for `clause` and record or defer the resulting candidate finding.
-pub(super) fn record_projected<'a, N>(
-    clause: &'a CompiledClause,
-    cid: ClauseId,
-    bindings: &[BoundSlot<N>],
-    src: SourceBytes<'_>,
-    line_starts: &[Count],
-    out: &mut OutState<N>,
-) -> RecordAction<'a, N>
-where
-    N: Copy,
-{
-    let ProjectedHit::Hit(cand) = project(clause, bindings, src, line_starts) else {
-        return RecordAction::Done;
-    };
-    let hit = cand.hit;
-    let hk = HitKey {
-        rule: hit.rule,
-        id: hit.id,
-    };
-    let sk = EvalSpanKey {
-        start: hit.start,
-        end: hit.end,
-    };
-    if matches!(
-        clause.extent,
-        MatchExtent::Exclude(_) | MatchExtent::ExcludeSpan(_)
-    ) {
-        out.excluded.extend([ExcludedKey { hit: hk, span: sk }]);
-        return RecordAction::Done;
-    }
-    if clause.extent == MatchExtent::First {
-        let entry = out.earliest.entry(hk).or_insert(sk);
-        if sk < *entry {
-            *entry = sk;
-        }
-    }
-    match &clause.policy {
-        CompiledPolicy::Unconditional => {
-            out.published.push(cand);
-            RecordAction::Done
-        }
-        CompiledPolicy::Comments(_) => {
-            out.governed.push(GovernedHit {
-                published: cand,
-                clause: cid,
-            });
-            RecordAction::Done
-        }
-        CompiledPolicy::AuditComments(_) => {
-            out.audits.push(AuditRequest {
-                rule: hit.rule,
-                clause: cid,
-            });
-            RecordAction::Done
-        }
-        CompiledPolicy::SuppressAttributes { targets, owner } => RecordAction::CheckSuppress {
-            targets,
-            owner: *owner,
-            cand,
-        },
-    }
-}
-
-/// Project an exclusion clause hit and record its key in `out.excluded`.
-pub(super) fn record_excluded<N>(
-    clause: &CompiledClause,
-    bindings: &[BoundSlot<N>],
-    src: SourceBytes<'_>,
-    line_starts: &[Count],
-    out: &mut OutState<N>,
-) where
-    N: Copy,
-{
-    let ProjectedHit::Hit(cand) = project(clause, bindings, src, line_starts) else {
-        return;
-    };
-    let hit = cand.hit;
-    out.excluded.extend([ExcludedKey {
-        hit: HitKey {
-            rule: hit.rule,
-            id: hit.id,
-        },
-        span: EvalSpanKey {
-            start: hit.start,
-            end: hit.end,
-        },
-    }]);
-}
-
-/// Borrowed projection context pairing bound slots with the precomputed physical line index.
-struct ExtentProjector<'a, N> {
-    /// Bound capture slots for the candidate row.
-    bindings: &'a [BoundSlot<N>],
-    /// Raw file source bytes.
-    src: SourceBytes<'a>,
-    /// Precomputed physical line-start byte offsets (populated when `extent_needs_lines` is raised).
-    line_starts: &'a [Count],
 }
 
 impl<N> ExtentProjector<'_, N>
@@ -272,23 +125,21 @@ where
             SpanBound::LineStart(slot) => {
                 let bound_slot = find_slot(slot)?;
                 let starts = self.line_starts;
-                let line = starts.partition_point(|st| {
-                    st.0 <= usize::try_from(bound_slot.start.0).unwrap_or(usize::MAX)
-                });
+                let line =
+                    starts.partition_point(|st| st.0 <= offset_to_usize_sat(bound_slot.start).0);
                 let off = starts.get(line.checked_sub(1).ok_or(())?).ok_or(())?.0;
-                offset_from_usize(off)
+                offset_from_usize(RawOffsetUsize(off))
             }
             SpanBound::NextLine(slot) => {
                 let bound_slot = find_slot(slot)?;
                 let starts = self.line_starts;
-                let line = starts.partition_point(|st| {
-                    st.0 <= usize::try_from(
-                        bound_slot.end.0.saturating_sub(1).max(bound_slot.start.0),
-                    )
-                    .unwrap_or(usize::MAX)
-                });
-                let off = starts.get(line).map_or(self.src.0.len(), |entry| entry.0);
-                offset_from_usize(off)
+                let target = Offset(bound_slot.end.0.saturating_sub(1).max(bound_slot.start.0));
+                let line = starts.partition_point(|st| st.0 <= offset_to_usize_sat(target).0);
+                let off = match starts.get(line) {
+                    Some(entry) => entry.0,
+                    None => self.src.0.len(),
+                };
+                offset_from_usize(RawOffsetUsize(off))
             }
         }
     }
@@ -316,18 +167,22 @@ where
             | MatchExtent::Keyed(_) => (first.start, first.end),
             MatchExtent::Line => {
                 let starts = self.line_starts;
-                let line = starts.partition_point(|st| {
-                    st.0 <= usize::try_from(first.start.0).unwrap_or(usize::MAX)
-                });
+                let line = starts.partition_point(|st| st.0 <= offset_to_usize_sat(first.start).0);
                 let line_start = starts.get(line.checked_sub(1).ok_or(())?).ok_or(())?.0;
-                let mut line_end = starts.get(line).map_or(self.src.0.len(), |entry| entry.0);
+                let mut line_end = match starts.get(line) {
+                    Some(entry) => entry.0,
+                    None => self.src.0.len(),
+                };
                 if line_end > line_start && self.src.0.get(line_end - 1) == Some(&b'\n') {
                     line_end -= 1;
                 }
                 if line_end > line_start && self.src.0.get(line_end - 1) == Some(&b'\r') {
                     line_end -= 1;
                 }
-                (offset_from_usize(line_start)?, offset_from_usize(line_end)?)
+                (
+                    offset_from_usize(RawOffsetUsize(line_start))?,
+                    offset_from_usize(RawOffsetUsize(line_end))?,
+                )
             }
             MatchExtent::Span(slot) | MatchExtent::ExcludeSpan(slot) => {
                 let other = find_slot(slot)?;
@@ -355,7 +210,7 @@ where
                 start,
                 end,
             },
-            anchor: HitAnchor::from(anchor_slot.node),
+            anchor: hit_anchor_from_bound(anchor_slot.node),
         })
     }
 }
@@ -366,7 +221,7 @@ pub(super) fn project<N>(
     bindings: &[BoundSlot<N>],
     src: SourceBytes<'_>,
     line_starts: &[Count],
-) -> ProjectedHit<N>
+) -> EvalProjectedHit<N>
 where
     N: Copy,
 {
@@ -376,7 +231,97 @@ where
         line_starts,
     };
     match projector.project_clause(clause) {
-        Ok(hit) => ProjectedHit::Hit(hit),
-        Err(()) => ProjectedHit::Skip,
+        Ok(hit) => EvalProjectedHit::Hit(hit),
+        Err(()) => EvalProjectedHit::Skip,
+    }
+}
+
+impl<N> OutState<N>
+where
+    N: Copy,
+{
+    /// Project `bindings` for `clause` and record or defer the resulting candidate finding.
+    pub(super) fn record_projected<'a>(
+        &mut self,
+        clause: &'a CompiledClause,
+        cid: ClauseId,
+        bindings: &[BoundSlot<N>],
+        src: SourceBytes<'_>,
+        line_starts: &[Count],
+    ) -> RecordAction<'a, N> {
+        let EvalProjectedHit::Hit(cand) = project(clause, bindings, src, line_starts) else {
+            return RecordAction::Done;
+        };
+        let hit = cand.hit;
+        let hk = HitKey {
+            rule: hit.rule,
+            id: hit.id,
+        };
+        let sk = EvalSpanKey {
+            start: hit.start,
+            end: hit.end,
+        };
+        if matches!(
+            clause.extent,
+            MatchExtent::Exclude(_) | MatchExtent::ExcludeSpan(_)
+        ) {
+            self.excluded.extend([ExcludedKey { hit: hk, span: sk }]);
+            return RecordAction::Done;
+        }
+        if clause.extent == MatchExtent::First {
+            let entry = self.earliest.entry(hk).or_insert(sk);
+            if sk < *entry {
+                *entry = sk;
+            }
+        }
+        match &clause.policy {
+            CompiledPolicy::Unconditional => {
+                self.published.push(cand);
+                RecordAction::Done
+            }
+            CompiledPolicy::Comments(_) => {
+                self.governed.push(GovernedHit {
+                    published: cand,
+                    clause: cid,
+                });
+                RecordAction::Done
+            }
+            CompiledPolicy::AuditComments(_) => {
+                self.audits.push(AuditRequest {
+                    rule: hit.rule,
+                    clause: cid,
+                });
+                RecordAction::Done
+            }
+            CompiledPolicy::SuppressAttributes { owner, .. } => RecordAction::CheckSuppress {
+                policy: &clause.policy,
+                owner: *owner,
+                cand,
+            },
+        }
+    }
+
+    /// Project an exclusion clause hit and record its key in `self.excluded`.
+    pub(super) fn record_excluded(
+        &mut self,
+        clause: &CompiledClause,
+        bindings: &[BoundSlot<N>],
+        src: SourceBytes<'_>,
+        line_starts: &[Count],
+    ) {
+        let EvalProjectedHit::Hit(cand) = project(clause, bindings, src, line_starts) else {
+            return;
+        };
+        let hit = cand.hit;
+        self.excluded.extend([ExcludedKey {
+            hit: HitKey {
+                rule: hit.rule,
+                id: hit.id,
+            },
+            span: EvalSpanKey {
+                start: hit.start,
+                end: hit.end,
+            },
+        }]);
     }
 }

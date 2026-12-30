@@ -4,24 +4,28 @@ use super::constants::{
     BINDING_KIND_CONST, BINDING_KIND_FUNCTION, BINDING_KIND_IMPORT, BINDING_KIND_PARAMETER,
     BINDING_KIND_RECEIVER, BINDING_KIND_RESULT, BINDING_KIND_TYPE, BINDING_KIND_VAR,
 };
+#[cfg(test)]
+use core::cell::Cell;
 use core::cell::RefCell;
 use core::num::NonZeroU32;
 use rustc_hash::FxHashMap;
+use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingAccess, RawComment};
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
-use ryo_language::{ByteSpan, Flag, PointName};
+use ryo_language::{ByteSpan, Flag, Offset, PointName};
 use ryo_parser::{FlatNode, NodeIndex};
 use ryo_parser_go::{GoField, GoLexToken, GoNodeKind, GoOperator, GoParserStorage};
 use std::borrow::Cow;
-
-/// Compact 16-byte flat Go AST node alias borrowed directly from `ryo_parser_go`.
-pub(super) type GoFlatNode = FlatNode<GoNodeKind, GoField>;
 
 /// Disjoint measurement points owned by the pure-Rust Go adapter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TsGoPoint {
     /// Per-worker parser storage allocation.
     Storage,
+    /// Immutable provider capability projection.
+    Capabilities,
+    /// Provider identity digest projection.
+    Identity,
     /// Single-pass Go lexing and flat preorder parsing.
     Parse,
     /// Lazy raw comment table projection.
@@ -38,6 +42,12 @@ impl From<TsGoPoint> for PointName {
             TsGoPoint::Storage => {
                 concat!(module_path!(), stringify!(.), stringify!(storage)).into()
             }
+            TsGoPoint::Capabilities => {
+                concat!(module_path!(), stringify!(.), stringify!(capabilities)).into()
+            }
+            TsGoPoint::Identity => {
+                concat!(module_path!(), stringify!(.), stringify!(identity)).into()
+            }
             TsGoPoint::Parse => concat!(module_path!(), stringify!(.), stringify!(parse)).into(),
             TsGoPoint::Comments => {
                 concat!(module_path!(), stringify!(.), stringify!(comments)).into()
@@ -52,9 +62,60 @@ impl From<TsGoPoint> for PointName {
     }
 }
 
-/// Opaque 4-byte `SyntaxTreeServicePort::Node` handle indexing into `&[GoFlatNode]`.
+/// Opaque 4-byte `SyntaxTreeServicePort::Node` handle indexing into `&[FlatNode<GoNodeKind, GoField>]`.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct GoNode(pub(crate) u32);
+
+/// Dense 0-based symbol ordinal inside [`GoBindingsBuf::symbols`].
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct GoSymbolId(pub(crate) u32);
+
+/// Dense lexical scope identifier (`0` is reserved for file/package root scope).
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct GoScopeId(pub(crate) u32);
+
+/// Lexical nesting depth (`0` for file/package root scope).
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GoScopeDepth(pub(crate) u16);
+
+/// Read or write access count accumulated for one lexical Go symbol.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GoAccessCount(pub(crate) u32);
+
+/// Undo-log watermark saved when entering a nested Go lexical scope.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GoUndoMark(pub(crate) usize);
+
+/// Monotonic cursor inside the pre-lexed Go token slice.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct GoTokenIndex(pub(super) usize);
+
+/// Monotonic cursor inside the lazily materialized raw comments slice.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct GoCommentIndex(pub(super) usize);
+
+/// Test-only counter of scanned scope declaration items proving linear indexing.
+#[cfg(test)]
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct GoScanCount(pub(super) usize);
+
+/// Sparse additional declaration span recorded for a redeclared Go symbol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GoExtraDecl {
+    /// Symbol ordinal of the redeclared binding.
+    pub(crate) sym: GoSymbolId,
+    /// Byte span of the additional declaration site.
+    pub(crate) span: ByteSpan,
+}
 
 /// Reusable worker-local Go parser storage, binding tables, and raw comment scratch retained across files.
 pub(crate) struct TsGoStorage {
@@ -67,46 +128,80 @@ pub(crate) struct TsGoStorage {
 }
 
 /// Borrowed full UTF-8 Go source text aligned with flat node byte offsets.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SourceText<'a>(pub &'a str);
 
 /// Borrowed Go identifier or literal spelling slice.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct IdentSlice<'a>(pub &'a str);
 
+/// Borrowed or owned Go local identifier or decoded string text.
+#[repr(transparent)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct GoLocalName<'a>(pub Cow<'a, str>);
+
 /// Borrowed or owned decoded Go import path text (for example `github.com/pkg/errors`).
+#[repr(transparent)]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct ImportPath<'a>(pub Cow<'a, str>);
 
-/// Owned decoded Go string literal text.
+/// Owned decoded Go string literal or expression shape text.
+#[repr(transparent)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct DecodedString(pub String);
 
+/// Zero-copy borrowed or owned fact bytes returned by node-local literal passes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum GoFactText<'a> {
+    /// Zero-allocation slice borrowed directly from source text.
+    Borrowed(IdentSlice<'a>),
+    /// Owned string built only when decoding escapes or compound expressions.
+    Owned(DecodedString),
+}
+
+impl<'a> From<&'a GoFactText<'a>> for ByteSlice<'a> {
+    #[inline]
+    fn from(value: &'a GoFactText<'a>) -> Self {
+        match value {
+            GoFactText::Borrowed(slice) => ByteSlice::from(slice.0.as_bytes()),
+            GoFactText::Owned(owned) => ByteSlice::from(owned.0.as_bytes()),
+        }
+    }
+}
+
 /// Number of hexadecimal digits to read in a Go escape sequence.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct HexDigits(pub usize);
 
 /// Three octal digits of a Go `\NNN` escape sequence.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct OctalEscape(pub [char; 3]);
 
 /// Decoded single byte from a Go octal escape sequence.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct DecodedByte(pub u8);
 
 /// Decoded Unicode scalar code point from a Go hex/unicode escape sequence.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct EscapedCodePoint(pub u32);
 
 /// Unsigned integer magnitude decoded from a Go integer literal.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct GoIntMagnitude(pub u128);
 
 /// Numeric literal base (`2`, `8`, `10`, or `16`).
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct NumericBase(pub i64);
 
-/// Outcome of looking up one direct child node inside `&[GoFlatNode]`.
+/// Outcome of looking up one direct child node inside `&[FlatNode<GoNodeKind, GoField>]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum NodeSlot {
     /// Matching child node found at preorder index.
@@ -161,9 +256,9 @@ pub(super) enum BindingNodeAction {
 /// Per-file parse outputs passed to `SyntaxTreeViewServicePort::view`.
 pub(super) struct TsGoViewSpec<'ast> {
     /// Borrowed 16-byte flat preorder AST nodes for this file (guaranteed non-empty and validated).
-    pub nodes: &'ast [GoFlatNode],
+    pub nodes: &'ast [FlatNode<GoNodeKind, GoField>],
     /// Validated root `SourceFile` node at index `0`.
-    pub root_node: GoFlatNode,
+    pub root_node: FlatNode<GoNodeKind, GoField>,
     /// Borrowed 1-to-1 preorder parent indices aligned with `nodes`.
     pub parents: &'ast [NodeIndex],
     /// Borrowed 1-to-1 preorder operator tags aligned with `nodes`.
@@ -183,9 +278,9 @@ pub(super) struct TsGoViewSpec<'ast> {
 /// Inputs bundled to construct a borrowed `TsGoTreeService`.
 pub(super) struct TsGoTreeInput<'ast, I> {
     /// Borrowed 16-byte flat preorder AST nodes for this file (guaranteed non-empty and validated).
-    pub nodes: &'ast [GoFlatNode],
+    pub nodes: &'ast [FlatNode<GoNodeKind, GoField>],
     /// Validated root `SourceFile` node at index `0`.
-    pub root_node: GoFlatNode,
+    pub root_node: FlatNode<GoNodeKind, GoField>,
     /// Borrowed 1-to-1 preorder parent indices aligned with `nodes`.
     pub parents: &'ast [NodeIndex],
     /// Borrowed 1-to-1 preorder operator tags aligned with `nodes`.
@@ -218,11 +313,25 @@ pub(super) enum QualifiedParts<'a> {
     Inapplicable,
 }
 
+/// Resolved import path and member pair returned without allocation by `qualified::resolve_qualified`.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum QualifiedTarget<'s, 'a> {
+    /// Qualified import member resolved cleanly without shadowing.
+    Found {
+        /// Borrowed canonical Go import path.
+        import_path: &'s ImportPath<'a>,
+        /// Member or type identifier slice.
+        member: IdentSlice<'a>,
+    },
+    /// Identifier is not an unshadowed import.
+    Absent,
+}
+
 /// Bundled node and file context for resolving one `SyntaxProperty::QualifiedName` query.
 #[derive(Clone, Copy)]
 pub(super) struct QualifiedQuery<'a> {
     /// Flat preorder AST nodes for the file.
-    pub nodes: &'a [GoFlatNode],
+    pub nodes: &'a [FlatNode<GoNodeKind, GoField>],
     /// 1-to-1 preorder parent indices aligned with `nodes`.
     pub parents: &'a [NodeIndex],
     /// 1-to-1 preorder operator tags aligned with `nodes`.
@@ -243,19 +352,19 @@ pub(super) enum ScopeShadows<'a> {
     /// No declaration in this scope shadows any imported package name.
     Clean,
     /// Map from shadowed local identifier -> earliest byte offset at which the binding becomes visible.
-    EarliestByName(FxHashMap<&'a str, u32>),
+    EarliestByName(FxHashMap<IdentSlice<'a>, Offset>),
 }
 
 /// Lazily computed file-level imports paired with per-scope O(1) declaration visibility caches.
 #[derive(Debug)]
 pub(super) struct QualifiedState<'a> {
     /// File-level imported package local name -> canonical import path (excluding shadowed file decls).
-    pub imports: FxHashMap<Cow<'a, str>, ImportPath<'a>>,
-    /// Per-scope visibility cache keyed by preorder node index (`u32`).
-    pub scope_shadows: RefCell<FxHashMap<u32, ScopeShadows<'a>>>,
+    pub imports: FxHashMap<GoLocalName<'a>, ImportPath<'a>>,
+    /// Per-scope visibility cache keyed by scope AST node handle.
+    pub scope_shadows: RefCell<FxHashMap<GoNode, ScopeShadows<'a>>>,
     /// Test-only counter of scanned scope declaration items proving O(N) single-pass indexing.
     #[cfg(test)]
-    pub scanned_items: core::cell::Cell<usize>,
+    pub scanned_items: Cell<GoScanCount>,
 }
 
 /// Compact 4-byte optional index of a shadowed outer symbol (`sym_id + 1`).
@@ -267,13 +376,13 @@ pub(crate) enum ShadowedSymbol {
     Symbol(NonZeroU32),
 }
 
-/// Compact 8-byte resolved occurrence record keyed by identifier `ByteSpan`.
+/// Compact 8-byte resolved occurrence record keyed by identifier node handle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GoOccurrence {
     /// Occurrence resolved to declared symbol `id` with `access`.
     Symbol {
         /// Dense symbol ordinal inside [`GoBindingsBuf::symbols`].
-        id: u32,
+        id: GoSymbolId,
         /// Access mode (`Declaration`, `Read`, `Write`, `ReadWrite`, or `Type`).
         access: BindingAccess,
     },
@@ -291,13 +400,13 @@ pub(crate) struct GoSymbol {
     /// Primary declaration identifier span.
     pub primary: ByteSpan,
     /// Total read and type references resolved to this symbol.
-    pub reads: u32,
+    pub reads: GoAccessCount,
     /// Total write and redeclaration references resolved to this symbol.
-    pub writes: u32,
+    pub writes: GoAccessCount,
     /// Nearest enclosing shadowed outer symbol, if any.
     pub shadowed: ShadowedSymbol,
     /// Lexical nesting depth (`0` for file/package root scope).
-    pub depth: u16,
+    pub depth: GoScopeDepth,
     /// Go declaration category (`import`, `const`, `var`, `type`, `function`, `parameter`, `receiver`, `result`).
     pub kind: GoBindingKind,
     /// Raised when additional redeclaration spans exist in [`GoBindingsBuf::extra_decls`].
@@ -306,18 +415,18 @@ pub(crate) struct GoSymbol {
 
 /// Reusable `'static` worker-local Go lexical binding tables populated lazily per file.
 pub(crate) struct GoBindingsBuf {
-    /// Flat symbol arena indexed by `u32` symbol ordinal.
+    /// Flat symbol arena indexed by `GoSymbolId` ordinal.
     pub(crate) symbols: Vec<GoSymbol>,
     /// O(1) lookup from AST node handle (`GoNode`) to its compact 8-byte resolution and access.
     pub(crate) occurrences: FxHashMap<GoNode, GoOccurrence>,
-    /// O(1) lookup from scope-creating preorder node index (`u32`) to its dense lexical scope id.
-    pub(crate) scope_by_node: FxHashMap<u32, u32>,
-    /// Sparse additional declaration spans `(sym_id, decl_span)` for redeclared symbols.
-    pub(crate) extra_decls: Vec<(u32, ByteSpan)>,
+    /// O(1) lookup from scope-creating preorder node handle to its dense lexical scope id.
+    pub(crate) scope_by_node: FxHashMap<GoNode, GoScopeId>,
+    /// Sparse additional declaration spans for redeclared symbols.
+    pub(crate) extra_decls: Vec<GoExtraDecl>,
     /// Reusable stack of active lexical scope ids during traversal.
-    pub(crate) scope_stack: Vec<u32>,
+    pub(crate) scope_stack: Vec<GoScopeId>,
     /// Reusable undo-log watermarks per nested lexical scope during traversal.
-    pub(crate) undo_marks: Vec<usize>,
+    pub(crate) undo_marks: Vec<GoUndoMark>,
     /// Raised if any unbound user identifier reference was recorded during traversal.
     pub(crate) has_unbound: Flag,
 }
@@ -326,7 +435,7 @@ pub(crate) struct GoBindingsBuf {
 pub(super) enum BindingsScratch<'ast> {
     /// Reusable worker buffer available to populate on first binding query.
     Available(&'ast mut GoBindingsBuf),
-    /// Buffer has been populated and frozen into `TsGoTreeService::bindings`.
+    /// Buffer has been populated and frozen into `GoTreeReader::bindings`.
     Taken,
 }
 
@@ -334,7 +443,7 @@ pub(super) enum BindingsScratch<'ast> {
 pub(super) enum CommentScratch<'ast> {
     /// Reusable worker buffer available to populate on first comment query.
     Available(&'ast mut Vec<RawComment>),
-    /// Buffer has been populated and frozen into `TsGoTreeService::comments`.
+    /// Buffer has been populated and frozen into `GoTreeReader::comments`.
     Taken,
 }
 

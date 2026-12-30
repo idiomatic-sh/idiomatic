@@ -1,0 +1,49 @@
+format = 1
+corpus = "Stage-2 comparison compilation and relation execution contract"
+corpus_revision = "8ce7c3a95a223201921df37282685ce475518d36"
+engine_revision = "8ce7c3a95a223201921df37282685ce475518d36"
+workload = "Stage-2 comparison plan compilation and single-relation execution over a frozen fixture."
+producer = "Deterministic synthetic relation fixture."
+
+[[files]]
+path = "input.txt"
+roles = ["input"]
+sha256 = "b6a98d9ce9a2d9149288fa3df42d377c3e42737afdcdaf714e33c0a100b51060"
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+
+[components]
+"operators.compare" = "src/compare/service.rs"
+"operators.compare.compare_compiler" = "src/compare/concepts/compare_compiler/service.rs"
+"operators.compare.compare_executor" = "src/compare/concepts/compare_executor/service.rs"
+
+[operations]
+"operators.compare" = 1
+"operators.compare.compare_compiler" = 1
+"operators.compare.compare_executor" = 1
+
+[expected_outputs]
+"operators.compare" = ["hit-count"]
+"operators.compare.compare_compiler" = ["clause-count"]
+"operators.compare.compare_executor" = ["hit-count"]
+
+[[points]]
+operation = "operators.compare"
+point = "ryo_operators::compare::service"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "operators.compare.compare_compiler"
+point = "ryo_operators::compare::concepts::compare_compiler::service"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "operators.compare.compare_executor"
+point = "ryo_operators::compare::concepts::compare_executor::service"
+calls = 1
+counts = {}

@@ -1,33 +1,59 @@
 //! Canonical structural expression and command key (`SyntaxProperty::ExpressionKey`) for flat Bash ASTs.
 
+use super::super::constants::EXPR_KEY_NODE_OPEN;
 use super::super::schemas;
-use super::super::types::{BashNode, FactMiss, FlatBashNode, FlatToken, OptionalIdx, SourceText};
+use super::super::types::{
+    BashBytePos, BashNode, FactMiss, FlatBashNode, FlatToken, NodeIdx, OptionalIdx, OwnedText,
+    SourceText, TokenIdx,
+};
 use crate::domain::labels::types::Field;
 use crate::domain::nodes::types::Node;
-use core::cell::RefCell;
 use core::fmt::{Arguments, Write as _};
 use ryo_language::Flag;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_language::walk::concepts::syntax_tree::schema::{FactBytesMatch, TokenSignificance};
+use ryo_language::walk::concepts::syntax_tree::schema::TokenSignificance;
 
-/// Maximum retained byte capacity for the per-file `ExpressionKey` scratch buffer.
-const EXPR_KEY_SCRATCH_CAP: usize = 4_096_usize;
+/// Shared traversal context for one compound node's child/gap emission.
+#[derive(Clone, Copy)]
+struct CompoundCursor {
+    /// Owning compound node's exclusive byte end.
+    node_end: BashBytePos,
+    /// Owning compound node's exclusive preorder subtree end.
+    subtree_end: NodeIdx,
+    /// Next direct child preorder index.
+    child_idx: NodeIdx,
+    /// Monotonic token cursor.
+    tok_idx: TokenIdx,
+}
 
-/// One pending work item for iterative canonical Bash key serialization.
+/// One pending work item for single-loop iterative canonical Bash key serialization.
 enum CanonicalStep {
     /// Serialize a flat AST node.
     Node(BashNode),
-    /// Emit a named field prefix before the next AST child.
-    AstChildPrefix {
-        /// Incoming grammar field role.
-        field: Field,
+    /// Emit direct tokens and direct AST children in source order.
+    Children {
+        /// Owning compound cursor.
+        cur: CompoundCursor,
+        /// Byte offset of previously emitted region.
+        prev_end: BashBytePos,
     },
-    /// Emit a non-trivia leaf token slice.
-    Token {
-        /// Inclusive start byte offset.
-        start: u32,
-        /// Exclusive end byte offset.
-        end: u32,
+    /// Emit direct significant tokens in `[gap_start, gap_end)`.
+    Gap {
+        /// Owning compound cursor.
+        cur: CompoundCursor,
+        /// Inclusive gap start.
+        gap_start: BashBytePos,
+        /// Exclusive gap end.
+        gap_end: BashBytePos,
+        /// Whether this is the trailing gap of the compound node.
+        is_trailing: Flag,
+    },
+    /// Skip direct tokens covered by child up to `limit`.
+    SkipTokens {
+        /// Owning compound cursor.
+        cur: CompoundCursor,
+        /// Exclusive byte offset to skip past.
+        limit: BashBytePos,
     },
     /// Emit the closing `)` of a compound `N(...)` node.
     CloseParen,
@@ -42,162 +68,173 @@ struct CanonicalWriter<'ast, 'out> {
     /// Source text for leaf/token spelling slices.
     source: SourceText<'ast>,
     /// Output canonical key buffer.
-    out: &'out mut String,
+    out: &'out mut OwnedText,
     /// Explicit worklist stack.
     stack: Vec<CanonicalStep>,
 }
 
-impl<'ast, 'out> CanonicalWriter<'ast, 'out> {
-    /// Construct a pre-sized writer ready to serialize one Bash AST node into `out`.
-    fn new(
-        nodes: &'ast [FlatBashNode],
-        tokens: &'ast [FlatToken],
-        source: SourceText<'ast>,
-        out: &'out mut String,
-    ) -> Self {
-        Self {
-            nodes,
-            tokens,
-            source,
-            out,
-            stack: Vec::with_capacity(32_usize),
-        }
-    }
-
+impl CanonicalWriter<'_, '_> {
     /// Append formatted text into `self.out` (infallible on `String`).
     fn append_fmt(&mut self, args: Arguments<'_>) {
-        if let Err(err) = self.out.write_fmt(args) {
+        if let Err(err) = self.out.0.write_fmt(args) {
             debug_assert!(!err.to_string().is_empty(), "String fmt::Write never fails");
         }
     }
 
-    /// Push all significant tokens inside `[gap_start, gap_end)` onto `self.stack`.
-    fn push_gap_tokens(&mut self, tok_idx: &mut usize, gap_start: u32, gap_end: u32) {
-        while let Some(&tok) = self.tokens.get(*tok_idx) {
-            if tok.start >= gap_end {
-                break;
-            }
-            *tok_idx = tok_idx.saturating_add(1_usize);
-            if tok.start < gap_start || tok.end > gap_end {
-                continue;
-            }
-            if tok.significance == TokenSignificance::Significant {
-                self.stack.push(CanonicalStep::Token {
-                    start: tok.start,
-                    end: tok.end,
+    /// Process one `CanonicalStep::Node`.
+    fn step_node(&mut self, node: BashNode) {
+        let flat = schemas::require_node(self.nodes, node);
+        if flat.kind == Node::ParenthesizedExpression
+            && let OptionalIdx::At(inner) = schemas::single_child(self.nodes, node)
+        {
+            self.stack.push(CanonicalStep::Node(BashNode(inner.0)));
+            return;
+        }
+        let has_children = node
+            .0
+            .checked_add(1_u32)
+            .is_some_and(|first| first < flat.subtree_end.0);
+        let kind_name: &'static str = flat.kind.into();
+        if schemas::is_leaf(flat.kind) == Flag::Raised || !has_children {
+            let text = schemas::flat_text(flat, self.source);
+            self.append_fmt(format_args!("L({kind_name}:{}:{})", text.0.len(), text.0));
+            return;
+        }
+        self.out.0.push_str(EXPR_KEY_NODE_OPEN);
+        self.out.0.push_str(kind_name);
+        self.stack.push(CanonicalStep::CloseParen);
+        let tok_idx = TokenIdx(self.tokens.partition_point(|tok| tok.start < flat.start));
+        if let Some(first_child) = node.0.checked_add(1_u32) {
+            self.stack.push(CanonicalStep::Children {
+                cur: CompoundCursor {
+                    node_end: flat.end,
+                    subtree_end: flat.subtree_end,
+                    child_idx: NodeIdx(first_child),
+                    tok_idx,
+                },
+                prev_end: flat.start,
+            });
+        }
+    }
+
+    /// Process one `CanonicalStep::Children`.
+    fn step_children(&mut self, cur: CompoundCursor, prev_end: BashBytePos) {
+        if cur.child_idx >= cur.subtree_end {
+            if cur.node_end > prev_end {
+                self.stack.push(CanonicalStep::Gap {
+                    cur,
+                    gap_start: prev_end,
+                    gap_end: cur.node_end,
+                    is_trailing: Flag::Raised,
                 });
             }
-        }
-    }
-
-    /// Push serialization steps for every direct token and child of `node` in reverse order.
-    fn push_node_children(&mut self, node: BashNode, flat: FlatBashNode) {
-        self.stack.push(CanonicalStep::CloseParen);
-        let base = self.stack.len();
-        let mut tok_idx = self.tokens.partition_point(|tok| tok.start < flat.start);
-        let mut prev_end = flat.start;
-        let Some(mut child_idx) = node.0.checked_add(1_u32) else {
             return;
-        };
-        while child_idx < flat.subtree_end {
-            let cflat = schemas::require_node(self.nodes, BashNode(child_idx));
-            if cflat.start > prev_end {
-                self.push_gap_tokens(&mut tok_idx, prev_end, cflat.start);
-            }
-            while let Some(&tok) = self.tokens.get(tok_idx) {
-                if tok.start >= cflat.end {
-                    break;
-                }
-                tok_idx = tok_idx.saturating_add(1_usize);
-            }
-            self.stack
-                .push(CanonicalStep::AstChildPrefix { field: cflat.field });
-            self.stack.push(CanonicalStep::Node(BashNode(child_idx)));
-            prev_end = prev_end.max(cflat.end);
-            child_idx = cflat.subtree_end;
         }
-        if flat.end > prev_end {
-            self.push_gap_tokens(&mut tok_idx, prev_end, flat.end);
+        let cflat = schemas::require_node(self.nodes, BashNode(cur.child_idx.0));
+        if cflat.start > prev_end {
+            self.stack.push(CanonicalStep::Gap {
+                cur,
+                gap_start: prev_end,
+                gap_end: cflat.start,
+                is_trailing: Flag::Lowered,
+            });
+            return;
         }
-        if let Some(pushed) = self.stack.get_mut(base..) {
-            pushed.reverse();
+        self.out.0.push(',');
+        if cflat.field != Field::None {
+            let name: &'static str = cflat.field.into();
+            self.out.0.push_str(name);
+            self.out.0.push('=');
         }
+        let mut next_cur = cur;
+        next_cur.child_idx = cflat.subtree_end;
+        self.stack.push(CanonicalStep::SkipTokens {
+            cur: next_cur,
+            limit: prev_end.max(cflat.end),
+        });
+        self.stack
+            .push(CanonicalStep::Node(BashNode(cur.child_idx.0)));
     }
 
-    /// Write a canonical structural representation of `root`, ignoring comments and whitespace.
+    /// Write a canonical structural representation of `root` in a single flat worklist loop.
     fn write_canonical(&mut self, root: BashNode) {
         self.stack.push(CanonicalStep::Node(root));
         while let Some(step) = self.stack.pop() {
             match step {
-                CanonicalStep::CloseParen => self.out.push(')'),
-                CanonicalStep::AstChildPrefix { field } => {
-                    self.out.push(',');
-                    if field != Field::None {
-                        let name: &'static str = field.into();
-                        self.out.push_str(name);
-                        self.out.push('=');
-                    }
-                }
-                CanonicalStep::Token { start, end } => {
-                    let text = schemas::span_text(start, end, self.source);
-                    self.append_fmt(format_args!(",T({}:{text})", text.len()));
-                }
-                CanonicalStep::Node(node) => {
-                    let flat = schemas::require_node(self.nodes, node);
-                    if flat.kind == Node::ParenthesizedExpression
-                        && let OptionalIdx::At(inner) = schemas::single_child(self.nodes, node)
+                CanonicalStep::CloseParen => self.out.0.push(')'),
+                CanonicalStep::Node(node) => self.step_node(node),
+                CanonicalStep::Children { cur, prev_end } => self.step_children(cur, prev_end),
+                CanonicalStep::Gap {
+                    mut cur,
+                    gap_start,
+                    gap_end,
+                    is_trailing,
+                } => {
+                    if let Some(&tok) = self.tokens.get(cur.tok_idx.0)
+                        && tok.start < gap_end
                     {
-                        self.stack.push(CanonicalStep::Node(BashNode(inner)));
-                        continue;
+                        cur.tok_idx.0 = cur.tok_idx.0.saturating_add(1_usize);
+                        if tok.start >= gap_start
+                            && tok.end <= gap_end
+                            && tok.significance == TokenSignificance::Significant
+                        {
+                            let text = schemas::span_text(tok.start, tok.end, self.source);
+                            self.append_fmt(format_args!(",T({}:{})", text.0.len(), text.0));
+                        }
+                        self.stack.push(CanonicalStep::Gap {
+                            cur,
+                            gap_start,
+                            gap_end,
+                            is_trailing,
+                        });
+                    } else if is_trailing == Flag::Lowered {
+                        self.stack.push(CanonicalStep::Children {
+                            cur,
+                            prev_end: gap_end,
+                        });
+                    } else {
+                        // Trailing gap finished.
                     }
-                    let has_children = node
-                        .0
-                        .checked_add(1_u32)
-                        .is_some_and(|first| first < flat.subtree_end);
-                    let kind_name: &'static str = flat.kind.into();
-                    if schemas::is_leaf(flat.kind) == Flag::Raised || !has_children {
-                        let text = schemas::flat_text(flat, self.source);
-                        self.append_fmt(format_args!("L({kind_name}:{}:{text})", text.len()));
-                        continue;
+                }
+                CanonicalStep::SkipTokens { mut cur, limit } => {
+                    if let Some(&tok) = self.tokens.get(cur.tok_idx.0)
+                        && tok.start < limit
+                    {
+                        cur.tok_idx.0 = cur.tok_idx.0.saturating_add(1_usize);
+                        self.stack.push(CanonicalStep::SkipTokens { cur, limit });
+                    } else {
+                        self.stack.push(CanonicalStep::Children {
+                            cur,
+                            prev_end: limit,
+                        });
                     }
-                    self.out.push_str("N(");
-                    self.out.push_str(kind_name);
-                    self.push_node_children(node, flat);
                 }
             }
         }
     }
 }
 
-/// Zero-alloc `with_fact_bytes` path for `SyntaxProperty::ExpressionKey` using a reusable scratch buffer.
-pub(in super::super) fn with_expression_key_bytes<R>(
+/// Write canonical `ExpressionKey` into reusable `out` without heap churn; returns `Flag::Raised` if valid.
+pub(in super::super) fn write_expression_key(
     nodes: &[FlatBashNode],
     tokens: &[FlatToken],
     node: BashNode,
     source: SourceText<'_>,
-    scratch: &RefCell<String>,
-    mut inspect: impl FnMut(&[u8]) -> R,
-) -> FactBytesMatch<R> {
+    out: &mut OwnedText,
+) -> Flag {
     if schemas::u32_to_usize(node.0) >= nodes.len() {
-        return FactBytesMatch::Absent;
+        return Flag::Lowered;
     }
-    let mut buf = {
-        let mut slot = scratch.borrow_mut();
-        core::mem::take(&mut *slot)
+    out.0.clear();
+    let mut writer = CanonicalWriter {
+        nodes,
+        tokens,
+        source,
+        out,
+        stack: Vec::with_capacity(32_usize),
     };
-    buf.clear();
-    let mut writer = CanonicalWriter::new(nodes, tokens, source, &mut buf);
     writer.write_canonical(node);
-    let outcome = FactBytesMatch::Found(inspect(buf.as_bytes()));
-    if buf.capacity() > EXPR_KEY_SCRATCH_CAP {
-        buf.clear();
-        buf.shrink_to(EXPR_KEY_SCRATCH_CAP);
-    }
-    let mut slot = scratch.borrow_mut();
-    if buf.capacity() >= slot.capacity() {
-        *slot = buf;
-    }
-    outcome
+    Flag::Raised
 }
 
 /// Compute `SyntaxProperty::ExpressionKey` for any flat Bash AST node.
@@ -207,11 +244,9 @@ pub(super) fn expression_key(
     node: BashNode,
     source: SourceText<'_>,
 ) -> Result<SyntaxValue, FactMiss> {
-    if schemas::u32_to_usize(node.0) >= nodes.len() {
+    let mut out = OwnedText(String::with_capacity(64_usize));
+    if write_expression_key(nodes, tokens, node, source, &mut out) == Flag::Lowered {
         return Err(FactMiss::Inapplicable);
     }
-    let mut out = String::with_capacity(64_usize);
-    let mut writer = CanonicalWriter::new(nodes, tokens, source, &mut out);
-    writer.write_canonical(node);
-    Ok(SyntaxValue::Text(out.into()))
+    Ok(SyntaxValue::Text(out.0.into()))
 }

@@ -10,15 +10,19 @@ use ryo_query::inbound::use_cases::query::types::RecordedProfile;
 /// Execute a profiled single-file batch through the query workflow.
 #[cucumber::when("a batch of source files is queried with profiling enabled")]
 fn query_profiled_batch(world: &mut Behavior) {
-    world.verdict =
-        Some(runtime::workflow_with(Off).and_then(|wf| wf.query(runtime::profiled_request())));
+    world.verdict = Some(runtime::workflow_with(Off).and_then(|wf| {
+        let pack = runtime::compile_stub_pack(&wf)?;
+        wf.query(runtime::profiled_request(pack))
+    }));
 }
 
 /// Execute an empty file batch through the query workflow.
 #[cucumber::when("an empty batch of source files is queried")]
 fn query_empty_batch(world: &mut Behavior) {
-    world.verdict =
-        Some(runtime::workflow_with(Off).and_then(|wf| wf.query(runtime::empty_request())));
+    world.verdict = Some(runtime::workflow_with(Off).and_then(|wf| {
+        let pack = runtime::compile_stub_pack(&wf)?;
+        wf.query(runtime::empty_request(pack))
+    }));
 }
 
 /// Verify findings and recorded profile counts on the profiled batch report.

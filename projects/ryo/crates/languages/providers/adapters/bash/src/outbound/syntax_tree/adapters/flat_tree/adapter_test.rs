@@ -1,7 +1,9 @@
 //! O(1) `semantic_edge`, shared `LexicalScopeServicePort`, and parser correctness tests for `flat_tree`.
 
-use super::schemas;
-use super::types::{CommentSpan, FlatBashNode, FlatToken, OpToken, SourceText};
+use super::passes::{facts, flatten};
+use super::types::{
+    BashBytePos, CommentSpan, FlatBashNode, FlatToken, NodeIdx, OpToken, SourceText,
+};
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::labels::types::Field;
@@ -11,18 +13,21 @@ use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use crate::outbound::syntax_tree::types::BashSessionState;
 use crate::settings::Settings;
+use ryo_language::RawNameNormalization;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingAccess, SyntaxValue};
-use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, SyntaxTreeServicePort,
-};
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     NodeLookup, SemanticEdge, SiblingEdges, TokenSelection,
 };
-use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    SyntaxTreeProviderServicePort as _, SyntaxTreeSessionServicePort as _,
+};
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
@@ -31,19 +36,16 @@ use std::thread::Builder as ThreadBuilder;
 use strum::IntoEnumIterator as _;
 
 struct NoopLexicalWalk;
-
 impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
     fn from(_: (&'a mut C, &'a L)) -> Self {
         Self
     }
 }
-
 impl TreeWalkServicePort for NoopLexicalWalk {
     fn run(&mut self) -> Result<(), WalkError> {
         Ok(())
     }
 }
-
 macro_rules! impl_tree_consumer {
     ($consumer:ty, $walk:ident) => {
         impl<'a, T> From<(&'a mut $consumer, &'a T)> for $walk<'a, T> {
@@ -65,14 +67,12 @@ macro_rules! impl_tree_consumer {
         }
     };
 }
-
 #[derive(Default)]
 struct EdgeConsumer {
     var_decls: usize,
     shadows: usize,
     func_decls: usize,
 }
-
 struct EdgeWalk<'a, T>(&'a mut EdgeConsumer, &'a T);
 impl_tree_consumer!(EdgeConsumer, EdgeWalk);
 
@@ -89,8 +89,8 @@ where
         let mut children = Vec::new();
 
         while let Some(node) = stack.pop() {
-            let facts = self.1.node(node);
-            if facts.kind == var_kind {
+            let node_facts = self.1.node(node);
+            if node_facts.kind == var_kind {
                 let name = self.1.fact(node, SyntaxProperty::StaticName)?;
                 let access = self.1.fact(node, SyntaxProperty::BindingAccess)?;
                 if name == SyntaxValue::Text("x".into())
@@ -120,7 +120,7 @@ where
                         self.0.shadows += 1;
                     }
                 }
-            } else if facts.kind == word_kind {
+            } else if node_facts.kind == word_kind {
                 let name = self.1.fact(node, SyntaxProperty::StaticName)?;
                 let access = self.1.fact(node, SyntaxProperty::BindingAccess)?;
                 if name == SyntaxValue::Text("greet".into())
@@ -155,7 +155,7 @@ where
     P: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort,
 {
-    let mut session = P::Session::from((adapter, consumer, storage));
+    let mut session = P::Session::from((adapter, BashSessionState { consumer, storage }));
     session.open_tree(file, source)
 }
 
@@ -199,21 +199,6 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for WsPresenceWalk<'_, T> {
     }
 }
 
-fn open_with_tokens<P, C>(
-    adapter: &P,
-    consumer: &mut C,
-    storage: &mut P::Storage,
-    file: NameText<'_>,
-    source: ByteSlice<'_>,
-) -> Result<SyntaxAcceptance, WalkError>
-where
-    P: SyntaxTreeOutboundPort,
-    C: TreeConsumerServicePort,
-{
-    let mut session = P::Session::from((adapter, consumer, storage));
-    session.open_tree(file, source)
-}
-
 fn run_whitespace_presence_mask() -> Result<Value, Failure> {
     let adapter = super::factory::new(
         Settings::latest(),
@@ -224,7 +209,7 @@ fn run_whitespace_presence_mask() -> Result<Value, Failure> {
     let mut storage = adapter.storage();
     let mut tight = WsPresenceConsumer(Flag::Raised);
     assert_eq!(
-        open_with_tokens(
+        open_outbound(
             &adapter,
             &mut tight,
             &mut storage,
@@ -236,7 +221,7 @@ fn run_whitespace_presence_mask() -> Result<Value, Failure> {
     assert_eq!(tight.0, Flag::Lowered);
     let mut spaced = WsPresenceConsumer(Flag::Lowered);
     assert_eq!(
-        open_with_tokens(
+        open_outbound(
             &adapter,
             &mut spaced,
             &mut storage,
@@ -249,48 +234,13 @@ fn run_whitespace_presence_mask() -> Result<Value, Failure> {
     Ok("ws_ok")
 }
 
-const CASES: &[Case<Input, Value, Failure>] = &[
-    Case {
-        name: CaseName("semantic_edges_resolve_declarations_and_shadowing_in_bash"),
-        word: Word::Succeeds,
-        input: || run_semantic_edges,
-        expect: Expect::Value("edges_ok"),
-    },
-    Case {
-        name: CaseName("whitespace_token_presence_tracks_actual_gaps_in_bash"),
-        word: Word::Succeeds,
-        input: || run_whitespace_presence_mask,
-        expect: Expect::Value("ws_ok"),
-    },
-];
-
-fn subject(run: Input) -> Result<Value, Failure> {
-    run()
-}
-
-#[test]
-fn succeeds() {
-    let adapter = super::factory::new(
-        Settings::latest(),
-        QuietKit,
-        node_factory::new(QuietKit),
-        lexical_scope_factory::new,
-    );
-    crate::outbound::syntax_tree::fixtures::contract::check(&adapter);
-    cases::run(CASES, Word::Succeeds, subject);
-}
-
-#[test]
-fn capabilities_declare_verbatim_or_backslash_escaped_static_names() {
-    use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-        RawNameNormalization, SyntaxTreeProviderServicePort as _,
-    };
-
+fn run_capabilities_raw_name_norm() -> Result<Value, Failure> {
     let provider = crate::factory::new(QuietKit, Settings::latest());
     assert_eq!(
         provider.capabilities().static_name_raw_bytes,
         RawNameNormalization::VerbatimOrBackslashEscaped
     );
+    Ok("caps_raw_ok")
 }
 
 struct NoopConsumer(usize);
@@ -299,15 +249,14 @@ impl_tree_consumer!(NoopConsumer, NoopWalk);
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for NoopWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
-        let facts = self.1.node(self.1.root());
-        assert_eq!(facts.kind.0, 0_u16);
+        let node_facts = self.1.node(self.1.root());
+        assert_eq!(node_facts.kind.0, 0_u16);
         self.0.0 = self.0.0.saturating_add(1_usize);
         Ok(())
     }
 }
 
-#[test]
-fn stack_safe_128kib_deep_nesting_250_and_1000() {
+fn run_stack_safe_deep_nesting() -> Result<Value, Failure> {
     let handle = ThreadBuilder::new()
         .name(String::from("bash-128kib-stack"))
         .stack_size(128_usize * 1024_usize)
@@ -320,7 +269,6 @@ fn stack_safe_128kib_deep_nesting_250_and_1000() {
             );
             let mut storage = adapter.storage();
             let mut consumer = NoopConsumer(0_usize);
-
             for depth in [250_usize, 1000_usize] {
                 let cases = [
                     (
@@ -361,9 +309,13 @@ fn stack_safe_128kib_deep_nesting_250_and_1000() {
             }
         });
     match handle {
-        Ok(join) => assert!(join.join().is_ok(), "128 KiB thread panicked"),
+        Ok(join) => match join.join() {
+            Ok(()) => {}
+            Err(payload) => panic!("128 KiB thread panicked: {payload:?}"),
+        },
         Err(err) => panic!("failed to spawn 128 KiB stack thread: {err}"),
     }
+    Ok("stack_ok")
 }
 
 struct HeredocInspectConsumer {
@@ -522,8 +474,7 @@ const DEFERRED_HEREDOC_CASES: &[HeredocCase] = &[
     },
 ];
 
-#[test]
-fn deferred_heredocs_in_pipelines_lists_and_compounds_validate_and_preserve_tokens() {
+fn run_deferred_heredocs() -> Result<Value, Failure> {
     let adapter = super::factory::new(
         Settings::latest(),
         QuietKit,
@@ -569,46 +520,46 @@ fn deferred_heredocs_in_pipelines_lists_and_compounds_validate_and_preserve_toke
             case.name
         );
     }
+    Ok("heredocs_ok")
 }
 
-#[test]
-fn validate_flat_tree_still_rejects_overlapping_non_heredoc_siblings() {
+fn run_rejects_overlapping_non_heredoc_siblings() -> Result<Value, Failure> {
     let overlapping = vec![
         FlatBashNode {
-            start: 0_u32,
-            end: 12_u32,
-            subtree_end: 4_u32,
-            parent: 0_u32,
+            start: BashBytePos(0_u32),
+            end: BashBytePos(12_u32),
+            subtree_end: NodeIdx(4_u32),
+            parent: NodeIdx(0_u32),
             kind: Node::Program,
             field: Field::None,
             edges: SiblingEdges::Neither,
             op: OpToken::Absent,
         },
         FlatBashNode {
-            start: 0_u32,
-            end: 12_u32,
-            subtree_end: 4_u32,
-            parent: 0_u32,
+            start: BashBytePos(0_u32),
+            end: BashBytePos(12_u32),
+            subtree_end: NodeIdx(4_u32),
+            parent: NodeIdx(0_u32),
             kind: Node::Pipeline,
             field: Field::None,
             edges: SiblingEdges::Neither,
             op: OpToken::Absent,
         },
         FlatBashNode {
-            start: 0_u32,
-            end: 8_u32,
-            subtree_end: 3_u32,
-            parent: 1_u32,
+            start: BashBytePos(0_u32),
+            end: BashBytePos(8_u32),
+            subtree_end: NodeIdx(3_u32),
+            parent: NodeIdx(1_u32),
             kind: Node::Word,
             field: Field::None,
             edges: SiblingEdges::NoPrev,
             op: OpToken::Absent,
         },
         FlatBashNode {
-            start: 5_u32,
-            end: 12_u32,
-            subtree_end: 4_u32,
-            parent: 1_u32,
+            start: BashBytePos(5_u32),
+            end: BashBytePos(12_u32),
+            subtree_end: NodeIdx(4_u32),
+            parent: NodeIdx(1_u32),
             kind: Node::Word,
             field: Field::None,
             edges: SiblingEdges::NoNext,
@@ -618,10 +569,11 @@ fn validate_flat_tree_still_rejects_overlapping_non_heredoc_siblings() {
     let tokens: &[FlatToken] = &[];
     let comments: &[CommentSpan] = &[];
     assert_eq!(
-        schemas::validate_flat_tree(&overlapping, tokens, comments, SourceText("echo | other")),
+        flatten::validate_flat_tree(&overlapping, tokens, comments, SourceText("echo | other")),
         Err(WalkError::Library),
         "non-heredoc overlapping siblings must still fail loudly with WalkError::Library"
     );
+    Ok("overlap_rejected")
 }
 
 struct CapabilityAuditConsumer {
@@ -636,7 +588,7 @@ impl_tree_consumer!(CapabilityAuditConsumer, CapabilityAuditWalk);
 
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for CapabilityAuditWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
-        let caps = super::passes::facts::capabilities();
+        let caps = facts::capabilities();
         let root = self.1.root();
         let mut leaf_pair = None;
         let mut stack = vec![root];
@@ -662,8 +614,8 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for CapabilityAuditWalk<'_, T
             return Err(WalkError::Library);
         };
         for prop in SyntaxProperty::iter() {
-            let is_supported = caps.supported_properties.with(prop) == caps.supported_properties;
-            let is_token_supported = caps.token_properties.with(prop) == caps.token_properties;
+            let is_supported = (caps.supported_properties | prop) == caps.supported_properties;
+            let is_token_supported = (caps.token_properties | prop) == caps.token_properties;
             if is_token_supported {
                 assert!(
                     is_supported,
@@ -671,7 +623,17 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for CapabilityAuditWalk<'_, T
                 );
             }
             match self.1.fact(owner, prop) {
-                Ok(_) => {
+                Ok(
+                    SyntaxValue::Absent
+                    | SyntaxValue::Number(_)
+                    | SyntaxValue::Text(_)
+                    | SyntaxValue::PatternStatus(_)
+                    | SyntaxValue::BindingState(_)
+                    | SyntaxValue::BindingAccess(_)
+                    | SyntaxValue::Expression(_)
+                    | SyntaxValue::FloatOrder { .. }
+                    | SyntaxValue::Items(_),
+                ) => {
                     assert!(
                         is_supported,
                         "unsupported property {prop:?} unexpectedly returned Ok from fact()"
@@ -688,7 +650,17 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for CapabilityAuditWalk<'_, T
                 Err(other) => return Err(other),
             }
             match self.1.token_fact(owner, tok, prop) {
-                Ok(_) => {
+                Ok(
+                    SyntaxValue::Absent
+                    | SyntaxValue::Number(_)
+                    | SyntaxValue::Text(_)
+                    | SyntaxValue::PatternStatus(_)
+                    | SyntaxValue::BindingState(_)
+                    | SyntaxValue::BindingAccess(_)
+                    | SyntaxValue::Expression(_)
+                    | SyntaxValue::FloatOrder { .. }
+                    | SyntaxValue::Items(_),
+                ) => {
                     assert!(
                         is_token_supported,
                         "unsupported token property {prop:?} unexpectedly returned Ok from token_fact()"
@@ -711,8 +683,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for CapabilityAuditWalk<'_, T
     }
 }
 
-#[test]
-fn f10_capabilities_exhaustive_self_consistency_across_all_syntax_properties() {
+fn run_capabilities_exhaustive_consistency() -> Result<Value, Failure> {
     let adapter = super::factory::new(
         Settings::latest(),
         QuietKit,
@@ -743,4 +714,66 @@ fn f10_capabilities_exhaustive_self_consistency_across_all_syntax_properties() {
     );
     assert_eq!(consumer.supported_ok, 21_usize);
     assert_eq!(consumer.token_supported_ok, 9_usize);
+    Ok("caps_audit_ok")
+}
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("semantic_edges_resolve_declarations_and_shadowing_in_bash"),
+        word: Word::Succeeds,
+        input: || run_semantic_edges,
+        expect: Expect::Value("edges_ok"),
+    },
+    Case {
+        name: CaseName("whitespace_token_presence_tracks_actual_gaps_in_bash"),
+        word: Word::Succeeds,
+        input: || run_whitespace_presence_mask,
+        expect: Expect::Value("ws_ok"),
+    },
+    Case {
+        name: CaseName("capabilities_declare_verbatim_or_backslash_escaped_static_names"),
+        word: Word::Succeeds,
+        input: || run_capabilities_raw_name_norm,
+        expect: Expect::Value("caps_raw_ok"),
+    },
+    Case {
+        name: CaseName("stack_safe_128kib_deep_nesting_250_and_1000"),
+        word: Word::Succeeds,
+        input: || run_stack_safe_deep_nesting,
+        expect: Expect::Value("stack_ok"),
+    },
+    Case {
+        name: CaseName("deferred_heredocs_validate_and_preserve_tokens"),
+        word: Word::Succeeds,
+        input: || run_deferred_heredocs,
+        expect: Expect::Value("heredocs_ok"),
+    },
+    Case {
+        name: CaseName("validate_flat_tree_rejects_overlapping_non_heredoc_siblings"),
+        word: Word::Succeeds,
+        input: || run_rejects_overlapping_non_heredoc_siblings,
+        expect: Expect::Value("overlap_rejected"),
+    },
+    Case {
+        name: CaseName("capabilities_exhaustive_consistency_across_all_syntax_properties"),
+        word: Word::Succeeds,
+        input: || run_capabilities_exhaustive_consistency,
+        expect: Expect::Value("caps_audit_ok"),
+    },
+];
+
+fn subject(run: Input) -> Result<Value, Failure> {
+    run()
+}
+
+#[test]
+fn succeeds() {
+    let adapter = super::factory::new(
+        Settings::latest(),
+        QuietKit,
+        node_factory::new(QuietKit),
+        lexical_scope_factory::new,
+    );
+    crate::outbound::syntax_tree::fixtures::contract::check(&adapter);
+    cases::run(CASES, Word::Succeeds, subject);
 }

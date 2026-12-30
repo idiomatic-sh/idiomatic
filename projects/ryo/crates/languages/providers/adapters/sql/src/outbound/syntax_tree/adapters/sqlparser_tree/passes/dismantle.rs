@@ -5,43 +5,16 @@
 //! recurses linearly with AST depth. Dismantling owned statements via an explicit heap worklist
 //! ensures destruction runs in O(1) native stack space.
 
+use super::dismantle_item::DismantleItem;
 use super::{dismantle_expr, dismantle_stmt, dismantle_type};
 use sqlparser::ast::{
-    DataType, Expr, ExprWithAlias, Function, FunctionArg, FunctionArgExpr, FunctionArgumentClause,
+    Expr, ExprWithAlias, Function, FunctionArg, FunctionArgExpr, FunctionArgumentClause,
     FunctionArguments, GroupByExpr, HavingBound, JoinConstraint, JoinOperator, LimitClause,
     ListAggOnOverflow, Measure, NamedWindowDefinition, NamedWindowExpr, OrderByExpr, OrderByKind,
     PivotValueSource, Query, Select, SelectItem, SelectItemQualifiedWildcardKind, SetExpr,
     Statement, SymbolDefinition, TableFactor, TableWithJoins, WindowFrameBound, WindowSpec,
     WindowType, XmlNamespaceDefinition, XmlPassingClause,
 };
-
-/// Compact single-pointer worklist item for iterative SQL AST dismantling.
-pub(super) enum DismantleItem {
-    /// Owned top-level or nested `Statement`.
-    Statement(Box<Statement>),
-    /// Owned `Query` subtree.
-    Query(Box<Query>),
-    /// Owned `SetExpr` subtree.
-    SetExpr(Box<SetExpr>),
-    /// Owned `Select` subtree.
-    Select(Box<Select>),
-    /// Owned `TableWithJoins` subtree.
-    TableWithJoins(Box<TableWithJoins>),
-    /// Owned `TableFactor` subtree.
-    TableFactor(Box<TableFactor>),
-    /// Owned `Expr` subtree.
-    Expr(Box<Expr>),
-    /// Owned `DataType` subtree.
-    DataType(Box<DataType>),
-    /// Owned `Function` subtree.
-    Function(Box<Function>),
-    /// Owned `FunctionArg` subtree.
-    FunctionArg(Box<FunctionArg>),
-    /// Owned `OrderByExpr` subtree.
-    OrderByExpr(Box<OrderByExpr>),
-    /// Owned `SelectItem` subtree.
-    SelectItem(Box<SelectItem>),
-}
 
 /// Heap-backed iterative SQL AST dismantler preventing recursive `Drop` stack overflows.
 pub(super) struct Dismantler(pub(super) Vec<DismantleItem>);

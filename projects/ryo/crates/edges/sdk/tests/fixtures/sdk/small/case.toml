@@ -14,6 +14,9 @@ path = "answer.txt"
 roles = ["expected"]
 sha256 = "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
 
+[components]
+"sdk.run" = "src/resources/query/run/entry.rs"
+
 [operations]
 "sdk.run" = 1
 
@@ -22,7 +25,6 @@ sha256 = "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
 
 [[points]]
 operation = "sdk.run"
-point = "query.run"
+point = "sdk.run"
 calls = 1
-rows_in = 1
-rows_out = 1
+counts = {}

@@ -1,16 +1,11 @@
 //! Structural vocabulary, syntax property, capability, and control-flow operator data types.
 
-mod capabilities;
-mod flow;
-mod syntax;
-
-pub use self::capabilities::{
-    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
-    FieldMultiplicity, MultiValuedFields, PropertySupport, ProviderCapabilities,
-    RawNameNormalization, StringDecodedSource, SyntaxPropertyMask,
-};
-pub use self::flow::{FlowOperator, UnknownFlowOperator};
-pub use self::syntax::{ChildOrdinal, FieldCode, KindBits, PropertyId, SyntaxAcceptance};
+/// Native representation of child ordinals across the four-byte range.
+type ChildOrdinalStorage = u32;
+/// Packed grammar word storing kind, field, and scalar property codes.
+type GrammarWord = u16;
+/// Production position in the language kind table.
+type GrammarIndex = u16;
 
 /// Field word in the description contract.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -55,9 +50,6 @@ impl AsRef<str> for FixedName {
         &self.0
     }
 }
-
-/// Production position in the language kind table.
-type GrammarIndex = u16;
 
 /// Grammar bounds in vocabulary order. Both sets include lexical kinds.
 /// A production without a declaration permits every kind.
@@ -130,6 +122,81 @@ impl AsRef<str> for LanguageName {
     fn as_ref(&self) -> &str {
         &self.0
     }
+}
+
+/// Zero-based position of an element among its parent's children.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ChildOrdinal(pub ChildOrdinalStorage);
+
+impl From<u32> for ChildOrdinal {
+    fn from(value: u32) -> Self {
+        Self(value)
+    }
+}
+
+impl From<ChildOrdinal> for u32 {
+    fn from(value: ChildOrdinal) -> Self {
+        value.0
+    }
+}
+
+/// Grammar code naming the field an element fills.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FieldCode(pub GrammarWord);
+
+impl From<u16> for FieldCode {
+    fn from(value: u16) -> Self {
+        Self(value)
+    }
+}
+
+impl From<FieldCode> for u16 {
+    fn from(value: FieldCode) -> Self {
+        value.0
+    }
+}
+
+/// Numeric grammar kind of a node or token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct KindBits(pub GrammarWord);
+
+impl From<u16> for KindBits {
+    fn from(value: u16) -> Self {
+        Self(value)
+    }
+}
+
+impl From<KindBits> for u16 {
+    fn from(value: KindBits) -> Self {
+        value.0
+    }
+}
+
+/// Parser vocabulary code for a scalar node property.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PropertyId(pub GrammarWord);
+
+impl From<u16> for PropertyId {
+    fn from(value: u16) -> Self {
+        Self(value)
+    }
+}
+
+impl From<PropertyId> for u16 {
+    fn from(value: PropertyId) -> Self {
+        value.0
+    }
+}
+
+/// Parser verdict for a parsed file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum SyntaxAcceptance {
+    /// The parser accepted the input.
+    Accepted,
+    /// The parser refused the input.
+    Rejected,
+    /// The parser supplied no verdict.
+    Undetermined,
 }
 
 /// One catalog property requested on an already bound source range.
@@ -221,49 +288,126 @@ pub enum SyntaxProperty {
     ConstantKey,
 }
 
-impl SyntaxProperty {
-    /// Closed catalog of all 41 syntax properties in canonical `SyntaxPropertyMask::bit` order (`0..41`).
-    pub const ALL: [Self; 41_usize] = [
-        Self::ExpressionKey,
-        Self::ExpressionPure,
-        Self::NumericRadix,
-        Self::NumericValue,
-        Self::NumericDigits,
-        Self::NumericSuffix,
-        Self::NumericFloat,
-        Self::RangeStart,
-        Self::NumericOrder,
-        Self::RangeEnd,
-        Self::StaticName,
-        Self::QualifiedName,
-        Self::NumericExact,
-        Self::StringDecoded,
-        Self::StringRaw,
-        Self::StringEscaped,
-        Self::DecorationTarget,
-        Self::DecorationArguments,
-        Self::DecorationItem,
-        Self::BindingId,
-        Self::BindingKind,
-        Self::BindingState,
-        Self::BindingAccess,
-        Self::BindingReads,
-        Self::BindingWrites,
-        Self::ScopeId,
-        Self::FlowReachable,
-        Self::FlowImplicitReturn,
-        Self::PatternStatus,
-        Self::PatternFlags,
-        Self::PatternCharacter,
-        Self::PatternClass,
-        Self::BindingDepth,
-        Self::BindingValueReads,
-        Self::BindingDeclaration,
-        Self::FlowPath,
-        Self::PatternSequence,
-        Self::PatternIssue,
-        Self::PatternReference,
-        Self::BindingTarget,
-        Self::ConstantKey,
-    ];
+/// Whether a language provider supports a given [`SyntaxProperty`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PropertySupport {
+    /// The provider implements this syntax property.
+    Supported,
+    /// The provider does not implement this syntax property.
+    Unsupported,
+}
+
+/// 64-bit capability mask over the closed 41-variant [`SyntaxProperty`] catalog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SyntaxPropertyMask(pub(super) u64);
+
+/// Whether a provider's [`SyntaxProperty::StaticName`] implies verbatim raw source bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RawNameNormalization {
+    /// Conservative setting: `StaticName` may be normalized from character entities or other
+    /// alternate raw spellings, so raw-byte needle inference is forbidden.
+    Normalized,
+    /// Provider guarantees that case-invariant ASCII `StaticName` spellings appear literally in
+    /// raw source bytes unless backslash-escaped or non-ASCII.
+    VerbatimOrBackslashEscaped,
+}
+
+/// Whether a provider's [`SyntaxProperty::StringDecoded`] is recoverable from the node's own raw span.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StringDecodedSource {
+    /// Decoded string content is derived strictly from the matched node's own raw source bytes
+    /// (allowing backslash/entity escape alternatives when screening).
+    LocalSpan,
+    /// Decoded string content may resolve across semantic aliases (for example, `const k = "!"; f(k)`),
+    /// so raw-byte needle screening on the node's own span is unsound and must not be inferred.
+    AliasResolved,
+}
+
+/// Grammar multiplicity classification of a named child field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FieldMultiplicity {
+    /// Field holds at most one direct child production (e.g., `lhs`, `rhs`, `callee`).
+    Single,
+    /// Field may hold multiple direct child productions (e.g., `keys`, `values`, `arguments`).
+    Multiple,
+}
+
+/// Single 64-bit word inside a [`MultiValuedFields`] bitset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct FieldMaskWord(pub(super) u64);
+
+/// Fixed 512-bit bitmask of grammar [`FieldCode`]s that may hold multiple direct children.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MultiValuedFields {
+    /// Eight 64-bit words covering field codes `0..512`.
+    pub(super) words: [FieldMaskWord; 8],
+}
+
+/// Sound escape introducer classes for `SyntaxProperty::StringDecoded` pre-parse screening.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EscapeIntroducers {
+    /// Decoded strings cannot introduce alternate spellings via escape bytes.
+    None,
+    /// Only `\u` escapes can encode arbitrary printable ASCII bytes outside `"/\`,
+    /// and no escape sequence joins substrings across line breaks.
+    UnicodeEscapeOnly,
+    /// Only `\x`, `\u`, `\U` can encode arbitrary printable ASCII bytes outside `'"/\ `,
+    /// and `\` followed by `\n` or `\r` may join split substrings across line breaks.
+    HexUnicodeOrLineJoin,
+    /// Backslash (`\`) may introduce arbitrary escape sequences inside string literals.
+    Backslash,
+    /// Backslash (`\`) or ampersand (`&`) may introduce escape sequences or character references.
+    BackslashAndAmpersand,
+    /// Doubled quote delimiters may encode literal quote characters inside string literals.
+    DoubledQuote,
+}
+
+/// Whether emitted `SyntaxProperty::BindingTarget` values always appear verbatim in raw source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BindingTargetSource {
+    /// Every emitted `BindingTarget` spelling appears verbatim in raw source bytes.
+    Verbatim,
+    /// Emitted `BindingTarget` values may include synthetic placeholders not present verbatim in source.
+    MayBeSynthetic,
+}
+
+/// Whether a provider exposes scoped syntax attribute directives via `scoped_directives`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DirectiveSupport {
+    /// Provider does not expose scoped syntax directives.
+    Unsupported,
+    /// Provider exposes scoped attribute directives through `scoped_directives`.
+    ScopedAttributes,
+}
+
+/// Whether a provider supports `O(matching_bindings)` indexed binding-root lookup via `binding_nodes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BindingRootSupport {
+    /// Provider does not expose indexed binding-node roots.
+    Unsupported,
+    /// Provider exposes `binding_nodes` and a supported file semantic summary.
+    Supported,
+}
+
+/// Immutable provider capability contract validated at logical and physical compile time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ProviderCapabilities {
+    /// Closed bitmask of `SyntaxProperty` variants supported on AST nodes.
+    pub supported_properties: SyntaxPropertyMask,
+    /// Closed bitmask of `SyntaxProperty` variants supported on lexical tokens.
+    pub token_properties: SyntaxPropertyMask,
+    /// Raw-byte normalization guarantee for `SyntaxProperty::StaticName` and `QualifiedName`.
+    pub static_name_raw_bytes: RawNameNormalization,
+    /// Locality guarantee for `SyntaxProperty::StringDecoded` raw-byte screening.
+    pub string_decoded_source: StringDecodedSource,
+    /// Fields that may yield multiple direct child productions (`FieldChild::Multiple`).
+    pub multi_valued_fields: MultiValuedFields,
+    /// Sound escape introducer bytes for `SyntaxProperty::StringDecoded` pre-parse screening.
+    pub escape_introducers: EscapeIntroducers,
+    /// Whether every emitted `SyntaxProperty::BindingTarget` appears verbatim in raw source.
+    pub binding_target_source: BindingTargetSource,
+    /// Whether the provider exposes scoped attribute directives via `scoped_directives`.
+    pub scoped_directives: DirectiveSupport,
+    /// Whether the provider exposes indexed `binding_nodes` and a supported semantic summary.
+    pub binding_root_axis: BindingRootSupport,
 }

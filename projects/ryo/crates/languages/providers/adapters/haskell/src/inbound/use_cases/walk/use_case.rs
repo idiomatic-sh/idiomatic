@@ -2,11 +2,16 @@
 
 use crate::domain::syntax::interface::SyntaxServicePort;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use crate::outbound::syntax_tree::types::HsSessionState;
+use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    ProviderCapabilities, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::types::{
+    ProviderIdentity, TreeSessionContext,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 use ryo_language::{NameText, SyntaxAcceptance};
@@ -41,16 +46,16 @@ where
     storage: &'a mut W::Storage,
 }
 
-impl<'a, W, C> From<(&'a W, &'a mut C, &'a mut W::Storage)> for TreeSessionService<'a, W, C>
+impl<'a, W, C> From<(&'a W, TreeSessionContext<'a, C, W::Storage>)> for TreeSessionService<'a, W, C>
 where
     W: SyntaxTreeProviderServicePort,
     C: TreeConsumerServicePort + 'a,
 {
-    fn from((worker, consumer, storage): (&'a W, &'a mut C, &'a mut W::Storage)) -> Self {
+    fn from((worker, context): (&'a W, TreeSessionContext<'a, C, W::Storage>)) -> Self {
         Self {
             worker,
-            consumer,
-            storage,
+            consumer: context.consumer,
+            storage: context.storage,
         }
     }
 }
@@ -78,8 +83,8 @@ where
         self.tree.capabilities()
     }
 
-    fn provider_identity(&self) -> String {
-        self.tree.provider_identity()
+    fn provider_identity(&self) -> ProviderIdentity {
+        ProviderIdentity::from(self.tree.provider_identity())
     }
 }
 
@@ -94,8 +99,13 @@ where
         file: NameText<'_>,
         source: ByteSlice<'_>,
     ) -> Result<SyntaxAcceptance, WalkError> {
-        let mut inner =
-            Tr::Session::from((&self.worker.tree, &mut *self.consumer, &mut *self.storage));
+        let mut inner = Tr::Session::from((
+            &self.worker.tree,
+            HsSessionState {
+                consumer: &mut *self.consumer,
+                storage: &mut *self.storage,
+            },
+        ));
         inner.open_tree(file, source)
     }
 }

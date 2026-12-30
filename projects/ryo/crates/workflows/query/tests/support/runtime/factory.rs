@@ -1,6 +1,6 @@
 //! Test composition support for `ryo_query` BDD, points, and replay suites.
 
-use instrumentation::{Instruments, Off};
+use instrumentation::Instruments;
 use ryo_language::author::types::{ByteSlice, FixedNames};
 use ryo_language::connection::concepts::vocabulary::types::{
     FieldNames, WalkKinds, WalkVocabulary,
@@ -11,30 +11,35 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts,
-    NodeInterest, NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge,
-    SiblingEdges, SyntaxToken, TokenKindMasks, TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
+    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
+    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
-    SyntaxPropertyMask, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::types::{
+    ProviderIdentity, TreeSessionContext,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
 use ryo_language::{
-    ByteSpan, Count, FieldCode, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty,
+    BindingRootSupport, BindingTargetSource, ByteSpan, Count, DirectiveSupport, EscapeIntroducers,
+    FieldCode, Flag, KindBits, MultiValuedFields, NameText, Offset, ProviderCapabilities,
+    RawNameNormalization, StringDecodedSource, SyntaxAcceptance, SyntaxProperty,
+    SyntaxPropertyMask,
 };
-use ryo_plan::pattern_plan::interface::PatternPlanServicePort as _;
 use ryo_query::inbound::use_cases::query::errors::QueryError;
-use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
-use ryo_query::inbound::use_cases::query::sealed::SealedQuery;
-use ryo_query::inbound::use_cases::query::types::{
-    BatchBytes, BatchPath, ProfileRecording, QueryRequest, SourceFile,
+use ryo_query::inbound::use_cases::query::interface::{
+    FileLoaderServicePort, QuerySinkServicePort, QueryUseCase,
 };
-use ryo_relations::description::types::{FieldWord, KindVocabulary, KindWord, LanguageName};
-use ryo_ryoql::pattern::types::PatternLibrary;
+use ryo_query::inbound::use_cases::query::types::{
+    AdapterIdentifier, BatchBytes, BatchCache, BatchPath, CompilePackRequest, CompiledPack,
+    ExecutionWorkers, FileContextMeta, FileDelivery, FileHitChunk, FileIndex, FileModulePath,
+    LoadedSourceFile, ProfileRecording, QueryRequest, QuerySettings, RuleName, RuleSourceEntry,
+    RuleSourceText, ScreeningPolicy, SourceFile,
+};
 
 /// Minimal single-node syntax tree emitting one `item` leaf for non-empty files.
 struct StubTree {
@@ -73,20 +78,16 @@ impl SyntaxTreeServicePort for StubTree {
     fn root(&self) -> Self::Node {
         0_usize
     }
-
-    fn is_leaf(&self, _node: Self::Node) -> Flag {
+    fn is_leaf(&self, _: Self::Node) -> Flag {
         Flag::Raised
     }
-
-    fn sibling_edges(&self, _node: Self::Node) -> SiblingEdges {
+    fn sibling_edges(&self, _: Self::Node) -> SiblingEdges {
         SiblingEdges::Both
     }
-
-    fn field_child(&self, _node: Self::Node, _field: FieldCode) -> FieldChild<Self::Node> {
+    fn field_child(&self, _: Self::Node, _: FieldCode) -> FieldChild<Self::Node> {
         FieldChild::Absent
     }
-
-    fn node(&self, _node: Self::Node) -> NodeFacts {
+    fn node(&self, _: Self::Node) -> NodeFacts {
         NodeFacts {
             kind: KindBits::from(0_u16),
             field: FieldCode::from(0_u16),
@@ -97,109 +98,72 @@ impl SyntaxTreeServicePort for StubTree {
             },
         }
     }
-
-    fn operator(&self, _node: Self::Node) -> NodeOperator {
+    fn operator(&self, _: Self::Node) -> NodeOperator {
         NodeOperator::Absent
     }
-
-    fn children(&self, _node: Self::Node, _out: &mut Vec<Self::Node>) {}
-
-    fn field_children(&self, _node: Self::Node, _field: FieldCode, _out: &mut Vec<Self::Node>) {}
-
-    fn tokens(&self, _node: Self::Node, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
-
-    fn fact(&self, _node: Self::Node, _property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
+    fn children(&self, _: Self::Node, _: &mut Vec<Self::Node>) {}
+    fn field_children(&self, _: Self::Node, _: FieldCode, _: &mut Vec<Self::Node>) {}
+    fn tokens(&self, _: Self::Node, _: TokenSelection, _: &mut Vec<SyntaxToken>) {}
+    fn fact(&self, _: Self::Node, _: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         Err(WalkError::Unsupported)
     }
-
-    fn with_fact_bytes<R>(
+    fn fact_bytes(
         &self,
-        _node: Self::Node,
-        _property: SyntaxProperty,
-        _inspect: impl FnMut(&[u8]) -> R,
-    ) -> Result<FactBytesMatch<R>, WalkError> {
+        _: Self::Node,
+        _: SyntaxProperty,
+    ) -> Result<SyntaxFactBytes<'_>, WalkError> {
         Err(WalkError::Unsupported)
     }
-
     fn comments(&self) -> &[RawComment] {
         &[]
     }
-
     fn logical_line_end(&self, offset: Offset) -> Offset {
         offset
     }
-
     fn node_kind(&self, node: Self::Node) -> KindBits {
         self.node(node).kind
     }
-
-    fn span_tokens(
-        &self,
-        node: Self::Node,
-        _span: ByteSpan,
-        selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
-    ) {
-        ryo_language::walk::concepts::syntax_tree::service::collect_span_tokens(
-            self, node, selection, out,
-        );
+    fn span_tokens(&self, _: Self::Node, _: ByteSpan, _: TokenSelection, _: &mut Vec<SyntaxToken>) {
     }
-
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        ryo_language::walk::concepts::syntax_tree::service::collect_file_tokens(
-            self, selection, out,
-        );
-    }
-
+    fn file_tokens(&self, _: TokenSelection, _: &mut Vec<SyntaxToken>) {}
     fn absent_node_mask(&self) -> AbsentNodeMask {
         AbsentNodeMask::Unsupported
     }
-
     fn token_kind_masks(&self) -> TokenKindMasks {
         TokenKindMasks::UNSUPPORTED
     }
-
-    fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> {
+    fn semantic_edge(&self, _: Self::Node, _: SemanticEdge) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
-
     fn semantic_edge_with_ancestors(
         &self,
-        _node: Self::Node,
-        _edge: SemanticEdge,
-        _ancestors: &mut Vec<Self::Node>,
+        _: Self::Node,
+        _: SemanticEdge,
+        _: &mut Vec<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
-
-    fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag {
+    fn has_semantic_edge(&self, _: Self::Node, _: SemanticEdge) -> Flag {
         Flag::Lowered
     }
-
-    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
-
+    fn scoped_directives(&self, _: &mut Vec<ScopedDirective>) {}
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
-
-    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
-
+    fn binding_nodes(&self, _: BindingNodeFilter, _: &mut Vec<Self::Node>) {}
     fn token_fact(
         &self,
-        _owner: Self::Node,
-        _token: SyntaxToken,
-        _property: SyntaxProperty,
+        _: Self::Node,
+        _: SyntaxToken,
+        _: SyntaxProperty,
     ) -> Result<SyntaxValue, WalkError> {
         Err(WalkError::Unsupported)
     }
-
-    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
-
-    fn has_token_kind(&self, _kind: KindBits) -> Flag {
+    fn semantic_diagnostics(&self, _: &mut Vec<ByteSpan>) {}
+    fn has_token_kind(&self, _: KindBits) -> Flag {
         Flag::Lowered
     }
-
-    fn flow_region(&self, _entry: Self::Node) -> Result<FlowRegion, WalkError> {
+    fn flow_region(&self, _: Self::Node) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Unsupported)
     }
 }
@@ -207,19 +171,22 @@ impl SyntaxTreeServicePort for StubTree {
 /// Deterministic provider double returning one `item` node per non-empty file.
 struct StubProvider;
 
+/// Static provider instance lending `&'static StubProvider` to integration workflows.
+static STUB_PROVIDER: StubProvider = StubProvider;
+
 /// Session lending [`StubTree`] to one consumer.
 struct StubSession<'a, C>(&'a mut C);
 
-impl<'a, C> From<(&'a StubProvider, &'a mut C, &'a mut ())> for StubSession<'a, C> {
-    fn from((_provider, consumer, ()): (&'a StubProvider, &'a mut C, &'a mut ())) -> Self {
-        Self(consumer)
+impl<'a, C> From<(&'a StubProvider, TreeSessionContext<'a, C, ()>)> for StubSession<'a, C> {
+    fn from((_, ctx): (&'a StubProvider, TreeSessionContext<'a, C, ()>)) -> Self {
+        Self(ctx.consumer)
     }
 }
 
 impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for StubSession<'_, C> {
     fn open_tree(
         &mut self,
-        _file: NameText<'_>,
+        _: NameText<'_>,
         source: ByteSlice<'_>,
     ) -> Result<SyntaxAcceptance, WalkError> {
         let raw: &[u8] = source.into();
@@ -268,44 +235,55 @@ impl SyntaxTreeProviderServicePort for StubProvider {
         }
     }
 
-    fn provider_identity(&self) -> String {
-        String::from("query-runtime:stub")
+    fn provider_identity(&self) -> ProviderIdentity {
+        ProviderIdentity(Box::from("query-runtime:stub"))
     }
 }
 
-/// Compile a single-rule [`SealedQuery`] matching root `item` nodes against [`StubProvider`].
-fn compile_stub_sealed() -> Result<SealedQuery<StubProvider>, QueryError> {
-    let provider = StubProvider;
-    let vocab = KindVocabulary {
-        grammar: Vec::new(),
-        roots: vec![KindWord::from(String::from("item"))],
-        language: LanguageName::from(String::from("stub")),
-        kinds: vec![KindWord::from(String::from("item"))],
-        fields: vec![FieldWord::from(String::new())],
-        fixed: Vec::new(),
-    };
-    let caps = provider.capabilities();
-    let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
-    let planner = ryo_plan::factory::new(parser, Off);
-    let Ok(plan) = planner.lower_with_capabilities(
-        "match x: item; emit x;".into(),
-        &vocab,
-        Count(1_usize),
-        caps,
-    ) else {
-        return Err(QueryError::Walk(WalkError::Library));
-    };
-    let rule_names = [Box::from("r0")];
-    match SealedQuery::compile(provider, "stub", &rule_names, &[], &[plan], Off) {
-        Ok(sealed) => Ok(sealed),
-        Err(_) => Err(QueryError::Walk(WalkError::Library)),
+/// Deterministic streaming loader double for integration tests.
+pub(crate) struct StubLoader;
+
+impl FileLoaderServicePort for StubLoader {
+    fn load_file(&self, _: FileIndex, _: &BatchPath) -> Result<LoadedSourceFile, QueryError> {
+        Ok(LoadedSourceFile {
+            source: BatchBytes(b"body".to_vec()),
+            meta: FileContextMeta {
+                executable: Flag::Lowered,
+                readable: Flag::Raised,
+                module: FileModulePath(Box::from("")),
+            },
+        })
     }
+}
+
+/// Deterministic streaming sink double for integration tests.
+pub(crate) struct StubSink;
+
+impl QuerySinkServicePort for StubSink {
+    fn on_file_chunk(&self, _: FileIndex, _: FileHitChunk<'_>) -> Result<(), QueryError> {
+        Ok(())
+    }
+
+    fn on_file(&self, _: FileDelivery) -> Result<(), QueryError> {
+        Ok(())
+    }
+}
+
+/// Compile the standard single-rule pack matching root `item` nodes.
+pub(crate) fn compile_stub_pack(workflow: &impl QueryUseCase) -> Result<CompiledPack, QueryError> {
+    workflow.compile(CompilePackRequest::FromSources {
+        rules: vec![RuleSourceEntry {
+            name: RuleName(Box::from("r0")),
+            source: RuleSourceText(Box::from("match x: item; emit x;")),
+        }],
+        settings: Vec::new(),
+    })
 }
 
 /// Build a profiled single-file batch request.
-pub(crate) fn profiled_request() -> QueryRequest {
+pub(crate) fn profiled_request(program: CompiledPack) -> QueryRequest {
     QueryRequest {
+        program,
         files: vec![SourceFile {
             path: BatchPath(String::from("sample.txt")),
             source: BatchBytes(b"body".to_vec()),
@@ -315,14 +293,30 @@ pub(crate) fn profiled_request() -> QueryRequest {
 }
 
 /// Build an empty batch request.
-pub(crate) fn empty_request() -> QueryRequest {
+pub(crate) fn empty_request(program: CompiledPack) -> QueryRequest {
     QueryRequest {
+        program,
         files: Vec::new(),
         recording: ProfileRecording::Off,
     }
 }
 
 /// Build the query workflow wired with caller-supplied instrumentation.
-pub(crate) fn workflow_with(kit: impl Instruments) -> Result<impl QueryUseCase, QueryError> {
-    Ok(ryo_query::factory::new(compile_stub_sealed()?, kit))
+pub(crate) fn workflow_with(
+    kit: impl Instruments + Send + Sync + 'static,
+) -> Result<impl QueryUseCase<Loader = StubLoader, Sink = StubSink>, QueryError> {
+    let settings = QuerySettings {
+        adapter_id: AdapterIdentifier(String::from("stub")),
+        workers: ExecutionWorkers::Single,
+        cache: BatchCache::Off,
+        screening: ScreeningPolicy::Screened,
+        modules: Vec::new(),
+    };
+    Ok(ryo_query::factory::new(
+        settings,
+        &STUB_PROVIDER,
+        StubLoader,
+        StubSink,
+        kit,
+    ))
 }

@@ -18,19 +18,15 @@ pub(in super::super) fn collect_comments(
 ) -> Box<[RawComment]> {
     let line_kind = syntax_types::kind_bits(Kind::Extra(Extra::LineComment));
     let block_kind = syntax_types::kind_bits(Kind::Extra(Extra::BlockComment));
-    let bom_usize = usize::try_from(u32::from(bom)).unwrap_or(0_usize);
+    let bom_usize = schemas::u32_to_usize(u32::from(bom));
     let mut out = Vec::with_capacity(8_usize);
 
     for lex in lexemes {
         if lex.kind != line_kind && lex.kind != block_kind {
             continue;
         }
-        let start = usize::try_from(u32::from(lex.span.start))
-            .unwrap_or(0_usize)
-            .saturating_sub(bom_usize);
-        let end = usize::try_from(u32::from(lex.span.end))
-            .unwrap_or(0_usize)
-            .saturating_sub(bom_usize);
+        let start = schemas::u32_to_usize(u32::from(lex.span.start)).saturating_sub(bom_usize);
+        let end = schemas::u32_to_usize(u32::from(lex.span.end)).saturating_sub(bom_usize);
         let Some(raw) = source.0.get(start..end) else {
             continue;
         };

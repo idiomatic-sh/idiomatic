@@ -1,7 +1,7 @@
 //! Unit tests covering [`DraftTreeArena`] layout, cycle prevention, detaching, span propagation,
 //! iterative O(1)-stack flattening, and bounded scratch release.
 
-use crate::draft::types::{DraftAttachState, DraftNode, DraftTreeArena};
+use crate::draft::types::{ArenaDraftNode, DraftAttachState, DraftFlattenStep, DraftTreeArena};
 use crate::tree::errors::{ParseError, TreeInvariantError};
 use crate::tree::schema::{NodeIndex, SourceOffset};
 use crate::tree::types::{
@@ -33,9 +33,12 @@ enum TestOp {
 
 #[test]
 fn draft_node_stays_24_bytes() {
-    assert_eq!(size_of::<DraftNode<TestKind, TestField, ()>>(), 24_usize);
     assert_eq!(
-        size_of::<DraftNode<TestKind, TestField, TestOp>>(),
+        size_of::<ArenaDraftNode<TestKind, TestField, ()>>(),
+        24_usize
+    );
+    assert_eq!(
+        size_of::<ArenaDraftNode<TestKind, TestField, TestOp>>(),
         24_usize
     );
 }
@@ -85,6 +88,43 @@ fn draft_arena_rejects_self_link_and_double_attach() {
                 node_count: 2_usize,
             }
         ))
+    );
+}
+
+#[test]
+fn draft_arena_node_mutators_and_span_expansion_succeed() {
+    let mut arena: DraftTreeArena<TestKind, TestField, TestOp> = DraftTreeArena::empty();
+    let node = arena
+        .alloc(
+            TestKind::Leaf,
+            TestField::None,
+            SourceSpan::new(SourceOffset::from(2_u32), SourceOffset::from(4_u32)),
+            TestOp::None,
+        )
+        .expect("alloc node");
+    {
+        let slot = arena.get_mut(node).expect("slot");
+        slot.set_meta(TestOp::Plus);
+        *slot.meta_mut() = TestOp::None;
+        slot.set_start(SourceOffset::from(1_u32));
+        slot.set_end(SourceOffset::from(5_u32));
+    }
+    assert_eq!(
+        arena.span(node).expect("span"),
+        SourceSpan::new(SourceOffset::from(1_u32), SourceOffset::from(5_u32))
+    );
+    arena
+        .expand_span(
+            node,
+            SourceSpan::new(SourceOffset::from(0_u32), SourceOffset::from(6_u32)),
+        )
+        .expect("expand_span");
+    arena
+        .expand_end(node, SourceOffset::from(9_u32))
+        .expect("expand_end");
+    assert_eq!(
+        arena.span(node).expect("expanded span"),
+        SourceSpan::new(SourceOffset::from(0_u32), SourceOffset::from(9_u32))
     );
 }
 
@@ -153,13 +193,16 @@ fn draft_arena_detach_and_reattach_preserves_invariants() {
     let mut builder = FlatTreeBuilder::empty();
     let mut emitted_ops = Vec::new();
     let mut emitted_parents = Vec::new();
-    arena
-        .flatten_into_with(root, &mut builder, |ev| {
-            emitted_ops.push(ev.node.meta());
-            emitted_parents.push(ev.parent_index);
-            Ok::<(), ParseError>(())
-        })
-        .expect("flatten");
+    arena.begin_flatten(root).expect("begin_flatten");
+    loop {
+        match arena.step_flatten(&mut builder).expect("step_flatten") {
+            DraftFlattenStep::Emitted(ev) => {
+                emitted_ops.push(ev.node.meta());
+                emitted_parents.push(ev.parent_index);
+            }
+            DraftFlattenStep::Done => break,
+        }
+    }
     let validated = builder
         .finish_and_validate(ParserSource::from(source))
         .expect("valid flat tree");
@@ -229,8 +272,6 @@ fn draft_arena_bottom_up_span_propagation_and_deep_stack_release() {
         BufferCapacity::from(16_usize),
     );
     assert!(usize::from(arena.retained_node_capacity()) <= 64_usize);
-    assert!(
-        arena.retained_bytes()
-            <= DraftTreeArena::<TestKind, TestField>::max_retained_bytes(64_usize, 16_usize)
-    );
+    assert!(usize::from(arena.retained_flatten_stack_capacity()) <= 16_usize);
+    assert!(usize::from(arena.retained_span_stack_capacity()) <= 16_usize);
 }

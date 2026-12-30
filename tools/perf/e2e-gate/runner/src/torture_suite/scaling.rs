@@ -13,21 +13,28 @@ const PARALLEL_MAX_WALL_RATIO: f64 = 0.85;
 const PARALLEL_MAX_RSS_RATIO: f64 = 3.0;
 const WARM_CACHE_MIN_SPEEDUP: f64 = 2.5;
 const WARM_CACHE_FAST_FLOOR_MS: f64 = 250.0;
-pub(super) fn generate_mixed_parallel_python_corpus(
-    dir: &Path,
-    scale: f64,
-) -> Result<Vec<String>, String> {
-    fs::create_dir_all(dir).map_err(|err| format!("failed to create {}: {err}", dir.display()))?;
-    let mut files = Vec::with_capacity(64);
-    let large_blocks = scaled(900, scale).max(20);
-    let small_blocks = scaled(22, scale).max(2);
+const SCRATCH_RETAIN_CAP: usize = 512 * 1024;
 
-    let make_py_module = |seed: usize, blocks: usize| -> String {
-        let mut s = String::with_capacity(blocks * 256);
-        let _ = writeln!(&mut s, "import os as unused_mod_{seed}");
+struct CorpusScratch {
+    body: String,
+}
+
+impl CorpusScratch {
+    fn with_capacity(cap: usize) -> Self {
+        Self {
+            body: String::with_capacity(cap),
+        }
+    }
+
+    fn fill_py_module(&mut self, seed: usize, blocks: usize) -> &str {
+        self.body.clear();
+        if self.body.capacity() > SCRATCH_RETAIN_CAP {
+            self.body.shrink_to(SCRATCH_RETAIN_CAP);
+        }
+        writeln!(&mut self.body, "import os as unused_mod_{seed}").unwrap_or(());
         for b in 0..blocks {
-            let _ = writeln!(
-                &mut s,
+            writeln!(
+                &mut self.body,
                 "def fn_{seed}_{b}(obj, val):\n\
                  \x20   table = {{'k0': {b}, 'k1': val, 'k2': ({b}, {next})}}\n\
                  \x20   acc = obj.alpha_{m1}.beta_{m2}(val, table['k0'])\n\
@@ -39,24 +46,59 @@ pub(super) fn generate_mixed_parallel_python_corpus(
                 next = b + 1,
                 m1 = (seed + b) % 16,
                 m2 = (seed + b) % 8
-            );
+            )
+            .unwrap_or(());
         }
-        s
-    };
+        &self.body
+    }
+
+    fn fill_hit_storm(&mut self, fidx: usize, imports_per_file: usize) -> &str {
+        self.body.clear();
+        if self.body.capacity() > SCRATCH_RETAIN_CAP {
+            self.body.shrink_to(SCRATCH_RETAIN_CAP);
+        }
+        for i in 0..imports_per_file {
+            writeln!(&mut self.body, "import os as os_{fidx}_{i}").unwrap_or(());
+        }
+        &self.body
+    }
+}
+
+fn io_err_msg(action: &str, path: &Path, err: &std::io::Error) -> String {
+    let mut msg = String::with_capacity(action.len() + 64);
+    write!(&mut msg, "{action} {}: {err}", path.display()).unwrap_or(());
+    msg
+}
+
+pub(super) fn generate_mixed_parallel_python_corpus(
+    dir: &Path,
+    scale: f64,
+) -> Result<Vec<String>, String> {
+    fs::create_dir_all(dir).map_err(|err| io_err_msg("failed to create", dir, &err))?;
+    let large_blocks = scaled(900, scale).max(20);
+    let small_blocks = scaled(22, scale).max(2);
+    let mut scratch = CorpusScratch::with_capacity(large_blocks * 256);
+    let mut names = String::with_capacity(64 * 16);
 
     // 4 × ~200 KB large files
     for idx in 0..4_usize {
-        let rel = format!("large_{idx}.py");
-        write_fixture(dir, &rel, &make_py_module(idx, large_blocks))?;
-        files.push(rel);
+        let start = names.len();
+        write!(&mut names, "large_{idx}.py").unwrap_or(());
+        let rel = &names[start..];
+        let body = scratch.fill_py_module(idx, large_blocks);
+        write_fixture(dir, rel, body)?;
+        names.push('\n');
     }
     // 60 × ~5 KB small files
     for idx in 0..60_usize {
-        let rel = format!("small_{idx:02}.py");
-        write_fixture(dir, &rel, &make_py_module(100 + idx, small_blocks))?;
-        files.push(rel);
+        let start = names.len();
+        write!(&mut names, "small_{idx:02}.py").unwrap_or(());
+        let rel = &names[start..];
+        let body = scratch.fill_py_module(100 + idx, small_blocks);
+        write_fixture(dir, rel, body)?;
+        names.push('\n');
     }
-    Ok(files)
+    Ok(names.lines().map(str::to_owned).collect())
 }
 
 fn run_multi_file_case(
@@ -87,11 +129,18 @@ fn run_multi_file_case(
         ChildOutcome::TimedOut => Ok(Err(String::from("TIMEOUT"))),
         ChildOutcome::Finished { rc, stdout, .. } => {
             if rc != 0 {
-                return Ok(Err(format!("ERR:{rc}")));
+                let mut err_msg = String::with_capacity(16);
+                write!(&mut err_msg, "ERR:{rc}").unwrap_or(());
+                return Ok(Err(err_msg));
             }
             match parse_child_metrics(&stdout) {
                 Ok(metrics) => Ok(Ok(metrics)),
-                Err(err) => Ok(Err(format!("ERR:{err}"))),
+                Err(err) => {
+                    let mut err_msg = String::with_capacity(4 + err.len());
+                    err_msg.push_str("ERR:");
+                    err_msg.push_str(&err);
+                    Ok(Err(err_msg))
+                }
             }
         }
     }
@@ -107,12 +156,12 @@ pub(super) fn run_parallel_scaling_gate(
     let corpus_dir = tmp_dir.join("parallel_corpus");
     let files = generate_mixed_parallel_python_corpus(&corpus_dir, scale)?;
     let list_file = tmp_dir.join("parallel_corpus.list");
-    let mut list_content = String::new();
+    let mut list_content = String::with_capacity(files.len() * 16);
     for f in &files {
-        let _ = writeln!(&mut list_content, "{f}");
+        writeln!(&mut list_content, "{f}").unwrap_or(());
     }
     fs::write(&list_file, list_content)
-        .map_err(|err| format!("failed to write {}: {err}", list_file.display()))?;
+        .map_err(|err| io_err_msg("failed to write", &list_file, &err))?;
 
     let avail = thread::available_parallelism()
         .map(std::num::NonZeroUsize::get)
@@ -187,29 +236,42 @@ pub(super) fn run_parallel_scaling_gate(
                 if parity_ok { "exact" } else { "MISMATCH" }
             );
             if invalid {
-                gate_flags.push(format!(
+                let mut flag = String::with_capacity(96);
+                write!(
+                    &mut flag,
                     "ERR: parallel gate invalid run (1w eval={}, {par_workers}w eval={}, expected={})",
                     m1.tally_evaluated,
                     mp.tally_evaluated,
                     files.len()
-                ));
+                ).unwrap_or(());
+                gate_flags.push(flag);
             }
             if !parity_ok {
-                gate_flags.push(format!(
+                let mut flag = String::with_capacity(128);
+                write!(
+                    &mut flag,
                     "PARALLEL_PARITY: 1w sha256_dedup={} != {par_workers}w sha256_dedup={}",
                     m1.sha256_dedup, mp.sha256_dedup
-                ));
+                )
+                .unwrap_or(());
+                gate_flags.push(flag);
             }
             if speedup_fail {
-                gate_flags.push(format!(
+                let mut flag = String::with_capacity(128);
+                write!(
+                    &mut flag,
                     "PARALLEL_SPEEDUP: {par_workers}w wall {tp:.1}ms > 1w {t1:.1}ms * {PARALLEL_MAX_WALL_RATIO:.2} (speedup={speedup:.2}x, cores={avail})"
-                ));
+                ).unwrap_or(());
+                gate_flags.push(flag);
             }
             if rss_fail {
-                gate_flags.push(format!(
+                let mut flag = String::with_capacity(128);
+                write!(
+                    &mut flag,
                     "PARALLEL_RSS: {par_workers}w RSS {:.1}MB > 1w {:.1}MB * {PARALLEL_MAX_RSS_RATIO:.1} (ratio={rss_ratio:.2}x)",
                     mp.peak_rss_mb, m1.peak_rss_mb
-                ));
+                ).unwrap_or(());
+                gate_flags.push(flag);
             }
         }
         (r1, rp) => {
@@ -225,9 +287,13 @@ pub(super) fn run_parallel_scaling_gate(
                 "| 1w vs {par_workers}w | {} | — | {s1} / {sp} | — | — | — | — | — | — | — | **ERR** |",
                 files.len()
             );
-            gate_flags.push(format!(
+            let mut flag = String::with_capacity(64 + s1.len() + sp.len());
+            write!(
+                &mut flag,
                 "ERR: parallel scaling gate failed (1w={s1}, {par_workers}w={sp})"
-            ));
+            )
+            .unwrap_or(());
+            gate_flags.push(flag);
         }
     }
     Ok(())
@@ -237,20 +303,23 @@ pub(super) fn generate_high_hit_python_corpus(
     dir: &Path,
     scale: f64,
 ) -> Result<(Vec<String>, usize), String> {
-    fs::create_dir_all(dir).map_err(|err| format!("failed to create {}: {err}", dir.display()))?;
+    fs::create_dir_all(dir).map_err(|err| io_err_msg("failed to create", dir, &err))?;
     let file_count = 25_usize;
     let imports_per_file = scaled(2_000, scale).max(40);
-    let mut files = Vec::with_capacity(file_count);
+    let mut scratch = CorpusScratch::with_capacity(imports_per_file * 24);
+    let mut names = String::with_capacity(file_count * 20);
     for fidx in 0..file_count {
-        let rel = format!("hit_storm_{fidx:02}.py");
-        let mut body = String::with_capacity(imports_per_file * 24);
-        for i in 0..imports_per_file {
-            let _ = writeln!(&mut body, "import os as os_{fidx}_{i}");
-        }
-        write_fixture(dir, &rel, &body)?;
-        files.push(rel);
+        let start = names.len();
+        write!(&mut names, "hit_storm_{fidx:02}.py").unwrap_or(());
+        let rel = &names[start..];
+        let body = scratch.fill_hit_storm(fidx, imports_per_file);
+        write_fixture(dir, rel, body)?;
+        names.push('\n');
     }
-    Ok((files, file_count * imports_per_file))
+    Ok((
+        names.lines().map(str::to_owned).collect(),
+        file_count * imports_per_file,
+    ))
 }
 
 pub(super) fn run_high_hit_warm_cache_gate(
@@ -264,12 +333,12 @@ pub(super) fn run_high_hit_warm_cache_gate(
     let cache_dir = tmp_dir.join("warm_cache_store");
     let (files, expected_hits) = generate_high_hit_python_corpus(&corpus_dir, scale)?;
     let list_file = tmp_dir.join("warm_cache_corpus.list");
-    let mut list_content = String::new();
+    let mut list_content = String::with_capacity(files.len() * 20);
     for f in &files {
-        let _ = writeln!(&mut list_content, "{f}");
+        writeln!(&mut list_content, "{f}").unwrap_or(());
     }
     fs::write(&list_file, list_content)
-        .map_err(|err| format!("failed to write {}: {err}", list_file.display()))?;
+        .map_err(|err| io_err_msg("failed to write", &list_file, &err))?;
 
     println!("### Part 5: High-Hit Cold vs Warm Cache Force-Multiplier Gate");
     println!();
@@ -345,27 +414,44 @@ pub(super) fn run_high_hit_warm_cache_gate(
                 if parity_ok { "exact" } else { "MISMATCH" }
             );
             if invalid {
-                gate_flags.push(format!(
+                let mut flag = String::with_capacity(140);
+                write!(
+                    &mut flag,
                     "ERR: warm_cache gate invalid run (cold_eval={}/{expected_files}, cold_replayed={}, cold_hits={}, expected>={expected_hits}, refused={}/{})",
-                    mc.tally_evaluated, mc.cache_replayed, mc.canonical_dedup_findings, mc.tally_refused_files, mw.tally_refused_files
-                ));
+                    mc.tally_evaluated,
+                    mc.cache_replayed,
+                    mc.canonical_dedup_findings,
+                    mc.tally_refused_files,
+                    mw.tally_refused_files
+                ).unwrap_or(());
+                gate_flags.push(flag);
             }
             if !parity_ok {
-                gate_flags.push(format!(
+                let mut flag = String::with_capacity(128);
+                write!(
+                    &mut flag,
                     "WARM_CACHE_PARITY: cold sha256_dedup={} != warm sha256_dedup={}",
                     mc.sha256_dedup, mw.sha256_dedup
-                ));
+                )
+                .unwrap_or(());
+                gate_flags.push(flag);
             }
             if !replayed_ok {
-                gate_flags.push(format!(
+                let mut flag = String::with_capacity(128);
+                write!(
+                    &mut flag,
                     "WARM_CACHE_REPLAY: warm pass replayed {} files with {} live evaluated (expected {expected_files} replayed, 0 live)",
                     mw.cache_replayed, mw.tally_evaluated
-                ));
+                ).unwrap_or(());
+                gate_flags.push(flag);
             }
             if !speed_ok {
-                gate_flags.push(format!(
+                let mut flag = String::with_capacity(140);
+                write!(
+                    &mut flag,
                     "WARM_CACHE_SPEEDUP: warm wall {tw:.1}ms > cold {tc:.1}ms / {WARM_CACHE_MIN_SPEEDUP:.1} and >= {WARM_CACHE_FAST_FLOOR_MS:.0}ms (speedup={speedup:.2}x)"
-                ));
+                ).unwrap_or(());
+                gate_flags.push(flag);
             }
         }
         (rc, rw) => {
@@ -381,9 +467,13 @@ pub(super) fn run_high_hit_warm_cache_gate(
                 "| cold vs warm | {} | — | {sc} / {sw} | — | — | — | — | — | — | **ERR** |",
                 files.len()
             );
-            gate_flags.push(format!(
+            let mut flag = String::with_capacity(64 + sc.len() + sw.len());
+            write!(
+                &mut flag,
                 "ERR: warm_cache gate failed (cold={sc}, warm={sw})"
-            ));
+            )
+            .unwrap_or(());
+            gate_flags.push(flag);
         }
     }
     Ok(())

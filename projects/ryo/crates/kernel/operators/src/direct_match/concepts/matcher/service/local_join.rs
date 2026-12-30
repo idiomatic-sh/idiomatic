@@ -1,17 +1,21 @@
 //! Pushed join-test evaluation comparing a register candidate against an already-bound slot.
 
-use super::super::types::{
-    Cand, FloatKeyText, JoinVal, JoinValFound, KeyNum, NodeStep, RootNode, VmRun,
+use super::super::interface::MatcherServicePort;
+use super::super::schema::{
+    FloatKeyText, JoinCompareOutcome, JoinVal, JoinValFound, KeyNum, RootNode,
 };
-use super::{MatcherCore, checks, local};
-use crate::direct_match::concepts::vm_ir::schema::{CompiledJoinTest, JoinAffix, JoinTarget};
-use crate::direct_match::schema::internal::{self, DirectBoundNode};
-use crate::direct_match::schema::{BoundSlot, SourceBytes};
+use super::super::types::{Cand, NodeStep, VmRun};
+use super::{MatcherSessionService, local};
+use crate::direct_match::concepts::program_ir::schema::{BorrowedTextFact, DirectBoundNode};
+use crate::direct_match::concepts::vm_ir::schema::{
+    CompiledJoinTest, JoinAffix, JoinTarget, SourceBytes,
+};
+use crate::direct_match::schema::BoundSlot;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FloatPrecision, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{FactBytesMatch, NodeOperator};
-use ryo_language::{ByteSpan, Flag, NameText};
+use ryo_language::walk::concepts::syntax_tree::schema::{NodeOperator, SyntaxFactBytesView};
+use ryo_language::{ByteSpan, Count, Flag, NameText, SyntaxProperty};
 use ryo_plan::pattern_plan::types::MatchProperty;
 
 /// Convert a materialized `SyntaxValue` into a comparable `JoinValFound`.
@@ -39,21 +43,13 @@ fn from_join_fact(val: SyntaxValue) -> JoinValFound<'static> {
 
 /// Assign total-order type rank across distinct `JoinVal` variants.
 #[inline]
-const fn join_val_rank(val: &JoinVal<'_>) -> u8 {
+const fn join_val_rank(val: &JoinVal<'_>) -> Count {
     match val {
-        JoinVal::Num(_) => 0,
-        JoinVal::Bytes(_) | JoinVal::Compact(_) => 1,
-        JoinVal::Float { .. } => 2,
-        JoinVal::Expr(_) => 3,
+        JoinVal::Num(_) => Count(0),
+        JoinVal::Bytes(_) | JoinVal::Compact(_) => Count(1),
+        JoinVal::Float { .. } => Count(2),
+        JoinVal::Expr(_) => Count(3),
     }
-}
-
-/// Outcome of comparing two resolved join values.
-enum JoinCompareOutcome {
-    /// Comparison could not be evaluated (e.g., arithmetic overflow); predicate fails.
-    Undefined,
-    /// Comparison produced a total ordering.
-    Ordered(std::cmp::Ordering),
 }
 
 /// Compare two resolved `JoinVal`s applying numeric/affix transforms from `join_test`.
@@ -189,14 +185,9 @@ impl<Node> NodeStep<'_, Node> {
     }
 }
 
-/// Borrowed execution stage for `local_join.rs`.
-pub(super) struct LocalJoinStage<'m, S> {
-    /// Borrowed matcher session service.
-    pub(super) svc: &'m mut S,
-}
-
-impl<T> LocalJoinStage<'_, MatcherCore<'_, T>>
+impl<Owner, T> MatcherSessionService<'_, Owner, T>
 where
+    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
     /// Read a join comparison value from an already-bound capture slot.
@@ -234,14 +225,13 @@ where
                 let DirectBoundNode::Node(node) = slot.node else {
                     return Ok(JoinValFound::Absent);
                 };
-                let NodeOperator::Present { span: op_span, .. } = self.svc.tree.operator(node)
-                else {
+                let NodeOperator::Present { span: op_span, .. } = self.tree.operator(node) else {
                     return Ok(JoinValFound::Absent);
                 };
                 JoinValFound::Found(JoinVal::Bytes(local::slice_of(step.source, op_span)?))
             }
             MatchProperty::Fact(fact_prop) => {
-                from_join_fact(checks::read_bound_fact(self.svc, slot.node, fact_prop)?)
+                from_join_fact(self.read_bound_fact(slot.node, fact_prop)?)
             }
             MatchProperty::File
             | MatchProperty::FileLines
@@ -281,15 +271,12 @@ where
                 let Cand::Node { node, .. } = cand else {
                     return Ok(JoinValFound::Absent);
                 };
-                let NodeOperator::Present { span: op_span, .. } = self.svc.tree.operator(node)
-                else {
+                let NodeOperator::Present { span: op_span, .. } = self.tree.operator(node) else {
                     return Ok(JoinValFound::Absent);
                 };
                 JoinValFound::Found(JoinVal::Bytes(local::slice_of(step.source, op_span)?))
             }
-            MatchProperty::Fact(fact_prop) => {
-                from_join_fact(checks::read_fact(self.svc, cand, fact_prop)?)
-            }
+            MatchProperty::Fact(fact_prop) => from_join_fact(self.read_fact(cand, fact_prop)?),
             MatchProperty::File
             | MatchProperty::FileLines
             | MatchProperty::FileExecutable
@@ -306,54 +293,52 @@ where
                 Cand::Node { node, .. } => RootNode::Bound(node),
                 Cand::Token { .. } => RootNode::Unset,
             },
-            JoinTarget::Slot(other_slot) => self.svc.state.join_node(other_slot),
+            JoinTarget::Slot(other_slot) => self.state.join_node(other_slot),
         }
     }
 
-    /// Evaluate a zero-alloc borrowed-fact vs borrowed-fact join directly via `with_fact_bytes`.
+    /// Evaluate a zero-alloc borrowed-fact vs borrowed-fact join directly via `fact_bytes`.
     fn check_borrowed_fact_pair(
         &self,
         lhs_node: T::Node,
-        lhs_prop: ryo_language::SyntaxProperty,
+        lhs_prop: SyntaxProperty,
         rhs_node: T::Node,
-        rhs_prop: ryo_language::SyntaxProperty,
+        rhs_prop: SyntaxProperty,
         join_test: &CompiledJoinTest,
     ) -> Result<Flag, WalkError> {
-        let tree = self.svc.tree;
-        let matched = tree.with_fact_bytes(lhs_node, lhs_prop, |lhs_bytes| {
-            tree.with_fact_bytes(rhs_node, rhs_prop, |rhs_bytes| {
-                let lhs_slice =
-                    local::apply_join_affix(&join_test.self_affix, SourceBytes(lhs_bytes));
-                let rhs_slice =
-                    local::apply_join_affix(&join_test.other_affix, SourceBytes(rhs_bytes));
-                local::apply_ord(join_test.operator, lhs_slice.0.cmp(rhs_slice.0))
-            })
-        })?;
-        match matched {
-            FactBytesMatch::Found(Ok(FactBytesMatch::Found(flag))) => Ok(flag),
-            FactBytesMatch::Found(Err(err)) => Err(err),
-            FactBytesMatch::Found(Ok(FactBytesMatch::Absent)) | FactBytesMatch::Absent => {
-                Ok(Flag::Lowered)
-            }
-        }
+        let lhs_fact = self.tree.fact_bytes(lhs_node, lhs_prop)?;
+        let SyntaxFactBytesView::Bytes(lhs_raw) = SyntaxFactBytesView::from(&lhs_fact) else {
+            return Ok(Flag::Lowered);
+        };
+        let rhs_fact = self.tree.fact_bytes(rhs_node, rhs_prop)?;
+        let SyntaxFactBytesView::Bytes(rhs_raw) = SyntaxFactBytesView::from(&rhs_fact) else {
+            return Ok(Flag::Lowered);
+        };
+        let lhs_slice = local::apply_join_affix(&join_test.self_affix, SourceBytes(lhs_raw.into()));
+        let rhs_slice =
+            local::apply_join_affix(&join_test.other_affix, SourceBytes(rhs_raw.into()));
+        Ok(local::apply_ord(
+            join_test.operator,
+            lhs_slice.0.cmp(rhs_slice.0),
+        ))
     }
 
-    /// Evaluate a zero-alloc borrowed-fact vs source-text join directly via `with_fact_bytes`.
+    /// Evaluate a zero-alloc borrowed-fact vs source-text join directly via `fact_bytes`.
     fn check_borrowed_fact_vs_text(
         &self,
         run: &VmRun<'_, '_, T::Node>,
         cand: Cand<T::Node>,
         lhs_node: T::Node,
-        lhs_prop: ryo_language::SyntaxProperty,
+        lhs_prop: SyntaxProperty,
         join_test: &CompiledJoinTest,
     ) -> Result<Flag, WalkError> {
         let rhs_span = match join_test.other {
             JoinTarget::SelfCand => cand.span(),
             JoinTarget::Slot(other_slot) => {
                 let Some(other) = self
-                    .svc
                     .state
                     .slots
+                    .as_slice()
                     .iter()
                     .find(|bound| bound.slot == other_slot)
                     .copied()
@@ -370,39 +355,39 @@ where
             &join_test.other_affix,
             local::slice_of(run.step.source, rhs_span)?,
         );
-        Ok(self
-            .svc
-            .tree
-            .with_fact_bytes(lhs_node, lhs_prop, |lhs_bytes| {
+        let lhs_fact = self.tree.fact_bytes(lhs_node, lhs_prop)?;
+        Ok(match SyntaxFactBytesView::from(&lhs_fact) {
+            SyntaxFactBytesView::Bytes(lhs_raw) => {
                 let lhs_slice =
-                    local::apply_join_affix(&join_test.self_affix, SourceBytes(lhs_bytes));
+                    local::apply_join_affix(&join_test.self_affix, SourceBytes(lhs_raw.into()));
                 local::apply_ord(join_test.operator, lhs_slice.0.cmp(rhs_bytes.0))
-            })?
-            .unwrap_or(Flag::Lowered))
+            }
+            SyntaxFactBytesView::Absent => Flag::Lowered,
+        })
     }
 
-    /// Evaluate a zero-alloc source-text vs borrowed-fact join directly via `with_fact_bytes`.
+    /// Evaluate a zero-alloc source-text vs borrowed-fact join directly via `fact_bytes`.
     fn check_text_vs_borrowed_fact(
         &self,
         run: &VmRun<'_, '_, T::Node>,
         cand: Cand<T::Node>,
         rhs_node: T::Node,
-        rhs_prop: ryo_language::SyntaxProperty,
+        rhs_prop: SyntaxProperty,
         join_test: &CompiledJoinTest,
     ) -> Result<Flag, WalkError> {
         let lhs_bytes = local::apply_join_affix(
             &join_test.self_affix,
             local::slice_of(run.step.source, cand.span())?,
         );
-        Ok(self
-            .svc
-            .tree
-            .with_fact_bytes(rhs_node, rhs_prop, |rhs_bytes| {
+        let rhs_fact = self.tree.fact_bytes(rhs_node, rhs_prop)?;
+        Ok(match SyntaxFactBytesView::from(&rhs_fact) {
+            SyntaxFactBytesView::Bytes(rhs_raw) => {
                 let rhs_slice =
-                    local::apply_join_affix(&join_test.other_affix, SourceBytes(rhs_bytes));
+                    local::apply_join_affix(&join_test.other_affix, SourceBytes(rhs_raw.into()));
                 local::apply_ord(join_test.operator, lhs_bytes.0.cmp(rhs_slice.0))
-            })?
-            .unwrap_or(Flag::Lowered))
+            }
+            SyntaxFactBytesView::Absent => Flag::Lowered,
+        })
     }
 
     /// Evaluate a pushed two-slot join predicate comparing `cand` against `join_test.other`.
@@ -417,8 +402,8 @@ where
             MatchProperty::Fact(lhs_prop),
             MatchProperty::Fact(rhs_prop),
         ) = (cand, join_test.self_prop, join_test.other_prop)
-            && internal::is_borrowed_text_fact(lhs_prop) == Flag::Raised
-            && internal::is_borrowed_text_fact(rhs_prop) == Flag::Raised
+            && BorrowedTextFact::from(lhs_prop).0 == Flag::Raised
+            && BorrowedTextFact::from(rhs_prop).0 == Flag::Raised
         {
             let RootNode::Bound(rhs_node) = self.resolve_other_node(cand, join_test.other) else {
                 return Ok(Flag::Lowered);
@@ -431,13 +416,13 @@ where
             MatchProperty::Fact(lhs_prop),
             MatchProperty::Text,
         ) = (cand, join_test.self_prop, join_test.other_prop)
-            && internal::is_borrowed_text_fact(lhs_prop) == Flag::Raised
+            && BorrowedTextFact::from(lhs_prop).0 == Flag::Raised
         {
             return self.check_borrowed_fact_vs_text(run, cand, lhs_node, lhs_prop, join_test);
         }
         if let (MatchProperty::Text, MatchProperty::Fact(rhs_prop)) =
             (join_test.self_prop, join_test.other_prop)
-            && internal::is_borrowed_text_fact(rhs_prop) == Flag::Raised
+            && BorrowedTextFact::from(rhs_prop).0 == Flag::Raised
         {
             let RootNode::Bound(rhs_node) = self.resolve_other_node(cand, join_test.other) else {
                 return Ok(Flag::Lowered);
@@ -450,9 +435,9 @@ where
             }
             JoinTarget::Slot(other_slot) => {
                 let Some(other) = self
-                    .svc
                     .state
                     .slots
+                    .as_slice()
                     .iter()
                     .find(|bound| bound.slot == other_slot)
                     .copied()

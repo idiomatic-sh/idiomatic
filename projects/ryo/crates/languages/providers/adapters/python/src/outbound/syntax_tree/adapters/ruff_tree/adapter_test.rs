@@ -11,17 +11,19 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::fixtures::contract::NoopLexicalWalk as NoopLex;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use crate::outbound::syntax_tree::types::SessionState;
 use crate::settings::Settings;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, SyntaxTreeServicePort,
-};
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     NodeOperator, OperatorTag, SyntaxToken, TokenSelection,
 };
-use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
+use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+    SyntaxTreeProviderServicePort as _, SyntaxTreeSessionServicePort as _,
+};
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
@@ -29,6 +31,7 @@ use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, MeasurementCount, NameText, OutcomeName, PointName,
     SyntaxAcceptance, SyntaxProperty,
 };
+use ryo_language::{MultiValuedFields, RawNameNormalization, SyntaxPropertyMask};
 use std::sync::{Arc, Mutex};
 
 /// Build a production `ruff_tree` adapter wired with Python's field-code service.
@@ -355,7 +358,7 @@ where
     P: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort,
 {
-    let mut session = P::Session::from((adapter, consumer, storage));
+    let mut session = P::Session::from((adapter, SessionState { consumer, storage }));
     session.open_tree(NameText::from(file), ByteSlice::from(source))
 }
 
@@ -386,6 +389,7 @@ enum Scenario {
     TokenPresenceMask,
     OperatorSpans,
     DirectFieldRolesAndTString,
+    Capabilities,
 }
 
 type Input = Scenario;
@@ -441,6 +445,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("direct_children_cover_asdl_field_roles_and_template_strings"),
         word: Word::Succeeds,
         input: || Scenario::DirectFieldRolesAndTString,
+        expect: Expect::Value(()),
+    },
+    Case {
+        name: CaseName(
+            "ruff_tree_capabilities_report_dict_multi_valued_fields_and_supported_properties",
+        ),
+        word: Word::Succeeds,
+        input: || Scenario::Capabilities,
         expect: Expect::Value(()),
     },
 ];
@@ -679,6 +691,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         Scenario::TokenPresenceMask => return run_token_presence(),
         Scenario::OperatorSpans => return run_operator_spans(),
         Scenario::DirectFieldRolesAndTString => run_direct_field_roles_and_tstring(),
+        Scenario::Capabilities => run_capabilities(),
     }
     Ok(())
 }
@@ -694,46 +707,35 @@ fn succeeds() {
     cases::run(CASES, Word::Succeeds, subject);
 }
 
-#[test]
-fn ruff_tree_capabilities_report_dict_multi_valued_fields_and_supported_properties() {
-    use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-        MultiValuedFields, RawNameNormalization, SyntaxPropertyMask,
-        SyntaxTreeProviderServicePort as _,
-    };
+fn run_capabilities() {
     let provider = crate::factory::new(QuietKit, Settings::latest());
     let caps = provider.capabilities();
-    let single_state = MultiValuedFields::EMPTY.multiplicity(FieldCode(0_u16));
-    let multi_state = MultiValuedFields::EMPTY
-        .with(FieldCode(1_u16))
-        .multiplicity(FieldCode(1_u16));
+    let single_state = MultiValuedFields::EMPTY[FieldCode(0_u16)];
+    let multi_state = (MultiValuedFields::EMPTY | FieldCode(1_u16))[FieldCode(1_u16)];
 
     assert_eq!(
-        caps.multi_valued_fields
-            .multiplicity(FieldCode::from(Field::Keys)),
+        caps.multi_valued_fields[FieldCode::from(Field::Keys)],
         multi_state,
         "Python dict Keys must be marked multi-valued"
     );
     assert_eq!(
-        caps.multi_valued_fields
-            .multiplicity(FieldCode::from(Field::Values)),
+        caps.multi_valued_fields[FieldCode::from(Field::Values)],
         multi_state,
         "Python dict Values must be marked multi-valued"
     );
     assert_eq!(
-        caps.multi_valued_fields
-            .multiplicity(FieldCode::from(Field::Func)),
+        caps.multi_valued_fields[FieldCode::from(Field::Func)],
         single_state,
         "Python Call Func must stay singleton"
     );
     assert_eq!(
-        caps.multi_valued_fields
-            .multiplicity(FieldCode::from(Field::Left)),
+        caps.multi_valued_fields[FieldCode::from(Field::Left)],
         single_state,
         "Python BinOp Left must stay singleton"
     );
 
-    let supported_state = SyntaxPropertyMask::ALL.support(SyntaxProperty::StaticName);
-    let unsupported_state = SyntaxPropertyMask::EMPTY.support(SyntaxProperty::StaticName);
+    let supported_state = SyntaxPropertyMask::ALL[SyntaxProperty::StaticName];
+    let unsupported_state = SyntaxPropertyMask::EMPTY[SyntaxProperty::StaticName];
     for prop in [
         SyntaxProperty::StaticName,
         SyntaxProperty::QualifiedName,
@@ -744,8 +746,7 @@ fn ruff_tree_capabilities_report_dict_multi_valued_fields_and_supported_properti
         SyntaxProperty::ScopeId,
     ] {
         assert_eq!(
-            caps.supported_properties.support(prop),
-            supported_state,
+            caps.supported_properties[prop], supported_state,
             "ruff_tree must report {prop:?} as supported"
         );
     }
@@ -758,8 +759,7 @@ fn ruff_tree_capabilities_report_dict_multi_valued_fields_and_supported_properti
         SyntaxProperty::PatternStatus,
     ] {
         assert_eq!(
-            caps.supported_properties.support(prop),
-            unsupported_state,
+            caps.supported_properties[prop], unsupported_state,
             "ruff_tree must report {prop:?} as unsupported"
         );
     }

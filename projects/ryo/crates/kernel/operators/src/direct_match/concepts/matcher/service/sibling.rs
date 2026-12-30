@@ -1,22 +1,23 @@
 //! Sibling axis navigation (`after`, `before`, `prev`, `prior`, `next`, `leading`).
 
 use super::super::constants::UNRESOLVED_FI;
+use super::super::interface::MatcherServicePort;
+use super::super::schema::{AxisStep, MatchFlow, PrefixCandidate, PrefixLookup, RootNode};
 use super::super::types::{
-    AxisEval, AxisStep, CachedDirectItem, Cand, CandFound, MatchFlow, PrefixCandidate, PrefixIndex,
-    PrefixScan, RootNode, VmRun,
+    AxisEval, CachedDirectItem, Cand, CandFound, PrefixIndex, PrefixScan, VmRun,
 };
-use super::session::SessionStage;
-pub(super) use super::sibling_items::DirectItemLookup;
-use super::{MatcherCore, cache, local};
-use crate::direct_match::concepts::vm_ir::ops::{
+use super::{
+    DirectItemFetch, DirectItemLookup, MatcherSessionService, OwnerItemPos, ParentLookup,
+    SiblingTarget, anc_counts, local, sib_cache,
+};
+use crate::direct_match::concepts::vm_ir::schema::{AncScope, AxisExec, SibKeyMode, SourceBytes};
+use crate::direct_match::concepts::vm_ops::schema::{
     DirectItemsGranularity, OrderedProbe, SibAxisData, SiblingRange,
 };
-use crate::direct_match::concepts::vm_ir::schema::{AncScope, AxisExec, SibKeyMode};
-use crate::direct_match::schema::SourceBytes;
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::FactBytesMatch;
+use ryo_language::walk::concepts::syntax_tree::schema::SyntaxFactBytesView;
 use ryo_language::{Count, Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{MatchElement, Navigation};
 
@@ -28,7 +29,7 @@ impl PrefixIndex<'_> {
         spec: &SibAxisData,
         limit: Count,
         cursor: &mut Count,
-    ) -> Result<FactBytesMatch<PrefixCandidate<Node>>, WalkError>
+    ) -> Result<PrefixLookup<PrefixCandidate<Node>>, WalkError>
     where
         Node: Copy,
     {
@@ -54,13 +55,13 @@ impl PrefixIndex<'_> {
                     .binary_search_by_key(cursor, |rec| rec.end)
                     .is_ok()
             {
-                return Ok(FactBytesMatch::Found(PrefixCandidate {
+                return Ok(PrefixLookup::Found(PrefixCandidate {
                     pos: Count(pos),
                     node: *node,
                 }));
             }
         }
-        Ok(FactBytesMatch::Absent)
+        Ok(PrefixLookup::Absent)
     }
 
     /// The completed prefix also covers gaps and absent facts.
@@ -98,44 +99,6 @@ impl PrefixIndex<'_> {
         }
         Ok(Flag::Lowered)
     }
-}
-
-/// Outcome of locating the enclosing parent frame for a sibling or child-keyed axis.
-#[derive(Clone, Copy)]
-enum ParentLookup<Node> {
-    /// No parent frame exists (e.g., root node or token owner on child nav).
-    Absent,
-    /// Enclosing parent AST node frame.
-    Found(AncestorFrame<Node>),
-}
-
-/// Outcome of locating `owner` inside its parent's cached direct-items list.
-#[derive(Clone, Copy)]
-pub(super) enum OwnerItemPos {
-    /// Owner item was not found in the parent's direct-items slice.
-    Absent,
-    /// Zero-based position and total list length.
-    Found {
-        /// Zero-based index of `owner`.
-        pos: usize,
-        /// Total length of the parent's direct-items list.
-        len: usize,
-    },
-}
-
-/// Bundled sibling slice location for unkeyed sibling scan helpers.
-#[derive(Clone, Copy)]
-struct SiblingTarget<Node> {
-    /// Enclosing parent AST node frame.
-    parent: AncestorFrame<Node>,
-    /// Slot index in `DirectItemsCache`.
-    sidx: Count,
-    /// Zero-based position of `owner` inside the cached items slice.
-    pos: usize,
-    /// Total length of the cached items slice.
-    len: usize,
-    /// Exact cached direct-items granularity for index-preserving cache re-validation.
-    actual_granularity: DirectItemsGranularity,
 }
 
 /// Resolve the parent AST node owning a keyed-child list (`owner` itself).
@@ -177,73 +140,61 @@ where
     }
 }
 
-/// Locate `owner` inside the cached direct-items slot `sidx`.
-pub(super) fn find_owner_item_pos<T>(
-    session_svc: &MatcherCore<'_, T>,
-    sidx: Count,
-    owner: Cand<T::Node>,
-) -> OwnerItemPos
+impl<Owner, T> MatcherSessionService<'_, Owner, T>
 where
+    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
-    let Some(slot) = session_svc.state.direct_items.slots.get(sidx.0) else {
-        return OwnerItemPos::Absent;
-    };
-    let items = &slot.active.items;
-    let matches_owner = |item: CachedDirectItem<T::Node>| match (item, owner) {
-        (CachedDirectItem::Node { node: lhs, .. }, Cand::Node { node: rhs, .. }) => lhs == rhs,
-        (
-            CachedDirectItem::Token {
-                token: lhs,
-                idx: lhs_idx,
-                ..
+    /// Locate `owner` inside the cached direct-items slot `sidx`.
+    pub(super) fn find_owner_item_pos(&self, sidx: Count, owner: Cand<T::Node>) -> OwnerItemPos {
+        let Some(slot) = self.state.direct_items.slots.get(sidx.0) else {
+            return OwnerItemPos::Absent;
+        };
+        let items = &slot.active.items;
+        let matches_owner = |item: CachedDirectItem<T::Node>| match (item, owner) {
+            (CachedDirectItem::Node { node: lhs, .. }, Cand::Node { node: rhs, .. }) => lhs == rhs,
+            (
+                CachedDirectItem::Token {
+                    token: lhs,
+                    idx: lhs_idx,
+                    ..
+                },
+                Cand::Token {
+                    token: rhs,
+                    pos: rhs_pos,
+                    ..
+                },
+            ) => {
+                lhs.span == rhs.span
+                    && lhs.kind == rhs.kind
+                    && (lhs.span.start < lhs.span.end || lhs_idx == rhs_pos)
+            }
+            (
+                CachedDirectItem::Node { .. } | CachedDirectItem::Token { .. },
+                Cand::Node { .. } | Cand::Token { .. },
+            ) => false,
+        };
+        let found = if slot.active.sorted_by_start == Flag::Raised {
+            let start = owner.span().start;
+            let lo = items.partition_point(|item| item.start_offset() < start);
+            items.get(lo..).and_then(|tail| {
+                tail.iter()
+                    .take_while(|item| item.start_offset() == start)
+                    .position(|&item| matches_owner(item))
+                    .map(|off| lo + off)
+            })
+        } else {
+            items.iter().position(|&item| matches_owner(item))
+        };
+        match found {
+            Some(pos) => OwnerItemPos::Found {
+                pos: Count(pos),
+                len: Count(items.len()),
             },
-            Cand::Token {
-                token: rhs,
-                pos: rhs_pos,
-                ..
-            },
-        ) => {
-            lhs.span == rhs.span
-                && lhs.kind == rhs.kind
-                && (lhs.span.start < lhs.span.end || lhs_idx == rhs_pos)
+            None => OwnerItemPos::Absent,
         }
-        (
-            CachedDirectItem::Node { .. } | CachedDirectItem::Token { .. },
-            Cand::Node { .. } | Cand::Token { .. },
-        ) => false,
-    };
-    let found = if slot.active.sorted_by_start == Flag::Raised {
-        let start = owner.span().start;
-        let lo = items.partition_point(|item| item.start_offset() < start);
-        items.get(lo..).and_then(|tail| {
-            tail.iter()
-                .take_while(|item| item.start_offset() == start)
-                .position(|&item| matches_owner(item))
-                .map(|off| lo + off)
-        })
-    } else {
-        items.iter().position(|&item| matches_owner(item))
-    };
-    match found {
-        Some(pos) => OwnerItemPos::Found {
-            pos,
-            len: items.len(),
-        },
-        None => OwnerItemPos::Absent,
     }
-}
 
-/// Borrowed execution stage for `sibling.rs`.
-pub(super) struct SiblingStage<'m, S> {
-    /// Borrowed matcher session service.
-    pub(super) svc: &'m mut S,
-}
-
-impl<T> SiblingStage<'_, MatcherCore<'_, T>>
-where
-    T: SyntaxTreeServicePort,
-{
     /// Evaluate `prev`/`next` sibling navigation over `line_tokens` for `MatchElement::Line`.
     fn exec_line_sibling(
         &mut self,
@@ -308,11 +259,11 @@ where
             ) => None,
         };
         let step_res = if let Some(cand) = target {
-            SessionStage { svc: self.svc }.step_cand(axis, cand)?
+            self.step_cand(axis, cand)?
         } else {
             AxisStep::More
         };
-        SessionStage { svc: self.svc }.finish_axis(axis, step_res)
+        self.finish_axis(axis, step_res)
     }
 
     /// Evaluate single-step sibling navigation. A significant token retains
@@ -324,21 +275,24 @@ where
         spec: &SibAxisData,
     ) -> Result<MatchFlow, WalkError> {
         let one = self
-            .svc
             .state
             .direct_items
             .slots
             .get(target.sidx.0)
             .and_then(|slot| match spec.nav {
                 Navigation::Prev => {
-                    let idx = target.pos.checked_sub(1)?;
+                    let idx = target.pos.0.checked_sub(1)?;
                     slot.active.items.get(idx).copied()
                 }
-                Navigation::Next => slot.active.items.get(target.pos + 1).copied(),
+                Navigation::Next => slot.active.items.get(target.pos.0 + 1).copied(),
                 Navigation::Prior => {
-                    let prefix = slot.active.items.get(..target.pos)?;
+                    let prefix = slot.active.items.get(..target.pos.0)?;
                     prefix
-                        .get(CachedDirectItem::significant_end(prefix).0.checked_sub(1)?)
+                        .get(
+                            sib_cache::direct_item_significant_end(prefix)
+                                .0
+                                .checked_sub(1)?,
+                        )
                         .copied()
                 }
                 Navigation::Field(_)
@@ -362,11 +316,11 @@ where
             {
                 *fi = UNRESOLVED_FI;
             }
-            SessionStage { svc: self.svc }.step_cand(axis, cand)?
+            self.step_cand(axis, cand)?
         } else {
             AxisStep::More
         };
-        SessionStage { svc: self.svc }.finish_axis(axis, res)
+        self.finish_axis(axis, res)
     }
 
     /// Evaluate reverse-order `CollectLast` scan for `after`/`before` siblings.
@@ -377,8 +331,8 @@ where
         spec: &SibAxisData,
     ) -> Result<MatchFlow, WalkError> {
         let (lo, mut cursor) = match spec.nav {
-            Navigation::After => (0_usize, target.pos),
-            Navigation::Before => (target.pos + 1, target.len),
+            Navigation::After => (0_usize, target.pos.0),
+            Navigation::Before => (target.pos.0 + 1, target.len.0),
             Navigation::Field(_)
             | Navigation::Child
             | Navigation::Descendant
@@ -396,83 +350,86 @@ where
         let mut step_res = AxisStep::More;
         while cursor > lo {
             cursor -= 1;
-            let (lookup, next_sidx) = super::sibling_items::SiblingItemsStage { svc: self.svc }
-                .fetch_direct_item(
-                    axis.run.step,
-                    target.parent.node,
-                    target.actual_granularity,
-                    cur_sidx,
-                    cursor,
-                );
-            cur_sidx = next_sidx;
+            let DirectItemFetch { lookup, valid_sidx } = self.fetch_direct_item(
+                axis.run.step,
+                target.parent.node,
+                target.actual_granularity,
+                cur_sidx,
+                Count(cursor),
+            );
+            cur_sidx = valid_sidx;
             let DirectItemLookup::Found(item) = lookup else {
                 break;
             };
             if let CandFound::Found(cand) = item.into_cand(target.parent, spec.element)
                 && local::cand_matches_kind(cand, &spec.kinds) == Flag::Raised
             {
-                step_res = SessionStage { svc: self.svc }.step_cand(axis, cand)?;
+                step_res = self.step_cand(axis, cand)?;
                 if step_res != AxisStep::More || axis.sess.has_hit() == Flag::Raised {
                     break;
                 }
             }
         }
-        SessionStage { svc: self.svc }.finish_axis(axis, step_res)
+        self.finish_axis(axis, step_res)
     }
 
     /// Probe the known prefix, then visit only unseen siblings until the first match.
     fn exec_prior_extreme(
-        self,
+        &mut self,
         axis: &mut AxisEval<'_, '_, '_, T::Node>,
         target: SiblingTarget<T::Node>,
         spec: &SibAxisData,
         probe: OrderedProbe,
     ) -> Result<MatchFlow, WalkError> {
-        let RootNode::Bound(other) = self.svc.state.join_node(probe.other) else {
-            return SessionStage { svc: self.svc }.finish_axis(axis, AxisStep::More);
+        let RootNode::Bound(other) = self.state.join_node(probe.other) else {
+            return self.finish_axis(axis, AxisStep::More);
         };
-        let tree = self.svc.tree;
+        let tree = self.tree;
         let slot = self
-            .svc
             .state
             .direct_items
             .slots
             .get_mut(target.sidx.0)
             .ok_or(WalkError::Library)?;
         let items = &slot.active.items;
-        let limit = Count(target.pos);
-        let mut index = self.svc.state.prefixes.projection(
+        let limit = target.pos;
+        let mut index = self.state.prefixes.projection(
             Count(axis.run.step.base_ancestors.len()),
             target.parent.node,
             probe.improves,
             items,
         )?;
         let next = |lanes: &mut PrefixIndex<'_>, cursor: &mut Count| {
-            while let FactBytesMatch::Found(PrefixCandidate { pos, node }) =
+            while let PrefixLookup::Found(PrefixCandidate { pos, node }) =
                 lanes.advance(items, spec, limit, cursor)?
             {
                 let scan = lanes.by_kind.get_mut(pos.0).ok_or(WalkError::Library)?;
                 if scan.seen >= *cursor {
-                    return Ok(FactBytesMatch::Found(pos));
+                    return Ok(PrefixLookup::Found(pos));
                 }
-                let change = tree.with_fact_bytes(node, SyntaxProperty::StaticName, |bytes| {
-                    scan.extend(lanes.history, *cursor, SourceBytes(bytes), probe.improves)
-                })?;
+                let fact = tree.fact_bytes(node, SyntaxProperty::StaticName)?;
+                let improved = match SyntaxFactBytesView::from(&fact) {
+                    SyntaxFactBytesView::Bytes(slice) => scan.extend(
+                        lanes.history,
+                        *cursor,
+                        SourceBytes(slice.into()),
+                        probe.improves,
+                    )?,
+                    SyntaxFactBytesView::Absent => Flag::Lowered,
+                };
                 scan.seen = *cursor;
-                if let FactBytesMatch::Found(improved) = change
-                    && improved? == Flag::Raised
-                {
-                    return Ok(FactBytesMatch::Found(pos));
+                if improved == Flag::Raised {
+                    return Ok(PrefixLookup::Found(pos));
                 }
             }
-            Ok::<_, WalkError>(FactBytesMatch::Absent)
+            Ok::<_, WalkError>(PrefixLookup::Absent)
         };
         let matches_prior = |source: &PrefixIndex<'_>,
                              scan: &PrefixScan,
                              end: Count,
-                             right: &FactBytesMatch<SourceBytes<'_>>| {
-            if let FactBytesMatch::Found(value) = right
-                && let FactBytesMatch::Found(order) =
+                             right: &PrefixLookup<SourceBytes<'_>>| {
+            if let PrefixLookup::Found(value) = right
+                && let PrefixLookup::Found(order) =
                     scan.compare(source.history, end, SourceBytes(value.0))?
             {
                 return Ok(local::apply_ord(probe.operator, order));
@@ -481,11 +438,11 @@ where
         };
         let mut end = index.frontier(spec, limit);
         let hit = if index.has_witness(spec, end)? == Flag::Lowered
-            && matches!(next(&mut index, &mut end)?, FactBytesMatch::Absent)
+            && matches!(next(&mut index, &mut end)?, PrefixLookup::Absent)
         {
             Flag::Lowered
         } else {
-            let mut compare = |right: FactBytesMatch<SourceBytes<'_>>| -> Result<Flag, WalkError> {
+            let mut compare = |right: PrefixLookup<SourceBytes<'_>>| -> Result<Flag, WalkError> {
                 for scan in index.lanes() {
                     if local::kind_filter_matches(&spec.kinds, scan.kind) == Flag::Raised
                         && matches_prior(&index, scan, end, &right)? == Flag::Raised
@@ -493,7 +450,7 @@ where
                         return Ok(Flag::Raised);
                     }
                 }
-                while let FactBytesMatch::Found(idx) = next(&mut index, &mut end)? {
+                while let PrefixLookup::Found(idx) = next(&mut index, &mut end)? {
                     let scan = index.by_kind.get(idx.0).ok_or(WalkError::Library)?;
                     if matches_prior(&index, scan, end, &right)? == Flag::Raised {
                         return Ok(Flag::Raised);
@@ -501,11 +458,12 @@ where
                 }
                 Ok(Flag::Lowered)
             };
-            match tree.with_fact_bytes(other, SyntaxProperty::StaticName, |value| {
-                compare(FactBytesMatch::Found(SourceBytes(value)))
-            })? {
-                FactBytesMatch::Found(res) => res?,
-                FactBytesMatch::Absent => compare(FactBytesMatch::Absent)?,
+            let other_fact = tree.fact_bytes(other, SyntaxProperty::StaticName)?;
+            match SyntaxFactBytesView::from(&other_fact) {
+                SyntaxFactBytesView::Bytes(slice) => {
+                    compare(PrefixLookup::Found(SourceBytes(slice.into())))?
+                }
+                SyntaxFactBytesView::Absent => compare(PrefixLookup::Absent)?,
             }
         };
         index.complete(spec, end);
@@ -514,7 +472,7 @@ where
         } else {
             AxisStep::More
         };
-        SessionStage { svc: self.svc }.finish_axis(axis, step)
+        self.finish_axis(axis, step)
     }
 
     /// Evaluate range sibling scan (`after`, `before`, `leading`) directly over cached items (zero copy).
@@ -525,19 +483,18 @@ where
         spec: &SibAxisData,
     ) -> Result<MatchFlow, WalkError> {
         let (lo, hi) = match spec.nav {
-            Navigation::After => (0_usize, target.pos),
-            Navigation::Before => (target.pos + 1, target.len),
+            Navigation::After => (0_usize, target.pos.0),
+            Navigation::Before => (target.pos.0 + 1, target.len.0),
             Navigation::Leading => {
                 let prefix = self
-                    .svc
                     .state
                     .direct_items
                     .slots
                     .get(target.sidx.0)
-                    .and_then(|slot| slot.active.items.get(..target.pos))
+                    .and_then(|slot| slot.active.items.get(..target.pos.0))
                     .ok_or(WalkError::Library)?;
-                let start = CachedDirectItem::significant_end(prefix).0;
-                (start, target.pos)
+                let start = sib_cache::direct_item_significant_end(prefix).0;
+                (start, target.pos.0)
             }
             Navigation::Field(_)
             | Navigation::Child
@@ -554,28 +511,27 @@ where
         let mut cur_sidx = target.sidx;
         let mut step_res = AxisStep::More;
         for cursor in lo..hi {
-            let (lookup, next_sidx) = super::sibling_items::SiblingItemsStage { svc: self.svc }
-                .fetch_direct_item(
-                    axis.run.step,
-                    target.parent.node,
-                    target.actual_granularity,
-                    cur_sidx,
-                    cursor,
-                );
-            cur_sidx = next_sidx;
+            let DirectItemFetch { lookup, valid_sidx } = self.fetch_direct_item(
+                axis.run.step,
+                target.parent.node,
+                target.actual_granularity,
+                cur_sidx,
+                Count(cursor),
+            );
+            cur_sidx = valid_sidx;
             let DirectItemLookup::Found(item) = lookup else {
                 break;
             };
             if let CandFound::Found(cand) = item.into_cand(target.parent, spec.element)
                 && local::cand_matches_kind(cand, &spec.kinds) == Flag::Raised
             {
-                step_res = SessionStage { svc: self.svc }.step_cand(axis, cand)?;
+                step_res = self.step_cand(axis, cand)?;
                 if step_res != AxisStep::More {
                     break;
                 }
             }
         }
-        SessionStage { svc: self.svc }.finish_axis(axis, step_res)
+        self.finish_axis(axis, step_res)
     }
 
     /// Execute a keyed child/field axis while tracking `parent` as an ancestor when requested.
@@ -588,24 +544,18 @@ where
     ) -> Result<MatchFlow, WalkError> {
         if spec.anc == AncScope::Track {
             axis.run.step.extra_ancestors.push(parent);
-            cache::anc_counts_add_kind(
-                &mut self.svc.state.anc_query_counts,
+            anc_counts::anc_counts_add_kind(
+                &mut self.state.anc_query_counts,
                 axis.run.anc_count_queries,
                 parent.kind,
             )?;
         }
-        let res = super::keyed::KeyedStage { svc: self.svc }.eval_keyed(
-            axis,
-            parent,
-            sidx,
-            Count(0),
-            spec,
-        );
+        let res = self.eval_keyed(axis, parent, sidx, Count(0), spec);
         if spec.anc == AncScope::Track {
             let popped = axis.run.step.extra_ancestors.pop();
             debug_assert!(popped.is_some(), "tracked ancestor frame must be popped");
-            let sub_res = cache::anc_counts_sub_kind(
-                &mut self.svc.state.anc_query_counts,
+            let sub_res = anc_counts::anc_counts_sub_kind(
+                &mut self.state.anc_query_counts,
                 axis.run.anc_count_queries,
                 parent.kind,
             );
@@ -618,7 +568,7 @@ where
 
     /// Execute a sibling or keyed-child axis step.
     pub(super) fn exec_sibling_axis(
-        mut self,
+        &mut self,
         axis: &mut AxisEval<'_, '_, '_, T::Node>,
         owner: Cand<T::Node>,
         spec: &SibAxisData,
@@ -632,7 +582,7 @@ where
         } else {
             resolve_sibling_owner_parent(axis.run, owner)
         }) else {
-            return SessionStage { svc: self.svc }.finish_axis(axis, AxisStep::More);
+            return self.finish_axis(axis, AxisStep::More);
         };
         let actual_granularity = match owner {
             Cand::Node { .. } if spec.nav == Navigation::Prior => {
@@ -647,8 +597,7 @@ where
             }
             Cand::Token { .. } | Cand::Node { .. } => DirectItemsGranularity::AllTokens,
         };
-        let sidx = super::sibling_items::SiblingItemsStage { svc: self.svc }
-            .ensure_direct_items_exact(axis.run.step, parent.node, actual_granularity);
+        let sidx = self.ensure_direct_items_exact(axis.run.step, parent.node, actual_granularity);
         if is_child_nav {
             return self.exec_keyed_child_nav(axis, parent, sidx, spec);
         }
@@ -658,38 +607,29 @@ where
             ..
         } = owner
         {
-            let location = super::sibling_items::SiblingItemsStage { svc: self.svc }
-                .token_location(axis.run, parent.node, rank)?;
+            let location = self.token_location(axis.run, parent.node, rank)?;
             let slot = self
-                .svc
                 .state
                 .direct_items
                 .slots
                 .get(sidx.0)
                 .ok_or(WalkError::Library)?;
-            (location.position.0, slot.active.items.len())
+            (location.position, Count(slot.active.items.len()))
         } else {
-            let OwnerItemPos::Found { pos, len } = find_owner_item_pos(self.svc, sidx, owner)
-            else {
-                return SessionStage { svc: self.svc }.finish_axis(axis, AxisStep::More);
+            let OwnerItemPos::Found { pos, len } = self.find_owner_item_pos(sidx, owner) else {
+                return self.finish_axis(axis, AxisStep::More);
             };
             (pos, len)
         };
-        if (spec.nav == Navigation::After && pos == 0)
-            || (spec.nav == Navigation::Before && pos + 1 >= len)
+        if (spec.nav == Navigation::After && pos.0 == 0)
+            || (spec.nav == Navigation::Before && pos.0 + 1 >= len.0)
         {
-            return SessionStage { svc: self.svc }.finish_axis(axis, AxisStep::More);
+            return self.finish_axis(axis, AxisStep::More);
         }
         if matches!(spec.nav, Navigation::After | Navigation::Before)
             && !matches!(spec.key_mode, SibKeyMode::Unkeyed)
         {
-            return super::keyed::KeyedStage { svc: self.svc }.eval_keyed(
-                axis,
-                parent,
-                sidx,
-                Count(pos),
-                spec,
-            );
+            return self.eval_keyed(axis, parent, sidx, pos, spec);
         }
         let target = SiblingTarget {
             parent,

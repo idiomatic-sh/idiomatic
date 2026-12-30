@@ -1,17 +1,19 @@
 //! Zero-copy `SyntaxTreeServicePort` and `PreorderWalkServicePort` over `pulldown-cmark`.
 
-use super::constants::{BOM, WALK_STACK_INIT_CAP};
-use super::passes::{comments, facts, parse, tokens};
+use super::constants::{BOM, PROVIDER_IDENTITY, WALK_STACK_INIT_CAP};
+use super::passes::facts::BorrowedMdFact;
+use super::passes::{arena, comments, facts, parse, token_sink, tokens};
 use super::schemas;
 use super::types::{
     FrameLeave, LazyMdTokens, MarkdownPoint, MdNode, MdNodeRecord, MdSlice, MdSource, MdStorage,
-    MdTextBuffer, MdTreeInput, NodeLink, SingleFieldMatch, SourceLen, VerbatimSpan, WalkFrame,
+    MdTreeInput, NodeLink, SingleFieldMatch, SourceLen, StructuralDepth, VerbatimSpan, WalkFrame,
 };
 use crate::domain::syntax::types::{self as syntax_types, Kind, MarkdownFileRecognition};
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use crate::outbound::syntax_tree::types::SessionState;
 use core::cell::OnceCell;
-use rustc_hash::{FxBuildHasher, FxHashMap};
+use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
@@ -19,14 +21,11 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, KindMask,
-    NodeFacts, NodeInterest, NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge,
-    SiblingEdges, SyntaxToken, TokenKindMasks, TokenSelection, WalkDecision,
+    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, KindMask, NodeFacts,
+    NodeInterest, NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge,
+    SiblingEdges, SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection, WalkDecision,
 };
-use ryo_language::walk::concepts::syntax_tree::service::collect_span_tokens;
-use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    ProviderCapabilities, SyntaxTreeSessionServicePort,
-};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
@@ -34,21 +33,6 @@ use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, SyntaxAcceptance,
     SyntaxProperty,
 };
-
-/// Construct an empty worker-local Markdown parse arena.
-pub(super) fn empty_storage() -> MdStorage {
-    MdStorage {
-        nodes: Vec::new(),
-        text_buf: MdTextBuffer(String::new()),
-        open_stack: Vec::new(),
-        verbatim_spans: Vec::new(),
-        link_ref_counts: FxHashMap::with_hasher(FxBuildHasher),
-        footnote_ref_counts: FxHashMap::with_hasher(FxBuildHasher),
-        link_defs: Vec::new(),
-        #[cfg(test)]
-        link_def_steps: 0_usize,
-    }
-}
 
 /// Local read-only syntax-tree view factory bound to one Markdown session.
 trait SyntaxTreeViewServicePort<'a> {
@@ -88,15 +72,19 @@ impl<I: Instruments> SyntaxTreeOutboundPort for SyntaxTreePulldownTreeAdapter<I>
 
     fn storage(&self) -> Self::Storage {
         self.instruments
-            .measure(MarkdownPoint::Storage.into(), empty_storage)
+            .measure(MarkdownPoint::Storage.into(), arena::empty_storage)
     }
 
     fn capabilities(&self) -> ProviderCapabilities {
-        facts::capabilities()
+        self.instruments
+            .measure(MarkdownPoint::Capabilities.into(), facts::capabilities)
     }
 
-    fn provider_identity(&self) -> String {
-        String::from("markdown:pulldown_tree")
+    fn provider_identity(&self) -> NameText<'static> {
+        self.instruments
+            .measure(MarkdownPoint::ProviderIdentity.into(), || {
+                NameText::from(PROVIDER_IDENTITY)
+            })
     }
 
     type Session<'a, C: TreeConsumerServicePort + 'a>
@@ -150,21 +138,19 @@ where
 impl<'a, I, C>
     From<(
         &'a SyntaxTreePulldownTreeAdapter<I>,
-        &'a mut C,
-        &'a mut MdStorage,
+        SessionState<'a, C, MdStorage>,
     )> for MdSessionService<'a, I, C>
 {
     fn from(
-        (adapter, consumer, storage): (
+        (adapter, state): (
             &'a SyntaxTreePulldownTreeAdapter<I>,
-            &'a mut C,
-            &'a mut MdStorage,
+            SessionState<'a, C, MdStorage>,
         ),
     ) -> Self {
         Self {
             adapter,
-            consumer,
-            storage,
+            consumer: state.consumer,
+            storage: state.storage,
         }
     }
 }
@@ -273,10 +259,7 @@ impl<I: Instruments> MdTreeService<'_, I> {
     /// Fetch the node record for `node` by index.
     #[inline]
     fn record(&self, node: MdNode) -> ArenaSlot<'_> {
-        match self
-            .nodes
-            .get(usize::try_from(node.0).unwrap_or(usize::MAX))
-        {
+        match self.nodes.get(schemas::u32_to_usize(node.0)) {
             Some(rec) => ArenaSlot::Found(rec),
             None => ArenaSlot::Missing,
         }
@@ -307,27 +290,35 @@ impl<'a, T, V> From<(&'a T, &'a mut V)> for MdPreorderWalkService<'a, T, V> {
 }
 
 /// Closed action after invoking `enter` or `enter_ancestor` on a markdown node.
-enum MdEnterAction {
-    /// Descend into the node's children and apply `FrameLeave` on exit.
-    Descend(FrameLeave),
+enum MdEnterStep {
+    /// Descend into the node's children with updated structural depth and leave action.
+    Descend {
+        /// Balanced leave callback to invoke on exit.
+        leave: FrameLeave,
+        /// Updated structural-only ancestor nesting depth.
+        depth: StructuralDepth,
+    },
     /// Skip all descendants of this node.
     Skip,
 }
 
-/// Convert `WalkDecision` into a closed `MdEnterAction`, updating `structural_only_depth`.
+/// Convert `WalkDecision` into a closed `MdEnterStep` without mutating caller state in place.
 #[inline]
-fn md_decision_leave(
+fn md_decision_step(
     decision: WalkDecision,
     node: MdNode,
-    structural_only_depth: &mut usize,
-) -> MdEnterAction {
+    structural_only_depth: StructuralDepth,
+) -> MdEnterStep {
     match decision {
-        WalkDecision::Descend => MdEnterAction::Descend(FrameLeave::Leave(node)),
-        WalkDecision::DescendStructuralOnly => {
-            *structural_only_depth = structural_only_depth.saturating_add(1_usize);
-            MdEnterAction::Descend(FrameLeave::LeaveStructural(node))
-        }
-        WalkDecision::SkipSubtree => MdEnterAction::Skip,
+        WalkDecision::Descend => MdEnterStep::Descend {
+            leave: FrameLeave::Leave(node),
+            depth: structural_only_depth,
+        },
+        WalkDecision::DescendStructuralOnly => MdEnterStep::Descend {
+            leave: FrameLeave::LeaveStructural(node),
+            depth: StructuralDepth(structural_only_depth.0.saturating_add(1_usize)),
+        },
+        WalkDecision::SkipSubtree => MdEnterStep::Skip,
     }
 }
 
@@ -342,17 +333,18 @@ where
             return Ok(());
         };
         let root_bits = syntax_types::kind_bits(Kind::Node(root_rec.kind));
-        let mut structural_only_depth = 0_usize;
+        let mut structural_only_depth = StructuralDepth(0_usize);
         let root_leave = match self.visitor.interest(root_bits) {
             NodeInterest::SkipSubtree => return Ok(()),
             NodeInterest::DescendOnly => FrameLeave::None,
             NodeInterest::AncestorsOnly | NodeInterest::Visit => {
                 let decision = self.visitor.enter(root, record_facts(root_rec))?;
-                let MdEnterAction::Descend(leave) =
-                    md_decision_leave(decision, root, &mut structural_only_depth)
+                let MdEnterStep::Descend { leave, depth } =
+                    md_decision_step(decision, root, structural_only_depth)
                 else {
                     return Ok(());
                 };
+                structural_only_depth = depth;
                 leave
             }
         };
@@ -371,8 +363,8 @@ where
                             FrameLeave::None => {}
                             FrameLeave::Leave(leaving) => self.visitor.leave(leaving),
                             FrameLeave::LeaveStructural(leaving) => {
-                                structural_only_depth =
-                                    structural_only_depth.saturating_sub(1_usize);
+                                structural_only_depth.0 =
+                                    structural_only_depth.0.saturating_sub(1_usize);
                                 self.visitor.leave(leaving);
                             }
                         }
@@ -393,12 +385,11 @@ where
             } else {
                 Flag::Lowered
             };
-            let interest = if structural_only_depth > 0_usize {
+            let interest = if structural_only_depth.0 > 0_usize {
                 self.visitor.structural_interest(bits)
             } else {
                 self.visitor.interest(bits)
             };
-
             if interest == NodeInterest::SkipSubtree
                 || (is_leaf == Flag::Raised
                     && matches!(
@@ -412,11 +403,12 @@ where
                 FrameLeave::None
             } else if interest == NodeInterest::AncestorsOnly {
                 let decision = self.visitor.enter_ancestor(current, bits)?;
-                let MdEnterAction::Descend(leave) =
-                    md_decision_leave(decision, current, &mut structural_only_depth)
+                let MdEnterStep::Descend { leave, depth } =
+                    md_decision_step(decision, current, structural_only_depth)
                 else {
                     continue;
                 };
+                structural_only_depth = depth;
                 leave
             } else {
                 let node_facts = record_facts(rec);
@@ -425,11 +417,12 @@ where
                     continue;
                 }
                 let decision = self.visitor.enter(current, node_facts)?;
-                let MdEnterAction::Descend(leave) =
-                    md_decision_leave(decision, current, &mut structural_only_depth)
+                let MdEnterStep::Descend { leave, depth } =
+                    md_decision_step(decision, current, structural_only_depth)
                 else {
                     continue;
                 };
+                structural_only_depth = depth;
                 leave
             };
             stack.push(WalkFrame {
@@ -563,23 +556,20 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
 
     fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
         let lazy = self.lazy_tokens();
-        let Some(range) = lazy
-            .ranges
-            .get(usize::try_from(node.0).unwrap_or(usize::MAX))
-        else {
+        let Some(range) = lazy.ranges.get(schemas::u32_to_usize(node.0)) else {
             return;
         };
-        let start = usize::try_from(range.start.0).unwrap_or(0_usize);
-        let end = usize::try_from(range.end.0).unwrap_or(0_usize);
+        let start = schemas::u32_to_usize(range.start.0);
+        let end = schemas::u32_to_usize(range.end.0);
         let Some(slice) = lazy.tokens.get(start..end) else {
             return;
         };
-        push_selected_tokens(slice, selection, out);
+        token_sink::push_selected_tokens(slice, selection, out);
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
         let lazy = self.lazy_tokens();
-        push_selected_tokens(&lazy.tokens, selection, out);
+        token_sink::push_selected_tokens(&lazy.tokens, selection, out);
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
@@ -592,25 +582,22 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
         Ok(facts::node_fact(rec, self.text_buf, property).unwrap_or(SyntaxValue::Absent))
     }
 
-    fn with_fact_bytes<R>(
+    fn fact_bytes(
         &self,
         node: Self::Node,
         property: SyntaxProperty,
-        mut inspect: impl FnMut(&[u8]) -> R,
-    ) -> Result<FactBytesMatch<R>, WalkError> {
+    ) -> Result<SyntaxFactBytes<'_>, WalkError> {
         if facts::is_supported_property(property) == Flag::Lowered {
             return Err(WalkError::Unsupported);
         }
         let ArenaSlot::Found(rec) = self.record(node) else {
-            return Ok(FactBytesMatch::Absent);
+            return Ok(SyntaxFactBytes::Absent);
         };
         match facts::borrowed_node_fact(rec, self.text_buf, property) {
-            facts::BorrowedMdFact::Text(text) => {
-                Ok(FactBytesMatch::Found(inspect(text.as_bytes())))
-            }
-            facts::BorrowedMdFact::NonText | facts::BorrowedMdFact::Absent => {
-                Ok(FactBytesMatch::Absent)
-            }
+            BorrowedMdFact::Text(text) => Ok(SyntaxFactBytes::Borrowed(ByteSlice::from(
+                text.0.as_bytes(),
+            ))),
+            BorrowedMdFact::NonText | BorrowedMdFact::Absent => Ok(SyntaxFactBytes::Absent),
         }
     }
 
@@ -642,11 +629,28 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
     fn span_tokens(
         &self,
         node: Self::Node,
-        _: ByteSpan,
+        span: ByteSpan,
         selection: TokenSelection,
         out: &mut Vec<SyntaxToken>,
     ) {
-        collect_span_tokens(self, node, selection, out);
+        if span.start > span.end {
+            out.clear();
+            return;
+        }
+        let mut stack = vec![node];
+        while let Some(cur) = stack.pop() {
+            self.tokens(cur, selection, out);
+            if let ArenaSlot::Found(rec) = self.record(cur) {
+                if cur != node
+                    && let NodeLink::Node(sibling) = rec.next_sibling
+                {
+                    stack.push(sibling);
+                }
+                if let NodeLink::Node(child) = rec.first_child {
+                    stack.push(child);
+                }
+            }
+        }
     }
 
     #[inline]
@@ -690,8 +694,17 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
     }
 
     #[inline]
-    fn binding_nodes(&self, _filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
-        out.clear();
+    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+        match filter {
+            BindingNodeFilter::ZeroRead
+            | BindingNodeFilter::ZeroValueRead
+            | BindingNodeFilter::SingleRead
+            | BindingNodeFilter::Unbound
+            | BindingNodeFilter::AlternativeDeclarations
+            | BindingNodeFilter::Shadowed
+            | BindingNodeFilter::WriteWithoutRead
+            | BindingNodeFilter::AllBindings => out.clear(),
+        }
     }
 
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {
@@ -720,23 +733,6 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
         let MdNode(_) = node;
         match edge {
             SemanticEdge::Declaration | SemanticEdge::Shadowed => Flag::Lowered,
-        }
-    }
-}
-
-/// Append all tokens from `slice` accepted by `selection` into `out`.
-fn push_selected_tokens(
-    slice: &[SyntaxToken],
-    selection: TokenSelection,
-    out: &mut Vec<SyntaxToken>,
-) {
-    if selection == TokenSelection::All {
-        out.extend_from_slice(slice);
-        return;
-    }
-    for &tok in slice {
-        if selection.accepts(tok.kind, tok.significance) == Flag::Raised {
-            out.push(tok);
         }
     }
 }

@@ -5,12 +5,15 @@ use crate::fixtures::contract::QuietKit;
 use crate::settings::{PythonTargetVersion, Settings};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, SyntaxTreeServicePort,
-};
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
+use ryo_language::walk::concepts::syntax_tree_provider::schema_test::{
+    self as contract, ProviderContractSpec,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
@@ -77,7 +80,13 @@ where
     P: SyntaxTreeProviderServicePort,
 {
     let mut storage = provider.storage();
-    let mut session = P::Session::from((provider, consumer, &mut storage));
+    let mut session = P::Session::from((
+        provider,
+        TreeSessionContext {
+            consumer: consumer,
+            storage: &mut storage,
+        },
+    ));
     session.open_tree(
         NameText::from("sample.py"),
         ByteSlice::from(b"def f():\n    return 1\n".as_slice()),
@@ -122,6 +131,8 @@ fn consumer_error_propagates_through_session() -> Result<(), WalkError> {
 enum Input {
     Factory,
     ConsumerFailure,
+    ProviderInvariants,
+    DeepNestingProbe,
 }
 
 type Value = ();
@@ -140,32 +151,23 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Input::ConsumerFailure,
         expect: Expect::Error(WalkError::Library),
     },
+    Case {
+        name: CaseName("provider_invariants"),
+        word: Word::Succeeds,
+        input: || Input::ProviderInvariants,
+        expect: Expect::Value(()),
+    },
+    Case {
+        name: CaseName("provider_deep_nesting_probe"),
+        word: Word::Succeeds,
+        input: || Input::DeepNestingProbe,
+        expect: Expect::Value(()),
+    },
 ];
 
-fn subject(input: Input) -> Result<Value, Failure> {
-    match input {
-        Input::Factory => factory_constructs_cloneable_provider_and_parses_module(),
-        Input::ConsumerFailure => consumer_error_propagates_through_session(),
-    }
-}
-
-#[test]
-fn succeeds() {
-    cases::run(CASES, Word::Succeeds, subject);
-}
-
-#[test]
-fn refuses() {
-    cases::run(CASES, Word::Refuses, subject);
-}
-
-#[test]
-fn provider_invariants() {
-    use ryo_language::walk::concepts::syntax_tree_provider::contract::{
-        ProviderContractSpec, check_provider_invariants,
-    };
+fn run_provider_invariants() -> Result<(), WalkError> {
     let provider = crate::factory::new(QuietKit, Settings::latest());
-    check_provider_invariants(
+    contract::check_provider_invariants(
         &provider,
         ProviderContractSpec {
             file: "app.py",
@@ -176,12 +178,10 @@ fn provider_invariants() {
             suffix: "",
         },
     );
+    Ok(())
 }
 
-#[test]
-fn provider_deep_nesting_probe() {
-    use ryo_language::walk::concepts::syntax_tree_provider::contract::check_deep_nesting_probe;
-
+fn run_deep_nesting_probe() -> Result<(), WalkError> {
     let provider = crate::factory::new(QuietKit, Settings::latest());
     let depth = 65_536_usize;
     let mut source = String::with_capacity(depth.saturating_mul(2_usize).saturating_add(16_usize));
@@ -194,9 +194,29 @@ fn provider_deep_nesting_probe() {
         source.push(')');
     }
     source.push('\n');
-    check_deep_nesting_probe(
+    contract::check_deep_nesting_probe(
         &provider,
         NameText::from("deep.py"),
         ByteSlice::from(source.as_bytes()),
     );
+    Ok(())
+}
+
+fn subject(input: Input) -> Result<Value, Failure> {
+    match input {
+        Input::Factory => factory_constructs_cloneable_provider_and_parses_module(),
+        Input::ConsumerFailure => consumer_error_propagates_through_session(),
+        Input::ProviderInvariants => run_provider_invariants(),
+        Input::DeepNestingProbe => run_deep_nesting_probe(),
+    }
+}
+
+#[test]
+fn succeeds() {
+    cases::run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    cases::run(CASES, Word::Refuses, subject);
 }

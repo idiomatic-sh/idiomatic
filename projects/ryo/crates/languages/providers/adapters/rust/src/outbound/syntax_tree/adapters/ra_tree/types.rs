@@ -7,10 +7,9 @@ use core::ops::Deref;
 use ra_ap_syntax::{GreenNode, SyntaxKind};
 use rustc_hash::FxHashMap;
 use ryo_language::author::concepts::decoded::types::FloatBits;
-use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, SemanticSummaryMask, SiblingEdges,
-};
-use ryo_language::{ByteSpan, ChildOrdinal, FieldCode, NameText, Offset};
+use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
+use ryo_language::walk::concepts::syntax_tree::schema::{SemanticSummaryMask, SiblingEdges};
+use ryo_language::{ByteSpan, ChildOrdinal, FieldCode, Flag, NameText, Offset};
 
 /// Zero-copy borrowed Rowan green node view.
 #[derive(Clone, Copy, Debug)]
@@ -84,15 +83,125 @@ pub(crate) struct RepairedBuffer(pub String);
 
 /// Owned attribute path key buffer built while decoding decorations.
 #[derive(Debug)]
+#[repr(transparent)]
 pub(super) struct AttrKey(pub String);
+
+/// Owned lint path buffer reused while decoding scoped directive attributes.
+#[derive(Debug)]
+#[repr(transparent)]
+pub(super) struct DirectivePathBuf(pub String);
+
+/// Owned `::`-separated path prefix buffer reused while flattening `use` trees.
+#[derive(Debug)]
+#[repr(transparent)]
+pub(super) struct UsePrefix(pub String);
 
 /// Owned structural expression-key buffer accumulated during serialization.
 #[derive(Debug)]
+#[repr(transparent)]
 pub(super) struct ShapeBuffer(pub String);
 
 /// Owned lexical ordering key for numeric literal comparisons.
 #[derive(Debug)]
+#[repr(transparent)]
 pub(super) struct OrderKey(pub String);
+
+/// Saved prefix byte length inside a reusable string buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub(super) struct PrefixLen(pub usize);
+
+/// Active inline-module base index inside the qualified-name scope stack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub(super) struct ScopeBase(pub usize);
+
+/// Active lexical scope nesting depth inside the binding collector.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub(super) struct ScopeDepth(pub usize);
+
+/// Saved worklist stack length marking a slice to reverse for LIFO source order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub(super) struct RaStackMark(pub usize);
+
+/// Borrowed direct child yielded while stepping through a Rowan green node.
+#[derive(Clone, Copy)]
+pub(super) enum GreenChild<'ast> {
+    /// Direct child grammar production.
+    Node {
+        /// Borrowed child green node view.
+        green: GreenView<'ast>,
+        /// Exact source byte length of the child node.
+        len: Offset,
+    },
+    /// Direct child lexical token.
+    Token {
+        /// Raw Rowan syntax kind of the token.
+        kind: SyntaxKind,
+        /// Exact source byte length of the token.
+        len: Offset,
+        /// Borrowed token text slice.
+        text: LexemeText<'ast>,
+    },
+}
+
+/// Identifier or keyword token extracted directly from a `NAME_REF` green node.
+#[derive(Clone, Copy)]
+pub(super) enum NameRefToken<'a> {
+    /// No identifier or keyword token found inside the `NAME_REF` node.
+    Absent,
+    /// Matched identifier or keyword token with its relative byte offset and length.
+    Found {
+        /// Token text slice borrowed from the green tree.
+        text: LexemeText<'a>,
+        /// `ra_ap_syntax::SyntaxKind` of the matched token.
+        kind: SyntaxKind,
+        /// Byte offset from the start of the `NAME_REF` node.
+        offset: Offset,
+        /// Byte length of the matched token.
+        len: Offset,
+    },
+}
+
+/// Active depth of `DescendStructuralOnly` scopes during preorder traversal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub(super) struct StructuralDepth(pub usize);
+
+/// Split digits and suffix slices of a numeric literal token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct LiteralParts<'a> {
+    /// Digit portion of the literal without radix prefix or type suffix.
+    pub digits: LexemeText<'a>,
+    /// Optional trailing type suffix slice (empty when absent).
+    pub suffix: LexemeText<'a>,
+}
+
+/// Owned decoded UTF-8 fact text returned when a literal or shape cannot be borrowed zero-copy.
+#[derive(Debug)]
+#[repr(transparent)]
+pub(super) struct OwnedFactText(pub Box<str>);
+
+/// Borrowed or decoded text result for zero-copy `with_fact_bytes` literal lookups.
+pub(super) enum BorrowedLiteralFact<'a> {
+    /// Property does not apply or literal was malformed.
+    Absent,
+    /// Zero-copy slice borrowed directly from the Rowan green token.
+    Borrowed(LexemeText<'a>),
+    /// Unescaped string text when a string literal contains escape sequences or CR.
+    Owned(OwnedFactText),
+}
+
+/// Lookup result for a lazily resolved `SyntaxProperty::QualifiedName`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum QualifiedLookup<'a> {
+    /// Node is not a path or has no resolved qualified name.
+    Absent,
+    /// Resolved qualified name borrowed from the file's lazy cache.
+    Found(LexemeText<'a>),
+}
 
 /// Signed 64-bit integer value decoded in the query integer domain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -272,6 +381,18 @@ pub(super) enum RaBindingKind {
     Import,
 }
 
+/// Pure-data binding query facts used to classify one node into `RaBindingIndex` buckets.
+pub(super) struct BindingNodeFacts {
+    /// Result of querying `SyntaxProperty::BindingReads`.
+    pub reads: SyntaxValue,
+    /// Result of querying `SyntaxProperty::BindingWrites`.
+    pub writes: SyntaxValue,
+    /// Result of querying `SyntaxProperty::BindingState`.
+    pub state: SyntaxValue,
+    /// Whether this node has a resolved `SemanticEdge::Shadowed` anchor.
+    pub is_shadowed: Flag,
+}
+
 /// Indexed per-filter binding node lists and sound file-level semantic summary for Rust.
 pub(super) struct RaBindingIndex<'ast> {
     /// Sound file-level semantic summary bitmask.
@@ -310,8 +431,6 @@ pub(super) struct PreparedView<'ast> {
     pub source: LexemeText<'ast>,
     /// Byte length of the leading UTF-8 BOM excluded from lexer offsets.
     pub bom: Offset,
-    /// Exact bitset of lexical token kinds observed while building the green tree.
-    pub token_kinds: KindMask,
 }
 
 /// Inputs bundled to construct a borrowed `SyntaxTreeRaTreeService`.
@@ -328,6 +447,4 @@ pub(super) struct RaTreeInput<'ast, I, F, B> {
     pub instruments: &'ast I,
     /// Shared lexical scope service factory.
     pub scope_factory: &'ast B,
-    /// Exact bitset of lexical token kinds observed while building the green tree.
-    pub token_kinds: KindMask,
 }

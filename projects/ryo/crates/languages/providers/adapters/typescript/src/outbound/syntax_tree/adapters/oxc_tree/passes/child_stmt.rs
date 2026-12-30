@@ -3,9 +3,9 @@
 use super::super::schemas;
 use super::super::types::{
     ChildCollector, DecoratorPlacement, DeferredFacts, LexicalContext, ListIndex, ListLen,
-    NodeForm, OptionalKind, OxcKind, OxcNode, PrevSibling, TagBits,
+    NativeLookup, NodeForm, OptionalKind, OxcKind, OxcNode, PrevSibling, TagBits,
 };
-use super::child_emit::{self, NodeSink};
+use super::child_emit;
 use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
 use oxc_ast::ast::{
@@ -21,15 +21,32 @@ use oxc_span::{GetSpan as _, Span};
 use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
 use ryo_language::{FieldCode, Flag, Offset};
 
+/// Extract the underlying native `AstKind` for fact evaluation.
+pub(in super::super) fn native_kind(kind: OxcKind<'_>) -> NativeLookup<'_> {
+    match kind {
+        OxcKind::Native(native) => NativeLookup::Native(native),
+        OxcKind::AnnotatedParam(param) | OxcKind::AnnotatedParamBare(param) => {
+            NativeLookup::Native(binding_kind(&param.pattern))
+        }
+        OxcKind::AnnotatedRest(rest) => {
+            NativeLookup::Native(AstKind::BindingRestElement(&rest.rest))
+        }
+        OxcKind::AnnotatedCatch(param) => NativeLookup::Native(binding_kind(&param.pattern)),
+        OxcKind::AnnotatedVarDecl(decl) => NativeLookup::Native(binding_kind(&decl.id)),
+        OxcKind::ParameterProperty(_)
+        | OxcKind::ParameterDefault(_)
+        | OxcKind::AssignTargetDefault(_)
+        | OxcKind::SyntheticIdentifier(_) => NativeLookup::Synthetic,
+    }
+}
+
 /// Push a `MemberExpression` child.
-pub(super) fn push_member<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_member<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     member: &'ast MemberExpression<'ast>,
     field: Field,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     let kind = match member {
         MemberExpression::ComputedMemberExpression(comp) => AstKind::ComputedMemberExpression(comp),
         MemberExpression::StaticMemberExpression(stat) => AstKind::StaticMemberExpression(stat),
@@ -39,14 +56,12 @@ pub(super) fn push_member<'ast, S>(
 }
 
 /// Push a `SimpleAssignmentTarget` child.
-pub(super) fn push_simple_target<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_simple_target<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     target: &'ast SimpleAssignmentTarget<'ast>,
     field: Field,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     match target {
         SimpleAssignmentTarget::AssignmentTargetIdentifier(ident) => {
             child_emit::push_native(out, AstKind::IdentifierReference(ident), field, len);
@@ -70,14 +85,12 @@ pub(super) fn push_simple_target<'ast, S>(
 }
 
 /// Push an `AssignmentTarget` child.
-pub(super) fn push_target<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_target<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     target: &'ast AssignmentTarget<'ast>,
     field: Field,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     match target {
         match_simple_assignment_target!(AssignmentTarget) => {
             push_simple_target(out, target.to_simple_assignment_target(), field, len);
@@ -96,14 +109,12 @@ pub(super) fn push_target<'ast, S>(
 }
 
 /// Push an `AssignmentTargetMaybeDefault` child.
-pub(super) fn push_target_default<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_target_default<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     target: &'ast AssignmentTargetMaybeDefault<'ast>,
     field: Field,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     if let AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(with_def) = target {
         child_emit::push_native(
             out,
@@ -129,15 +140,13 @@ pub(super) fn binding_kind<'ast>(pattern: &'ast BindingPattern<'ast>) -> AstKind
 }
 
 /// Push an `ESTree` binding node carrying optional decorators and type annotation.
-pub(super) fn push_binding<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_binding<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     inner: AstKind<'ast>,
     annotated: OptionalKind<'ast>,
     end_override: Offset,
     field: Field,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     let NodeForm::Emit(node) = schemas::map_node_kind(inner) else {
         return;
     };
@@ -167,14 +176,12 @@ pub(super) fn push_binding<'ast, S>(
 }
 
 /// Push the inner binding or `AssignmentPattern` of a `FormalParameter`.
-pub(super) fn push_param_inner<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_param_inner<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     param: &'ast FormalParameter<'ast>,
     field: Field,
     decorators: DecoratorPlacement,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     if let Some(init) = &param.initializer {
         let span = Span::new(param.pattern.span().start, init.span().end);
         child_emit::push_item(
@@ -226,13 +233,11 @@ pub(super) fn parameter_property(param: &FormalParameter<'_>) -> Flag {
 }
 
 /// Push formal parameters and rest parameter in `ESTree` shape.
-pub(super) fn push_params<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_params<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     params: &'ast FormalParameters<'ast>,
     field: Field,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     if child_emit::wants(out, field) == Flag::Lowered {
         return;
     }
@@ -274,14 +279,12 @@ pub(super) fn push_params<'ast, S>(
 }
 
 /// Push a `Declaration` child.
-pub(super) fn push_decl<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_decl<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     decl: &'ast Declaration<'ast>,
     field: Field,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     let kind = match decl {
         Declaration::VariableDeclaration(item) => AstKind::VariableDeclaration(item),
         Declaration::FunctionDeclaration(item) => AstKind::Function(item),
@@ -297,14 +300,12 @@ pub(super) fn push_decl<'ast, S>(
 }
 
 /// Push a `ModuleDeclaration` child.
-pub(super) fn push_mod_decl<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_mod_decl<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     decl: &'ast ModuleDeclaration<'ast>,
     field: Field,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     let kind = match decl {
         ModuleDeclaration::ImportDeclaration(item) => AstKind::ImportDeclaration(item),
         ModuleDeclaration::ExportAllDeclaration(item) => AstKind::ExportAllDeclaration(item),
@@ -321,14 +322,12 @@ pub(super) fn push_mod_decl<'ast, S>(
 }
 
 /// Push a `Statement` child.
-pub(super) fn push_stmt<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_stmt<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     stmt: &'ast Statement<'ast>,
     field: Field,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     match stmt {
         Statement::BlockStatement(item) => {
             child_emit::push_native(out, AstKind::BlockStatement(item), field, len);
@@ -392,14 +391,12 @@ pub(super) fn push_stmt<'ast, S>(
 }
 
 /// Push a slice of directives and statements in `Field::Body`.
-pub(super) fn push_body_stmts<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_body_stmts<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     directives: &'ast [Directive<'ast>],
     stmts: &'ast [Statement<'ast>],
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     if child_emit::wants(out, Field::Body) == Flag::Lowered {
         return;
     }
@@ -417,13 +414,11 @@ pub(super) fn push_body_stmts<'ast, S>(
 }
 
 /// Push decorators in `Field::Decorators`.
-pub(super) fn push_decorators<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_decorators<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     decorators: &'ast [Decorator<'ast>],
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     if child_emit::wants(out, Field::Decorators) == Flag::Lowered {
         return;
     }
@@ -433,27 +428,23 @@ pub(super) fn push_decorators<'ast, S>(
 }
 
 /// Push `WithClause` attributes in `Field::Attributes`.
-pub(super) fn push_with_clause<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_with_clause<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     clause: &'ast WithClause<'ast>,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     for attr in &clause.with_entries {
         child_emit::push_native(out, AstKind::ImportAttribute(attr), Field::Attributes, len);
     }
 }
 
 /// Push a `ModuleExportName` child.
-pub(super) fn push_export_name<'ast, S>(
-    out: &mut ChildCollector<'_, S>,
+pub(super) fn push_export_name<'ast>(
+    out: &mut ChildCollector<'_, 'ast>,
     name: &'ast ModuleExportName<'ast>,
     field: Field,
     len: Offset,
-) where
-    S: NodeSink<'ast>,
-{
+) {
     let kind = match name {
         ModuleExportName::IdentifierName(item) => AstKind::IdentifierName(item),
         ModuleExportName::IdentifierReference(item) => AstKind::IdentifierReference(item),

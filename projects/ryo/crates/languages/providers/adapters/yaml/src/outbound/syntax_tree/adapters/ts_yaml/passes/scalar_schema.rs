@@ -1,147 +1,118 @@
 //! YAML 1.2 integer parsing and canonical mapping entry reordering for `ts_yaml` facts.
 
-use super::super::constants::{HEX_PREFIX, OCT_PREFIX};
-use super::super::types::FactMiss;
+use super::super::constants::{
+    ESCAPED_BACKSLASH, ESCAPED_CR, ESCAPED_DOUBLE_QUOTE, ESCAPED_LF, ESCAPED_TAB,
+    EXPR_OUT_HARD_CAP, EXPR_REORDER_RETAIN_BYTES, EXPR_STACK_RETAIN_CAP, HEX_PREFIX, OCT_PREFIX,
+};
+use super::super::types::{ByteLen, CanonicalScratch, EntryIndex, FactMiss, YamlInt, YamlSlice};
 
 /// Parse a YAML 1.2 integer scalar (decimal, `0x`, `0o`, optional sign).
-pub(super) fn parse_yaml_int(raw: &str) -> Result<i64, FactMiss> {
-    if let Some(hex) = raw.strip_prefix(HEX_PREFIX) {
-        return i64::from_str_radix(hex, 16_u32).map_err(|err| {
+pub(super) fn parse_yaml_int(raw: YamlSlice<'_>) -> Result<YamlInt, FactMiss> {
+    if let Some(hex) = raw.0.strip_prefix(HEX_PREFIX) {
+        return i64::from_str_radix(hex, 16_u32)
+            .map(YamlInt)
+            .map_err(|err| {
+                debug_assert!(!err.to_string().is_empty(), "parse error must be non-empty");
+                FactMiss::Overflow
+            });
+    }
+    if let Some(oct) = raw.0.strip_prefix(OCT_PREFIX) {
+        return i64::from_str_radix(oct, 8_u32).map(YamlInt).map_err(|err| {
             debug_assert!(!err.to_string().is_empty(), "parse error must be non-empty");
             FactMiss::Overflow
         });
     }
-    if let Some(oct) = raw.strip_prefix(OCT_PREFIX) {
-        return i64::from_str_radix(oct, 8_u32).map_err(|err| {
-            debug_assert!(!err.to_string().is_empty(), "parse error must be non-empty");
-            FactMiss::Overflow
-        });
-    }
-    raw.parse::<i64>().map_err(|err| {
+    raw.0.parse::<i64>().map(YamlInt).map_err(|err| {
         debug_assert!(!err.to_string().is_empty(), "parse error must be non-empty");
         FactMiss::Overflow
     })
 }
 
-/// Byte offsets of one canonicalized mapping entry `<canonical_key>:<canonical_val>` inside `CanonicalScratch::out`.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct CanonicalMapEntry {
-    /// Start offset relative to the enclosing mapping's `out_start`.
-    pub(super) key_rel_start: usize,
-    /// Exclusive end offset of the key portion relative to `out_start`.
-    pub(super) key_rel_end: usize,
-    /// Exclusive end offset of the full `<key>:<val>` entry relative to `out_start`.
-    pub(super) entry_rel_end: usize,
-    /// Original source start byte of the entry for deterministic tie-breaking.
-    pub(super) source_start: u32,
+/// Clear all canonical scratch buffers and shrink oversized capacities back to bounded caps.
+pub(super) fn clear_and_cap(scratch: &mut CanonicalScratch, max_out_bytes: ByteLen) {
+    scratch.out.0.clear();
+    if scratch.out.0.capacity() > max_out_bytes.0 {
+        scratch.out.0.shrink_to(max_out_bytes.0);
+    }
+    scratch.entries.clear();
+    if scratch.entries.capacity() > EXPR_STACK_RETAIN_CAP {
+        scratch.entries.shrink_to(EXPR_STACK_RETAIN_CAP);
+    }
+    scratch.reorder_buf.0.clear();
+    if scratch.reorder_buf.0.capacity() > EXPR_REORDER_RETAIN_BYTES {
+        scratch.reorder_buf.0.shrink_to(EXPR_REORDER_RETAIN_BYTES);
+    }
 }
 
-/// Reusable scratch buffers for iterative order-independent canonical mapping serialization.
-pub(super) struct CanonicalScratch {
-    /// Main canonical UTF-8 output buffer.
-    pub(super) out: String,
-    /// Stack of completed mapping entry ranges awaiting sorting at mapping close.
-    pub(super) entries: Vec<CanonicalMapEntry>,
-    /// Reusable temporary buffer holding the unsorted mapping slice during entry reordering.
-    pub(super) reorder_buf: String,
+/// Append a quoted escaped string into `scratch.out`.
+pub(super) fn write_quoted(scratch: &mut CanonicalScratch, text: YamlSlice<'_>) {
+    scratch.out.0.push('"');
+    for ch in text.0.chars() {
+        match ch {
+            '"' => scratch.out.0.push_str(ESCAPED_DOUBLE_QUOTE),
+            '\\' => scratch.out.0.push_str(ESCAPED_BACKSLASH),
+            '\n' => scratch.out.0.push_str(ESCAPED_LF),
+            '\r' => scratch.out.0.push_str(ESCAPED_CR),
+            '\t' => scratch.out.0.push_str(ESCAPED_TAB),
+            other => scratch.out.0.push(other),
+        }
+    }
+    scratch.out.0.push('"');
 }
 
-impl CanonicalScratch {
-    /// Construct empty canonicalization scratch storage with zero upfront heap allocations.
-    pub(super) const fn empty() -> Self {
-        Self {
-            out: String::new(),
-            entries: Vec::new(),
-            reorder_buf: String::new(),
-        }
+/// Append `text` folded to ASCII lowercase into `scratch.out` without allocating.
+pub(super) fn push_ascii_lowercase(scratch: &mut CanonicalScratch, text: YamlSlice<'_>) {
+    for ch in text.0.chars() {
+        scratch.out.0.push(ch.to_ascii_lowercase());
+    }
+}
+
+/// Sort the mapping entries recorded in `entries[entry_base..]` and rewrite `out[out_start..]` as `{k0:v0,k1:v1,...}`.
+pub(super) fn finish_mapping(
+    scratch: &mut CanonicalScratch,
+    entry_base: EntryIndex,
+    out_start: ByteLen,
+) -> Result<(), FactMiss> {
+    scratch.reorder_buf.0.clear();
+    if scratch.reorder_buf.0.capacity() > EXPR_REORDER_RETAIN_BYTES {
+        scratch.reorder_buf.0.shrink_to(EXPR_REORDER_RETAIN_BYTES);
+    }
+    let Some(raw_slice) = scratch.out.0.get(out_start.0..) else {
+        return Err(FactMiss::Invariant);
+    };
+    scratch.reorder_buf.0.push_str(raw_slice);
+    scratch.out.0.truncate(out_start.0);
+    if scratch.out.0.capacity() > EXPR_OUT_HARD_CAP && scratch.out.0.is_empty() {
+        scratch.out.0.shrink_to(EXPR_OUT_HARD_CAP);
     }
 
-    /// Clear all scratch buffers and shrink oversized capacities back to bounded caps.
-    pub(super) fn clear_and_cap(&mut self, max_out_bytes: usize) {
-        self.out.clear();
-        if self.out.capacity() > max_out_bytes {
-            self.out.shrink_to(max_out_bytes);
-        }
-        self.entries.clear();
-        if self.entries.capacity() > 256_usize {
-            self.entries.shrink_to(256_usize);
-        }
-        self.reorder_buf.clear();
-        if self.reorder_buf.capacity() > 4_096_usize {
-            self.reorder_buf.shrink_to(4_096_usize);
-        }
-    }
+    let Some(slice) = scratch.entries.get_mut(entry_base.0..) else {
+        return Err(FactMiss::Invariant);
+    };
+    let buf = scratch.reorder_buf.0.as_str();
+    slice.sort_unstable_by(|lhs, rhs| {
+        let lhs_key = buf.get(lhs.key_rel_start.0..lhs.key_rel_end.0);
+        let rhs_key = buf.get(rhs.key_rel_start.0..rhs.key_rel_end.0);
+        lhs_key
+            .cmp(&rhs_key)
+            .then_with(|| lhs.source_start.cmp(&rhs.source_start))
+    });
 
-    /// Append a quoted escaped string into `self.out`.
-    pub(super) fn write_quoted(&mut self, text: &str) {
-        self.out.push('"');
-        for ch in text.chars() {
-            match ch {
-                '"' => self.out.push_str("\\\""),
-                '\\' => self.out.push_str("\\\\"),
-                '\n' => self.out.push_str("\\n"),
-                '\r' => self.out.push_str("\\r"),
-                '\t' => self.out.push_str("\\t"),
-                other => self.out.push(other),
-            }
+    scratch.out.0.push('{');
+    for (idx, entry) in slice.iter().enumerate() {
+        if idx > 0_usize {
+            scratch.out.0.push(',');
         }
-        self.out.push('"');
-    }
-
-    /// Append `text` folded to ASCII lowercase into `self.out` without allocating.
-    pub(super) fn push_ascii_lowercase(&mut self, text: &str) {
-        for ch in text.chars() {
-            self.out.push(ch.to_ascii_lowercase());
-        }
-    }
-
-    /// Sort the mapping entries recorded in `entries[entry_base..]` and rewrite `out[out_start..]` as `{k0:v0,k1:v1,...}`.
-    pub(super) fn finish_mapping(
-        &mut self,
-        entry_base: usize,
-        out_start: usize,
-    ) -> Result<(), FactMiss> {
-        self.reorder_buf.clear();
-        if self.reorder_buf.capacity() > 4_096_usize {
-            self.reorder_buf.shrink_to(4_096_usize);
-        }
-        let Some(raw_slice) = self.out.get(out_start..) else {
+        let Some(entry_text) = buf.get(entry.key_rel_start.0..entry.entry_rel_end.0) else {
             return Err(FactMiss::Invariant);
         };
-        self.reorder_buf.push_str(raw_slice);
-        self.out.truncate(out_start);
-        if self.out.capacity() > 65_536_usize && self.out.is_empty() {
-            self.out.shrink_to(65_536_usize);
-        }
-
-        let Some(slice) = self.entries.get_mut(entry_base..) else {
-            return Err(FactMiss::Invariant);
-        };
-        let buf = self.reorder_buf.as_str();
-        slice.sort_unstable_by(|lhs, rhs| {
-            let lhs_key = buf.get(lhs.key_rel_start..lhs.key_rel_end);
-            let rhs_key = buf.get(rhs.key_rel_start..rhs.key_rel_end);
-            lhs_key
-                .cmp(&rhs_key)
-                .then_with(|| lhs.source_start.cmp(&rhs.source_start))
-        });
-
-        self.out.push('{');
-        for (idx, entry) in slice.iter().enumerate() {
-            if idx > 0_usize {
-                self.out.push(',');
-            }
-            let Some(entry_text) = buf.get(entry.key_rel_start..entry.entry_rel_end) else {
-                return Err(FactMiss::Invariant);
-            };
-            self.out.push_str(entry_text);
-        }
-        self.out.push('}');
-
-        self.entries.truncate(entry_base);
-        if self.entries.capacity() > 256_usize && entry_base == 0_usize {
-            self.entries.shrink_to(256_usize);
-        }
-        Ok(())
+        scratch.out.0.push_str(entry_text);
     }
+    scratch.out.0.push('}');
+
+    scratch.entries.truncate(entry_base.0);
+    if scratch.entries.capacity() > EXPR_STACK_RETAIN_CAP && entry_base.0 == 0_usize {
+        scratch.entries.shrink_to(EXPR_STACK_RETAIN_CAP);
+    }
+    Ok(())
 }

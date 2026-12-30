@@ -9,6 +9,10 @@ use ryo_language::{ByteSpan, FieldCode, Flag, Offset, PointName};
 pub(super) enum CssPoint {
     /// Per-worker parser storage allocation.
     Storage,
+    /// Provider capability advertisement.
+    Capabilities,
+    /// Provider behavioral identity digest.
+    ProviderIdentity,
     /// Stylesheet parsing with `cssparser`.
     Parse,
     /// Lazy lexical token extraction.
@@ -21,6 +25,12 @@ impl From<CssPoint> for PointName {
     fn from(point: CssPoint) -> Self {
         match point {
             CssPoint::Storage => concat!(module_path!(), stringify!(.), stringify!(storage)).into(),
+            CssPoint::Capabilities => {
+                concat!(module_path!(), stringify!(.), stringify!(capabilities)).into()
+            }
+            CssPoint::ProviderIdentity => {
+                concat!(module_path!(), stringify!(.), stringify!(provider_identity)).into()
+            }
             CssPoint::Parse => concat!(module_path!(), stringify!(.), stringify!(parse)).into(),
             CssPoint::Tokens => concat!(module_path!(), stringify!(.), stringify!(tokens)).into(),
             CssPoint::Comments => {
@@ -46,19 +56,9 @@ pub(crate) struct CssTextBuffer(pub String);
 #[derive(Debug)]
 pub(crate) struct ExprKeyScratch {
     /// Normalized expression-key UTF-8 buffer.
-    pub(crate) buf: String,
+    pub(crate) buf: CssTextBuffer,
     /// Open-block closing delimiter stack for iterative normalization.
     pub(crate) delims: Vec<CloseDelim>,
-}
-
-impl ExprKeyScratch {
-    /// Construct an empty expression-key scratch without eager heap allocation.
-    pub(crate) const fn new() -> Self {
-        Self {
-            buf: String::new(),
-            delims: Vec::new(),
-        }
-    }
 }
 
 /// Byte offset inside the BOM-stripped UTF-8 stylesheet slice.
@@ -216,22 +216,6 @@ pub(super) struct CssTreeInput<'a, I> {
     pub instruments: &'a I,
 }
 
-/// Per-file parse outputs passed to `SyntaxTreeViewServicePort::view`.
-pub(super) struct CssViewSpec<'a> {
-    /// Borrowed flat preorder node records.
-    pub nodes: &'a [CssNodeRecord],
-    /// Borrowed decoded name buffer.
-    pub decoded_text: CssSlice<'a>,
-    /// Borrowed syntax diagnostic spans.
-    pub diagnostics: &'a [ByteSpan],
-    /// Borrowed reusable expression-key normalization scratch pool.
-    pub expr_key_pool: &'a mut Vec<ExprKeyScratch>,
-    /// Borrowed UTF-8 stylesheet text after optional BOM.
-    pub source: CssSource<'a>,
-    /// Optional leading BOM byte shift.
-    pub bom: Offset,
-}
-
 /// Whether an at-rule block holds nested rules/declarations or component values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AtRuleBody {
@@ -308,6 +292,22 @@ pub(super) enum SingleFieldMatch {
 pub(super) enum FactMiss {
     /// Property does not apply to this node or token.
     Inapplicable,
+}
+
+/// Borrowed parsed stylesheet arena passed to `SyntaxTreeViewOutboundPort::view`.
+pub(super) struct CssParseView<'a> {
+    /// Flat preorder node records.
+    pub nodes: &'a [CssNodeRecord],
+    /// Decoded name buffer.
+    pub decoded_text: CssSlice<'a>,
+    /// Syntax recovery diagnostic spans.
+    pub diagnostics: &'a [ByteSpan],
+    /// Reusable pool of expression-key normalization scratch buffers.
+    pub expr_key_pool: &'a mut Vec<ExprKeyScratch>,
+    /// UTF-8 stylesheet text after optional BOM.
+    pub source: CssSource<'a>,
+    /// Optional leading BOM byte shift.
+    pub bom: Offset,
 }
 
 /// Parsed parts of a CSS numeric literal (`Number`, `Dimension`, or `Percentage`).

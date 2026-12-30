@@ -1,7 +1,10 @@
 //! Checked conversions between `cssparser` wire tokens and Ryo CSS domain kinds.
 
 use super::constants::RULE_BODY_AT_RULES;
-use super::types::{AtRuleBody, ComponentStep, CssSlice, SourcePos, TokenPieces, ValueShape};
+use super::types::{
+    AtRuleBody, ComponentStep, CssSlice, CssStorage, CssTextBuffer, SourcePos, TokenPieces,
+    ValueShape,
+};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token as Lexeme;
@@ -94,6 +97,17 @@ pub(super) fn token_kind(token: &Token<'_>) -> Kind {
     Kind::from(TokenSchema(token))
 }
 
+/// Construct an empty reusable `CssStorage` arena with zero initial heap allocations.
+pub(super) const fn new_storage() -> CssStorage {
+    CssStorage {
+        nodes: Vec::new(),
+        decoded_text: CssTextBuffer(String::new()),
+        open_stack: Vec::new(),
+        diagnostics: Vec::new(),
+        expr_key_pool: Vec::new(),
+    }
+}
+
 /// Construct one bounded `cssparser::Parser` over a source slice.
 #[inline]
 pub(super) fn make_parser(slice: &str) -> Parser<'_> {
@@ -178,11 +192,36 @@ pub(super) const fn component_step(token: &Token<'_>) -> ComponentStep {
     }
 }
 
+/// Convert a validated `u32` arena index or byte offset into `usize`.
+#[inline]
+pub(super) fn u32_to_usize(value: u32) -> usize {
+    if let Ok(wide) = usize::try_from(value) {
+        return wide;
+    }
+    assert!(
+        usize::try_from(value).is_ok(),
+        "CSS u32 index {value} does not fit in usize"
+    );
+    std::process::abort()
+}
+
+/// Convert a validated `usize` source byte offset or node index into `u32`.
+#[inline]
+pub(super) fn usize_to_u32(value: usize) -> u32 {
+    if let Ok(narrow) = u32::try_from(value) {
+        return narrow;
+    }
+    assert!(
+        u32::try_from(value).is_ok(),
+        "CSS index {value} exceeded u32::MAX despite open_tree length check"
+    );
+    std::process::abort()
+}
+
 /// Convert a BOM-stripped source byte index into a file `Offset`.
 #[inline]
 pub(super) fn file_offset(bom: Offset, pos: SourcePos) -> Offset {
-    let local = u32::try_from(pos.0).unwrap_or(u32::MAX);
-    Offset::from(u32::from(bom).saturating_add(local))
+    Offset::from(u32::from(bom).saturating_add(usize_to_u32(pos.0)))
 }
 
 /// Current byte position inside a `cssparser::Parser`.

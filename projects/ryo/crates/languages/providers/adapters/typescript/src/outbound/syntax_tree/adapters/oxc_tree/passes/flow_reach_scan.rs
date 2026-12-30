@@ -1,63 +1,43 @@
 //! Iterative nested-root scanner supporting `flow_reach`.
 
-use super::flow_reach::{BodyTask, ReachAnalyzer};
-pub(in super::super) use super::flow_reach_map::ReachabilityMap;
+use super::flow_reach_map::ReachabilityMap;
 use oxc_ast::ast::{
     Argument, ArrayExpressionElement, AssignmentTarget, AssignmentTargetMaybeDefault,
     AssignmentTargetPattern, AssignmentTargetProperty, BindingPattern, ChainElement, Class,
     ClassElement, Declaration, Decorator, ExportDefaultDeclarationKind, Expression, ForStatement,
-    ForStatementInit, ForStatementLeft, Function, MemberExpression, ObjectPropertyKind,
-    SimpleAssignmentTarget, Statement, TSEnumDeclaration, TSEnumMemberName, TSModuleDeclaration,
-    TSModuleDeclarationBody, VariableDeclaration,
+    ForStatementInit, ForStatementLeft, FormalParameters, Function, JSXElement, JSXFragment,
+    MemberExpression, ObjectPropertyKind, SimpleAssignmentTarget, Statement, TSEnumDeclaration,
+    TSEnumMemberName, TSModuleDeclaration, TSModuleDeclarationBody, VariableDeclaration,
 };
 use oxc_ast::{
     match_assignment_target_pattern, match_expression, match_member_expression,
     match_simple_assignment_target,
 };
-use oxc_span::GetSpan as _;
+use oxc_span::{GetSpan as _, Span};
 use ryo_language::Flag;
 
-/// Static policy for queuing binding-pattern expressions and nested patterns.
-trait BindingPatPolicy {
-    /// Queue a default initializer or computed key expression encountered in a binding pattern.
-    fn queue_expr<'a>(analyzer: &mut ReachAnalyzer<'a>, expr: &'a Expression<'a>);
-    /// Queue a nested child binding pattern onto `analyzer.work`.
-    fn queue_child<'a>(analyzer: &mut ReachAnalyzer<'a>, child: &'a BindingPattern<'a>);
-}
-
-/// Surrounding-context binding pattern policy (variable declarations, `catch` params).
-struct SurroundingPat;
-
-impl BindingPatPolicy for SurroundingPat {
-    #[inline]
-    fn queue_expr<'a>(analyzer: &mut ReachAnalyzer<'a>, expr: &'a Expression<'a>) {
-        analyzer.push_expr(expr);
-    }
-
-    #[inline]
-    fn queue_child<'a>(analyzer: &mut ReachAnalyzer<'a>, child: &'a BindingPattern<'a>) {
-        analyzer
-            .work
-            .push(BodyTask::BindingPat(child, analyzer.in_dead));
-    }
-}
-
-/// Fresh-root binding pattern policy (formal function/arrow parameters).
-struct FreshRootPat;
-
-impl BindingPatPolicy for FreshRootPat {
-    #[inline]
-    fn queue_expr<'a>(analyzer: &mut ReachAnalyzer<'a>, expr: &'a Expression<'a>) {
-        analyzer.record_fresh_root(expr.span());
-        analyzer.work.push(BodyTask::Expr(expr, Flag::Lowered));
-    }
-
-    #[inline]
-    fn queue_child<'a>(analyzer: &mut ReachAnalyzer<'a>, child: &'a BindingPattern<'a>) {
-        analyzer
-            .work
-            .push(BodyTask::FreshBindingPat(child, analyzer.in_dead));
-    }
+/// Pending executable body queued for fresh-root reachability analysis.
+pub(super) enum BodyTask<'a> {
+    /// Slice of statements starting freshly reachable.
+    Stmts(&'a [Statement<'a>]),
+    /// Expression scanned iteratively for nested functions, arrows, classes, and JSX (`in_dead`).
+    Expr(&'a Expression<'a>, Flag),
+    /// Binding pattern scanned for default initializers and computed property keys (`in_dead`).
+    BindingPat(&'a BindingPattern<'a>, Flag),
+    /// Formal-parameter binding pattern whose defaults/computed keys are fresh roots (`enclosing_dead`).
+    FreshBindingPat(&'a BindingPattern<'a>, Flag),
+    /// Assignment target scanned for defaults, computed keys, and member expressions (`in_dead`).
+    AssignTarget(&'a AssignmentTarget<'a>, Flag),
+    /// Class body scanned for methods, field initializers, and static blocks (`in_dead`).
+    Class(&'a Class<'a>, Flag),
+    /// Function body starting freshly reachable (`in_dead`).
+    Func(&'a Function<'a>, Flag),
+    /// JSX element scanned iteratively for attribute expressions and nested children (`in_dead`).
+    JsxElement(&'a JSXElement<'a>, Flag),
+    /// JSX fragment scanned iteratively for nested children (`in_dead`).
+    JsxFragment(&'a JSXFragment<'a>, Flag),
+    /// Dotted or block `TSModuleDeclaration` whose innermost block starts freshly reachable (`in_dead`).
+    TsModuleFresh(&'a TSModuleDeclaration<'a>, Flag),
 }
 
 /// One worklist entry for scanning unreachable subtrees without nested loops.
@@ -68,90 +48,143 @@ enum DeadItem<'a> {
     TsModule(&'a TSModuleDeclaration<'a>),
 }
 
-/// Nested-root scanner wrapper around `ReachAnalyzer` avoiding split inherent impls.
-pub(super) struct ReachScanner<'r, 'a>(pub(super) &'r mut ReachAnalyzer<'a>);
+/// Shared worklist and reachability map state owned by `ReachAnalyzer`.
+pub(super) struct ReachWorkState<'a> {
+    /// Recorded unreachable statement addresses and spans.
+    pub(super) map: ReachabilityMap,
+    /// Worklist of nested functions, arrows, classes, and expressions to inspect.
+    pub(super) work: Vec<BodyTask<'a>>,
+    /// Whether we are currently walking inside an unreachable region.
+    pub(super) in_dead: Flag,
+}
 
-impl<'a> ReachScanner<'_, 'a> {
-    /// Queue binding-pattern expressions and initializers of one `VariableDeclaration`.
-    fn push_var_decls(&mut self, var_decl: &'a VariableDeclaration<'a>) {
-        let dead = self.0.in_dead;
-        for decl in &var_decl.declarations {
-            self.0.work.push(BodyTask::BindingPat(&decl.id, dead));
-            if let Some(init) = &decl.init {
-                self.0.push_expr(init);
-            }
+impl<'a> ReachWorkState<'a> {
+    /// Record a freshly reachable nested root span when discovered inside dead code.
+    pub(super) fn record_fresh_root(&mut self, span: Span) {
+        if self.in_dead == Flag::Raised {
+            self.map.push_fresh_root(span);
         }
     }
 
-    /// Queue child binding patterns, default initializers, and computed keys under static policy `P`.
-    fn scan_binding_pat_with<P>(&mut self, pat: &'a BindingPattern<'a>)
-    where
-        P: BindingPatPolicy,
-    {
-        match pat {
-            BindingPattern::BindingIdentifier(_) => {}
-            BindingPattern::AssignmentPattern(assign) => {
-                P::queue_expr(self.0, &assign.right);
-                P::queue_child(self.0, &assign.left);
-            }
-            BindingPattern::ObjectPattern(obj) => {
-                for prop in &obj.properties {
-                    if prop.computed
-                        && let Some(key_expr) = prop.key.as_expression()
-                    {
-                        P::queue_expr(self.0, key_expr);
-                    }
-                    P::queue_child(self.0, &prop.value);
-                }
-                if let Some(rest) = &obj.rest {
-                    P::queue_child(self.0, &rest.argument);
-                }
-            }
-            BindingPattern::ArrayPattern(arr) => {
-                for elem in arr.elements.iter().flatten() {
-                    P::queue_child(self.0, elem);
-                }
-                if let Some(rest) = &arr.rest {
-                    P::queue_child(self.0, &rest.argument);
-                }
+    /// Record a freshly reachable nested root span and queue its statements for analysis.
+    pub(super) fn queue_fresh_stmts(&mut self, span: Span, stmts: &'a [Statement<'a>]) {
+        self.record_fresh_root(span);
+        if !stmts.is_empty() {
+            self.work.push(BodyTask::Stmts(stmts));
+        }
+    }
+
+    /// Queue an expression carrying the current dead-region status.
+    #[inline]
+    pub(super) fn push_expr(&mut self, expr: &'a Expression<'a>) {
+        self.work.push(BodyTask::Expr(expr, self.in_dead));
+    }
+
+    /// Queue binding-pattern expressions and initializers of one `VariableDeclaration`.
+    fn push_var_decls(&mut self, var_decl: &'a VariableDeclaration<'a>) {
+        let dead = self.in_dead;
+        for decl in &var_decl.declarations {
+            self.work.push(BodyTask::BindingPat(&decl.id, dead));
+            if let Some(init) = &decl.init {
+                self.push_expr(init);
             }
         }
     }
 
     /// Queue child binding patterns, default initializers, and computed keys in the surrounding context.
     pub(super) fn scan_binding_pat(&mut self, pat: &'a BindingPattern<'a>) {
-        self.scan_binding_pat_with::<SurroundingPat>(pat);
+        let dead = self.in_dead;
+        match pat {
+            BindingPattern::BindingIdentifier(_) => {}
+            BindingPattern::AssignmentPattern(assign) => {
+                self.push_expr(&assign.right);
+                self.work.push(BodyTask::BindingPat(&assign.left, dead));
+            }
+            BindingPattern::ObjectPattern(obj) => {
+                for prop in &obj.properties {
+                    if prop.computed
+                        && let Some(key_expr) = prop.key.as_expression()
+                    {
+                        self.push_expr(key_expr);
+                    }
+                    self.work.push(BodyTask::BindingPat(&prop.value, dead));
+                }
+                if let Some(rest) = &obj.rest {
+                    self.work.push(BodyTask::BindingPat(&rest.argument, dead));
+                }
+            }
+            BindingPattern::ArrayPattern(arr) => {
+                for elem in arr.elements.iter().flatten() {
+                    self.work.push(BodyTask::BindingPat(elem, dead));
+                }
+                if let Some(rest) = &arr.rest {
+                    self.work.push(BodyTask::BindingPat(&rest.argument, dead));
+                }
+            }
+        }
     }
 
     /// Queue formal-parameter child binding patterns, defaults, and computed keys as fresh roots.
     pub(super) fn scan_fresh_binding_pat(&mut self, pat: &'a BindingPattern<'a>) {
-        self.scan_binding_pat_with::<FreshRootPat>(pat);
+        let dead = self.in_dead;
+        match pat {
+            BindingPattern::BindingIdentifier(_) => {}
+            BindingPattern::AssignmentPattern(assign) => {
+                self.record_fresh_root(assign.right.span());
+                self.work.push(BodyTask::Expr(&assign.right, Flag::Lowered));
+                self.work
+                    .push(BodyTask::FreshBindingPat(&assign.left, dead));
+            }
+            BindingPattern::ObjectPattern(obj) => {
+                for prop in &obj.properties {
+                    if prop.computed
+                        && let Some(key_expr) = prop.key.as_expression()
+                    {
+                        self.record_fresh_root(key_expr.span());
+                        self.work.push(BodyTask::Expr(key_expr, Flag::Lowered));
+                    }
+                    self.work.push(BodyTask::FreshBindingPat(&prop.value, dead));
+                }
+                if let Some(rest) = &obj.rest {
+                    self.work
+                        .push(BodyTask::FreshBindingPat(&rest.argument, dead));
+                }
+            }
+            BindingPattern::ArrayPattern(arr) => {
+                for elem in arr.elements.iter().flatten() {
+                    self.work.push(BodyTask::FreshBindingPat(elem, dead));
+                }
+                if let Some(rest) = &arr.rest {
+                    self.work
+                        .push(BodyTask::FreshBindingPat(&rest.argument, dead));
+                }
+            }
+        }
     }
 
     /// Queue child expressions of a `MemberExpression` inside an assignment target.
     fn scan_member_target(&mut self, mem: &'a MemberExpression<'a>) {
         match mem {
             MemberExpression::ComputedMemberExpression(comp) => {
-                self.0.push_expr(&comp.object);
-                self.0.push_expr(&comp.expression);
+                self.push_expr(&comp.object);
+                self.push_expr(&comp.expression);
             }
-            MemberExpression::StaticMemberExpression(stat) => self.0.push_expr(&stat.object),
+            MemberExpression::StaticMemberExpression(stat) => self.push_expr(&stat.object),
             MemberExpression::PrivateFieldExpression(priv_mem) => {
-                self.0.push_expr(&priv_mem.object);
+                self.push_expr(&priv_mem.object);
             }
         }
     }
 
     /// Queue child tasks from an `AssignmentTargetMaybeDefault`.
     fn queue_target_maybe_default(&mut self, target: &'a AssignmentTargetMaybeDefault<'a>) {
-        let dead = self.0.in_dead;
+        let dead = self.in_dead;
         if let AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(with_def) = target {
-            self.0
-                .work
+            self.work
                 .push(BodyTask::AssignTarget(&with_def.binding, dead));
-            self.0.push_expr(&with_def.init);
+            self.push_expr(&with_def.init);
         } else if let Some(inner) = target.as_assignment_target() {
-            self.0.work.push(BodyTask::AssignTarget(inner, dead));
+            self.work.push(BodyTask::AssignTarget(inner, dead));
         } else {
             // Exhausted `AssignmentTargetMaybeDefault` variants.
         }
@@ -162,16 +195,16 @@ impl<'a> ReachScanner<'_, 'a> {
         match simple {
             SimpleAssignmentTarget::AssignmentTargetIdentifier(_) => {}
             SimpleAssignmentTarget::TSAsExpression(cast) => {
-                self.0.push_expr(&cast.expression);
+                self.push_expr(&cast.expression);
             }
             SimpleAssignmentTarget::TSSatisfiesExpression(cast) => {
-                self.0.push_expr(&cast.expression);
+                self.push_expr(&cast.expression);
             }
             SimpleAssignmentTarget::TSNonNullExpression(non_null) => {
-                self.0.push_expr(&non_null.expression);
+                self.push_expr(&non_null.expression);
             }
             SimpleAssignmentTarget::TSTypeAssertion(cast) => {
-                self.0.push_expr(&cast.expression);
+                self.push_expr(&cast.expression);
             }
             match_member_expression!(SimpleAssignmentTarget) => {
                 self.scan_member_target(simple.to_member_expression());
@@ -181,7 +214,7 @@ impl<'a> ReachScanner<'_, 'a> {
 
     /// Queue default initializers, computed keys, and member expressions inside an `AssignmentTarget`.
     pub(super) fn scan_assign_target(&mut self, target: &'a AssignmentTarget<'a>) {
-        let dead = self.0.in_dead;
+        let dead = self.in_dead;
         match target {
             match_simple_assignment_target!(AssignmentTarget) => {
                 self.scan_simple_target(target.to_simple_assignment_target());
@@ -193,7 +226,7 @@ impl<'a> ReachScanner<'_, 'a> {
                             self.queue_target_maybe_default(elem);
                         }
                         if let Some(rest) = &arr.rest {
-                            self.0.work.push(BodyTask::AssignTarget(&rest.target, dead));
+                            self.work.push(BodyTask::AssignTarget(&rest.target, dead));
                         }
                     }
                     AssignmentTargetPattern::ObjectAssignmentTarget(obj) => {
@@ -203,7 +236,7 @@ impl<'a> ReachScanner<'_, 'a> {
                                     item,
                                 ) => {
                                     if let Some(init) = &item.init {
-                                        self.0.push_expr(init);
+                                        self.push_expr(init);
                                     }
                                 }
                                 AssignmentTargetProperty::AssignmentTargetPropertyProperty(
@@ -212,14 +245,14 @@ impl<'a> ReachScanner<'_, 'a> {
                                     if item.computed
                                         && let Some(key_expr) = item.name.as_expression()
                                     {
-                                        self.0.push_expr(key_expr);
+                                        self.push_expr(key_expr);
                                     }
                                     self.queue_target_maybe_default(&item.binding);
                                 }
                             }
                         }
                         if let Some(rest) = &obj.rest {
-                            self.0.work.push(BodyTask::AssignTarget(&rest.target, dead));
+                            self.work.push(BodyTask::AssignTarget(&rest.target, dead));
                         }
                     }
                 }
@@ -227,30 +260,28 @@ impl<'a> ReachScanner<'_, 'a> {
         }
     }
 
-    /// Queue decorator expressions onto `self.0.work` in the surrounding context.
+    /// Queue decorator expressions onto `self.work` in the surrounding context.
     fn push_decorators(&mut self, decorators: &'a [Decorator<'a>]) {
         for dec in decorators {
-            self.0.push_expr(&dec.expression);
+            self.push_expr(&dec.expression);
         }
     }
 
     /// Queue formal parameter decorators, initializers, and binding-pattern expressions.
-    fn queue_params(&mut self, params: &'a oxc_ast::ast::FormalParameters<'a>) {
-        let dead = self.0.in_dead;
+    fn queue_params(&mut self, params: &'a FormalParameters<'a>) {
+        let dead = self.in_dead;
         for param in &params.items {
             self.push_decorators(&param.decorators);
             if let Some(init) = &param.initializer {
-                self.0.record_fresh_root(init.span());
-                self.0.work.push(BodyTask::Expr(init, Flag::Lowered));
+                self.record_fresh_root(init.span());
+                self.work.push(BodyTask::Expr(init, Flag::Lowered));
             }
-            self.0
-                .work
+            self.work
                 .push(BodyTask::FreshBindingPat(&param.pattern, dead));
         }
         if let Some(rest) = &params.rest {
             self.push_decorators(&rest.decorators);
-            self.0
-                .work
+            self.work
                 .push(BodyTask::FreshBindingPat(&rest.rest.argument, dead));
         }
     }
@@ -258,7 +289,7 @@ impl<'a> ReachScanner<'_, 'a> {
     /// Queue a nested function body and parameter defaults as fresh reachable roots.
     pub(super) fn queue_func(&mut self, func: &'a Function<'a>) {
         if let Some(body) = &func.body {
-            self.0.queue_fresh_stmts(body.span, &body.statements);
+            self.queue_fresh_stmts(body.span, &body.statements);
         }
         self.queue_params(&func.params);
     }
@@ -267,7 +298,7 @@ impl<'a> ReachScanner<'_, 'a> {
     pub(super) fn queue_class(&mut self, class: &'a Class<'a>) {
         self.push_decorators(&class.decorators);
         if let Some(super_class) = &class.super_class {
-            self.0.push_expr(super_class);
+            self.push_expr(super_class);
         }
         for elem in &class.body.body {
             match elem {
@@ -276,7 +307,7 @@ impl<'a> ReachScanner<'_, 'a> {
                     if method.computed
                         && let Some(key_expr) = method.key.as_expression()
                     {
-                        self.0.push_expr(key_expr);
+                        self.push_expr(key_expr);
                     }
                     self.queue_func(&method.value);
                 }
@@ -285,11 +316,11 @@ impl<'a> ReachScanner<'_, 'a> {
                     if prop.computed
                         && let Some(key_expr) = prop.key.as_expression()
                     {
-                        self.0.push_expr(key_expr);
+                        self.push_expr(key_expr);
                     }
                     if let Some(val) = &prop.value {
-                        self.0.record_fresh_root(val.span());
-                        self.0.work.push(BodyTask::Expr(val, Flag::Lowered));
+                        self.record_fresh_root(val.span());
+                        self.work.push(BodyTask::Expr(val, Flag::Lowered));
                     }
                 }
                 ClassElement::AccessorProperty(prop) => {
@@ -297,15 +328,15 @@ impl<'a> ReachScanner<'_, 'a> {
                     if prop.computed
                         && let Some(key_expr) = prop.key.as_expression()
                     {
-                        self.0.push_expr(key_expr);
+                        self.push_expr(key_expr);
                     }
                     if let Some(val) = &prop.value {
-                        self.0.record_fresh_root(val.span());
-                        self.0.work.push(BodyTask::Expr(val, Flag::Lowered));
+                        self.record_fresh_root(val.span());
+                        self.work.push(BodyTask::Expr(val, Flag::Lowered));
                     }
                 }
                 ClassElement::StaticBlock(block) => {
-                    self.0.queue_fresh_stmts(block.span, &block.body);
+                    self.queue_fresh_stmts(block.span, &block.body);
                 }
                 ClassElement::TSIndexSignature(_) => {}
             }
@@ -317,9 +348,7 @@ impl<'a> ReachScanner<'_, 'a> {
         if let ForStatementLeft::VariableDeclaration(var_decl) = left {
             self.push_var_decls(var_decl);
         } else if let Some(target) = left.as_assignment_target() {
-            self.0
-                .work
-                .push(BodyTask::AssignTarget(target, self.0.in_dead));
+            self.work.push(BodyTask::AssignTarget(target, self.in_dead));
         } else {
             // Exhausted `ForStatementLeft` variants.
         }
@@ -331,16 +360,16 @@ impl<'a> ReachScanner<'_, 'a> {
             if let ForStatementInit::VariableDeclaration(var_decl) = init {
                 self.push_var_decls(var_decl);
             } else if let Some(expr) = init.as_expression() {
-                self.0.push_expr(expr);
+                self.push_expr(expr);
             } else {
                 // Other init forms contain no nested functions or classes.
             }
         }
         if let Some(test) = &for_stmt.test {
-            self.0.push_expr(test);
+            self.push_expr(test);
         }
         if let Some(update) = &for_stmt.update {
-            self.0.push_expr(update);
+            self.push_expr(update);
         }
     }
 
@@ -351,7 +380,7 @@ impl<'a> ReachScanner<'_, 'a> {
         } else if let ExportDefaultDeclarationKind::ClassDeclaration(class) = kind {
             self.queue_class(class);
         } else if let Some(expr) = kind.as_expression() {
-            self.0.push_expr(expr);
+            self.push_expr(expr);
         } else {
             // Type-only default exports have no executable bodies.
         }
@@ -359,17 +388,17 @@ impl<'a> ReachScanner<'_, 'a> {
 
     /// Queue executable member expressions of a `TSEnumDeclaration`.
     fn queue_ts_enum(&mut self, en: &'a TSEnumDeclaration<'a>) {
-        let dead = self.0.in_dead;
+        let dead = self.in_dead;
         for member in &en.body.members {
             if let TSEnumMemberName::ComputedTemplateString(tpl) = &member.id {
-                self.0.work.extend(
+                self.work.extend(
                     tpl.expressions
                         .iter()
                         .map(|expr| BodyTask::Expr(expr, dead)),
                 );
             }
             if let Some(init) = &member.initializer {
-                self.0.push_expr(init);
+                self.push_expr(init);
             }
         }
     }
@@ -391,9 +420,8 @@ impl<'a> ReachScanner<'_, 'a> {
         } else if let Statement::TSEnumDeclaration(en) = stmt {
             self.queue_ts_enum(en);
         } else if let Statement::TSModuleDeclaration(module_decl) = stmt {
-            self.0
-                .work
-                .push(BodyTask::TsModuleFresh(module_decl, self.0.in_dead));
+            self.work
+                .push(BodyTask::TsModuleFresh(module_decl, self.in_dead));
         } else {
             // Unreachable for callers passing only declaration/export/module statements.
         }
@@ -407,9 +435,8 @@ impl<'a> ReachScanner<'_, 'a> {
             Declaration::VariableDeclaration(var_decl) => self.push_var_decls(var_decl),
             Declaration::TSEnumDeclaration(en) => self.queue_ts_enum(en),
             Declaration::TSModuleDeclaration(module_decl) => {
-                self.0
-                    .work
-                    .push(BodyTask::TsModuleFresh(module_decl, self.0.in_dead));
+                self.work
+                    .push(BodyTask::TsModuleFresh(module_decl, self.in_dead));
             }
             Declaration::TSTypeAliasDeclaration(_)
             | Declaration::TSInterfaceDeclaration(_)
@@ -421,27 +448,27 @@ impl<'a> ReachScanner<'_, 'a> {
     /// Queue loop or switch child expressions/statements while scanning unreachable code.
     fn scan_loop_or_switch(&mut self, stmt: &'a Statement<'a>, items: &mut Vec<DeadItem<'a>>) {
         if let Statement::WhileStatement(whl) = stmt {
-            self.0.push_expr(&whl.test);
+            self.push_expr(&whl.test);
             items.push(DeadItem::Stmt(&whl.body));
         } else if let Statement::DoWhileStatement(dowhl) = stmt {
-            self.0.push_expr(&dowhl.test);
+            self.push_expr(&dowhl.test);
             items.push(DeadItem::Stmt(&dowhl.body));
         } else if let Statement::ForStatement(for_stmt) = stmt {
             self.queue_for_headers(for_stmt);
             items.push(DeadItem::Stmt(&for_stmt.body));
         } else if let Statement::ForInStatement(for_in) = stmt {
             self.queue_for_left(&for_in.left);
-            self.0.push_expr(&for_in.right);
+            self.push_expr(&for_in.right);
             items.push(DeadItem::Stmt(&for_in.body));
         } else if let Statement::ForOfStatement(for_of) = stmt {
             self.queue_for_left(&for_of.left);
-            self.0.push_expr(&for_of.right);
+            self.push_expr(&for_of.right);
             items.push(DeadItem::Stmt(&for_of.body));
         } else if let Statement::SwitchStatement(sw) = stmt {
-            self.0.push_expr(&sw.discriminant);
+            self.push_expr(&sw.discriminant);
             for case in &sw.cases {
                 if let Some(test) = &case.test {
-                    self.0.push_expr(test);
+                    self.push_expr(test);
                 }
             }
             items.extend(
@@ -480,15 +507,15 @@ impl<'a> ReachScanner<'_, 'a> {
                 Statement::BlockStatement(block) => {
                     items.extend(block.body.iter().map(DeadItem::Stmt));
                 }
-                Statement::ExpressionStatement(expr) => self.0.push_expr(&expr.expression),
+                Statement::ExpressionStatement(expr) => self.push_expr(&expr.expression),
                 Statement::ReturnStatement(ret) => {
                     if let Some(arg) = &ret.argument {
-                        self.0.push_expr(arg);
+                        self.push_expr(arg);
                     }
                 }
-                Statement::ThrowStatement(throw_stmt) => self.0.push_expr(&throw_stmt.argument),
+                Statement::ThrowStatement(throw_stmt) => self.push_expr(&throw_stmt.argument),
                 Statement::IfStatement(if_stmt) => {
-                    self.0.push_expr(&if_stmt.test);
+                    self.push_expr(&if_stmt.test);
                     items.push(DeadItem::Stmt(&if_stmt.consequent));
                     if let Some(alt) = &if_stmt.alternate {
                         items.push(DeadItem::Stmt(alt));
@@ -504,9 +531,8 @@ impl<'a> ReachScanner<'_, 'a> {
                     items.extend(try_stmt.block.body.iter().map(DeadItem::Stmt));
                     if let Some(handler) = &try_stmt.handler {
                         if let Some(param) = &handler.param {
-                            self.0
-                                .work
-                                .push(BodyTask::BindingPat(&param.pattern, self.0.in_dead));
+                            self.work
+                                .push(BodyTask::BindingPat(&param.pattern, self.in_dead));
                         }
                         items.extend(handler.body.body.iter().map(DeadItem::Stmt));
                     }
@@ -516,7 +542,7 @@ impl<'a> ReachScanner<'_, 'a> {
                 }
                 Statement::LabeledStatement(labeled) => items.push(DeadItem::Stmt(&labeled.body)),
                 Statement::WithStatement(with_stmt) => {
-                    self.0.push_expr(&with_stmt.object);
+                    self.push_expr(&with_stmt.object);
                     items.push(DeadItem::Stmt(&with_stmt.body));
                 }
                 Statement::VariableDeclaration(var_decl) => self.push_var_decls(var_decl),
@@ -532,7 +558,7 @@ impl<'a> ReachScanner<'_, 'a> {
                 Statement::TSModuleDeclaration(module_decl) => {
                     items.push(DeadItem::TsModule(module_decl));
                 }
-                Statement::TSExportAssignment(exp) => self.0.push_expr(&exp.expression),
+                Statement::TSExportAssignment(exp) => self.push_expr(&exp.expression),
                 Statement::BreakStatement(_)
                 | Statement::ContinueStatement(_)
                 | Statement::DebuggerStatement(_)
@@ -548,14 +574,14 @@ impl<'a> ReachScanner<'_, 'a> {
         }
     }
 
-    /// Push call/new argument expressions (including spread arguments) onto `self.0.work`.
+    /// Push call/new argument expressions (including spread arguments) onto `self.work`.
     fn push_args(&mut self, args: &'a [Argument<'a>]) {
         for arg in args {
             let expr = match arg {
                 Argument::SpreadElement(spread) => &spread.argument,
                 match_expression!(Argument) => arg.to_expression(),
             };
-            self.0.push_expr(expr);
+            self.push_expr(expr);
         }
     }
 
@@ -565,11 +591,11 @@ impl<'a> ReachScanner<'_, 'a> {
             for elem in &arr.elements {
                 match elem {
                     ArrayExpressionElement::SpreadElement(spread) => {
-                        self.0.push_expr(&spread.argument);
+                        self.push_expr(&spread.argument);
                     }
                     ArrayExpressionElement::Elision(_) => {}
                     match_expression!(ArrayExpressionElement) => {
-                        self.0.push_expr(elem.to_expression());
+                        self.push_expr(elem.to_expression());
                     }
                 }
             }
@@ -580,46 +606,46 @@ impl<'a> ReachScanner<'_, 'a> {
                         if item.computed
                             && let Some(key_expr) = item.key.as_expression()
                         {
-                            self.0.push_expr(key_expr);
+                            self.push_expr(key_expr);
                         }
-                        self.0.push_expr(&item.value);
+                        self.push_expr(&item.value);
                     }
                     ObjectPropertyKind::SpreadProperty(spread) => {
-                        self.0.push_expr(&spread.argument);
+                        self.push_expr(&spread.argument);
                     }
                 }
             }
         } else if let Expression::ChainExpression(chain) = expr {
             match &chain.expression {
                 ChainElement::CallExpression(call) => {
-                    self.0.push_expr(&call.callee);
+                    self.push_expr(&call.callee);
                     self.push_args(&call.arguments);
                 }
                 ChainElement::ComputedMemberExpression(mem) => {
-                    self.0.push_expr(&mem.object);
-                    self.0.push_expr(&mem.expression);
+                    self.push_expr(&mem.object);
+                    self.push_expr(&mem.expression);
                 }
-                ChainElement::StaticMemberExpression(mem) => self.0.push_expr(&mem.object),
-                ChainElement::PrivateFieldExpression(mem) => self.0.push_expr(&mem.object),
+                ChainElement::StaticMemberExpression(mem) => self.push_expr(&mem.object),
+                ChainElement::PrivateFieldExpression(mem) => self.push_expr(&mem.object),
                 ChainElement::TSNonNullExpression(non_null) => {
-                    self.0.push_expr(&non_null.expression);
+                    self.push_expr(&non_null.expression);
                 }
             }
         } else if let Expression::ComputedMemberExpression(mem) = expr {
-            self.0.push_expr(&mem.object);
-            self.0.push_expr(&mem.expression);
+            self.push_expr(&mem.object);
+            self.push_expr(&mem.expression);
         } else if let Expression::StaticMemberExpression(mem) = expr {
-            self.0.push_expr(&mem.object);
+            self.push_expr(&mem.object);
         } else if let Expression::PrivateFieldExpression(mem) = expr {
-            self.0.push_expr(&mem.object);
+            self.push_expr(&mem.object);
         } else if let Expression::TemplateLiteral(tpl) = expr {
             for item in &tpl.expressions {
-                self.0.push_expr(item);
+                self.push_expr(item);
             }
         } else if let Expression::TaggedTemplateExpression(tagged) = expr {
-            self.0.push_expr(&tagged.tag);
+            self.push_expr(&tagged.tag);
             for item in &tagged.quasi.expressions {
-                self.0.push_expr(item);
+                self.push_expr(item);
             }
         } else {
             // Unreachable for callers passing only compound expression variants.
@@ -628,53 +654,52 @@ impl<'a> ReachScanner<'_, 'a> {
 
     /// Scan an expression iteratively for nested functions, arrow functions, classes, and JSX callbacks.
     pub(super) fn scan_expr(&mut self, expr: &'a Expression<'a>) {
-        let dead = self.0.in_dead;
+        let dead = self.in_dead;
         match expr {
-            Expression::FunctionExpression(func) => self.0.work.push(BodyTask::Func(func, dead)),
-            Expression::ClassExpression(class) => self.0.work.push(BodyTask::Class(class, dead)),
+            Expression::FunctionExpression(func) => self.work.push(BodyTask::Func(func, dead)),
+            Expression::ClassExpression(class) => self.work.push(BodyTask::Class(class, dead)),
             Expression::ArrowFunctionExpression(arrow) => {
-                self.0
-                    .queue_fresh_stmts(arrow.body.span, &arrow.body.statements);
+                self.queue_fresh_stmts(arrow.body.span, &arrow.body.statements);
                 self.queue_params(&arrow.params);
             }
-            Expression::JSXElement(elem) => self.0.work.push(BodyTask::JsxElement(elem, dead)),
-            Expression::JSXFragment(frag) => self.0.work.push(BodyTask::JsxFragment(frag, dead)),
-            Expression::ParenthesizedExpression(paren) => self.0.push_expr(&paren.expression),
-            Expression::UnaryExpression(unary) => self.0.push_expr(&unary.argument),
-            Expression::AwaitExpression(await_expr) => self.0.push_expr(&await_expr.argument),
+            Expression::JSXElement(elem) => self.work.push(BodyTask::JsxElement(elem, dead)),
+            Expression::JSXFragment(frag) => self.work.push(BodyTask::JsxFragment(frag, dead)),
+            Expression::ParenthesizedExpression(paren) => self.push_expr(&paren.expression),
+            Expression::UnaryExpression(unary) => self.push_expr(&unary.argument),
+            Expression::AwaitExpression(await_expr) => self.push_expr(&await_expr.argument),
             Expression::YieldExpression(yield_expr) => {
                 if let Some(arg) = &yield_expr.argument {
-                    self.0.push_expr(arg);
+                    self.push_expr(arg);
                 }
             }
             Expression::BinaryExpression(bin) => {
-                self.0.push_expr(&bin.left);
-                self.0.push_expr(&bin.right);
+                self.push_expr(&bin.left);
+                self.push_expr(&bin.right);
             }
             Expression::LogicalExpression(log) => {
-                self.0.push_expr(&log.left);
-                self.0.push_expr(&log.right);
+                self.push_expr(&log.left);
+                self.push_expr(&log.right);
             }
             Expression::ConditionalExpression(cond) => {
-                self.0.push_expr(&cond.test);
-                self.0.push_expr(&cond.consequent);
-                self.0.push_expr(&cond.alternate);
+                self.push_expr(&cond.test);
+                self.push_expr(&cond.consequent);
+                self.push_expr(&cond.alternate);
             }
             Expression::AssignmentExpression(assign) => {
-                self.0.work.push(BodyTask::AssignTarget(&assign.left, dead));
-                self.0.push_expr(&assign.right);
+                self.work.push(BodyTask::AssignTarget(&assign.left, dead));
+                self.push_expr(&assign.right);
             }
             Expression::SequenceExpression(seq) => {
                 for item in &seq.expressions {
-                    self.0.push_expr(item);
+                    self.push_expr(item);
                 }
             }
             Expression::CallExpression(call) => {
-                self.0.push_expr(&call.callee);
+                self.push_expr(&call.callee);
                 self.push_args(&call.arguments);
             }
             Expression::NewExpression(call) => {
-                self.0.push_expr(&call.callee);
+                self.push_expr(&call.callee);
                 self.push_args(&call.arguments);
             }
             Expression::ArrayExpression(_)
@@ -685,19 +710,19 @@ impl<'a> ReachScanner<'_, 'a> {
             | Expression::PrivateFieldExpression(_)
             | Expression::TemplateLiteral(_)
             | Expression::TaggedTemplateExpression(_) => self.scan_compound_expr(expr),
-            Expression::TSAsExpression(cast) => self.0.push_expr(&cast.expression),
-            Expression::TSSatisfiesExpression(cast) => self.0.push_expr(&cast.expression),
-            Expression::TSTypeAssertion(cast) => self.0.push_expr(&cast.expression),
-            Expression::TSNonNullExpression(non_null) => self.0.push_expr(&non_null.expression),
-            Expression::TSInstantiationExpression(inst) => self.0.push_expr(&inst.expression),
+            Expression::TSAsExpression(cast) => self.push_expr(&cast.expression),
+            Expression::TSSatisfiesExpression(cast) => self.push_expr(&cast.expression),
+            Expression::TSTypeAssertion(cast) => self.push_expr(&cast.expression),
+            Expression::TSNonNullExpression(non_null) => self.push_expr(&non_null.expression),
+            Expression::TSInstantiationExpression(inst) => self.push_expr(&inst.expression),
             Expression::ImportExpression(imp) => {
-                self.0.push_expr(&imp.source);
+                self.push_expr(&imp.source);
                 if let Some(options) = &imp.options {
-                    self.0.push_expr(options);
+                    self.push_expr(options);
                 }
             }
             Expression::UpdateExpression(upd) => self.scan_simple_target(&upd.argument),
-            Expression::PrivateInExpression(priv_in) => self.0.push_expr(&priv_in.right),
+            Expression::PrivateInExpression(priv_in) => self.push_expr(&priv_in.right),
             Expression::V8IntrinsicExpression(v8) => self.push_args(&v8.arguments),
             Expression::BooleanLiteral(_)
             | Expression::NullLiteral(_)

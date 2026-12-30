@@ -1,12 +1,14 @@
 //! Field axis adapter and shared direct-item/token loading helpers.
 
-use super::super::types::{
-    AncDelta, AxisEval, AxisStep, CachedDirectItem, Cand, MatchFlow, NodeStep, RootNode,
-    RootTokenCache, RootTokenState,
+use super::super::constants::UNRESOLVED_FI;
+use super::super::interface::MatcherServicePort;
+use super::super::schema::{AncDelta, AxisStep, EdgeNodeKey, MatchFlow, RootNode, RootTokenState};
+use super::super::types::{AxisEval, CachedDirectItem, Cand, NodeStep, RootTokenCache};
+use super::{
+    ChildNodeItem, FieldNodeResolved, MatcherSessionService, anc_counts, local, sib_cache,
 };
-use super::{MatcherCore, cache, local};
-use crate::direct_match::concepts::vm_ir::ops::{DirectItemsGranularity, SemanticEdgeData};
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, EdgeId, KindSpec};
+use crate::direct_match::concepts::vm_ops::schema::{DirectItemsGranularity, SemanticEdgeData};
 use crate::direct_match::schema::NodeIdentity;
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::connection::errors::WalkError;
@@ -16,67 +18,42 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
 };
 use ryo_language::{Count, FieldCode, Flag};
 
-/// Bundled inputs for executing a pre-resolved field-child axis.
-#[derive(Clone, Copy)]
-pub(super) struct FieldNodeResolved<'a, Node> {
-    /// Owning AST node.
-    pub(super) owner_node: Node,
-    /// Kind of `owner_node`.
-    pub(super) owner_kind: ryo_language::KindBits,
-    /// Field code being navigated.
-    pub(super) field: FieldCode,
-    /// Pre-resolved field child cardinality/handle.
-    pub(super) resolved: FieldChild<Node>,
-    /// Target kind filter.
-    pub(super) kinds: KindSpec<'a>,
-    /// Ancestor tracking policy.
-    pub(super) anc: AncScope,
-}
-
-/// Borrowed execution stage for `axes.rs`.
-pub(super) struct AxesStage<'m, S> {
-    /// Borrowed matcher session service.
-    pub(super) svc: &'m mut S,
-}
-
-impl<T> AxesStage<'_, MatcherCore<'_, T>>
+impl<Owner, T> MatcherSessionService<'_, Owner, T>
 where
+    Owner: MatcherServicePort,
     T: SyntaxTreeServicePort,
 {
-    /// Load direct lexical tokens of `node` into `self.svc.state.toks_buf`, returning the start offset.
+    /// Load direct lexical tokens of `node` into `self.state.toks_buf`, returning the start offset.
     pub(super) fn load_toks(
         &mut self,
         step: &NodeStep<'_, T::Node>,
         node: T::Node,
         selection: TokenSelection,
     ) -> Count {
-        let base = self.svc.state.toks_buf.len();
-        if self.svc.state.cache_root_tokens == RootTokenCache::Cache
+        let base = self.state.toks_buf.len();
+        if self.state.cache_root_tokens == RootTokenCache::Cache
             && step.extra_ancestors.is_empty()
-            && self.svc.state.root_node == RootNode::Bound(node)
+            && self.state.root_node == RootNode::Bound(node)
         {
-            match self.svc.state.root_tokens_state {
+            match self.state.root_tokens_state {
                 RootTokenState::Empty => {
-                    self.svc.state.clear_root_tokens();
-                    self.svc
-                        .tree
-                        .tokens(node, selection, &mut self.svc.state.root_tokens);
-                    self.svc.state.root_tokens_state = RootTokenState::Cached(selection);
-                    self.svc
-                        .state
+                    self.state.clear_root_tokens();
+                    self.tree
+                        .tokens(node, selection, &mut self.state.root_tokens);
+                    self.state.root_tokens_state = RootTokenState::Cached(selection);
+                    self.state
                         .toks_buf
-                        .extend_from_slice(&self.svc.state.root_tokens);
+                        .extend_from_slice(&self.state.root_tokens);
                     return Count(base);
                 }
                 RootTokenState::Cached(cached) if cached == selection => {
-                    self.svc
-                        .state
+                    self.state
                         .toks_buf
-                        .extend_from_slice(&self.svc.state.root_tokens);
+                        .extend_from_slice(&self.state.root_tokens);
                     return Count(base);
                 }
                 RootTokenState::Cached(TokenSelection::All) => {
-                    for &tok in &self.svc.state.root_tokens {
+                    for &tok in &self.state.root_tokens {
                         let keep = match selection {
                             TokenSelection::All => true,
                             TokenSelection::SignificantOnly => {
@@ -85,7 +62,7 @@ where
                             TokenSelection::Only(mask) => mask[tok.kind] == Flag::Raised,
                         };
                         if keep {
-                            self.svc.state.toks_buf.push(tok);
+                            self.state.toks_buf.push(tok);
                         }
                     }
                     return Count(base);
@@ -95,9 +72,7 @@ where
                 ) => {}
             }
         }
-        self.svc
-            .tree
-            .tokens(node, selection, &mut self.svc.state.toks_buf);
+        self.tree.tokens(node, selection, &mut self.state.toks_buf);
         Count(base)
     }
 
@@ -106,61 +81,67 @@ where
         &mut self,
         step: &NodeStep<'_, T::Node>,
         owner: T::Node,
-        evict: usize,
+        evict: Count,
     ) {
-        let node_base = self.svc.state.nodes_buf.len();
-        self.svc.tree.children(owner, &mut self.svc.state.nodes_buf);
+        let node_base = Count(self.state.nodes_buf.len());
+        self.tree.children(owner, &mut self.state.nodes_buf);
         let view = self
-            .svc
             .state
             .direct_items
             .slots
-            .get(evict)
+            .get(evict.0)
             .map(|slot| slot.active.granularity);
         let tok_base = match view {
             Some(DirectItemsGranularity::AllTokens) => {
-                self.load_toks(step, owner, TokenSelection::All).0
+                self.load_toks(step, owner, TokenSelection::All)
             }
             Some(DirectItemsGranularity::SignificantTokens) => {
                 self.load_toks(step, owner, TokenSelection::SignificantOnly)
-                    .0
             }
-            Some(DirectItemsGranularity::NodesOnly) | None => self.svc.state.toks_buf.len(),
+            Some(DirectItemsGranularity::NodesOnly) | None => Count(self.state.toks_buf.len()),
         };
-        self.svc.state.clear_field_counts();
-        if let Some(slot) = self.svc.state.direct_items.slots.get_mut(evict)
-            && let Some(nodes) = self.svc.state.nodes_buf.get(node_base..)
-            && let Some(tokens) = self.svc.state.toks_buf.get(tok_base..)
+        self.state.clear_field_counts();
+        if let Some(slot) = self.state.direct_items.slots.get_mut(evict.0)
+            && let Some(nodes) = self.state.nodes_buf.get(node_base.0..)
+            && let Some(tokens) = self.state.toks_buf.get(tok_base.0..)
         {
             let items = &mut slot.active.items;
             items.reserve(nodes.len() + tokens.len());
             let mut remaining = tokens.iter().copied().enumerate().peekable();
-            // Keep one fact tuple at the head of the node stream. Long runs
+            // Keep one fact record at the head of the node stream. Long runs
             // of intervening tokens never demand another read of that node.
-            let mut children = nodes.iter().map(|&node| (node, self.svc.tree.node(node)));
+            let mut children = nodes.iter().map(|&node| ChildNodeItem {
+                node,
+                facts: self.tree.node(node),
+            });
             let mut pending = children.next();
-            while let Some((node, facts)) = pending {
+            while let Some(item) = pending {
                 if let Some((idx, token)) =
-                    remaining.next_if(|(_, tok)| tok.span.start < facts.span.start)
+                    remaining.next_if(|(_, tok)| tok.span.start < item.facts.span.start)
                 {
-                    items.push(CachedDirectItem::token_after(items, token, Count(idx)));
+                    items.push(sib_cache::direct_item_token_after(items, token, Count(idx)));
                     continue;
                 }
-                let entry = self.svc.state.field_counts.entry(facts.field).or_insert(0);
+                let entry = self
+                    .state
+                    .field_counts
+                    .entry(item.facts.field)
+                    .or_insert(Count(0));
+                let field_idx = *entry;
+                entry.0 += 1;
                 items.push(CachedDirectItem::Node {
-                    node,
-                    facts,
-                    idx: Count(*entry),
+                    node: item.node,
+                    facts: item.facts,
+                    idx: field_idx,
                 });
-                *entry += 1;
                 pending = children.next();
             }
             for (idx, token) in remaining {
-                items.push(CachedDirectItem::token_after(items, token, Count(idx)));
+                items.push(sib_cache::direct_item_token_after(items, token, Count(idx)));
             }
         }
-        self.svc.state.truncate_nodes_buf(node_base);
-        self.svc.state.truncate_toks_buf(tok_base);
+        self.state.truncate_nodes_buf(node_base);
+        self.state.truncate_toks_buf(tok_base);
     }
 
     /// Step all children of a multi-valued field on `req.owner_node`.
@@ -169,12 +150,11 @@ where
         axis: &mut AxisEval<'_, '_, '_, T::Node>,
         req: FieldNodeResolved<'_, T::Node>,
     ) -> Result<AxisStep, WalkError> {
-        let node_base = self.svc.state.nodes_buf.len();
-        self.svc
-            .tree
-            .field_children(req.owner_node, req.field, &mut self.svc.state.nodes_buf);
-        let node_end = self.svc.state.nodes_buf.len();
-        if node_base == node_end {
+        let node_base = Count(self.state.nodes_buf.len());
+        self.tree
+            .field_children(req.owner_node, req.field, &mut self.state.nodes_buf);
+        let node_end = self.state.nodes_buf.len();
+        if node_base.0 == node_end {
             return Ok(AxisStep::More);
         }
         if req.anc == AncScope::Track {
@@ -185,28 +165,28 @@ where
                 node: req.owner_node,
                 kind: req.owner_kind,
             });
-            cache::anc_counts_add_kind(
-                &mut self.svc.state.anc_query_counts,
+            anc_counts::anc_counts_add_kind(
+                &mut self.state.anc_query_counts,
                 axis.run.anc_count_queries,
                 req.owner_kind,
             )?;
         }
         let mut res = Ok(AxisStep::More);
-        for idx in node_base..node_end {
-            let Some(&child) = self.svc.state.nodes_buf.get(idx) else {
+        for idx in node_base.0..node_end {
+            let Some(&child) = self.state.nodes_buf.get(idx) else {
                 break;
             };
-            let child_kind = self.svc.tree.node_kind(child);
+            let child_kind = self.tree.node_kind(child);
             if local::kind_spec_matches(req.kinds, child_kind) == Flag::Lowered {
                 continue;
             }
-            let child_facts = self.svc.tree.node(child);
-            match (super::session::SessionStage { svc: self.svc }).step_cand(
+            let child_facts = self.tree.node(child);
+            match self.step_cand(
                 axis,
                 Cand::Node {
                     node: child,
                     facts: child_facts,
-                    fi: Count(idx - node_base),
+                    fi: Count(idx - node_base.0),
                 },
             ) {
                 Ok(AxisStep::More) => {}
@@ -216,14 +196,14 @@ where
                 }
             }
         }
-        self.svc.state.truncate_nodes_buf(node_base);
+        self.state.truncate_nodes_buf(node_base);
         if req.anc == AncScope::Track {
             axis.run
                 .step
                 .extra_ancestors
                 .truncate(axis.run.step.extra_ancestors.len().saturating_sub(1));
-            let sub_res = cache::anc_counts_sub_kind(
-                &mut self.svc.state.anc_query_counts,
+            let sub_res = anc_counts::anc_counts_sub_kind(
+                &mut self.state.anc_query_counts,
                 axis.run.anc_count_queries,
                 req.owner_kind,
             );
@@ -244,7 +224,7 @@ where
         let step_res = match req.resolved {
             FieldChild::Absent => Ok(AxisStep::More),
             FieldChild::Single(child) => {
-                let child_kind = self.svc.tree.node_kind(child);
+                let child_kind = self.tree.node_kind(child);
                 if local::kind_spec_matches(req.kinds, child_kind) == Flag::Raised {
                     if req.anc == AncScope::Track {
                         axis.sess.anc_delta = AncDelta::Pushed {
@@ -254,14 +234,14 @@ where
                             node: req.owner_node,
                             kind: req.owner_kind,
                         });
-                        cache::anc_counts_add_kind(
-                            &mut self.svc.state.anc_query_counts,
+                        anc_counts::anc_counts_add_kind(
+                            &mut self.state.anc_query_counts,
                             axis.run.anc_count_queries,
                             req.owner_kind,
                         )?;
                     }
-                    let child_facts = self.svc.tree.node(child);
-                    let res = super::session::SessionStage { svc: self.svc }.step_cand(
+                    let child_facts = self.tree.node(child);
+                    let res = self.step_cand(
                         axis,
                         Cand::Node {
                             node: child,
@@ -274,8 +254,8 @@ where
                             .step
                             .extra_ancestors
                             .truncate(axis.run.step.extra_ancestors.len().saturating_sub(1));
-                        let sub_res = cache::anc_counts_sub_kind(
-                            &mut self.svc.state.anc_query_counts,
+                        let sub_res = anc_counts::anc_counts_sub_kind(
+                            &mut self.state.anc_query_counts,
                             axis.run.anc_count_queries,
                             req.owner_kind,
                         );
@@ -291,7 +271,7 @@ where
             }
             FieldChild::Multiple => self.exec_field_node_multiple(axis, req),
         };
-        super::session::SessionStage { svc: self.svc }.finish_axis(axis, step_res?)
+        self.finish_axis(axis, step_res?)
     }
 
     /// Execute a field-child axis starting from `owner` through one canonical resolved path.
@@ -310,10 +290,9 @@ where
             ..
         } = owner
         else {
-            return super::session::SessionStage { svc: self.svc }
-                .finish_axis(axis, AxisStep::More);
+            return self.finish_axis(axis, AxisStep::More);
         };
-        let resolved = self.svc.tree.field_child(owner_node, field);
+        let resolved = self.tree.field_child(owner_node, field);
         self.exec_field_node_resolved(
             axis,
             FieldNodeResolved {
@@ -331,68 +310,66 @@ where
     fn exec_semantic_edge_tracked(
         &mut self,
         axis: &mut AxisEval<'_, '_, '_, T::Node>,
-        node_base: usize,
+        node_base: Count,
         target: T::Node,
         target_facts: NodeFacts,
     ) -> Result<AxisStep, WalkError> {
         let saved_base = axis.run.step.base_ancestors;
-        let tail_start = self.svc.state.anc_save.len();
+        let tail_start = Count(self.state.anc_save.len());
         let tail_len = axis.run.step.extra_ancestors.len();
         if tail_len > 0 {
-            self.svc
-                .state
+            self.state
                 .anc_save
                 .extend_from_slice(axis.run.step.extra_ancestors);
             axis.run.step.extra_ancestors.clear();
         }
-        let buf_len = self.svc.state.nodes_buf.len();
-        for idx in node_base..buf_len {
-            let Some(&anc_node) = self.svc.state.nodes_buf.get(idx) else {
+        let buf_len = self.state.nodes_buf.len();
+        for idx in node_base.0..buf_len {
+            let Some(&anc_node) = self.state.nodes_buf.get(idx) else {
                 break;
             };
             axis.run.step.extra_ancestors.push(AncestorFrame {
                 node: anc_node,
-                kind: self.svc.tree.node_kind(anc_node),
+                kind: self.tree.node_kind(anc_node),
             });
         }
-        self.svc.state.truncate_nodes_buf(node_base);
+        self.state.truncate_nodes_buf(node_base);
         axis.sess.anc_delta = AncDelta::Truncated {
             saved_base_len: Count(saved_base.len()),
             ne: Count(0),
-            tail_start: Count(tail_start),
+            tail_start,
             tail_len: Count(tail_len),
         };
-        let saved_counts_pos = self.svc.state.save_anc_counts();
+        let saved_counts_pos = self.state.save_anc_counts();
         axis.run.step.base_ancestors = &[];
-        let init_res = cache::anc_counts_init_slice(
-            &mut self.svc.state.anc_query_counts,
+        let init_res = anc_counts::anc_counts_init_slice(
+            &mut self.state.anc_query_counts,
             axis.run.anc_count_queries,
             axis.run.step.extra_ancestors,
         );
         let res = match init_res {
-            Ok(()) => super::session::SessionStage { svc: self.svc }.step_cand(
+            Ok(()) => self.step_cand(
                 axis,
                 Cand::Node {
                     node: target,
                     facts: target_facts,
-                    fi: Count(usize::MAX),
+                    fi: UNRESOLVED_FI,
                 },
             ),
             Err(err) => Err(err),
         };
-        let restore_res = self.svc.state.restore_anc_counts(saved_counts_pos);
+        let restore_res = self.state.restore_anc_counts(saved_counts_pos);
         axis.run.step.base_ancestors = saved_base;
         axis.run.step.extra_ancestors.clear();
         if tail_len > 0 {
             if let Some(restored) = self
-                .svc
                 .state
                 .anc_save
-                .get(tail_start..tail_start + tail_len)
+                .get(tail_start.0..tail_start.0 + tail_len)
             {
                 axis.run.step.extra_ancestors.extend_from_slice(restored);
             }
-            self.svc.state.truncate_anc_save(tail_start);
+            self.state.truncate_anc_save(tail_start);
         }
         axis.sess.anc_delta = AncDelta::Unchanged;
         let step = res?;
@@ -411,92 +388,82 @@ where
             node: owner_node, ..
         } = owner
         else {
-            return super::session::SessionStage { svc: self.svc }
-                .finish_axis(axis, AxisStep::More);
+            return self.finish_axis(axis, AxisStep::More);
         };
-        let use_memo = data.memo_id != EdgeId(0) && self.svc.state.key_stack.is_empty();
+        let use_memo = data.memo_id != EdgeId(0) && self.state.key_stack.is_empty();
         let track = if data.anc == AncScope::Track {
             Flag::Raised
         } else {
             Flag::Lowered
         };
-        let node_base = self.svc.state.nodes_buf.len();
-        let probe_first =
-            use_memo && track == Flag::Raised && !self.svc.state.sem_neg_memo.is_empty();
+        let node_base = Count(self.state.nodes_buf.len());
+        let probe_first = use_memo && track == Flag::Raised && !self.state.sem_neg_memo.is_empty();
         let lookup = if probe_first || track == Flag::Lowered {
-            self.svc.tree.semantic_edge(owner_node, data.edge)
+            self.tree.semantic_edge(owner_node, data.edge)
         } else {
-            self.svc.tree.semantic_edge_with_ancestors(
-                owner_node,
-                data.edge,
-                &mut self.svc.state.nodes_buf,
-            )
+            self.tree
+                .semantic_edge_with_ancestors(owner_node, data.edge, &mut self.state.nodes_buf)
         };
         let NodeLookup::Found(target) = lookup else {
-            self.svc.state.truncate_nodes_buf(node_base);
-            return super::session::SessionStage { svc: self.svc }
-                .finish_axis(axis, AxisStep::More);
+            self.state.truncate_nodes_buf(node_base);
+            return self.finish_axis(axis, AxisStep::More);
         };
-        let target_facts = self.svc.tree.node(target);
+        let target_facts = self.tree.node(target);
         if local::kind_spec_matches(KindSpec::General(&data.kinds), target_facts.kind)
             == Flag::Lowered
         {
-            self.svc.state.truncate_nodes_buf(node_base);
-            return super::session::SessionStage { svc: self.svc }
-                .finish_axis(axis, AxisStep::More);
+            self.state.truncate_nodes_buf(node_base);
+            return self.finish_axis(axis, AxisStep::More);
         }
-        let memo_key = (
-            data.memo_id,
-            NodeIdentity {
+        let memo_key = EdgeNodeKey {
+            edge: data.memo_id,
+            node: NodeIdentity {
                 start: target_facts.span.start,
                 end: target_facts.span.end,
                 kind: target_facts.kind,
             },
-        );
+        };
         if use_memo
-            && !self.svc.state.sem_neg_memo.is_empty()
+            && !self.state.sem_neg_memo.is_empty()
             && self
-                .svc
                 .state
                 .sem_neg_memo
                 .get(&memo_key)
                 .is_some_and(|&node_slot| {
-                    self.svc.state.memo_node_matches(node_slot, target) == Flag::Raised
+                    self.state.memo_node_matches(node_slot, target) == Flag::Raised
                 })
         {
-            self.svc.state.truncate_nodes_buf(node_base);
-            return super::session::SessionStage { svc: self.svc }
-                .finish_axis(axis, AxisStep::More);
+            self.state.truncate_nodes_buf(node_base);
+            return self.finish_axis(axis, AxisStep::More);
         }
         if probe_first {
-            let NodeLookup::Found(_) = self.svc.tree.semantic_edge_with_ancestors(
+            let NodeLookup::Found(_) = self.tree.semantic_edge_with_ancestors(
                 owner_node,
                 data.edge,
-                &mut self.svc.state.nodes_buf,
+                &mut self.state.nodes_buf,
             ) else {
-                self.svc.state.truncate_nodes_buf(node_base);
-                return super::session::SessionStage { svc: self.svc }
-                    .finish_axis(axis, AxisStep::More);
+                self.state.truncate_nodes_buf(node_base);
+                return self.finish_axis(axis, AxisStep::More);
             };
         }
         let step_res = if data.anc == AncScope::Track {
             self.exec_semantic_edge_tracked(axis, node_base, target, target_facts)?
         } else {
-            self.svc.state.truncate_nodes_buf(node_base);
-            super::session::SessionStage { svc: self.svc }.step_cand(
+            self.state.truncate_nodes_buf(node_base);
+            self.step_cand(
                 axis,
                 Cand::Node {
                     node: target,
                     facts: target_facts,
-                    fi: Count(usize::MAX),
+                    fi: UNRESOLVED_FI,
                 },
             )?
         };
         if use_memo && axis.sess.has_hit() == Flag::Lowered {
-            self.svc.state.maybe_evict_memos();
-            let node_slot = self.svc.state.intern_memo_node(target)?;
-            self.svc.state.sem_neg_memo.extend([(memo_key, node_slot)]);
+            self.state.maybe_evict_memos();
+            let node_slot = self.state.intern_memo_node(target)?;
+            self.state.sem_neg_memo.extend([(memo_key, node_slot)]);
         }
-        super::session::SessionStage { svc: self.svc }.finish_axis(axis, step_res)
+        self.finish_axis(axis, step_res)
     }
 }

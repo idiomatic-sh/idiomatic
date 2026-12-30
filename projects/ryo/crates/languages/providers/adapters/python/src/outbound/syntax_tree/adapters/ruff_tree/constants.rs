@@ -105,71 +105,68 @@ pub(super) const KW_CLOSED: &str = "closed";
 /// Canonical `BindingTarget` item key for string-literal initializers.
 pub(super) const TARGET_STRING: &str = "string";
 
-/// Standard PEP 484 / 585 / 593 generic subscript carriers whose slice holds type expressions.
+/// Sorted PEP 484 / 585 / 593 generic subscript carriers whose slice holds type expressions.
 pub(super) const TYPE_CARRIER_SUBSCRIPTS: &[&str] = &[
-    "list",
-    "dict",
-    "set",
-    "frozenset",
-    "tuple",
-    "type",
-    "Union",
-    "Optional",
-    "Callable",
-    "ClassVar",
-    "Final",
-    "Required",
-    "NotRequired",
-    "ReadOnly",
-    "Concatenate",
-    "TypeGuard",
-    "TypeIs",
-    "Unpack",
-    "Generic",
-    "Protocol",
-    "List",
-    "Dict",
-    "Set",
-    "FrozenSet",
-    "Tuple",
-    "Type",
-    "Sequence",
-    "MutableSequence",
-    "Mapping",
-    "MutableMapping",
-    "Iterable",
-    "Iterator",
-    "Reversible",
-    "Generator",
+    "AbstractSet",
+    "AsyncContextManager",
+    "AsyncGenerator",
     "AsyncIterable",
     "AsyncIterator",
-    "AsyncGenerator",
     "Awaitable",
-    "Coroutine",
-    "Collection",
-    "Container",
-    "AbstractSet",
-    "MutableSet",
-    "MappingView",
-    "KeysView",
-    "ItemsView",
-    "ValuesView",
-    "ContextManager",
-    "AsyncContextManager",
-    "Deque",
-    "DefaultDict",
-    "OrderedDict",
-    "Counter",
-    "ChainMap",
-    "Pattern",
-    "Match",
-    "IO",
-    "TextIO",
     "BinaryIO",
+    "Callable",
+    "ChainMap",
+    "ClassVar",
+    "Collection",
+    "Concatenate",
+    "Container",
+    "ContextManager",
+    "Coroutine",
+    "Counter",
+    "DefaultDict",
+    "Deque",
+    "Dict",
+    "Final",
+    "FrozenSet",
+    "Generator",
+    "Generic",
+    "IO",
+    "ItemsView",
+    "Iterable",
+    "Iterator",
+    "KeysView",
+    "List",
+    "Mapping",
+    "MappingView",
+    "Match",
+    "MutableMapping",
+    "MutableSequence",
+    "MutableSet",
+    "NotRequired",
+    "Optional",
+    "OrderedDict",
+    "Pattern",
+    "Protocol",
+    "ReadOnly",
+    "Required",
+    "Reversible",
+    "Sequence",
+    "Set",
+    "TextIO",
+    "Tuple",
+    "Type",
+    "TypeGuard",
+    "TypeIs",
+    "Union",
+    "Unpack",
+    "ValuesView",
+    "dict",
+    "frozenset",
+    "list",
+    "set",
+    "tuple",
+    "type",
 ];
-
-/// Maximum nesting depth when recursively parsing PEP 484 stringized annotations.
-pub(super) const MAX_ANNOTATION_DEPTH: usize = 4;
 
 /// Canonical module prefix for Python builtin identities.
 pub(super) const BUILTIN_MODULE: &str = "builtins";
@@ -294,3 +291,65 @@ pub(super) const KEY_YIELD_OPEN: &str = "Yield(";
 pub(super) const KEY_YIELD_FROM_OPEN: &str = "YieldFrom(";
 /// Canonical raw expression fallback prefix.
 pub(super) const KEY_RAW_OPEN: &str = "Raw(";
+
+/// Prefix for the Python `ruff_tree` provider behavioral identity digest.
+pub(super) const IDENTITY_PREFIX: &str = "python:ruff_tree:target=";
+
+/// Stable ASCII version tags for `PythonTargetVersion`.
+pub(super) const TAG_PY37: &str = "Py37";
+/// Stable ASCII tag for Python 3.8.
+pub(super) const TAG_PY38: &str = "Py38";
+/// Stable ASCII tag for Python 3.9.
+pub(super) const TAG_PY39: &str = "Py39";
+/// Stable ASCII tag for Python 3.10.
+pub(super) const TAG_PY310: &str = "Py310";
+/// Stable ASCII tag for Python 3.11.
+pub(super) const TAG_PY311: &str = "Py311";
+/// Stable ASCII tag for Python 3.12.
+pub(super) const TAG_PY312: &str = "Py312";
+/// Stable ASCII tag for Python 3.13.
+pub(super) const TAG_PY313: &str = "Py313";
+/// Stable ASCII tag for Python 3.14.
+pub(super) const TAG_PY314: &str = "Py314";
+/// Stable ASCII tag for Python 3.15.
+pub(super) const TAG_PY315: &str = "Py315";
+/// Stable ASCII tag for `Latest`.
+pub(super) const TAG_LATEST: &str = "Latest";
+
+/// Class-body implicit dunder `__module__`.
+pub(super) const DUNDER_MODULE: &str = "__module__";
+/// Class-body implicit dunder `__qualname__`.
+pub(super) const DUNDER_QUALNAME: &str = "__qualname__";
+/// Module-level implicit builtin/dunder names recognized by Ruff.
+pub(super) const BUILTIN_WINDOWS_ERROR: &str = "WindowsError";
+/// Module-level implicit dunder `__annotations__`.
+pub(super) const DUNDER_ANNOTATIONS: &str = "__annotations__";
+/// Module-level implicit dunder `__builtins__`.
+pub(super) const DUNDER_BUILTINS: &str = "__builtins__";
+/// Module-level implicit dunder `__warningregistry__`.
+pub(super) const DUNDER_WARNING_REGISTRY: &str = "__warningregistry__";
+/// Module-level implicit dunder `__file__`.
+pub(super) const DUNDER_FILE: &str = "__file__";
+/// Module-level implicit dunder `__cached__` (Python < 3.15).
+pub(super) const DUNDER_CACHED: &str = "__cached__";
+/// Module-level implicit dunder `__annotate__` (Python >= 3.14).
+pub(super) const DUNDER_ANNOTATE: &str = "__annotate__";
+
+/// Empty string sentinel for initialized slots and empty slices.
+pub(super) const EMPTY_STR: &str = "";
+/// Lowercase ASCII hexadecimal lookup table.
+pub(super) const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+/// Decimal zero literal spelling.
+pub(super) const ZERO_DECIMAL: &str = "0";
+/// Canonical constant-key prefix for integer values.
+pub(super) const CONST_INT_PREFIX: &str = "I:";
+/// Canonical constant-key prefix for string values.
+pub(super) const CONST_STR_PREFIX: &str = "S:";
+/// Canonical constant-key prefix for bytes values.
+pub(super) const CONST_BYTES_PREFIX: &str = "B:";
+/// Sortable key prefix for positive big integers.
+pub(super) const POS_BIGINT_PREFIX: &str = "i2";
+/// Sortable key for negative infinity float.
+pub(super) const NEG_INF_KEY: &str = "i.";
+/// Sortable key for positive infinity float.
+pub(super) const POS_INF_KEY: &str = "i3";

@@ -1,31 +1,35 @@
 //! Bound provider, consumer, and lazy read-only syntax tree contract test.
 
-use super::interface::{
-    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
-    ProviderCapabilities, RawNameNormalization, StringDecodedSource, SyntaxTreeProviderServicePort,
-    SyntaxTreeSessionServicePort,
-};
+use super::interface::{SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort};
+use super::types::{ProviderIdentity, TreeSessionContext};
 use crate::author::types::ByteSlice;
 use crate::connection::concepts::vocabulary::types::WalkVocabulary;
 use crate::connection::errors::WalkError;
-use crate::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
+use crate::walk::concepts::lexical_file::interface::LexicalFileServicePort;
+use crate::walk::concepts::syntax_stream::schema::{FileFlow, FlowRegion, RawComment, SyntaxValue};
 use crate::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, PreorderVisitorServicePort, PreorderWalkServicePort,
-    SyntaxTreeServicePort,
+    PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use crate::walk::concepts::syntax_tree::schema::{
-    BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, KindMask, NodeFacts,
+    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, KindMask, NodeFacts,
     NodeInterest, NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge,
-    SiblingEdges, SyntaxToken, TokenKindMasks, TokenSelection, TokenSignificance, WalkDecision,
+    SiblingEdges, SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection, TokenSignificance,
+    WalkDecision,
 };
+use crate::walk::concepts::token_collector;
+use crate::walk::concepts::token_collector::interface::TokenCollectorServicePort as _;
 use crate::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use crate::{
-    ByteSpan, FieldCode, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty,
+    BindingRootSupport, BindingTargetSource, ByteSpan, Count, DirectiveSupport, EscapeIntroducers,
+    FieldCode, Flag, KindBits, MultiValuedFields, NameText, Offset, ProviderCapabilities,
+    RawNameNormalization, StringDecodedSource, SyntaxAcceptance, SyntaxProperty,
+    SyntaxPropertyMask,
 };
-use ryo_relations::description::types::{MultiValuedFields, SyntaxPropertyMask};
+use instrumentation::Off;
 use std::cell::{Cell, OnceCell};
+use std::rc::Rc;
 
 struct SampleTree<'a> {
     nodes: [NodeFacts; 2],
@@ -140,15 +144,14 @@ impl<'t> SyntaxTreeServicePort for SampleTree<'t> {
         out.extend_from_slice(cached);
     }
 
-    fn with_fact_bytes<R>(
+    fn fact_bytes(
         &self,
         _node: Self::Node,
         property: SyntaxProperty,
-        mut inspect: impl FnMut(&[u8]) -> R,
-    ) -> Result<FactBytesMatch<R>, WalkError> {
+    ) -> Result<SyntaxFactBytes<'_>, WalkError> {
         self.fact_queries.set(self.fact_queries.get() + 1);
         if property == SyntaxProperty::StaticName {
-            return Ok(FactBytesMatch::Found(inspect(self.source)));
+            return Ok(SyntaxFactBytes::Borrowed(ByteSlice::from(self.source)));
         }
         Err(WalkError::Library)
     }
@@ -204,7 +207,13 @@ impl<'t> SyntaxTreeServicePort for SampleTree<'t> {
             .flow
             .get_or_init(|| {
                 self.flow_builds.set(self.flow_builds.get() + 1);
-                FlowRegion::empty()
+                FlowRegion {
+                    graph: Rc::new(FileFlow {
+                        blocks: Vec::new(),
+                        sites: Vec::new(),
+                    }),
+                    entry: Count::ZERO,
+                }
             })
             .clone())
     }
@@ -220,17 +229,15 @@ impl<'t> SyntaxTreeServicePort for SampleTree<'t> {
         selection: TokenSelection,
         out: &mut Vec<SyntaxToken>,
     ) {
-        crate::walk::concepts::syntax_tree::service::collect_span_tokens(
-            self, node, selection, out,
-        );
+        token_collector::factory::new(Off, self).collect_span_tokens(node, selection, out);
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        crate::walk::concepts::syntax_tree::service::collect_file_tokens(self, selection, out);
+        token_collector::factory::new(Off, self).collect_file_tokens(selection, out);
     }
 
-    fn absent_node_mask(&self) -> crate::walk::concepts::syntax_tree::schema::AbsentNodeMask {
-        crate::walk::concepts::syntax_tree::schema::AbsentNodeMask::Unsupported
+    fn absent_node_mask(&self) -> AbsentNodeMask {
+        AbsentNodeMask::Unsupported
     }
 
     fn token_kind_masks(&self) -> TokenKindMasks {
@@ -290,8 +297,8 @@ impl SyntaxTreeProviderServicePort for SampleProvider {
         }
     }
 
-    fn provider_identity(&self) -> String {
-        String::from("test:sample")
+    fn provider_identity(&self) -> ProviderIdentity {
+        ProviderIdentity::from("test:sample")
     }
 
     type Session<'a, C: TreeConsumerServicePort + 'a>
@@ -300,11 +307,13 @@ impl SyntaxTreeProviderServicePort for SampleProvider {
         Self: 'a;
 }
 
-impl<'a, C> From<(&'a SampleProvider, &'a mut C, &'a mut SampleStorage)> for SampleSession<'a, C> {
+impl<'a, C> From<(&'a SampleProvider, TreeSessionContext<'a, C, SampleStorage>)>
+    for SampleSession<'a, C>
+{
     fn from(
-        (provider, consumer, storage): (&'a SampleProvider, &'a mut C, &'a mut SampleStorage),
+        (provider, context): (&'a SampleProvider, TreeSessionContext<'a, C, SampleStorage>),
     ) -> Self {
-        Self(provider, consumer, storage)
+        Self(provider, context.consumer, context.storage)
     }
 }
 
@@ -448,8 +457,10 @@ fn bound_provider_lends_lazy_read_only_tree_across_files() {
     {
         let mut session = <SampleProvider as SyntaxTreeProviderServicePort>::Session::from((
             &provider,
-            &mut consumer,
-            &mut storage,
+            TreeSessionContext {
+                consumer: &mut consumer,
+                storage: &mut storage,
+            },
         ));
         assert_eq!(
             session.open_tree("a.ts".into(), b"alpha".as_slice().into()),
@@ -466,8 +477,10 @@ fn bound_provider_lends_lazy_read_only_tree_across_files() {
     {
         let mut session = <SampleProvider as SyntaxTreeProviderServicePort>::Session::from((
             &provider,
-            &mut consumer,
-            &mut storage,
+            TreeSessionContext {
+                consumer: &mut consumer,
+                storage: &mut storage,
+            },
         ));
         assert_eq!(
             session.open_tree("b.ts".into(), b"beta".as_slice().into()),
@@ -580,12 +593,7 @@ impl PreorderVisitorServicePort<usize> for PreorderRecorder {
     }
 }
 
-#[test]
-fn preorder_visitor_walks_sample_tree_and_defaults() {
-    let token_builds = Cell::new(0);
-    let comment_builds = Cell::new(0);
-    let flow_builds = Cell::new(0);
-    let fact_queries = Cell::new(0);
+fn build_sample_tree(counts: &[Cell<usize>; 4]) -> (SampleTree<'_>, ByteSpan) {
     let span = ByteSpan {
         start: 0_u32.into(),
         end: 5_u32.into(),
@@ -609,12 +617,19 @@ fn preorder_visitor_walks_sample_tree_and_defaults() {
         tokens: OnceCell::new(),
         comments: OnceCell::new(),
         flow: OnceCell::new(),
-        token_builds: &token_builds,
-        comment_builds: &comment_builds,
-        flow_builds: &flow_builds,
-        fact_queries: &fact_queries,
+        token_builds: &counts[0],
+        comment_builds: &counts[1],
+        flow_builds: &counts[2],
+        fact_queries: &counts[3],
         source: b"alpha",
     };
+    (tree, span)
+}
+
+#[test]
+fn preorder_visitor_walks_sample_tree_and_defaults() {
+    let counts = [const { Cell::new(0) }; 4];
+    let (tree, _span) = build_sample_tree(&counts);
     assert_eq!(tree.sibling_edges(0), SiblingEdges::Both);
     assert_eq!(tree.field_child(0, FieldCode(3)), FieldChild::Multiple);
     let mut visitor = PreorderRecorder {
@@ -632,39 +647,8 @@ fn preorder_visitor_walks_sample_tree_and_defaults() {
 
 #[test]
 fn semantic_edge_and_node_lookup_contract() {
-    let token_builds = Cell::new(0);
-    let comment_builds = Cell::new(0);
-    let flow_builds = Cell::new(0);
-    let fact_queries = Cell::new(0);
-    let span = ByteSpan {
-        start: 0_u32.into(),
-        end: 5_u32.into(),
-    };
-    let tree = SampleTree {
-        nodes: [
-            NodeFacts {
-                kind: KindBits(1),
-                field: FieldCode(0),
-                tag: OperatorTag::Absent,
-                span,
-            },
-            NodeFacts {
-                kind: KindBits(2),
-                field: FieldCode(3),
-                tag: OperatorTag::Absent,
-                span,
-            },
-        ],
-        span,
-        tokens: OnceCell::new(),
-        comments: OnceCell::new(),
-        flow: OnceCell::new(),
-        token_builds: &token_builds,
-        comment_builds: &comment_builds,
-        flow_builds: &flow_builds,
-        fact_queries: &fact_queries,
-        source: b"alpha",
-    };
+    let counts = [const { Cell::new(0) }; 4];
+    let (tree, span) = build_sample_tree(&counts);
     let mut ancestors = Vec::new();
     assert_eq!(tree.node_kind(0), KindBits(1));
     let mut span_toks = Vec::new();
@@ -672,10 +656,7 @@ fn semantic_edge_and_node_lookup_contract() {
     let mut file_toks = Vec::new();
     tree.file_tokens(TokenSelection::All, &mut file_toks);
     assert_eq!(span_toks, file_toks);
-    assert_eq!(
-        tree.absent_node_mask(),
-        crate::walk::concepts::syntax_tree::schema::AbsentNodeMask::Unsupported
-    );
+    assert_eq!(tree.absent_node_mask(), AbsentNodeMask::Unsupported);
     assert_eq!(tree.token_kind_masks(), TokenKindMasks::UNSUPPORTED);
     assert_eq!(
         tree.has_semantic_edge(1, SemanticEdge::Declaration),

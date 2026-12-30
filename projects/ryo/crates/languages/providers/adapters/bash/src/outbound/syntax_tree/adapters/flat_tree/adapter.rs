@@ -1,38 +1,37 @@
 //! Zero-copy pure-Rust flat-preorder `SyntaxTreeServicePort` and `PreorderWalkServicePort` for Bash.
 
-mod scope_bindings;
-
-use super::passes::{bindings, expr_key, facts, parser, tokens, walk::FlatPreorderWalkService};
+use super::constants::{EXPR_KEY_SCRATCH_CAP, IDENTITY_BASH3, IDENTITY_BASH4, IDENTITY_BASH5};
+use super::passes::facts::BorrowedFactLookup;
+use super::passes::parser_frames::ParseFrame;
+use super::passes::{bindings, expr_key, facts, flatten, parser, tokens};
 use super::schemas;
 use super::types::{
-    BashBindings, BashNode, CommentScratch, CommentSpan, FactMiss, FlatBashNode, FlatParseView,
-    FlatToken, FlatTreeInput, FlatTreeStorage, ParseFailure, SourceText,
+    BashBindings, BashNode, CommentScratch, CommentSpan, FlatBashNode, FlatParseView, FlatToken,
+    FlatTreeInput, FlatTreeStorage, OwnedText, ParseFailure, SourceText,
 };
 use crate::domain::labels::types::Field;
 use crate::domain::node::interface::NodeServicePort;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use crate::outbound::syntax_tree::types::BashSessionState;
 use crate::settings::{BashVersion, Settings};
 use core::cell::{OnceCell, RefCell};
 use core::marker::PhantomData;
+use rustc_hash::{FxBuildHasher, FxHashMap};
+use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
 use ryo_language::walk::concepts::lexical_scope::schema::{AnchorSpan, SemanticAnchorQuery};
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    PreorderVisitorServicePort, SyntaxTreeServicePort,
+    PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, KindMask,
-    NodeFacts, NodeLookup, NodeOperator, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxToken,
-    TokenKindMasks, TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, KindMask, NodeFacts,
+    NodeInterest, NodeLookup, NodeOperator, ScopedDirective, SemanticEdge, SiblingEdges,
+    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection, WalkDecision,
 };
-use ryo_language::walk::concepts::syntax_tree::service::{
-    collect_file_tokens, collect_span_tokens,
-};
-use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    ProviderCapabilities, SyntaxTreeSessionServicePort,
-};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
@@ -45,6 +44,10 @@ use ryo_language::{
 enum TreePoint {
     /// Allocate worker-local parser storage.
     Storage,
+    /// Query static Bash syntax-tree provider capabilities.
+    Capabilities,
+    /// Query stable provider identity digest for the configured Bash dialect.
+    ProviderIdentity,
     /// Parse one Bash file via the pure-Rust iterative flat-preorder parser.
     Parse,
     /// Lazily materialize file comments on demand.
@@ -59,6 +62,12 @@ impl From<TreePoint> for PointName {
             TreePoint::Storage => {
                 concat!(module_path!(), stringify!(.), stringify!(storage)).into()
             }
+            TreePoint::Capabilities => {
+                concat!(module_path!(), stringify!(.), stringify!(capabilities)).into()
+            }
+            TreePoint::ProviderIdentity => {
+                concat!(module_path!(), stringify!(.), stringify!(provider_identity)).into()
+            }
             TreePoint::Parse => concat!(module_path!(), stringify!(.), stringify!(parse)).into(),
             TreePoint::Comments => {
                 concat!(module_path!(), stringify!(.), stringify!(comments)).into()
@@ -70,19 +79,21 @@ impl From<TreePoint> for PointName {
     }
 }
 
-/// Local read-only syntax-tree view factory bound to one Bash adapter.
-trait SyntaxTreeViewServicePort {
+/// Internal view-binding contract mapping `FlatTreeSessionService` to its borrowed `SyntaxTreeServicePort`.
+trait SyntaxTreeViewServicePort<'a> {
     /// Borrowed read-only syntax-tree view for one parsed Bash file.
     type View<'ast>: SyntaxTreeServicePort
     where
-        Self: 'ast;
+        'a: 'ast;
 
     /// Construct a borrowed read-only syntax-tree view over one validated flat Bash tree.
-    fn view<'ast>(&'ast self, parsed: FlatParseView<'ast>) -> Self::View<'ast>;
+    fn view<'ast>(&self, parsed: FlatParseView<'ast>) -> Self::View<'ast>
+    where
+        'a: 'ast;
 }
 
 /// Pure-Rust flat-preorder Bash syntax-tree adapter (zero C FFI, O(1) stack).
-pub(super) struct SyntaxTreeFlatAdapter<I, G, F, S> {
+pub(super) struct SyntaxTreeFlatTreeAdapter<I, G, F, S> {
     /// Configured Bash language settings.
     settings: Settings,
     /// Exclusive measurement kit injected at link time.
@@ -95,7 +106,7 @@ pub(super) struct SyntaxTreeFlatAdapter<I, G, F, S> {
     scope_marker: PhantomData<fn() -> S>,
 }
 
-impl<I: Clone, G: Clone, F: Clone, S> Clone for SyntaxTreeFlatAdapter<I, G, F, S> {
+impl<I: Clone, G: Clone, F: Clone, S> Clone for SyntaxTreeFlatTreeAdapter<I, G, F, S> {
     fn clone(&self) -> Self {
         Self {
             settings: self.settings,
@@ -107,7 +118,7 @@ impl<I: Clone, G: Clone, F: Clone, S> Clone for SyntaxTreeFlatAdapter<I, G, F, S
     }
 }
 
-impl<I, G, F, S> SyntaxTreeFlatAdapter<I, G, F, S>
+impl<I, G, F, S> SyntaxTreeFlatTreeAdapter<I, G, F, S>
 where
     I: Instruments,
 {
@@ -128,14 +139,14 @@ where
     }
 }
 
-impl<I, G, F, S> SyntaxTreeOutboundPort for SyntaxTreeFlatAdapter<I, G, F, S>
+impl<I, G, F, S> SyntaxTreeOutboundPort for SyntaxTreeFlatTreeAdapter<I, G, F, S>
 where
     I: Instruments,
     G: NodeServicePort + Send + Sync + 'static,
     F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
     S: LexicalScopeServicePort + 'static,
 {
-    type Storage = FlatTreeStorage;
+    type Storage = FlatTreeStorage<ParseFrame>;
     type Session<'a, C: TreeConsumerServicePort + 'a>
         = FlatTreeSessionService<'a, I, G, F, S, C>
     where
@@ -147,29 +158,54 @@ where
     }
 
     fn capabilities(&self) -> ProviderCapabilities {
-        facts::capabilities()
+        self.instruments
+            .measure(TreePoint::Capabilities.into(), facts::capabilities)
     }
 
-    fn provider_identity(&self) -> String {
-        match self.settings.version() {
-            BashVersion::Bash3 => String::from("bash:flat_tree:version=Bash3"),
-            BashVersion::Bash4 => String::from("bash:flat_tree:version=Bash4"),
-            BashVersion::Bash5 => String::from("bash:flat_tree:version=Bash5"),
-        }
+    fn provider_identity(&self) -> NameText<'static> {
+        let version = self.settings.version();
+        self.instruments
+            .measure(TreePoint::ProviderIdentity.into(), || {
+                NameText::from(match version {
+                    BashVersion::Bash3 => IDENTITY_BASH3,
+                    BashVersion::Bash4 => IDENTITY_BASH4,
+                    BashVersion::Bash5 => IDENTITY_BASH5,
+                })
+            })
     }
 }
 
 /// Bound per-worker session lending one borrowed `FlatTreeReader` per Bash file.
 pub(super) struct FlatTreeSessionService<'a, I, G, F, S, C> {
     /// Owning adapter with settings and instruments.
-    adapter: &'a SyntaxTreeFlatAdapter<I, G, F, S>,
+    adapter: &'a SyntaxTreeFlatTreeAdapter<I, G, F, S>,
     /// Downstream engine consumer.
     consumer: &'a mut C,
     /// Worker-local reusable pure-Rust parser and flat-AST storage.
-    storage: &'a mut FlatTreeStorage,
+    storage: &'a mut FlatTreeStorage<ParseFrame>,
 }
 
-impl<I, G, F, S> SyntaxTreeViewServicePort for SyntaxTreeFlatAdapter<I, G, F, S>
+impl<'a, I, G, F, S, C>
+    From<(
+        &'a SyntaxTreeFlatTreeAdapter<I, G, F, S>,
+        BashSessionState<'a, C, FlatTreeStorage<ParseFrame>>,
+    )> for FlatTreeSessionService<'a, I, G, F, S, C>
+{
+    fn from(
+        (adapter, state): (
+            &'a SyntaxTreeFlatTreeAdapter<I, G, F, S>,
+            BashSessionState<'a, C, FlatTreeStorage<ParseFrame>>,
+        ),
+    ) -> Self {
+        Self {
+            adapter,
+            consumer: state.consumer,
+            storage: state.storage,
+        }
+    }
+}
+
+impl<'a, I, G, F, S, C> SyntaxTreeViewServicePort<'a> for FlatTreeSessionService<'a, I, G, F, S, C>
 where
     I: Instruments,
     G: NodeServicePort + Send + Sync + 'static,
@@ -179,10 +215,13 @@ where
     type View<'ast>
         = FlatTreeReader<'ast, I, F, S>
     where
-        Self: 'ast;
+        'a: 'ast;
 
     #[inline]
-    fn view<'ast>(&'ast self, parsed: FlatParseView<'ast>) -> Self::View<'ast> {
+    fn view<'ast>(&self, parsed: FlatParseView<'ast>) -> Self::View<'ast>
+    where
+        'a: 'ast,
+    {
         Self::View::from(FlatTreeInput {
             nodes: parsed.nodes,
             tokens: parsed.tokens,
@@ -190,33 +229,102 @@ where
             token_kinds: parsed.token_kinds,
             source: parsed.source,
             source_len: parsed.source_len,
-            instruments: &self.instruments,
-            scope_factory: &self.scope_factory,
+            instruments: &self.adapter.instruments,
+            scope_factory: &self.adapter.scope_factory,
             comments: parsed.comments,
             scope_marker: PhantomData,
         })
     }
 }
 
-impl<'a, I, G, F, S, C>
-    From<(
-        &'a SyntaxTreeFlatAdapter<I, G, F, S>,
-        &'a mut C,
-        &'a mut FlatTreeStorage,
-    )> for FlatTreeSessionService<'a, I, G, F, S, C>
+/// Bound linear-array preorder traversal session pairing `FlatTreeReader` with one engine visitor.
+pub(super) struct FlatPreorderWalkService<'a, T, V> {
+    /// Borrowed Bash syntax-tree view.
+    tree: &'a T,
+    /// Engine-owned preorder callback.
+    visitor: &'a mut V,
+}
+
+impl<'a, T, V> From<(&'a T, &'a mut V)> for FlatPreorderWalkService<'a, T, V> {
+    fn from((tree, visitor): (&'a T, &'a mut V)) -> Self {
+        Self { tree, visitor }
+    }
+}
+
+impl<I, F, S, V> PreorderWalkServicePort
+    for FlatPreorderWalkService<'_, FlatTreeReader<'_, I, F, S>, V>
+where
+    I: Instruments,
+    F: Fn(I, ByteSpan) -> S,
+    S: LexicalScopeServicePort,
+    V: PreorderVisitorServicePort<BashNode>,
 {
-    fn from(
-        (adapter, consumer, storage): (
-            &'a SyntaxTreeFlatAdapter<I, G, F, S>,
-            &'a mut C,
-            &'a mut FlatTreeStorage,
-        ),
-    ) -> Self {
-        Self {
-            adapter,
-            consumer,
-            storage,
+    fn run(self) -> Result<(), WalkError> {
+        let (nodes, source_len) = (self.tree.nodes, self.tree.source_len);
+        let (mut leaves, mut struct_depth, mut idx) =
+            (Vec::with_capacity(64_usize), 0_usize, 0_usize);
+        while idx < nodes.len() || !leaves.is_empty() {
+            if let Some(&(end, node, structural)) = leaves.last()
+                && end <= idx
+            {
+                let popped = leaves.pop();
+                debug_assert!(popped.is_some(), "leaves stack checked non-empty");
+                if structural == Flag::Raised {
+                    struct_depth = struct_depth.saturating_sub(1_usize);
+                }
+                self.visitor.leave(node);
+                continue;
+            }
+            let Some(&flat) = nodes.get(idx) else { break };
+            let kind = schemas::node_kind_bits(flat.kind);
+            let leaf = schemas::is_leaf(flat.kind);
+            let end = schemas::u32_to_usize(flat.subtree_end.0)
+                .clamp(idx.saturating_add(1_usize), nodes.len());
+            let interest = if struct_depth > 0_usize {
+                self.visitor.structural_interest(kind)
+            } else {
+                self.visitor.interest(kind)
+            };
+            idx = match interest {
+                NodeInterest::SkipSubtree => end,
+                NodeInterest::DescendOnly => {
+                    if leaf == Flag::Lowered {
+                        idx.saturating_add(1_usize)
+                    } else {
+                        end
+                    }
+                }
+                NodeInterest::AncestorsOnly if leaf == Flag::Raised => end,
+                NodeInterest::Visit if leaf == Flag::Raised => {
+                    let node = BashNode(schemas::checked_u32(idx)?);
+                    self.visitor
+                        .visit_leaf(node, schemas::node_facts(flat, source_len))?;
+                    end
+                }
+                NodeInterest::AncestorsOnly | NodeInterest::Visit => {
+                    let node = BashNode(schemas::checked_u32(idx)?);
+                    let dec = if interest == NodeInterest::AncestorsOnly {
+                        self.visitor.enter_ancestor(node, kind)?
+                    } else {
+                        self.visitor
+                            .enter(node, schemas::node_facts(flat, source_len))?
+                    };
+                    match dec {
+                        WalkDecision::Descend => {
+                            leaves.push((end, node, Flag::Lowered));
+                            idx.saturating_add(1_usize)
+                        }
+                        WalkDecision::DescendStructuralOnly => {
+                            struct_depth = struct_depth.saturating_add(1_usize);
+                            leaves.push((end, node, Flag::Raised));
+                            idx.saturating_add(1_usize)
+                        }
+                        WalkDecision::SkipSubtree => end,
+                    }
+                }
+            };
         }
+        Ok(())
     }
 }
 
@@ -248,7 +356,7 @@ where
     /// Lazily built Bash scope and variable/function binding table with O(1) anchors.
     bindings: OnceCell<BashBindings<S>>,
     /// Reusable per-file scratch buffer for canonical `ExpressionKey` formatting.
-    expr_key_scratch: RefCell<String>,
+    expr_key_scratch: RefCell<OwnedText>,
 }
 
 impl<'ast, I, F, S> From<FlatTreeInput<'ast, I, F, S>> for FlatTreeReader<'ast, I, F, S>
@@ -268,30 +376,37 @@ where
             comments_scratch: RefCell::new(CommentScratch::Available(input.comments)),
             comments: OnceCell::new(),
             bindings: OnceCell::new(),
-            expr_key_scratch: RefCell::new(String::new()),
+            expr_key_scratch: RefCell::new(OwnedText(String::new())),
         }
     }
 }
 
-impl<'ast, I, F, S> FlatTreeReader<'ast, I, F, S>
+impl<I, F, S> FlatTreeReader<'_, I, F, S>
 where
+    I: Instruments,
+    F: Fn(I, ByteSpan) -> S,
     S: LexicalScopeServicePort,
 {
-    /// Borrow the flat preorder Bash AST node slice.
-    #[inline]
-    pub(super) const fn nodes(&self) -> &'ast [FlatBashNode] {
-        self.nodes
-    }
-
-    /// Build `NodeFacts` for an already-fetched `FlatBashNode`.
-    #[inline]
-    pub(super) fn facts_of(&self, flat: FlatBashNode) -> NodeFacts {
-        NodeFacts {
-            kind: schemas::node_kind_bits(flat.kind),
-            field: FieldCode::from(flat.field),
-            tag: schemas::operator_tag(flat),
-            span: schemas::flat_span(flat, self.source_len),
-        }
+    /// Lazily initialize the Bash lexical scope service and O(1) anchor map for this file.
+    fn ensure_bindings(&self) -> &BashBindings<S> {
+        self.bindings.get_or_init(|| {
+            self.instruments.measure(TreePoint::Bindings.into(), || {
+                let root_span = ByteSpan {
+                    start: Offset::from(0_u32),
+                    end: self.source_len,
+                };
+                let mut table = BashBindings {
+                    scope: (self.scope_factory)(self.instruments.clone(), root_span),
+                    anchors: FxHashMap::with_capacity_and_hasher(0_usize, FxBuildHasher),
+                };
+                let actions =
+                    bindings::collect_binding_actions(self.nodes, self.source, self.source_len);
+                for action in &actions {
+                    table.apply_action(action);
+                }
+                table
+            })
+        })
     }
 }
 
@@ -314,7 +429,7 @@ where
 
     #[inline]
     fn node(&self, node: Self::Node) -> NodeFacts {
-        self.facts_of(schemas::require_node(self.nodes, node))
+        schemas::node_facts(schemas::require_node(self.nodes, node), self.source_len)
     }
 
     #[inline]
@@ -333,34 +448,11 @@ where
     }
 
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        let flat = schemas::require_node(self.nodes, node);
-        if schemas::is_leaf(flat.kind) == Flag::Raised {
-            return;
-        }
-        let Some(mut child) = node.0.checked_add(1_u32) else {
-            return;
-        };
-        while child < flat.subtree_end {
-            out.push(BashNode(child));
-            child = schemas::require_node(self.nodes, BashNode(child)).subtree_end;
-        }
+        schemas::push_children(self.nodes, node, out);
     }
 
     fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
-        let flat = schemas::require_node(self.nodes, node);
-        if schemas::is_leaf(flat.kind) == Flag::Raised {
-            return;
-        }
-        let Some(mut child) = node.0.checked_add(1_u32) else {
-            return;
-        };
-        while child < flat.subtree_end {
-            let cflat = schemas::require_node(self.nodes, BashNode(child));
-            if FieldCode::from(cflat.field) == field {
-                out.push(BashNode(child));
-            }
-            child = cflat.subtree_end;
-        }
+        schemas::push_field_children(self.nodes, node, field, out);
     }
 
     #[inline]
@@ -380,48 +472,48 @@ where
     }
 
     #[inline]
-    fn with_fact_bytes<R>(
+    fn fact_bytes(
         &self,
         node: Self::Node,
         property: SyntaxProperty,
-        mut inspect: impl FnMut(&[u8]) -> R,
-    ) -> Result<FactBytesMatch<R>, WalkError> {
-        if property == SyntaxProperty::StaticName {
-            return Ok(
-                match facts::static_name_str(self.nodes, node, self.source) {
-                    Ok(text) => FactBytesMatch::Found(inspect(text.as_bytes())),
-                    Err(FactMiss::Inapplicable | FactMiss::Overflow) => FactBytesMatch::Absent,
-                },
-            );
-        }
-        if property == SyntaxProperty::StringRaw {
-            return Ok(match facts::string_raw_str(self.nodes, node, self.source) {
-                Ok(text) => FactBytesMatch::Found(inspect(text.as_bytes())),
-                Err(FactMiss::Inapplicable | FactMiss::Overflow) => FactBytesMatch::Absent,
-            });
-        }
-        if property == SyntaxProperty::NumericDigits {
-            return Ok(
-                match facts::numeric_digits_str(self.nodes, node, self.source) {
-                    Ok(text) => FactBytesMatch::Found(inspect(text.as_bytes())),
-                    Err(FactMiss::Inapplicable | FactMiss::Overflow) => FactBytesMatch::Absent,
-                },
-            );
+    ) -> Result<SyntaxFactBytes<'_>, WalkError> {
+        match facts::borrowed_fact_lookup(self.nodes, node, self.source, property) {
+            BorrowedFactLookup::Found(text) => {
+                return Ok(SyntaxFactBytes::Borrowed(ByteSlice::from(
+                    text.0.as_bytes(),
+                )));
+            }
+            BorrowedFactLookup::Absent => return Ok(SyntaxFactBytes::Absent),
+            BorrowedFactLookup::Delegate => {}
         }
         if property == SyntaxProperty::ExpressionKey {
-            return Ok(expr_key::with_expression_key_bytes(
+            let mut scratch = core::mem::replace(
+                &mut *self.expr_key_scratch.borrow_mut(),
+                OwnedText(String::new()),
+            );
+            let found = expr_key::write_expression_key(
                 self.nodes,
                 self.tokens,
                 node,
                 self.source,
-                &self.expr_key_scratch,
-                inspect,
-            ));
+                &mut scratch,
+            );
+            let outcome = if found == Flag::Raised {
+                SyntaxFactBytes::from(scratch.0.as_str())
+            } else {
+                SyntaxFactBytes::Absent
+            };
+            scratch.0.clear();
+            if scratch.0.capacity() > EXPR_KEY_SCRATCH_CAP {
+                scratch.0.shrink_to(EXPR_KEY_SCRATCH_CAP);
+            }
+            *self.expr_key_scratch.borrow_mut() = scratch;
+            return Ok(outcome);
         }
         if let SyntaxValue::Text(text) = self.fact(node, property)? {
-            Ok(FactBytesMatch::Found(inspect(text.as_bytes())))
+            Ok(SyntaxFactBytes::Text(text))
         } else {
-            Ok(FactBytesMatch::Absent)
+            Ok(SyntaxFactBytes::Absent)
         }
     }
 
@@ -474,15 +566,37 @@ where
     fn span_tokens(
         &self,
         node: Self::Node,
-        _: ByteSpan,
+        span: ByteSpan,
         selection: TokenSelection,
         out: &mut Vec<SyntaxToken>,
     ) {
-        collect_span_tokens(self, node, selection, out);
+        if span.start > span.end {
+            out.clear();
+            return;
+        }
+        let mut stack = vec![node];
+        let mut children = Vec::new();
+        while let Some(cur) = stack.pop() {
+            self.tokens(cur, selection, out);
+            if self.is_leaf(cur) == Flag::Lowered {
+                children.clear();
+                self.children(cur, &mut children);
+                stack.extend(children.iter().rev().copied());
+            }
+        }
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        collect_file_tokens(self, selection, out);
+        let mut stack = vec![self.root()];
+        let mut children = Vec::new();
+        while let Some(cur) = stack.pop() {
+            self.tokens(cur, selection, out);
+            if self.is_leaf(cur) == Flag::Lowered {
+                children.clear();
+                self.children(cur, &mut children);
+                stack.extend(children.iter().rev().copied());
+            }
+        }
     }
 
     fn absent_node_mask(&self) -> AbsentNodeMask {
@@ -520,8 +634,17 @@ where
         FileSemanticSummary::Unsupported
     }
 
-    fn binding_nodes(&self, _filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
-        out.clear();
+    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+        match filter {
+            BindingNodeFilter::ZeroRead
+            | BindingNodeFilter::ZeroValueRead
+            | BindingNodeFilter::SingleRead
+            | BindingNodeFilter::Unbound
+            | BindingNodeFilter::AlternativeDeclarations
+            | BindingNodeFilter::Shadowed
+            | BindingNodeFilter::WriteWithoutRead
+            | BindingNodeFilter::AllBindings => out.clear(),
+        }
     }
 
     fn logical_line_end(&self, offset: Offset) -> Offset {
@@ -541,11 +664,10 @@ where
         }) else {
             return NodeLookup::Absent;
         };
-        table
-            .anchors
-            .get(&target_span)
-            .copied()
-            .map_or(NodeLookup::Absent, NodeLookup::Found)
+        match table.anchors.get(&target_span) {
+            Some(&target) => NodeLookup::Found(target),
+            None => NodeLookup::Absent,
+        }
     }
 
     fn semantic_edge_with_ancestors(
@@ -603,7 +725,7 @@ where
             .adapter
             .instruments
             .measure(TreePoint::Parse.into(), || {
-                parser::parse_into(text, version, self.storage)
+                parser::parse_into(SourceText(text), version, self.storage)
             });
         let token_kinds = match parse_res {
             Ok(mask) => mask,
@@ -621,7 +743,7 @@ where
             }
         };
 
-        if let Err(err) = schemas::validate_flat_tree(
+        if let Err(err) = flatten::validate_flat_tree(
             &self.storage.nodes,
             &self.storage.tokens,
             &self.storage.comment_spans,
@@ -631,18 +753,20 @@ where
             return Err(err);
         }
 
+        let mut local_storage = core::mem::replace(&mut *self.storage, schemas::new_storage());
         let walk_result = {
-            let view = self.adapter.view(FlatParseView {
-                nodes: &self.storage.nodes,
-                tokens: &self.storage.tokens,
-                comment_spans: &self.storage.comment_spans,
+            let view = self.view(FlatParseView {
+                nodes: &local_storage.nodes,
+                tokens: &local_storage.tokens,
+                comment_spans: &local_storage.comment_spans,
                 token_kinds,
                 source: SourceText(text),
                 source_len,
-                comments: &mut self.storage.comments,
+                comments: &mut local_storage.comments,
             });
             C::Walk::from((&mut *self.consumer, &view)).run()
         };
+        *self.storage = local_storage;
         schemas::reset_storage(self.storage);
         walk_result?;
         Ok(SyntaxAcceptance::Accepted)

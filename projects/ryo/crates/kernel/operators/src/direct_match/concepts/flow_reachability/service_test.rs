@@ -1,9 +1,10 @@
 //! Boundaries of a region and repeated visits.
 use super::interface::FlowReachabilityServicePort;
 use instrumentation::Off;
+use ryo_language::FlowOperator;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    FileFlow, FlowBlock, FlowEdge, FlowEnd, FlowKind, FlowOperator, FlowSite,
+    FileFlow, FlowBlock, FlowEdge, FlowEnd, FlowKind, FlowSite,
 };
 use ryo_language::{ByteSpan, Flag, KindBits};
 use ryo_plan::pattern_plan::types::{BoundInstructionSelector, BoundPathQuery};

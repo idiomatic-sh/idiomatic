@@ -5,12 +5,15 @@ use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, SyntaxTreeServicePort,
-};
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
+use ryo_language::walk::concepts::syntax_tree_provider::schema_test::{
+    self as provider_contract, ProviderContractSpec,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
@@ -82,7 +85,13 @@ where
 {
     let mut storage = provider.storage();
     let mut consumer = NoopConsumer::default();
-    let mut session = P::Session::from((provider, &mut consumer, &mut storage));
+    let mut session = P::Session::from((
+        provider,
+        TreeSessionContext {
+            consumer: &mut consumer,
+            storage: &mut storage,
+        },
+    ));
     session.open_tree(NameText::from(file), ByteSlice::from(bytes))
 }
 
@@ -91,6 +100,8 @@ where
 enum Scenario {
     /// Constructing and cloning the canonical provider preserves grammar vocabulary.
     CloneableCanonicalProvider,
+    /// Provider invariants and deep-nesting resilience hold.
+    ProviderInvariants,
     /// Opening a file with an unsupported extension fails with `WalkError::Unsupported`.
     UnsupportedExtension,
     /// Opening invalid UTF-8 bytes fails with `WalkError::Rejected`.
@@ -110,6 +121,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("factory_constructs_cloneable_canonical_provider"),
         word: Word::Succeeds,
         input: || Scenario::CloneableCanonicalProvider,
+        expect: Expect::Value("ok"),
+    },
+    Case {
+        name: CaseName("provider_invariants_and_deep_nesting_hold"),
+        word: Word::Succeeds,
+        input: || Scenario::ProviderInvariants,
         expect: Expect::Value("ok"),
     },
     Case {
@@ -157,6 +174,44 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             );
             Ok("ok")
         }
+        Scenario::ProviderInvariants => {
+            provider_contract::check_provider_invariants(
+                &provider,
+                ProviderContractSpec {
+                    file: "index.html",
+                    tiny: "<p>ok</p>\n",
+                    prefix: "<!doctype html><html><body>\n",
+                    unit: "<!-- note --><div class=\"box\"><span>text</span></div>\n",
+                    separator: "\n",
+                    suffix: "</body></html>\n",
+                },
+            );
+            let depth = 512_usize;
+            let repeats = 24_usize;
+            let mut deep = String::with_capacity(
+                repeats
+                    .saturating_mul(depth.saturating_mul(11_usize).saturating_add(4_usize))
+                    .saturating_add(64_usize),
+            );
+            deep.push_str("<!doctype html><html><body>");
+            for _ in 0..repeats {
+                for _ in 0..depth {
+                    deep.push_str("<div>");
+                }
+                deep.push_str("leaf");
+                for _ in 0..depth {
+                    deep.push_str("</div>");
+                }
+            }
+            deep.push_str("</body></html>");
+            assert!(deep.len() >= 128_usize * 1024_usize);
+            provider_contract::check_deep_nesting_probe(
+                &provider,
+                NameText::from("deep.html"),
+                ByteSlice::from(deep.as_bytes()),
+            );
+            Ok("ok")
+        }
         Scenario::UnsupportedExtension => {
             open_one(&provider, "notes.txt", b"<p>hi</p>").map(|accepted| {
                 assert_eq!(accepted, SyntaxAcceptance::Accepted, "status");
@@ -180,47 +235,4 @@ fn succeeds() {
 #[test]
 fn refuses() {
     cases::run(CASES, Word::Refuses, subject);
-}
-
-#[test]
-fn provider_invariants() {
-    use ryo_language::walk::concepts::syntax_tree_provider::contract::{
-        ProviderContractSpec, check_deep_nesting_probe, check_provider_invariants,
-    };
-    let provider = crate::factory::new(QuietKit);
-    check_provider_invariants(
-        &provider,
-        ProviderContractSpec {
-            file: "index.html",
-            tiny: "<p>ok</p>\n",
-            prefix: "<!doctype html><html><body>\n",
-            unit: "<!-- note --><div class=\"box\"><span>text</span></div>\n",
-            separator: "\n",
-            suffix: "</body></html>\n",
-        },
-    );
-    let depth = 512_usize;
-    let repeats = 24_usize;
-    let mut deep = String::with_capacity(
-        repeats
-            .saturating_mul(depth.saturating_mul(11_usize).saturating_add(4_usize))
-            .saturating_add(64_usize),
-    );
-    deep.push_str("<!doctype html><html><body>");
-    for _ in 0..repeats {
-        for _ in 0..depth {
-            deep.push_str("<div>");
-        }
-        deep.push_str("leaf");
-        for _ in 0..depth {
-            deep.push_str("</div>");
-        }
-    }
-    deep.push_str("</body></html>");
-    assert!(deep.len() >= 128_usize * 1024_usize);
-    check_deep_nesting_probe(
-        &provider,
-        NameText::from("deep.html"),
-        ByteSlice::from(deep.as_bytes()),
-    );
 }

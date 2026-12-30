@@ -3,13 +3,15 @@
 use super::concepts::walk_pass::types::WalkPassScratch;
 use crate::compare::schema::{ExtractProgram, ExtractedRow};
 use crate::direct_match::concepts::decision_dag::interface::DecisionDagScratch;
+use crate::direct_match::concepts::matched_hits::schema::HitHeader;
 use crate::direct_match::concepts::matcher::types::MatcherScratch;
-use crate::direct_match::schema::hit_slab::HitHeader;
-use crate::direct_match::schema::internal::SlotAncCount;
-use crate::direct_match::schema::{DirectHit, DirectProgram, FileContext, SourceBytes};
+use crate::direct_match::concepts::program_ir::schema::SlotAncCount;
+use crate::direct_match::schema::{DirectHit, DirectProgram, FileContext, WalkObserver};
 use ryo_language::ByteSpan;
+use ryo_language::author::types::ByteSlice;
 
 /// Reusable per-worker scratch buffers owned outside stateless [`super::interface::WalkRunnerServicePort`].
+#[derive(Debug)]
 pub struct WalkRunnerScratch {
     /// Reusable walk-pass screening, token-root, and line scratch buffers.
     pub(super) pass: WalkPassScratch,
@@ -17,50 +19,23 @@ pub struct WalkRunnerScratch {
     pub(super) matcher: MatcherScratch,
     /// Reusable trie-dispatch deduplication scratch buffers.
     pub(super) trie: DecisionDagScratch,
-    /// Recycled `HitSlab::headers` buffer persisted across files on this worker.
+    /// Recycled `MatchedHits::headers` buffer persisted across files on this worker.
     pub(super) hit_headers: Vec<HitHeader>,
-    /// Recycled `HitSlab::anc_counts` buffer persisted across files on this worker.
+    /// Recycled `MatchedHits::anc_counts` buffer persisted across files on this worker.
     pub(super) hit_anc_counts: Vec<SlotAncCount>,
-}
-
-impl std::fmt::Debug for WalkRunnerScratch {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("WalkRunnerScratch").finish_non_exhaustive()
-    }
-}
-
-impl WalkRunnerScratch {
-    /// Construct a fresh worker scratch bundle from concept-level scratch allocations.
-    #[must_use]
-    pub const fn new(
-        pass: WalkPassScratch,
-        matcher: MatcherScratch,
-        trie: DecisionDagScratch,
-    ) -> Self {
-        Self {
-            pass,
-            matcher,
-            trie,
-            hit_headers: Vec::new(),
-            hit_anc_counts: Vec::new(),
-        }
-    }
 }
 
 /// Static selection for ordinary Stage-1 matching during one provider session.
 #[derive(Debug)]
-pub enum MatchTarget<'a, H> {
+pub enum WalkMatchTarget<'a> {
     /// No ordinary Stage-1 matching requested (extraction-only session).
     None,
-    /// Execute `program`, streaming bounded finalized hit chunks into `stream_sink` and writing
-    /// remaining tail / buffered findings into `results`.
+    /// Execute `program`, writing remaining tail / buffered findings into `results`.
     Collect {
         /// Compiled ordinary match program.
         program: &'a DirectProgram,
         /// Output buffer receiving remaining tail / buffered deduplicated hits.
         results: &'a mut Vec<DirectHit>,
-        /// Streaming sink receiving bounded mid-walk finalized `DirectHit` chunks.
-        stream_sink: &'a mut H,
     },
 }
 
@@ -80,17 +55,19 @@ pub enum ExtractTarget<'a> {
 
 /// Per-file execution inputs borrowed for one canonical `open_tree` session.
 #[derive(Debug)]
-pub struct WalkRunInput<'a, O, H> {
+pub struct WalkRunInput<'a, 'p, F> {
     /// Ordinary matching target (if active for this file).
-    pub match_target: MatchTarget<'a, H>,
+    pub match_target: WalkMatchTarget<'a>,
     /// Stage-1 extraction target (if active for this file).
     pub extract: ExtractTarget<'a>,
     /// Relative path and metadata of the file being walked.
     pub file: FileContext<'a>,
     /// Raw UTF-8 source bytes.
-    pub source: SourceBytes<'a>,
-    /// Zero-cost monomorphized execution observer (`QuietObserver` or `ProfiledObserver`).
-    pub observer: &'a mut O,
+    pub source: ByteSlice<'a>,
+    /// Execution observer (`Quiet` or `Profiled`).
+    pub observer: &'a mut WalkObserver<'p>,
+    /// Streaming callback receiving bounded mid-walk finalized `DirectHit` chunks.
+    pub on_hits: &'a mut F,
     /// Parser and semantic diagnostic collector (always preserved, never discarded).
     pub diagnostics: &'a mut Vec<ByteSpan>,
 }

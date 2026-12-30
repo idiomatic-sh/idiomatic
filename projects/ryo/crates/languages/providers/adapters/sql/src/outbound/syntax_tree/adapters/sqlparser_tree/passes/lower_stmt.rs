@@ -4,18 +4,23 @@
 //! `Query`, `TableFactor`, `Function`, `SelectItem`, and `Expr` across all `sqlparser::ast::Statement`
 //! variants and anchoring every statement node to real source token spans.
 
-use super::super::types::{SqlLabel, TokenLookback};
-use super::builder::LowerCtx;
-use super::lower_driver::{LowerStep, Lowerer};
-use super::lower_expr_other::ExprOtherLower;
-use super::lower_from::FromStep;
-use super::lower_query::QueryStep;
-use super::lower_stmt_ddl::{DdlLower, NO_NAMES, ShowFilterRef};
-use super::lower_stmt_leaves::StmtLeafLower;
+use super::super::constants::{
+    KW_SET, STMT_KW_ALTER, STMT_KW_ANALYZE, STMT_KW_ASSERT, STMT_KW_ATTACH, STMT_KW_CACHE,
+    STMT_KW_CALL, STMT_KW_COPY, STMT_KW_CREATE, STMT_KW_DECLARE, STMT_KW_DESC, STMT_KW_DESCRIBE,
+    STMT_KW_DROP, STMT_KW_EXECUTE, STMT_KW_EXPLAIN, STMT_KW_EXPORT, STMT_KW_INSERT, STMT_KW_LOAD,
+    STMT_KW_MERGE, STMT_KW_OPTIMIZE, STMT_KW_PREPARE, STMT_KW_TRUNCATE, STMT_KW_UNLOAD,
+};
+use super::super::schemas;
+use super::super::types::{SchemaStmtRef, SqlLabel, SqlNode, TokenLookback};
+use super::builder::SqlLowerCtx;
+use super::lower_expr_other;
+use super::lower_state::{FromStep, LowerStep, Lowerer, QueryStep, ShowFilterRef};
+use super::lower_stmt_ddl::{self, NO_NAMES};
+use super::lower_stmt_leaves;
 use crate::domain::fields::types::Role;
 use sqlparser::ast::{
-    CopySource, DeclareAssignment, DescribeAlias, Merge, MergeAction, MergeClause, MergeInsertKind,
-    MergeUpdateKind, OutputClause, Set, Statement as St,
+    CopySource, Declare, DeclareAssignment, DescribeAlias, Merge, MergeAction, MergeClause,
+    MergeInsertKind, MergeUpdateKind, OutputClause, Set, Statement as St,
 };
 
 /// Pattern matching all `CREATE` leaf statements with no child expressions or queries.
@@ -42,8 +47,7 @@ macro_rules! match_create_leaves {
 /// Pattern matching all `ALTER` leaf statements with no child expressions or queries.
 macro_rules! match_alter_leaves {
     () => {
-        St::AlterSchema(_)
-            | St::AlterFunction(_)
+        St::AlterFunction(_)
             | St::AlterType(_)
             | St::AlterCollation(_)
             | St::AlterOperator(_)
@@ -142,10 +146,20 @@ macro_rules! match_anchored_leaves {
 /// Map `DescribeAlias` to its SQL prefix keyword label.
 const fn describe_keyword(alias: DescribeAlias) -> SqlLabel {
     match alias {
-        DescribeAlias::Explain => SqlLabel("EXPLAIN"),
-        DescribeAlias::Describe => SqlLabel("DESCRIBE"),
-        DescribeAlias::Desc => SqlLabel("DESC"),
+        DescribeAlias::Explain => SqlLabel(STMT_KW_EXPLAIN),
+        DescribeAlias::Describe => SqlLabel(STMT_KW_DESCRIBE),
+        DescribeAlias::Desc => SqlLabel(STMT_KW_DESC),
     }
+}
+
+/// Allocate an unnamed `OtherStmt` with an empty initial span anchored at `bom`.
+pub(super) fn alloc_empty_stmt(
+    lo: &mut Lowerer<'_, '_, '_>,
+    keyword: SqlLabel,
+    lookback: TokenLookback,
+) -> SqlNode {
+    let init = lower_stmt_ddl::empty_span(lo);
+    lower_stmt_ddl::alloc_other_stmt(lo, init, NO_NAMES, keyword, lookback)
 }
 
 /// Exhaustively lower every non-primary `Statement` variant with real spans and child subtrees.
@@ -163,41 +177,40 @@ pub(super) fn enter_other_statement<'a>(lo: &mut Lowerer<'a, '_, '_>, stmt: &'a 
         | St::Prepare { .. }
         | St::Execute { .. }
         | St::Assert { .. }
-        | St::Call(_) => OtherStmtLower(lo).enter_exec_stmt(stmt),
-        St::Merge(merge) => OtherStmtLower(lo).enter_merge(merge),
-        St::Set(set) => OtherStmtLower(lo).enter_set(set),
-        St::CreateFunction(func) => DdlLower(lo).enter_create_function(func),
-        St::AlterView(view) => DdlLower(lo).enter_alter_view(view),
+        | St::Call(_) => enter_exec_stmt(lo, stmt),
+        St::Merge(merge) => enter_merge(lo, merge),
+        St::Set(set) => enter_set(lo, set),
+        St::CreateFunction(func) => lower_stmt_ddl::enter_create_function(lo, func),
+        St::AlterView(view) => lower_stmt_ddl::enter_alter_view(lo, view),
         St::Copy { .. }
         | St::CopyIntoSnowflake { .. }
         | St::Directory { .. }
         | St::Declare { .. }
         | St::Cache { .. }
         | St::Unload { .. }
-        | St::ExportData(_) => OtherStmtLower(lo).enter_data_transfer_stmt(stmt),
+        | St::ExportData(_) => enter_data_transfer_stmt(lo, stmt),
         St::Analyze(_)
         | St::Truncate(_)
         | St::AttachDatabase { .. }
         | St::OptimizeTable { .. }
-        | St::LoadData { .. } => OtherStmtLower(lo).enter_maintenance_stmt(stmt),
+        | St::LoadData { .. } => enter_maintenance_stmt(lo, stmt),
         St::Case(_) | St::If(_) | St::While(_) | St::StartTransaction { .. } => {
-            DdlLower(lo).enter_control_blocks(stmt);
+            lower_stmt_ddl::enter_control_blocks(lo, stmt);
         }
         St::Raise(_)
         | St::RaisError { .. }
         | St::Throw(_)
         | St::Print(_)
         | St::WaitFor(_)
-        | St::Return(_) => DdlLower(lo).enter_control_exprs(stmt),
+        | St::Return(_) => lower_stmt_ddl::enter_control_exprs(lo, stmt),
         St::CreateProcedure { .. }
         | St::CreateMacro { .. }
         | St::CreateRule(_)
         | St::CreatePolicy(_)
-        | St::AlterPolicy(_) => DdlLower(lo).enter_ddl_routines(stmt),
-        St::CreateTrigger(_)
-        | St::CreateIndex(_)
-        | St::CreateSchema { .. }
-        | St::CreateDomain(_) => DdlLower(lo).enter_ddl_objects(stmt),
+        | St::AlterPolicy(_) => lower_stmt_ddl::enter_ddl_routines(lo, stmt),
+        St::CreateTrigger(_) | St::CreateIndex(_) | St::CreateDomain(_) => {
+            lower_stmt_ddl::enter_ddl_objects(lo, stmt);
+        }
         St::ShowFunctions { filter }
         | St::ShowStatus { filter, .. }
         | St::ShowVariables { filter, .. }
@@ -205,442 +218,450 @@ pub(super) fn enter_other_statement<'a>(lo: &mut Lowerer<'a, '_, '_>, stmt: &'a 
             let fref = filter
                 .as_ref()
                 .map_or(ShowFilterRef::Absent, ShowFilterRef::Present);
-            DdlLower(lo).enter_show_filter(fref);
+            lower_stmt_ddl::enter_show_filter(lo, fref);
         }
         St::ShowCharset(sc) => {
             let fref = sc
                 .filter
                 .as_ref()
                 .map_or(ShowFilterRef::Absent, ShowFilterRef::Present);
-            DdlLower(lo).enter_show_filter(fref);
+            lower_stmt_ddl::enter_show_filter(lo, fref);
         }
         St::ShowColumns { show_options, .. }
         | St::ShowCatalogs { show_options, .. }
         | St::ShowDatabases { show_options, .. }
         | St::ShowSchemas { show_options, .. }
         | St::ShowTables { show_options, .. }
-        | St::ShowViews { show_options, .. } => DdlLower(lo).enter_show_options(show_options),
-        St::ShowObjects(so) => DdlLower(lo).enter_show_options(&so.show_options),
-        match_anchored_leaves!() => StmtLeafLower(lo).enter_anchored_leaf(stmt),
-        match_create_leaves!() => DdlLower(lo).enter_keyword_leaf(SqlLabel("CREATE")),
-        match_alter_leaves!() => DdlLower(lo).enter_keyword_leaf(SqlLabel("ALTER")),
-        match_drop_leaves!() => DdlLower(lo).enter_keyword_leaf(SqlLabel("DROP")),
-        match_misc_keyword_leaves!() => StmtLeafLower(lo).enter_misc_keyword_leaf(stmt),
+        | St::ShowViews { show_options, .. } => {
+            lower_stmt_ddl::enter_show_options(lo, show_options);
+        }
+        St::ShowObjects(so) => lower_stmt_ddl::enter_show_options(lo, &so.show_options),
+        match_anchored_leaves!() => lower_stmt_leaves::enter_anchored_leaf(lo, stmt),
+        match_create_leaves!() => {
+            lower_stmt_ddl::enter_keyword_leaf(lo, SqlLabel(STMT_KW_CREATE));
+        }
+        match_alter_leaves!() => {
+            lower_stmt_ddl::enter_keyword_leaf(lo, SqlLabel(STMT_KW_ALTER));
+        }
+        match_drop_leaves!() => {
+            lower_stmt_ddl::enter_keyword_leaf(lo, SqlLabel(STMT_KW_DROP));
+        }
+        match_misc_keyword_leaves!() => lower_stmt_leaves::enter_misc_keyword_leaf(lo, stmt),
+        other @ match_schema_stmt_variants!() => match schemas::classify_schema_stmt(other) {
+            SchemaStmtRef::AlterLeaf => {
+                lower_stmt_ddl::enter_keyword_leaf(lo, SqlLabel(STMT_KW_ALTER));
+            }
+            SchemaStmtRef::Create {
+                name,
+                default_collate_spec,
+            } => lower_stmt_ddl::enter_create_schema(lo, name, default_collate_spec),
+            SchemaStmtRef::Other => {}
+        },
     }
 }
 
-/// Module-local non-primary statement lowering cursor wrapping `Lowerer`.
-struct OtherStmtLower<'b, 'a, 'ctx, 'src>(&'b mut Lowerer<'a, 'ctx, 'src>);
-
-impl<'a> OtherStmtLower<'_, 'a, '_, '_> {
-    /// Zero-length span anchored at `self.0.ctx.bom`.
-    const fn empty_span(&self) -> ryo_language::ByteSpan {
-        ryo_language::ByteSpan {
-            start: self.0.ctx.bom,
-            end: self.0.ctx.bom,
-        }
-    }
-
-    /// Allocate an unnamed `OtherStmt` with an empty initial span anchored at `bom`.
-    fn alloc_empty_stmt(
-        &mut self,
-        keyword: SqlLabel,
-        lookback: TokenLookback,
-    ) -> super::super::types::SqlNode {
-        let init = self.empty_span();
-        DdlLower(self.0).alloc_other_stmt(init, NO_NAMES, keyword, lookback)
-    }
-
-    /// Lower a `Statement::Merge` with target table, source factor, `ON` expr, clauses, and `OUTPUT`.
-    fn enter_merge(&mut self, merge: &'a Merge) {
-        let init = self.0.ctx.raw_span(merge.merge_token.0.span);
-        let node = DdlLower(self.0).alloc_other_stmt(
-            init,
-            NO_NAMES,
-            SqlLabel("MERGE"),
-            TokenLookback(4_usize),
-        );
-        if let Some(output) = merge.output.as_ref() {
-            let items = match output {
-                OutputClause::Output { select_items, .. }
-                | OutputClause::Returning { select_items, .. } => select_items.as_slice(),
-            };
-            for item in items.iter().rev() {
-                self.0
-                    .driver
-                    .push_step(LowerStep::AttachAndUnion { parent: node });
-                self.0
-                    .driver
-                    .push_step(LowerStep::Query(QueryStep::EnterSelectItem(item)));
-            }
-        }
-        for clause in merge.clauses.iter().rev() {
-            self.push_merge_clause(node, clause);
-        }
-        DdlLower(self.0).push_stmt_expr(node, &merge.on);
-        self.0
-            .driver
-            .push_step(LowerStep::AttachAndUnion { parent: node });
-        self.0
-            .driver
-            .push_step(LowerStep::From(FromStep::EnterFactor(
-                &merge.source,
-                Role::Relation,
-            )));
-        self.0
-            .driver
-            .push_step(LowerStep::AttachAndUnion { parent: node });
-        self.0
-            .driver
-            .push_step(LowerStep::From(FromStep::EnterFactor(
-                &merge.table,
-                Role::Relation,
-            )));
-    }
-
-    /// Enqueue all child expressions inside one `MERGE` clause onto `self.0.driver`.
-    fn push_merge_clause(&mut self, node: super::super::types::SqlNode, clause: &'a MergeClause) {
-        match &clause.action {
-            MergeAction::Insert(ins) => {
-                if let Some(pred) = ins.insert_predicate.as_ref() {
-                    DdlLower(self.0).push_stmt_expr(node, pred);
-                }
-                if let MergeInsertKind::Values(vals) = &ins.kind {
-                    for expr in vals
-                        .rows
-                        .iter()
-                        .rev()
-                        .flat_map(|row| row.content.iter().rev())
-                    {
-                        DdlLower(self.0).push_stmt_expr(node, expr);
-                    }
-                }
-            }
-            MergeAction::Update(upd) => {
-                if let Some(pred) = upd.delete_predicate.as_ref() {
-                    DdlLower(self.0).push_stmt_expr(node, pred);
-                }
-                if let Some(pred) = upd.update_predicate.as_ref() {
-                    DdlLower(self.0).push_stmt_expr(node, pred);
-                }
-                if let MergeUpdateKind::Set(assigns) = &upd.kind {
-                    for assign in assigns.iter().rev() {
-                        DdlLower(self.0).push_stmt_expr(node, &assign.value);
-                    }
-                }
-            }
-            MergeAction::Delete { .. } | MergeAction::DoNothing { .. } => {}
-        }
-        if let Some(pred) = clause.predicate.as_ref() {
-            DdlLower(self.0).push_stmt_expr(node, pred);
-        }
-    }
-
-    /// Lower a `Statement::Set` including all assignment value expressions.
-    fn enter_set(&mut self, set: &'a Set) {
-        let init = match set {
-            Set::SingleAssignment { variable, .. } => self.0.ctx.object_name_span(variable),
-            Set::ParenthesizedAssignments { variables, .. } => variables
-                .first()
-                .map_or_else(|| self.empty_span(), |var| self.0.ctx.object_name_span(var)),
-            Set::MultipleAssignments { assignments } => assignments.first().map_or_else(
-                || self.empty_span(),
-                |assign| self.0.ctx.object_name_span(&assign.name),
-            ),
-            Set::SetRole {
-                role_name: Some(ident),
-                ..
-            }
-            | Set::SetNames {
-                charset_name: ident,
-                ..
-            } => self.0.ctx.raw_span(ident.span),
-            Set::SetSessionAuthorization(_)
-            | Set::SetSessionParam(_)
-            | Set::SetRole {
-                role_name: None, ..
-            }
-            | Set::SetTimeZone { .. }
-            | Set::SetNamesDefault {}
-            | Set::SetTransaction { .. } => self.empty_span(),
+/// Lower a `Statement::Merge` with target table, source factor, `ON` expr, clauses, and `OUTPUT`.
+pub(super) fn enter_merge<'a>(lo: &mut Lowerer<'a, '_, '_>, merge: &'a Merge) {
+    let init = lo.ctx.raw_span(merge.merge_token.0.span);
+    let node = lower_stmt_ddl::alloc_other_stmt(
+        lo,
+        init,
+        NO_NAMES,
+        SqlLabel(STMT_KW_MERGE),
+        TokenLookback(4_usize),
+    );
+    if let Some(output) = merge.output.as_ref() {
+        let items = match output {
+            OutputClause::Output { select_items, .. }
+            | OutputClause::Returning { select_items, .. } => select_items.as_slice(),
         };
-        let node = DdlLower(self.0).alloc_other_stmt(
-            init,
-            NO_NAMES,
-            SqlLabel("SET"),
-            TokenLookback(8_usize),
-        );
-        match set {
-            Set::SingleAssignment { values, .. } | Set::ParenthesizedAssignments { values, .. } => {
-                DdlLower(self.0).push_stmt_exprs(node, values);
-            }
-            Set::MultipleAssignments { assignments } => {
-                for assign in assignments.iter().rev() {
-                    DdlLower(self.0).push_stmt_expr(node, &assign.value);
-                }
-            }
-            Set::SetTimeZone { value, .. } => DdlLower(self.0).push_stmt_expr(node, value),
-            Set::SetSessionAuthorization(_)
-            | Set::SetSessionParam(_)
-            | Set::SetRole { .. }
-            | Set::SetNames { .. }
-            | Set::SetNamesDefault {}
-            | Set::SetTransaction { .. } => {}
-        }
-    }
-
-    /// Lower a `DECLARE` statement with all variable initializers and cursor queries.
-    fn enter_declare(&mut self, stmts: &'a [sqlparser::ast::Declare]) {
-        let mut init = DdlLower(self.0).empty_span();
-        for ident in stmts.iter().flat_map(|decl| decl.names.iter()) {
-            init = LowerCtx::union_spans(init, self.0.ctx.raw_span(ident.span));
-        }
-        let node = DdlLower(self.0).alloc_other_stmt(
-            init,
-            NO_NAMES,
-            SqlLabel("DECLARE"),
-            TokenLookback(8_usize),
-        );
-        for decl in stmts.iter().rev() {
-            if let Some(query) = decl.for_query.as_ref() {
-                DdlLower(self.0).push_stmt_query(node, query);
-            }
-            if let Some(assign) = decl.assignment.as_ref() {
-                let expr = match assign {
-                    DeclareAssignment::Expr(val)
-                    | DeclareAssignment::Default(val)
-                    | DeclareAssignment::DuckAssignment(val)
-                    | DeclareAssignment::For(val)
-                    | DeclareAssignment::MsSqlAssignment(val) => val,
-                };
-                DdlLower(self.0).push_stmt_expr(node, expr);
-            }
-        }
-    }
-
-    /// Lower query-bearing and execution utility statements (`Copy`, `CopyIntoSnowflake`, `Directory`, `Declare`, `Cache`, `Unload`, `ExportData`).
-    fn enter_data_transfer_stmt(&mut self, stmt: &'a St) {
-        if let St::Copy { source, .. } = stmt {
-            match source {
-                CopySource::Query(query) => {
-                    let node = self.alloc_empty_stmt(SqlLabel("COPY"), TokenLookback(8_usize));
-                    DdlLower(self.0).push_stmt_query(node, query);
-                }
-                CopySource::Table { table_name, .. } => {
-                    DdlLower(self.0).enter_named_leaf(table_name, SqlLabel("COPY"));
-                }
-            }
-        } else if let St::CopyIntoSnowflake {
-            into,
-            from_query,
-            partition,
-            ..
-        } = stmt
-        {
-            let init = self.0.ctx.object_name_span(into);
-            let names = self.0.ctx.intern_object_name(into);
-            let node = DdlLower(self.0).alloc_other_stmt(
-                init,
-                names,
-                SqlLabel("COPY"),
-                TokenLookback(8_usize),
-            );
-            if let Some(expr) = partition.as_ref() {
-                DdlLower(self.0).push_stmt_expr(node, expr);
-            }
-            if let Some(query) = from_query.as_ref() {
-                DdlLower(self.0).push_stmt_query(node, query);
-            }
-        } else if let St::Directory { source, .. } = stmt {
-            let node = self.alloc_empty_stmt(SqlLabel("INSERT"), TokenLookback(16_usize));
-            DdlLower(self.0).push_stmt_query(node, source);
-        } else if let St::Declare { stmts, .. } = stmt {
-            self.enter_declare(stmts);
-        } else if let St::Cache {
-            table_name, query, ..
-        } = stmt
-        {
-            let init = self.0.ctx.object_name_span(table_name);
-            let names = self.0.ctx.intern_object_name(table_name);
-            let node = DdlLower(self.0).alloc_other_stmt(
-                init,
-                names,
-                SqlLabel("CACHE"),
-                TokenLookback(8_usize),
-            );
-            if let Some(inner) = query.as_ref() {
-                DdlLower(self.0).push_stmt_query(node, inner);
-            }
-        } else if let St::Unload { query, to, .. } = stmt {
-            let init = self.0.ctx.raw_span(to.span);
-            let node = DdlLower(self.0).alloc_other_stmt(
-                init,
-                NO_NAMES,
-                SqlLabel("UNLOAD"),
-                TokenLookback(8_usize),
-            );
-            if let Some(inner) = query.as_ref() {
-                DdlLower(self.0).push_stmt_query(node, inner);
-            }
-        } else if let St::ExportData(export) = stmt {
-            let node = self.alloc_empty_stmt(SqlLabel("EXPORT"), TokenLookback(16_usize));
-            DdlLower(self.0).push_stmt_query(node, &export.query);
-        } else {
-            // Routed exclusively from `enter_other_statement`.
-        }
-    }
-
-    /// Lower table-maintenance statements (`Analyze`, `Truncate`, `AttachDatabase`, `OptimizeTable`, `LoadData`).
-    fn enter_maintenance_stmt(&mut self, stmt: &'a St) {
-        if let St::Analyze(analyze) = stmt {
-            let init = analyze
-                .table_name
-                .as_ref()
-                .map_or_else(|| self.empty_span(), |obj| self.0.ctx.object_name_span(obj));
-            let node = DdlLower(self.0).alloc_other_stmt(
-                init,
-                NO_NAMES,
-                SqlLabel("ANALYZE"),
-                TokenLookback(8_usize),
-            );
-            if let Some(parts) = analyze.partitions.as_deref() {
-                DdlLower(self.0).push_stmt_exprs(node, parts);
-            }
-        } else if let St::Truncate(trunc) = stmt {
-            let init = trunc.table_names.first().map_or_else(
-                || self.empty_span(),
-                |tbl| self.0.ctx.object_name_span(&tbl.name),
-            );
-            let node = DdlLower(self.0).alloc_other_stmt(
-                init,
-                NO_NAMES,
-                SqlLabel("TRUNCATE"),
-                TokenLookback(8_usize),
-            );
-            if let Some(parts) = trunc.partitions.as_deref() {
-                DdlLower(self.0).push_stmt_exprs(node, parts);
-            }
-        } else if let St::AttachDatabase {
-            schema_name,
-            database_file_name,
-            ..
-        } = stmt
-        {
-            let init = self.0.ctx.raw_span(schema_name.span);
-            let node = DdlLower(self.0).alloc_other_stmt(
-                init,
-                NO_NAMES,
-                SqlLabel("ATTACH"),
-                TokenLookback(8_usize),
-            );
-            DdlLower(self.0).push_stmt_expr(node, database_file_name);
-        } else if let St::OptimizeTable {
-            name,
-            predicate,
-            zorder,
-            ..
-        } = stmt
-        {
-            let init = self.0.ctx.object_name_span(name);
-            let names = self.0.ctx.intern_object_name(name);
-            let node = DdlLower(self.0).alloc_other_stmt(
-                init,
-                names,
-                SqlLabel("OPTIMIZE"),
-                TokenLookback(8_usize),
-            );
-            if let Some(exprs) = zorder.as_deref() {
-                DdlLower(self.0).push_stmt_exprs(node, exprs);
-            }
-            if let Some(pred) = predicate.as_ref() {
-                DdlLower(self.0).push_stmt_expr(node, pred);
-            }
-        } else if let St::LoadData {
-            table_name,
-            partitioned,
-            ..
-        } = stmt
-        {
-            let init = self.0.ctx.object_name_span(table_name);
-            let names = self.0.ctx.intern_object_name(table_name);
-            let node = DdlLower(self.0).alloc_other_stmt(
-                init,
-                names,
-                SqlLabel("LOAD"),
-                TokenLookback(12_usize),
-            );
-            if let Some(parts) = partitioned.as_deref() {
-                DdlLower(self.0).push_stmt_exprs(node, parts);
-            }
-        } else {
-            // Routed exclusively from `enter_other_statement`.
-        }
-    }
-
-    /// Lower execution and inspection statements (`Explain`, `ExplainTable`, `Prepare`, `Execute`, `Assert`, `Call`).
-    fn enter_exec_stmt(&mut self, stmt: &'a St) {
-        if let St::Explain {
-            describe_alias,
-            statement,
-            ..
-        } = stmt
-        {
-            let node =
-                self.alloc_empty_stmt(describe_keyword(*describe_alias), TokenLookback(32_usize));
-            DdlLower(self.0).push_child_stmt(node, statement);
-        } else if let St::ExplainTable {
-            describe_alias,
-            table_name,
-            ..
-        } = stmt
-        {
-            DdlLower(self.0).enter_named_leaf(table_name, describe_keyword(*describe_alias));
-        } else if let St::Prepare {
-            name, statement, ..
-        } = stmt
-        {
-            let init = self.0.ctx.raw_span(name.span);
-            let node = DdlLower(self.0).alloc_other_stmt(
-                init,
-                NO_NAMES,
-                SqlLabel("PREPARE"),
-                TokenLookback(8_usize),
-            );
-            DdlLower(self.0).push_child_stmt(node, statement);
-        } else if let St::Execute {
-            name,
-            parameters,
-            using,
-            ..
-        } = stmt
-        {
-            let init = name
-                .as_ref()
-                .map_or_else(|| self.empty_span(), |obj| self.0.ctx.object_name_span(obj));
-            let node = DdlLower(self.0).alloc_other_stmt(
-                init,
-                NO_NAMES,
-                SqlLabel("EXECUTE"),
-                TokenLookback(8_usize),
-            );
-            for item in using.iter().rev() {
-                DdlLower(self.0).push_stmt_expr(node, &item.expr);
-            }
-            DdlLower(self.0).push_stmt_exprs(node, parameters);
-        } else if let St::Assert { condition, message } = stmt {
-            let node = self.alloc_empty_stmt(SqlLabel("ASSERT"), TokenLookback(4_usize));
-            if let Some(msg) = message.as_ref() {
-                DdlLower(self.0).push_stmt_expr(node, msg);
-            }
-            DdlLower(self.0).push_stmt_expr(node, condition);
-        } else if let St::Call(func) = stmt {
-            let node = self.alloc_empty_stmt(SqlLabel("CALL"), TokenLookback(4_usize));
-            self.0
-                .driver
+        for item in items.iter().rev() {
+            lo.driver
                 .push_step(LowerStep::AttachAndUnion { parent: node });
-            ExprOtherLower(self.0).enter_function(func, Role::None);
-        } else {
-            // Routed exclusively from `enter_other_statement`.
+            lo.driver
+                .push_step(LowerStep::Query(QueryStep::EnterSelectItem(item)));
         }
+    }
+    for clause in merge.clauses.iter().rev() {
+        push_merge_clause(lo, node, clause);
+    }
+    lower_stmt_ddl::push_stmt_expr(lo, node, &merge.on);
+    lo.driver
+        .push_step(LowerStep::AttachAndUnion { parent: node });
+    lo.driver.push_step(LowerStep::From(FromStep::EnterFactor(
+        &merge.source,
+        Role::Relation,
+    )));
+    lo.driver
+        .push_step(LowerStep::AttachAndUnion { parent: node });
+    lo.driver.push_step(LowerStep::From(FromStep::EnterFactor(
+        &merge.table,
+        Role::Relation,
+    )));
+}
+
+/// Enqueue all child expressions inside one `MERGE` clause onto `lo.driver`.
+pub(super) fn push_merge_clause<'a>(
+    lo: &mut Lowerer<'a, '_, '_>,
+    node: SqlNode,
+    clause: &'a MergeClause,
+) {
+    match &clause.action {
+        MergeAction::Insert(ins) => {
+            if let Some(pred) = ins.insert_predicate.as_ref() {
+                lower_stmt_ddl::push_stmt_expr(lo, node, pred);
+            }
+            if let MergeInsertKind::Values(vals) = &ins.kind {
+                for expr in vals
+                    .rows
+                    .iter()
+                    .rev()
+                    .flat_map(|row| row.content.iter().rev())
+                {
+                    lower_stmt_ddl::push_stmt_expr(lo, node, expr);
+                }
+            }
+        }
+        MergeAction::Update(upd) => {
+            if let Some(pred) = upd.delete_predicate.as_ref() {
+                lower_stmt_ddl::push_stmt_expr(lo, node, pred);
+            }
+            if let Some(pred) = upd.update_predicate.as_ref() {
+                lower_stmt_ddl::push_stmt_expr(lo, node, pred);
+            }
+            if let MergeUpdateKind::Set(assigns) = &upd.kind {
+                for assign in assigns.iter().rev() {
+                    lower_stmt_ddl::push_stmt_expr(lo, node, &assign.value);
+                }
+            }
+        }
+        MergeAction::Delete { .. } | MergeAction::DoNothing { .. } => {}
+    }
+    if let Some(pred) = clause.predicate.as_ref() {
+        lower_stmt_ddl::push_stmt_expr(lo, node, pred);
+    }
+}
+
+/// Lower a `Statement::Set` including all assignment value expressions.
+pub(super) fn enter_set<'a>(lo: &mut Lowerer<'a, '_, '_>, set: &'a Set) {
+    let init = match set {
+        Set::SingleAssignment { variable, .. } => lo.ctx.object_name_span(variable),
+        Set::ParenthesizedAssignments { variables, .. } => variables.first().map_or_else(
+            || lower_stmt_ddl::empty_span(lo),
+            |var| lo.ctx.object_name_span(var),
+        ),
+        Set::MultipleAssignments { assignments } => assignments.first().map_or_else(
+            || lower_stmt_ddl::empty_span(lo),
+            |assign| lo.ctx.object_name_span(&assign.name),
+        ),
+        Set::SetRole {
+            role_name: Some(ident),
+            ..
+        }
+        | Set::SetNames {
+            charset_name: ident,
+            ..
+        } => lo.ctx.raw_span(ident.span),
+        Set::SetSessionAuthorization(_)
+        | Set::SetSessionParam(_)
+        | Set::SetRole {
+            role_name: None, ..
+        }
+        | Set::SetTimeZone { .. }
+        | Set::SetNamesDefault {}
+        | Set::SetTransaction { .. } => lower_stmt_ddl::empty_span(lo),
+    };
+    let node = lower_stmt_ddl::alloc_other_stmt(
+        lo,
+        init,
+        NO_NAMES,
+        SqlLabel(KW_SET),
+        TokenLookback(8_usize),
+    );
+    match set {
+        Set::SingleAssignment { values, .. } | Set::ParenthesizedAssignments { values, .. } => {
+            lower_stmt_ddl::push_stmt_exprs(lo, node, values);
+        }
+        Set::MultipleAssignments { assignments } => {
+            for assign in assignments.iter().rev() {
+                lower_stmt_ddl::push_stmt_expr(lo, node, &assign.value);
+            }
+        }
+        Set::SetTimeZone { value, .. } => lower_stmt_ddl::push_stmt_expr(lo, node, value),
+        Set::SetSessionAuthorization(_)
+        | Set::SetSessionParam(_)
+        | Set::SetRole { .. }
+        | Set::SetNames { .. }
+        | Set::SetNamesDefault {}
+        | Set::SetTransaction { .. } => {}
+    }
+}
+
+/// Lower a `DECLARE` statement with all variable initializers and cursor queries.
+pub(super) fn enter_declare<'a>(lo: &mut Lowerer<'a, '_, '_>, stmts: &'a [Declare]) {
+    let mut init = lower_stmt_ddl::empty_span(lo);
+    for ident in stmts.iter().flat_map(|decl| decl.names.iter()) {
+        init = SqlLowerCtx::union_spans(init, lo.ctx.raw_span(ident.span));
+    }
+    let node = lower_stmt_ddl::alloc_other_stmt(
+        lo,
+        init,
+        NO_NAMES,
+        SqlLabel(STMT_KW_DECLARE),
+        TokenLookback(8_usize),
+    );
+    for decl in stmts.iter().rev() {
+        if let Some(query) = decl.for_query.as_ref() {
+            lower_stmt_ddl::push_stmt_query(lo, node, query);
+        }
+        if let Some(assign) = decl.assignment.as_ref() {
+            let expr = match assign {
+                DeclareAssignment::Expr(val)
+                | DeclareAssignment::Default(val)
+                | DeclareAssignment::DuckAssignment(val)
+                | DeclareAssignment::For(val)
+                | DeclareAssignment::MsSqlAssignment(val) => val,
+            };
+            lower_stmt_ddl::push_stmt_expr(lo, node, expr);
+        }
+    }
+}
+
+/// Lower query-bearing and execution utility statements (`Copy`, `CopyIntoSnowflake`, `Directory`, `Declare`, `Cache`, `Unload`, `ExportData`).
+pub(super) fn enter_data_transfer_stmt<'a>(lo: &mut Lowerer<'a, '_, '_>, stmt: &'a St) {
+    if let St::Copy { source, .. } = stmt {
+        match source {
+            CopySource::Query(query) => {
+                let node = alloc_empty_stmt(lo, SqlLabel(STMT_KW_COPY), TokenLookback(8_usize));
+                lower_stmt_ddl::push_stmt_query(lo, node, query);
+            }
+            CopySource::Table { table_name, .. } => {
+                lower_stmt_ddl::enter_named_leaf(lo, table_name, SqlLabel(STMT_KW_COPY));
+            }
+        }
+    } else if let St::CopyIntoSnowflake {
+        into,
+        from_query,
+        partition,
+        ..
+    } = stmt
+    {
+        let init = lo.ctx.object_name_span(into);
+        let names = lo.ctx.intern_object_name(into);
+        let node = lower_stmt_ddl::alloc_other_stmt(
+            lo,
+            init,
+            names,
+            SqlLabel(STMT_KW_COPY),
+            TokenLookback(8_usize),
+        );
+        if let Some(expr) = partition.as_ref() {
+            lower_stmt_ddl::push_stmt_expr(lo, node, expr);
+        }
+        if let Some(query) = from_query.as_ref() {
+            lower_stmt_ddl::push_stmt_query(lo, node, query);
+        }
+    } else if let St::Directory { source, .. } = stmt {
+        let node = alloc_empty_stmt(lo, SqlLabel(STMT_KW_INSERT), TokenLookback(16_usize));
+        lower_stmt_ddl::push_stmt_query(lo, node, source);
+    } else if let St::Declare { stmts, .. } = stmt {
+        enter_declare(lo, stmts);
+    } else if let St::Cache {
+        table_name, query, ..
+    } = stmt
+    {
+        let init = lo.ctx.object_name_span(table_name);
+        let names = lo.ctx.intern_object_name(table_name);
+        let node = lower_stmt_ddl::alloc_other_stmt(
+            lo,
+            init,
+            names,
+            SqlLabel(STMT_KW_CACHE),
+            TokenLookback(8_usize),
+        );
+        if let Some(inner) = query.as_ref() {
+            lower_stmt_ddl::push_stmt_query(lo, node, inner);
+        }
+    } else if let St::Unload { query, to, .. } = stmt {
+        let init = lo.ctx.raw_span(to.span);
+        let node = lower_stmt_ddl::alloc_other_stmt(
+            lo,
+            init,
+            NO_NAMES,
+            SqlLabel(STMT_KW_UNLOAD),
+            TokenLookback(8_usize),
+        );
+        if let Some(inner) = query.as_ref() {
+            lower_stmt_ddl::push_stmt_query(lo, node, inner);
+        }
+    } else if let St::ExportData(export) = stmt {
+        let node = alloc_empty_stmt(lo, SqlLabel(STMT_KW_EXPORT), TokenLookback(16_usize));
+        lower_stmt_ddl::push_stmt_query(lo, node, &export.query);
+    } else {
+        // Routed exclusively from `enter_other_statement`.
+    }
+}
+
+/// Lower table-maintenance statements (`Analyze`, `Truncate`, `AttachDatabase`, `OptimizeTable`, `LoadData`).
+pub(super) fn enter_maintenance_stmt<'a>(lo: &mut Lowerer<'a, '_, '_>, stmt: &'a St) {
+    if let St::Analyze(analyze) = stmt {
+        let init = analyze.table_name.as_ref().map_or_else(
+            || lower_stmt_ddl::empty_span(lo),
+            |obj| lo.ctx.object_name_span(obj),
+        );
+        let node = lower_stmt_ddl::alloc_other_stmt(
+            lo,
+            init,
+            NO_NAMES,
+            SqlLabel(STMT_KW_ANALYZE),
+            TokenLookback(8_usize),
+        );
+        if let Some(parts) = analyze.partitions.as_deref() {
+            lower_stmt_ddl::push_stmt_exprs(lo, node, parts);
+        }
+    } else if let St::Truncate(trunc) = stmt {
+        let init = trunc.table_names.first().map_or_else(
+            || lower_stmt_ddl::empty_span(lo),
+            |tbl| lo.ctx.object_name_span(&tbl.name),
+        );
+        let node = lower_stmt_ddl::alloc_other_stmt(
+            lo,
+            init,
+            NO_NAMES,
+            SqlLabel(STMT_KW_TRUNCATE),
+            TokenLookback(8_usize),
+        );
+        if let Some(parts) = trunc.partitions.as_deref() {
+            lower_stmt_ddl::push_stmt_exprs(lo, node, parts);
+        }
+    } else if let St::AttachDatabase {
+        schema_name,
+        database_file_name,
+        ..
+    } = stmt
+    {
+        let init = lo.ctx.raw_span(schema_name.span);
+        let node = lower_stmt_ddl::alloc_other_stmt(
+            lo,
+            init,
+            NO_NAMES,
+            SqlLabel(STMT_KW_ATTACH),
+            TokenLookback(8_usize),
+        );
+        lower_stmt_ddl::push_stmt_expr(lo, node, database_file_name);
+    } else if let St::OptimizeTable {
+        name,
+        predicate,
+        zorder,
+        ..
+    } = stmt
+    {
+        let init = lo.ctx.object_name_span(name);
+        let names = lo.ctx.intern_object_name(name);
+        let node = lower_stmt_ddl::alloc_other_stmt(
+            lo,
+            init,
+            names,
+            SqlLabel(STMT_KW_OPTIMIZE),
+            TokenLookback(8_usize),
+        );
+        if let Some(exprs) = zorder.as_deref() {
+            lower_stmt_ddl::push_stmt_exprs(lo, node, exprs);
+        }
+        if let Some(pred) = predicate.as_ref() {
+            lower_stmt_ddl::push_stmt_expr(lo, node, pred);
+        }
+    } else if let St::LoadData {
+        table_name,
+        partitioned,
+        ..
+    } = stmt
+    {
+        let init = lo.ctx.object_name_span(table_name);
+        let names = lo.ctx.intern_object_name(table_name);
+        let node = lower_stmt_ddl::alloc_other_stmt(
+            lo,
+            init,
+            names,
+            SqlLabel(STMT_KW_LOAD),
+            TokenLookback(12_usize),
+        );
+        if let Some(parts) = partitioned.as_deref() {
+            lower_stmt_ddl::push_stmt_exprs(lo, node, parts);
+        }
+    } else {
+        // Routed exclusively from `enter_other_statement`.
+    }
+}
+
+/// Lower execution and inspection statements (`Explain`, `ExplainTable`, `Prepare`, `Execute`, `Assert`, `Call`).
+pub(super) fn enter_exec_stmt<'a>(lo: &mut Lowerer<'a, '_, '_>, stmt: &'a St) {
+    if let St::Explain {
+        describe_alias,
+        statement,
+        ..
+    } = stmt
+    {
+        let node = alloc_empty_stmt(
+            lo,
+            describe_keyword(*describe_alias),
+            TokenLookback(32_usize),
+        );
+        lower_stmt_ddl::push_child_stmt(lo, node, statement);
+    } else if let St::ExplainTable {
+        describe_alias,
+        table_name,
+        ..
+    } = stmt
+    {
+        lower_stmt_ddl::enter_named_leaf(lo, table_name, describe_keyword(*describe_alias));
+    } else if let St::Prepare {
+        name, statement, ..
+    } = stmt
+    {
+        let init = lo.ctx.raw_span(name.span);
+        let node = lower_stmt_ddl::alloc_other_stmt(
+            lo,
+            init,
+            NO_NAMES,
+            SqlLabel(STMT_KW_PREPARE),
+            TokenLookback(8_usize),
+        );
+        lower_stmt_ddl::push_child_stmt(lo, node, statement);
+    } else if let St::Execute {
+        name,
+        parameters,
+        using,
+        ..
+    } = stmt
+    {
+        let init = name.as_ref().map_or_else(
+            || lower_stmt_ddl::empty_span(lo),
+            |obj| lo.ctx.object_name_span(obj),
+        );
+        let node = lower_stmt_ddl::alloc_other_stmt(
+            lo,
+            init,
+            NO_NAMES,
+            SqlLabel(STMT_KW_EXECUTE),
+            TokenLookback(8_usize),
+        );
+        for item in using.iter().rev() {
+            lower_stmt_ddl::push_stmt_expr(lo, node, &item.expr);
+        }
+        lower_stmt_ddl::push_stmt_exprs(lo, node, parameters);
+    } else if let St::Assert { condition, message } = stmt {
+        let node = alloc_empty_stmt(lo, SqlLabel(STMT_KW_ASSERT), TokenLookback(4_usize));
+        if let Some(msg) = message.as_ref() {
+            lower_stmt_ddl::push_stmt_expr(lo, node, msg);
+        }
+        lower_stmt_ddl::push_stmt_expr(lo, node, condition);
+    } else if let St::Call(func) = stmt {
+        let node = alloc_empty_stmt(lo, SqlLabel(STMT_KW_CALL), TokenLookback(4_usize));
+        lo.driver
+            .push_step(LowerStep::AttachAndUnion { parent: node });
+        lower_expr_other::enter_function(lo, func, Role::None);
+    } else {
+        // Routed exclusively from `enter_other_statement`.
     }
 }

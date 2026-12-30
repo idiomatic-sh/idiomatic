@@ -1,20 +1,22 @@
 //! Leaf pure predicates, seal classifiers, needle deduplication, and value traversal classify.
 
-use super::super::constants::MAX_NEEDLES;
-use super::super::types::local::{NeedleScore, ShapeSlotMut};
-use super::super::types::{ByteSliceRef, CompilerByte, RarityScore};
+use crate::direct_match::concepts::compiler_shape::constants::MAX_NEEDLES;
+use crate::direct_match::concepts::compiler_shape::schema::ExistsPathKind;
+use crate::direct_match::concepts::compiler_shape::types::{
+    CompilerByte, CompilerBytes, NeedleScore, RarityScore, ShapeSlotMut,
+};
+use crate::direct_match::concepts::program_ir::schema::{
+    AncCountQuery, CompiledEdge, CompiledShape, RowStrategy,
+};
 use crate::direct_match::concepts::vm_ir::schema::{
     AncScope, KeyOrigin, LineExact, OpSpellingFilter, RequiredNeedle, SibKeyMode,
 };
-use crate::direct_match::schema::RowStrategy;
-use crate::direct_match::schema::internal::{CompiledEdge, CompiledShape};
 use rustc_hash::FxHashSet;
-use ryo_language::{Flag, SyntaxProperty};
+use ryo_language::{Count, Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, MatchCondition, MatchProperty, MatchValue, Navigation, Seal,
     Series,
 };
-use ryo_table::table::types::Count;
 use std::mem;
 
 /// Returns [`Flag::Raised`] if `seal` requires at least one matching target.
@@ -297,10 +299,7 @@ pub(super) fn is_file_only(cond: &MatchCondition) -> Flag {
 }
 
 /// Collects all unique `(slot, kinds)` specifications referenced by `MatchValue::AncestorCount`.
-pub(super) fn collect_anc_count_queries(
-    value: &MatchValue,
-    out: &mut Vec<crate::direct_match::schema::internal::AncCountQuery>,
-) {
+pub(super) fn collect_anc_count_queries(value: &MatchValue, out: &mut Vec<AncCountQuery>) {
     let mut seen: FxHashSet<_> = out
         .iter()
         .map(|entry| (entry.slot, &*entry.kinds))
@@ -350,11 +349,9 @@ pub(super) fn collect_anc_count_queries(
         }
     }
     drop(seen);
-    out.extend(pending.into_iter().map(|(slot, kinds)| {
-        crate::direct_match::schema::internal::AncCountQuery {
-            slot,
-            kinds: Box::from(kinds),
-        }
+    out.extend(pending.into_iter().map(|(slot, kinds)| AncCountQuery {
+        slot,
+        kinds: Box::from(kinds),
     }));
 }
 
@@ -413,15 +410,6 @@ pub(super) fn shape_binds_slot(shape: &CompiledShape, slot: Count) -> Flag {
             CaptureMode::Operand(slot)
         };
     if matches { Flag::Raised } else { Flag::Lowered }
-}
-
-/// Tracks whether every edge along a traversal path is `Seal::Exists`.
-#[derive(Clone, Copy)]
-enum ExistsPathKind {
-    /// Every edge from the root to this shape has `Seal::Exists`.
-    ExistsOnly,
-    /// At least one edge along the path has a non-`Exists` seal.
-    NonExists,
 }
 
 /// Returns [`Flag::Raised`] if `slot` is bound exactly once in `root` and only along `Exists` edges.
@@ -498,7 +486,7 @@ pub(super) const fn byte_rarity(byte: CompilerByte) -> RarityScore {
 
 /// Computes the selection score for a required byte needle disjunction.
 fn needle_score(needle: &RequiredNeedle) -> NeedleScore {
-    let rarity = |bytes: ByteSliceRef<'_>| {
+    let rarity = |bytes: CompilerBytes<'_>| {
         bytes
             .0
             .iter()
@@ -519,7 +507,7 @@ fn needle_score(needle: &RequiredNeedle) -> NeedleScore {
         ),
         min_rarity: group
             .iter()
-            .map(|item| rarity(ByteSliceRef(item.as_ref())))
+            .map(|item| rarity(CompilerBytes(item.as_ref())))
             .min()
             .unwrap_or(RarityScore(0)),
         inv_count: Count(usize::MAX - group.len()),
@@ -528,13 +516,13 @@ fn needle_score(needle: &RequiredNeedle) -> NeedleScore {
 
 /// Returns [`Flag::Raised`] if `wide_bytes` contains at least one non-empty alternative in the
 /// small, constant-bounded `narrower` needle disjunction.
-fn bytes_covered_by_needle(wide_bytes: &[u8], narrower: &RequiredNeedle) -> Flag {
+fn bytes_covered_by_needle(wide_bytes: CompilerBytes<'_>, narrower: &RequiredNeedle) -> Flag {
     let RequiredNeedle::AnyOf(narrow_alts) = narrower;
     for narrow_item in narrow_alts {
         let narrow_bytes = narrow_item.as_ref();
         if !narrow_bytes.is_empty()
-            && narrow_bytes.len() <= wide_bytes.len()
-            && memchr::memmem::find(wide_bytes, narrow_bytes).is_some()
+            && narrow_bytes.len() <= wide_bytes.0.len()
+            && memchr::memmem::find(wide_bytes.0, narrow_bytes).is_some()
         {
             return Flag::Raised;
         }
@@ -546,7 +534,7 @@ fn bytes_covered_by_needle(wide_bytes: &[u8], narrower: &RequiredNeedle) -> Flag
 fn needle_subsumed_by(narrower: &RequiredNeedle, wider: &RequiredNeedle) -> Flag {
     let RequiredNeedle::AnyOf(wide_alts) = wider;
     for wide_item in wide_alts {
-        if bytes_covered_by_needle(wide_item.as_ref(), narrower) == Flag::Lowered {
+        if bytes_covered_by_needle(CompilerBytes(wide_item.as_ref()), narrower) == Flag::Lowered {
             return Flag::Lowered;
         }
     }

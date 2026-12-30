@@ -398,10 +398,11 @@ pub(super) fn wire_region_edges(
                 .copied()
                 .map(|loc| Count(loc.0))
         });
-        let block_cleanup = ctx
-            .meta
-            .get(local_idx)
-            .map_or(CleanupTarget::Absent, |slot| slot.cleanup);
+        let block_cleanup = if let Some(slot) = ctx.meta.get(local_idx) {
+            slot.cleanup
+        } else {
+            CleanupTarget::Absent
+        };
         if !ctx.regions.is_empty()
             && let CleanupTarget::Present(body) = block_cleanup
             && ctx.regions.contains_key(&body)
@@ -447,17 +448,22 @@ enum LocalCatch {
     Absent,
 }
 
+/// Block count of one cloned `finally` cleanup region.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+struct RegionLen(usize);
+
 /// Pre-validated region bounds for flattening cloned `finally` block linking.
 #[derive(Clone, Copy)]
 struct CopySpan {
     /// Control-flow transfer represented by this copy.
     transfer: CleanupTransfer,
     /// Region-local start block of the original `finally` body.
-    local_body: usize,
+    local_body: LocalBlockIdx,
     /// Number of blocks in the `finally` body.
-    len: usize,
+    len: RegionLen,
     /// Region-local continuation block after `finally`.
-    local_after: usize,
+    local_after: LocalBlockIdx,
     /// Region-local start block of the cloned copy.
     entry: Count,
     /// Optional region-local explicit catch target of the `finally` body.
@@ -478,12 +484,11 @@ pub(super) fn link_region_copies(
     let mut spans = Vec::with_capacity(copies.len());
     for (CopyKey { transfer, body }, entry) in copies {
         let after = regions.get(&body).ok_or(WalkError::Library)?.index();
-        let local_body = block_map
+        let local_body = *block_map
             .get(&BlockIdx(body.index()))
-            .ok_or(WalkError::Library)?
-            .0;
-        let len = after.saturating_sub(body.index());
-        let local_after = block_map.get(&BlockIdx(after)).ok_or(WalkError::Library)?.0;
+            .ok_or(WalkError::Library)?;
+        let len = RegionLen(after.saturating_sub(body.index()));
+        let local_after = *block_map.get(&BlockIdx(after)).ok_or(WalkError::Library)?;
         let body_catch = match explicit_catch
             .get(&BlockIdx(body.index()))
             .and_then(|target| block_map.get(&BlockIdx(target.index())).copied())
@@ -503,9 +508,9 @@ pub(super) fn link_region_copies(
     let (originals, cloned_blocks) = output.blocks.split_at_mut(native);
     for (span, off) in spans
         .into_iter()
-        .flat_map(|span| (0..span.len).map(move |off| (span, off)))
+        .flat_map(|span| (0..span.len.0).map(move |off| (span, off)))
     {
-        let src = span.local_body + off;
+        let src = span.local_body.0 + off;
         let dst = span.entry.0 + off;
         let dst_off = dst.checked_sub(native).ok_or(WalkError::Library)?;
         *origins.get_mut(dst_off).ok_or(WalkError::Library)? = Count(src);
@@ -518,9 +523,9 @@ pub(super) fn link_region_copies(
                 .iter()
                 .copied()
                 .filter_map(|(edge_kind, mut target)| {
-                    if (span.local_body..span.local_body + span.len).contains(&target.0) {
-                        target = Count(span.entry.0 + target.0 - span.local_body);
-                    } else if target.0 == span.local_after {
+                    if (span.local_body.0..span.local_body.0 + span.len.0).contains(&target.0) {
+                        target = Count(span.entry.0 + target.0 - span.local_body.0);
+                    } else if target.0 == span.local_after.0 {
                         if let CleanupTransfer::Jump(dest) = span.transfer {
                             target = dest;
                         } else if span.transfer == CleanupTransfer::CaughtThrow

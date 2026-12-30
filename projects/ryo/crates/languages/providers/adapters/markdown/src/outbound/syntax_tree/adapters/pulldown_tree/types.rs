@@ -1,6 +1,7 @@
 //! Plain data types for the `pulldown-cmark` syntax-tree adapter.
 
 use crate::domain::nodes::types::Node;
+use core::borrow::Borrow;
 use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, NodeOperator, SyntaxToken};
 use ryo_language::{ByteSpan, FieldCode, Offset, PointName};
@@ -10,6 +11,10 @@ use ryo_language::{ByteSpan, FieldCode, Offset, PointName};
 pub(super) enum MarkdownPoint {
     /// Per-worker parser storage allocation.
     Storage,
+    /// Immutable provider capability reporting.
+    Capabilities,
+    /// Behavioral identity digest reporting.
+    ProviderIdentity,
     /// Document parsing with `pulldown-cmark`.
     Parse,
     /// Lazy lexical token extraction.
@@ -23,6 +28,12 @@ impl From<MarkdownPoint> for PointName {
         match point {
             MarkdownPoint::Storage => {
                 concat!(module_path!(), stringify!(.), stringify!(storage)).into()
+            }
+            MarkdownPoint::Capabilities => {
+                concat!(module_path!(), stringify!(.), stringify!(capabilities)).into()
+            }
+            MarkdownPoint::ProviderIdentity => {
+                concat!(module_path!(), stringify!(.), stringify!(provider_identity)).into()
             }
             MarkdownPoint::Parse => {
                 concat!(module_path!(), stringify!(.), stringify!(parse)).into()
@@ -38,40 +49,121 @@ impl From<MarkdownPoint> for PointName {
 }
 
 /// Borrowed UTF-8 Markdown source text after any leading BOM.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct MdSource<'a>(pub &'a str);
 
-/// Borrowed slice into `MdStorage::text_buf`.
+/// Borrowed slice into `MdStorage::text_buf` or raw Markdown source.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct MdSlice<'a>(pub &'a str);
 
 /// Reusable contiguous string buffer owned by worker storage.
+#[repr(transparent)]
 #[derive(Debug)]
 pub(crate) struct MdTextBuffer(pub String);
 
+/// Accumulated plain text inside an enclosing heading, link, or image container.
+#[repr(transparent)]
+#[derive(Debug)]
+pub(crate) struct PlainTextBuffer(pub String);
+
+/// Case-folded and whitespace-collapsed `CommonMark` reference or footnote label.
+#[repr(transparent)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct NormalizedLabel(pub String);
+
+impl Borrow<str> for NormalizedLabel {
+    #[inline]
+    fn borrow(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+/// Borrowed HTML element tag name slice extracted from raw HTML.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct HtmlTagName<'a>(pub &'a str);
+
 /// Byte offset inside the BOM-stripped UTF-8 Markdown source.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct SourcePos(pub usize);
 
 /// Full validated byte length of the UTF-8 Markdown source including any leading BOM.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SourceLen(pub Offset);
 
 /// Arithmetic overflow when converting a byte offset into a BOM-shifted `Offset`.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct OffsetOverflow;
+pub(super) struct OffsetOverflow(pub SourcePos);
 
 /// Byte offset inside `MdStorage::text_buf`.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TextBytePos(pub u32);
 
 /// Dense index into `MdStorage::tokens`.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TokenIndex(pub u32);
+pub(crate) struct MdTokenIndex(pub u32);
 
 /// Zero-copy opaque handle identifying one node in `MdStorage::nodes`.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct MdNode(pub u32);
+
+/// Integer fact value stored on a Markdown AST node record.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NumericVal(pub i64);
+
+/// Reference-use count stored on link/footnote definitions and reference maps.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RefCount(pub i64);
+
+/// Step counter tracking linear-time traversal work in tests.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StepCount(pub usize);
+
+/// Nesting depth of `DescendStructuralOnly` frames during preorder traversal.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct StructuralDepth(pub usize);
+
+/// Starting ordinal of an ordered Markdown list (`u64` from `pulldown-cmark`).
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ListOrdinal(pub u64);
+
+/// Delimiter byte length (`1` for emphasis, `2` for strong emphasis).
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct DelimLen(pub usize);
+
+/// Number of columns declared in a GFM table header.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct TableColumns(pub usize);
+
+/// Number of enclosing `Blockquote` ancestors during token extraction.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct BlockquoteDepth(pub usize);
+
+/// Total count of nodes in the parsed Markdown arena.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct MdNodeCount(pub usize);
+
+/// Slice-local byte position during HTML comment or line scanning.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct LocalPos(pub usize);
 
 /// Optional dense node handle into `MdStorage::nodes`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -102,7 +194,7 @@ pub(crate) enum NumericFact {
     /// No numeric value applies to this node.
     Absent,
     /// Integer value (heading level 1..6, ordered list number, table column/cell count, fence width).
-    Value(i64),
+    Value(NumericVal),
 }
 
 /// Optional reference-read count stored on definition nodes.
@@ -111,16 +203,25 @@ pub(crate) enum ReadCount {
     /// Not a reference definition node.
     Absent,
     /// Exact number of references resolving to this definition.
-    Count(i64),
+    Count(RefCount),
 }
 
 /// Dense range of direct lexical tokens in `MdStorage::tokens`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TokenRange {
     /// Inclusive start index in `MdStorage::tokens`.
-    pub start: TokenIndex,
+    pub start: MdTokenIndex,
     /// Exclusive end index in `MdStorage::tokens`.
-    pub end: TokenIndex,
+    pub end: MdTokenIndex,
+}
+
+/// Contiguous bucketed direct tokens paired with per-node owner ranges.
+#[derive(Debug)]
+pub(super) struct BucketedTokens {
+    /// Contiguous direct tokens grouped by owner node index.
+    pub tokens: Box<[SyntaxToken]>,
+    /// Per-node slice ranges into `tokens`, indexed by `MdNode.0`.
+    pub ranges: Box<[TokenRange]>,
 }
 
 /// Flat arena record for one Markdown AST production.
@@ -165,7 +266,7 @@ pub(super) struct LazyMdTokens {
     pub token_kinds: KindMask,
     /// Test-only sibling-step counter for linear blank-line ownership verification.
     #[cfg(test)]
-    pub blank_line_steps: usize,
+    pub blank_line_steps: StepCount,
 }
 
 /// Unsorted direct token tagged with its owning `MdNode` during parsing.
@@ -185,7 +286,7 @@ pub(crate) struct OpenFrame {
     /// Node kind.
     pub kind: Node,
     /// Accumulated plain text for headings, links, and images.
-    pub plain_text: String,
+    pub plain_text: PlainTextBuffer,
 }
 
 /// Verbatim byte interval whose internal blank lines are content, not structural blank lines.
@@ -201,7 +302,7 @@ pub(crate) struct VerbatimSpan {
 #[derive(Debug)]
 pub(crate) struct PendingLinkDef {
     /// Normalized case-folded label.
-    pub label: String,
+    pub label: NormalizedLabel,
     /// Interned destination URL range inside `MdStorage::text_buf`.
     pub dest: TextRange,
     /// Start byte offset in BOM-stripped source.
@@ -222,14 +323,14 @@ pub(crate) struct MdStorage {
     /// Verbatim ranges (code blocks, HTML blocks, front matter) for blank-line filtering.
     pub(crate) verbatim_spans: Vec<VerbatimSpan>,
     /// Reference-use counts keyed by lowercased `CommonMark` link label.
-    pub(crate) link_ref_counts: FxHashMap<String, i64>,
+    pub(crate) link_ref_counts: FxHashMap<NormalizedLabel, RefCount>,
     /// Reference-use counts keyed by lowercased footnote label.
-    pub(crate) footnote_ref_counts: FxHashMap<String, i64>,
+    pub(crate) footnote_ref_counts: FxHashMap<NormalizedLabel, RefCount>,
     /// Deferred link definitions from `pulldown-cmark::RefDefs`.
     pub(crate) link_defs: Vec<PendingLinkDef>,
     /// Test-only sibling-step counter for linear link-definition insertion verification.
     #[cfg(test)]
-    pub(crate) link_def_steps: usize,
+    pub(crate) link_def_steps: StepCount,
 }
 
 /// Inputs bundled to construct a borrowed `MdTreeService` through `TreeSession`.
@@ -305,7 +406,7 @@ pub(super) enum HtmlTagMatch<'a> {
     /// No opening HTML element tag (comment, declaration, processing instruction, or closing tag).
     None,
     /// Opening element tag name slice (e.g. `div`, `br`).
-    Element(&'a str),
+    Element(HtmlTagName<'a>),
 }
 
 /// Split structural byte positions of an ATX heading line (`CommonMark` §4.2).

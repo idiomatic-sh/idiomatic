@@ -6,8 +6,10 @@ Public Rust SDK composing caller-selected language providers, sealed compiled ex
 
 ```rust
 use ryo::query::{
-    BatchBytes, BatchPath, BoundProvider, CompiledQuery, ProfileRecording, ProviderName,
-    ProviderRegistry, QueryPackSpec, RuleSource, RunConfig, RunEntryServicePort as _, RunRequest,
+    BatchBytes, BatchCache, BatchPath, ExecutionWorkers, FileContextMeta, FileDelivery, FileIndex,
+    FileLoaderServicePort, LoadedSourceFile, ProfileRecording, ProviderName, QueryPackSpec,
+    QuerySinkServicePort, RuleSource, RunEntryServicePort as _, RunError, RunRequest,
+    ScreeningPolicy, SdkFileModule, SdkHitChunk, SdkRuleName, SdkRuleSource, SdkSettings,
     SourceFile,
 };
 use ryo_language::author::types::{ByteSlice, FixedNames};
@@ -15,27 +17,29 @@ use ryo_language::connection::concepts::vocabulary::types::{
     FieldNames, WalkKinds, WalkVocabulary,
 };
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    FlowRegion, RawComment, SyntaxValue,
-};
+use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
+    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
     NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxToken, TokenSelection,
+    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
-    SyntaxPropertyMask, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::types::{
+    ProviderIdentity, TreeSessionContext,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
 use ryo_language::{
-    ByteSpan, Count, FieldCode, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty,
+    BindingRootSupport, BindingTargetSource, ByteSpan, Count, DirectiveSupport, EscapeIntroducers,
+    FieldCode, Flag, KindBits, MultiValuedFields, NameText, Offset, ProviderCapabilities,
+    RawNameNormalization, StringDecodedSource, SyntaxAcceptance, SyntaxProperty,
+    SyntaxPropertyMask,
 };
 
 struct DemoTree(u32);
@@ -67,14 +71,14 @@ impl SyntaxTreeServicePort for DemoTree {
     fn field_children(&self, _node: Self::Node, _field: FieldCode, _out: &mut Vec<Self::Node>) {}
     fn tokens(&self, _node: Self::Node, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
     fn fact(&self, _node: Self::Node, _property: SyntaxProperty) -> Result<SyntaxValue, WalkError> { Err(WalkError::Unsupported) }
-    fn with_fact_bytes<R>(&self, _node: Self::Node, _property: SyntaxProperty, _inspect: impl FnMut(&[u8]) -> R) -> Result<FactBytesMatch<R>, WalkError> { Err(WalkError::Unsupported) }
+    fn fact_bytes(&self, _node: Self::Node, _property: SyntaxProperty) -> Result<SyntaxFactBytes<'_>, WalkError> { Err(WalkError::Unsupported) }
     fn comments(&self) -> &[RawComment] { &[] }
     fn logical_line_end(&self, offset: Offset) -> Offset { offset }
     fn node_kind(&self, node: Self::Node) -> KindBits { self.node(node).kind }
-    fn span_tokens(&self, node: Self::Node, _span: ByteSpan, selection: TokenSelection, out: &mut Vec<SyntaxToken>) { ryo_language::walk::concepts::syntax_tree::service::collect_span_tokens(self, node, selection, out); }
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) { ryo_language::walk::concepts::syntax_tree::service::collect_file_tokens(self, selection, out); }
-    fn absent_node_mask(&self) -> ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask { ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask::Unsupported }
-    fn token_kind_masks(&self) -> ryo_language::walk::concepts::syntax_tree::schema::TokenKindMasks { ryo_language::walk::concepts::syntax_tree::schema::TokenKindMasks::UNSUPPORTED }
+    fn span_tokens(&self, _node: Self::Node, _span: ByteSpan, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
+    fn file_tokens(&self, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
+    fn absent_node_mask(&self) -> AbsentNodeMask { AbsentNodeMask::Unsupported }
+    fn token_kind_masks(&self) -> TokenKindMasks { TokenKindMasks::UNSUPPORTED }
     fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> { NodeLookup::Absent }
     fn semantic_edge_with_ancestors(&self, _node: Self::Node, _edge: SemanticEdge, _anc: &mut Vec<Self::Node>) -> NodeLookup<Self::Node> { NodeLookup::Absent }
     fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag { Flag::Lowered }
@@ -89,8 +93,10 @@ impl SyntaxTreeServicePort for DemoTree {
 
 struct DemoProvider;
 struct DemoSession<'a, C>(&'a mut C);
-impl<'a, C> From<(&'a DemoProvider, &'a mut C, &'a mut ())> for DemoSession<'a, C> {
-    fn from((_provider, consumer, ()): (&'a DemoProvider, &'a mut C, &'a mut ())) -> Self { Self(consumer) }
+impl<'a, C> From<(&'a DemoProvider, TreeSessionContext<'a, C, ()>)> for DemoSession<'a, C> {
+    fn from((_provider, ctx): (&'a DemoProvider, TreeSessionContext<'a, C, ()>)) -> Self {
+        Self(ctx.consumer)
+    }
 }
 impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for DemoSession<'_, C> {
     fn open_tree(&mut self, _file: NameText<'_>, source: ByteSlice<'_>) -> Result<SyntaxAcceptance, WalkError> {
@@ -120,23 +126,62 @@ impl SyntaxTreeProviderServicePort for DemoProvider {
             multi_valued_fields: MultiValuedFields::EMPTY,
         }
     }
-    fn provider_identity(&self) -> String { String::from("sdk-readme:demo") }
+    fn provider_identity(&self) -> ProviderIdentity {
+        ProviderIdentity(Box::from("sdk-readme:demo"))
+    }
 }
 
-let provider = BoundProvider::new(ProviderName(String::from("sample")), DemoProvider).expect("bind");
-let compiled = CompiledQuery::compile(provider, &QueryPackSpec {
-    rules: vec![RuleSource { name: String::from("r0"), source: String::from("match x: item; emit x;") }],
-    settings: Vec::new(),
-}).expect("compile");
-let registry = ProviderRegistry::empty()
-    .with_provider(compiled.provider_descriptor())
-    .expect("register");
-let runner = registry
-    .build_runner(compiled, RunConfig::single_worker())
-    .expect("build runner");
-let report = runner.run(RunRequest {
-    files: vec![SourceFile { path: BatchPath(String::from("sample.txt")), source: BatchBytes(b"body".to_vec()) }],
-    recording: ProfileRecording::Off,
-}).expect("valid batch executes through sealed SDK query runner");
+struct DemoLoader;
+impl FileLoaderServicePort for DemoLoader {
+    fn load_file(&self, _index: FileIndex, _path: &BatchPath) -> Result<LoadedSourceFile, RunError> {
+        Ok(LoadedSourceFile {
+            loaded_source: BatchBytes(Vec::new()),
+            loaded_meta: FileContextMeta {
+                executable: Flag::Lowered,
+                readable: Flag::Raised,
+                module: SdkFileModule(Box::from("")),
+            },
+        })
+    }
+}
+
+struct DemoSink;
+impl QuerySinkServicePort for DemoSink {
+    fn on_file_chunk(&self, _file_index: FileIndex, _hits: SdkHitChunk<'_>) -> Result<(), RunError> { Ok(()) }
+    fn on_file(&self, _delivery: FileDelivery) -> Result<(), RunError> { Ok(()) }
+}
+
+let provider = DemoProvider;
+let entry = ryo::factory::new(
+    SdkSettings {
+        provider_name: ProviderName(String::from("sample")),
+        workers: ExecutionWorkers::Single,
+        cache: BatchCache::Off,
+        screening: ScreeningPolicy::Screened,
+        modules: Vec::new(),
+    },
+    &provider,
+    DemoLoader,
+    DemoSink,
+);
+let compiled = entry
+    .compile(QueryPackSpec {
+        pack_rules: vec![RuleSource {
+            rule_name: SdkRuleName(String::from("r0")),
+            rule_source: SdkRuleSource(String::from("match x: item; emit x;")),
+        }],
+        pack_settings: Vec::new(),
+    })
+    .expect("compile");
+let report = entry
+    .run(RunRequest {
+        program: compiled,
+        files: vec![SourceFile {
+            path: BatchPath(String::from("sample.txt")),
+            source: BatchBytes(b"body".to_vec()),
+        }],
+        recording: ProfileRecording::Off,
+    })
+    .expect("valid batch executes through sealed SDK query runner");
 assert_eq!(report.files.len(), 1);
 ```

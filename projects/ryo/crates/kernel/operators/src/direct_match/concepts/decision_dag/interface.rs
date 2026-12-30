@@ -1,15 +1,36 @@
 //! Service port for traversing the contiguous arena register-carrying `DispatchTrie`.
 
+use crate::direct_match::concepts::matched_hits::schema::MatchedHits;
 use crate::direct_match::concepts::screener::types::ActiveScreenView;
-use crate::direct_match::concepts::vm_ir::schema::TrieId;
-use crate::direct_match::concepts::vm_ir::trie::MAX_DAG_RESUME_NODES;
-use crate::direct_match::schema::hit_slab::HitSlab;
-use crate::direct_match::schema::{ClauseId, DedupGen, DirectProgram, SourceBytes};
+use crate::direct_match::concepts::vm_ir::schema::{ClauseId, DedupGen, SourceBytes, TrieId};
+use crate::direct_match::concepts::vm_trie::schema::MAX_DAG_RESUME_NODES;
+use crate::direct_match::schema::DirectProgram;
 use crate::direct_walk::schema::AncestorFrame;
+use instrumentation::Instruments;
 use ryo_language::Count;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeFacts;
+
+/// Diagnostic emission counter stored in `DecisionDagScratch`.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct EmitCount(pub u64);
+
+/// Index into `DirectProgramBody::resume_specs` carried by [`DagResumeHit`].
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ResumeSpecId(pub u16);
+
+/// Number of populated pre-resolved trail nodes (`1..=MAX_DAG_RESUME_NODES`) in [`DagResumeHit`].
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ResumeNodeLen(pub u8);
+
+/// 64-bit bitmask of currently active hoisted scoped ancestor guards on the walk stack.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ScopedGuardMask(pub u64);
 
 /// Compact inline pre-seeded node bundle handed off from `decision_dag` to `matcher` at `resume_pc`.
 #[derive(Clone, Copy, Debug)]
@@ -17,9 +38,9 @@ pub struct DagResumeHit<Node> {
     /// Target clause ordinal.
     pub cid: ClauseId,
     /// Index into `DirectProgramBody::resume_specs`.
-    pub spec_id: u16,
+    pub spec_id: ResumeSpecId,
     /// Number of populated node slots in `nodes` (`1..=MAX_DAG_RESUME_NODES`).
-    pub node_len: u8,
+    pub node_len: ResumeNodeLen,
     /// Inline pre-resolved trail nodes aligned with `DagResumeSpec::trail_indices`.
     pub nodes: [Node; MAX_DAG_RESUME_NODES],
 }
@@ -31,8 +52,8 @@ pub struct DecisionDagOutput<'a, Node> {
     pub candidates: &'a mut Vec<ClauseId>,
     /// Prefix-proven candidates resuming in `matcher` at `resume_pc`.
     pub resumes: &'a mut Vec<DagResumeHit<Node>>,
-    /// Flat hit slab receiving 100% DAG-proven direct-emitted hits (zero `matcher` call).
-    pub hits: &'a mut HitSlab<Node>,
+    /// Flat hit batch receiving 100% DAG-proven direct-emitted hits (zero `matcher` call).
+    pub hits: &'a mut MatchedHits<Node>,
 }
 
 /// Reusable per-worker deduplication scratch owned outside stateless [`DecisionDagServicePort`].
@@ -45,35 +66,9 @@ pub struct DecisionDagScratch {
     /// Current generation epoch used to detect wrap-around.
     pub(super) gen_epoch: DedupGen,
     /// Total hits emitted directly by `DirectLeaf` / `LeafOverride::Direct` (diagnostic counter).
-    pub(super) direct_leaf_emits: u64,
+    pub(super) direct_leaf_emits: EmitCount,
     /// Total candidates handed off via `ResumeLeaf` / `LeafOverride::Resume` (diagnostic counter).
-    pub(super) resume_leaf_emits: u64,
-}
-
-impl DecisionDagScratch {
-    /// Allocate fresh empty trie-dispatch deduplication scratch.
-    #[must_use]
-    pub const fn empty() -> Self {
-        Self {
-            node_gen: DedupGen(0),
-            dispatched_gen: Vec::new(),
-            gen_epoch: DedupGen(0),
-            direct_leaf_emits: 0,
-            resume_leaf_emits: 0,
-        }
-    }
-
-    /// Inspect total direct-leaf hits emitted on this worker scratch (unit tests only).
-    #[cfg(test)]
-    pub(crate) const fn direct_leaf_emits_for_test(&self) -> u64 {
-        self.direct_leaf_emits
-    }
-
-    /// Inspect total resume-leaf handoffs emitted on this worker scratch (unit tests only).
-    #[cfg(test)]
-    pub(crate) const fn resume_leaf_emits_for_test(&self) -> u64 {
-        self.resume_leaf_emits
-    }
+    pub(super) resume_leaf_emits: EmitCount,
 }
 
 /// Borrowed inputs for dispatching one AST node through a compiled `DispatchTrie`.
@@ -94,7 +89,7 @@ pub struct DecisionDagInput<'a, Node> {
     /// Entry trie node identifier.
     pub trie_id: TrieId,
     /// Bitmask of currently active hoisted scoped ancestor guards on the walk stack.
-    pub active_guards: u64,
+    pub active_guards: ScopedGuardMask,
 }
 
 /// Per-file trie dispatch session borrowing one stateless service, worker scratch, and one live syntax tree.
@@ -114,6 +109,9 @@ pub trait DecisionDagSessionServicePort<Node> {
 
 /// Stateless evaluator of register-carrying `DispatchTrie` delivering direct hits, resumes, and candidates.
 pub trait DecisionDagServicePort {
+    /// Instrumentation kit retained by this dispatcher for per-session timing and measurement.
+    type Kit: Instruments;
+
     /// Per-file session borrowing `&'a Self`, `&'a mut DecisionDagScratch`, and `&'a T`.
     type Session<'a, T: SyntaxTreeServicePort + 'a>: DecisionDagSessionServicePort<T::Node>
         + From<(&'a Self, &'a mut DecisionDagScratch, &'a T)>
@@ -125,4 +123,7 @@ pub trait DecisionDagServicePort {
 
     /// Reset per-file deduplication state in `scratch` before starting a new file walk.
     fn reset_file(&self, scratch: &mut DecisionDagScratch, clause_count: Count);
+
+    /// Borrow the injected instrumentation kit for per-file session construction.
+    fn dag_kit(&self) -> &Self::Kit;
 }

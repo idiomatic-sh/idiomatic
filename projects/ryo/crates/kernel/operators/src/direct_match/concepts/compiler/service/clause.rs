@@ -1,33 +1,34 @@
 //! Single-clause lowering, predicate pushdown, and root metadata derivation.
 
-/// Clause metadata derivation helpers (required kinds, order guards, token-root metadata).
-mod meta;
-/// Compile-time `SemanticSummaryMask` extraction and indexed `BindingRootClause` classification.
-pub(super) mod semantic;
-
-use self::meta::{
-    RequiredKindCollector, SlotReads, TokenRootInputs, build_token_root_presence,
-    collect_extent_and_cond_slots, collect_required_kinds, compute_exclude_in_root,
-    mark_keyed_order_guards,
+use super::super::schema::{
+    ClauseSlots, CompiledClauseConds, CompiledDraftOut, PushdownOut, SlotReads, TokenRootInputs,
 };
-use super::super::types::local::OrGroupSplit;
 use super::super::types::{
-    CompilerStr, DraftClause, PackState, RootFactSpanCmp, ShapeCtx, SlotCapabilityDomain,
+    ClauseConditionCompiler, ClausePreScan, ClausePushdownState, DraftAssembly, DraftClause,
+    PackState, RequiredKindCollector, ShapeCtx,
 };
 use super::{
-    classify, conditions, edge_order, gates, join_pushdown, pushdown, pushdown_facts,
-    scoped_guards, screening, screening_policy, shape, shape_validate, trie_select,
+    classify, clause_meta, clause_semantic, conditions, edge_order, gates, ir_builders,
+    join_pushdown, pushdown, pushdown_facts, scoped_guards, screening, screening_policy, shape,
+    shape_validate, trie_select,
 };
-use crate::direct_match::concepts::vm_ir::ops::VmProgram;
-use crate::direct_match::concepts::vm_ir::schema::{CapturePattern, SlotTarget};
+use crate::direct_match::concepts::compiler_screening::schema::{
+    HoistedShape, LiteralScreenBuf, ShapeScreenBuf,
+};
+use crate::direct_match::concepts::compiler_shape::schema::{CompiledOrGroups, OrGroupSplit};
+use crate::direct_match::concepts::compiler_shape::types::{
+    CompilerStr, RootFactSpanCmp, SlotCapabilityDomain,
+};
+use crate::direct_match::concepts::program_ir::schema::{
+    AncCountQuery, BorrowedTextFact, ClauseSpatialRef, CompiledEdge, CompiledPolicy, CompiledShape,
+    FactRead, MaxByteOffset, RowStrategy,
+};
+use crate::direct_match::concepts::vm_ir::schema::{
+    CapturePattern, DESCEND_BITS_EMPTY, RequiredAdjacentToken, SlotTarget,
+};
 use crate::direct_match::errors::DirectCompileError;
-use crate::direct_match::schema::internal::{
-    self, ClauseSpatialRef, CompiledEdge, CompiledPolicy, CompiledShape, FactRead, MaxByteOffset,
-    ScreenId,
-};
 use crate::direct_match::schema::{
-    CompiledClause, CompiledCondition, CompiledOrGroup, DescendBits, RequiredAdjacentToken,
-    RowStrategy, RuleOrdinal,
+    CompiledClause, CompiledCondition, CompiledOrGroup, RuleOrdinal,
 };
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
@@ -39,6 +40,7 @@ use ryo_plan::pattern_plan::types::{
 use ryo_relations::description::types::PropertySupport;
 use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
 
 /// Derive the row operator from the conditions remaining after pushdown.
 /// Window state is scoped to either an entire file or one group of anchors.
@@ -65,7 +67,7 @@ fn row_strategy(
             // A byte comparison can reject numbers. A partition must count
             // them, including raw-string flags that some providers expose as 0/1.
             && read.property != SyntaxProperty::StringRaw
-            && internal::is_borrowed_text_fact(read.property) == Flag::Raised
+            && BorrowedTextFact::from(read.property).0 == Flag::Raised
         {
             return RowStrategy::Repeated(*read);
         }
@@ -92,23 +94,13 @@ fn row_strategy(
     RowStrategy::Scalar
 }
 
-/// Bindings used for keying and positional comparisons in the clause.
-struct ClauseSlots {
-    /// Sibling bindings referenced only by their own equality key.
-    key_only: FxHashSet<Count>,
-    /// Bindings read through the field index property.
-    indexed: FxHashSet<Count>,
-    /// The clause also needs indices for local, non-capturing operands.
-    uses_index: Flag,
-}
-
 /// Collect all positional consumers while checking which sibling keys
 /// are referenced elsewhere. One indexed slot must not widen unrelated lists.
 fn collect_clause_slots(clause: &MatchClause) -> ClauseSlots {
     let SlotReads {
         mut external,
         mut indexed,
-    } = collect_extent_and_cond_slots(clause);
+    } = clause_meta::collect_extent_and_cond_slots(clause);
     let mut key_only = FxHashSet::with_hasher(FxBuildHasher);
     let mut uses_index = Flag::Lowered;
     let mut stack = vec![&clause.root];
@@ -157,22 +149,10 @@ fn collect_clause_slots(clause: &MatchClause) -> ClauseSlots {
     }
 }
 
-/// Pre-scanned clause flags derived from all conditions, OR-groups, and structural edges prior to shape lowering.
-struct ClausePreScan {
-    /// Whether any condition uses window or file-stream operators.
-    has_window: Flag,
-    /// Whether any condition, join test, or structural edge key reads `MatchProperty::FieldIndex`.
-    uses_index: Flag,
-    /// Sorted capture slots with an observable field ordinal.
-    indexed_slots: Box<[Count]>,
-    /// Deduplicated `(slot, kinds)` queries referenced by `MatchValue::AncestorCount`.
-    anc_count_queries: Vec<internal::AncCountQuery>,
-}
-
 /// Scans all conditions and OR-groups in `clause` for window, field-index, and ancestor-count use.
 fn scan_clause_flags(clause: &MatchClause, slots: &ClauseSlots) -> ClausePreScan {
     let mut has_window = Flag::Lowered;
-    let mut anc_count_queries = Vec::new();
+    let mut anc_count_queries: Vec<AncCountQuery> = Vec::new();
     for cond in clause.conditions.iter().chain(
         clause
             .or_groups
@@ -195,22 +175,6 @@ fn scan_clause_flags(clause: &MatchClause, slots: &ClauseSlots) -> ClausePreScan
         uses_index: slots.uses_index,
         anc_count_queries,
     }
-}
-
-/// Compiled clause conditions split into file-level guards, node conditions, and collection slots.
-struct CompiledClauseConds {
-    /// File-only scalar guard conditions.
-    file_guards: Vec<CompiledCondition>,
-    /// File-only disjunctive OR-groups.
-    file_or_groups: Vec<CompiledOrGroup>,
-    /// Remaining node-level conditions.
-    raw_conditions: Vec<CompiledCondition>,
-    /// Remaining node-level OR-groups.
-    or_groups: Vec<CompiledOrGroup>,
-    /// Capture slots expanded by multi-row collection properties.
-    col_slots: BTreeSet<Count>,
-    /// Whether any compiled condition or OR-group requires CFG evaluation.
-    needs_cfg: Flag,
 }
 
 /// Collects the first DFS pre-order capability domain for each capture slot bound in `root`.
@@ -238,20 +202,6 @@ fn collect_first_slot_domains(
     domains
 }
 
-/// Stateful compiler validating and lowering clause conditions and OR-groups.
-struct ClauseConditionCompiler<'a> {
-    /// Pack-wide interning and capability state.
-    pack: &'a mut PackState,
-    /// Per-clause literal screen groups buffer.
-    literal_groups: &'a mut Vec<Box<[ScreenId]>>,
-    /// First DFS pre-order capability domain per bound slot.
-    first_domains: FxHashMap<Count, SlotCapabilityDomain>,
-    /// Capture slots expanded by multi-row collection properties.
-    col_slots: BTreeSet<Count>,
-    /// Whether any compiled condition or OR-group requires CFG evaluation.
-    needs_cfg: Flag,
-}
-
 impl ClauseConditionCompiler<'_> {
     /// Validates fact reads for one condition, updating `self.col_slots` and `self.needs_cfg`.
     fn record_reads(&mut self, reads: &[FactRead]) -> Result<(), DirectCompileError> {
@@ -262,11 +212,7 @@ impl ClauseConditionCompiler<'_> {
                     domain,
                     read.property,
                 )?;
-            } else if self
-                .pack
-                .capabilities
-                .supported_properties
-                .support(read.property)
+            } else if self.pack.capabilities.supported_properties[read.property]
                 == PropertySupport::Unsupported
             {
                 return Err(DirectCompileError::UnsupportedProperty(read.property));
@@ -292,11 +238,7 @@ impl ClauseConditionCompiler<'_> {
             let compiled = conditions::compile_cond(cond)?;
             if matches!(cond.left, MatchValue::Path(_)) || matches!(cond.right, MatchValue::Path(_))
             {
-                if self
-                    .pack
-                    .capabilities
-                    .supported_properties
-                    .support(SyntaxProperty::FlowPath)
+                if self.pack.capabilities.supported_properties[SyntaxProperty::FlowPath]
                     == PropertySupport::Unsupported
                 {
                     return Err(DirectCompileError::UnsupportedProperty(
@@ -316,18 +258,16 @@ impl ClauseConditionCompiler<'_> {
                     )
                     && let MatchValue::Bytes(pat) = &cond.right
                 {
-                    screening_policy::screen_pos_regex(
-                        CompilerStr(pat.as_ref()),
-                        &mut screening::LiteralScreenSink {
-                            needles: &mut self.pack.needles,
-                            groups: self.literal_groups,
-                        },
-                    );
+                    let mut lit_buf = LiteralScreenBuf {
+                        needles: &mut self.pack.needles,
+                        groups: self.literal_groups,
+                    };
+                    screening_policy::screen_pos_regex(CompilerStr(pat.as_ref()), &mut lit_buf);
                 }
                 raw_conditions.push(compiled);
             }
         }
-        let conditions::CompiledOrGroups {
+        let CompiledOrGroups {
             split:
                 OrGroupSplit {
                     file_or_groups,
@@ -351,11 +291,7 @@ impl ClauseConditionCompiler<'_> {
                     domain,
                     read.property,
                 )?;
-            } else if self
-                .pack
-                .capabilities
-                .supported_properties
-                .support(read.property)
+            } else if self.pack.capabilities.supported_properties[read.property]
                 == PropertySupport::Unsupported
             {
                 return Err(DirectCompileError::UnsupportedProperty(read.property));
@@ -407,24 +343,6 @@ fn root_reuses_tokens(root: &CompiledShape, node_kinds: KindMask) -> Flag {
     Flag::Lowered
 }
 
-/// Mutable pushdown inputs bundled to keep helper arity compact.
-struct ClausePushdownState<'a> {
-    /// Compiled root shape mutated by pushdowns.
-    root: &'a mut CompiledShape,
-    /// Remaining node-level OR-groups.
-    or_groups: &'a mut Vec<CompiledOrGroup>,
-    /// Capture slots expanded by collection properties.
-    col_slots: &'a BTreeSet<Count>,
-    /// Whether the clause uses window operators.
-    has_window: Flag,
-    /// Pack-wide interning tables.
-    pack: &'a mut PackState,
-    /// Literal screening groups collected for the clause.
-    literal_groups: &'a mut Vec<Box<[ScreenId]>>,
-    /// Regex screening IDs collected for the clause.
-    regex_ids: &'a mut Vec<ScreenId>,
-}
-
 /// Returns the root capture slot if its span coordinates are invariant across evaluation
 /// (neither expanded/rebound by a collection property nor narrowed by a regex capture group).
 fn stable_root_slot(root: &CompiledShape, col_slots: &BTreeSet<Count>) -> SlotTarget {
@@ -455,10 +373,7 @@ fn reads_expand_slot(reads: &[FactRead], col_slots: &BTreeSet<Count>) -> Flag {
 
 impl ClausePushdownState<'_> {
     /// Runs all predicate, OR-group, join, and edge-ordering pushdowns on `self.root`.
-    fn run(
-        &mut self,
-        mut cond_list: Vec<CompiledCondition>,
-    ) -> (Vec<CompiledCondition>, RootFactSpanCmp) {
+    fn run(&mut self, mut cond_list: Vec<CompiledCondition>) -> PushdownOut {
         cond_list.retain(|cond| {
             let expands_slot = reads_expand_slot(&cond.reads, self.col_slots) == Flag::Raised;
             let pushed = pushdown_facts::try_push_fact_test(self.root, cond) == Flag::Raised;
@@ -466,16 +381,16 @@ impl ClausePushdownState<'_> {
         });
         let cond_list = pushdown::push_text_op_tests(self.root, cond_list, self.col_slots);
         pushdown_facts::push_or_group_necessary_unions(self.root, self.or_groups, self.col_slots);
-        screening::ShapeScreenSink {
+        let mut screen_buf = ShapeScreenBuf {
             needles: &mut self.pack.needles,
             groups: self.literal_groups,
             regexes: &mut self.pack.regexes,
             regex_ids: self.regex_ids,
-        }
-        .screen_pushed_shape(self.root, self.pack.capabilities);
+        };
+        screening::screen_pushed_shape(self.root, self.pack.capabilities, &mut screen_buf);
         *self.or_groups = pushdown_facts::push_single_slot_or_groups(
             self.root,
-            std::mem::take(self.or_groups),
+            mem::take(self.or_groups),
             self.col_slots,
         );
         if self.has_window == Flag::Raised {
@@ -488,7 +403,7 @@ impl ClausePushdownState<'_> {
             SlotTarget::Slot(_) => gates::extract_root_fact_cmp_span(self.root, &cond_list),
         };
         let cond_list = join_pushdown::push_join_tests(self.root, cond_list, self.col_slots);
-        mark_keyed_order_guards(self.root, &cond_list);
+        clause_meta::mark_keyed_order_guards(self.root, &cond_list);
         if self.has_window == Flag::Raised {
             edge_order::hoist_cheap_structural_guards_with_window(self.root);
         } else {
@@ -502,48 +417,33 @@ impl ClausePushdownState<'_> {
         });
         let sorted_conds: Vec<CompiledCondition> =
             indexed_conds.into_iter().map(|(_, cond)| cond).collect();
-        (sorted_conds, root_fact_cmp_span)
+        PushdownOut {
+            cond_list: sorted_conds,
+            root_fact_cmp_span,
+        }
     }
 }
 
-/// Finalizes derived metadata and constructs the [`DraftClause`] output.
-struct DraftAssembly<'a> {
-    /// Pack-wide state mutated during policy compilation.
-    pack: &'a mut PackState,
-    /// Owning rule ordinal.
-    rule: RuleOrdinal,
-    /// Clause ordinal within the owning rule.
-    clause_in_rule: Count,
-    /// Pre-scanned clause flags and ancestor-count slots.
-    pre: ClausePreScan,
-    /// Lowered and pushdown-optimized root shape.
-    root: CompiledShape,
-    /// File-only guard conditions.
-    file_guards: Vec<CompiledCondition>,
-    /// File-only disjunctive OR-groups.
-    file_or_groups: Vec<CompiledOrGroup>,
-    /// Remaining node-level conditions.
-    cond_list: Vec<CompiledCondition>,
-    /// Remaining node-level OR-groups.
-    or_groups: Vec<CompiledOrGroup>,
-    /// Collection-expanded capture slots.
-    col_slots: BTreeSet<Count>,
-    /// Collected literal screening groups.
-    literal_groups: Vec<Box<[ScreenId]>>,
-    /// Collected regex screening identifiers.
-    regex_ids: Vec<ScreenId>,
-    /// Whether the clause requires token materialization.
-    needs_tokens: Flag,
-    /// Whether the clause requires CFG construction.
-    needs_cfg: Flag,
-    /// Whether the clause requires ancestor capture for ancestor counts.
-    needs_anc_capture: Flag,
-    /// Whether any root child target is token-based and navigates siblings.
-    reuses_root_tokens: Flag,
-    /// Extracted root fact-vs-span comparison.
-    root_fact_cmp_span: RootFactSpanCmp,
-    /// Hoisted scoped ancestor guards and detached positive guard targets.
-    hoisted: scoped_guards::HoistOutcome,
+/// Collects required node and token syntax kinds from `root` and all hoisted positive guard targets.
+fn collect_all_required_kinds(
+    root: &CompiledShape,
+    hoisted_targets: &[CompiledShape],
+    node_kinds: KindMask,
+) -> RequiredKindCollector {
+    let mut req_kinds = RequiredKindCollector {
+        node_mask: KindMask::EMPTY,
+        node_mask_any: Flag::Lowered,
+        token_mask: KindMask::EMPTY,
+        token_mask_any: Flag::Lowered,
+        nodes: Vec::new(),
+        tokens: Vec::new(),
+        adj_tok: RequiredAdjacentToken::Any,
+    };
+    clause_meta::collect_required_kinds(root, node_kinds, &mut req_kinds);
+    for guard_target in hoisted_targets {
+        clause_meta::collect_required_kinds(guard_target, node_kinds, &mut req_kinds);
+    }
+    req_kinds
 }
 
 impl DraftAssembly<'_> {
@@ -577,7 +477,7 @@ impl DraftAssembly<'_> {
         } else {
             Flag::Lowered
         };
-        let token_root = build_token_root_presence(&TokenRootInputs {
+        let token_root = clause_meta::build_token_root_presence(&TokenRootInputs {
             root: &root,
             node_kinds,
             needs_ancestors,
@@ -588,28 +488,21 @@ impl DraftAssembly<'_> {
             conditions: &self.cond_list,
             or_groups: &self.or_groups,
         });
-        let exclude_in_root =
-            compute_exclude_in_root(clause.extent, &root, &self.cond_list, &self.or_groups);
-        let required_semantic = semantic::extract_required_semantic(&root, &self.cond_list);
-        let mut req_kinds = RequiredKindCollector {
-            node_mask: KindMask::EMPTY,
-            node_mask_any: Flag::Lowered,
-            token_mask: KindMask::EMPTY,
-            token_mask_any: Flag::Lowered,
-            nodes: Vec::new(),
-            tokens: Vec::new(),
-            adj_tok: RequiredAdjacentToken::Any,
-        };
-        collect_required_kinds(&root, node_kinds, &mut req_kinds);
-        for guard_target in &self.hoisted.hoisted_positive_targets {
-            collect_required_kinds(guard_target, node_kinds, &mut req_kinds);
-        }
+        let exclude_in_root = clause_meta::compute_exclude_in_root(
+            clause.extent,
+            &root,
+            &self.cond_list,
+            &self.or_groups,
+        );
+        let required_semantic = clause_semantic::extract_required_semantic(&root, &self.cond_list);
+        let req_kinds =
+            collect_all_required_kinds(&root, &self.hoisted.hoisted_positive_targets, node_kinds);
 
         Ok(DraftClause {
             clause: CompiledClause {
                 rule: self.rule,
                 clause_in_rule: self.clause_in_rule,
-                vm: VmProgram::empty(),
+                vm: ir_builders::empty_vm_program(),
                 root_needles: Box::new([]),
                 token_root,
                 line_spatial: clause.root.line_spatial.clone(),
@@ -641,7 +534,7 @@ impl DraftAssembly<'_> {
                 required_node_kinds: req_kinds.nodes.into_boxed_slice(),
                 required_token_kinds: req_kinds.tokens.into_boxed_slice(),
                 required_adj_token_kind: req_kinds.adj_tok,
-                descend_bits: DescendBits::empty(),
+                descend_bits: DESCEND_BITS_EMPTY,
                 descend_unknown: Flag::Lowered,
                 scoped_guards: self.hoisted.guards,
             },
@@ -660,7 +553,7 @@ pub(super) fn compile_clause(
     pack: &mut PackState,
     node_kinds: KindMask,
     max_kind: Count,
-) -> Result<(DraftClause, Count), DirectCompileError> {
+) -> Result<CompiledDraftOut, DirectCompileError> {
     let slots = collect_clause_slots(clause);
     let pre = scan_clause_flags(clause, &slots);
     let needs_anc_capture = if pre.anc_count_queries.is_empty() {
@@ -691,7 +584,7 @@ pub(super) fn compile_clause(
         mut needs_cfg,
         mut literal_groups,
         mut regex_ids,
-        key_only_slots: validated_key_only,
+        key_only_slots,
         ..
     } = ctx;
     let mut seen = BTreeSet::new();
@@ -699,17 +592,9 @@ pub(super) fn compile_clause(
         &root,
         &mut seen,
         pack.capabilities.multi_valued_fields,
-        &validated_key_only,
+        &key_only_slots,
     )?;
-
-    let CompiledClauseConds {
-        file_guards,
-        file_or_groups,
-        raw_conditions,
-        mut or_groups,
-        col_slots,
-        needs_cfg: cond_needs_cfg,
-    } = ClauseConditionCompiler {
+    let compiled_conds = ClauseConditionCompiler {
         pack,
         literal_groups: &mut literal_groups,
         first_domains: collect_first_slot_domains(&clause.root, node_kinds),
@@ -717,25 +602,22 @@ pub(super) fn compile_clause(
         needs_cfg: Flag::Lowered,
     }
     .compile(clause)?;
-    if cond_needs_cfg == Flag::Raised {
+    if compiled_conds.needs_cfg == Flag::Raised {
         needs_cfg = Flag::Raised;
     }
-
-    let (cond_list, root_fact_cmp_span) = ClausePushdownState {
+    let mut or_groups = compiled_conds.or_groups;
+    let pushdown = ClausePushdownState {
         root: &mut root,
         or_groups: &mut or_groups,
-        col_slots: &col_slots,
+        col_slots: &compiled_conds.col_slots,
         has_window: pre.has_window,
         pack,
         literal_groups: &mut literal_groups,
         regex_ids: &mut regex_ids,
     }
-    .run(raw_conditions);
-    let hoisted = scoped_guards::hoist_closed_ancestor_guards(
-        &mut root,
-        &mut pack.scoped_guards,
-        node_kinds,
-    )?;
+    .run(compiled_conds.raw_conditions);
+    let HoistedShape { root, outcome } =
+        scoped_guards::hoist_closed_ancestor_guards(root, &mut pack.scoped_guards, node_kinds)?;
     let reuses_root_tokens = root_reuses_tokens(&root, node_kinds);
     let draft = DraftAssembly {
         pack,
@@ -743,20 +625,23 @@ pub(super) fn compile_clause(
         clause_in_rule,
         pre,
         root,
-        file_guards,
-        file_or_groups,
-        cond_list,
+        file_guards: compiled_conds.file_guards,
+        file_or_groups: compiled_conds.file_or_groups,
+        cond_list: pushdown.cond_list,
         or_groups,
-        col_slots,
+        col_slots: compiled_conds.col_slots,
         literal_groups,
         regex_ids,
         needs_tokens,
         needs_cfg,
         needs_anc_capture,
         reuses_root_tokens,
-        root_fact_cmp_span,
-        hoisted,
+        root_fact_cmp_span: pushdown.root_fact_cmp_span,
+        hoisted: outcome,
     }
     .assemble(clause, node_kinds)?;
-    Ok((draft, next_max_kind))
+    Ok(CompiledDraftOut {
+        draft,
+        next_max_kind,
+    })
 }

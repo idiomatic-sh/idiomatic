@@ -3,10 +3,12 @@
 use super::constants::{BINDING_KIND_CTE, BINDING_KIND_TABLE, BINDING_KIND_TABLE_ALIAS};
 use crate::domain::nodes::types::Node;
 use rustc_hash::FxHashMap;
+use ryo_language::walk::concepts::lexical_scope::schema::NamespaceId;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     KindMask, NodeOperator, SyntaxToken, TokenSignificance,
 };
 use ryo_language::{ByteSpan, FieldCode, KindBits, Offset, PointName};
+use sqlparser::ast::{AlterColumnOperation, Expr, Query, SchemaName, SqlOption};
 
 /// Disjoint measurement points owned by the `sqlparser` adapter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +21,10 @@ pub(super) enum SqlPoint {
     Comments,
     /// Lazy pure SQL CTE and FROM/JOIN lexical scope resolution.
     Scope,
+    /// Provider capability metadata retrieval.
+    Capabilities,
+    /// Provider identity digest retrieval.
+    Identity,
 }
 
 impl From<SqlPoint> for PointName {
@@ -30,45 +36,119 @@ impl From<SqlPoint> for PointName {
                 concat!(module_path!(), stringify!(.), stringify!(comments)).into()
             }
             SqlPoint::Scope => concat!(module_path!(), stringify!(.), stringify!(scope)).into(),
+            SqlPoint::Capabilities => {
+                concat!(module_path!(), stringify!(.), stringify!(capabilities)).into()
+            }
+            SqlPoint::Identity => {
+                concat!(module_path!(), stringify!(.), stringify!(identity)).into()
+            }
         }
     }
 }
 
 /// Borrowed UTF-8 SQL script text after any leading BOM.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
 pub(super) struct SqlSource<'a>(pub &'a str);
 
 /// Borrowed SQL identifier, keyword, or literal slice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
 pub(super) struct SqlSlice<'a>(pub &'a str);
 
 /// Static SQL keyword or canonical operator label.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
 pub(super) struct SqlLabel(pub &'static str);
 
 /// Maximum number of preceding significant tokens to inspect when anchoring a clause keyword.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
 pub(super) struct TokenLookback(pub usize);
 
 /// Reusable contiguous decoded-name string buffer owned by worker storage.
 #[derive(Debug)]
+#[repr(transparent)]
 pub(crate) struct SqlTextBuffer(pub String);
 
 /// Reusable canonical expression-key buffer.
 #[derive(Debug)]
+#[repr(transparent)]
 pub(super) struct ShapeBuffer(pub String);
 
 /// Owned decoded string text stripped of SQL quote delimiters.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[repr(transparent)]
 pub(super) struct SqlDecodedText(pub String);
 
 /// Byte offset inside `SqlStorage::decoded_text`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
 pub(crate) struct TextBytePos(pub u32);
 
 /// Zero-copy opaque handle identifying one node in `SqlStorage::nodes`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(transparent)]
 pub(crate) struct SqlNode(pub u32);
+
+/// Count of lowered child nodes or stack items tracked by the iterative lowering driver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub(super) struct StackCount(pub usize);
+
+/// Base index into `LowerDriver::results` for a group of lowered child nodes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub(super) struct StackBase(pub usize);
+
+/// Dense cursor index into a sorted lexeme slice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub(super) struct LexemeCursor(pub usize);
+
+/// Preorder structural-only traversal nesting depth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub(super) struct StructuralDepth(pub usize);
+
+/// Owned ASCII-lowercased SQL CTE identifier key.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub(super) struct CteKey(pub Box<str>);
+
+/// Saved stack mark for an active `WITH` clause CTE frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub(super) struct CteMark(pub usize);
+
+/// Active reference count for one visible SQL CTE name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub(super) struct CteRefCount(pub usize);
+
+/// Reusable ASCII-lowercasing scratch buffer for lexical scope folding.
+#[derive(Debug)]
+#[repr(transparent)]
+pub(super) struct FoldBuffer(pub String);
+
+/// Unsigned decimal array size or length in formatted SQL `DataType`s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub(super) struct TypeSize(pub u64);
+
+/// Unsigned bit width on sized SQL `ENUM` data types.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub(super) struct EnumWidth(pub u8);
+
+/// Parent-owner child span entry used during O(N log N) direct token bucketing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ChildSpanEntry {
+    /// Owning parent AST node handle.
+    pub owner: SqlNode,
+    /// Non-empty byte span covered by the direct child.
+    pub span: ByteSpan,
+}
 
 /// Optional dense node handle into `SqlStorage::nodes`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -151,7 +231,8 @@ pub(crate) struct SqlLexeme {
 
 /// Arithmetic overflow when converting a byte offset into a BOM-shifted `Offset`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct OffsetOverflow;
+#[repr(transparent)]
+pub(super) struct OffsetOverflow(pub usize);
 
 /// Internal invariant failure raised by the iterative SQL AST lowering driver.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,6 +254,36 @@ pub(super) enum ParseFailure {
     LowerInvariant(LowerError),
 }
 
+/// Whether `Expr::Cast` carries a `FORMAT` clause after the target data type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CastFormatPresence {
+    /// Standard `CAST(expr AS type)` without `FORMAT`.
+    Absent,
+    /// `CAST(expr AS type FORMAT ...)`.
+    Present,
+}
+
+/// Byte offset of a line start inside the BOM-stripped SQL source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub(crate) struct LineBytePos(pub u32);
+
+/// Index into `LineIndex::utf8_col_bytes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub(crate) struct Utf8ColIdx(pub u32);
+
+/// Line-relative UTF-8 byte offset stored in `LineIndex::utf8_col_bytes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub(crate) struct Utf8ColByte(pub u32);
+
+/// Test-only counter of character steps scanned while indexing non-ASCII lines.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub(crate) struct Utf8IndexSteps(pub usize);
+
 /// Character-column-to-byte lookup strategy for one SQL source line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LineCharMap {
@@ -182,9 +293,9 @@ pub(crate) enum LineCharMap {
     /// maps each 0-based char column to its exact line-relative byte offset in O(1).
     Utf8 {
         /// Inclusive start index in `LineIndex::utf8_col_bytes`.
-        start: u32,
+        start: Utf8ColIdx,
         /// Exclusive end index in `LineIndex::utf8_col_bytes`.
-        end: u32,
+        end: Utf8ColIdx,
     },
 }
 
@@ -192,7 +303,7 @@ pub(crate) enum LineCharMap {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LineStart {
     /// Inclusive byte offset of this line inside the BOM-stripped source.
-    pub start: u32,
+    pub start: LineBytePos,
     /// Precomputed O(1) char-column-to-byte mapping for this line.
     pub chars: LineCharMap,
 }
@@ -203,23 +314,24 @@ pub(crate) struct LineIndex {
     /// Per-line start offsets and UTF-8 column-table slices.
     pub(crate) lines: Vec<LineStart>,
     /// Flat line-relative byte offsets for non-ASCII lines only (empty for ASCII files).
-    pub(crate) utf8_col_bytes: Vec<u32>,
+    pub(crate) utf8_col_bytes: Vec<Utf8ColByte>,
     /// Test-only count of character steps scanned while indexing non-ASCII lines.
     #[cfg(test)]
-    pub(crate) utf8_index_steps: usize,
+    pub(crate) utf8_index_steps: Utf8IndexSteps,
 }
 
 /// Dense index into `SqlStorage::direct_tokens`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TokenIndex(pub u32);
+#[repr(transparent)]
+pub(crate) struct SqlTokenIndex(pub u32);
 
 /// Dense range of direct lexical tokens in `SqlStorage::direct_tokens`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TokenRange {
     /// Inclusive start index in `SqlStorage::direct_tokens`.
-    pub start: TokenIndex,
+    pub start: SqlTokenIndex,
     /// Exclusive end index in `SqlStorage::direct_tokens`.
-    pub end: TokenIndex,
+    pub end: SqlTokenIndex,
 }
 
 /// Preceding significant lexical token kind observed during consecutive-token screening.
@@ -386,6 +498,36 @@ impl From<SqlBindingKind> for &'static str {
     }
 }
 
+/// Pure recorded SQL lexical-scope operation replayed into `LexicalScopeServicePort`.
+pub(super) enum SqlScopeAction {
+    /// Push a new lexical scope frame with a unique span.
+    PushScope(ByteSpan),
+    /// Pop the innermost lexical scope frame.
+    PopScope,
+    /// Declare a CTE, table alias, or table source in the current lexical scope.
+    Declare {
+        /// Lexical namespace (`CTE` or `TABLE`).
+        namespace: NamespaceId,
+        /// Lowercased identifier name.
+        name: CteKey,
+        /// SQL binding category.
+        kind: SqlBindingKind,
+        /// Source span of the declaration.
+        span: ByteSpan,
+        /// Canonical AST node anchored by this declaration.
+        anchor: SqlNode,
+    },
+    /// Record a read reference to a CTE or table qualifier.
+    RecordRef {
+        /// Lexical namespace (`CTE` or `TABLE`).
+        namespace: NamespaceId,
+        /// Lowercased referenced name.
+        name: CteKey,
+        /// Source span of the reference.
+        span: ByteSpan,
+    },
+}
+
 /// Lazily computed per-file SQL lexical scope service paired with O(1) declaration anchors.
 pub(super) struct SqlBindings<S> {
     /// Shared arena-indexed lexical scope service answering `Binding*`, `ScopeId`, and `semantic_anchor`.
@@ -396,8 +538,89 @@ pub(super) struct SqlBindings<S> {
 
 /// Monotonic synthetic scope-span sequence counter preventing same-span collisions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
 pub(super) struct SynthScopeSeq(pub u32);
 
 /// Nesting depth of active `SELECT` `FROM`/`JOIN` scopes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
 pub(super) struct FromScopeDepth(pub usize);
+
+/// Borrowed classification of an `AlterViewOperation` confined inside `schemas.rs`.
+pub(super) enum AlterViewOpRef<'a> {
+    /// `ALTER VIEW v AS <query> [WITH (...)]`.
+    As {
+        /// Replacement view query.
+        query: &'a Query,
+        /// Optional `WITH` options.
+        with_options: &'a [SqlOption],
+    },
+    /// `ALTER VIEW v ALTER COLUMN ...`.
+    AlterColumn(&'a AlterColumnOperation),
+    /// `ALTER VIEW v SET OPTIONS (...)`.
+    SetOptions(&'a [SqlOption]),
+    /// Metadata-only `ALTER VIEW` operation with no child ASTs.
+    Noop,
+}
+
+/// Owned classification of an `AlterViewOperation` confined inside `schemas.rs`.
+pub(super) enum OwnedAlterViewOp {
+    /// `ALTER VIEW v AS <query> [WITH (...)]`.
+    As {
+        /// Owned replacement view query.
+        query: Box<Query>,
+        /// Owned `WITH` options.
+        with_options: Vec<SqlOption>,
+    },
+    /// `ALTER VIEW v ALTER COLUMN ...`.
+    AlterColumn(Box<AlterColumnOperation>),
+    /// `ALTER VIEW v SET OPTIONS (...)`.
+    SetOptions(Vec<SqlOption>),
+    /// Metadata-only `ALTER VIEW` operation with no child ASTs.
+    Noop,
+}
+
+/// Optional borrowed collation expression on a `CREATE SCHEMA` statement.
+#[derive(Clone, Copy)]
+pub(super) enum OptionalCollateExpr<'a> {
+    /// No `DEFAULT COLLATE` expression was specified.
+    Absent,
+    /// Borrowed `DEFAULT COLLATE` expression.
+    Present(&'a Expr),
+}
+
+/// Borrowed classification of schema-DDL statements confined inside `schemas.rs`.
+pub(super) enum SchemaStmtRef<'a> {
+    /// `ALTER SCHEMA ...` leaf statement.
+    AlterLeaf,
+    /// `CREATE SCHEMA ...` statement.
+    Create {
+        /// Target schema name.
+        name: &'a SchemaName,
+        /// Optional `DEFAULT COLLATE` expression.
+        default_collate_spec: OptionalCollateExpr<'a>,
+    },
+    /// Not a schema-DDL statement.
+    Other,
+}
+
+/// Optional owned collation expression extracted when dismantling `CREATE SCHEMA`.
+pub(super) enum OwnedCollateExpr {
+    /// No `DEFAULT COLLATE` expression was specified.
+    Absent,
+    /// Owned `DEFAULT COLLATE` expression.
+    Present(Box<Expr>),
+}
+
+/// Owned dismantling children extracted from schema-DDL statements confined inside `schemas.rs`.
+pub(super) enum OwnedSchemaStmt {
+    /// `CREATE SCHEMA ...` children to dismantle.
+    Create {
+        /// `WITH` and `OPTIONS` entries.
+        options: Vec<SqlOption>,
+        /// Optional `DEFAULT COLLATE` expression.
+        default_collate_spec: OwnedCollateExpr,
+    },
+    /// Leaf or non-schema statement with no extracted children.
+    Leaf,
+}

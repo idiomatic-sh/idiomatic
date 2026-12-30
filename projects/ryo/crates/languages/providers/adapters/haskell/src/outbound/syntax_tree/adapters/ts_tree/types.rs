@@ -1,25 +1,73 @@
 //! Domain-neutral typed wrappers for the standalone `ryo_parser_haskell` adapter.
 
+use super::constants::{
+    CATEGORY_FUNCTION, CATEGORY_GENERATOR, CATEGORY_PARAMETER, CATEGORY_VARIABLE,
+    DEBUG_COMMENTS_CAP, DEBUG_DIAGNOSTICS_CAP, DEBUG_PARSER_RETAINED, DEBUG_STORAGE_STRUCT,
+};
+use core::borrow::Borrow;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use core::marker::PhantomData;
 use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::lexical_scope::schema::BuiltinStatus;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
-use ryo_language::{ByteSpan, FieldCode, KindBits, NameText, Offset};
-use ryo_parser::{FlatNode, ParserStorageServicePort as _};
+use ryo_language::{ByteSpan, FieldCode, KindBits, NameText, Offset, PointName};
+use ryo_parser::FlatNode;
 use ryo_parser_haskell::{
     HaskellCommentSpan, HaskellField, HaskellLexToken, HaskellNodeKind, HaskellParserStorage,
 };
 
-/// Contiguous 16-byte flat preorder Haskell AST node produced by `ryo_parser_haskell`.
-pub(super) type HsFlatNode = FlatNode<HaskellNodeKind, HaskellField>;
+/// Exclusive measurement points owned by `ts_tree`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TreePoint {
+    /// Allocate worker-local parser storage.
+    Storage,
+    /// Advertise provider capabilities.
+    Capabilities,
+    /// Report provider behavioral identity.
+    ProviderIdentity,
+    /// Lex and parse one Haskell file directly into flat preorder nodes.
+    Parse,
+    /// Lazily materialize file comments and pragmas on demand.
+    Comments,
+    /// Lazily resolve import-aware qualified names for the file.
+    Qualified,
+    /// Lazily build Haskell lexical scopes and bindings for the file.
+    Bindings,
+}
 
-/// Opaque 4-byte handle indexing into a validated `&[HsFlatNode]` slice.
+impl From<TreePoint> for PointName {
+    fn from(point: TreePoint) -> Self {
+        match point {
+            TreePoint::Storage => {
+                concat!(module_path!(), stringify!(.), stringify!(storage)).into()
+            }
+            TreePoint::Capabilities => {
+                concat!(module_path!(), stringify!(.), stringify!(capabilities)).into()
+            }
+            TreePoint::ProviderIdentity => {
+                concat!(module_path!(), stringify!(.), stringify!(provider_identity)).into()
+            }
+            TreePoint::Parse => concat!(module_path!(), stringify!(.), stringify!(parse)).into(),
+            TreePoint::Comments => {
+                concat!(module_path!(), stringify!(.), stringify!(comments)).into()
+            }
+            TreePoint::Qualified => {
+                concat!(module_path!(), stringify!(.), stringify!(qualified)).into()
+            }
+            TreePoint::Bindings => {
+                concat!(module_path!(), stringify!(.), stringify!(bindings)).into()
+            }
+        }
+    }
+}
+
+/// Opaque 4-byte handle indexing into a validated `&[FlatNode<HaskellNodeKind, HaskellField>]` slice.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct HsNode(pub(crate) u32);
 
-/// Outcome of looking up one direct child node inside `&[HsFlatNode]`.
+/// Outcome of looking up one direct child node inside flat preorder nodes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum NodeSlot {
     /// Matching child found at preorder index.
@@ -74,10 +122,10 @@ pub(crate) struct TsTreeStorage {
 
 impl Debug for TsTreeStorage {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct("TsTreeStorage")
-            .field("parser_retained", &self.parser.retained_capacity())
-            .field("comments_cap", &self.comments.capacity())
-            .field("diagnostics_cap", &self.diagnostics.capacity())
+        f.debug_struct(DEBUG_STORAGE_STRUCT)
+            .field(DEBUG_PARSER_RETAINED, &self.parser.retained_capacity())
+            .field(DEBUG_COMMENTS_CAP, &self.comments.capacity())
+            .field(DEBUG_DIAGNOSTICS_CAP, &self.diagnostics.capacity())
             .finish_non_exhaustive()
     }
 }
@@ -91,8 +139,82 @@ pub(super) enum CommentScratch<'ast> {
 }
 
 /// Borrowed UTF-8 source text of the parsed Haskell file.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SourceText<'ast>(pub(super) &'ast str);
+
+/// Borrowed Haskell identifier, literal, or pragma slice.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct HsText<'ast>(pub(super) &'ast str);
+
+/// Owned Haskell identifier key stored in lazy per-file maps and sets.
+#[repr(transparent)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct OwnedIdent(pub(super) Box<str>);
+
+impl Borrow<str> for OwnedIdent {
+    #[inline]
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Static Prelude identifier key for O(1) builtin lookup.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct PreludeIdent(pub(super) &'static str);
+
+impl Borrow<str> for PreludeIdent {
+    #[inline]
+    fn borrow(&self) -> &str {
+        self.0
+    }
+}
+
+/// Static kebab-case grammar field label used during canonical key emission.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct FieldNameText(pub(super) &'static str);
+
+/// Owned decoded string or character literal value.
+#[repr(transparent)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct HsDecodedText(pub(super) String);
+
+/// Reusable buffer for assembling `Module.symbol` qualified names.
+#[repr(transparent)]
+#[derive(Debug)]
+pub(super) struct QualBuf(pub(super) String);
+
+/// Synthetic counter disambiguating nested scopes sharing identical byte spans.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SynthScopeId(pub(super) u32);
+
+/// Count or frame depth inside local binding scopes.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ScopeDepthCount(pub(super) usize);
+
+/// Radix of a Haskell integer literal (`2`, `8`, `10`, or `16`).
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct IntRadix(pub(super) u32);
+
+/// Unsigned magnitude parsed from a Haskell integer literal.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct IntMagnitude(pub(super) u128);
+
+/// Parsed radix and unsigned magnitude of a Haskell integer literal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ParsedInt {
+    /// Numeric base (`2`, `8`, `10`, or `16`).
+    pub(super) radix: IntRadix,
+    /// Parsed unsigned integer magnitude.
+    pub(super) value: IntMagnitude,
+}
 
 /// Category of a Haskell lexical binding declaration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,10 +232,10 @@ pub(super) enum BindingCategory {
 impl From<BindingCategory> for NameText<'static> {
     fn from(category: BindingCategory) -> Self {
         NameText::from(match category {
-            BindingCategory::Function => "function",
-            BindingCategory::Variable => "variable",
-            BindingCategory::Parameter => "parameter",
-            BindingCategory::Generator => "generator",
+            BindingCategory::Function => CATEGORY_FUNCTION,
+            BindingCategory::Variable => CATEGORY_VARIABLE,
+            BindingCategory::Parameter => CATEGORY_PARAMETER,
+            BindingCategory::Generator => CATEGORY_GENERATOR,
         })
     }
 }
@@ -129,7 +251,7 @@ pub(super) enum ScopeAction<'ast> {
     /// Declare a binding in the active scope and bind its declaration anchor node.
     Declare {
         /// Identifier text.
-        name: &'ast str,
+        name: HsText<'ast>,
         /// Haskell declaration category.
         category: BindingCategory,
         /// Span of the identifier token.
@@ -142,7 +264,7 @@ pub(super) enum ScopeAction<'ast> {
     /// Record a variable read when the span is not already a declaration anchor.
     ReadIfUndeclared {
         /// Identifier text.
-        name: &'ast str,
+        name: HsText<'ast>,
         /// Occurrence span.
         span: ByteSpan,
         /// Whether the name is exported by `Prelude`.
@@ -158,10 +280,10 @@ pub(super) struct HsBindings<S> {
     pub(super) anchors: FxHashMap<ByteSpan, HsNode>,
 }
 
-/// Per-file parse outputs passed into `SyntaxTreeViewServicePort::view`.
-pub(super) struct TsParseView<'ast> {
+/// Per-file parse outputs passed to `SyntaxTreeViewServicePort::view`.
+pub(super) struct TsTreeViewSpec<'ast> {
     /// Validated flat preorder Haskell AST nodes for this file.
-    pub(super) nodes: &'ast [HsFlatNode],
+    pub(super) nodes: &'ast [FlatNode<HaskellNodeKind, HaskellField>],
     /// Pre-lexed Haskell tokens for this file.
     pub(super) tokens: &'ast [HaskellLexToken],
     /// Comment, haddock, pragma, and CPP spans in byte order.
@@ -176,10 +298,10 @@ pub(super) struct TsParseView<'ast> {
     pub(super) comments: &'ast mut Vec<RawComment>,
 }
 
-/// Input bundle for constructing a `TsTreeReader` via `From`.
+/// Input bundle for constructing a `TsTreeService` via `From`.
 pub(super) struct TsTreeInput<'ast, I, G, F, S> {
     /// Validated flat preorder Haskell AST nodes for this file.
-    pub(super) nodes: &'ast [HsFlatNode],
+    pub(super) nodes: &'ast [FlatNode<HaskellNodeKind, HaskellField>],
     /// Pre-lexed Haskell tokens for this file.
     pub(super) tokens: &'ast [HaskellLexToken],
     /// Comment, haddock, pragma, and CPP spans in byte order.
@@ -215,23 +337,25 @@ pub(super) enum FactMiss {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(super) struct SpanKey {
     /// Inclusive UTF-8 start byte offset.
-    pub(super) start: u32,
+    pub(super) start: Offset,
     /// Exclusive UTF-8 end byte offset.
-    pub(super) end: u32,
+    pub(super) end: Offset,
 }
 
 impl From<ByteSpan> for SpanKey {
     fn from(span: ByteSpan) -> Self {
         Self {
-            start: u32::from(span.start),
-            end: u32::from(span.end),
+            start: span.start,
+            end: span.end,
         }
     }
 }
 
 /// Buffer wrapper for constructing canonical `ExpressionKey` strings.
+#[repr(transparent)]
 pub(super) struct KeyBuffer(pub(super) String);
 
 /// Resolved qualified name text stored in the lazy per-file table.
+#[repr(transparent)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct QualifiedText(pub(super) Box<str>);

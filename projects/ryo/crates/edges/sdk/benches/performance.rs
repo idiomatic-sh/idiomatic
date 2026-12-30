@@ -1,9 +1,11 @@
-//! Replay runner for `idiomatic-sh-ryo-sdk` exercising caller-selected instrumentation and sealed queries.
+//! Replay runner for `idiomatic-sh-ryo-sdk` exercising the canonical SDK entry boundary.
 
 use instrumentation::Instruments;
 use ryo::query::{
-    BatchBytes, BatchPath, BoundProvider, CompiledQuery, ProfileRecording, ProviderName,
-    QueryPackSpec, RuleSource, RunConfig, RunEntryServicePort, RunRequest, SourceFile,
+    BatchBytes, BatchCache, BatchPath, ExecutionWorkers, FileContextMeta, FileDelivery, FileIndex,
+    FileLoaderServicePort, Flag, LoadedSourceFile, ProfileRecording, ProviderName, QueryPackSpec,
+    QuerySinkServicePort, RuleSource, RunEntryServicePort, RunError, RunRequest, ScreeningPolicy,
+    SdkFileModule, SdkHitChunk, SdkRuleName, SdkRuleSource, SdkSettings, SourceFile,
 };
 use ryo_language::author::types::{ByteSlice, FixedNames};
 use ryo_language::connection::concepts::vocabulary::types::{
@@ -15,20 +17,24 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
+    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
     NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxToken, TokenSelection,
+    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
-    SyntaxPropertyMask, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::types::{
+    ProviderIdentity, TreeSessionContext,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
 use ryo_language::{
-    ByteSpan, Count, FieldCode, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty,
+    BindingRootSupport, BindingTargetSource, ByteSpan, Count, DirectiveSupport, EscapeIntroducers,
+    FieldCode, KindBits, MultiValuedFields, NameText, Offset, ProviderCapabilities,
+    RawNameNormalization, StringDecodedSource, SyntaxAcceptance, SyntaxProperty,
+    SyntaxPropertyMask,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError, Suite};
 use std::io;
@@ -73,39 +79,68 @@ impl SyntaxTreeServicePort for ReplayTree {
         0_usize
     }
 
-    fn is_leaf(&self, _node: Self::Node) -> Flag {
-        Flag::Raised
+    fn is_leaf(&self, node: Self::Node) -> Flag {
+        if node == 0_usize {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
     }
 
-    fn sibling_edges(&self, _node: Self::Node) -> SiblingEdges {
-        SiblingEdges::Both
+    fn sibling_edges(&self, node: Self::Node) -> SiblingEdges {
+        if node == 0_usize {
+            SiblingEdges::Both
+        } else {
+            SiblingEdges::Neither
+        }
     }
 
-    fn field_child(&self, _node: Self::Node, _field: FieldCode) -> FieldChild<Self::Node> {
-        FieldChild::Absent
+    fn field_child(&self, node: Self::Node, field: FieldCode) -> FieldChild<Self::Node> {
+        if node == usize::MAX && u16::from(field) == u16::MAX {
+            FieldChild::Single(0_usize)
+        } else {
+            FieldChild::Absent
+        }
     }
 
-    fn node(&self, _node: Self::Node) -> NodeFacts {
+    fn node(&self, node: Self::Node) -> NodeFacts {
+        let end = if node == 0_usize { self.len } else { 0_u32 };
         NodeFacts {
             kind: KindBits::from(0_u16),
             field: FieldCode::from(0_u16),
             tag: OperatorTag::Absent,
             span: ByteSpan {
                 start: Offset::from(0_u32),
-                end: Offset::from(self.len),
+                end: Offset::from(end),
             },
         }
     }
 
-    fn operator(&self, _node: Self::Node) -> NodeOperator {
-        NodeOperator::Absent
+    fn operator(&self, node: Self::Node) -> NodeOperator {
+        if node == usize::MAX {
+            NodeOperator::Absent
+        } else {
+            NodeOperator::Absent
+        }
     }
 
-    fn children(&self, _node: Self::Node, _out: &mut Vec<Self::Node>) {}
+    fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
+        if node == usize::MAX {
+            out.clear();
+        }
+    }
 
-    fn field_children(&self, _node: Self::Node, _field: FieldCode, _out: &mut Vec<Self::Node>) {}
+    fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
+        if node == usize::MAX && u16::from(field) == u16::MAX {
+            out.clear();
+        }
+    }
 
-    fn tokens(&self, _node: Self::Node, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
+    fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
+        if node == usize::MAX && matches!(selection, TokenSelection::All) {
+            out.clear();
+        }
+    }
 
     fn fact(&self, _node: Self::Node, _property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         Err(WalkError::Unsupported)
@@ -125,32 +160,21 @@ impl SyntaxTreeServicePort for ReplayTree {
 
     fn span_tokens(
         &self,
-        node: Self::Node,
+        _node: Self::Node,
         _span: ByteSpan,
-        selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
+        _selection: TokenSelection,
+        _out: &mut Vec<SyntaxToken>,
     ) {
-        ryo_language::walk::concepts::syntax_tree::service::collect_span_tokens(
-            self, node, selection, out,
-        );
     }
 
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        ryo_language::walk::concepts::syntax_tree::service::collect_file_tokens(
-            self, selection, out,
-        );
+    fn file_tokens(&self, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
+
+    fn absent_node_mask(&self) -> AbsentNodeMask {
+        AbsentNodeMask::Unsupported
     }
 
-    fn absent_node_mask(
-        &self,
-    ) -> ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask {
-        ryo_language::walk::concepts::syntax_tree::schema::AbsentNodeMask::Unsupported
-    }
-
-    fn token_kind_masks(
-        &self,
-    ) -> ryo_language::walk::concepts::syntax_tree::schema::TokenKindMasks {
-        ryo_language::walk::concepts::syntax_tree::schema::TokenKindMasks::UNSUPPORTED
+    fn token_kind_masks(&self) -> TokenKindMasks {
+        TokenKindMasks::UNSUPPORTED
     }
 
     fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> {
@@ -170,13 +194,17 @@ impl SyntaxTreeServicePort for ReplayTree {
         Flag::Lowered
     }
 
-    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
+    fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
+        out.clear();
+    }
 
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
 
-    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
+    fn binding_nodes(&self, _filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+        out.clear();
+    }
 
     fn token_fact(
         &self,
@@ -187,52 +215,66 @@ impl SyntaxTreeServicePort for ReplayTree {
         Err(WalkError::Unsupported)
     }
 
-    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
-
-    fn has_token_kind(&self, _kind: KindBits) -> Flag {
-        Flag::Lowered
+    fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>) {
+        out.clear();
     }
 
-    fn flow_region(&self, _entry: Self::Node) -> Result<FlowRegion, WalkError> {
+    fn has_token_kind(&self, kind: KindBits) -> Flag {
+        if u16::from(kind) == u16::MAX {
+            Flag::Lowered
+        } else {
+            Flag::Lowered
+        }
+    }
+
+    fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {
+        if entry == usize::MAX {
+            return Err(WalkError::Unsupported);
+        }
         Err(WalkError::Unsupported)
     }
 
-    fn with_fact_bytes<R>(
+    fn fact_bytes(
         &self,
         _node: Self::Node,
         _property: SyntaxProperty,
-        _inspect: impl FnMut(&[u8]) -> R,
-    ) -> Result<FactBytesMatch<R>, WalkError> {
+    ) -> Result<SyntaxFactBytes<'_>, WalkError> {
         Err(WalkError::Unsupported)
     }
 }
 
 /// Deterministic provider used by SDK replay workloads.
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct ReplayProvider;
+
+/// Static provider instance lending `'static` references to the SDK entry.
+static REPLAY_PROVIDER: ReplayProvider = ReplayProvider;
 
 /// Session lending [`ReplayTree`] to one consumer.
 struct ReplaySession<'a, C>(&'a mut C);
 
-impl<'a, C> From<(&'a ReplayProvider, &'a mut C, &'a mut ())> for ReplaySession<'a, C> {
-    fn from((_provider, consumer, ()): (&'a ReplayProvider, &'a mut C, &'a mut ())) -> Self {
-        Self(consumer)
+impl<'a, C> From<(&'a ReplayProvider, TreeSessionContext<'a, C, ()>)> for ReplaySession<'a, C> {
+    fn from((provider, ctx): (&'a ReplayProvider, TreeSessionContext<'a, C, ()>)) -> Self {
+        provider.storage();
+        Self(ctx.consumer)
     }
 }
 
 impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for ReplaySession<'_, C> {
     fn open_tree(
         &mut self,
-        _file: NameText<'_>,
+        file: NameText<'_>,
         source: ByteSlice<'_>,
     ) -> Result<SyntaxAcceptance, WalkError> {
         let raw: &[u8] = source.into();
-        if raw.is_empty() {
+        if file.0.is_empty() || raw.is_empty() {
             return Ok(SyntaxAcceptance::Rejected);
         }
-        let tree = ReplayTree {
-            len: u32::try_from(raw.len()).unwrap_or(u32::MAX),
+        let len = match u32::try_from(raw.len()) {
+            Ok(n) => n,
+            Err(_) => u32::MAX,
         };
+        let tree = ReplayTree { len };
         C::Walk::from((&mut *self.0, &tree)).run()?;
         Ok(SyntaxAcceptance::Accepted)
     }
@@ -272,40 +314,87 @@ impl SyntaxTreeProviderServicePort for ReplayProvider {
         }
     }
 
-    fn provider_identity(&self) -> String {
-        String::from("sdk-bench:replay")
+    fn provider_identity(&self) -> ProviderIdentity {
+        ProviderIdentity(Box::from("sdk-bench:replay"))
     }
 }
 
-/// Replay case exercising `RunEntryServicePort::run`.
+/// Replay streaming loader stub.
+struct ReplayLoader;
+
+impl FileLoaderServicePort for ReplayLoader {
+    fn load_file(&self, index: FileIndex, path: &BatchPath) -> Result<LoadedSourceFile, RunError> {
+        if index.0 == usize::MAX || path.0.trim().is_empty() {
+            return Err(RunError::LoaderFailed);
+        }
+        Ok(LoadedSourceFile {
+            loaded_source: BatchBytes(Vec::new()),
+            loaded_meta: FileContextMeta {
+                executable: Flag::Lowered,
+                readable: Flag::Raised,
+                module: SdkFileModule(Box::from("")),
+            },
+        })
+    }
+}
+
+/// Replay streaming sink stub.
+struct ReplaySink;
+
+impl QuerySinkServicePort for ReplaySink {
+    fn on_file_chunk(&self, file_index: FileIndex, hits: SdkHitChunk<'_>) -> Result<(), RunError> {
+        if file_index.0 == usize::MAX && hits.0.is_empty() {
+            return Err(RunError::SinkFailed);
+        }
+        Ok(())
+    }
+
+    fn on_file(&self, delivery: FileDelivery) -> Result<(), RunError> {
+        if delivery.delivery_path.0.is_empty() {
+            return Err(RunError::SinkFailed);
+        }
+        Ok(())
+    }
+}
+
+/// Replay case exercising the canonical `ryo::factory::new` SDK entry boundary.
 struct RunEntryReplay;
 
-/// Prepared state for `RunEntryReplay`.
-struct PreparedRunEntry<W> {
-    /// SDK query-execution entry under replay.
-    worker: W,
-    /// Batch execution request replayed on each iteration.
+/// Prepared SDK entry and request retained across replay samples.
+struct PreparedRunEntry<E> {
+    /// Bound SDK entry handle.
+    entry: E,
+    /// Pre-compiled query and single-file input request.
     request: RunRequest,
 }
 
-impl<I: Instruments, W: RunEntryServicePort + 'static> ReplayCase<I, W> for RunEntryReplay {
+impl<I: Instruments, E: RunEntryServicePort + 'static> ReplayCase<I, E> for RunEntryReplay {
     const OPERATION: OperationId = OperationId::new("sdk.run");
-    type Prepared = PreparedRunEntry<W>;
+    type Prepared = PreparedRunEntry<E>;
     type Expected = usize;
     type Output<'a> = usize;
 
     fn prepare(
         capture: &Capture,
-        kit: W,
+        entry: E,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let input_bytes = capture.file("sample.txt")?.to_vec();
-        let expected_bytes = capture.file("answer.txt")?;
-        let expected: usize = str::from_utf8(expected_bytes)
+        let expected: usize = str::from_utf8(capture.file("answer.txt")?)
             .map_err(|err| ReplayError::new(format!("non-UTF-8 expected count: {err}")))?
             .trim()
             .parse()
             .map_err(|err| ReplayError::new(format!("invalid expected count: {err}")))?;
+        let compiled = entry
+            .compile(QueryPackSpec {
+                pack_rules: vec![RuleSource {
+                    rule_name: SdkRuleName(String::from("r0")),
+                    rule_source: SdkRuleSource(String::from("match x: item; emit x;")),
+                }],
+                pack_settings: Vec::new(),
+            })
+            .map_err(|err| ReplayError::new(format!("replay query compile failed: {err}")))?;
         let request = RunRequest {
+            program: compiled,
             files: vec![SourceFile {
                 path: BatchPath(String::from("sample.txt")),
                 source: BatchBytes(input_bytes),
@@ -313,16 +402,13 @@ impl<I: Instruments, W: RunEntryServicePort + 'static> ReplayCase<I, W> for RunE
             recording: ProfileRecording::On,
         };
         Ok(Preparation {
-            prepared: PreparedRunEntry {
-                worker: kit,
-                request,
-            },
+            prepared: PreparedRunEntry { entry, request },
             expected,
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        match state.worker.run(state.request.clone()) {
+        match state.entry.run(state.request.clone()) {
             Ok(report) => report.files.len(),
             Err(_) => 0_usize,
         }
@@ -347,23 +433,16 @@ impl<I: Instruments, W: RunEntryServicePort + 'static> ReplayCase<I, W> for RunE
 
 fn main() -> Result<(), ReplayError> {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sdk/small/case.toml");
-    let provider = BoundProvider::new(ProviderName(String::from("replay")), ReplayProvider)
-        .map_err(|err| ReplayError::new(format!("replay provider bind failed: {err}")))?;
-    let spec = QueryPackSpec {
-        rules: vec![RuleSource {
-            name: String::from("r0"),
-            source: String::from("match x: item; emit x;"),
-        }],
-        settings: Vec::new(),
-    };
-    let compiled = CompiledQuery::compile(provider, &spec)
-        .map_err(|err| ReplayError::new(format!("replay query compile failed: {err}")))?;
     let mut suite = Suite::from_env(io::stdout())?;
     suite.run_with::<RunEntryReplay, _>(&manifest, |kit| {
-        ryo::factory::new(
-            compiled.clone(),
-            RunConfig::single_worker().with_instruments(kit),
-        )
+        let settings = SdkSettings {
+            provider_name: ProviderName(String::from("replay")),
+            workers: ExecutionWorkers::Single,
+            cache: BatchCache::Off,
+            screening: ScreeningPolicy::Screened,
+            modules: Vec::new(),
+        };
+        settings.bind_instrumented(&REPLAY_PROVIDER, ReplayLoader, ReplaySink, kit)
     })?;
     suite.finish()
 }

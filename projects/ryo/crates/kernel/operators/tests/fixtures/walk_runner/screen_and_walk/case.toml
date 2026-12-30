@@ -40,6 +40,12 @@ calls = 1
 counts = {}
 
 [[points]]
+operation = "operators.walk_runner"
+point = "walk_runner.tree_reader"
+calls = 1
+counts = {}
+
+[[points]]
 operation = "operators.walk_runner.walk_pass"
 point = "ryo_operators::walk_runner::concepts::walk_pass::service"
 calls = 2

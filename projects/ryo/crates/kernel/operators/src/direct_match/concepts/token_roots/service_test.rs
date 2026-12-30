@@ -1,15 +1,22 @@
 //! Unit proofs for `TokenRootsService`.
 
 use super::factory;
+use super::interface::TokenRootsServicePort;
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
+use crate::direct_match::concepts::vm_fused::schema::ChunkPrefilter;
 use instrumentation::Off;
-use ryo_language::Flag;
+use ryo_language::KindBits;
+use ryo_plan::pattern_plan::types::{
+    CaptureMode, EmissionPolicy, LineSpatialFilter, MatchClause, MatchElement, MatchExtent,
+    MatchPlan, StructuralMatch, StructuralTest,
+};
 use ryo_relations::description::types::{
     BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
+use ryo_ryoql::query_tokens::types::WordText;
 
 const fn test_caps() -> ProviderCapabilities {
     ProviderCapabilities {
@@ -25,30 +32,59 @@ const fn test_caps() -> ProviderCapabilities {
     }
 }
 
+fn check(subject: &impl TokenRootsServicePort) {
+    let mut scratch = subject.new_scratch();
+    subject.reset_file(&mut scratch);
+}
+
 #[test]
 fn token_roots_service_initializes_empty_program_cleanly() {
-    let _service = factory::new(Off);
+    let service = factory::new(Off);
+    check(&service);
     let comp = compiler::factory::new(Off);
     let program = comp
         .compile_with_capabilities(&[], test_caps(), &[])
         .expect("empty program compiles");
     assert!(program.body.node_token_dispatch.is_empty());
-    assert_eq!(
-        program.body.node_any_token_dispatch.is_empty(),
-        Flag::Raised
+    assert!(program.body.node_any_token_dispatch.exact.map.is_empty());
+    assert!(program.body.node_any_token_dispatch.regex_chunks.is_empty());
+    assert!(
+        program
+            .body
+            .node_any_token_dispatch
+            .min_len
+            .entries
+            .is_empty()
     );
+    assert!(
+        program
+            .body
+            .node_any_token_dispatch
+            .exclude_prefixes
+            .entries
+            .is_empty()
+    );
+    assert!(
+        program
+            .body
+            .node_any_token_dispatch
+            .exact_line
+            .map
+            .is_empty()
+    );
+    assert!(
+        program
+            .body
+            .node_any_token_dispatch
+            .owner_kind
+            .map
+            .is_empty()
+    );
+    assert!(program.body.node_any_token_dispatch.kind_only.is_empty());
 }
 
 #[test]
 fn fused_bucket_preserves_unicode_case_fold_kelvin_and_long_s() {
-    use crate::direct_match::concepts::vm_ir::trie::ChunkPrefilter;
-    use ryo_language::KindBits;
-    use ryo_plan::pattern_plan::types::{
-        CaptureMode, EmissionPolicy, LineSpatialFilter, MatchClause, MatchElement, MatchExtent,
-        MatchPlan, StructuralMatch, StructuralTest,
-    };
-    use ryo_ryoql::query_tokens::types::WordText;
-
     let make_plan = |pat: &str| MatchPlan {
         first: MatchClause {
             root: StructuralMatch {
@@ -98,9 +134,9 @@ fn fused_bucket_preserves_unicode_case_fold_kelvin_and_long_s() {
         chunks.iter().any(|chunk| {
             let pre_ok = match &chunk.prefilter {
                 ChunkPrefilter::None => true,
-                ChunkPrefilter::AsciiCaseInsensitive(ac) => ac.is_match(hay) == Flag::Raised,
+                ChunkPrefilter::AsciiCaseInsensitive(ac) => ac.0.is_match(hay),
             };
-            pre_ok && chunk.set.is_match(hay) == Flag::Raised
+            pre_ok && chunk.set.0.is_match(hay)
         })
     };
     assert!(

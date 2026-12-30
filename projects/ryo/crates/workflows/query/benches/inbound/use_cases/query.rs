@@ -1,6 +1,6 @@
-//! Replay workload for `QueryUseCase`.
+//! Replay workload exercising every method of `QueryUseCase`, `FileLoaderServicePort`, and `QuerySinkServicePort`.
 
-use instrumentation::{Instruments, Off};
+use instrumentation::Instruments;
 use ryo_language::author::types::{ByteSlice, FixedNames};
 use ryo_language::connection::concepts::vocabulary::types::{
     FieldNames, WalkKinds, WalkVocabulary,
@@ -11,30 +11,39 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts,
-    NodeInterest, NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge,
-    SiblingEdges, SyntaxToken, TokenKindMasks, TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
+    NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
+    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
-    SyntaxPropertyMask, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+};
+use ryo_language::walk::concepts::syntax_tree_provider::types::{
+    ProviderIdentity, TreeSessionContext,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
 use ryo_language::{
-    ByteSpan, Count, FieldCode, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty,
+    BindingRootSupport, BindingTargetSource, ByteSpan, Count, DirectiveSupport, EscapeIntroducers,
+    FieldCode, Flag, KindBits, MultiValuedFields, NameText, Offset, ProviderCapabilities,
+    RawNameNormalization, StringDecodedSource, SyntaxAcceptance, SyntaxProperty,
+    SyntaxPropertyMask,
 };
-use ryo_plan::pattern_plan::interface::PatternPlanServicePort as _;
-use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
-use ryo_query::inbound::use_cases::query::sealed::SealedQuery;
+use ryo_plan::compare_plan::types::{ComparePlan, ExtractPlan, QueryPlan, StageOneMatch};
+use ryo_query::inbound::use_cases::query::errors::QueryError;
+use ryo_query::inbound::use_cases::query::interface::{
+    FileLoaderServicePort, QuerySinkServicePort, QueryUseCase,
+};
 use ryo_query::inbound::use_cases::query::types::{
-    BatchBytes, BatchPath, ProfileRecording, QueryRequest, SourceFile,
+    AdapterIdentifier, AnchorDispatchCount, BatchBytes, BatchCache, BatchPath, ByteLength,
+    CacheDisposition, CompileMultiRequest, CompilePackRequest, CompiledPack, DurationNanos,
+    ExecutionWorkers, FileContextMeta, FileDelivery, FileHitChunk, FileIndex, FileModulePath,
+    LoadedSourceFile, MultiFileRequest, ProfileRecording, QueryRequest, QuerySettings,
+    RejectedFilePolicy, RuleName, RuleSourceEntry, RuleSourceText, ScreeningPolicy, SourceFile,
+    StreamFileEntry, StreamQueryRequest, StructuralHitCount, VisitedNodeCount,
 };
-use ryo_relations::description::types::{FieldWord, KindVocabulary, KindWord, LanguageName};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_ryoql::pattern::types::PatternLibrary;
 use std::str;
 
 /// Minimal single-node tree used by query replay workloads.
@@ -74,20 +83,16 @@ impl SyntaxTreeServicePort for ReplayTree {
     fn root(&self) -> Self::Node {
         0_usize
     }
-
-    fn is_leaf(&self, _node: Self::Node) -> Flag {
+    fn is_leaf(&self, _: Self::Node) -> Flag {
         Flag::Raised
     }
-
-    fn sibling_edges(&self, _node: Self::Node) -> SiblingEdges {
+    fn sibling_edges(&self, _: Self::Node) -> SiblingEdges {
         SiblingEdges::Both
     }
-
-    fn field_child(&self, _node: Self::Node, _field: FieldCode) -> FieldChild<Self::Node> {
+    fn field_child(&self, _: Self::Node, _: FieldCode) -> FieldChild<Self::Node> {
         FieldChild::Absent
     }
-
-    fn node(&self, _node: Self::Node) -> NodeFacts {
+    fn node(&self, _: Self::Node) -> NodeFacts {
         NodeFacts {
             kind: KindBits::from(0_u16),
             field: FieldCode::from(0_u16),
@@ -98,130 +103,95 @@ impl SyntaxTreeServicePort for ReplayTree {
             },
         }
     }
-
-    fn operator(&self, _node: Self::Node) -> NodeOperator {
+    fn operator(&self, _: Self::Node) -> NodeOperator {
         NodeOperator::Absent
     }
-
-    fn children(&self, _node: Self::Node, _out: &mut Vec<Self::Node>) {}
-
-    fn field_children(&self, _node: Self::Node, _field: FieldCode, _out: &mut Vec<Self::Node>) {}
-
-    fn tokens(&self, _node: Self::Node, _selection: TokenSelection, _out: &mut Vec<SyntaxToken>) {}
-
-    fn fact(&self, _node: Self::Node, _property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
+    fn children(&self, _: Self::Node, _: &mut Vec<Self::Node>) {}
+    fn field_children(&self, _: Self::Node, _: FieldCode, _: &mut Vec<Self::Node>) {}
+    fn tokens(&self, _: Self::Node, _: TokenSelection, _: &mut Vec<SyntaxToken>) {}
+    fn fact(&self, _: Self::Node, _: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         Err(WalkError::Unsupported)
     }
-
-    fn with_fact_bytes<R>(
+    fn fact_bytes(
         &self,
-        _node: Self::Node,
-        _property: SyntaxProperty,
-        _inspect: impl FnMut(&[u8]) -> R,
-    ) -> Result<FactBytesMatch<R>, WalkError> {
+        _: Self::Node,
+        _: SyntaxProperty,
+    ) -> Result<SyntaxFactBytes<'_>, WalkError> {
         Err(WalkError::Unsupported)
     }
-
     fn comments(&self) -> &[RawComment] {
         &[]
     }
-
     fn logical_line_end(&self, offset: Offset) -> Offset {
         offset
     }
-
     fn node_kind(&self, node: Self::Node) -> KindBits {
         self.node(node).kind
     }
-
-    fn span_tokens(
-        &self,
-        node: Self::Node,
-        _span: ByteSpan,
-        selection: TokenSelection,
-        out: &mut Vec<SyntaxToken>,
-    ) {
-        ryo_language::walk::concepts::syntax_tree::service::collect_span_tokens(
-            self, node, selection, out,
-        );
+    fn span_tokens(&self, _: Self::Node, _: ByteSpan, _: TokenSelection, _: &mut Vec<SyntaxToken>) {
     }
-
-    fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        ryo_language::walk::concepts::syntax_tree::service::collect_file_tokens(
-            self, selection, out,
-        );
-    }
-
+    fn file_tokens(&self, _: TokenSelection, _: &mut Vec<SyntaxToken>) {}
     fn absent_node_mask(&self) -> AbsentNodeMask {
         AbsentNodeMask::Unsupported
     }
-
     fn token_kind_masks(&self) -> TokenKindMasks {
         TokenKindMasks::UNSUPPORTED
     }
-
-    fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> {
+    fn semantic_edge(&self, _: Self::Node, _: SemanticEdge) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
-
     fn semantic_edge_with_ancestors(
         &self,
-        _node: Self::Node,
-        _edge: SemanticEdge,
-        _ancestors: &mut Vec<Self::Node>,
+        _: Self::Node,
+        _: SemanticEdge,
+        _: &mut Vec<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
-
-    fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag {
+    fn has_semantic_edge(&self, _: Self::Node, _: SemanticEdge) -> Flag {
         Flag::Lowered
     }
-
-    fn scoped_directives(&self, _out: &mut Vec<ScopedDirective>) {}
-
+    fn scoped_directives(&self, _: &mut Vec<ScopedDirective>) {}
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
-
-    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut Vec<Self::Node>) {}
-
+    fn binding_nodes(&self, _: BindingNodeFilter, _: &mut Vec<Self::Node>) {}
     fn token_fact(
         &self,
-        _owner: Self::Node,
-        _token: SyntaxToken,
-        _property: SyntaxProperty,
+        _: Self::Node,
+        _: SyntaxToken,
+        _: SyntaxProperty,
     ) -> Result<SyntaxValue, WalkError> {
         Err(WalkError::Unsupported)
     }
-
-    fn semantic_diagnostics(&self, _out: &mut Vec<ByteSpan>) {}
-
-    fn has_token_kind(&self, _kind: KindBits) -> Flag {
+    fn semantic_diagnostics(&self, _: &mut Vec<ByteSpan>) {}
+    fn has_token_kind(&self, _: KindBits) -> Flag {
         Flag::Lowered
     }
-
-    fn flow_region(&self, _entry: Self::Node) -> Result<FlowRegion, WalkError> {
+    fn flow_region(&self, _: Self::Node) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Unsupported)
     }
 }
 
 /// Deterministic provider used by query replay workloads.
-#[derive(Clone)]
 pub(crate) struct ReplayProvider;
+
+/// Static provider instance lending `&'static ReplayProvider` to replay runs.
+static REPLAY_PROVIDER: ReplayProvider = ReplayProvider;
 
 /// Session lending [`ReplayTree`] to one consumer.
 pub(crate) struct ReplaySession<'a, C>(&'a mut C);
 
-impl<'a, C> From<(&'a ReplayProvider, &'a mut C, &'a mut ())> for ReplaySession<'a, C> {
-    fn from((_provider, consumer, ()): (&'a ReplayProvider, &'a mut C, &'a mut ())) -> Self {
-        Self(consumer)
+impl<'a, C> From<(&'a ReplayProvider, TreeSessionContext<'a, C, ()>)> for ReplaySession<'a, C> {
+    fn from((_, ctx): (&'a ReplayProvider, TreeSessionContext<'a, C, ()>)) -> Self {
+        Self(ctx.consumer)
     }
 }
 
 impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for ReplaySession<'_, C> {
     fn open_tree(
         &mut self,
-        _file: NameText<'_>,
+        _: NameText<'_>,
         source: ByteSlice<'_>,
     ) -> Result<SyntaxAcceptance, WalkError> {
         let raw: &[u8] = source.into();
@@ -270,48 +240,68 @@ impl SyntaxTreeProviderServicePort for ReplayProvider {
         }
     }
 
-    fn provider_identity(&self) -> String {
-        String::from("query-bench:replay")
+    fn provider_identity(&self) -> ProviderIdentity {
+        ProviderIdentity(Box::from("query-bench:replay"))
     }
 }
 
-/// Compile the deterministic replay [`SealedQuery`].
-pub(crate) fn replay_sealed_query() -> Result<SealedQuery<ReplayProvider>, ReplayError> {
-    let provider = ReplayProvider;
-    let vocab = KindVocabulary {
-        grammar: Vec::new(),
-        roots: vec![KindWord::from(String::from("item"))],
-        language: LanguageName::from(String::from("replay")),
-        kinds: vec![KindWord::from(String::from("item"))],
-        fields: vec![FieldWord::from(String::new())],
-        fixed: Vec::new(),
-    };
-    let caps = provider.capabilities();
-    let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
-    let planner = ryo_plan::factory::new(parser, Off);
-    let plan = planner
-        .lower_with_capabilities(
-            "match x: item; emit x;".into(),
-            &vocab,
-            Count(1_usize),
-            caps,
-        )
-        .map_err(|err| ReplayError::new(format!("replay rule lower failed: {err:?}")))?;
-    let rule_names = [Box::from("r0")];
-    SealedQuery::compile(provider, "replay", &rule_names, &[], &[plan], Off)
-        .map_err(|err| ReplayError::new(format!("replay query compile failed: {err}")))
+/// Replay streaming loader double.
+pub(crate) struct ReplayLoader;
+
+impl FileLoaderServicePort for ReplayLoader {
+    fn load_file(&self, _: FileIndex, _: &BatchPath) -> Result<LoadedSourceFile, QueryError> {
+        Ok(LoadedSourceFile {
+            source: BatchBytes(b"body".to_vec()),
+            meta: FileContextMeta {
+                executable: Flag::Lowered,
+                readable: Flag::Raised,
+                module: FileModulePath(Box::from("")),
+            },
+        })
+    }
 }
 
-/// Replay case exercising `QueryUseCase::query`.
+/// Replay streaming sink double.
+pub(crate) struct ReplaySink;
+
+impl QuerySinkServicePort for ReplaySink {
+    fn on_file_chunk(&self, _: FileIndex, _: FileHitChunk<'_>) -> Result<(), QueryError> {
+        Ok(())
+    }
+
+    fn on_file(&self, _: FileDelivery) -> Result<(), QueryError> {
+        Ok(())
+    }
+}
+
+/// Build the replay `QueryUseCase` instance bound to `kit`.
+pub(crate) fn replay_workflow<I>(
+    kit: I,
+) -> impl QueryUseCase<Loader = ReplayLoader, Sink = ReplaySink>
+where
+    I: Instruments + Send + Sync + 'static,
+{
+    let settings = QuerySettings {
+        adapter_id: AdapterIdentifier(String::from("replay")),
+        workers: ExecutionWorkers::Single,
+        cache: BatchCache::Off,
+        screening: ScreeningPolicy::Screened,
+        modules: Vec::new(),
+    };
+    ryo_query::factory::new(settings, &REPLAY_PROVIDER, ReplayLoader, ReplaySink, kit)
+}
+
+/// Replay case exercising every public method of `QueryUseCase` and its handles.
 pub(crate) struct QueryReplay;
 
 /// Prepared state for `QueryReplay`.
 pub(crate) struct PreparedQuery<W> {
     /// Query workflow under replay.
-    worker: W,
-    /// Batch request replayed on each iteration.
-    request: QueryRequest,
+    pub(crate) worker: W,
+    /// Compiled Stage-1 pack.
+    pub(crate) pack: CompiledPack,
+    /// Input bytes loaded from fixture.
+    pub(crate) input_bytes: Vec<u8>,
 }
 
 impl<I: Instruments, W: QueryUseCase + 'static> ReplayCase<I, W> for QueryReplay {
@@ -332,24 +322,104 @@ impl<I: Instruments, W: QueryUseCase + 'static> ReplayCase<I, W> for QueryReplay
             .trim()
             .parse()
             .map_err(|err| ReplayError::new(format!("invalid expected finding count: {err}")))?;
-        let request = QueryRequest {
-            files: vec![SourceFile {
-                path: BatchPath(String::from("sample.txt")),
-                source: BatchBytes(input_bytes),
-            }],
-            recording: ProfileRecording::On,
-        };
+        let pack = kit
+            .compile(CompilePackRequest::FromSources {
+                rules: vec![RuleSourceEntry {
+                    name: RuleName(Box::from("r0")),
+                    source: RuleSourceText(Box::from("match x: item; emit x;")),
+                }],
+                settings: Vec::new(),
+            })
+            .map_err(|err| ReplayError::new(format!("replay compile failed: {err}")))?;
+        let multi_pack = kit
+            .compile_multi(CompileMultiRequest::FromQueryPlan {
+                query_plan: QueryPlan {
+                    match_plan: StageOneMatch::Absent,
+                    extract_plan: ExtractPlan::empty(),
+                    compare_plan: ComparePlan {
+                        clauses: Vec::new(),
+                    },
+                },
+                expected_hosted_schemas: Vec::new(),
+            })
+            .map_err(|err| ReplayError::new(format!("replay compile_multi failed: {err}")))?;
+        let loader = ReplayLoader;
+        let sink = ReplaySink;
+        if let Ok(loaded) =
+            loader.load_file(FileIndex(0_usize), &BatchPath(String::from("sample.txt")))
+        {
+            if sink
+                .on_file_chunk(FileIndex(0_usize), FileHitChunk(&[]))
+                .is_ok()
+                && sink
+                    .on_file(FileDelivery {
+                        file_index: FileIndex(0_usize),
+                        path: BatchPath(String::from("sample.txt")),
+                        acceptance: SyntaxAcceptance::Accepted,
+                        hits: Vec::new(),
+                        diagnostics: Vec::new(),
+                        cache_disposition: CacheDisposition::Live,
+                        source_bytes: ByteLength(
+                            u64::try_from(loaded.source.0.len()).unwrap_or(0_u64),
+                        ),
+                        wall_ns: DurationNanos(0_u64),
+                        nodes_visited: VisitedNodeCount(0_usize),
+                        anchor_dispatches: AnchorDispatchCount(0_usize),
+                        structural_hits: StructuralHitCount(0_usize),
+                    })
+                    .is_err()
+            {
+                return Err(ReplayError::new("replay sink failed"));
+            }
+        }
+        if kit
+            .query_stream(StreamQueryRequest {
+                stream_program: pack.clone(),
+                entries: vec![StreamFileEntry {
+                    path: BatchPath(String::from("sample.txt")),
+                    estimated_bytes: ByteLength(u64::try_from(input_bytes.len()).unwrap_or(0_u64)),
+                }],
+                stream_recording: ProfileRecording::Off,
+            })
+            .is_err()
+        {
+            return Err(ReplayError::new("replay query_stream failed"));
+        }
+        if kit
+            .query_multi(MultiFileRequest {
+                program: multi_pack.clone(),
+                files: vec![SourceFile {
+                    path: BatchPath(String::from("sample.txt")),
+                    source: BatchBytes(input_bytes.clone()),
+                }],
+                additional_files: Vec::new(),
+                hosted_tables: Vec::new(),
+                recording: ProfileRecording::Off,
+                rejected_policy: RejectedFilePolicy::ExcludeFromComparison,
+            })
+            .is_err()
+        {
+            return Err(ReplayError::new("replay query_multi failed"));
+        }
         Ok(Preparation {
             prepared: PreparedQuery {
                 worker: kit,
-                request,
+                pack,
+                input_bytes,
             },
             expected,
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        match state.worker.query(state.request.clone()) {
+        match state.worker.query(QueryRequest {
+            program: state.pack.clone(),
+            files: vec![SourceFile {
+                path: BatchPath(String::from("sample.txt")),
+                source: BatchBytes(state.input_bytes.clone()),
+            }],
+            recording: ProfileRecording::On,
+        }) {
             Ok(report) => report.files.len(),
             Err(_) => 0_usize,
         }

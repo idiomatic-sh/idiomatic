@@ -1,7 +1,7 @@
-//! Public SDK-owned failure contract for single-file, parallel/cached, and multi-file query runs.
+//! Public SDK-owned failure contract for single-file, streaming, parallel/cached, and multi-file query runs.
 
 /// Failure emitted by SDK query compilation, validation, and execution resources.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RunError {
     /// The caller submitted an empty file batch (or an empty multi-file request with no hosted tables).
     #[error("query batch must contain at least one source file")]
@@ -9,18 +9,18 @@ pub enum RunError {
     /// A file entry in the batch had a blank path.
     #[error("batch source file path must not be blank")]
     BlankPath,
-    /// A query specification, provider binding, or parameter configuration failed validation.
-    #[error("invalid query specification: {0}")]
-    InvalidSpec(String),
+    /// A query specification, rule entry, parameter name, or provider configuration failed validation.
+    #[error("invalid query specification")]
+    InvalidSpec,
     /// RyoQL query planning, capability validation, or physical compilation rejected the query.
-    #[error("query compilation failed: {0}")]
-    Compile(String),
+    #[error("query compilation failed")]
+    Compile,
     /// A parser, tree, or policy walk failure aborted batch evaluation.
-    #[error("source evaluation failed: {0}")]
-    Walk(String),
+    #[error("source evaluation failed")]
+    Walk,
     /// Warm cache loading, payload validation, or atomic persistence failed.
-    #[error("warm cache failed: {0}")]
-    Cache(String),
+    #[error("warm cache failed")]
+    Cache,
     /// An execution worker panicked while evaluating a source file.
     #[error("execution worker panicked")]
     WorkerPanicked,
@@ -30,7 +30,7 @@ pub enum RunError {
     /// Two extracted or hosted relations declared the same name.
     #[error("duplicate relation name supplied to multi-file comparison")]
     DuplicateRelationName,
-    /// A hosted relation declared a blank/duplicate column name or a row whose width did not match its columns.
+    /// A hosted relation declared a blank/duplicate column name or mismatched row width.
     #[error("hosted relation schema or row width is invalid")]
     InvalidHostedRelation,
     /// A caller-supplied hosted table disagreed with expected schema, column order, cell type, nullability, or span bounds.
@@ -45,8 +45,8 @@ pub enum RunError {
     #[error("duplicate file path supplied to multi-file comparison")]
     DuplicateFilePath,
     /// Stage-2 cross-file comparison evaluation failed.
-    #[error("cross-file comparison failed: {0}")]
-    Compare(String),
+    #[error("cross-file comparison failed")]
+    Compare,
     /// Caller-supplied streaming file loader failed to read a batch file.
     #[error("streaming file loader failed")]
     LoaderFailed,

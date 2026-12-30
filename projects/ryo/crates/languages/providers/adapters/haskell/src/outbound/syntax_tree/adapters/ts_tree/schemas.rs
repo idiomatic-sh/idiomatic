@@ -1,8 +1,8 @@
 //! Pure flat-node helpers, vocabulary projections, operator projection, bounded storage, and comments.
 
-use super::constants::{COMMENTS_RETAIN_CAP, DIAGNOSTICS_RETAIN_CAP};
+use super::constants::EMPTY_TEXT;
 use super::types::{
-    HsFlatNode, HsNode, LeafToken, NodeSlot, SingleMatch, SourceText, TsTreeStorage,
+    FieldNameText, HsNode, HsText, LeafToken, NodeSlot, SingleMatch, SourceText, TsTreeStorage,
 };
 use crate::domain::extras::types::Extra;
 use crate::domain::labels::types::Field;
@@ -13,11 +13,41 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::{FieldChild, KindMask, SiblingEdges};
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
-use ryo_parser::{ParserStorageServicePort as _, SiblingPosition};
+use ryo_parser::{FlatNode, SiblingPosition};
 use ryo_parser_haskell::{
     HaskellField, HaskellFlag, HaskellNodeKind, HaskellParseSummary, HaskellParserStorage,
     HaskellTokenKind, HaskellWhitespacePresence,
 };
+
+/// Wire wrapper around [`HaskellNodeKind`] converting into this provider's [`Node`].
+struct HaskellNodeSchema(HaskellNodeKind);
+
+impl From<HaskellNodeSchema> for Node {
+    #[inline]
+    fn from(schema: HaskellNodeSchema) -> Self {
+        haskell_node_to_node(schema.0)
+    }
+}
+
+/// Wire wrapper around [`HaskellField`] converting into this provider's [`Field`].
+struct HaskellFieldSchema(HaskellField);
+
+impl From<HaskellFieldSchema> for Field {
+    #[inline]
+    fn from(schema: HaskellFieldSchema) -> Self {
+        haskell_field_to_field(schema.0)
+    }
+}
+
+/// Wire wrapper around [`HaskellTokenKind`] converting into this provider's [`Token`].
+struct HaskellTokenSchema(HaskellTokenKind);
+
+impl From<HaskellTokenSchema> for Token {
+    #[inline]
+    fn from(schema: HaskellTokenSchema) -> Self {
+        haskell_token_to_token(schema.0)
+    }
+}
 
 /// Convert a `u32` index or byte offset into `usize` without lossy fallbacks or `as`.
 #[inline]
@@ -41,19 +71,6 @@ pub(super) const fn new_storage() -> TsTreeStorage {
     }
 }
 
-/// Clear and cap all bounded scratch buffers between files so worker RSS stays strictly bounded.
-pub(super) fn reset_storage(storage: &mut TsTreeStorage) {
-    storage.parser.reset_storage();
-    storage.comments.clear();
-    if storage.comments.capacity() > COMMENTS_RETAIN_CAP {
-        storage.comments.shrink_to(COMMENTS_RETAIN_CAP);
-    }
-    storage.diagnostics.clear();
-    if storage.diagnostics.capacity() > DIAGNOSTICS_RETAIN_CAP {
-        storage.diagnostics.shrink_to(DIAGNOSTICS_RETAIN_CAP);
-    }
-}
-
 /// Downgrade a populated worker-local comments buffer to an immutable `'ast` slice.
 #[inline]
 pub(super) fn freeze_comments(buf: &mut Vec<RawComment>) -> &[RawComment] {
@@ -69,9 +86,12 @@ pub(super) fn try_usize_to_u32(value: usize) -> Result<u32, WalkError> {
     }
 }
 
-/// Look up a validated `HsFlatNode` by `HsNode`, failing loudly if corrupted/out-of-bounds.
+/// Look up a validated flat node by `HsNode`, failing loudly if corrupted/out-of-bounds.
 #[inline]
-pub(super) fn require_node(nodes: &[HsFlatNode], node: HsNode) -> HsFlatNode {
+pub(super) fn require_node(
+    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
+    node: HsNode,
+) -> FlatNode<HaskellNodeKind, HaskellField> {
     let idx = u32_to_usize(node.0);
     if let Some(&flat) = nodes.get(idx) {
         return flat;
@@ -87,13 +107,13 @@ pub(super) fn require_node(nodes: &[HsFlatNode], node: HsNode) -> HsFlatNode {
 /// Vocabulary `KindBits` for a standalone [`HaskellNodeKind`].
 #[inline]
 pub(super) fn flat_kind_bits(kind: HaskellNodeKind) -> KindBits {
-    syntax_types::kind_bits(Kind::Node(haskell_node_to_node(kind)))
+    syntax_types::kind_bits(Kind::Node(Node::from(HaskellNodeSchema(kind))))
 }
 
 /// Convert a standalone [`HaskellField`] to its Ryo [`FieldCode`].
 #[inline]
 pub(super) fn flat_field_code(field: HaskellField) -> FieldCode {
-    FieldCode::from(haskell_field_to_field(field))
+    FieldCode::from(Field::from(HaskellFieldSchema(field)))
 }
 
 /// Map a [`SiblingPosition`] directly to [`SiblingEdges`].
@@ -113,15 +133,15 @@ pub(super) fn build_token_mask(summary: HaskellParseSummary) -> KindMask {
     if summary.whitespace == HaskellWhitespacePresence::Present {
         mask.extend([syntax_types::kind_bits(Kind::Extra(Extra::Whitespace))]);
     }
-    let mut remaining = summary.tokens.bits();
+    let mut remaining = u128::from(summary.tokens);
     while remaining != 0_u128 {
         let shift = remaining.trailing_zeros();
         if let Ok(idx) = usize::try_from(shift)
             && let Some(&hs_tok) = HaskellTokenKind::ALL.get(idx)
         {
-            mask.extend([syntax_types::kind_bits(Kind::Token(
-                haskell_token_to_token(hs_tok),
-            ))]);
+            mask.extend([syntax_types::kind_bits(Kind::Token(Token::from(
+                HaskellTokenSchema(hs_tok),
+            )))]);
         }
         remaining &= remaining - 1_u128;
     }
@@ -175,7 +195,7 @@ pub(super) fn leaf_token(kind: HaskellNodeKind) -> LeafToken {
 
 /// Half-open UTF-8 byte span of `flat`.
 #[inline]
-pub(super) fn flat_span(flat: HsFlatNode) -> ByteSpan {
+pub(super) fn flat_span(flat: FlatNode<HaskellNodeKind, HaskellField>) -> ByteSpan {
     ByteSpan {
         start: Offset(u32::from(flat.start())),
         end: Offset(u32::from(flat.end())),
@@ -184,32 +204,45 @@ pub(super) fn flat_span(flat: HsFlatNode) -> ByteSpan {
 
 /// Half-open UTF-8 byte span of `node`.
 #[inline]
-pub(super) fn node_span(nodes: &[HsFlatNode], node: HsNode) -> ByteSpan {
+pub(super) fn node_span(
+    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
+    node: HsNode,
+) -> ByteSpan {
     flat_span(require_node(nodes, node))
 }
 
 /// Borrow the UTF-8 source slice spanned by `flat`.
 #[inline]
-pub(super) fn flat_text(flat: HsFlatNode, source: SourceText<'_>) -> &str {
-    source
+pub(super) fn flat_text<'ast>(
+    flat: FlatNode<HaskellNodeKind, HaskellField>,
+    source: SourceText<'ast>,
+) -> HsText<'ast> {
+    if let Some(slice) = source
         .0
         .get(u32_to_usize(u32::from(flat.start()))..u32_to_usize(u32::from(flat.end())))
-        .unwrap_or("")
+    {
+        HsText(slice)
+    } else {
+        HsText(EMPTY_TEXT)
+    }
 }
 
 /// Borrow the UTF-8 source slice spanned by `node`.
 #[inline]
 pub(super) fn node_text<'ast>(
-    nodes: &[HsFlatNode],
+    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
     node: HsNode,
     source: SourceText<'ast>,
-) -> &'ast str {
+) -> HsText<'ast> {
     flat_text(require_node(nodes, node), source)
 }
 
 /// Look up the first direct child of `parent` regardless of field.
 #[inline]
-pub(super) fn first_child(nodes: &[HsFlatNode], parent: HsNode) -> NodeSlot {
+pub(super) fn first_child(
+    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
+    parent: HsNode,
+) -> NodeSlot {
     let pflat = require_node(nodes, parent);
     let child_idx = parent.0.saturating_add(1_u32);
     if child_idx < u32::from(pflat.subtree_end()) {
@@ -222,7 +255,7 @@ pub(super) fn first_child(nodes: &[HsFlatNode], parent: HsNode) -> NodeSlot {
 /// Look up the first direct child of `parent` carrying typed `field`.
 #[inline]
 pub(super) fn child_by_field(
-    nodes: &[HsFlatNode],
+    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
     parent: HsNode,
     field: HaskellField,
 ) -> NodeSlot {
@@ -243,7 +276,11 @@ pub(super) fn child_by_field(
 
 /// Push all direct AST children of `parent` into `out` in O(children).
 #[inline]
-pub(super) fn push_children(nodes: &[HsFlatNode], parent: HsNode, out: &mut Vec<HsNode>) {
+pub(super) fn push_children(
+    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
+    parent: HsNode,
+    out: &mut Vec<HsNode>,
+) {
     let pflat = require_node(nodes, parent);
     let end = u32::from(pflat.subtree_end());
     let mut idx = parent.0.saturating_add(1_u32);
@@ -259,7 +296,7 @@ pub(super) fn push_children(nodes: &[HsFlatNode], parent: HsNode, out: &mut Vec<
 /// Push all direct AST children of `parent` matching `field` into `out`.
 #[inline]
 pub(super) fn push_field_children(
-    nodes: &[HsFlatNode],
+    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
     parent: HsNode,
     field: FieldCode,
     out: &mut Vec<HsNode>,
@@ -281,7 +318,7 @@ pub(super) fn push_field_children(
 /// Find the unique direct child of `parent` matching `field`.
 #[inline]
 pub(super) fn find_field_child(
-    nodes: &[HsFlatNode],
+    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
     parent: HsNode,
     field: FieldCode,
 ) -> FieldChild<HsNode> {
@@ -674,17 +711,17 @@ pub(super) const fn haskell_token_to_token(tok: HaskellTokenKind) -> Token {
 
 /// Map a standalone [`HaskellNodeKind`] variant to its kebab-case static name for canonical keys.
 #[inline]
-pub(super) fn node_kebab_name(kind: HaskellNodeKind) -> &'static str {
-    haskell_node_to_node(kind).into()
+pub(super) fn node_kebab_name(kind: HaskellNodeKind) -> FieldNameText {
+    FieldNameText(Node::from(HaskellNodeSchema(kind)).into())
 }
 
-/// Map a standalone [`HaskellField`] to its kebab-case static field name (or `""` for `HaskellField::None`).
+/// Map a standalone [`HaskellField`] to its kebab-case static field name (or empty for `HaskellField::None`).
 #[inline]
-pub(super) fn field_kebab_name(field: HaskellField) -> &'static str {
+pub(super) fn field_kebab_name(field: HaskellField) -> FieldNameText {
     if field == HaskellField::None {
-        return "";
+        return FieldNameText(EMPTY_TEXT);
     }
-    haskell_field_to_field(field).into()
+    FieldNameText(Field::from(HaskellFieldSchema(field)).into())
 }
 
 #[cfg(test)]

@@ -1,26 +1,37 @@
 //! Unit tests for shared author value types (`ByteSlice`, `ValidatedSource`, `SourcePath`, `FixedWord`).
 
 use super::concepts::symbol_table::types::SymbolText;
-use super::types::{ByteSlice, FixedWord, InvalidSequences, SourcePath, ValidatedSource};
+use super::types::{ByteSlice, FixedNames, FixedWord, InvalidSequences, SourcePath, ValidatedSpan};
+use crate::connection::interface::ConnectionServicePort;
+use instrumentation::Off;
 use ryo_table::table::types::{ByteSpan, NameText, Offset};
 
 #[test]
 fn fixed_word_and_source_path_round_trip() {
     assert_eq!(
-        u32::from(FixedWord::from_le_bytes(11_u32.to_le_bytes())),
+        u32::from(FixedWord::from(11_u32.to_le_bytes())),
         11_u32,
         "FixedWord little-endian round-trip"
+    );
+    assert_eq!(
+        u32::from(FixedWord::from(42_u32.to_le_bytes())),
+        42_u32,
+        "FixedWord 42 little-endian round-trip"
     );
     let path = SourcePath::from("src/lib.rs");
     assert_eq!(path.as_ref(), "src/lib.rs");
     assert_eq!(<&str>::from(path), "src/lib.rs");
-    assert_eq!(<&[u8]>::from(ByteSlice::EMPTY), &[][..]);
+    let empty = ByteSlice::from(b"".as_slice());
+    assert_eq!(<&[u8]>::from(empty), b"".as_slice());
+    assert_eq!(empty, ByteSlice::from(b"".as_slice()));
+    assert_eq!(FixedNames(Vec::new()).0.len(), 0_usize);
 }
 
 #[test]
 fn validated_source_slices_valid_utf8_and_reports_invalid_sequences() {
+    let connection = crate::factory::new(Off);
     let raw = b"a\xc3\xa9\xffz";
-    let valid = ValidatedSource::from(ByteSlice::from(raw.as_slice()));
+    let valid = connection.validate_source(ByteSlice::from(raw.as_slice()));
     assert_eq!(<&str>::from(&valid), "aé");
     let invalid: Vec<_> = InvalidSequences::from(&valid).collect();
     assert_eq!(invalid, vec![3..4]);
@@ -40,15 +51,54 @@ fn validated_source_slices_valid_utf8_and_reports_invalid_sequences() {
             end: Offset::from(to),
         };
         assert_eq!(
-            SymbolText::from((&valid, span)),
+            SymbolText::from(ValidatedSpan {
+                source: &valid,
+                span,
+            }),
             expected,
             "span {from}..{to}"
         );
     }
 
     let borrowed = ByteSlice::from(&valid);
-    let reused = ValidatedSource::from(borrowed);
+    let reused = connection.validate_source(borrowed);
     assert_eq!(<&str>::from(&reused), <&str>::from(&valid));
     assert_eq!(reused.as_ref(), valid.as_ref());
+    assert_eq!(InvalidSequences::from(&reused).collect::<Vec<_>>(), invalid);
+}
+
+#[test]
+fn validated_source_handles_multi_byte_invalid_runs_and_slice_lookups() {
+    let connection = crate::factory::new(Off);
+    // 2-byte truncated UTF-8 (\xe2\x82), valid "ok", 3-byte truncated UTF-8 (\xf0\x90\x80), valid "!".
+    let raw = b"\xe2\x82ok\xf0\x90\x80!";
+    let valid = connection.validate_source(ByteSlice::from(raw.as_slice()));
+    assert_eq!(<&str>::from(&valid), "");
+    let invalid: Vec<_> = InvalidSequences::from(&valid).collect();
+    assert_eq!(invalid, vec![0..2, 4..7]);
+
+    let ok_span = ByteSpan {
+        start: Offset::from(2_u32),
+        end: Offset::from(4_u32),
+    };
+    assert_eq!(
+        SymbolText::from(ValidatedSpan {
+            source: &valid,
+            span: ok_span,
+        }),
+        SymbolText::Text(NameText::from("ok"))
+    );
+    let bang_span = ByteSpan {
+        start: Offset::from(7_u32),
+        end: Offset::from(8_u32),
+    };
+    assert_eq!(
+        SymbolText::from(ValidatedSpan {
+            source: &valid,
+            span: bang_span,
+        }),
+        SymbolText::Text(NameText::from("!"))
+    );
+    let reused = connection.validate_source(ByteSlice::from(&valid));
     assert_eq!(InvalidSequences::from(&reused).collect::<Vec<_>>(), invalid);
 }

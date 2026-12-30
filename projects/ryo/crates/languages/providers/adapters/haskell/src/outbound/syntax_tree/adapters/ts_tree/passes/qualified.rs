@@ -1,10 +1,14 @@
 //! Lazy per-file Haskell import-resolution table for `SyntaxProperty::QualifiedName`.
 
-use super::super::constants::{PRELUDE_EXPORTS, PRELUDE_MODULE};
+use super::super::constants::{EMPTY_TEXT, NO_IMPLICIT_PRELUDE, PRELUDE_EXPORTS, PRELUDE_MODULE};
 use super::super::schemas;
-use super::super::types::{HsFlatNode, HsNode, NodeSlot, QualifiedText, SourceText, SpanKey};
+use super::super::types::{
+    HsNode, HsText, NodeSlot, OwnedIdent, PreludeIdent, QualBuf, QualifiedText, ScopeDepthCount,
+    SourceText, SpanKey,
+};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::Flag;
+use ryo_parser::FlatNode;
 use ryo_parser_haskell::{HaskellField, HaskellLexKind, HaskellLexToken, HaskellNodeKind};
 
 /// Parsed module import directives and implicit `Prelude` state.
@@ -12,54 +16,46 @@ struct ImportEnv {
     /// Whether `Prelude` is implicitly imported (lowered by `NoImplicitPrelude` or explicit `import Prelude`).
     implicit_prelude: Flag,
     /// Names explicitly hidden from `Prelude` via `import Prelude hiding (...)`.
-    prelude_hidden: FxHashSet<Box<str>>,
+    prelude_hidden: FxHashSet<OwnedIdent>,
     /// Map from module alias (or full module name) to canonical imported module name.
-    module_aliases: FxHashMap<Box<str>, Box<str>>,
+    module_aliases: FxHashMap<OwnedIdent, OwnedIdent>,
     /// Map from unqualified symbol name to canonical `Module.symbol` when explicitly imported.
-    explicit_imports: FxHashMap<Box<str>, Box<str>>,
+    explicit_imports: FxHashMap<OwnedIdent, QualifiedText>,
     /// Top-level locally declared names in this module (shadow Prelude/imports).
-    local_top_decls: FxHashSet<Box<str>>,
+    local_top_decls: FxHashSet<OwnedIdent>,
 }
 
-/// Extract the unquoted identifier name from an `ImportName` node.
-fn extract_import_item_name<'ast>(
-    nodes: &[HsFlatNode],
-    item: HsNode,
+/// Inspect one flat node inside an `ImportName` subtree and return its identifier slice if leaf.
+fn import_item_leaf<'ast>(
+    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
+    idx: HsNode,
+    cflat: FlatNode<HaskellNodeKind, HaskellField>,
     source: SourceText<'ast>,
-) -> &'ast str {
-    let pflat = schemas::require_node(nodes, item);
-    let end = u32::from(pflat.subtree_end());
-    let mut idx = item.0.saturating_add(1_u32);
-    while idx < end {
-        let Some(&cflat) = nodes.get(schemas::u32_to_usize(idx)) else {
-            break;
-        };
-        if matches!(
-            cflat.kind(),
-            HaskellNodeKind::Variable
-                | HaskellNodeKind::Constructor
-                | HaskellNodeKind::Operator
-                | HaskellNodeKind::ConstructorOperator
-                | HaskellNodeKind::Name
-        ) {
-            return schemas::flat_text(cflat, source);
-        }
-        if cflat.kind() == HaskellNodeKind::PrefixId
-            && let NodeSlot::Present(sub) = schemas::first_child(nodes, HsNode(idx))
-        {
-            let sflat = schemas::require_node(nodes, sub);
-            if matches!(
-                sflat.kind(),
-                HaskellNodeKind::Operator
-                    | HaskellNodeKind::ConstructorOperator
-                    | HaskellNodeKind::Variable
-            ) {
-                return schemas::flat_text(sflat, source);
-            }
-        }
-        idx = u32::from(cflat.subtree_end());
+) -> HsText<'ast> {
+    if matches!(
+        cflat.kind(),
+        HaskellNodeKind::Variable
+            | HaskellNodeKind::Constructor
+            | HaskellNodeKind::Operator
+            | HaskellNodeKind::ConstructorOperator
+            | HaskellNodeKind::Name
+    ) {
+        return schemas::flat_text(cflat, source);
     }
-    ""
+    if cflat.kind() == HaskellNodeKind::PrefixId
+        && let NodeSlot::Present(sub) = schemas::first_child(nodes, idx)
+    {
+        let sflat = schemas::require_node(nodes, sub);
+        if matches!(
+            sflat.kind(),
+            HaskellNodeKind::Operator
+                | HaskellNodeKind::ConstructorOperator
+                | HaskellNodeKind::Variable
+        ) {
+            return schemas::flat_text(sflat, source);
+        }
+    }
+    HsText(EMPTY_TEXT)
 }
 
 /// Resolution result for an unqualified Haskell identifier.
@@ -68,6 +64,19 @@ enum ResolvedName {
     Found(QualifiedText),
     /// Unresolved, locally shadowed, or hidden identifier.
     None,
+}
+
+/// Single-loop mode while scanning an `ImportList` subtree for `ImportName` identifiers.
+enum ImportListTarget<'a> {
+    /// Insert hidden `Prelude` symbol names into `prelude_hidden`.
+    PreludeHiding,
+    /// Map unqualified imported names to `mod_name.item` inside `explicit_imports`.
+    Explicit {
+        /// Canonical module name prefix.
+        mod_name: HsText<'a>,
+        /// Reusable `Module.symbol` formatting scratch buffer.
+        qual_buf: &'a mut QualBuf,
+    },
 }
 
 impl ImportEnv {
@@ -83,7 +92,11 @@ impl ImportEnv {
     }
 
     /// Lower `implicit_prelude` when any top-level `LANGUAGE` pragma enables `NoImplicitPrelude`.
-    fn scan_pragmas(&mut self, nodes: &[HsFlatNode], source: SourceText<'_>) {
+    fn scan_pragmas(
+        &mut self,
+        nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
+        source: SourceText<'_>,
+    ) {
         let root_flat = schemas::require_node(nodes, HsNode(0_u32));
         let end = u32::from(root_flat.subtree_end());
         let mut idx = 1_u32;
@@ -93,7 +106,8 @@ impl ImportEnv {
             };
             if cflat.kind() == HaskellNodeKind::Pragma
                 && schemas::flat_text(cflat, source)
-                    .split_once("NoImplicitPrelude")
+                    .0
+                    .split_once(NO_IMPLICIT_PRELUDE)
                     .is_some()
             {
                 self.implicit_prelude = Flag::Lowered;
@@ -103,14 +117,63 @@ impl ImportEnv {
         }
     }
 
+    /// Scan every `ImportName` inside `list` in a single flat pass with zero nested loops.
+    fn scan_import_list(
+        &mut self,
+        nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
+        list: HsNode,
+        source: SourceText<'_>,
+        mut target: ImportListTarget<'_>,
+    ) {
+        let lflat = schemas::require_node(nodes, list);
+        let lend = u32::from(lflat.subtree_end());
+        let mut idx = list.0.saturating_add(1_u32);
+        let mut item_end = 0_u32;
+        while idx < lend {
+            let Some(&cflat) = nodes.get(schemas::u32_to_usize(idx)) else {
+                break;
+            };
+            if idx >= item_end {
+                if cflat.kind() == HaskellNodeKind::ImportName {
+                    item_end = u32::from(cflat.subtree_end());
+                    idx = idx.saturating_add(1_u32);
+                } else {
+                    idx = u32::from(cflat.subtree_end());
+                }
+                continue;
+            }
+            let found = import_item_leaf(nodes, HsNode(idx), cflat, source);
+            if !found.0.is_empty() {
+                match &mut target {
+                    ImportListTarget::PreludeHiding => {
+                        self.prelude_hidden.extend([OwnedIdent(Box::from(found.0))]);
+                    }
+                    ImportListTarget::Explicit { mod_name, qual_buf } => {
+                        qual_buf.0.clear();
+                        qual_buf.0.push_str(mod_name.0);
+                        qual_buf.0.push('.');
+                        qual_buf.0.push_str(found.0);
+                        drop(self.explicit_imports.insert(
+                            OwnedIdent(Box::from(found.0)),
+                            QualifiedText(Box::from(qual_buf.0.as_str())),
+                        ));
+                    }
+                }
+                idx = item_end;
+            } else {
+                idx = u32::from(cflat.subtree_end());
+            }
+        }
+    }
+
     /// Record one `Import` declaration into `self`, reusing `qual_buf` for `Module.symbol` keys.
     fn record_import_decl(
         &mut self,
-        nodes: &[HsFlatNode],
+        nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
         tokens: &[HaskellLexToken],
         imp: HsNode,
         source: SourceText<'_>,
-        qual_buf: &mut String,
+        qual_buf: &mut QualBuf,
     ) {
         let imp_flat = schemas::require_node(nodes, imp);
         if imp_flat.kind() != HaskellNodeKind::Import {
@@ -120,7 +183,9 @@ impl ImportEnv {
         else {
             return;
         };
-        let mod_name = schemas::node_text(nodes, mod_node, source).trim_end_matches('.');
+        let mod_name = schemas::node_text(nodes, mod_node, source)
+            .0
+            .trim_end_matches('.');
         let list_node = schemas::child_by_field(nodes, imp, HaskellField::Names);
         let imp_start = u32::from(imp_flat.start());
         let kw_end = match list_node {
@@ -129,48 +194,41 @@ impl ImportEnv {
         };
         let mut qualified = Flag::Lowered;
         let mut hiding = Flag::Lowered;
-        let tok_start = tokens.partition_point(|tok| tok.start_u32() < imp_start);
-        for tok in tokens.get(tok_start..).unwrap_or(&[]) {
-            if tok.start_u32() >= kw_end {
-                break;
-            }
-            if tok.kind == HaskellLexKind::KwQualified {
-                qualified = Flag::Raised;
-            } else if tok.kind == HaskellLexKind::KwHiding {
-                hiding = Flag::Raised;
-            } else {
-                // Other import header token.
+        let tok_start = tokens.partition_point(|tok| u32::from(tok.start) < imp_start);
+        if let Some(tail) = tokens.get(tok_start..) {
+            for tok in tail {
+                if u32::from(tok.start) >= kw_end {
+                    break;
+                }
+                if tok.kind == HaskellLexKind::KwQualified {
+                    qualified = Flag::Raised;
+                } else if tok.kind == HaskellLexKind::KwHiding {
+                    hiding = Flag::Raised;
+                } else {
+                    // Other import header token.
+                }
             }
         }
         if let NodeSlot::Present(alias_node) =
             schemas::child_by_field(nodes, imp, HaskellField::Alias)
         {
-            let alias_name = schemas::node_text(nodes, alias_node, source).trim_end_matches('.');
-            drop(
-                self.module_aliases
-                    .insert(alias_name.into(), mod_name.into()),
-            );
+            let alias_name = schemas::node_text(nodes, alias_node, source)
+                .0
+                .trim_end_matches('.');
+            drop(self.module_aliases.insert(
+                OwnedIdent(Box::from(alias_name)),
+                OwnedIdent(Box::from(mod_name)),
+            ));
         } else {
-            drop(self.module_aliases.insert(mod_name.into(), mod_name.into()));
+            drop(self.module_aliases.insert(
+                OwnedIdent(Box::from(mod_name)),
+                OwnedIdent(Box::from(mod_name)),
+            ));
         }
         if mod_name == PRELUDE_MODULE {
             if hiding == Flag::Raised {
                 if let NodeSlot::Present(list) = list_node {
-                    let lflat = schemas::require_node(nodes, list);
-                    let lend = u32::from(lflat.subtree_end());
-                    let mut idx = list.0.saturating_add(1_u32);
-                    while idx < lend {
-                        let Some(&cflat) = nodes.get(schemas::u32_to_usize(idx)) else {
-                            break;
-                        };
-                        if cflat.kind() == HaskellNodeKind::ImportName {
-                            let name = extract_import_item_name(nodes, HsNode(idx), source);
-                            if !name.is_empty() {
-                                self.prelude_hidden.extend([Box::from(name)]);
-                            }
-                        }
-                        idx = u32::from(cflat.subtree_end());
-                    }
+                    self.scan_import_list(nodes, list, source, ImportListTarget::PreludeHiding);
                 }
             } else if qualified == Flag::Raised || !matches!(list_node, NodeSlot::Absent) {
                 self.implicit_prelude = Flag::Lowered;
@@ -182,33 +240,24 @@ impl ImportEnv {
             && hiding == Flag::Lowered
             && let NodeSlot::Present(list) = list_node
         {
-            let lflat = schemas::require_node(nodes, list);
-            let lend = u32::from(lflat.subtree_end());
-            let mut idx = list.0.saturating_add(1_u32);
-            while idx < lend {
-                let Some(&cflat) = nodes.get(schemas::u32_to_usize(idx)) else {
-                    break;
-                };
-                if cflat.kind() == HaskellNodeKind::ImportName {
-                    let item = extract_import_item_name(nodes, HsNode(idx), source);
-                    if !item.is_empty() {
-                        qual_buf.clear();
-                        qual_buf.push_str(mod_name);
-                        qual_buf.push('.');
-                        qual_buf.push_str(item);
-                        drop(
-                            self.explicit_imports
-                                .insert(item.into(), qual_buf.as_str().into()),
-                        );
-                    }
-                }
-                idx = u32::from(cflat.subtree_end());
-            }
+            self.scan_import_list(
+                nodes,
+                list,
+                source,
+                ImportListTarget::Explicit {
+                    mod_name: HsText(mod_name),
+                    qual_buf,
+                },
+            );
         }
     }
 
     /// Record top-level value bindings declared in the current module.
-    fn scan_top_level_decls(&mut self, nodes: &[HsFlatNode], source: SourceText<'_>) {
+    fn scan_top_level_decls(
+        &mut self,
+        nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
+        source: SourceText<'_>,
+    ) {
         let NodeSlot::Present(decls_node) =
             schemas::child_by_field(nodes, HsNode(0_u32), HaskellField::Declarations)
         else {
@@ -228,8 +277,8 @@ impl ImportEnv {
                 schemas::child_by_field(nodes, HsNode(idx), HaskellField::Name)
             {
                 let text = schemas::node_text(nodes, name_node, source);
-                if !text.is_empty() {
-                    self.local_top_decls.extend([Box::from(text)]);
+                if !text.0.is_empty() {
+                    self.local_top_decls.extend([OwnedIdent(Box::from(text.0))]);
                 }
             }
             idx = u32::from(decl.subtree_end());
@@ -239,26 +288,29 @@ impl ImportEnv {
     /// Resolve a `Qualified` AST node (`Mod.sym`) against `self.module_aliases`.
     fn resolve_qualified(
         &self,
-        nodes: &[HsFlatNode],
+        nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
         node: HsNode,
         source: SourceText<'_>,
-        qual_buf: &mut String,
+        qual_buf: &mut QualBuf,
     ) -> ResolvedName {
         if let (NodeSlot::Present(mod_node), NodeSlot::Present(id_node)) = (
             schemas::child_by_field(nodes, node, HaskellField::Module),
             schemas::child_by_field(nodes, node, HaskellField::Id),
         ) {
-            let mod_text = schemas::node_text(nodes, mod_node, source).trim_end_matches('.');
+            let mod_text = schemas::node_text(nodes, mod_node, source)
+                .0
+                .trim_end_matches('.');
             let id_text = schemas::node_text(nodes, id_node, source);
-            let canonical_mod = self
-                .module_aliases
-                .get(mod_text)
-                .map_or(mod_text, Box::as_ref);
-            qual_buf.clear();
-            qual_buf.push_str(canonical_mod);
-            qual_buf.push('.');
-            qual_buf.push_str(id_text);
-            return ResolvedName::Found(QualifiedText(qual_buf.as_str().into()));
+            let canonical_mod = if let Some(alias) = self.module_aliases.get(mod_text) {
+                alias.0.as_ref()
+            } else {
+                mod_text
+            };
+            qual_buf.0.clear();
+            qual_buf.0.push_str(canonical_mod);
+            qual_buf.0.push('.');
+            qual_buf.0.push_str(id_text.0);
+            return ResolvedName::Found(QualifiedText(Box::from(qual_buf.0.as_str())));
         }
         ResolvedName::None
     }
@@ -266,22 +318,22 @@ impl ImportEnv {
     /// Resolve an unqualified identifier against explicit imports and implicit `Prelude`.
     fn resolve_unqualified(
         &self,
-        text: &str,
-        prelude_set: &FxHashSet<&str>,
-        qual_buf: &mut String,
+        text: HsText<'_>,
+        prelude_set: &FxHashSet<PreludeIdent>,
+        qual_buf: &mut QualBuf,
     ) -> ResolvedName {
-        if let Some(explicit) = self.explicit_imports.get(text) {
-            return ResolvedName::Found(QualifiedText(explicit.as_ref().into()));
+        if let Some(explicit) = self.explicit_imports.get(text.0) {
+            return ResolvedName::Found(explicit.clone());
         }
         if self.implicit_prelude == Flag::Raised
-            && prelude_set.contains(text)
-            && !self.prelude_hidden.contains(text)
+            && prelude_set.contains(text.0)
+            && !self.prelude_hidden.contains(text.0)
         {
-            qual_buf.clear();
-            qual_buf.push_str(PRELUDE_MODULE);
-            qual_buf.push('.');
-            qual_buf.push_str(text);
-            return ResolvedName::Found(QualifiedText(qual_buf.as_str().into()));
+            qual_buf.0.clear();
+            qual_buf.0.push_str(PRELUDE_MODULE);
+            qual_buf.0.push('.');
+            qual_buf.0.push_str(text.0);
+            return ResolvedName::Found(QualifiedText(Box::from(qual_buf.0.as_str())));
         }
         ResolvedName::None
     }
@@ -290,11 +342,11 @@ impl ImportEnv {
 /// Active local-scope binding stack with O(1) membership lookup.
 struct LocalScopes {
     /// Flat stack of variable names bound across all active scope frames.
-    names: Vec<Box<str>>,
+    names: Vec<OwnedIdent>,
     /// Saved `names.len()` mark for each open scope frame.
-    frame_marks: Vec<usize>,
+    frame_marks: Vec<ScopeDepthCount>,
     /// Reference counts of currently active local variable names.
-    counts: FxHashMap<Box<str>, usize>,
+    counts: FxHashMap<OwnedIdent, ScopeDepthCount>,
 }
 
 impl LocalScopes {
@@ -309,18 +361,20 @@ impl LocalScopes {
 
     /// Open a new lexical scope frame.
     fn enter_scope(&mut self) {
-        self.frame_marks.push(self.names.len());
+        self.frame_marks.push(ScopeDepthCount(self.names.len()));
     }
 
     /// Bind `name` in the innermost active scope frame.
-    fn bind(&mut self, name: &str) {
-        if let Some(count) = self.counts.get_mut(name) {
-            *count = count.saturating_add(1_usize);
+    fn bind(&mut self, name: HsText<'_>) {
+        if let Some(count) = self.counts.get_mut(name.0) {
+            count.0 = count.0.saturating_add(1_usize);
         } else {
-            let prev = self.counts.insert(name.into(), 1_usize);
+            let prev = self
+                .counts
+                .insert(OwnedIdent(Box::from(name.0)), ScopeDepthCount(1_usize));
             debug_assert!(prev.is_none(), "absent key checked before insert");
         }
-        self.names.push(name.into());
+        self.names.push(OwnedIdent(Box::from(name.0)));
     }
 
     /// Close the innermost scope frame and decrement reference counts for its bound variables.
@@ -328,18 +382,18 @@ impl LocalScopes {
         let Some(mark) = self.frame_marks.pop() else {
             return;
         };
-        for name in self.names.drain(mark..) {
-            let remove = if let Some(count) = self.counts.get_mut(name.as_ref()) {
-                *count = count.saturating_sub(1_usize);
-                *count == 0_usize
+        for name in self.names.drain(mark.0..) {
+            let remove = if let Some(count) = self.counts.get_mut(name.0.as_ref()) {
+                count.0 = count.0.saturating_sub(1_usize);
+                count.0 == 0_usize
             } else {
                 false
             };
             if remove {
-                let removed = self.counts.remove(name.as_ref());
+                let removed = self.counts.remove(name.0.as_ref());
                 debug_assert_eq!(
                     removed,
-                    Some(0_usize),
+                    Some(ScopeDepthCount(0_usize)),
                     "popped binding count should reach zero"
                 );
             }
@@ -347,8 +401,8 @@ impl LocalScopes {
     }
 
     /// Test whether `name` is currently shadowed by any active local binding or top-level decl.
-    fn is_bound(&self, name: &str, env: &ImportEnv) -> Flag {
-        if env.local_top_decls.contains(name) || self.counts.contains_key(name) {
+    fn is_bound(&self, name: HsText<'_>, env: &ImportEnv) -> Flag {
+        if env.local_top_decls.contains(name.0) || self.counts.contains_key(name.0) {
             Flag::Raised
         } else {
             Flag::Lowered
@@ -374,7 +428,11 @@ struct QualifyStack {
 
 impl QualifyStack {
     /// Push direct AST children of `node` onto `self` in source pop order.
-    fn push_ast_children(&mut self, nodes: &[HsFlatNode], node: HsNode) {
+    fn push_ast_children(
+        &mut self,
+        nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
+        node: HsNode,
+    ) {
         let pflat = schemas::require_node(nodes, node);
         let pend = u32::from(pflat.subtree_end());
         let base = self.steps.len();
@@ -392,7 +450,11 @@ impl QualifyStack {
     }
 
     /// Push all direct children of a pattern node for iterative pattern-variable binding.
-    fn push_pattern_children(&mut self, nodes: &[HsFlatNode], node: HsNode) {
+    fn push_pattern_children(
+        &mut self,
+        nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
+        node: HsNode,
+    ) {
         let pflat = schemas::require_node(nodes, node);
         let pend = u32::from(pflat.subtree_end());
         let mut idx = node.0.saturating_add(1_u32);
@@ -408,13 +470,13 @@ impl QualifyStack {
 
 /// Resolve scope-aware `SyntaxProperty::QualifiedName` for identifiers and qualified names.
 pub(in super::super) fn collect_qualified_names(
-    nodes: &[HsFlatNode],
+    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
     tokens: &[HaskellLexToken],
     source: SourceText<'_>,
 ) -> FxHashMap<SpanKey, QualifiedText> {
     let root = HsNode(0_u32);
     let mut env = ImportEnv::empty();
-    let mut qual_buf = String::with_capacity(64_usize);
+    let mut qual_buf = QualBuf(String::with_capacity(64_usize));
     env.scan_pragmas(nodes, source);
     if let NodeSlot::Present(imports_node) =
         schemas::child_by_field(nodes, root, HaskellField::Imports)
@@ -432,7 +494,8 @@ pub(in super::super) fn collect_qualified_names(
     }
     env.scan_top_level_decls(nodes, source);
 
-    let prelude_set: FxHashSet<&str> = PRELUDE_EXPORTS.iter().copied().collect();
+    let prelude_set: FxHashSet<PreludeIdent> =
+        PRELUDE_EXPORTS.iter().copied().map(PreludeIdent).collect();
     let mut out = FxHashMap::with_hasher(FxBuildHasher);
     let mut scopes = LocalScopes::empty();
     let mut stack = QualifyStack {
@@ -450,7 +513,7 @@ pub(in super::super) fn collect_qualified_names(
                 let pflat = schemas::require_node(nodes, pat_node);
                 if pflat.kind() == HaskellNodeKind::Variable {
                     let text = schemas::flat_text(pflat, source);
-                    if !text.is_empty() {
+                    if !text.0.is_empty() {
                         scopes.bind(text);
                     }
                 } else {

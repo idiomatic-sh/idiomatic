@@ -8,6 +8,9 @@ use crate::domain::labels::interface::LabelsServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::author::types::FixedNames;
+use ryo_language::connection::concepts::vocabulary::schema::{
+    BuiltGrammarClosure, ClosureRowSpec, LeafClosureSpec,
+};
 use ryo_language::connection::concepts::vocabulary::types::{KindRange, WalkVocabulary};
 use ryo_language::{GrammarClosure, Instruments, KindBits, NameText, PointName};
 
@@ -110,17 +113,41 @@ fn grammar() -> Vec<GrammarClosure> {
     ];
     let mut rows = Vec::with_capacity(leaf_nodes.len() + 2_usize);
     for node in leaf_nodes {
-        rows.push(WalkVocabulary::build_leaf_closure_row(
-            node_bits(node),
-            lexical,
-        ));
+        rows.push(leaf_closure_row(node_bits(node), lexical));
     }
-    rows.push(WalkVocabulary::build_closure_row(
+    rows.push(closure_row(
         node_bits(Node::Module),
         &[Node::ModuleId],
         &[Node::ModuleId],
-        node_bits,
         lexical,
     ));
     rows
+}
+
+/// Map a Haskell AST node variant to its dense vocabulary `KindBits`.
+const fn node_bits(node: Node) -> KindBits {
+    types::kind_bits(Kind::Node(node))
+}
+
+/// Build one non-leaf grammar closure row from node slices and the shared lexical range.
+fn closure_row(
+    root: KindBits,
+    children: &[Node],
+    descendants: &[Node],
+    lexical: KindRange,
+) -> GrammarClosure {
+    let child_bits: Vec<KindBits> = children.iter().copied().map(node_bits).collect();
+    let desc_bits: Vec<KindBits> = descendants.iter().copied().map(node_bits).collect();
+    BuiltGrammarClosure::from(ClosureRowSpec {
+        root,
+        children: &child_bits,
+        descendants: &desc_bits,
+        lexical,
+    })
+    .0
+}
+
+/// Build one leaf grammar closure row over the shared lexical range.
+fn leaf_closure_row(root: KindBits, lexical: KindRange) -> GrammarClosure {
+    BuiltGrammarClosure::from(LeafClosureSpec { root, lexical }).0
 }

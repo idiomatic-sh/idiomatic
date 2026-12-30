@@ -1,18 +1,19 @@
-//! Inherent operations for [`DraftNode`] and [`DraftTreeArena`].
+//! Inherent operations for [`ArenaDraftNode`] and [`DraftTreeArena`].
 
-use crate::tree::constants::node_index_to_usize;
-use crate::tree::errors::{ParseError, TreeInvariantError};
-use crate::tree::schema::{NO_NODE, NodeIndex, SourceOffset};
+use crate::tree::constants as tree_constants;
+use crate::tree::errors::ParseError;
+use crate::tree::schema::{NodeIndex, SourceOffset};
 use crate::tree::types::{
     BufferCapacity, FlatTreeBuilder, LeafClass, NodeCount, SiblingLink, SourceSpan,
 };
 
-use super::flatten;
+use super::flatten::{self, NO_DRAFT_LINK};
 use super::types::{
-    DraftAttachState, DraftEmitted, DraftFlattenFrame, DraftNode, DraftSpanFrame, DraftTreeArena,
+    ArenaDraftNode, DraftAttachState, DraftEmitted, DraftFlattenFrame, DraftFlattenStep, DraftLink,
+    DraftTreeArena,
 };
 
-impl<K, F, M> DraftNode<K, F, M>
+impl<K, F, M> ArenaDraftNode<K, F, M>
 where
     K: Copy,
     F: Copy,
@@ -73,21 +74,21 @@ where
     #[must_use = "returns the first direct child link"]
     #[inline]
     pub fn first_child(&self) -> SiblingLink {
-        SiblingLink::from(self.first_child)
+        SiblingLink::from(u32::from(self.first_child))
     }
 
     /// Last direct child link in O(1).
     #[must_use = "returns the last direct child link"]
     #[inline]
     pub fn last_child(&self) -> SiblingLink {
-        SiblingLink::from(self.last_child)
+        SiblingLink::from(u32::from(self.last_child))
     }
 
     /// Next direct sibling link in O(1).
     #[must_use = "returns the next direct sibling link"]
     #[inline]
     pub fn next_sibling(&self) -> SiblingLink {
-        SiblingLink::from(self.next_sibling)
+        SiblingLink::from(u32::from(self.next_sibling))
     }
 
     /// Checked child-attachment state for cycle prevention.
@@ -101,7 +102,7 @@ where
     #[must_use = "returns whether this draft node is a leaf or branch"]
     #[inline]
     pub const fn leaf_class(&self) -> LeafClass {
-        if self.first_child == NO_NODE {
+        if self.first_child.0 == NO_DRAFT_LINK.0 {
             LeafClass::Leaf
         } else {
             LeafClass::Branch
@@ -146,31 +147,6 @@ where
     }
 }
 
-/// Construct an out-of-bounds [`ParseError`] for draft index `index` against arena length `len`.
-#[inline]
-pub(super) const fn out_of_bounds(index: u32, len: usize) -> ParseError {
-    ParseError::InvalidTree(TreeInvariantError::NodeOutOfBounds { index, len })
-}
-
-/// Construct a cycle/duplicate-link [`ParseError`] for `(parent, child)` against arena length `len`.
-#[inline]
-const fn invalid_link(parent: u32, child: u32, len: usize) -> ParseError {
-    ParseError::InvalidTree(TreeInvariantError::InvalidSubtreeEnd {
-        index: parent,
-        subtree_end: child,
-        node_count: len,
-    })
-}
-
-/// Checked conversion of a raw `u32` draft index into `usize` within `0..len`.
-#[inline]
-pub(super) fn raw_index_to_usize(raw: u32, len: usize) -> Result<usize, ParseError> {
-    match usize::try_from(raw) {
-        Ok(pos) if pos < len => Ok(pos),
-        Ok(_) | Err(_) => Err(out_of_bounds(raw, len)),
-    }
-}
-
 impl<K, F, M> DraftTreeArena<K, F, M>
 where
     K: Copy,
@@ -185,6 +161,7 @@ where
             nodes: Vec::new(),
             flatten_stack: Vec::new(),
             span_stack: Vec::new(),
+            pending_root: NO_DRAFT_LINK,
         }
     }
 
@@ -204,14 +181,6 @@ where
         }
     }
 
-    /// Clear all draft nodes and internal stacks while retaining current capacities.
-    #[inline]
-    pub fn clear(&mut self) {
-        self.nodes.clear();
-        self.flatten_stack.clear();
-        self.span_stack.clear();
-    }
-
     /// Clear and shrink the draft node buffer and transient traversal stacks to bounded caps.
     #[inline]
     pub fn release_scratch(&mut self, max_node_cap: BufferCapacity, max_stack_cap: BufferCapacity) {
@@ -229,6 +198,7 @@ where
         if self.span_stack.capacity() > stack_limit {
             self.span_stack.shrink_to(stack_limit);
         }
+        self.pending_root = NO_DRAFT_LINK;
     }
 
     /// Total retained element capacity across draft nodes, flattener stack, and span stack.
@@ -250,36 +220,21 @@ where
         BufferCapacity::from(self.nodes.capacity())
     }
 
-    /// Total retained heap bytes across draft nodes, flattener stack, and span stack.
-    #[must_use = "returns retained draft arena heap capacity in bytes"]
+    /// Current retained element capacity of the iterative flattener stack.
+    #[must_use = "returns retained flattener stack capacity"]
     #[inline]
-    pub fn retained_bytes(&self) -> usize {
-        self.nodes
-            .capacity()
-            .saturating_mul(size_of::<DraftNode<K, F, M>>())
-            .saturating_add(
-                self.flatten_stack
-                    .capacity()
-                    .saturating_mul(size_of::<DraftFlattenFrame>()),
-            )
-            .saturating_add(
-                self.span_stack
-                    .capacity()
-                    .saturating_mul(size_of::<DraftSpanFrame>()),
-            )
+    pub fn retained_flatten_stack_capacity(&self) -> BufferCapacity {
+        BufferCapacity::from(self.flatten_stack.capacity())
     }
 
-    /// Upper bound on retained heap bytes after [`Self::release_scratch`].
-    #[must_use = "returns maximum retained draft arena bytes after scratch release"]
+    /// Current retained element capacity of the iterative span-propagation stack.
+    #[must_use = "returns retained span stack capacity"]
     #[inline]
-    pub const fn max_retained_bytes(max_node_cap: usize, max_stack_cap: usize) -> usize {
-        max_node_cap
-            .saturating_mul(size_of::<DraftNode<K, F, M>>())
-            .saturating_add(max_stack_cap.saturating_mul(size_of::<DraftFlattenFrame>()))
-            .saturating_add(max_stack_cap.saturating_mul(size_of::<DraftSpanFrame>()))
+    pub fn retained_span_stack_capacity(&self) -> BufferCapacity {
+        BufferCapacity::from(self.span_stack.capacity())
     }
 
-    /// Allocate one detached [`DraftNode`] and return its checked [`NodeIndex`].
+    /// Allocate one detached [`ArenaDraftNode`] and return its checked [`NodeIndex`].
     ///
     /// # Errors
     /// Returns [`ParseError::NodeIndexOverflow`] if the arena reaches `NO_NODE` elements.
@@ -292,12 +247,12 @@ where
         meta: M,
     ) -> Result<NodeIndex, ParseError> {
         let index = NodeIndex::try_from(self.nodes.len())?;
-        self.nodes.push(DraftNode {
+        self.nodes.push(ArenaDraftNode {
             start: span.start,
             end: span.end,
-            first_child: NO_NODE,
-            last_child: NO_NODE,
-            next_sibling: NO_NODE,
+            first_child: NO_DRAFT_LINK,
+            last_child: NO_DRAFT_LINK,
+            next_sibling: NO_DRAFT_LINK,
             kind,
             field,
             attached: DraftAttachState::Detached,
@@ -309,37 +264,42 @@ where
     /// Checked read-only lookup of the draft node at `index`.
     ///
     /// # Errors
-    /// Returns [`ParseError::InvalidTree`] with [`TreeInvariantError::NodeOutOfBounds`] if `index` is out of bounds.
+    /// Returns [`ParseError::InvalidTree`] with [`crate::TreeInvariantError::NodeOutOfBounds`] if `index` is out of bounds.
     #[inline]
-    pub fn get(&self, index: NodeIndex) -> Result<&DraftNode<K, F, M>, ParseError> {
-        let len = self.nodes.len();
-        let raw = u32::from(index);
-        let Ok(pos) = node_index_to_usize(index) else {
-            return Err(out_of_bounds(raw, len));
+    pub fn get(&self, index: NodeIndex) -> Result<&ArenaDraftNode<K, F, M>, ParseError> {
+        let len = NodeCount::from(self.nodes.len());
+        let raw = DraftLink::from(u32::from(index));
+        let Ok(pos) = tree_constants::node_index_to_usize(index) else {
+            return Err(flatten::out_of_bounds(raw, len));
         };
-        self.nodes.get(pos).ok_or_else(|| out_of_bounds(raw, len))
+        self.nodes
+            .get(pos)
+            .ok_or_else(|| flatten::out_of_bounds(raw, len))
     }
 
     /// Checked mutable lookup of the draft node at `index`.
     ///
     /// # Errors
-    /// Returns [`ParseError::InvalidTree`] with [`TreeInvariantError::NodeOutOfBounds`] if `index` is out of bounds.
+    /// Returns [`ParseError::InvalidTree`] with [`crate::TreeInvariantError::NodeOutOfBounds`] if `index` is out of bounds.
     #[inline]
-    pub fn get_mut(&mut self, index: NodeIndex) -> Result<&mut DraftNode<K, F, M>, ParseError> {
-        let len = self.nodes.len();
-        let raw = u32::from(index);
-        let Ok(pos) = node_index_to_usize(index) else {
-            return Err(out_of_bounds(raw, len));
+    pub fn get_mut(
+        &mut self,
+        index: NodeIndex,
+    ) -> Result<&mut ArenaDraftNode<K, F, M>, ParseError> {
+        let len = NodeCount::from(self.nodes.len());
+        let raw = DraftLink::from(u32::from(index));
+        let Ok(pos) = tree_constants::node_index_to_usize(index) else {
+            return Err(flatten::out_of_bounds(raw, len));
         };
         self.nodes
             .get_mut(pos)
-            .ok_or_else(|| out_of_bounds(raw, len))
+            .ok_or_else(|| flatten::out_of_bounds(raw, len))
     }
 
     /// Checked lookup of `index`'s recorded [`SourceSpan`].
     ///
     /// # Errors
-    /// Returns [`ParseError::InvalidTree`] with [`TreeInvariantError::NodeOutOfBounds`] if `index` is out of bounds.
+    /// Returns [`ParseError::InvalidTree`] with [`crate::TreeInvariantError::NodeOutOfBounds`] if `index` is out of bounds.
     #[inline]
     pub fn span(&self, index: NodeIndex) -> Result<SourceSpan, ParseError> {
         Ok(self.get(index)?.span())
@@ -348,7 +308,7 @@ where
     /// Widen `index`'s span so it covers `span` (never shrinking either edge).
     ///
     /// # Errors
-    /// Returns [`ParseError::InvalidTree`] with [`TreeInvariantError::NodeOutOfBounds`] if `index` is out of bounds.
+    /// Returns [`ParseError::InvalidTree`] with [`crate::TreeInvariantError::NodeOutOfBounds`] if `index` is out of bounds.
     #[inline]
     pub fn expand_span(&mut self, index: NodeIndex, span: SourceSpan) -> Result<(), ParseError> {
         let node = self.get_mut(index)?;
@@ -364,7 +324,7 @@ where
     /// Extend `index`'s exclusive end byte offset to at least `end` (never shrinking).
     ///
     /// # Errors
-    /// Returns [`ParseError::InvalidTree`] with [`TreeInvariantError::NodeOutOfBounds`] if `index` is out of bounds.
+    /// Returns [`ParseError::InvalidTree`] with [`crate::TreeInvariantError::NodeOutOfBounds`] if `index` is out of bounds.
     #[inline]
     pub fn expand_end(&mut self, index: NodeIndex, end: SourceOffset) -> Result<(), ParseError> {
         let node = self.get_mut(index)?;
@@ -398,30 +358,30 @@ where
         child: NodeIndex,
         field: F,
     ) -> Result<(), ParseError> {
-        let len = self.nodes.len();
-        let parent_raw = u32::from(parent);
-        let child_raw = u32::from(child);
+        let len = NodeCount::from(self.nodes.len());
+        let parent_link = DraftLink::from(u32::from(parent));
+        let child_link = DraftLink::from(u32::from(child));
         if parent == child {
-            return Err(invalid_link(parent_raw, child_raw, len));
+            return Err(flatten::invalid_link(parent_link, child_link, len));
         }
-        let parent_pos = raw_index_to_usize(parent_raw, len)?;
-        let child_pos = raw_index_to_usize(child_raw, len)?;
+        let parent_slot = flatten::raw_index_to_slot(parent_link, len)?;
+        let child_slot = flatten::raw_index_to_slot(child_link, len)?;
         let cnode = self
             .nodes
-            .get_mut(child_pos)
-            .ok_or_else(|| out_of_bounds(child_raw, len))?;
+            .get_mut(usize::from(child_slot))
+            .ok_or_else(|| flatten::out_of_bounds(child_link, len))?;
         if cnode.attached == DraftAttachState::Attached {
-            return Err(invalid_link(parent_raw, child_raw, len));
+            return Err(flatten::invalid_link(parent_link, child_link, len));
         }
         cnode.field = field;
-        cnode.next_sibling = NO_NODE;
+        cnode.next_sibling = NO_DRAFT_LINK;
         cnode.attached = DraftAttachState::Attached;
         let (child_start, child_end) = (cnode.start, cnode.end);
 
         let pnode = self
             .nodes
-            .get_mut(parent_pos)
-            .ok_or_else(|| out_of_bounds(parent_raw, len))?;
+            .get_mut(usize::from(parent_slot))
+            .ok_or_else(|| flatten::out_of_bounds(parent_link, len))?;
         if child_start < pnode.start {
             pnode.start = child_start;
         }
@@ -429,21 +389,21 @@ where
             pnode.end = child_end;
         }
         let prev_tail = pnode.last_child;
-        if pnode.first_child == NO_NODE {
-            pnode.first_child = child_raw;
+        if pnode.first_child == NO_DRAFT_LINK {
+            pnode.first_child = child_link;
         }
-        pnode.last_child = child_raw;
+        pnode.last_child = child_link;
 
-        if prev_tail != NO_NODE {
-            if prev_tail == child_raw {
-                return Err(invalid_link(parent_raw, child_raw, len));
+        if prev_tail != NO_DRAFT_LINK {
+            if prev_tail == child_link {
+                return Err(flatten::invalid_link(parent_link, child_link, len));
             }
-            let tail_pos = raw_index_to_usize(prev_tail, len)?;
+            let tail_slot = flatten::raw_index_to_slot(prev_tail, len)?;
             let tail = self
                 .nodes
-                .get_mut(tail_pos)
-                .ok_or_else(|| out_of_bounds(prev_tail, len))?;
-            tail.next_sibling = child_raw;
+                .get_mut(usize::from(tail_slot))
+                .ok_or_else(|| flatten::out_of_bounds(prev_tail, len))?;
+            tail.next_sibling = child_link;
         }
         Ok(())
     }
@@ -453,32 +413,34 @@ where
     /// # Errors
     /// Returns [`ParseError::InvalidTree`] if `parent` or its first child index is out of bounds.
     pub fn detach_first_child(&mut self, parent: NodeIndex) -> Result<SiblingLink, ParseError> {
-        let len = self.nodes.len();
-        let parent_raw = u32::from(parent);
-        let parent_pos = raw_index_to_usize(parent_raw, len)?;
-        let first_raw = self
+        let len = NodeCount::from(self.nodes.len());
+        let parent_link = DraftLink::from(u32::from(parent));
+        let parent_slot = flatten::raw_index_to_slot(parent_link, len)?;
+        let first_link = self
             .nodes
-            .get(parent_pos)
-            .ok_or_else(|| out_of_bounds(parent_raw, len))?
+            .get(usize::from(parent_slot))
+            .ok_or_else(|| flatten::out_of_bounds(parent_link, len))?
             .first_child;
-        if first_raw == NO_NODE {
+        if first_link == NO_DRAFT_LINK {
             return Ok(SiblingLink::None);
         }
-        let first_pos = raw_index_to_usize(first_raw, len)?;
+        let first_slot = flatten::raw_index_to_slot(first_link, len)?;
         let child = self
             .nodes
-            .get_mut(first_pos)
-            .ok_or_else(|| out_of_bounds(first_raw, len))?;
-        let next_raw = child.next_sibling;
-        child.next_sibling = NO_NODE;
+            .get_mut(usize::from(first_slot))
+            .ok_or_else(|| flatten::out_of_bounds(first_link, len))?;
+        let next_link = child.next_sibling;
+        child.next_sibling = NO_DRAFT_LINK;
         child.attached = DraftAttachState::Detached;
-        if let Some(pnode) = self.nodes.get_mut(parent_pos) {
-            pnode.first_child = next_raw;
-            if next_raw == NO_NODE {
-                pnode.last_child = NO_NODE;
+        if let Some(pnode) = self.nodes.get_mut(usize::from(parent_slot)) {
+            pnode.first_child = next_link;
+            if next_link == NO_DRAFT_LINK {
+                pnode.last_child = NO_DRAFT_LINK;
             }
         }
-        Ok(SiblingLink::Node(NodeIndex::try_from(first_raw)?))
+        Ok(SiblingLink::Node(NodeIndex::try_from(u32::from(
+            first_link,
+        ))?))
     }
 
     /// Detach and return the last direct child of `parent`, marking it [`DraftAttachState::Detached`].
@@ -486,52 +448,52 @@ where
     /// # Errors
     /// Returns [`ParseError::InvalidTree`] if `parent` or any child link is out of bounds.
     pub fn detach_last_child(&mut self, parent: NodeIndex) -> Result<SiblingLink, ParseError> {
-        let len = self.nodes.len();
-        let parent_raw = u32::from(parent);
-        let parent_pos = raw_index_to_usize(parent_raw, len)?;
-        let first_raw = self
+        let len = NodeCount::from(self.nodes.len());
+        let parent_link = DraftLink::from(u32::from(parent));
+        let parent_slot = flatten::raw_index_to_slot(parent_link, len)?;
+        let first_link = self
             .nodes
-            .get(parent_pos)
-            .ok_or_else(|| out_of_bounds(parent_raw, len))?
+            .get(usize::from(parent_slot))
+            .ok_or_else(|| flatten::out_of_bounds(parent_link, len))?
             .first_child;
-        if first_raw == NO_NODE {
+        if first_link == NO_DRAFT_LINK {
             return Ok(SiblingLink::None);
         }
-        let mut prev_raw = NO_NODE;
-        let mut cur_raw = first_raw;
+        let mut prev_link = NO_DRAFT_LINK;
+        let mut cur_link = first_link;
         loop {
-            let cur_pos = raw_index_to_usize(cur_raw, len)?;
-            let next_raw = self
+            let cur_slot = flatten::raw_index_to_slot(cur_link, len)?;
+            let next_link = self
                 .nodes
-                .get(cur_pos)
-                .ok_or_else(|| out_of_bounds(cur_raw, len))?
+                .get(usize::from(cur_slot))
+                .ok_or_else(|| flatten::out_of_bounds(cur_link, len))?
                 .next_sibling;
-            if next_raw == NO_NODE {
+            if next_link == NO_DRAFT_LINK {
                 break;
             }
-            prev_raw = cur_raw;
-            cur_raw = next_raw;
+            prev_link = cur_link;
+            cur_link = next_link;
         }
-        let cur_pos = raw_index_to_usize(cur_raw, len)?;
-        if let Some(child) = self.nodes.get_mut(cur_pos) {
-            child.next_sibling = NO_NODE;
+        let cur_slot = flatten::raw_index_to_slot(cur_link, len)?;
+        if let Some(child) = self.nodes.get_mut(usize::from(cur_slot)) {
+            child.next_sibling = NO_DRAFT_LINK;
             child.attached = DraftAttachState::Detached;
         }
-        if prev_raw == NO_NODE {
-            if let Some(pnode) = self.nodes.get_mut(parent_pos) {
-                pnode.first_child = NO_NODE;
-                pnode.last_child = NO_NODE;
+        if prev_link == NO_DRAFT_LINK {
+            if let Some(pnode) = self.nodes.get_mut(usize::from(parent_slot)) {
+                pnode.first_child = NO_DRAFT_LINK;
+                pnode.last_child = NO_DRAFT_LINK;
             }
         } else {
-            let prev_pos = raw_index_to_usize(prev_raw, len)?;
-            if let Some(prev) = self.nodes.get_mut(prev_pos) {
-                prev.next_sibling = NO_NODE;
+            let prev_slot = flatten::raw_index_to_slot(prev_link, len)?;
+            if let Some(prev) = self.nodes.get_mut(usize::from(prev_slot)) {
+                prev.next_sibling = NO_DRAFT_LINK;
             }
-            if let Some(pnode) = self.nodes.get_mut(parent_pos) {
-                pnode.last_child = prev_raw;
+            if let Some(pnode) = self.nodes.get_mut(usize::from(parent_slot)) {
+                pnode.last_child = prev_link;
             }
         }
-        Ok(SiblingLink::Node(NodeIndex::try_from(cur_raw)?))
+        Ok(SiblingLink::Node(NodeIndex::try_from(u32::from(cur_link))?))
     }
 
     /// Strictly iterative O(1)-call-stack bottom-up span propagation widening every non-root
@@ -545,6 +507,112 @@ where
         flatten::propagate_spans(self, root)
     }
 
+    /// Initialize strictly iterative preorder flattening starting at `root`.
+    ///
+    /// # Errors
+    /// Returns [`ParseError::EmptyTree`] if `root` is absent from the arena.
+    #[inline]
+    pub fn begin_flatten(&mut self, root: NodeIndex) -> Result<(), ParseError> {
+        flatten::begin_flatten(self, root)
+    }
+
+    /// Emit the next preorder node into `builder`, or close all remaining open branch frames and
+    /// return [`DraftFlattenStep::Done`].
+    ///
+    /// # Errors
+    /// Returns [`ParseError`] if any draft index is out of bounds or `builder` rejects an operation.
+    #[inline]
+    pub fn step_flatten(
+        &mut self,
+        builder: &mut FlatTreeBuilder<K, F>,
+    ) -> Result<DraftFlattenStep<K, F, M>, ParseError> {
+        let len = NodeCount::from(self.nodes.len());
+        if self.pending_root != NO_DRAFT_LINK {
+            let root_link = self.pending_root;
+            self.pending_root = NO_DRAFT_LINK;
+            let root_index = NodeIndex::try_from(u32::from(root_link))?;
+            let Ok(root_slot) = flatten::raw_index_to_slot(root_link, len) else {
+                return Err(ParseError::EmptyTree);
+            };
+            let Some(&root_node) = self.nodes.get(usize::from(root_slot)) else {
+                return Err(ParseError::EmptyTree);
+            };
+            if root_node.first_child == NO_DRAFT_LINK {
+                let root_flat =
+                    builder.push_leaf(root_node.kind, root_node.field, root_node.span())?;
+                return Ok(DraftFlattenStep::Emitted(DraftEmitted {
+                    flat_index: root_flat,
+                    parent_index: root_flat,
+                    draft_index: root_index,
+                    node: root_node,
+                }));
+            }
+            let root_handle =
+                builder.open_node(root_node.kind, root_node.field, root_node.start)?;
+            self.flatten_stack.push(DraftFlattenFrame {
+                handle: root_handle,
+                end: root_node.end,
+                next_child: root_node.first_child,
+            });
+            return Ok(DraftFlattenStep::Emitted(DraftEmitted {
+                flat_index: root_handle.index(),
+                parent_index: root_handle.index(),
+                draft_index: root_index,
+                node: root_node,
+            }));
+        }
+
+        while let Some(top) = self.flatten_stack.last_mut() {
+            let child_link = top.next_child;
+            if child_link == NO_DRAFT_LINK {
+                let done_handle = top.handle;
+                let done_end = top.end;
+                match self.flatten_stack.pop() {
+                    Some(_) | None => {}
+                }
+                let closed = builder.close_node(done_handle, done_end)?;
+                debug_assert_eq!(
+                    closed,
+                    done_handle.index(),
+                    "closing a branch node must return its opened preorder index"
+                );
+                continue;
+            }
+            let child_slot = flatten::raw_index_to_slot(child_link, len)?;
+            let &child = self
+                .nodes
+                .get(usize::from(child_slot))
+                .ok_or_else(|| flatten::out_of_bounds(child_link, len))?;
+            let child_draft_index = NodeIndex::try_from(u32::from(child_link))?;
+            let parent_flat_index = top.handle.index();
+            top.next_child = child.next_sibling;
+
+            if child.first_child == NO_DRAFT_LINK {
+                let leaf_flat = builder.push_leaf(child.kind, child.field, child.span())?;
+                return Ok(DraftFlattenStep::Emitted(DraftEmitted {
+                    flat_index: leaf_flat,
+                    parent_index: parent_flat_index,
+                    draft_index: child_draft_index,
+                    node: child,
+                }));
+            }
+            let child_handle = builder.open_node(child.kind, child.field, child.start)?;
+            self.flatten_stack.push(DraftFlattenFrame {
+                handle: child_handle,
+                end: child.end,
+                next_child: child.first_child,
+            });
+            return Ok(DraftFlattenStep::Emitted(DraftEmitted {
+                flat_index: child_handle.index(),
+                parent_index: parent_flat_index,
+                draft_index: child_draft_index,
+                node: child,
+            }));
+        }
+
+        Ok(DraftFlattenStep::Done)
+    }
+
     /// Flatten the draft tree rooted at `root` directly into `builder` in strictly iterative preorder.
     ///
     /// # Errors
@@ -555,30 +623,68 @@ where
         root: NodeIndex,
         builder: &mut FlatTreeBuilder<K, F>,
     ) -> Result<(), ParseError> {
-        flatten::flatten_into_with(self, root, builder, |emitted| {
-            debug_assert!(
-                emitted.flat_index >= emitted.parent_index,
-                "emitted preorder index must not precede parent"
+        self.begin_flatten(root)?;
+        let len = NodeCount::from(self.nodes.len());
+        let root_link = self.pending_root;
+        self.pending_root = NO_DRAFT_LINK;
+        let Ok(root_slot) = flatten::raw_index_to_slot(root_link, len) else {
+            return Err(ParseError::EmptyTree);
+        };
+        let Some(&root_node) = self.nodes.get(usize::from(root_slot)) else {
+            return Err(ParseError::EmptyTree);
+        };
+        if root_node.first_child == NO_DRAFT_LINK {
+            let root_flat = builder.push_leaf(root_node.kind, root_node.field, root_node.span())?;
+            debug_assert_eq!(
+                root_flat,
+                NodeIndex::ROOT,
+                "single-leaf root node must land at NodeIndex::ROOT"
             );
-            Ok(())
-        })
-    }
-
-    /// Flatten the draft tree rooted at `root` directly into `builder` in strictly iterative preorder,
-    /// invoking `on_emit` once per emitted node in exact preorder.
-    ///
-    /// # Errors
-    /// Returns `E` if `root` is absent, any draft index is out of bounds, `builder` fails, or `on_emit` fails.
-    #[inline]
-    pub fn flatten_into_with<E>(
-        &mut self,
-        root: NodeIndex,
-        builder: &mut FlatTreeBuilder<K, F>,
-        on_emit: impl FnMut(DraftEmitted<'_, K, F, M>) -> Result<(), E>,
-    ) -> Result<(), E>
-    where
-        E: From<ParseError>,
-    {
-        flatten::flatten_into_with(self, root, builder, on_emit)
+            return Ok(());
+        }
+        let root_handle = builder.open_node(root_node.kind, root_node.field, root_node.start)?;
+        self.flatten_stack.push(DraftFlattenFrame {
+            handle: root_handle,
+            end: root_node.end,
+            next_child: root_node.first_child,
+        });
+        while let Some(top) = self.flatten_stack.last_mut() {
+            let child_link = top.next_child;
+            if child_link == NO_DRAFT_LINK {
+                let done_handle = top.handle;
+                let done_end = top.end;
+                match self.flatten_stack.pop() {
+                    Some(_) | None => {}
+                }
+                let closed = builder.close_node(done_handle, done_end)?;
+                debug_assert_eq!(
+                    closed,
+                    done_handle.index(),
+                    "closing a branch node must return its opened preorder index"
+                );
+                continue;
+            }
+            let child_slot = flatten::raw_index_to_slot(child_link, len)?;
+            let &child = self
+                .nodes
+                .get(usize::from(child_slot))
+                .ok_or_else(|| flatten::out_of_bounds(child_link, len))?;
+            top.next_child = child.next_sibling;
+            if child.first_child == NO_DRAFT_LINK {
+                let leaf_flat = builder.push_leaf(child.kind, child.field, child.span())?;
+                debug_assert!(
+                    leaf_flat >= top.handle.index(),
+                    "emitted leaf index must not precede its enclosing branch"
+                );
+            } else {
+                let child_handle = builder.open_node(child.kind, child.field, child.start)?;
+                self.flatten_stack.push(DraftFlattenFrame {
+                    handle: child_handle,
+                    end: child.end,
+                    next_child: child.first_child,
+                });
+            }
+        }
+        Ok(())
     }
 }

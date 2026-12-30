@@ -1,29 +1,30 @@
 //! Comment-directive suppression application, unused-directive auditing, and final finding deduplication.
 
+use super::super::interface::EvaluatorServicePort;
+use super::super::schema::{
+    AuditSpanHit, AuditedDirectiveOutcome, CodeSlotLookup, DirectiveMarks, EvalSpanKey,
+    ExcludedKey, GovernedHit, HitAnchor, HitKey, MarkedRange, PublishedHit, RangeSpanScope,
+    RuleDirectiveTarget,
+};
 use super::super::types::{
-    AuditedDirective, DirectiveMarks, DirectiveScope, DirectiveTarget, EvalSpanKey, ExcludedKey,
-    GovernedHit, HitAnchor, HitKey, MarkedRange, OutState, PublishedHit, RangeSpanScope,
+    AuditDirectiveIndex, AuditSpanCollector, AuditedDirective, DirectiveScope,
+    DirectiveUsageTracker, EarliestDir, OutState,
 };
-use super::directives_index::{
-    AuditDirectiveIndex, CodeSlotLookup, EarliestDir, INLINE_CODE_SCAN_MAX,
-};
-use super::extent::LogicalLineSource;
-use super::{directives_parse, extent};
-use crate::direct_match::schema::internal::{CommentDirectiveGrammar, CompiledPolicy};
-use crate::direct_match::schema::{ClauseId, DirectHit, DirectProgram, NodeIdentity, SourceBytes};
+use super::directives_index::{self, INLINE_CODE_SCAN_MAX};
+use super::{EvaluatorStreamService, directives_parse, extent};
+use crate::direct_match::concepts::program_ir::schema::{CommentDirectiveGrammar, CompiledPolicy};
+use crate::direct_match::concepts::vm_ir::schema::ClauseId;
+use crate::direct_match::schema::{DirectHit, DirectProgram, NodeIdentity};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{Flag, KindBits, Offset};
 use ryo_table::table::types::Count;
+use std::mem;
 
-/// Outcome of the canonical shared comment-directive suppression and audit evaluation pass.
-pub(super) struct AuditedDirectiveOutcome {
-    /// Per-governed-hit mask aligned 1:1 with the input `governed` slice (`Flag::Raised` = publish).
-    pub(super) keep_governed: Vec<Flag>,
-    /// Unused/duplicate directive spans emitted as `(audit_idx, EvalSpanKey)` pairs.
-    pub(super) audit_spans: Vec<(Count, EvalSpanKey)>,
-}
+/// High-water retain capacity for reusable audit self-rule hash sets.
+const RULE_SET_RETAIN_CAP: usize = 64;
 
 /// Test whether `anchor` already occurred in `prior` hits sharing the exact same `DirectHit` key.
 #[inline]
@@ -72,7 +73,10 @@ where
 /// Map a byte offset `pos` to its zero-based physical line index.
 #[inline]
 pub(super) fn line_of_offset(starts: &[Count], pos: Offset) -> Count {
-    let target = usize::try_from(pos.0).unwrap_or(usize::MAX);
+    let target = match usize::try_from(pos.0) {
+        Ok(val) => val,
+        Err(_) => usize::MAX,
+    };
     Count(
         starts
             .partition_point(|next| next.0 <= target)
@@ -80,59 +84,13 @@ pub(super) fn line_of_offset(starts: &[Count], pos: Offset) -> Count {
     )
 }
 
-/// Build the per-line logical-end-line map up to `max_hit_line` (O(lines), NOT O(hits)).
-fn build_logical_line_map<L, N>(
-    tree: &L,
-    starts: &[Count],
-    governed: &[GovernedHit<N>],
-) -> Vec<Count>
-where
-    L: LogicalLineSource,
-{
-    let max_hit_line = governed
-        .iter()
-        .map(|gov| line_of_offset(starts, gov.published.hit.start).0)
-        .max()
-        .unwrap_or(0);
-    let mut line_map = vec![Count(0); max_hit_line + 1];
-    let mut line = 0_usize;
-    while line <= max_hit_line {
-        let Some(&line_start) = starts.get(line) else {
-            break;
-        };
-        let off = Offset(u32::try_from(line_start.0).unwrap_or(u32::MAX));
-        let end_off = tree.logical_line_end(off);
-        let end_line = line_of_offset(starts, end_off).0.max(line);
-        let fill_hi = end_line.min(max_hit_line);
-        if let Some(slice) = line_map.get_mut(line..=fill_hi) {
-            slice.fill(Count(end_line));
-        }
-        line = end_line + 1;
-    }
-    line_map
-}
-
-/// Resolve the logical end line of `hit_start` using a precomputed `line_map` in O(1) without a per-hit `Vec`.
+/// Convert a line-start `Count` into a clamped `Offset`.
 #[inline]
-pub(super) fn logical_line_of<L>(
-    tree: &L,
-    starts: &[Count],
-    line_map: &[Count],
-    hit_start: Offset,
-    hit_line: Count,
-) -> Count
-where
-    L: LogicalLineSource,
-{
-    if line_map.is_empty() {
-        return hit_line;
+pub(super) fn line_start_offset(line_start: Count) -> Offset {
+    match u32::try_from(line_start.0) {
+        Ok(val) => Offset(val),
+        Err(_) => Offset(u32::MAX),
     }
-    let direct = line_of_offset(starts, tree.logical_line_end(hit_start));
-    let mapped = match line_map.get(hit_line.0) {
-        Some(&line_end) => line_end,
-        None => hit_line,
-    };
-    Count(hit_line.0.max(direct.0).max(mapped.0))
 }
 
 /// Test whether `line_set` or `ranges` suppresses `hit` at `hit_line` or `hit_logical`.
@@ -168,92 +126,38 @@ fn mark_covers_hit(
 /// Test whether any blanket or rule-specific entry in `marks` suppresses `hit`.
 #[inline]
 pub(super) fn marks_suppress_hit(
-    marks: &FxHashMap<DirectiveTarget<'_>, DirectiveMarks>,
-    rules: &[Box<str>],
+    marks: &FxHashMap<RuleDirectiveTarget<'_>, DirectiveMarks>,
+    policy: &CompiledPolicy,
     hit: DirectHit,
     hit_line: Count,
     hit_logical: Count,
 ) -> Flag {
-    if let Some(mark) = marks.get(&DirectiveTarget(&[]))
+    if let Some(mark) = marks.get(&RuleDirectiveTarget(&[]))
         && mark_covers_hit(&mark.lines, &mark.ranges, hit, hit_line, hit_logical) == Flag::Raised
     {
         return Flag::Raised;
     }
-    for rule in rules {
-        if let Some(mark) = marks.get(&DirectiveTarget(rule.as_bytes()))
-            && mark_covers_hit(&mark.lines, &mark.ranges, hit, hit_line, hit_logical)
-                == Flag::Raised
-        {
-            return Flag::Raised;
+    if let CompiledPolicy::Comments(rules) = policy {
+        for rule in rules {
+            if let Some(mark) = marks.get(&RuleDirectiveTarget(rule.as_bytes()))
+                && mark_covers_hit(&mark.lines, &mark.ranges, hit, hit_line, hit_logical)
+                    == Flag::Raised
+            {
+                return Flag::Raised;
+            }
         }
     }
     Flag::Lowered
 }
 
-/// Classify which comment-governed hits survive directive suppression (`Flag::Raised` = publish).
-pub(super) fn governed_surviving_mask<L, N>(
-    tree: &L,
-    program: &DirectProgram,
-    src: SourceBytes<'_>,
-    comments: &[RawComment],
-    line_starts: &mut Vec<Count>,
-    governed: &[GovernedHit<N>],
-) -> Result<Vec<Flag>, WalkError>
-where
-    L: LogicalLineSource,
-{
-    let mut keep = vec![Flag::Raised; governed.len()];
-    let CommentDirectiveGrammar::Active(grammar) = &program.body.comment_grammar else {
-        return Ok(keep);
-    };
-    if comments.is_empty() || governed.is_empty() {
-        return Ok(keep);
-    }
-    let starts = extent::ensure_lines(src, line_starts);
-    let marks = directives_parse::index_directives(
-        &grammar.directive,
-        &grammar.entry,
-        grammar.groups,
-        src,
-        starts,
-        comments,
-    )?;
-    if marks.is_empty() {
-        return Ok(keep);
-    }
-    let has_line_marks = marks.values().any(|mark| !mark.lines.is_empty());
-    let line_map = if has_line_marks {
-        build_logical_line_map(tree, starts, governed)
-    } else {
-        Vec::new()
-    };
-    for (idx, gov) in governed.iter().enumerate() {
-        let hit = gov.published.hit;
-        let hit_line = line_of_offset(starts, hit.start);
-        let hit_logical = logical_line_of(tree, starts, &line_map, hit.start, hit_line);
-        let CompiledPolicy::Comments(rules) = &program
-            .body
-            .clauses
-            .get(gov.clause.0)
-            .ok_or(WalkError::Library)?
-            .policy
-        else {
-            continue;
-        };
-        if marks_suppress_hit(&marks, rules, hit, hit_line, hit_logical) == Flag::Raised
-            && let Some(slot) = keep.get_mut(idx)
-        {
-            *slot = Flag::Lowered;
-        }
-    }
-    Ok(keep)
-}
-
 /// Return whether `dir` explicitly names any rule code in `rule_set` (O(1) hash probe per code).
 #[inline]
-fn dir_names_rule(dir: &AuditedDirective<'_>, rule_set: &FxHashSet<&[u8]>) -> Flag {
+fn dir_names_rule(
+    dir: &AuditedDirective<'_>,
+    rule_set: &FxHashSet<RuleDirectiveTarget<'_>>,
+) -> Flag {
     for code in &dir.codes {
-        if rule_set.contains(code.name.0) {
+        if rule_set.contains(&code.name) {
             return Flag::Raised;
         }
     }
@@ -280,12 +184,17 @@ fn directive_is_unused(dir: &AuditedDirective<'_>) -> Flag {
     Flag::Lowered
 }
 
-/// Reusable collector for unused/duplicate directive spans across `AuditComments` clauses.
-struct AuditSpanCollector<'a> {
-    /// Reusable set of self-rule names for the active `AuditComments` clause.
-    rule_set: FxHashSet<&'a [u8]>,
-    /// Emitted `(audit_idx, span)` pairs.
-    spans: Vec<(Count, EvalSpanKey)>,
+/// Check whether `code` matches any rule name in `policy` (only invoked for `<= 4` directive codes).
+#[inline]
+fn code_matches_policy(code: RuleDirectiveTarget<'_>, policy: &CompiledPolicy) -> Flag {
+    if let CompiledPolicy::Comments(rules) = policy {
+        for rule in rules {
+            if rule.as_bytes() == code.0 {
+                return Flag::Raised;
+            }
+        }
+    }
+    Flag::Lowered
 }
 
 impl<'a> AuditSpanCollector<'a> {
@@ -293,16 +202,21 @@ impl<'a> AuditSpanCollector<'a> {
     fn collect_clause(
         &mut self,
         parsed: &[AuditedDirective<'_>],
-        self_rules: &'a [Box<str>],
+        policy: &'a CompiledPolicy,
         audit_idx: Count,
     ) {
-        const RULE_SET_RETAIN_CAP: usize = 64;
+        let CompiledPolicy::AuditComments(self_rules) = policy else {
+            return;
+        };
         self.rule_set.clear();
         if self.rule_set.capacity() > RULE_SET_RETAIN_CAP {
             self.rule_set.shrink_to(RULE_SET_RETAIN_CAP);
         }
-        self.rule_set
-            .extend(self_rules.iter().map(|rule| rule.as_bytes()));
+        self.rule_set.extend(
+            self_rules
+                .iter()
+                .map(|rule| RuleDirectiveTarget(rule.as_bytes())),
+        );
         for dir in parsed {
             if dir.scope == DirectiveScope::File
                 && (dir.blanket == Flag::Raised
@@ -316,40 +230,26 @@ impl<'a> AuditSpanCollector<'a> {
                 continue;
             }
             if directive_is_unused(dir) == Flag::Raised {
-                self.spans.push((audit_idx, dir.span));
+                self.spans.push(AuditSpanHit {
+                    audit_idx,
+                    span: dir.span,
+                });
             }
         }
     }
 }
 
-/// Check whether `code` matches any rule name in `rules` (only invoked for `<= 4` directive codes).
-#[inline]
-fn code_matches_rules(code: DirectiveTarget<'_>, rules: &[Box<str>]) -> Flag {
-    for rule in rules {
-        if rule.as_bytes() == code.0 {
-            return Flag::Raised;
-        }
-    }
-    Flag::Lowered
-}
-
-/// Mutable usage tracker over parsed directives during indexed hit matching.
-struct DirectiveUsageTracker<'a> {
-    /// Parsed directives whose usage flags are marked as hits are suppressed.
-    parsed: Vec<AuditedDirective<'a>>,
-}
-
 impl DirectiveUsageTracker<'_> {
     /// Apply the first matching indexed directive to `hit`, marking matched codes in O(|rules|).
-    fn apply_indexed(
+    pub(super) fn apply_indexed(
         &mut self,
         index: &AuditDirectiveIndex<'_>,
-        rules: &[Box<str>],
+        policy: &CompiledPolicy,
         hit: DirectHit,
         hit_line: Count,
         hit_logical: Count,
     ) -> Flag {
-        let EarliestDir::At(dir_idx) = index.find_first_match(rules, hit, hit_line, hit_logical)
+        let EarliestDir::At(dir_idx) = index.find_first_match(policy, hit, hit_line, hit_logical)
         else {
             return Flag::Lowered;
         };
@@ -362,17 +262,17 @@ impl DirectiveUsageTracker<'_> {
         } else if dir.codes.len() <= INLINE_CODE_SCAN_MAX {
             let mut matched = Flag::Lowered;
             for code in &mut dir.codes {
-                if code_matches_rules(code.name, rules) == Flag::Raised {
+                if code_matches_policy(code.name, policy) == Flag::Raised {
                     code.used = Flag::Raised;
                     matched = Flag::Raised;
                 }
             }
             matched
-        } else {
+        } else if let CompiledPolicy::Comments(rules) = policy {
             let mut matched = Flag::Lowered;
             for rule in rules {
                 if let CodeSlotLookup::At(code_idx) =
-                    index.code_slot(dir_idx, DirectiveTarget(rule.as_bytes()))
+                    index.code_slot(dir_idx, RuleDirectiveTarget(rule.as_bytes()))
                     && let Some(code) = dir.codes.get_mut(code_idx.0)
                 {
                     code.used = Flag::Raised;
@@ -380,98 +280,10 @@ impl DirectiveUsageTracker<'_> {
                 }
             }
             matched
-        }
-    }
-}
-
-/// Canonical single shared comment-directive suppression and `AuditComments` evaluator
-/// consumed by BOTH ordinary evaluation (`directives.rs`) and Stage-1 extraction (`extract.rs`).
-pub(super) fn evaluate_governed_and_audits<L, N>(
-    tree: &L,
-    program: &DirectProgram,
-    src: SourceBytes<'_>,
-    comments: &[RawComment],
-    line_starts: &mut Vec<Count>,
-    governed: &[GovernedHit<N>],
-    audit_clauses: &[ClauseId],
-) -> Result<AuditedDirectiveOutcome, WalkError>
-where
-    L: LogicalLineSource,
-{
-    let mut keep_governed = vec![Flag::Raised; governed.len()];
-    let CommentDirectiveGrammar::Active(grammar) = &program.body.comment_grammar else {
-        return Ok(AuditedDirectiveOutcome {
-            keep_governed,
-            audit_spans: Vec::new(),
-        });
-    };
-    if comments.is_empty() {
-        return Ok(AuditedDirectiveOutcome {
-            keep_governed,
-            audit_spans: Vec::new(),
-        });
-    }
-    let starts = extent::ensure_lines(src, line_starts);
-    let parsed = directives_parse::parse_directives(
-        &grammar.directive,
-        &grammar.entry,
-        grammar.groups,
-        src,
-        starts,
-        comments,
-    )?;
-    let mut tracker = DirectiveUsageTracker { parsed };
-    if !governed.is_empty() && !tracker.parsed.is_empty() {
-        let index = AuditDirectiveIndex::build(&tracker.parsed);
-        let has_line_dirs = tracker
-            .parsed
-            .iter()
-            .any(|dir| matches!(dir.scope, DirectiveScope::Lines { .. }));
-        let line_map = if has_line_dirs {
-            build_logical_line_map(tree, starts, governed)
         } else {
-            Vec::new()
-        };
-        for (idx, gov) in governed.iter().enumerate() {
-            let hit = gov.published.hit;
-            let hit_line = line_of_offset(starts, hit.start);
-            let hit_logical = logical_line_of(tree, starts, &line_map, hit.start, hit_line);
-            let CompiledPolicy::Comments(rules) = &program
-                .body
-                .clauses
-                .get(gov.clause.0)
-                .ok_or(WalkError::Library)?
-                .policy
-            else {
-                continue;
-            };
-            if tracker.apply_indexed(&index, rules, hit, hit_line, hit_logical) == Flag::Raised
-                && let Some(slot) = keep_governed.get_mut(idx)
-            {
-                *slot = Flag::Lowered;
-            }
+            Flag::Lowered
         }
     }
-    let mut collector = AuditSpanCollector {
-        rule_set: FxHashSet::default(),
-        spans: Vec::new(),
-    };
-    for (audit_idx, &clause_id) in audit_clauses.iter().enumerate() {
-        let CompiledPolicy::AuditComments(self_rules) = &program
-            .body
-            .clauses
-            .get(clause_id.0)
-            .ok_or(WalkError::Library)?
-            .policy
-        else {
-            continue;
-        };
-        collector.collect_clause(&tracker.parsed, self_rules, Count(audit_idx));
-    }
-    Ok(AuditedDirectiveOutcome {
-        keep_governed,
-        audit_spans: collector.spans,
-    })
 }
 
 /// Return whether `hit` survives exclusion and earliest-span filters.
@@ -498,117 +310,141 @@ fn hit_survives_filters(
     if allowed { Flag::Raised } else { Flag::Lowered }
 }
 
-/// Scoped directive filter retaining non-suppressed governed hits in place without a per-hit mask `Vec`.
-pub(super) struct GovernedDirectiveFilter<'a, T> {
-    /// Syntax tree providing logical line ends.
-    tree: &'a T,
-    /// Compiled program holding clause policies and comment grammar.
-    program: &'a DirectProgram,
-    /// Raw file source bytes.
-    src: SourceBytes<'a>,
-    /// Precomputed physical line-start byte offsets.
-    starts: &'a [Count],
-}
-
-impl<L> GovernedDirectiveFilter<'_, L>
-where
-    L: LogicalLineSource,
-{
-    /// Filter `governed` in place against `comments` using the compiled comment directive grammar.
-    pub(super) fn retain_surviving<N>(
-        &self,
-        comments: &[RawComment],
-        governed: &mut Vec<GovernedHit<N>>,
-    ) -> Result<(), WalkError> {
-        let CommentDirectiveGrammar::Active(grammar) = &self.program.body.comment_grammar else {
-            return Ok(());
-        };
-        let marks = directives_parse::index_directives(
-            &grammar.directive,
-            &grammar.entry,
-            grammar.groups,
-            self.src,
-            self.starts,
-            comments,
-        )?;
-        if marks.is_empty() {
-            return Ok(());
-        }
-        let has_line_marks = marks.values().any(|mark| !mark.lines.is_empty());
-        let line_map = if has_line_marks {
-            build_logical_line_map(self.tree, self.starts, governed)
-        } else {
-            Vec::new()
-        };
-        let mut err_seen = Flag::Lowered;
-        governed.retain(|gov| {
-            if err_seen == Flag::Raised {
-                return false;
-            }
-            let Some(clause) = self.program.body.clauses.get(gov.clause.0) else {
-                err_seen = Flag::Raised;
-                return false;
-            };
-            let CompiledPolicy::Comments(rules) = &clause.policy else {
-                return true;
-            };
-            let hit = gov.published.hit;
-            let hit_line = line_of_offset(self.starts, hit.start);
-            let hit_logical =
-                logical_line_of(self.tree, self.starts, &line_map, hit.start, hit_line);
-            marks_suppress_hit(&marks, rules, hit, hit_line, hit_logical) == Flag::Lowered
-        });
-        if err_seen == Flag::Raised {
-            return Err(WalkError::Library);
-        }
-        Ok(())
+/// Collect unused/duplicate directive spans across all `audit_clauses`.
+pub(super) fn collect_audit_spans(
+    parsed: &[AuditedDirective<'_>],
+    program: &DirectProgram,
+    audit_clauses: &[ClauseId],
+) -> Result<Vec<AuditSpanHit>, WalkError> {
+    let mut collector = AuditSpanCollector {
+        rule_set: FxHashSet::default(),
+        spans: Vec::new(),
+    };
+    for (audit_idx, &clause_id) in audit_clauses.iter().enumerate() {
+        let policy = &program
+            .body
+            .clauses
+            .get(clause_id.0)
+            .ok_or(WalkError::Library)?
+            .policy;
+        collector.collect_clause(parsed, policy, Count(audit_idx));
     }
+    Ok(collector.spans)
 }
 
-/// Sort and deduplicate `governed` in place by `(rule, id, start, end)` and structural anchor identity.
-fn dedup_governed_in_place<N>(governed: &mut Vec<GovernedHit<N>>)
+impl<N> OutState<N>
 where
     N: Copy + Eq,
 {
-    if governed.len() <= 1 {
-        return;
-    }
-    governed.sort_unstable_by_key(|gov| {
-        (
-            gov.published.hit.rule,
-            gov.published.hit.id,
-            gov.published.hit.start,
-            gov.published.hit.end,
-        )
-    });
-    let mut write = 0_usize;
-    let mut run_start = 0_usize;
-    for read in 0..governed.len() {
-        let Some(&current) = governed.get(read) else {
-            break;
-        };
-        if write > run_start
-            && governed
-                .get(run_start)
-                .is_some_and(|first| first.published.hit != current.published.hit)
-        {
-            run_start = write;
+    /// Sort and deduplicate `self.governed` in place by `(rule, id, start, end)` and anchor identity.
+    pub(super) fn dedup_governed_in_place(&mut self) {
+        if self.governed.len() <= 1 {
+            return;
         }
-        let duplicate = governed.get(run_start..write).is_some_and(|prior| {
-            anchor_seen_in_governed(prior, current.published.anchor) == Flag::Raised
+        self.governed.sort_unstable_by_key(|gov| {
+            (
+                gov.published.hit.rule,
+                gov.published.hit.id,
+                gov.published.hit.start,
+                gov.published.hit.end,
+            )
         });
-        if !duplicate {
-            if let Some(dst) = governed.get_mut(write) {
-                *dst = current;
+        let mut write = 0_usize;
+        let mut run_start = 0_usize;
+        for read in 0..self.governed.len() {
+            let Some(&current) = self.governed.get(read) else {
+                break;
+            };
+            if write > run_start
+                && self
+                    .governed
+                    .get(run_start)
+                    .is_some_and(|first| first.published.hit != current.published.hit)
+            {
+                run_start = write;
             }
-            write += 1;
+            let duplicate = self.governed.get(run_start..write).is_some_and(|prior| {
+                anchor_seen_in_governed(prior, current.published.anchor) == Flag::Raised
+            });
+            if !duplicate {
+                if let Some(dst) = self.governed.get_mut(write) {
+                    *dst = current;
+                }
+                write += 1;
+            }
+        }
+        self.governed.truncate(write);
+        self.governed.shrink_to(write.max(RULE_SET_RETAIN_CAP));
+    }
+
+    /// Filter `self.governed` in place against exclusions and earliest-span records.
+    pub(super) fn retain_unexcluded_governed(&mut self) {
+        if (!self.excluded.is_empty() || !self.earliest.is_empty()) && !self.governed.is_empty() {
+            let excluded = &self.excluded;
+            let earliest = &self.earliest;
+            self.governed.retain(|gov| {
+                hit_survives_filters(gov.published.hit, excluded, earliest) == Flag::Raised
+            });
+            self.governed
+                .shrink_to(self.governed.len().max(RULE_SET_RETAIN_CAP));
         }
     }
-    governed.truncate(write);
+
+    /// Merge audited directive outcomes, filter `published`, deduplicate, and return final `DirectHit`s.
+    pub(super) fn finish_published(mut self) -> Vec<DirectHit> {
+        if !self.excluded.is_empty() || !self.earliest.is_empty() {
+            let excluded = &self.excluded;
+            let earliest = &self.earliest;
+            self.published.retain(|pub_hit| {
+                hit_survives_filters(pub_hit.hit, excluded, earliest) == Flag::Raised
+            });
+            self.published
+                .shrink_to(self.published.len().max(RULE_SET_RETAIN_CAP));
+        }
+        dedup_published_slice(&mut self.published);
+        self.published
+            .into_iter()
+            .map(|pub_hit| pub_hit.hit)
+            .collect()
+    }
+
+    /// Append surviving governed hits and audit spans from `outcome` into `self.published`.
+    pub(super) fn apply_audited_outcome(&mut self, outcome: AuditedDirectiveOutcome) {
+        self.published.reserve(
+            self.governed
+                .len()
+                .saturating_add(outcome.audit_spans.len()),
+        );
+        for (gov, keep) in self.governed.iter().zip(outcome.keep_governed) {
+            if keep == Flag::Raised {
+                self.published.push(gov.published);
+            }
+        }
+        self.governed.clear();
+        self.governed.shrink_to(RULE_SET_RETAIN_CAP);
+        for hit in outcome.audit_spans {
+            let Some(req) = self.audits.get(hit.audit_idx.0) else {
+                continue;
+            };
+            self.published.push(PublishedHit {
+                hit: DirectHit {
+                    rule: req.rule,
+                    id: NodeIdentity {
+                        start: hit.span.start,
+                        end: hit.span.end,
+                        kind: KindBits(0),
+                    },
+                    start: hit.span.start,
+                    end: hit.span.end,
+                },
+                anchor: HitAnchor::Leaf,
+            });
+        }
+    }
 }
 
 /// Sort and deduplicate `published` in place by `(rule, id, start, end)` and structural anchor identity.
-pub(super) fn dedup_published_in_place<N>(published: &mut Vec<PublishedHit<N>>)
+pub(super) fn dedup_published_slice<N>(published: &mut Vec<PublishedHit<N>>)
 where
     N: Copy + Eq,
 {
@@ -649,102 +485,266 @@ where
     published.truncate(write);
 }
 
-/// Apply exclusions, earliest-span filtering, comment directives, audits, and anchor deduplication.
-pub(super) fn finalize_hits<L, N>(
-    tree: &L,
-    program: &DirectProgram,
-    src: SourceBytes<'_>,
-    comments: &[RawComment],
-    line_starts: &mut Vec<Count>,
-    mut out: OutState<N>,
-) -> Result<Vec<DirectHit>, WalkError>
+impl<Owner, T, H> EvaluatorStreamService<'_, Owner, T, H>
 where
-    L: LogicalLineSource,
-    N: Copy + Eq,
+    Owner: EvaluatorServicePort,
+    T: SyntaxTreeServicePort,
 {
-    let has_filters = !out.excluded.is_empty() || !out.earliest.is_empty();
-    if has_filters && !out.governed.is_empty() {
-        out.governed.retain(|gov| {
-            hit_survives_filters(gov.published.hit, &out.excluded, &out.earliest) == Flag::Raised
-        });
+    /// Build the per-line logical-end-line map up to `max_hit_line` using `self.tree`.
+    fn build_tree_logical_line_map(
+        &self,
+        starts: &[Count],
+        governed: &[GovernedHit<T::Node>],
+    ) -> Vec<Count> {
+        let max_hit_line = governed
+            .iter()
+            .map(|gov| line_of_offset(starts, gov.published.hit.start).0)
+            .max()
+            .unwrap_or(0);
+        let mut line_map = vec![Count(0); max_hit_line + 1];
+        let mut line = 0_usize;
+        while line <= max_hit_line {
+            let Some(&line_start) = starts.get(line) else {
+                break;
+            };
+            let end_off = self.tree.logical_line_end(line_start_offset(line_start));
+            let end_line = line_of_offset(starts, end_off).0.max(line);
+            let fill_hi = end_line.min(max_hit_line);
+            if let Some(slice) = line_map.get_mut(line..=fill_hi) {
+                slice.fill(Count(end_line));
+            }
+            line = end_line + 1;
+        }
+        line_map
     }
-    if !out.audits.is_empty() {
-        let audit_clauses: Vec<ClauseId> = out.audits.iter().map(|req| req.clause).collect();
-        let outcome = evaluate_governed_and_audits(
-            tree,
-            program,
-            src,
+
+    /// Resolve the logical end line of `hit_start` using `self.tree` and `line_map`.
+    #[inline]
+    pub(super) fn tree_logical_line_of(
+        &self,
+        starts: &[Count],
+        line_map: &[Count],
+        hit_start: Offset,
+        hit_line: Count,
+    ) -> Count {
+        if line_map.is_empty() {
+            return hit_line;
+        }
+        let direct = line_of_offset(starts, self.tree.logical_line_end(hit_start));
+        let mapped = match line_map.get(hit_line.0) {
+            Some(&line_end) => line_end,
+            None => hit_line,
+        };
+        Count(hit_line.0.max(direct.0).max(mapped.0))
+    }
+
+    /// Classify which comment-governed hits survive directive suppression using `self.tree`.
+    pub(super) fn governed_surviving_mask_tree(
+        &mut self,
+        comments: &[RawComment],
+        governed: &[GovernedHit<T::Node>],
+    ) -> Result<Vec<Flag>, WalkError> {
+        let mut keep = vec![Flag::Raised; governed.len()];
+        let CommentDirectiveGrammar::Active(grammar) = &self.program.body.comment_grammar else {
+            return Ok(keep);
+        };
+        if comments.is_empty() || governed.is_empty() {
+            return Ok(keep);
+        }
+        extent::populate_lines(self.source, &mut self.bufs.line_starts);
+        let starts = self.bufs.line_starts.as_slice();
+        let marks = directives_parse::index_directives(
+            &grammar.directive,
+            &grammar.entry,
+            grammar.groups,
+            self.source,
+            starts,
             comments,
-            line_starts,
-            &out.governed,
-            &audit_clauses,
         )?;
-        out.published
-            .reserve(out.governed.len().saturating_add(outcome.audit_spans.len()));
-        for (gov, keep) in out.governed.iter().zip(outcome.keep_governed) {
-            if keep == Flag::Raised {
-                out.published.push(gov.published);
+        if marks.is_empty() {
+            return Ok(keep);
+        }
+        let has_line_marks = marks.values().any(|mark| !mark.lines.is_empty());
+        let line_map = if has_line_marks {
+            self.build_tree_logical_line_map(starts, governed)
+        } else {
+            Vec::new()
+        };
+        for (idx, gov) in governed.iter().enumerate() {
+            let hit = gov.published.hit;
+            let hit_line = line_of_offset(starts, hit.start);
+            let hit_logical = self.tree_logical_line_of(starts, &line_map, hit.start, hit_line);
+            let policy = &self
+                .program
+                .body
+                .clauses
+                .get(gov.clause.0)
+                .ok_or(WalkError::Library)?
+                .policy;
+            if matches!(policy, CompiledPolicy::Comments(_))
+                && marks_suppress_hit(&marks, policy, hit, hit_line, hit_logical) == Flag::Raised
+                && let Some(slot) = keep.get_mut(idx)
+            {
+                *slot = Flag::Lowered;
             }
         }
-        drop(out.governed);
-        for (audit_idx, span) in outcome.audit_spans {
-            let Some(req) = out.audits.get(audit_idx.0) else {
-                continue;
-            };
-            out.published.push(PublishedHit {
-                hit: DirectHit {
-                    rule: req.rule,
-                    id: NodeIdentity {
-                        start: span.start,
-                        end: span.end,
-                        kind: KindBits(0),
-                    },
-                    start: span.start,
-                    end: span.end,
-                },
-                anchor: HitAnchor::Leaf,
+        Ok(keep)
+    }
+
+    /// Evaluate governed directives and `AuditComments` clauses using `self.tree`.
+    pub(super) fn evaluate_governed_and_audits_tree(
+        &mut self,
+        comments: &[RawComment],
+        governed: &[GovernedHit<T::Node>],
+        audit_clauses: &[ClauseId],
+    ) -> Result<AuditedDirectiveOutcome, WalkError> {
+        let mut keep_governed = vec![Flag::Raised; governed.len()];
+        let CommentDirectiveGrammar::Active(grammar) = &self.program.body.comment_grammar else {
+            return Ok(AuditedDirectiveOutcome {
+                keep_governed,
+                audit_spans: Vec::new(),
+            });
+        };
+        if comments.is_empty() {
+            return Ok(AuditedDirectiveOutcome {
+                keep_governed,
+                audit_spans: Vec::new(),
             });
         }
-    } else if !out.governed.is_empty() {
-        if !comments.is_empty()
-            && matches!(
-                program.body.comment_grammar,
-                CommentDirectiveGrammar::Active(_)
-            )
-        {
-            let starts = extent::ensure_lines(src, line_starts);
-            GovernedDirectiveFilter {
-                tree,
-                program,
-                src,
-                starts,
+        extent::populate_lines(self.source, &mut self.bufs.line_starts);
+        let starts = self.bufs.line_starts.as_slice();
+        let parsed = directives_parse::parse_directives(
+            &grammar.directive,
+            &grammar.entry,
+            grammar.groups,
+            self.source,
+            starts,
+            comments,
+        )?;
+        let mut tracker = DirectiveUsageTracker { parsed };
+        if !governed.is_empty() && !tracker.parsed.is_empty() {
+            let index = directives_index::build_audit_directive_index(&tracker.parsed);
+            let has_line_dirs = tracker
+                .parsed
+                .iter()
+                .any(|dir| matches!(dir.scope, DirectiveScope::Lines { .. }));
+            let line_map = if has_line_dirs {
+                self.build_tree_logical_line_map(starts, governed)
+            } else {
+                Vec::new()
+            };
+            for (idx, gov) in governed.iter().enumerate() {
+                let hit = gov.published.hit;
+                let hit_line = line_of_offset(starts, hit.start);
+                let hit_logical = self.tree_logical_line_of(starts, &line_map, hit.start, hit_line);
+                let policy = &self
+                    .program
+                    .body
+                    .clauses
+                    .get(gov.clause.0)
+                    .ok_or(WalkError::Library)?
+                    .policy;
+                if matches!(policy, CompiledPolicy::Comments(_))
+                    && tracker.apply_indexed(&index, policy, hit, hit_line, hit_logical)
+                        == Flag::Raised
+                    && let Some(slot) = keep_governed.get_mut(idx)
+                {
+                    *slot = Flag::Lowered;
+                }
             }
-            .retain_surviving(comments, &mut out.governed)?;
         }
-        if out.published.is_empty() {
-            dedup_governed_in_place(&mut out.governed);
-            return Ok(out
-                .governed
-                .into_iter()
-                .map(|gov| gov.published.hit)
-                .collect());
-        }
-        out.published.reserve(out.governed.len());
-        out.published
-            .extend(out.governed.drain(..).map(|gov| gov.published));
-        drop(out.governed);
-    } else {
-        // Neither audits nor comment-governed findings need directive scanning.
+        let audit_spans = collect_audit_spans(&tracker.parsed, self.program, audit_clauses)?;
+        Ok(AuditedDirectiveOutcome {
+            keep_governed,
+            audit_spans,
+        })
     }
-    if has_filters {
-        out.published.retain(|pub_hit| {
-            hit_survives_filters(pub_hit.hit, &out.excluded, &out.earliest) == Flag::Raised
+
+    /// Filter `governed` in place against `comments` using `self.tree`.
+    fn retain_surviving_tree_governed(
+        &mut self,
+        comments: &[RawComment],
+        governed: &mut Vec<GovernedHit<T::Node>>,
+    ) -> Result<(), WalkError> {
+        let CommentDirectiveGrammar::Active(grammar) = &self.program.body.comment_grammar else {
+            return Ok(());
+        };
+        extent::populate_lines(self.source, &mut self.bufs.line_starts);
+        let starts = self.bufs.line_starts.as_slice();
+        let marks = directives_parse::index_directives(
+            &grammar.directive,
+            &grammar.entry,
+            grammar.groups,
+            self.source,
+            starts,
+            comments,
+        )?;
+        if marks.is_empty() {
+            return Ok(());
+        }
+        let has_line_marks = marks.values().any(|mark| !mark.lines.is_empty());
+        let line_map = if has_line_marks {
+            self.build_tree_logical_line_map(starts, governed)
+        } else {
+            Vec::new()
+        };
+        let mut err_seen = Flag::Lowered;
+        governed.retain(|gov| {
+            if err_seen == Flag::Raised {
+                return false;
+            }
+            let Some(clause) = self.program.body.clauses.get(gov.clause.0) else {
+                err_seen = Flag::Raised;
+                return false;
+            };
+            if !matches!(clause.policy, CompiledPolicy::Comments(_)) {
+                return true;
+            }
+            let hit = gov.published.hit;
+            let hit_line = line_of_offset(starts, hit.start);
+            let hit_logical = self.tree_logical_line_of(starts, &line_map, hit.start, hit_line);
+            marks_suppress_hit(&marks, &clause.policy, hit, hit_line, hit_logical) == Flag::Lowered
         });
+        if err_seen == Flag::Raised {
+            return Err(WalkError::Library);
+        }
+        Ok(())
     }
-    dedup_published_in_place(&mut out.published);
-    Ok(out
-        .published
-        .into_iter()
-        .map(|pub_hit| pub_hit.hit)
-        .collect())
+    /// Apply exclusions, earliest-span filtering, comment directives, audits, and anchor deduplication.
+    pub(super) fn finalize_tree_hits(
+        &mut self,
+        comments: &[RawComment],
+    ) -> Result<Vec<DirectHit>, WalkError> {
+        let mut out = mem::replace(&mut self.eval.out, OutState::empty());
+        out.retain_unexcluded_governed();
+        if !out.audits.is_empty() {
+            let audit_clauses: Vec<ClauseId> = out.audits.iter().map(|req| req.clause).collect();
+            let outcome =
+                self.evaluate_governed_and_audits_tree(comments, &out.governed, &audit_clauses)?;
+            out.apply_audited_outcome(outcome);
+        } else if !out.governed.is_empty() {
+            if !comments.is_empty()
+                && matches!(
+                    self.program.body.comment_grammar,
+                    CommentDirectiveGrammar::Active(_)
+                )
+            {
+                self.retain_surviving_tree_governed(comments, &mut out.governed)?;
+            }
+            if out.published.is_empty() {
+                out.dedup_governed_in_place();
+                return Ok(out
+                    .governed
+                    .into_iter()
+                    .map(|gov| gov.published.hit)
+                    .collect());
+            }
+            out.published.reserve(out.governed.len());
+            out.published
+                .extend(out.governed.drain(..).map(|gov| gov.published));
+        } else {
+            // Neither audits nor comment-governed findings need directive scanning.
+        }
+        Ok(out.finish_published())
+    }
 }

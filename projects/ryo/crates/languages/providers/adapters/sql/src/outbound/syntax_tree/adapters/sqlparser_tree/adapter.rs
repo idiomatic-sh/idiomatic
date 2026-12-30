@@ -1,40 +1,35 @@
 //! `SyntaxTreeOutboundPort`, `SyntaxTreeServicePort`, and `PreorderWalkServicePort` over `sqlparser`.
 
-mod walk;
-
-pub(crate) use self::walk::SqlPreorderWalkService;
-use self::walk::record_facts;
-use super::constants::BOM;
+use super::constants::{BOM, PROVIDER_IDENTITY, WALK_STACK_INIT_CAP};
+use super::passes::tree::{self, SqlEnterStep};
 use super::passes::{comments, facts, parse, scope, tokens};
 use super::schemas;
 use super::types::{
-    DecodedLookup, LazySqlDirectTokens, LineIndex, NodeLink, ParseFailure, RecordLookup,
-    ShapeBuffer, SingleFieldMatch, SqlBindings, SqlLexeme, SqlNode, SqlNodeRecord, SqlPoint,
-    SqlSlice, SqlSource, SqlStorage, SqlTextBuffer, SqlTreeInput,
+    DecodedLookup, FrameLeave, LazySqlDirectTokens, NodeLink, ParseFailure, RecordLookup,
+    ShapeBuffer, SqlBindings, SqlLexeme, SqlNode, SqlNodeRecord, SqlPoint, SqlSlice, SqlSource,
+    SqlStorage, SqlTreeInput, StructuralDepth, WalkFrame,
 };
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind, SqlFileRecognition};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use crate::outbound::syntax_tree::types::SessionState;
 use core::cell::{OnceCell, RefCell};
 use core::marker::PhantomData;
+use rustc_hash::{FxBuildHasher, FxHashMap};
+use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
-use ryo_language::walk::concepts::lexical_scope::schema::{AnchorSpan, SemanticAnchorQuery};
-use ryo_language::walk::concepts::syntax_stream::schema::{
-    BindingAccess, BindingState, FlowRegion, RawComment, SyntaxValue,
-};
+use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    PreorderVisitorServicePort, SyntaxTreeServicePort,
+    PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, KindMask,
-    NodeFacts, NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxToken, TokenKindMasks, TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, KindMask, NodeFacts,
+    NodeInterest, NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge,
+    SiblingEdges, SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection,
 };
-use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    ProviderCapabilities, SyntaxTreeSessionServicePort,
-};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
@@ -43,21 +38,8 @@ use ryo_language::{
     SyntaxProperty,
 };
 
-/// Construct an empty worker-local SQL parse arena.
-pub(super) fn empty_storage() -> SqlStorage {
-    SqlStorage {
-        nodes: Vec::new(),
-        lexemes: Vec::new(),
-        decoded_text: SqlTextBuffer(String::new()),
-        line_index: LineIndex {
-            lines: Vec::new(),
-            utf8_col_bytes: Vec::new(),
-            #[cfg(test)]
-            utf8_index_steps: 0_usize,
-        },
-        diagnostics: Vec::new(),
-    }
-}
+/// Maximum retained capacity for the per-file `ExpressionKey` scratch buffer.
+const EXPR_KEY_SCRATCH_CAP: usize = 4_096_usize;
 
 /// Local tree-reader selection wired by the adapter factory.
 pub(super) trait TreeSession<I, F, S> {
@@ -116,15 +98,18 @@ where
 
     fn storage(&self) -> Self::Storage {
         self.instruments
-            .measure(SqlPoint::Storage.into(), empty_storage)
+            .measure(SqlPoint::Storage.into(), tree::empty_storage)
     }
 
     fn capabilities(&self) -> ProviderCapabilities {
-        facts::capabilities()
+        self.instruments
+            .measure(SqlPoint::Capabilities.into(), facts::capabilities)
     }
 
-    fn provider_identity(&self) -> String {
-        String::from("sql:sqlparser_tree")
+    fn provider_identity(&self) -> NameText<'static> {
+        self.instruments.measure(SqlPoint::Identity.into(), || {
+            NameText::from(PROVIDER_IDENTITY)
+        })
     }
 
     type Session<'a, C: TreeConsumerServicePort + 'a>
@@ -146,21 +131,19 @@ pub(super) struct SqlSessionService<'a, I, F, S, C> {
 impl<'a, I, F, S, C>
     From<(
         &'a SyntaxTreeSqlparserTreeAdapter<I, F, S>,
-        &'a mut C,
-        &'a mut SqlStorage,
+        SessionState<'a, C, SqlStorage>,
     )> for SqlSessionService<'a, I, F, S, C>
 {
     fn from(
-        (adapter, consumer, storage): (
+        (adapter, state): (
             &'a SyntaxTreeSqlparserTreeAdapter<I, F, S>,
-            &'a mut C,
-            &'a mut SqlStorage,
+            SessionState<'a, C, SqlStorage>,
         ),
     ) -> Self {
         Self {
             adapter,
-            consumer,
-            storage,
+            consumer: state.consumer,
+            storage: state.storage,
         }
     }
 }
@@ -233,6 +216,115 @@ where
     }
 }
 
+/// Bound preorder traversal session pairing `SqlTreeService` with one engine visitor.
+pub(crate) struct SqlPreorderWalkService<'a, T, V> {
+    /// Borrowed SQL syntax-tree view.
+    tree: &'a T,
+    /// Engine-owned preorder callback.
+    visitor: &'a mut V,
+}
+
+impl<'a, T, V> From<(&'a T, &'a mut V)> for SqlPreorderWalkService<'a, T, V> {
+    fn from((tree, visitor): (&'a T, &'a mut V)) -> Self {
+        Self { tree, visitor }
+    }
+}
+
+impl<I, F, S, V> PreorderWalkServicePort
+    for SqlPreorderWalkService<'_, SqlTreeService<'_, I, F, S>, V>
+where
+    I: Instruments,
+    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
+    S: LexicalScopeServicePort + 'static,
+    V: PreorderVisitorServicePort<SqlNode>,
+{
+    fn run(self) -> Result<(), WalkError> {
+        if self.tree.nodes.is_empty() {
+            return Ok(());
+        }
+        let mut stack: Vec<WalkFrame> = Vec::with_capacity(WALK_STACK_INIT_CAP);
+        let mut structural_only_depth = StructuralDepth(0_usize);
+        let mut current = NodeLink::Node(self.tree.root());
+        loop {
+            match current {
+                NodeLink::Node(node) => {
+                    let RecordLookup::Found(rec) = tree::record(self.tree.nodes, node) else {
+                        current = NodeLink::None;
+                        continue;
+                    };
+                    let kind = syntax_types::kind_bits(Kind::Node(rec.kind));
+                    let leaf = schemas::node_is_leaf(rec.kind);
+                    let next_sibling = rec.next_sibling;
+                    let first_child = rec.first_child;
+                    let interest = if structural_only_depth.0 > 0_usize {
+                        self.visitor.structural_interest(kind)
+                    } else {
+                        self.visitor.interest(kind)
+                    };
+                    current = match interest {
+                        NodeInterest::SkipSubtree => next_sibling,
+                        NodeInterest::DescendOnly => {
+                            if leaf == Flag::Lowered && first_child != NodeLink::None {
+                                stack.push(WalkFrame {
+                                    next: next_sibling,
+                                    leave: FrameLeave::None,
+                                });
+                                first_child
+                            } else {
+                                next_sibling
+                            }
+                        }
+                        NodeInterest::AncestorsOnly if leaf == Flag::Raised => next_sibling,
+                        NodeInterest::Visit if leaf == Flag::Raised => {
+                            self.visitor.visit_leaf(node, tree::record_facts(rec))?;
+                            next_sibling
+                        }
+                        NodeInterest::AncestorsOnly | NodeInterest::Visit => {
+                            let decision = if interest == NodeInterest::Visit {
+                                self.visitor.enter(node, tree::record_facts(rec))?
+                            } else {
+                                self.visitor.enter_ancestor(node, kind)?
+                            };
+                            match tree::sql_decision_step(decision, node, structural_only_depth) {
+                                SqlEnterStep::Skip => next_sibling,
+                                SqlEnterStep::Descend { leave, depth } => {
+                                    if first_child == NodeLink::None {
+                                        self.visitor.leave(node);
+                                        next_sibling
+                                    } else {
+                                        structural_only_depth = depth;
+                                        stack.push(WalkFrame {
+                                            next: next_sibling,
+                                            leave,
+                                        });
+                                        first_child
+                                    }
+                                }
+                            }
+                        }
+                    };
+                }
+                NodeLink::None => {
+                    let Some(frame) = stack.pop() else {
+                        break;
+                    };
+                    match frame.leave {
+                        FrameLeave::None => {}
+                        FrameLeave::Leave(done) => self.visitor.leave(done),
+                        FrameLeave::LeaveStructural(done) => {
+                            structural_only_depth =
+                                StructuralDepth(structural_only_depth.0.saturating_sub(1_usize));
+                            self.visitor.leave(done);
+                        }
+                    }
+                    current = frame.next;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Read-only `SyntaxTreeServicePort` view over one parsed SQL script.
 pub(super) struct SqlTreeService<'a, I, F, S> {
     /// Borrowed flat AST node records.
@@ -295,15 +387,23 @@ where
     F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
     S: LexicalScopeServicePort + 'static,
 {
-    /// Retrieve a node record by dense `SqlNode` handle.
+    /// Take the reusable expression-key scratch buffer out of interior-mutable storage.
     #[inline]
-    fn record(&self, node: SqlNode) -> RecordLookup<'_> {
-        match self
-            .nodes
-            .get(usize::try_from(node.0).unwrap_or(usize::MAX))
-        {
-            Some(rec) => RecordLookup::Found(rec),
-            None => RecordLookup::Absent,
+    fn take_expr_key_scratch(&self) -> ShapeBuffer {
+        let mut slot = self.expr_key_scratch.borrow_mut();
+        ShapeBuffer(core::mem::take(&mut slot.0))
+    }
+
+    /// Return the expression-key scratch buffer to storage while capping retained capacity.
+    #[inline]
+    fn restore_expr_key_scratch(&self, mut buf: ShapeBuffer) {
+        if buf.0.capacity() > EXPR_KEY_SCRATCH_CAP {
+            buf.0.clear();
+            buf.0.shrink_to(EXPR_KEY_SCRATCH_CAP);
+        }
+        let mut slot = self.expr_key_scratch.borrow_mut();
+        if buf.0.capacity() >= slot.0.capacity() {
+            slot.0 = buf.0;
         }
     }
 
@@ -318,8 +418,14 @@ where
                     },
                     |rec| rec.span,
                 );
-                let scope_svc = (self.scope_factory)(self.instruments.clone(), root_span);
-                scope::collect_bindings(scope_svc, self.nodes, self.decoded_text)
+                let mut bindings = SqlBindings {
+                    scope: (self.scope_factory)(self.instruments.clone(), root_span),
+                    anchors: FxHashMap::with_hasher(FxBuildHasher),
+                };
+                for action in scope::collect_scope_actions(self.nodes, self.decoded_text) {
+                    bindings.apply_action(action);
+                }
+                bindings
             })
         })
     }
@@ -344,8 +450,8 @@ where
 
     #[inline]
     fn node(&self, node: Self::Node) -> NodeFacts {
-        match self.record(node) {
-            RecordLookup::Found(rec) => record_facts(rec),
+        match tree::record(self.nodes, node) {
+            RecordLookup::Found(rec) => tree::record_facts(rec),
             RecordLookup::Absent => NodeFacts {
                 kind: syntax_types::kind_bits(Kind::Node(Node::Script)),
                 field: FieldCode::NO_FIELD,
@@ -360,7 +466,7 @@ where
 
     #[inline]
     fn node_kind(&self, node: Self::Node) -> KindBits {
-        match self.record(node) {
+        match tree::record(self.nodes, node) {
             RecordLookup::Found(rec) => syntax_types::kind_bits(Kind::Node(rec.kind)),
             RecordLookup::Absent => syntax_types::kind_bits(Kind::Node(Node::Script)),
         }
@@ -368,7 +474,7 @@ where
 
     #[inline]
     fn is_leaf(&self, node: Self::Node) -> Flag {
-        match self.record(node) {
+        match tree::record(self.nodes, node) {
             RecordLookup::Found(rec) => schemas::node_is_leaf(rec.kind),
             RecordLookup::Absent => Flag::Raised,
         }
@@ -376,91 +482,38 @@ where
 
     #[inline]
     fn sibling_edges(&self, node: Self::Node) -> SiblingEdges {
-        let RecordLookup::Found(rec) = self.record(node) else {
-            return SiblingEdges::Neither;
-        };
-        match (rec.prev_sibling, rec.next_sibling) {
-            (NodeLink::None, NodeLink::None) => SiblingEdges::Neither,
-            (NodeLink::None, NodeLink::Node(_)) => SiblingEdges::NoPrev,
-            (NodeLink::Node(_), NodeLink::None) => SiblingEdges::NoNext,
-            (NodeLink::Node(_), NodeLink::Node(_)) => SiblingEdges::Both,
-        }
+        tree::sibling_edges(self.nodes, node)
     }
 
     #[inline]
     fn operator(&self, node: Self::Node) -> NodeOperator {
-        match self.record(node) {
+        match tree::record(self.nodes, node) {
             RecordLookup::Found(rec) => rec.operator,
             RecordLookup::Absent => NodeOperator::Absent,
         }
     }
 
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        let mut cursor = match self.record(node) {
-            RecordLookup::Found(rec) => rec.first_child,
-            RecordLookup::Absent => NodeLink::None,
-        };
-        while let NodeLink::Node(child) = cursor {
-            out.push(child);
-            cursor = match self.record(child) {
-                RecordLookup::Found(rec) => rec.next_sibling,
-                RecordLookup::Absent => NodeLink::None,
-            };
-        }
+        tree::children(self.nodes, node, out);
     }
 
     fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
-        let mut cursor = match self.record(node) {
-            RecordLookup::Found(rec) => rec.first_child,
-            RecordLookup::Absent => NodeLink::None,
-        };
-        while let NodeLink::Node(child) = cursor {
-            let RecordLookup::Found(rec) = self.record(child) else {
-                break;
-            };
-            if rec.field == field {
-                out.push(child);
-            }
-            cursor = rec.next_sibling;
-        }
+        tree::field_children(self.nodes, node, field, out);
     }
 
     fn field_child(&self, node: Self::Node, field: FieldCode) -> FieldChild<Self::Node> {
-        let mut matched = SingleFieldMatch::Absent;
-        let mut cursor = match self.record(node) {
-            RecordLookup::Found(rec) => rec.first_child,
-            RecordLookup::Absent => NodeLink::None,
-        };
-        while let NodeLink::Node(child) = cursor {
-            let RecordLookup::Found(rec) = self.record(child) else {
-                break;
-            };
-            if rec.field == field {
-                match matched {
-                    SingleFieldMatch::Absent => matched = SingleFieldMatch::Single(child),
-                    SingleFieldMatch::Single(_) => return FieldChild::Multiple,
-                }
-            }
-            cursor = rec.next_sibling;
-        }
-        match matched {
-            SingleFieldMatch::Absent => FieldChild::Absent,
-            SingleFieldMatch::Single(found) => FieldChild::Single(found),
-        }
+        tree::field_child(self.nodes, node, field)
     }
 
     fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
         let bucketed = self
             .direct_tokens
             .get_or_init(|| tokens::bucket_direct_tokens(self.nodes, self.lexemes));
-        let Some(&range) = bucketed
-            .ranges
-            .get(usize::try_from(node.0).unwrap_or(usize::MAX))
-        else {
+        let Some(&range) = bucketed.ranges.get(schemas::u32_to_usize(node.0)) else {
             return;
         };
-        let start = usize::try_from(range.start.0).unwrap_or(0_usize);
-        let end = usize::try_from(range.end.0).unwrap_or(0_usize);
+        let start = schemas::u32_to_usize(range.start.0);
+        let end = schemas::u32_to_usize(range.end.0);
         let Some(slice) = bucketed.tokens.get(start..end) else {
             return;
         };
@@ -470,12 +523,20 @@ where
     fn span_tokens(
         &self,
         node: Self::Node,
-        _: ByteSpan,
+        span: ByteSpan,
         selection: TokenSelection,
         out: &mut Vec<SyntaxToken>,
     ) {
-        if let RecordLookup::Found(rec) = self.record(node) {
-            tokens::push_span_lexemes(self.lexemes, rec.span, selection, out);
+        if let RecordLookup::Found(rec) = tree::record(self.nodes, node) {
+            let effective = if span.end > span.start {
+                ByteSpan {
+                    start: rec.span.start.max(span.start),
+                    end: rec.span.end.min(span.end),
+                }
+            } else {
+                rec.span
+            };
+            tokens::push_span_lexemes(self.lexemes, effective, selection, out);
         }
     }
 
@@ -484,30 +545,38 @@ where
     }
 
     #[inline]
-    fn with_fact_bytes<R>(
+    fn fact_bytes(
         &self,
         node: Self::Node,
         property: SyntaxProperty,
-        mut inspect: impl FnMut(&[u8]) -> R,
-    ) -> Result<FactBytesMatch<R>, WalkError> {
+    ) -> Result<SyntaxFactBytes<'_>, WalkError> {
         if property == SyntaxProperty::ExpressionKey {
-            return Ok(facts::with_expression_key_bytes(
+            if self.nodes.get(schemas::u32_to_usize(node.0)).is_none() {
+                return Ok(SyntaxFactBytes::Absent);
+            }
+            let mut buf = self.take_expr_key_scratch();
+            buf.0.clear();
+            facts::write_expression_key(
                 node,
                 self.nodes,
                 self.decoded_text,
                 self.source,
                 self.bom,
-                &self.expr_key_scratch,
-                inspect,
-            ));
+                &mut buf,
+            );
+            let outcome = SyntaxFactBytes::from(buf.0.as_str());
+            self.restore_expr_key_scratch(buf);
+            return Ok(outcome);
         }
         if let DecodedLookup::Found(text) =
             facts::borrowed_text_fact(node, self.nodes, self.decoded_text, property)
         {
-            return Ok(FactBytesMatch::Found(inspect(text.0.as_bytes())));
+            return Ok(SyntaxFactBytes::Borrowed(ByteSlice::from(
+                text.0.as_bytes(),
+            )));
         }
         match self.fact(node, property)? {
-            SyntaxValue::Text(text) => Ok(FactBytesMatch::Found(inspect(text.as_bytes()))),
+            SyntaxValue::Text(text) => Ok(SyntaxFactBytes::Text(text)),
             SyntaxValue::Absent
             | SyntaxValue::Number(_)
             | SyntaxValue::PatternStatus(_)
@@ -515,7 +584,7 @@ where
             | SyntaxValue::BindingAccess(_)
             | SyntaxValue::Expression(_)
             | SyntaxValue::FloatOrder { .. }
-            | SyntaxValue::Items(_) => Ok(FactBytesMatch::Absent),
+            | SyntaxValue::Items(_) => Ok(SyntaxFactBytes::Absent),
         }
     }
 
@@ -549,46 +618,22 @@ where
             | SyntaxProperty::BindingValueReads
             | SyntaxProperty::BindingWrites
             | SyntaxProperty::BindingDepth => {
-                let RecordLookup::Found(rec) = self.record(node) else {
+                let RecordLookup::Found(rec) = tree::record(self.nodes, node) else {
                     return Ok(SyntaxValue::Absent);
                 };
                 Ok(self.ensure_bindings().scope.query(rec.span, property))
             }
             SyntaxProperty::BindingState => {
-                let RecordLookup::Found(rec) = self.record(node) else {
+                let RecordLookup::Found(rec) = tree::record(self.nodes, node) else {
                     return Ok(SyntaxValue::Absent);
                 };
-                let table = self.ensure_bindings();
-                let value = table.scope.query(rec.span, SyntaxProperty::BindingState);
-                if value == SyntaxValue::BindingState(BindingState::AlternativeDeclarations)
-                    && table.scope.query(rec.span, SyntaxProperty::BindingAccess)
-                        == SyntaxValue::BindingAccess(BindingAccess::Declaration)
-                    && table.scope.semantic_anchor(SemanticAnchorQuery {
-                        span: rec.span,
-                        edge: SemanticEdge::Declaration,
-                    }) == AnchorSpan::Found(rec.span)
-                {
-                    return Ok(SyntaxValue::BindingState(BindingState::UniqueDeclaration));
-                }
-                Ok(value)
+                Ok(self.ensure_bindings().binding_state(rec.span))
             }
             SyntaxProperty::BindingDeclaration => {
-                let RecordLookup::Found(rec) = self.record(node) else {
+                let RecordLookup::Found(rec) = tree::record(self.nodes, node) else {
                     return Ok(SyntaxValue::Absent);
                 };
-                let AnchorSpan::Found(decl_span) =
-                    self.ensure_bindings()
-                        .scope
-                        .semantic_anchor(SemanticAnchorQuery {
-                            span: rec.span,
-                            edge: SemanticEdge::Declaration,
-                        })
-                else {
-                    return Ok(SyntaxValue::Absent);
-                };
-                Ok(SyntaxValue::Number(
-                    i64::from(u32::from(decl_span.start)).into(),
-                ))
+                Ok(self.ensure_bindings().binding_declaration(rec.span))
             }
             SyntaxProperty::NumericSuffix
             | SyntaxProperty::NumericExact
@@ -618,7 +663,7 @@ where
         token: SyntaxToken,
         property: SyntaxProperty,
     ) -> Result<SyntaxValue, WalkError> {
-        let RecordLookup::Found(rec) = self.record(owner) else {
+        let RecordLookup::Found(rec) = tree::record(self.nodes, owner) else {
             return Ok(SyntaxValue::Absent);
         };
         if token.span.start < rec.span.start || token.span.end > rec.span.end {
@@ -677,8 +722,17 @@ where
     }
 
     #[inline]
-    fn binding_nodes(&self, _filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
-        out.clear();
+    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+        match filter {
+            BindingNodeFilter::ZeroRead
+            | BindingNodeFilter::ZeroValueRead
+            | BindingNodeFilter::SingleRead
+            | BindingNodeFilter::Unbound
+            | BindingNodeFilter::AlternativeDeclarations
+            | BindingNodeFilter::Shadowed
+            | BindingNodeFilter::WriteWithoutRead
+            | BindingNodeFilter::AllBindings => out.clear(),
+        }
     }
 
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {
@@ -687,23 +741,10 @@ where
     }
 
     fn semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> NodeLookup<Self::Node> {
-        let RecordLookup::Found(rec) = self.record(node) else {
+        let RecordLookup::Found(rec) = tree::record(self.nodes, node) else {
             return NodeLookup::Absent;
         };
-        let table = self.ensure_bindings();
-        let AnchorSpan::Found(target_span) = table.scope.semantic_anchor(SemanticAnchorQuery {
-            span: rec.span,
-            edge,
-        }) else {
-            return NodeLookup::Absent;
-        };
-        let Some(&target) = table.anchors.get(&target_span) else {
-            return NodeLookup::Absent;
-        };
-        if edge == SemanticEdge::Declaration && target == node {
-            return NodeLookup::Absent;
-        }
-        NodeLookup::Found(target)
+        self.ensure_bindings().resolve_edge(node, rec.span, edge)
     }
 
     fn semantic_edge_with_ancestors(

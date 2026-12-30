@@ -1,4 +1,4 @@
-//! Unit tests for `ts_yaml::schemas` flat-node mapping and sibling-edge conversion.
+//! Unit tests for `ts_yaml::schemas` flat-node mapping, sibling edges, and source-length bounds.
 
 use super::super::schemas;
 use crate::cases::{self, Case, CaseName, Expect, Word};
@@ -13,6 +13,7 @@ enum Given {
     SiblingEdgesMapped,
     FieldCodesMapped,
     LeafClassification,
+    SourceLenBounds,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -43,6 +44,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Given::LeafClassification,
         expect: Expect::Value(Seen::Mapped(true)),
     },
+    Case {
+        name: CaseName("source_len_bounds_reject_unrepresentable_sizes"),
+        word: Word::Succeeds,
+        input: || Given::SourceLenBounds,
+        expect: Expect::Value(Seen::Mapped(true)),
+    },
 ];
 
 fn subject(input: Given) -> Seen {
@@ -69,25 +76,19 @@ fn subject(input: Given) -> Seen {
                 && schemas::flat_is_leaf(YamlNodeKind::BlockMapping) == Flag::Lowered
                 && schemas::flat_is_leaf(YamlNodeKind::DoubleQuoteScalar) == Flag::Lowered,
         ),
+        Given::SourceLenBounds => {
+            let max_u32 = usize::try_from(u32::MAX).expect("64-bit usize holds u32::MAX");
+            let max_ok = schemas::validate_source_len(max_u32) == Ok(Offset::from(u32::MAX));
+            let over_ok = match max_u32.checked_add(1_usize) {
+                Some(over_max) => schemas::validate_source_len(over_max) == Err(WalkError::Library),
+                None => true,
+            };
+            Seen::Mapped(max_ok && over_ok)
+        }
     }
 }
 
 #[test]
 fn succeeds() {
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-}
-
-#[test]
-fn rejects_unrepresentable_source_len() {
-    let max_u32 = usize::try_from(u32::MAX).expect("64-bit usize holds u32::MAX");
-    assert_eq!(
-        schemas::validate_source_len(max_u32),
-        Ok(Offset::from(u32::MAX))
-    );
-    if let Some(over_max) = max_u32.checked_add(1_usize) {
-        assert_eq!(
-            schemas::validate_source_len(over_max),
-            Err(WalkError::Library)
-        );
-    }
 }

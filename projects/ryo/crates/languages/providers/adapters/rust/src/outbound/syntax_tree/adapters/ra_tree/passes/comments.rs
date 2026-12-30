@@ -1,8 +1,8 @@
 //! Lazy byte-order comment collection over a borrowed Rowan green tree.
 
 use super::super::constants::BLOCK_COMMENT_END;
-use super::super::schemas::{self, GreenChild};
-use super::super::types::GreenView;
+use super::super::schemas;
+use super::super::types::{GreenChild, GreenView};
 use ra_ap_syntax::SyntaxKind;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::{ByteSpan, Offset};

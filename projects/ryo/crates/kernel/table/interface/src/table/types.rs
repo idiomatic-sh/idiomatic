@@ -13,11 +13,6 @@ type BorrowedSpelling<'a> = &'a str;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Count(pub CountStorage);
 
-impl Count {
-    /// Zero logical items.
-    pub const ZERO: Self = Self(0);
-}
-
 impl From<usize> for Count {
     fn from(value: usize) -> Self {
         Self(value)
@@ -92,10 +87,9 @@ pub struct ByteSpan {
     pub end: Offset,
 }
 
-impl ByteSpan {
-    /// A missing span starts past its end.
-    pub const NO_SPAN: Self = Self {
-        start: Offset(u32::MAX),
-        end: Offset(u32::MIN),
-    };
+/// Closed instrumentation point vocabulary for table primitive operations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TablePoint {
+    /// Construct a byte span from offsets.
+    ByteSpan,
 }

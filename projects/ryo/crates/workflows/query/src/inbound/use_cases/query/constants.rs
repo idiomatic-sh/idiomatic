@@ -1,29 +1,30 @@
-//! Instrumentation point and outcome constants for batch query execution.
+//! Instrumentation point literals, count labels, and built-in `files` relation identifiers.
 
-/// Point name recorded for each batch query run.
-pub(crate) const QUERY_RUN_POINT: &[u8] = b"query.run";
-/// Point name recorded when loading or creating a warm cache file.
-pub(crate) const WARM_CACHE_LOAD_POINT: &[u8] = b"warm_cache.load";
-/// Outcome name emitted when an existing warm cache file is loaded from disk.
-pub(crate) const WARM_CACHE_LOADED_OUTCOME: &[u8] = b"loaded";
-/// Outcome name emitted when a new warm cache file is initialized on cold run.
-pub(crate) const WARM_CACHE_CREATED_OUTCOME: &[u8] = b"created";
-/// Point name recorded around each single-session match-and-extract step.
-pub(crate) const ENGINE_EXECUTE_AND_EXTRACT_POINT: &[u8] = b"engine.execute_and_extract";
-
-/// Losslessly widen a platform `usize` to `u64` without `as` casts or lossy fallbacks.
-#[inline]
-pub(super) const fn usize_to_u64(val: usize) -> u64 {
-    #[cfg(target_pointer_width = "64")]
-    {
-        u64::from_le_bytes(val.to_le_bytes())
-    }
-    #[cfg(target_pointer_width = "32")]
-    {
-        u64::from(u32::from_le_bytes(val.to_le_bytes()))
-    }
-    #[cfg(target_pointer_width = "16")]
-    {
-        u64::from(u16::from_le_bytes(val.to_le_bytes()))
-    }
-}
+/// Instrumentation point measured around batch query execution (`query` and `query_stream`).
+pub(crate) const QUERY_RUN_POINT: &str = "query.run";
+/// Instrumentation point measured around query pack compilation (`compile` and `compile_multi`).
+pub(crate) const QUERY_COMPILE_POINT: &str = "query.compile";
+/// Instrumentation point measured around 2-stage multi-file query execution (`query_multi`).
+pub(crate) const QUERY_MULTI_POINT: &str = "query.multi";
+/// Count name recording submitted file inputs.
+pub(crate) const COUNT_ROWS_IN: &str = "rows_in";
+/// Count name recording emitted output entries.
+pub(crate) const COUNT_ROWS_OUT: &str = "rows_out";
+/// Count name recording live-evaluated files.
+pub(crate) const COUNT_FILES_EXECUTED: &str = "files_executed";
+/// Count name recording warm-cache replayed files.
+pub(crate) const COUNT_FILES_FROM_CACHE: &str = "files_from_cache";
+/// Count name recording parser-rejected files.
+pub(crate) const COUNT_FILES_REJECTED: &str = "files_rejected";
+/// Reserved name of the built-in corpus `files` relation visible to Stage-2 `compare` clauses.
+pub(crate) const BUILTIN_FILES_RELATION: &str = "files";
+/// Column name storing repository-relative paths in the built-in `files` relation.
+pub(crate) const FILES_COL_PATH: &str = "path";
+/// Column name storing logical line counts in the built-in `files` relation.
+pub(crate) const FILES_COL_LINES: &str = "lines";
+/// Column name storing exact source byte lengths in the built-in `files` relation.
+pub(crate) const FILES_COL_BYTES: &str = "bytes";
+/// Maximum hits delivered in one mid-file streaming chunk before spilling or flushing.
+pub(crate) const STREAM_CHUNK_HITS: usize = 8192_usize;
+/// Empty module path used for in-memory Stage-1 evaluations.
+pub(crate) const EMPTY_MODULE_TEXT: &str = "";

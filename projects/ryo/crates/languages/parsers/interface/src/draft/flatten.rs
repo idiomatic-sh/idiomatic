@@ -1,11 +1,42 @@
-//! Strictly iterative O(1)-call-stack bottom-up span propagation and preorder flattening for [`DraftTreeArena`].
+//! Strictly iterative O(1)-call-stack bottom-up span propagation and flattener setup for [`DraftTreeArena`].
 
-use crate::tree::errors::ParseError;
+use crate::tree::errors::{ParseError, TreeInvariantError};
 use crate::tree::schema::{DEFAULT_WALK_STACK_CAPACITY, NO_NODE, NodeIndex};
-use crate::tree::types::FlatTreeBuilder;
+use crate::tree::types::NodeCount;
 
-use super::service::{out_of_bounds, raw_index_to_usize};
-use super::types::{DraftEmitted, DraftFlattenFrame, DraftSpanFrame, DraftTreeArena};
+use super::types::{DraftLink, DraftSpanFrame, DraftTreeArena};
+
+/// Sentinel [`DraftLink`] indicating no linked child, sibling, or pending root.
+pub(super) const NO_DRAFT_LINK: DraftLink = DraftLink(NO_NODE);
+
+/// Construct an out-of-bounds [`ParseError`] for draft link `index` against arena length `len`.
+#[inline]
+pub(super) fn out_of_bounds(index: DraftLink, len: NodeCount) -> ParseError {
+    ParseError::InvalidTree(TreeInvariantError::NodeOutOfBounds {
+        index: index.0,
+        len: usize::from(len),
+    })
+}
+
+/// Construct a cycle/duplicate-link [`ParseError`] for `(parent, child)` against arena length `len`.
+#[inline]
+pub(super) fn invalid_link(parent: DraftLink, child: DraftLink, len: NodeCount) -> ParseError {
+    ParseError::InvalidTree(TreeInvariantError::InvalidSubtreeEnd {
+        index: parent.0,
+        subtree_end: child.0,
+        node_count: usize::from(len),
+    })
+}
+
+/// Checked conversion of a raw [`DraftLink`] into a validated [`NodeCount`] slot within `0..len`.
+#[inline]
+pub(super) fn raw_index_to_slot(raw: DraftLink, len: NodeCount) -> Result<NodeCount, ParseError> {
+    let limit = usize::from(len);
+    match usize::try_from(raw.0) {
+        Ok(pos) if pos < limit => Ok(NodeCount::from(pos)),
+        Ok(_) | Err(_) => Err(out_of_bounds(raw, len)),
+    }
+}
 
 /// Strictly iterative O(1)-call-stack bottom-up span propagation widening every non-root
 /// ancestor in `root`'s tree to cover all of its descendants.
@@ -18,15 +49,15 @@ where
     F: Copy,
     M: Copy,
 {
-    let root_raw = u32::from(root);
-    let len = arena.nodes.len();
-    let Ok(root_pos) = raw_index_to_usize(root_raw, len) else {
+    let root_link = DraftLink::from(u32::from(root));
+    let len = NodeCount::from(arena.nodes.len());
+    let Ok(root_slot) = raw_index_to_slot(root_link, len) else {
         return Err(ParseError::EmptyTree);
     };
-    let Some(&root_node) = arena.nodes.get(root_pos) else {
+    let Some(&root_node) = arena.nodes.get(usize::from(root_slot)) else {
         return Err(ParseError::EmptyTree);
     };
-    if root_node.first_child == NO_NODE {
+    if root_node.first_child == NO_DRAFT_LINK {
         return Ok(());
     }
     arena.span_stack.clear();
@@ -36,23 +67,23 @@ where
             .reserve(DEFAULT_WALK_STACK_CAPACITY.saturating_sub(arena.span_stack.len()));
     }
     arena.span_stack.push(DraftSpanFrame {
-        idx: root_raw,
+        idx: root_link,
         next_child: root_node.first_child,
         min_start: root_node.start,
         max_end: root_node.end,
     });
     while let Some(top) = arena.span_stack.last_mut() {
-        let child_raw = top.next_child;
-        if child_raw == NO_NODE {
+        let child_link = top.next_child;
+        if child_link == NO_DRAFT_LINK {
             let done_idx = top.idx;
             let done_start = top.min_start;
             let done_end = top.max_end;
             match arena.span_stack.pop() {
                 Some(_) | None => {}
             }
-            if done_idx != root_raw {
-                let done_pos = raw_index_to_usize(done_idx, len)?;
-                if let Some(slot) = arena.nodes.get_mut(done_pos) {
+            if done_idx != root_link {
+                let done_slot = raw_index_to_slot(done_idx, len)?;
+                if let Some(slot) = arena.nodes.get_mut(usize::from(done_slot)) {
                     slot.start = done_start;
                     slot.end = done_end;
                 }
@@ -67,13 +98,13 @@ where
             }
             continue;
         }
-        let child_pos = raw_index_to_usize(child_raw, len)?;
+        let child_slot = raw_index_to_slot(child_link, len)?;
         let &cnode = arena
             .nodes
-            .get(child_pos)
-            .ok_or_else(|| out_of_bounds(child_raw, len))?;
+            .get(usize::from(child_slot))
+            .ok_or_else(|| out_of_bounds(child_link, len))?;
         top.next_child = cnode.next_sibling;
-        if cnode.first_child == NO_NODE {
+        if cnode.first_child == NO_DRAFT_LINK {
             if cnode.start < top.min_start {
                 top.min_start = cnode.start;
             }
@@ -82,7 +113,7 @@ where
             }
         } else {
             arena.span_stack.push(DraftSpanFrame {
-                idx: child_raw,
+                idx: child_link,
                 next_child: cnode.first_child,
                 min_start: cnode.start,
                 max_end: cnode.end,
@@ -92,115 +123,30 @@ where
     Ok(())
 }
 
-/// Flatten the draft tree rooted at `root` directly into `builder` in strictly iterative preorder,
-/// invoking `on_emit` once per emitted node in exact preorder.
-pub(super) fn flatten_into_with<K, F, M, E>(
+/// Initialize the iterative preorder flattener at `root`.
+pub(super) fn begin_flatten<K, F, M>(
     arena: &mut DraftTreeArena<K, F, M>,
     root: NodeIndex,
-    builder: &mut FlatTreeBuilder<K, F>,
-    mut on_emit: impl FnMut(DraftEmitted<'_, K, F, M>) -> Result<(), E>,
-) -> Result<(), E>
+) -> Result<(), ParseError>
 where
     K: Copy,
     F: Copy,
     M: Copy,
-    E: From<ParseError>,
 {
-    let root_raw = u32::from(root);
-    let len = arena.nodes.len();
-    let Ok(root_pos) = raw_index_to_usize(root_raw, len) else {
-        return Err(E::from(ParseError::EmptyTree));
+    let root_link = DraftLink::from(u32::from(root));
+    let len = NodeCount::from(arena.nodes.len());
+    let Ok(root_slot) = raw_index_to_slot(root_link, len) else {
+        return Err(ParseError::EmptyTree);
     };
-    let Some(&root_node) = arena.nodes.get(root_pos) else {
-        return Err(E::from(ParseError::EmptyTree));
-    };
-
-    if root_node.first_child == NO_NODE {
-        let root_flat = builder
-            .push_leaf(root_node.kind, root_node.field, root_node.span())
-            .map_err(E::from)?;
-        on_emit(DraftEmitted {
-            flat_index: root_flat,
-            parent_index: root_flat,
-            draft_index: root,
-            node: &root_node,
-        })?;
-        return Ok(());
+    if arena.nodes.get(usize::from(root_slot)).is_none() {
+        return Err(ParseError::EmptyTree);
     }
-
     arena.flatten_stack.clear();
     if arena.flatten_stack.capacity() < DEFAULT_WALK_STACK_CAPACITY {
         arena
             .flatten_stack
             .reserve(DEFAULT_WALK_STACK_CAPACITY.saturating_sub(arena.flatten_stack.len()));
     }
-
-    let root_handle = builder
-        .open_node(root_node.kind, root_node.field, root_node.start)
-        .map_err(E::from)?;
-    on_emit(DraftEmitted {
-        flat_index: root_handle.index(),
-        parent_index: root_handle.index(),
-        draft_index: root,
-        node: &root_node,
-    })?;
-    arena.flatten_stack.push(DraftFlattenFrame {
-        handle: root_handle,
-        end: root_node.end,
-        next_child: root_node.first_child,
-    });
-
-    while let Some(top) = arena.flatten_stack.last_mut() {
-        let child_raw = top.next_child;
-        if child_raw == NO_NODE {
-            let done_handle = top.handle;
-            let done_end = top.end;
-            match arena.flatten_stack.pop() {
-                Some(_) | None => {}
-            }
-            let closed = builder.close_node(done_handle, done_end).map_err(E::from)?;
-            debug_assert_eq!(
-                closed,
-                done_handle.index(),
-                "closing a branch node must return its opened preorder index"
-            );
-            continue;
-        }
-        let child_pos = raw_index_to_usize(child_raw, len).map_err(E::from)?;
-        let &child = arena
-            .nodes
-            .get(child_pos)
-            .ok_or_else(|| E::from(out_of_bounds(child_raw, len)))?;
-        let child_draft_index = NodeIndex::try_from(child_raw).map_err(E::from)?;
-        let parent_flat_index = top.handle.index();
-        top.next_child = child.next_sibling;
-
-        if child.first_child == NO_NODE {
-            let leaf_flat = builder
-                .push_leaf(child.kind, child.field, child.span())
-                .map_err(E::from)?;
-            on_emit(DraftEmitted {
-                flat_index: leaf_flat,
-                parent_index: parent_flat_index,
-                draft_index: child_draft_index,
-                node: &child,
-            })?;
-        } else {
-            let child_handle = builder
-                .open_node(child.kind, child.field, child.start)
-                .map_err(E::from)?;
-            on_emit(DraftEmitted {
-                flat_index: child_handle.index(),
-                parent_index: parent_flat_index,
-                draft_index: child_draft_index,
-                node: &child,
-            })?;
-            arena.flatten_stack.push(DraftFlattenFrame {
-                handle: child_handle,
-                end: child.end,
-                next_child: child.first_child,
-            });
-        }
-    }
+    arena.pending_root = root_link;
     Ok(())
 }

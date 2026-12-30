@@ -279,6 +279,7 @@ templates = [
   { alias = "profile-oracle-result", template = "evidence", file = "profiles/{profile}/evidence/oracle.json", count = { min = 0 }, description = "Captured independent oracle output." },
   { alias = "profile-prior-worker-control", template = "evidence", file = "profiles/{profile}/evidence/prior-explicit-python-other-toml-control.json", count = { min = 0 }, description = "Captured prior-worker invocation and output for a documented tool-policy difference." },
   { alias = "rule-guide", template = "evidence", file = "rules/{rule}/README.md", count = { min = 0 }, description = "Rule-local source and case provenance." },
+  { alias = "linter-schema-json", template = "evidence", file = "schemas/{schema}.schema.json", count = { min = 0 }, description = "Pinned JSON Schema reference fixture used by schema-validation benchmark rules." },
   { template = "query", file = "rules/{implemented}/query.ryoql", count = { min = 0 }, description = "Benchmark query contract." },
   { template = "cases", file = "rules/{implemented}/cases.toml", description = "The correctness cases of each actually implemented canonical rule, using the same rule capture as query.ryoql." },
 ]

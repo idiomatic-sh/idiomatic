@@ -1,99 +1,38 @@
 //! Comment-directive grammar parsing (`same`, `next`, `prev`, `lines`, `file`, `file_any`, `disable`, `disable_span`, `disable_flat`, `enable`).
 
+use super::super::schema::{
+    DirectiveMarks, DisableIndent, EvalSpanKey, LineCursor, MarkedRange, MatchedComment,
+    ParsedLinesScope, RangeSpanScope, RawOffsetU32, RawOffsetUsize, RuleDirectiveTarget,
+    StandaloneIndent,
+};
 use super::super::types::{
-    AuditedDirective, DirectiveCode, DirectiveMarks, DirectiveScope, DirectiveTarget,
-    DisableIndent, EvalSpanKey, MarkedRange, OpenDisable, RangeSpanScope, StandaloneIndent,
+    AuditedDirective, DirectiveAction, DirectiveCode, DirectiveMarkTable, DirectiveParser,
+    DirectiveScope, OpenDisable, ParsedCodes,
 };
-use super::directives_scan::{self, ParsedLinesScope};
-use crate::direct_match::concepts::vm_ir::search::{
-    ByteCaptureMatch, CompiledByteCaptures, CompiledByteRegex, MatchedByteGroup,
+use super::directives_scan;
+use crate::direct_match::concepts::program_ir::schema::{CaptureGroupSlot, DirectiveGroups};
+use crate::direct_match::concepts::vm_ir::schema::SourceBytes;
+use crate::direct_match::concepts::vm_search::schema::{
+    CompiledByteCaptures, CompiledByteRegex, MatchedByteGroup,
 };
-use crate::direct_match::schema::SourceBytes;
-use crate::direct_match::schema::internal::{CaptureGroupSlot, DirectiveGroups};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::{ByteSpan, Flag, Offset};
 use ryo_table::table::types::Count;
 
-/// Static ZST adapter selecting overlap vs. containment range semantics for block disables.
-trait BlockDisableScope {
-    /// Range suppression semantics recorded on the emitted `MarkedRange`.
-    const SCOPE: RangeSpanScope;
-}
-
-/// Suppress any hit overlapping the disable block span.
-struct OverlapDisable;
-
-impl BlockDisableScope for OverlapDisable {
-    const SCOPE: RangeSpanScope = RangeSpanScope::Overlap;
-}
-
-/// Suppress only hits fully contained inside the disable block span.
-struct ContainDisable;
-
-impl BlockDisableScope for ContainDisable {
-    const SCOPE: RangeSpanScope = RangeSpanScope::Contain;
-}
-
-/// Extracted rule code list and blanket flag from one matched directive.
-struct ParsedCodes<'a> {
-    /// Individual rule codes listed in the directive.
-    codes: Box<[DirectiveCode<'a>]>,
-    /// Raised when no explicit code list was matched.
-    blanket: Flag,
-}
-
-/// Outcome of classifying one matched comment directive into a suppression scope.
-enum DirectiveAction {
-    /// Emit an audited directive with the resolved scope.
-    Emit(DirectiveScope),
-    /// Directive was invalid, ignored, or handled an `enable` close without emitting a scope.
-    Skip,
-}
-
-/// Position and standalone classification of one matched directive comment.
-struct MatchedComment<'src, 'ctx> {
-    /// Comment token span and body span.
-    comment: &'ctx RawComment,
-    /// Zero-based physical line of the comment start.
-    line: Count,
-    /// Standalone indentation classification on the physical line.
-    standalone: StandaloneIndent<'src>,
-}
-
-/// Stateful per-file comment directive parser owning open disable blocks and reusable scratch buffers.
-struct DirectiveParser<'src, 'ctx> {
-    /// Compiled top-level directive regex.
-    dir_re: &'ctx CompiledByteRegex,
-    /// Compiled individual rule-code entry regex.
-    entry_re: &'ctx CompiledByteRegex,
-    /// Capture group indices for the active directive grammar.
-    groups: DirectiveGroups,
-    /// Raw file source bytes.
-    src: SourceBytes<'src>,
-    /// Physical line-start byte offsets.
-    starts: &'ctx [Count],
-    /// Sorted comments for the file.
-    comments: &'ctx [RawComment],
-    /// Exclusive end byte offset of the file.
-    end_off: Offset,
-    /// Monotonic physical line cursor.
-    line: usize,
-    /// Open block-disable directives awaiting enable or dedent close.
-    open_stack: Vec<OpenDisable<'src>>,
-    /// Emitted structured directives for the file.
-    out: Vec<AuditedDirective<'src>>,
-    /// Reusable scratch buffer for parsing one directive's code list.
-    scratch_codes: Vec<DirectiveCode<'src>>,
-    /// Reusable scratch set for deduplicating codes within one directive.
-    seen_codes: FxHashSet<DirectiveTarget<'src>>,
-    /// Reusable scratch buffer for matching `enable` target keys.
-    scratch_key: Vec<DirectiveTarget<'src>>,
-}
-
 /// High-water retain capacity for per-file directive parser scratch buffers.
 const PARSER_SCRATCH_RETAIN_CAP: usize = 64;
+/// Initial capacity for per-directive target staging vector.
+const INITIAL_TARGETS_CAP: usize = 4;
+
+/// Construct an empty directive mark set.
+fn empty_directive_marks() -> DirectiveMarks {
+    DirectiveMarks {
+        lines: FxHashSet::default(),
+        ranges: Vec::new(),
+    }
+}
 
 impl<'src, 'ctx> DirectiveParser<'src, 'ctx> {
     /// Extract individual rule codes and duplicate/audit flags from a directive capture match.
@@ -103,7 +42,8 @@ impl<'src, 'ctx> DirectiveParser<'src, 'ctx> {
             self.scratch_codes.shrink_to(PARSER_SCRATCH_RETAIN_CAP);
         }
         let blanket = if let CaptureGroupSlot::Group(list_slot) = self.groups.list
-            && let MatchedByteGroup::Matched { bytes: list, .. } = caps.group(list_slot.0)
+            && let MatchedByteGroup::Matched { bytes: list, .. } =
+                directives_scan::capture_group(caps, list_slot)
             && !list.is_empty()
             && let CaptureGroupSlot::Group(name_slot) = self.groups.name
         {
@@ -111,12 +51,13 @@ impl<'src, 'ctx> DirectiveParser<'src, 'ctx> {
             if self.seen_codes.capacity() > PARSER_SCRATCH_RETAIN_CAP {
                 self.seen_codes.shrink_to(PARSER_SCRATCH_RETAIN_CAP);
             }
-            for entry_cap in self.entry_re.captures_iter(list) {
+            for raw_entry_cap in self.entry_re.0.captures_iter(list) {
+                let entry_cap = CompiledByteCaptures(raw_entry_cap);
                 if let MatchedByteGroup::Matched {
                     bytes: name_raw, ..
-                } = entry_cap.group(name_slot.0)
+                } = directives_scan::capture_group(&entry_cap, name_slot)
                 {
-                    let name = DirectiveTarget(name_raw);
+                    let name = RuleDirectiveTarget(name_raw);
                     let dup = if self.seen_codes.insert(name) {
                         Flag::Lowered
                     } else {
@@ -124,7 +65,9 @@ impl<'src, 'ctx> DirectiveParser<'src, 'ctx> {
                     };
                     let auditable = match self.groups.audit {
                         CaptureGroupSlot::Absent => Flag::Raised,
-                        CaptureGroupSlot::Group(audit_slot) => entry_cap.has_group(audit_slot.0),
+                        CaptureGroupSlot::Group(audit_slot) => {
+                            directives_scan::capture_has_group(&entry_cap, audit_slot)
+                        }
                     };
                     self.scratch_codes.push(DirectiveCode {
                         name,
@@ -196,14 +139,12 @@ impl<'src, 'ctx> DirectiveParser<'src, 'ctx> {
     }
 
     /// Open an indentation-scoped `disable` or `disable_span` block and return its range scope.
-    fn open_block_disable<S>(
+    fn open_block_disable(
         &mut self,
         matched: &MatchedComment<'src, '_>,
         codes: &[DirectiveCode<'src>],
-    ) -> DirectiveAction
-    where
-        S: BlockDisableScope,
-    {
+        scope: RangeSpanScope,
+    ) -> DirectiveAction {
         let StandaloneIndent::Standalone(ind) = matched.standalone else {
             return DirectiveAction::Skip;
         };
@@ -235,7 +176,7 @@ impl<'src, 'ctx> DirectiveParser<'src, 'ctx> {
                 start: matched.comment.span.start,
                 end: imp_end,
             },
-            scope: S::SCOPE,
+            scope,
         }))
     }
 
@@ -247,7 +188,9 @@ impl<'src, 'ctx> DirectiveParser<'src, 'ctx> {
         codes: &[DirectiveCode<'src>],
     ) -> Result<DirectiveAction, WalkError> {
         let has_group = |slot: CaptureGroupSlot| match slot {
-            CaptureGroupSlot::Group(idx) => caps.has_group(idx.0) == Flag::Raised,
+            CaptureGroupSlot::Group(idx) => {
+                directives_scan::capture_has_group(caps, idx) == Flag::Raised
+            }
             CaptureGroupSlot::Absent => false,
         };
         let groups = self.groups;
@@ -303,7 +246,7 @@ impl<'src, 'ctx> DirectiveParser<'src, 'ctx> {
         } else if let CaptureGroupSlot::Group(lines_slot) = groups.lines
             && let MatchedByteGroup::Matched {
                 bytes: line_raw, ..
-            } = caps.group(lines_slot.0)
+            } = directives_scan::capture_group(caps, lines_slot)
         {
             match directives_scan::resolve_lines_scope(matched.line, SourceBytes(line_raw)) {
                 ParsedLinesScope::Range { start, end } => DirectiveScope::Lines { start, end },
@@ -324,9 +267,9 @@ impl<'src, 'ctx> DirectiveParser<'src, 'ctx> {
                 scope: RangeSpanScope::Overlap,
             })
         } else if has_group(groups.disable_span) {
-            return Ok(self.open_block_disable::<ContainDisable>(matched, codes));
+            return Ok(self.open_block_disable(matched, codes, RangeSpanScope::Contain));
         } else if has_group(groups.disable) {
-            return Ok(self.open_block_disable::<OverlapDisable>(matched, codes));
+            return Ok(self.open_block_disable(matched, codes, RangeSpanScope::Overlap));
         } else {
             if has_group(groups.enable) {
                 self.close_enable(codes, matched.comment, matched.standalone);
@@ -345,9 +288,9 @@ impl<'src, 'ctx> DirectiveParser<'src, 'ctx> {
         let CaptureGroupSlot::Group(fa_slot) = self.groups.file_any else {
             return Ok(());
         };
-        let comment_start = directives_scan::u32_to_usize(comment.span.start.0)?;
-        let body_start = directives_scan::u32_to_usize(comment.body.start.0)?;
-        let body_end = directives_scan::u32_to_usize(comment.body.end.0)?;
+        let comment_start = directives_scan::u32_to_usize(RawOffsetU32(comment.span.start.0))?.0;
+        let body_start = directives_scan::u32_to_usize(RawOffsetU32(comment.body.start.0))?.0;
+        let body_end = directives_scan::u32_to_usize(RawOffsetU32(comment.body.end.0))?.0;
         let leader = match self.src.0.get(comment_start..body_start) {
             Some(slice) => slice,
             None => &[],
@@ -355,7 +298,7 @@ impl<'src, 'ctx> DirectiveParser<'src, 'ctx> {
         if leader.is_empty() {
             return Ok(());
         }
-        let after = directives_scan::u32_to_usize(first_span.end.0)?;
+        let after = directives_scan::u32_to_usize(RawOffsetU32(first_span.end.0))?.0;
         let Some(tail) = self.src.0.get(after..body_end) else {
             return Ok(());
         };
@@ -366,19 +309,20 @@ impl<'src, 'ctx> DirectiveParser<'src, 'ctx> {
         let Some(sub_body) = self.src.0.get(sub_body_start..body_end) else {
             return Ok(());
         };
-        let ByteCaptureMatch::Matched(caps) = self.dir_re.captures(sub_body) else {
+        let Some(raw_caps) = self.dir_re.0.captures(sub_body) else {
             return Ok(());
         };
-        if caps.has_group(fa_slot.0) == Flag::Lowered {
+        let caps = CompiledByteCaptures(raw_caps);
+        if directives_scan::capture_has_group(&caps, fa_slot) == Flag::Lowered {
             return Ok(());
         }
         let sub_comment = RawComment {
             span: ByteSpan {
-                start: Offset(directives_scan::usize_to_u32(after + rel)?),
+                start: Offset(directives_scan::usize_to_u32(RawOffsetUsize(after + rel))?.0),
                 end: comment.span.end,
             },
             body: ByteSpan {
-                start: Offset(directives_scan::usize_to_u32(sub_body_start)?),
+                start: Offset(directives_scan::usize_to_u32(RawOffsetUsize(sub_body_start))?.0),
                 end: comment.body.end,
             },
         };
@@ -396,9 +340,9 @@ impl<'src, 'ctx> DirectiveParser<'src, 'ctx> {
 
     /// Parse one comment if it matches the active directive grammar.
     fn parse_comment(&mut self, comment: &'ctx RawComment) -> Result<(), WalkError> {
-        let body_start = directives_scan::u32_to_usize(comment.body.start.0)?;
-        let body_end = directives_scan::u32_to_usize(comment.body.end.0)?;
-        let ByteCaptureMatch::Matched(caps) = self.dir_re.captures(
+        let body_start = directives_scan::u32_to_usize(RawOffsetU32(comment.body.start.0))?.0;
+        let body_end = directives_scan::u32_to_usize(RawOffsetU32(comment.body.end.0))?.0;
+        let Some(raw_caps) = self.dir_re.0.captures(
             self.src
                 .0
                 .get(body_start..body_end)
@@ -406,15 +350,16 @@ impl<'src, 'ctx> DirectiveParser<'src, 'ctx> {
         ) else {
             return Ok(());
         };
-        let comment_start = directives_scan::u32_to_usize(comment.span.start.0)?;
+        let caps = CompiledByteCaptures(raw_caps);
+        let comment_start = directives_scan::u32_to_usize(RawOffsetU32(comment.span.start.0))?.0;
         while self
             .starts
-            .get(self.line + 1)
+            .get(self.line.0 + 1)
             .is_some_and(|next| next.0 <= comment_start)
         {
-            self.line += 1;
+            self.line.0 += 1;
         }
-        let line_start = match self.starts.get(self.line) {
+        let line_start = match self.starts.get(self.line.0) {
             Some(&start) => start,
             None => Count(0),
         };
@@ -428,12 +373,14 @@ impl<'src, 'ctx> DirectiveParser<'src, 'ctx> {
         let span = directives_scan::directive_span(self.src, comment, &caps, self.groups.span);
         let ParsedCodes { codes, blanket } = self.extract_codes(&caps);
         let is_same = match self.groups.same {
-            CaptureGroupSlot::Group(idx) => caps.has_group(idx.0) == Flag::Raised,
+            CaptureGroupSlot::Group(idx) => {
+                directives_scan::capture_has_group(&caps, idx) == Flag::Raised
+            }
             CaptureGroupSlot::Absent => false,
         };
         let matched = MatchedComment {
             comment,
-            line: Count(self.line),
+            line: Count(self.line.0),
             standalone,
         };
         let DirectiveAction::Emit(scope) =
@@ -464,7 +411,7 @@ pub(super) fn parse_directives<'a>(
     starts: &[Count],
     comments: &[RawComment],
 ) -> Result<Vec<AuditedDirective<'a>>, WalkError> {
-    let end_off = Offset(directives_scan::usize_to_u32(src.0.len())?);
+    let end_off = Offset(directives_scan::usize_to_u32(RawOffsetUsize(src.0.len()))?.0);
     let mut parser = DirectiveParser {
         dir_re,
         entry_re,
@@ -473,7 +420,7 @@ pub(super) fn parse_directives<'a>(
         starts,
         comments,
         end_off,
-        line: 0,
+        line: LineCursor(0),
         open_stack: Vec::new(),
         out: Vec::new(),
         scratch_codes: Vec::new(),
@@ -486,22 +433,14 @@ pub(super) fn parse_directives<'a>(
     Ok(parser.out)
 }
 
-/// Mutable target-mark accumulator for fast non-auditing comment directive suppression.
-struct DirectiveMarkTable<'a> {
-    /// Indexed marks keyed by blanket (`&[]`) or rule code bytes.
-    marks: FxHashMap<DirectiveTarget<'a>, DirectiveMarks>,
-    /// Exclusive end byte offset of the file.
-    end_off: Offset,
-}
-
 impl<'a> DirectiveMarkTable<'a> {
     /// Record one directive's scope onto every target in `targets`.
-    fn record_targets(&mut self, targets: &[DirectiveTarget<'a>], scope: DirectiveScope) {
+    fn record_targets(&mut self, targets: &[RuleDirectiveTarget<'a>], scope: DirectiveScope) {
         for &target in targets {
             let entry = self
                 .marks
                 .entry(target)
-                .or_insert_with(DirectiveMarks::empty);
+                .or_insert_with(empty_directive_marks);
             match scope {
                 DirectiveScope::File => {
                     entry.ranges.push(MarkedRange {
@@ -529,21 +468,21 @@ pub(super) fn index_directives<'a>(
     src: SourceBytes<'a>,
     starts: &[Count],
     comments: &[RawComment],
-) -> Result<FxHashMap<DirectiveTarget<'a>, DirectiveMarks>, WalkError> {
+) -> Result<FxHashMap<RuleDirectiveTarget<'a>, DirectiveMarks>, WalkError> {
     let parsed = parse_directives(dir_re, entry_re, groups, src, starts, comments)?;
     if parsed.is_empty() {
         return Ok(FxHashMap::default());
     }
-    let end_off = Offset(directives_scan::usize_to_u32(src.0.len())?);
+    let end_off = Offset(directives_scan::usize_to_u32(RawOffsetUsize(src.0.len()))?.0);
     let mut table = DirectiveMarkTable {
         marks: FxHashMap::default(),
         end_off,
     };
-    let mut targets: Vec<DirectiveTarget<'a>> = Vec::with_capacity(4);
+    let mut targets: Vec<RuleDirectiveTarget<'a>> = Vec::with_capacity(INITIAL_TARGETS_CAP);
     for item in parsed {
         targets.clear();
         if item.blanket == Flag::Raised {
-            targets.push(DirectiveTarget(&[]));
+            targets.push(RuleDirectiveTarget(&[]));
         } else {
             targets.extend(item.codes.iter().map(|code| code.name));
         }

@@ -1,46 +1,32 @@
 //! Condition, disjunctive `or` group, and regex-target compilation.
 
-use super::super::constants::{
-    GLOB_ALT_CLOSE, GLOB_ALT_SEP, GLOB_GROUP_OPEN, GLOB_QMARK, GLOB_STAR, GLOB_STAR_STAR,
-    GLOB_STAR_STAR_SLASH,
-};
-use super::super::types::CompilerStr;
-use super::super::types::local::{CompilerString, OrGroupSplit};
 use super::{classify, regex_opt};
-use crate::direct_match::concepts::vm_ir::schema::{CompiledRegex, FullRegexData};
-use crate::direct_match::concepts::vm_ir::search::CompiledByteRegex;
-use crate::direct_match::errors::DirectCompileError;
-use crate::direct_match::schema::internal::{
+use crate::direct_match::concepts::compiler_shape::constants::{
+    GLOB_ALT_CLOSE, GLOB_ALT_SEP, GLOB_GROUP_OPEN, GLOB_QMARK, GLOB_STAR, GLOB_STAR_STAR,
+    GLOB_STAR_STAR_SLASH, RETAIN_CAP_LARGE, RETAIN_CAP_MEDIUM, TUPLE_COL_TAG,
+};
+use crate::direct_match::concepts::compiler_shape::schema::{
+    ByteScratchBuf, CompiledOrCondOut, CompiledOrGroups, GlobClassState, OrGroupSplit,
+    ReadWorkItem, RegexCheckItem, ValReadState,
+};
+use crate::direct_match::concepts::compiler_shape::types::{
+    CompilerBytes, CompilerStr, CompilerString,
+};
+use crate::direct_match::concepts::program_ir::schema::{
     CompiledTupleSet, ConditionMeta, ConditionRegex, FactRead,
 };
+use crate::direct_match::concepts::vm_ir::schema::{CompiledRegex, FullRegexData};
+use crate::direct_match::concepts::vm_search::schema::{CompiledByteRegex, RegexPattern};
+use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::{CompiledCondition, CompiledOrGroup};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{Flag, SyntaxProperty};
+use ryo_language::{Count, Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, MatchCondition, MatchElement, MatchProperty, MatchValue, OrBranches,
     Series, StructuralMatch,
 };
 use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
 use std::collections::BTreeSet;
-
-/// Compiled disjunctive `or` groups along with derived CFG demand.
-pub(super) struct CompiledOrGroups {
-    /// Partition of compiled OR-groups into file-only and node-level groups.
-    pub(super) split: OrGroupSplit,
-    /// Whether any compiled OR-group condition requires CFG evaluation.
-    pub(super) needs_cfg: Flag,
-}
-
-/// Output of compiling a single condition inside an OR-group branch.
-struct CompiledOrCondOut {
-    /// Compiled condition.
-    compiled: CompiledCondition,
-    /// Whether this condition requires CFG evaluation.
-    needs_cfg: Flag,
-    /// Whether this condition depends solely on file-level properties.
-    file_only: Flag,
-}
 
 /// Validates and compiles a single condition inside a disjunctive `or` branch.
 fn compile_or_cond(
@@ -132,230 +118,202 @@ pub(super) fn compile_or_groups(
     })
 }
 
-/// Scanner state for single-pass glob-to-regex translation.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum GlobClassState {
-    /// Outside any bracket character class.
-    Normal,
-    /// Immediately after an opening `[`, where `!` translates to `^`.
-    ClassStart,
-    /// Inside a bracket character class until the matching `]`.
-    InClass,
-}
-
-/// Reusable regex buffer translating path glob patterns directly without per-glob allocations.
-struct GlobRegexBuf {
-    /// Accumulated anchored regular expression string.
-    out: String,
-}
-
-impl GlobRegexBuf {
-    /// Appends an anchored regular expression translation of `glob` into `self.out`.
-    fn push_glob(&mut self, glob: CompilerStr<'_>) {
-        let raw = glob.0;
-        self.out.push('^');
-        let bytes = raw.as_bytes();
-        let mut idx = 0;
-        let mut in_brace = 0_usize;
-        let mut class_state = GlobClassState::Normal;
-        while let Some(&byte) = bytes.get(idx) {
-            match class_state {
-                GlobClassState::ClassStart if byte == b'!' => {
-                    self.out.push('^');
+/// Appends an anchored regular expression translation of `glob` into `out`.
+pub(super) fn push_glob(out: &mut CompilerString, glob: CompilerStr<'_>) {
+    let raw = glob.0;
+    out.0.push('^');
+    let bytes = raw.as_bytes();
+    let mut idx = 0;
+    let mut in_brace = 0_usize;
+    let mut class_state = GlobClassState::Normal;
+    while let Some(&byte) = bytes.get(idx) {
+        match class_state {
+            GlobClassState::ClassStart if byte == b'!' => {
+                out.0.push('^');
+                idx += 1;
+                class_state = GlobClassState::InClass;
+            }
+            GlobClassState::ClassStart | GlobClassState::InClass => {
+                if byte == b']' {
+                    out.0.push(']');
                     idx += 1;
+                    class_state = GlobClassState::Normal;
+                } else if let Some(ch) = raw.get(idx..).and_then(|tail| tail.chars().next()) {
+                    out.0.push(ch);
+                    idx += ch.len_utf8();
                     class_state = GlobClassState::InClass;
+                } else {
+                    break;
                 }
-                GlobClassState::ClassStart | GlobClassState::InClass => {
-                    if byte == b']' {
-                        self.out.push(']');
+            }
+            GlobClassState::Normal => match byte {
+                b'*' => {
+                    if bytes.get(idx + 1) == Some(&b'*') {
+                        if bytes.get(idx + 2) == Some(&b'/') {
+                            out.0.push_str(GLOB_STAR_STAR_SLASH);
+                            idx += 3;
+                        } else {
+                            out.0.push_str(GLOB_STAR_STAR);
+                            idx += 2;
+                        }
+                    } else {
+                        out.0.push_str(GLOB_STAR);
                         idx += 1;
-                        class_state = GlobClassState::Normal;
-                    } else if let Some(ch) = raw.get(idx..).and_then(|tail| tail.chars().next()) {
-                        self.out.push(ch);
+                    }
+                }
+                b'?' => {
+                    out.0.push_str(GLOB_QMARK);
+                    idx += 1;
+                }
+                b'{' => {
+                    in_brace += 1;
+                    out.0.push_str(GLOB_GROUP_OPEN);
+                    idx += 1;
+                }
+                b',' if in_brace > 0 => {
+                    out.0.push('|');
+                    idx += 1;
+                }
+                b'}' if in_brace > 0 => {
+                    in_brace -= 1;
+                    out.0.push(')');
+                    idx += 1;
+                }
+                b'[' => {
+                    out.0.push('[');
+                    idx += 1;
+                    class_state = GlobClassState::ClassStart;
+                }
+                _ => {
+                    if let Some(ch) = raw.get(idx..).and_then(|tail| tail.chars().next()) {
+                        if matches!(
+                            ch,
+                            '.' | '+' | '(' | ')' | '|' | '^' | '$' | '\\' | '{' | '}' | ']'
+                        ) {
+                            out.0.push('\\');
+                        }
+                        out.0.push(ch);
                         idx += ch.len_utf8();
-                        class_state = GlobClassState::InClass;
                     } else {
                         break;
                     }
                 }
-                GlobClassState::Normal => match byte {
-                    b'*' => {
-                        if bytes.get(idx + 1) == Some(&b'*') {
-                            if bytes.get(idx + 2) == Some(&b'/') {
-                                self.out.push_str(GLOB_STAR_STAR_SLASH);
-                                idx += 3;
-                            } else {
-                                self.out.push_str(GLOB_STAR_STAR);
-                                idx += 2;
-                            }
-                        } else {
-                            self.out.push_str(GLOB_STAR);
-                            idx += 1;
-                        }
-                    }
-                    b'?' => {
-                        self.out.push_str(GLOB_QMARK);
-                        idx += 1;
-                    }
-                    b'{' => {
-                        in_brace += 1;
-                        self.out.push_str(GLOB_GROUP_OPEN);
-                        idx += 1;
-                    }
-                    b',' if in_brace > 0 => {
-                        self.out.push('|');
-                        idx += 1;
-                    }
-                    b'}' if in_brace > 0 => {
-                        in_brace -= 1;
-                        self.out.push(')');
-                        idx += 1;
-                    }
-                    b'[' => {
-                        self.out.push('[');
-                        idx += 1;
-                        class_state = GlobClassState::ClassStart;
-                    }
-                    _ => {
-                        if let Some(ch) = raw.get(idx..).and_then(|tail| tail.chars().next()) {
-                            if matches!(
-                                ch,
-                                '.' | '+' | '(' | ')' | '|' | '^' | '$' | '\\' | '{' | '}' | ']'
-                            ) {
-                                self.out.push('\\');
-                            }
-                            self.out.push(ch);
-                            idx += ch.len_utf8();
-                        } else {
-                            break;
-                        }
-                    }
-                },
-            }
+            },
         }
-        self.out.push('$');
     }
+    out.0.push('$');
 }
 
-/// Worklist item for iterative syntax-fact, metadata, and inline-regex collection.
-enum ReadWorkItem<'a> {
-    /// Inspect a `MatchValue` expression node (`in_series` tracks nesting inside `Maximum`/`DistinctCount`).
-    Value(&'a MatchValue, Flag),
-    /// Inspect a window `Series` expression node.
-    Series(&'a Series),
-}
-
-/// Stateful collector gathering syntax fact reads, static condition metadata, and inline regex patterns.
-struct ValReadCollector<'a> {
-    /// Deduplicated set of syntax fact reads.
-    reads: BTreeSet<FactRead>,
-    /// Deduplicated set of capture slots reading `MatchProperty::Op`.
-    op_slots: BTreeSet<Count>,
-    /// Inline regex patterns from `CountMatches`/`DistinctMatches`.
-    expr_patterns: Vec<CompilerStr<'a>>,
-    /// Raised when any subexpression requires physical line-start offsets.
-    needs_lines: Flag,
-    /// Raised when any subexpression reads `ChildCount`.
-    has_child_counts: Flag,
-    /// Raised when any subexpression uses `Maximum` or `DistinctCount`.
-    has_group_win: Flag,
-    /// Raised when any non-series subexpression uses a file-stream operator.
-    has_file_stream: Flag,
-    /// Reusable traversal worklist stack.
-    stack: Vec<ReadWorkItem<'a>>,
-}
-
-impl<'a> ValReadCollector<'a> {
-    /// Collects syntax fact reads, static metadata flags, and inline regex patterns referenced by `value`.
-    fn collect(&mut self, value: &'a MatchValue) {
-        self.stack.clear();
-        if self.stack.capacity() > 64 {
-            self.stack.shrink_to(64);
-        }
-        self.stack.push(ReadWorkItem::Value(value, Flag::Lowered));
-        while let Some(item) = self.stack.pop() {
-            match item {
-                ReadWorkItem::Series(series) => match series {
-                    Series::Column(slot, property) => self.reads.extend([FactRead {
+/// Collects syntax fact reads, static metadata flags, and inline regex patterns referenced by `value`.
+pub(super) fn collect_val_reads<'a>(state: &mut ValReadState<'a>, value: &'a MatchValue) {
+    state.stack.clear();
+    if state.stack.capacity() > RETAIN_CAP_MEDIUM {
+        state.stack.shrink_to(RETAIN_CAP_MEDIUM);
+    }
+    state.stack.push(ReadWorkItem::Value {
+        value,
+        in_series: Flag::Lowered,
+    });
+    while let Some(item) = state.stack.pop() {
+        match item {
+            ReadWorkItem::Series(series) => match series {
+                Series::Column(slot, property) => state.reads.extend([FactRead {
+                    slot: *slot,
+                    property: *property,
+                }]),
+                Series::Difference(lhs, rhs) | Series::PriorMax(lhs, rhs) => {
+                    state.stack.push(ReadWorkItem::Series(rhs));
+                    state.stack.push(ReadWorkItem::Series(lhs));
+                }
+                Series::Value(expr) => state.stack.push(ReadWorkItem::Value {
+                    value: expr,
+                    in_series: Flag::Raised,
+                }),
+                Series::Start(_) => {}
+            },
+            ReadWorkItem::Value {
+                value: cur,
+                in_series,
+            } => match cur {
+                MatchValue::Read(slot, MatchProperty::Fact(property)) => {
+                    state.reads.extend([FactRead {
                         slot: *slot,
                         property: *property,
-                    }]),
-                    Series::Difference(lhs, rhs) | Series::PriorMax(lhs, rhs) => {
-                        self.stack.push(ReadWorkItem::Series(rhs));
-                        self.stack.push(ReadWorkItem::Series(lhs));
+                    }]);
+                }
+                MatchValue::Read(slot, MatchProperty::Op) => state.op_slots.extend([*slot]),
+                MatchValue::Read(
+                    _,
+                    MatchProperty::Line
+                    | MatchProperty::EndLine
+                    | MatchProperty::Column
+                    | MatchProperty::FileLines,
+                ) => state.needs_lines = Flag::Raised,
+                MatchValue::ChildCount(..) => state.has_child_counts = Flag::Raised,
+                MatchValue::Maximum(series) | MatchValue::DistinctCount(series) => {
+                    state.has_group_win = Flag::Raised;
+                    state.stack.push(ReadWorkItem::Series(series));
+                }
+                MatchValue::FirstInFile(inner)
+                | MatchValue::PrevInFile(inner)
+                | MatchValue::PriorCountInFile(inner)
+                | MatchValue::CountInFile(inner) => {
+                    if in_series == Flag::Lowered {
+                        state.has_file_stream = Flag::Raised;
                     }
-                    Series::Value(expr) => self.stack.push(ReadWorkItem::Value(expr, Flag::Raised)),
-                    Series::Start(_) => {}
-                },
-                ReadWorkItem::Value(cur, in_series) => match cur {
-                    MatchValue::Read(slot, MatchProperty::Fact(property)) => {
-                        self.reads.extend([FactRead {
-                            slot: *slot,
-                            property: *property,
-                        }]);
-                    }
-                    MatchValue::Read(slot, MatchProperty::Op) => {
-                        self.op_slots.extend([*slot]);
-                    }
-                    MatchValue::Read(
-                        _,
-                        MatchProperty::Line
-                        | MatchProperty::EndLine
-                        | MatchProperty::Column
-                        | MatchProperty::FileLines,
-                    ) => self.needs_lines = Flag::Raised,
-                    MatchValue::ChildCount(..) => self.has_child_counts = Flag::Raised,
-                    MatchValue::Maximum(series) | MatchValue::DistinctCount(series) => {
-                        self.has_group_win = Flag::Raised;
-                        self.stack.push(ReadWorkItem::Series(series));
-                    }
-                    MatchValue::FirstInFile(inner)
-                    | MatchValue::PrevInFile(inner)
-                    | MatchValue::PriorCountInFile(inner)
-                    | MatchValue::CountInFile(inner) => {
-                        if in_series == Flag::Lowered {
-                            self.has_file_stream = Flag::Raised;
-                        }
-                        self.stack.push(ReadWorkItem::Value(inner, in_series));
-                    }
-                    MatchValue::CountMatches(inner, pat)
-                    | MatchValue::DistinctMatches(inner, pat) => {
-                        self.expr_patterns.push(CompilerStr(pat.as_ref()));
-                        self.stack.push(ReadWorkItem::Value(inner, in_series));
-                    }
-                    MatchValue::Tuple(items) => {
-                        self.stack.extend(
-                            items
-                                .iter()
-                                .rev()
-                                .map(|it| ReadWorkItem::Value(it, in_series)),
-                        );
-                    }
-                    MatchValue::StripPrefix(inner, _)
-                    | MatchValue::StripSuffix(inner, _)
-                    | MatchValue::Lower(inner)
-                    | MatchValue::NaturalKey(inner)
-                    | MatchValue::CharLen(inner) => {
-                        self.stack.push(ReadWorkItem::Value(inner, in_series));
-                    }
-                    MatchValue::Concat(lhs, rhs)
-                    | MatchValue::Add(lhs, rhs)
-                    | MatchValue::Subtract(lhs, rhs) => {
-                        self.stack.push(ReadWorkItem::Value(rhs, in_series));
-                        self.stack.push(ReadWorkItem::Value(lhs, in_series));
-                    }
-                    MatchValue::Path(_)
-                    | MatchValue::Bytes(_)
-                    | MatchValue::ByteSet(_)
-                    | MatchValue::TupleSet(_)
-                    | MatchValue::Number(_)
-                    | MatchValue::Read(..)
-                    | MatchValue::Between(..)
-                    | MatchValue::LeadingGap(_)
-                    | MatchValue::TrailingGap(_)
-                    | MatchValue::AncestorCount(..) => {}
-                },
-            }
+                    state.stack.push(ReadWorkItem::Value {
+                        value: inner,
+                        in_series,
+                    });
+                }
+                MatchValue::CountMatches(inner, pat) | MatchValue::DistinctMatches(inner, pat) => {
+                    state.expr_patterns.push(CompilerStr(pat.as_ref()));
+                    state.stack.push(ReadWorkItem::Value {
+                        value: inner,
+                        in_series,
+                    });
+                }
+                MatchValue::Tuple(items) => {
+                    state
+                        .stack
+                        .extend(items.iter().rev().map(|it| ReadWorkItem::Value {
+                            value: it,
+                            in_series,
+                        }))
+                }
+                MatchValue::StripPrefix(inner, _)
+                | MatchValue::StripSuffix(inner, _)
+                | MatchValue::Lower(inner)
+                | MatchValue::NaturalKey(inner)
+                | MatchValue::CharLen(inner) => {
+                    state.stack.push(ReadWorkItem::Value {
+                        value: inner,
+                        in_series,
+                    });
+                }
+                MatchValue::Concat(lhs, rhs)
+                | MatchValue::Add(lhs, rhs)
+                | MatchValue::Subtract(lhs, rhs) => {
+                    state.stack.push(ReadWorkItem::Value {
+                        value: rhs,
+                        in_series,
+                    });
+                    state.stack.push(ReadWorkItem::Value {
+                        value: lhs,
+                        in_series,
+                    });
+                }
+                MatchValue::Path(_)
+                | MatchValue::Bytes(_)
+                | MatchValue::ByteSet(_)
+                | MatchValue::TupleSet(_)
+                | MatchValue::Number(_)
+                | MatchValue::Read(..)
+                | MatchValue::Between(..)
+                | MatchValue::LeadingGap(_)
+                | MatchValue::TrailingGap(_)
+                | MatchValue::AncestorCount(..) => {}
+            },
         }
     }
 }
@@ -372,26 +330,24 @@ fn compile_cond_regex(cond: &MatchCondition) -> Result<ConditionRegex, DirectCom
     } else if matches!(cond.comparison, Comparison::Glob | Comparison::NotGlob) {
         let pattern = match &cond.right {
             MatchValue::Bytes(pat) => {
-                let mut buf = GlobRegexBuf {
-                    out: String::with_capacity(pat.as_ref().len() * 2 + 2),
-                };
-                buf.push_glob(CompilerStr(pat.as_ref()));
-                CompilerString(buf.out)
+                let mut buf = CompilerString(String::with_capacity(pat.as_ref().len() * 2 + 2));
+                push_glob(&mut buf, CompilerStr(pat.as_ref()));
+                buf
             }
             MatchValue::ByteSet(pats) => {
                 let cap: usize = pats.iter().map(|pat| pat.as_ref().len() * 2 + 4).sum();
-                let mut buf = GlobRegexBuf {
-                    out: String::with_capacity(cap + GLOB_GROUP_OPEN.len() + GLOB_ALT_CLOSE.len()),
-                };
-                buf.out.push_str(GLOB_GROUP_OPEN);
+                let mut buf = CompilerString(String::with_capacity(
+                    cap + GLOB_GROUP_OPEN.len() + GLOB_ALT_CLOSE.len(),
+                ));
+                buf.0.push_str(GLOB_GROUP_OPEN);
                 for (idx, pat) in pats.iter().enumerate() {
                     if idx > 0 {
-                        buf.out.push_str(GLOB_ALT_SEP);
+                        buf.0.push_str(GLOB_ALT_SEP);
                     }
-                    buf.push_glob(CompilerStr(pat.as_ref()));
+                    push_glob(&mut buf, CompilerStr(pat.as_ref()));
                 }
-                buf.out.push_str(GLOB_ALT_CLOSE);
-                CompilerString(buf.out)
+                buf.0.push_str(GLOB_ALT_CLOSE);
+                buf
             }
             MatchValue::Path(_)
             | MatchValue::Tuple(_)
@@ -428,36 +384,31 @@ fn compile_cond_regex(cond: &MatchCondition) -> Result<ConditionRegex, DirectCom
     }
 }
 
-/// Reusable encoder serializing tuple-set rows into length-prefixed canonical byte keys.
-struct TupleRowEncoder {
-    /// Reusable byte buffer cleared per encoded row.
-    buf: Vec<u8>,
-}
-
-impl TupleRowEncoder {
-    /// Encodes a single tuple-set row into `self.buf` and returns the encoded slice.
-    fn encode(&mut self, row: &[WordText]) -> Result<&[u8], DirectCompileError> {
-        self.buf.clear();
-        if self.buf.capacity() > 256 {
-            self.buf.shrink_to(256);
-        }
-        for col in row {
-            let bytes = col.as_ref().as_bytes();
-            let Ok(len) = u32::try_from(bytes.len()) else {
-                return Err(DirectCompileError::InvalidRegex);
-            };
-            self.buf.push(0x01_u8);
-            self.buf.extend_from_slice(&len.to_le_bytes());
-            self.buf.extend_from_slice(bytes);
-        }
-        Ok(&self.buf)
+/// Encodes a single tuple-set row into `buf` as length-prefixed bytes and returns the encoded slice.
+pub(super) fn encode_tuple_row<'a>(
+    buf: &'a mut ByteScratchBuf,
+    row: &[WordText],
+) -> Result<CompilerBytes<'a>, DirectCompileError> {
+    buf.0.clear();
+    if buf.0.capacity() > RETAIN_CAP_LARGE {
+        buf.0.shrink_to(RETAIN_CAP_LARGE);
     }
+    for col in row {
+        let bytes = col.as_ref().as_bytes();
+        let Ok(len) = u32::try_from(bytes.len()) else {
+            return Err(DirectCompileError::InvalidRegex);
+        };
+        buf.0.push(TUPLE_COL_TAG);
+        buf.0.extend_from_slice(&len.to_le_bytes());
+        buf.0.extend_from_slice(bytes);
+    }
+    Ok(CompilerBytes(&buf.0))
 }
 
 /// Compiles a single `MatchCondition`, including regexes, tuple-set indexes, and fact reads.
 pub(super) fn compile_cond(cond: &MatchCondition) -> Result<CompiledCondition, DirectCompileError> {
     let regex = compile_cond_regex(cond)?;
-    let mut collector = ValReadCollector {
+    let mut state = ValReadState {
         reads: BTreeSet::new(),
         op_slots: BTreeSet::new(),
         expr_patterns: Vec::new(),
@@ -467,38 +418,38 @@ pub(super) fn compile_cond(cond: &MatchCondition) -> Result<CompiledCondition, D
         has_file_stream: Flag::Lowered,
         stack: Vec::with_capacity(8),
     };
-    collector.collect(&cond.left);
-    collector.collect(&cond.right);
-    let has_window =
-        if collector.has_group_win == Flag::Raised || collector.has_file_stream == Flag::Raised {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        };
-    let expr_regexes = collector
+    collect_val_reads(&mut state, &cond.left);
+    collect_val_reads(&mut state, &cond.right);
+    let has_window = if state.has_group_win == Flag::Raised || state.has_file_stream == Flag::Raised
+    {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    };
+    let expr_regexes = state
         .expr_patterns
         .iter()
-        .map(|pat| match CompiledByteRegex::new(pat.0) {
-            Ok(compiled) => Ok(CompiledRegex::Full(Box::new(FullRegexData {
-                regex: compiled,
-                min_len: 0,
-                first_byte: [u64::MAX; 2],
-                has_first_byte: Flag::Lowered,
-            }))),
-            Err(_) => Err(DirectCompileError::InvalidRegex),
-        })
+        .map(
+            |pat| match CompiledByteRegex::try_from(RegexPattern(pat.0)) {
+                Ok(compiled) => Ok(CompiledRegex::Full(Box::new(FullRegexData {
+                    regex: compiled,
+                    min_len: 0,
+                    first_byte: [u64::MAX; 2],
+                    has_first_byte: Flag::Lowered,
+                }))),
+                Err(_) => Err(DirectCompileError::InvalidRegex),
+            },
+        )
         .collect::<Result<Vec<_>, _>>()?
         .into_boxed_slice();
     let tuple_set = if matches!(cond.comparison, Comparison::In | Comparison::NotIn)
         && let MatchValue::TupleSet(rows) = &cond.right
     {
         let mut set = FxHashSet::default();
-        let mut encoder = TupleRowEncoder {
-            buf: Vec::with_capacity(64),
-        };
+        let mut buf = ByteScratchBuf(Vec::with_capacity(RETAIN_CAP_MEDIUM));
         for row in rows {
-            let row_bytes = encoder.encode(row)?;
-            set.extend([row_bytes.into()]);
+            let row_bytes = encode_tuple_row(&mut buf, row)?;
+            set.extend([row_bytes.0.into()]);
         }
         CompiledTupleSet::Indexed(Box::new(set))
     } else {
@@ -509,14 +460,14 @@ pub(super) fn compile_cond(cond: &MatchCondition) -> Result<CompiledCondition, D
         regex,
         tuple_set,
         expr_regexes,
-        reads: collector.reads.into_iter().collect(),
+        reads: state.reads.into_iter().collect(),
         meta: ConditionMeta {
-            op_slots: collector.op_slots.into_iter().collect(),
-            needs_lines: collector.needs_lines,
-            has_child_counts: collector.has_child_counts,
+            op_slots: state.op_slots.into_iter().collect(),
+            needs_lines: state.needs_lines,
+            has_child_counts: state.has_child_counts,
             has_window,
-            has_group_win: collector.has_group_win,
-            has_file_stream: collector.has_file_stream,
+            has_group_win: state.has_group_win,
+            has_file_stream: state.has_file_stream,
         },
     })
 }
@@ -580,14 +531,6 @@ fn is_unwrapped_regex_target_allowed(
             )
     );
     if ok { Flag::Raised } else { Flag::Lowered }
-}
-
-/// Unified worklist item for single-pass regex target validation without nested traversals.
-enum RegexCheckItem<'a> {
-    /// Inspect a general expression for nested `CountMatches` / `DistinctMatches`.
-    Expr(&'a MatchValue),
-    /// Unwrap allowed wrappers on a regex target and validate its inner value.
-    Target(&'a MatchValue),
 }
 
 /// Validates that regex comparisons and regex-counting expressions target allowed values.

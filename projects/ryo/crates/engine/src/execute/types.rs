@@ -15,12 +15,6 @@ pub struct FileInput<'a> {
 /// Closed instrumentation point vocabulary for canonical execution.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ExecutePoint {
-    /// Quiet file execution.
-    Execute,
-    /// Profiled file execution.
-    ExecuteProfiled,
-    /// Stage-1 summary row extraction.
-    ExtractRows,
     /// Single-session ordinary matching and optional Stage-1 extraction.
     ExecuteAndExtract,
 }

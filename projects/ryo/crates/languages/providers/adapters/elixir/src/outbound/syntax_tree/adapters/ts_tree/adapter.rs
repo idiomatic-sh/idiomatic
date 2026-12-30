@@ -1,34 +1,37 @@
 //! Pure-Rust zero-copy flat-preorder `SyntaxTreeServicePort` and `PreorderWalkServicePort` for Elixir.
 
-use super::passes::bindings::ScopeBuilderServicePort;
+use super::constants::{EXPR_KEY_SCRATCH_CAP, PROVIDER_IDENTITY};
+use super::passes::fast_facts::{self, FastFactText};
 use super::passes::tokens::DirectTokensQuery;
-use super::passes::walk::ExPreorderWalkService;
 use super::passes::{bindings, expr_key, facts, qualified, tokens};
 use super::schemas;
 use super::types::{
-    CommentScratch, ExBindings, ExFactMiss, ExKeyBuffer, ExNode, ExQualifiedText, ExSourceText,
-    ExSpanKey, ExTreeInput, ExTreePoint, ExTreeStorage,
+    BomWidth, CommentScratch, ExBindings, ExKeyBuffer, ExNameText, ExNode, ExQualifiedText,
+    ExScopeAction, ExSourceText, ExSpanKey, ExTreeInput, ExTreePoint, ExTreeStorage, ScratchCap,
 };
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use crate::outbound::syntax_tree::types::ElixirSessionState;
 use core::cell::{OnceCell, RefCell};
-use rustc_hash::FxHashMap;
+use core::marker::PhantomData;
+use rustc_hash::{FxBuildHasher, FxHashMap};
+use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort as _;
-use ryo_language::walk::concepts::lexical_scope::schema::{AnchorSpan, SemanticAnchorQuery};
+use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
+use ryo_language::walk::concepts::lexical_scope::schema::{
+    AnchorSpan, DeclOutcome, DeclPlacement, DeclSpec, LexicalScopeId, RefSpec, SemanticAnchorQuery,
+    SymbolResolution,
+};
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
-    PreorderVisitorServicePort, SyntaxTreeServicePort,
+    PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, KindMask,
-    NodeFacts, NodeLookup, NodeOperator, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxToken,
-    TokenKindMasks, TokenSelection,
+    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, KindMask, NodeFacts,
+    NodeInterest, NodeLookup, NodeOperator, ScopedDirective, SemanticEdge, SiblingEdges,
+    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection, WalkDecision,
 };
-use ryo_language::walk::concepts::syntax_tree::service as syntax_tree_service;
-use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    ProviderCapabilities, SyntaxTreeSessionServicePort,
-};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
@@ -36,52 +39,63 @@ use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, SyntaxAcceptance,
     SyntaxProperty,
 };
-use ryo_parser::{FlatNode, ParseError, ParserSessionServicePort as _, ParserSource};
+use ryo_parser::{FlatNode, ParseError, ParserSource};
 use ryo_parser_elixir::{
-    ElixirCommentSpan, ElixirField, ElixirLexToken, ElixirNodeKind, ElixirOperator, ElixirParser,
-    ElixirParserSession,
+    ElixirCommentSpan, ElixirField, ElixirLexToken, ElixirNodeKind, ElixirOperator,
 };
 
 /// Local tree-reader selection wired by the adapter factory.
-pub(super) trait ExTreeSession<I, F> {
+pub(super) trait ExTreeSession<I, F, S> {
     /// Borrowed read-only syntax-tree view for one parsed Elixir file.
     type Tree<'ast, 'a>: SyntaxTreeServicePort + From<ExTreeInput<'ast, 'a, I, F>>
     where
         'ast: 'a,
         I: 'a,
-        F: 'a;
+        F: 'a,
+        S: 'a;
 }
 
 /// Pure-Rust zero-copy flat-preorder Elixir syntax-tree outbound adapter.
-#[derive(Clone, Debug)]
-pub(super) struct SyntaxTreeTsTreeAdapter<I, F> {
+#[derive(Debug)]
+pub(super) struct SyntaxTreeTsTreeAdapter<I, F, S> {
     /// Exclusive measurement kit injected at link time.
     instruments: I,
-    /// Shared zero-sized factory producing per-file `LexicalScopeServicePort` instances.
-    scope_factory: F,
+    /// Shared zero-sized factory closure producing per-file `LexicalScopeServicePort` instances.
+    make_scope: F,
+    /// Marker tying the concrete `LexicalScopeServicePort` output type to this adapter.
+    scope_marker: PhantomData<fn() -> S>,
 }
 
-impl<I, F> SyntaxTreeTsTreeAdapter<I, F>
-where
-    I: Instruments,
-{
-    /// Bind the adapter to instruments and lexical scope factory.
-    pub(super) const fn new(instruments: I, scope_factory: F) -> Self {
+impl<I: Clone, F: Clone, S> Clone for SyntaxTreeTsTreeAdapter<I, F, S> {
+    fn clone(&self) -> Self {
         Self {
-            instruments,
-            scope_factory,
+            instruments: self.instruments.clone(),
+            make_scope: self.make_scope.clone(),
+            scope_marker: PhantomData,
         }
     }
 }
 
-impl<I, F> SyntaxTreeOutboundPort for SyntaxTreeTsTreeAdapter<I, F>
+impl<I: Instruments, F, S> SyntaxTreeTsTreeAdapter<I, F, S> {
+    /// Bind the adapter to instruments and lexical scope constructor closure.
+    pub(super) const fn new(instruments: I, make_scope: F) -> Self {
+        Self {
+            instruments,
+            make_scope,
+            scope_marker: PhantomData,
+        }
+    }
+}
+
+impl<I, F, S> SyntaxTreeOutboundPort for SyntaxTreeTsTreeAdapter<I, F, S>
 where
     I: Instruments,
-    F: ScopeBuilderServicePort<I>,
+    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
+    S: LexicalScopeServicePort + 'static,
 {
     type Storage = ExTreeStorage;
     type Session<'a, C: TreeConsumerServicePort + 'a>
-        = ExTreeSessionService<'a, I, F, C>
+        = ExTreeSessionService<'a, I, F, S, C>
     where
         Self: 'a;
 
@@ -91,51 +105,142 @@ where
     }
 
     fn capabilities(&self) -> ProviderCapabilities {
-        facts::capabilities()
+        self.instruments
+            .measure(ExTreePoint::Capabilities.into(), facts::capabilities)
     }
 
-    fn provider_identity(&self) -> String {
-        String::from("elixir:ts_tree")
+    fn provider_identity(&self) -> NameText<'static> {
+        self.instruments
+            .measure(ExTreePoint::ProviderIdentity.into(), || {
+                NameText::from(PROVIDER_IDENTITY)
+            })
     }
 }
 
 /// Bound per-worker session lending one borrowed `ExTreeReader` per Elixir file.
-pub(super) struct ExTreeSessionService<'a, I, F, C> {
-    /// Owning adapter carrying instruments and scope factory.
-    adapter: &'a SyntaxTreeTsTreeAdapter<I, F>,
+pub(super) struct ExTreeSessionService<'a, I, F, S, C> {
+    /// Owning adapter carrying instruments and scope constructor closure.
+    adapter: &'a SyntaxTreeTsTreeAdapter<I, F, S>,
     /// Downstream engine consumer.
     consumer: &'a mut C,
     /// Worker-local reusable flat AST, token, draft, and bounded analysis scratch.
     storage: &'a mut ExTreeStorage,
 }
 
-impl<'a, I, F, C>
+impl<'a, I, F, S, C>
     From<(
-        &'a SyntaxTreeTsTreeAdapter<I, F>,
-        &'a mut C,
-        &'a mut ExTreeStorage,
-    )> for ExTreeSessionService<'a, I, F, C>
+        &'a SyntaxTreeTsTreeAdapter<I, F, S>,
+        ElixirSessionState<'a, C, ExTreeStorage>,
+    )> for ExTreeSessionService<'a, I, F, S, C>
 {
     fn from(
-        (adapter, consumer, storage): (
-            &'a SyntaxTreeTsTreeAdapter<I, F>,
-            &'a mut C,
-            &'a mut ExTreeStorage,
+        (adapter, state): (
+            &'a SyntaxTreeTsTreeAdapter<I, F, S>,
+            ElixirSessionState<'a, C, ExTreeStorage>,
         ),
     ) -> Self {
         Self {
             adapter,
-            consumer,
-            storage,
+            consumer: state.consumer,
+            storage: state.storage,
         }
     }
 }
 
-/// Read-only pure language-fact view over one validated flat preorder `&[FlatNode<ElixirNodeKind, ElixirField>]`.
-pub(super) struct ExTreeReader<'ast, 'a, I, F>
+/// Bound linear-array preorder traversal session over `ExTreeReader`.
+pub(super) struct ExPreorderWalkService<'a, T, V> {
+    /// Borrowed flat Elixir syntax-tree view.
+    tree: &'a T,
+    /// Engine-owned preorder callback.
+    visitor: &'a mut V,
+}
+
+impl<'a, T, V> From<(&'a T, &'a mut V)> for ExPreorderWalkService<'a, T, V> {
+    fn from((tree, visitor): (&'a T, &'a mut V)) -> Self {
+        Self { tree, visitor }
+    }
+}
+
+impl<I, F, S, V> PreorderWalkServicePort
+    for ExPreorderWalkService<'_, ExTreeReader<'_, '_, I, F, S>, V>
 where
-    F: ScopeBuilderServicePort<I>,
+    I: Instruments,
+    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
+    S: LexicalScopeServicePort + 'static,
+    V: PreorderVisitorServicePort<ExNode>,
 {
+    fn run(self) -> Result<(), WalkError> {
+        let (nodes, operators) = (self.tree.nodes, self.tree.operators);
+        let mut leaves = Vec::with_capacity(64_usize);
+        let mut struct_depth = 0_usize;
+        let mut idx = 0_usize;
+        while idx < nodes.len() || !leaves.is_empty() {
+            if let Some(&(end, _, _)) = leaves.last()
+                && end <= idx
+            {
+                if let Some((_, node, structural)) = leaves.pop() {
+                    if structural == Flag::Raised {
+                        struct_depth = struct_depth.saturating_sub(1_usize);
+                    }
+                    self.visitor.leave(node);
+                }
+                continue;
+            }
+            let Some(&flat) = nodes.get(idx) else { break };
+            let kind = schemas::flat_kind_bits(flat.kind());
+            let leaf = schemas::flat_is_leaf(flat.kind());
+            let end = schemas::u32_to_usize(u32::from(flat.subtree_end()))
+                .clamp(idx.saturating_add(1_usize), nodes.len());
+            let interest = if struct_depth > 0_usize {
+                self.visitor.structural_interest(kind)
+            } else {
+                self.visitor.interest(kind)
+            };
+            idx = match interest {
+                NodeInterest::SkipSubtree => end,
+                NodeInterest::DescendOnly => {
+                    if leaf == Flag::Lowered {
+                        idx.saturating_add(1_usize)
+                    } else {
+                        end
+                    }
+                }
+                NodeInterest::AncestorsOnly if leaf == Flag::Raised => end,
+                NodeInterest::Visit if leaf == Flag::Raised => {
+                    let node = ExNode(schemas::try_node_index(idx)?);
+                    self.visitor
+                        .visit_leaf(node, schemas::flat_facts(operators, node, flat))?;
+                    end
+                }
+                NodeInterest::AncestorsOnly | NodeInterest::Visit => {
+                    let node = ExNode(schemas::try_node_index(idx)?);
+                    let dec = if interest == NodeInterest::AncestorsOnly {
+                        self.visitor.enter_ancestor(node, kind)?
+                    } else {
+                        self.visitor
+                            .enter(node, schemas::flat_facts(operators, node, flat))?
+                    };
+                    match dec {
+                        WalkDecision::Descend => {
+                            leaves.push((end, node, Flag::Lowered));
+                            idx.saturating_add(1_usize)
+                        }
+                        WalkDecision::DescendStructuralOnly => {
+                            struct_depth = struct_depth.saturating_add(1_usize);
+                            leaves.push((end, node, Flag::Raised));
+                            idx.saturating_add(1_usize)
+                        }
+                        WalkDecision::SkipSubtree => end,
+                    }
+                }
+            };
+        }
+        Ok(())
+    }
+}
+
+/// Read-only pure language-fact view over one validated flat preorder `&[FlatNode<ElixirNodeKind, ElixirField>]`.
+pub(super) struct ExTreeReader<'ast, 'a, I, F, S> {
     /// Borrowed flat preorder Elixir AST nodes (guaranteed non-empty and structurally validated).
     nodes: &'ast [FlatNode<ElixirNodeKind, ElixirField>],
     /// Borrowed 1-to-1 operator tags aligned with `nodes`.
@@ -151,11 +256,11 @@ where
     /// Validated full UTF-8 source text.
     source: ExSourceText<'ast>,
     /// Leading UTF-8 BOM byte width (`0` or `3`).
-    bom_len: u32,
+    bom_len: BomWidth,
     /// Exclusive measurement kit.
     instruments: &'a I,
-    /// Shared lexical scope service factory.
-    scope_factory: &'a F,
+    /// Shared lexical scope service constructor closure.
+    make_scope: &'a F,
     /// Borrowed worker-local mutable comments buffer consumed at most once on demand.
     comments_scratch: RefCell<CommentScratch<'ast>>,
     /// Lazily materialized `#` comments frozen from worker storage in byte order.
@@ -163,15 +268,12 @@ where
     /// Lazily resolved alias-aware qualified names keyed by `ExSpanKey`.
     qualified: OnceCell<FxHashMap<ExSpanKey, ExQualifiedText>>,
     /// Lazily built Elixir lexical scope and binding table with O(1) anchors.
-    bindings: OnceCell<ExBindings<F::Scope>>,
+    bindings: OnceCell<ExBindings<S>>,
     /// Reusable per-file scratch buffer for canonical `ExpressionKey` formatting.
     expr_key_scratch: RefCell<ExKeyBuffer>,
 }
 
-impl<'ast, 'a, I, F> From<ExTreeInput<'ast, 'a, I, F>> for ExTreeReader<'ast, 'a, I, F>
-where
-    F: ScopeBuilderServicePort<I>,
-{
+impl<'ast, 'a, I, F, S> From<ExTreeInput<'ast, 'a, I, F>> for ExTreeReader<'ast, 'a, I, F, S> {
     fn from(input: ExTreeInput<'ast, 'a, I, F>) -> Self {
         Self {
             nodes: input.nodes,
@@ -183,7 +285,7 @@ where
             source: input.source,
             bom_len: input.bom_len,
             instruments: input.instruments,
-            scope_factory: input.scope_factory,
+            make_scope: input.make_scope,
             comments_scratch: RefCell::new(CommentScratch::Available(input.comments)),
             comments: OnceCell::new(),
             qualified: OnceCell::new(),
@@ -193,17 +295,71 @@ where
     }
 }
 
-impl<'ast, I, F> ExTreeReader<'ast, '_, I, F>
+impl<S: LexicalScopeServicePort> ExBindings<S> {
+    /// Replay collected pure Elixir scope actions into `self.scope` and `self.anchors`.
+    fn apply_actions(&mut self, actions: &[ExScopeAction<'_>]) {
+        let mut saved_scopes: Vec<LexicalScopeId> = Vec::with_capacity(16_usize);
+        for action in actions {
+            match *action {
+                ExScopeAction::PushScope(span) => {
+                    let saved = self.scope.current_scope();
+                    let pushed = self.scope.push_scope(span);
+                    debug_assert!(pushed != saved, "pushed scope must differ from parent");
+                    saved_scopes.push(saved);
+                }
+                ExScopeAction::PopScope => {
+                    let restored = self.scope.pop_scope();
+                    if let Some(saved) = saved_scopes.pop() {
+                        debug_assert!(restored == saved, "popped scope must restore parent");
+                    }
+                }
+                ExScopeAction::Declare {
+                    namespace,
+                    name,
+                    decl_span,
+                    node_span,
+                    anchor,
+                    category,
+                } => {
+                    if let DeclOutcome::Primary(_) = self.scope.declare(DeclSpec {
+                        namespace,
+                        name: NameText::from(name.0),
+                        kind: NameText::from(category),
+                        decl_span,
+                        node_span,
+                        placement: DeclPlacement::CurrentScope,
+                    }) {
+                        self.anchors.extend([(node_span, anchor)]);
+                    }
+                }
+                ExScopeAction::RecordRef {
+                    namespace,
+                    name,
+                    span,
+                    access,
+                    builtin,
+                } => match self.scope.record_ref(RefSpec {
+                    namespace,
+                    name: NameText::from(name.0),
+                    span,
+                    access,
+                    builtin,
+                }) {
+                    SymbolResolution::Symbol(_)
+                    | SymbolResolution::Builtin
+                    | SymbolResolution::Unbound => {}
+                },
+            }
+        }
+    }
+}
+
+impl<I, F, S> ExTreeReader<'_, '_, I, F, S>
 where
     I: Instruments,
-    F: ScopeBuilderServicePort<I>,
+    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
+    S: LexicalScopeServicePort + 'static,
 {
-    /// Borrow the flat preorder Elixir AST node slice.
-    #[inline]
-    pub(super) fn nodes(&self) -> &'ast [FlatNode<ElixirNodeKind, ElixirField>] {
-        self.nodes
-    }
-
     /// Resolve an `ExNode` handle to its validated [`FlatNode`], failing loudly if invalid.
     #[inline]
     fn flat_node(&self, node: ExNode) -> FlatNode<ElixirNodeKind, ElixirField> {
@@ -219,30 +375,19 @@ where
         }
     }
 
-    /// Build `NodeFacts` for an already-fetched [`FlatNode`] at `node`.
-    #[inline]
-    pub(super) fn facts_of(
-        &self,
-        node: ExNode,
-        flat: FlatNode<ElixirNodeKind, ElixirField>,
-    ) -> NodeFacts {
-        NodeFacts {
-            kind: schemas::flat_kind_bits(flat.kind()),
-            field: schemas::flat_field_code(flat.field()),
-            tag: schemas::flat_operator_tag(schemas::node_op(self.operators, node)),
-            span: schemas::flat_span(flat),
-        }
-    }
-
     /// Lazily build or borrow the shared lexical scope service and O(1) declaration anchors.
-    fn ensure_bindings(&self) -> &ExBindings<F::Scope> {
+    fn ensure_bindings(&self) -> &ExBindings<S> {
         self.bindings.get_or_init(|| {
             self.instruments.measure(ExTreePoint::Bindings.into(), || {
                 let root_span = schemas::flat_span(self.root_node);
-                let scope = self
-                    .scope_factory
-                    .create(self.instruments.clone(), root_span);
-                bindings::collect_bindings(scope, self.nodes, self.operators, self.source)
+                let actions =
+                    bindings::collect_scope_actions(self.nodes, self.operators, self.source);
+                let mut table = ExBindings {
+                    scope: (self.make_scope)(self.instruments.clone(), root_span),
+                    anchors: FxHashMap::with_hasher(FxBuildHasher),
+                };
+                table.apply_actions(&actions);
+                table
             })
         })
     }
@@ -257,10 +402,11 @@ where
     }
 }
 
-impl<I, F> SyntaxTreeServicePort for ExTreeReader<'_, '_, I, F>
+impl<I, F, S> SyntaxTreeServicePort for ExTreeReader<'_, '_, I, F, S>
 where
     I: Instruments,
-    F: ScopeBuilderServicePort<I>,
+    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
+    S: LexicalScopeServicePort + 'static,
 {
     type Node = ExNode;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
@@ -272,27 +418,22 @@ where
     fn root(&self) -> Self::Node {
         ExNode(0_u32)
     }
-
     #[inline]
     fn node(&self, node: Self::Node) -> NodeFacts {
-        self.facts_of(node, self.flat_node(node))
+        schemas::flat_facts(self.operators, node, self.flat_node(node))
     }
-
     #[inline]
     fn node_kind(&self, node: Self::Node) -> KindBits {
         schemas::flat_kind_bits(self.flat_node(node).kind())
     }
-
     #[inline]
     fn is_leaf(&self, node: Self::Node) -> Flag {
         schemas::flat_is_leaf(self.flat_node(node).kind())
     }
-
     #[inline]
     fn sibling_edges(&self, node: Self::Node) -> SiblingEdges {
         schemas::flat_sibling_edges(self.flat_node(node).sibling_position())
     }
-
     #[inline]
     fn operator(&self, node: Self::Node) -> NodeOperator {
         tokens::operator_of(self.nodes, self.operators, self.tokens, node, self.source)
@@ -300,36 +441,12 @@ where
 
     #[inline]
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        let Some(&flat) = self.nodes.get(schemas::u32_to_usize(node.0)) else {
-            return;
-        };
-        let end = u32::from(flat.subtree_end());
-        let mut child = node.0.saturating_add(1_u32);
-        while child < end {
-            out.push(ExNode(child));
-            let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(child)) else {
-                break;
-            };
-            child = u32::from(cflat.subtree_end());
-        }
+        schemas::push_children(self.nodes, node, out);
     }
 
     #[inline]
     fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
-        let Some(&flat) = self.nodes.get(schemas::u32_to_usize(node.0)) else {
-            return;
-        };
-        let end = u32::from(flat.subtree_end());
-        let mut child = node.0.saturating_add(1_u32);
-        while child < end {
-            let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(child)) else {
-                break;
-            };
-            if cflat.field().code() == field.0 {
-                out.push(ExNode(child));
-            }
-            child = u32::from(cflat.subtree_end());
-        }
+        schemas::push_field_children(self.nodes, node, field, out);
     }
 
     #[inline]
@@ -355,80 +472,69 @@ where
     }
 
     #[inline]
-    fn with_fact_bytes<R>(
+    fn fact_bytes(
         &self,
         node: Self::Node,
         property: SyntaxProperty,
-        mut inspect: impl FnMut(&[u8]) -> R,
-    ) -> Result<FactBytesMatch<R>, WalkError> {
-        if property == SyntaxProperty::StaticName {
-            return Ok(
-                match facts::static_name_cow(self.nodes, self.operators, node, self.source) {
-                    Ok(text) => FactBytesMatch::Found(inspect(text.as_bytes())),
-                    Err(ExFactMiss::Inapplicable | ExFactMiss::Overflow) => FactBytesMatch::Absent,
-                },
-            );
-        }
-        if property == SyntaxProperty::StringRaw {
-            return Ok(match facts::string_raw_str(self.nodes, node, self.source) {
-                Ok(text) => FactBytesMatch::Found(inspect(text.as_bytes())),
-                Err(ExFactMiss::Inapplicable | ExFactMiss::Overflow) => FactBytesMatch::Absent,
-            });
-        }
-        if property == SyntaxProperty::NumericDigits {
-            return Ok(
-                match facts::numeric_digits_str(self.nodes, node, self.source) {
-                    Ok(text) => FactBytesMatch::Found(inspect(text.as_bytes())),
-                    Err(ExFactMiss::Inapplicable | ExFactMiss::Overflow) => FactBytesMatch::Absent,
-                },
-            );
+    ) -> Result<SyntaxFactBytes<'_>, WalkError> {
+        match fast_facts::fast_fact_text(self.nodes, self.operators, node, self.source, property) {
+            FastFactText::Name(ExNameText::Borrowed(s)) => {
+                return Ok(SyntaxFactBytes::Borrowed(ByteSlice::from(s.0.as_bytes())));
+            }
+            FastFactText::Name(ExNameText::Owned(o)) => return Ok(SyntaxFactBytes::from(o.0)),
+            FastFactText::Slice(t) => {
+                return Ok(SyntaxFactBytes::Borrowed(ByteSlice::from(t.0.as_bytes())));
+            }
+            FastFactText::Absent => return Ok(SyntaxFactBytes::Absent),
+            FastFactText::Delegate => {}
         }
         if property == SyntaxProperty::ExpressionKey {
-            return Ok(expr_key::with_expression_key_bytes(
+            let mut buf = ExKeyBuffer(core::mem::take(&mut self.expr_key_scratch.borrow_mut().0));
+            let hit = expr_key::write_expression_key(
                 self.nodes,
                 self.operators,
                 node,
                 self.source,
-                &self.expr_key_scratch,
-                inspect,
-            ));
+                &mut buf,
+            );
+            let outcome = if hit == Flag::Raised {
+                SyntaxFactBytes::from(buf.0.as_str())
+            } else {
+                SyntaxFactBytes::Absent
+            };
+            schemas::restore_key_buffer(
+                buf,
+                ScratchCap(EXPR_KEY_SCRATCH_CAP),
+                &mut self.expr_key_scratch.borrow_mut(),
+            );
+            return Ok(outcome);
         }
         if property == SyntaxProperty::QualifiedName {
             let flat = self.flat_node(node);
-            if !matches!(
-                flat.kind(),
-                ElixirNodeKind::Alias
-                    | ElixirNodeKind::Dot
-                    | ElixirNodeKind::Call
-                    | ElixirNodeKind::Identifier
-            ) {
-                return Ok(FactBytesMatch::Absent);
+            if schemas::is_qualified_kind(flat.kind()) == Flag::Lowered {
+                return Ok(SyntaxFactBytes::Absent);
             }
-            let span = schemas::flat_span(flat);
-            let table = self.ensure_qualified();
-            return match table.get(&ExSpanKey::from(span)) {
-                Some(name) => Ok(FactBytesMatch::Found(inspect(name.0.as_bytes()))),
-                None => Ok(FactBytesMatch::Absent),
-            };
+            return Ok(
+                match self
+                    .ensure_qualified()
+                    .get(&ExSpanKey::from(schemas::flat_span(flat)))
+                {
+                    Some(name) => SyntaxFactBytes::Borrowed(ByteSlice::from(name.0.as_bytes())),
+                    None => SyntaxFactBytes::Absent,
+                },
+            );
         }
         if let SyntaxValue::Text(text) = self.fact(node, property)? {
-            Ok(FactBytesMatch::Found(inspect(text.as_bytes())))
-        } else {
-            Ok(FactBytesMatch::Absent)
+            return Ok(SyntaxFactBytes::Text(text));
         }
+        Ok(SyntaxFactBytes::Absent)
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         let flat = self.flat_node(node);
         let span = schemas::flat_span(flat);
         if property == SyntaxProperty::QualifiedName {
-            if !matches!(
-                flat.kind(),
-                ElixirNodeKind::Alias
-                    | ElixirNodeKind::Dot
-                    | ElixirNodeKind::Call
-                    | ElixirNodeKind::Identifier
-            ) {
+            if schemas::is_qualified_kind(flat.kind()) == Flag::Lowered {
                 return Ok(SyntaxValue::Absent);
             }
             let table = self.ensure_qualified();
@@ -477,32 +583,42 @@ where
     fn span_tokens(
         &self,
         node: Self::Node,
-        _: ByteSpan,
+        span: ByteSpan,
         selection: TokenSelection,
         out: &mut Vec<SyntaxToken>,
     ) {
-        syntax_tree_service::collect_span_tokens(self, node, selection, out);
+        if span.start > span.end {
+            out.clear();
+            return;
+        }
+        let mut stack = vec![node];
+        let mut children = Vec::new();
+        while let Some(cur) = stack.pop() {
+            self.tokens(cur, selection, out);
+            if self.is_leaf(cur) == Flag::Lowered {
+                children.clear();
+                self.children(cur, &mut children);
+                stack.extend(children.iter().rev().copied());
+            }
+        }
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        syntax_tree_service::collect_file_tokens(self, selection, out);
+        let z = Offset::from(0_u32);
+        self.span_tokens(self.root(), ByteSpan { start: z, end: z }, selection, out);
     }
-
     #[inline]
     fn absent_node_mask(&self) -> AbsentNodeMask {
         AbsentNodeMask::Unsupported
     }
-
     #[inline]
     fn token_kind_masks(&self) -> TokenKindMasks {
         TokenKindMasks::supported(self.token_kinds, self.token_kinds)
     }
-
     #[inline]
     fn has_token_kind(&self, kind: KindBits) -> Flag {
         self.token_kinds[kind]
     }
-
     fn comments(&self) -> &[RawComment] {
         if self.comment_spans.is_empty() {
             return &[];
@@ -520,24 +636,28 @@ where
             }
         })
     }
-
     fn scoped_directives(&self, out: &mut Vec<ScopedDirective>) {
         out.clear();
     }
-
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
-
-    fn binding_nodes(&self, _filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
-        out.clear();
+    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+        match filter {
+            BindingNodeFilter::ZeroRead
+            | BindingNodeFilter::ZeroValueRead
+            | BindingNodeFilter::SingleRead
+            | BindingNodeFilter::Unbound
+            | BindingNodeFilter::AlternativeDeclarations
+            | BindingNodeFilter::Shadowed
+            | BindingNodeFilter::WriteWithoutRead
+            | BindingNodeFilter::AllBindings => out.clear(),
+        }
     }
-
     #[inline]
     fn logical_line_end(&self, offset: Offset) -> Offset {
         offset
     }
-
     fn semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> NodeLookup<Self::Node> {
         let table = self.ensure_bindings();
         let AnchorSpan::Found(target_span) = table.scope.semantic_anchor(SemanticAnchorQuery {
@@ -551,7 +671,6 @@ where
         };
         NodeLookup::Found(target_node)
     }
-
     fn semantic_edge_with_ancestors(
         &self,
         node: Self::Node,
@@ -564,26 +683,25 @@ where
         bindings::push_ancestors(self.nodes, target, ancestors);
         NodeLookup::Found(target)
     }
-
     fn has_semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> Flag {
         match self.semantic_edge(node, edge) {
             NodeLookup::Found(_) => Flag::Raised,
             NodeLookup::Absent => Flag::Lowered,
         }
     }
-
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {
         let ExNode(_) = entry;
         Err(WalkError::Unsupported)
     }
 }
 
-impl<I, F, C> SyntaxTreeSessionServicePort for ExTreeSessionService<'_, I, F, C>
+impl<I, F, S, C> SyntaxTreeSessionServicePort for ExTreeSessionService<'_, I, F, S, C>
 where
     I: Instruments,
-    F: ScopeBuilderServicePort<I>,
+    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
+    S: LexicalScopeServicePort + 'static,
     C: TreeConsumerServicePort,
-    Self: ExTreeSession<I, F>,
+    Self: ExTreeSession<I, F, S>,
 {
     fn open_tree(
         &mut self,
@@ -605,8 +723,7 @@ where
         };
         let kit = &self.adapter.instruments;
         let summary = kit.measure(ExTreePoint::Parse.into(), || {
-            let mut session = ElixirParserSession::from((&ElixirParser, &mut self.storage.parser));
-            match session.parse(ParserSource::from(full_text)) {
+            match self.storage.parser.parse(ParserSource::from(full_text)) {
                 Ok(parsed) => Ok(parsed.extra),
                 Err(err) => Err(err),
             }
@@ -635,21 +752,18 @@ where
             schemas::reset_storage(self.storage);
             return Err(WalkError::Library);
         };
-        let token_kinds = schemas::token_kinds_mask(summary);
-        let bom_len = u32::from(summary.bom_len);
-
         let walk_result = {
-            let view = <Self as ExTreeSession<I, F>>::Tree::from(ExTreeInput {
+            let view = <Self as ExTreeSession<I, F, S>>::Tree::from(ExTreeInput {
                 nodes: tree.as_slice(),
                 operators: self.storage.parser.operators(),
                 root_node,
                 tokens: self.storage.parser.tokens(),
                 comment_spans: self.storage.parser.comment_spans(),
-                token_kinds,
+                token_kinds: schemas::token_kinds_mask(summary),
                 source: ExSourceText(full_text),
-                bom_len,
+                bom_len: BomWidth(u32::from(summary.bom_len)),
                 instruments: kit,
-                scope_factory: &self.adapter.scope_factory,
+                make_scope: &self.adapter.make_scope,
                 comments: &mut self.storage.comments,
             });
             C::Walk::from((&mut *self.consumer, &view)).run()

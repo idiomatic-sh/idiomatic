@@ -1,29 +1,211 @@
-//! Pure scalar transforms, tuple encoding, gap scanning, regex match counting, and collection row helpers.
+//! Pure scalar transforms, tuple encoding, gap scanning, and regex match counting helpers.
 
-mod expand;
-
-pub(super) use self::expand::{expand_collection_items, push_path_rows};
-use super::super::types::{AffixSide, ArithOp, EvalBytes, EvalInt, EvalReject, MatchSlice, Scalar};
-use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
-use crate::direct_match::schema::SourceBytes;
+use super::super::schema::{
+    AffixSide, ArithOp, EvalByteNeedle, EvalBytes, EvalInt, EvalReject, MatchSlice, Scalar,
+};
+use super::super::types::{EvalAsciiMaskPair, EvalByteBuf};
+use crate::direct_match::concepts::vm_ir::schema::{CompiledRegex, SourceBytes};
 use rustc_hash::FxHashSet;
 use ryo_language::{Count, Flag, Offset};
 use ryo_plan::pattern_plan::types::{MatchValue, Series};
 use std::borrow::Cow;
 use std::str;
 
-/// Test whether an ASCII byte is present in a 128-bit `[low, high]` bitmask.
-#[inline]
-const fn ascii_mask_contains(mask: &[u64; 2], byte: u8) -> Flag {
-    if byte >= 128 {
-        return Flag::Lowered;
+/// ASCII upper exclusive bound (`128`).
+const ASCII_LIMIT: u8 = 128;
+/// Midpoint separating low and high 64-bit ASCII bitset words.
+const ASCII_HALF: u8 = 64;
+/// Bit mask extracting a byte's bit position inside a 64-bit word.
+const BYTE_WORD_MASK: u8 = 63;
+/// Tag byte prefixing byte-slice elements in canonical tuple encodings.
+const TUPLE_BYTES_TAG: u8 = 0x01;
+/// Tag byte prefixing signed integer elements in canonical tuple encodings.
+const TUPLE_INT_TAG: u8 = 0x02;
+/// Lead byte prefixing length-encoded numeric runs in natural-sort keys.
+const NAT_KEY_RUN_START: u8 = 0x01;
+/// Trailing byte terminating a numeric run in natural-sort keys.
+const NAT_KEY_RUN_END: u8 = 0x00;
+/// Single ASCII zero byte slice used for all-zero digit runs in natural-sort keys.
+const ZERO_DIGIT: &[u8] = &[b'0'];
+/// Extra byte capacity reserved when building a natural-sort key.
+const NAT_KEY_EXTRA_CAP: usize = 16;
+/// Bit mask selecting the top two UTF-8 continuation bits.
+const UTF8_CONT_MASK: u8 = 0b1100_0000;
+/// Bit pattern matching UTF-8 continuation bytes (`10xxxxxx`).
+const UTF8_CONT_BITS: u8 = 0b1000_0000;
+/// High-water retain capacity for reusable scalar byte scratch buffers.
+const EVAL_BYTE_BUF_RETAIN_CAP: usize = 1_024;
+/// Lowercase ASCII hexadecimal digits indexed by 4-bit nibble.
+const HEX_DIGITS: [u8; 16] = [
+    b'0', b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'a', b'b', b'c', b'd', b'e', b'f',
+];
+/// Bit mask selecting the low 4-bit nibble.
+const NIBBLE_MASK: usize = 0x0f;
+/// Bit shift extracting the high 4-bit nibble of a byte.
+const HIGH_NIBBLE_SHIFT: u8 = 4;
+
+impl EvalAsciiMaskPair {
+    /// Test whether an ASCII byte is present in this 128-bit `[low, high]` bitmask.
+    #[inline]
+    const fn has_byte(self, byte: EvalByteNeedle) -> Flag {
+        if byte.0 >= ASCII_LIMIT {
+            return Flag::Lowered;
+        }
+        let [low, high] = self.0;
+        let word = if byte.0 < ASCII_HALF { low } else { high };
+        if (word & (1_u64 << (byte.0 & BYTE_WORD_MASK))) != 0 {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
     }
-    let [low, high] = *mask;
-    let word = if byte < 64 { low } else { high };
-    if (word & (1_u64 << (byte & 63))) != 0 {
-        Flag::Raised
-    } else {
-        Flag::Lowered
+}
+
+impl EvalByteBuf {
+    /// Encode one scalar tuple element directly into `self`.
+    #[inline]
+    pub(super) fn encode_tuple_element(&mut self, val: Scalar<'_>) -> Result<(), EvalReject> {
+        match val {
+            Scalar::Bytes(bytes_val) => {
+                let bytes = bytes_val.0.as_ref();
+                let Ok(len) = u32::try_from(bytes.len()) else {
+                    return Err(EvalReject::Undefined);
+                };
+                self.0.push(TUPLE_BYTES_TAG);
+                self.0.extend_from_slice(&len.to_le_bytes());
+                self.0.extend_from_slice(bytes);
+                Ok(())
+            }
+            Scalar::Number(num) => {
+                self.0.push(TUPLE_INT_TAG);
+                self.0.extend_from_slice(&num.0.to_le_bytes());
+                Ok(())
+            }
+            Scalar::Expression(_) | Scalar::Float(..) => Err(EvalReject::Undefined),
+        }
+    }
+
+    /// Write lowercase bytes of `raw` into `self` (ASCII fast path or full Unicode UTF-8 lowering).
+    fn write_lower_bytes(&mut self, raw: SourceBytes<'_>) {
+        self.0.clear();
+        if self.0.capacity() > EVAL_BYTE_BUF_RETAIN_CAP {
+            self.0.shrink_to(EVAL_BYTE_BUF_RETAIN_CAP);
+        }
+        self.0.reserve(raw.0.len());
+        if raw.0.is_ascii() {
+            self.0.extend(raw.0.iter().map(u8::to_ascii_lowercase));
+        } else if let Ok(text) = str::from_utf8(raw.0) {
+            let mut utf8_buf = [0_u8; 4];
+            for lc in text.chars().flat_map(char::to_lowercase) {
+                self.0
+                    .extend_from_slice(lc.encode_utf8(&mut utf8_buf).as_bytes());
+            }
+        } else {
+            self.0.extend(raw.0.iter().map(u8::to_ascii_lowercase));
+        }
+    }
+
+    /// Lowercase `bytes` borrowing verbatim when already lowercase ASCII or reusing `self`.
+    pub(super) fn lower_scalar_into<'a>(&'a mut self, bytes: EvalBytes<'a>) -> Scalar<'a> {
+        match bytes.0 {
+            Cow::Borrowed(slice)
+                if slice.is_ascii() && !slice.iter().any(u8::is_ascii_uppercase) =>
+            {
+                Scalar::Bytes(EvalBytes(Cow::Borrowed(slice)))
+            }
+            Cow::Owned(mut vec) if vec.is_ascii() => {
+                vec.make_ascii_lowercase();
+                Scalar::Bytes(EvalBytes(Cow::Owned(vec)))
+            }
+            other @ (Cow::Borrowed(_) | Cow::Owned(_)) => {
+                self.write_lower_bytes(SourceBytes(other.as_ref()));
+                Scalar::Bytes(EvalBytes(Cow::Borrowed(self.0.as_slice())))
+            }
+        }
+    }
+
+    /// Append one contiguous ASCII digit `run` as a length-prefixed natural key segment.
+    fn append_digit_run(&mut self, run: SourceBytes<'_>) -> Result<(), EvalReject> {
+        let lead_zeros = run.0.iter().take_while(|&&digit| digit == b'0').count();
+        let sig = if lead_zeros < run.0.len() {
+            run.0.get(lead_zeros..).ok_or(EvalReject::Undefined)?
+        } else {
+            ZERO_DIGIT
+        };
+        let Ok(len) = u32::try_from(sig.len()) else {
+            return Err(EvalReject::Undefined);
+        };
+        let [b0, b1, b2, b3] = len.to_be_bytes();
+        self.0.push(NAT_KEY_RUN_START);
+        self.0.extend_from_slice(&[
+            HEX_DIGITS[usize::from(b0 >> HIGH_NIBBLE_SHIFT) & NIBBLE_MASK],
+            HEX_DIGITS[usize::from(b0) & NIBBLE_MASK],
+            HEX_DIGITS[usize::from(b1 >> HIGH_NIBBLE_SHIFT) & NIBBLE_MASK],
+            HEX_DIGITS[usize::from(b1) & NIBBLE_MASK],
+            HEX_DIGITS[usize::from(b2 >> HIGH_NIBBLE_SHIFT) & NIBBLE_MASK],
+            HEX_DIGITS[usize::from(b2) & NIBBLE_MASK],
+            HEX_DIGITS[usize::from(b3 >> HIGH_NIBBLE_SHIFT) & NIBBLE_MASK],
+            HEX_DIGITS[usize::from(b3) & NIBBLE_MASK],
+        ]);
+        self.0.extend_from_slice(sig);
+        self.0.push(NAT_KEY_RUN_END);
+        Ok(())
+    }
+
+    /// Encode `raw` as a natural-sort key into `self`.
+    fn write_natural_key(&mut self, raw: SourceBytes<'_>) -> Result<(), EvalReject> {
+        let mut idx = 0_usize;
+        while idx < raw.0.len() {
+            let Some(rest) = raw.0.get(idx..) else {
+                break;
+            };
+            let Some(&byte) = rest.first() else {
+                break;
+            };
+            if byte.is_ascii_digit() {
+                let run_len = rest
+                    .iter()
+                    .take_while(|digit| digit.is_ascii_digit())
+                    .count();
+                let run = rest.get(..run_len).ok_or(EvalReject::Undefined)?;
+                self.append_digit_run(SourceBytes(run))?;
+                idx += run_len;
+            } else {
+                self.0.push(byte);
+                idx += 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// Encode `bytes` into reusable `self` as a natural-sort key (zero per-hit heap allocations).
+    pub(super) fn natural_key_scalar_into<'a>(
+        &'a mut self,
+        bytes: SourceBytes<'_>,
+    ) -> Result<Scalar<'a>, EvalReject> {
+        self.0.clear();
+        if self.0.capacity() > EVAL_BYTE_BUF_RETAIN_CAP {
+            self.0.shrink_to(EVAL_BYTE_BUF_RETAIN_CAP);
+        }
+        self.0.reserve(bytes.0.len() + NAT_KEY_EXTRA_CAP);
+        self.write_natural_key(bytes)?;
+        Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(self.0.as_slice()))))
+    }
+
+    /// Concatenate two byte scalars into reusable `self` (zero per-hit heap allocations).
+    pub(super) fn concat_bytes_scalar_into<'a>(
+        &'a mut self,
+        left: &EvalBytes<'_>,
+        right: &EvalBytes<'_>,
+    ) -> Scalar<'a> {
+        self.0.clear();
+        if self.0.capacity() > EVAL_BYTE_BUF_RETAIN_CAP {
+            self.0.shrink_to(EVAL_BYTE_BUF_RETAIN_CAP);
+        }
+        self.0.reserve(left.0.len() + right.0.len());
+        self.0.extend_from_slice(left.0.as_ref());
+        self.0.extend_from_slice(right.0.as_ref());
+        Scalar::Bytes(EvalBytes(Cow::Borrowed(self.0.as_slice())))
     }
 }
 
@@ -67,32 +249,6 @@ pub(super) fn trailing_gap_scalar(
     Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(gap))))
 }
 
-/// Encode one scalar tuple element directly into a reusable byte buffer.
-#[inline]
-pub(super) fn encode_tuple_element_into(
-    out: &mut Vec<u8>,
-    val: Scalar<'_>,
-) -> Result<(), EvalReject> {
-    match val {
-        Scalar::Bytes(bytes_val) => {
-            let bytes = bytes_val.0.as_ref();
-            let Ok(len) = u32::try_from(bytes.len()) else {
-                return Err(EvalReject::Undefined);
-            };
-            out.push(0x01_u8);
-            out.extend_from_slice(&len.to_le_bytes());
-            out.extend_from_slice(bytes);
-            Ok(())
-        }
-        Scalar::Number(num) => {
-            out.push(0x02_u8);
-            out.extend_from_slice(&num.0.to_le_bytes());
-            Ok(())
-        }
-        Scalar::Expression(_) | Scalar::Float(..) => Err(EvalReject::Undefined),
-    }
-}
-
 /// Evaluate whether `regex` matches the byte slice `haystack`.
 #[inline]
 pub(super) fn regex_is_match(regex: &CompiledRegex, haystack: SourceBytes<'_>) -> Flag {
@@ -101,7 +257,7 @@ pub(super) fn regex_is_match(regex: &CompiledRegex, haystack: SourceBytes<'_>) -
         CompiledRegex::EndsWith(suffix) => haystack.0.ends_with(suffix),
         CompiledRegex::ExactOneOf(set) => set.iter().any(|word| word.as_ref() == haystack.0),
         CompiledRegex::SingleByteClass(mask) => match *haystack.0 {
-            [byte] => ascii_mask_contains(mask, byte) == Flag::Raised,
+            [byte] => EvalAsciiMaskPair(*mask).has_byte(EvalByteNeedle(byte)) == Flag::Raised,
             _ => false,
         },
         CompiledRegex::PrefixAsciiClass(data) => haystack
@@ -109,26 +265,25 @@ pub(super) fn regex_is_match(regex: &CompiledRegex, haystack: SourceBytes<'_>) -
             .strip_prefix(data.prefix.as_ref())
             .is_some_and(|rest| {
                 rest.len() >= usize::from(data.min_rep)
-                    && rest
-                        .iter()
-                        .all(|&byte| ascii_mask_contains(&data.class, byte) == Flag::Raised)
+                    && rest.iter().all(|&byte| {
+                        EvalAsciiMaskPair(data.class).has_byte(EvalByteNeedle(byte)) == Flag::Raised
+                    })
             }),
         CompiledRegex::AnyAsciiOrWords(data) => {
-            haystack
-                .0
+            haystack.0.iter().any(|&byte| {
+                EvalAsciiMaskPair(data.mask).has_byte(EvalByteNeedle(byte)) == Flag::Raised
+            }) || data
+                .words
                 .iter()
-                .any(|&byte| ascii_mask_contains(&data.mask, byte) == Flag::Raised)
-                || data
-                    .words
-                    .iter()
-                    .any(|word| memchr::memmem::find(haystack.0, word).is_some())
+                .any(|word| memchr::memmem::find(haystack.0, word).is_some())
         }
         CompiledRegex::StartsWithOneOf(data) => {
             if haystack.0.len() < data.min_len {
                 false
             } else if data.has_first_byte == Flag::Raised
                 && let Some(&byte) = haystack.0.first()
-                && ascii_mask_contains(&data.first_byte, byte) == Flag::Lowered
+                && EvalAsciiMaskPair(data.first_byte).has_byte(EvalByteNeedle(byte))
+                    == Flag::Lowered
             {
                 false
             } else {
@@ -142,11 +297,12 @@ pub(super) fn regex_is_match(regex: &CompiledRegex, haystack: SourceBytes<'_>) -
                 false
             } else if data.has_first_byte == Flag::Raised
                 && let Some(&byte) = haystack.0.first()
-                && ascii_mask_contains(&data.first_byte, byte) == Flag::Lowered
+                && EvalAsciiMaskPair(data.first_byte).has_byte(EvalByteNeedle(byte))
+                    == Flag::Lowered
             {
                 false
             } else {
-                data.regex.is_match(haystack.0) == Flag::Raised
+                data.regex.0.is_match(haystack.0)
             }
         }
     };
@@ -240,8 +396,8 @@ pub(super) fn regex_distinct_matches(regex: &CompiledRegex, haystack: SourceByte
     let total = match regex {
         CompiledRegex::Full(data) => {
             let mut seen: FxHashSet<MatchSlice<'_>> = FxHashSet::default();
-            for matched in data.regex.find_slices(haystack.0) {
-                seen.extend([MatchSlice(matched)]);
+            for matched in data.regex.0.find_iter(haystack.0) {
+                seen.extend([MatchSlice(matched.as_bytes())]);
             }
             seen.len()
         }
@@ -349,7 +505,7 @@ pub(super) fn char_len_scalar(bytes: SourceBytes<'_>) -> Result<Scalar<'static>,
         bytes.0.len()
     } else if let Ok(text) = str::from_utf8(bytes.0) {
         text.bytes()
-            .filter(|&byte| (byte & 0b1100_0000) != 0b1000_0000)
+            .filter(|&byte| (byte & UTF8_CONT_MASK) != UTF8_CONT_BITS)
             .count()
     } else {
         bytes.0.len()
@@ -358,44 +514,6 @@ pub(super) fn char_len_scalar(bytes: SourceBytes<'_>) -> Result<Scalar<'static>,
         return Err(EvalReject::Undefined);
     };
     Ok(Scalar::Number(EvalInt(num)))
-}
-
-/// Reusable UTF-8 lowercase encoding helper writing into caller's byte buffer without per-char allocs.
-struct LowerUtf8Buf<'a> {
-    /// Destination lowercase UTF-8 byte buffer.
-    out: &'a mut Vec<u8>,
-    /// Stack scratch buffer for encoding one Unicode scalar.
-    utf8_buf: [u8; 4],
-}
-
-impl LowerUtf8Buf<'_> {
-    /// Appends the Unicode lowercase expansion of one scalar `ch` (at most 3 chars) to `self.out`.
-    #[inline]
-    fn push_char(&mut self, ch: char) {
-        for lc in ch.to_lowercase() {
-            self.out
-                .extend_from_slice(lc.encode_utf8(&mut self.utf8_buf).as_bytes());
-        }
-    }
-}
-
-/// Write lowercase bytes of `raw` into `out` (ASCII fast path or full Unicode UTF-8 lowering).
-fn write_lower_bytes(raw: &[u8], out: &mut Vec<u8>) {
-    out.clear();
-    out.reserve(raw.len());
-    if raw.is_ascii() {
-        out.extend(raw.iter().map(u8::to_ascii_lowercase));
-    } else if let Ok(text) = str::from_utf8(raw) {
-        let mut buf = LowerUtf8Buf {
-            out,
-            utf8_buf: [0_u8; 4],
-        };
-        for ch in text.chars() {
-            buf.push_char(ch);
-        }
-    } else {
-        out.extend(raw.iter().map(u8::to_ascii_lowercase));
-    }
 }
 
 /// Lowercase `bytes` without allocating when already lowercase ASCII or owned ASCII.
@@ -409,121 +527,18 @@ pub(super) fn lower_scalar(bytes: EvalBytes<'_>) -> Scalar<'_> {
             Scalar::Bytes(EvalBytes(Cow::Owned(vec)))
         }
         other @ (Cow::Borrowed(_) | Cow::Owned(_)) => {
-            let mut out = Vec::with_capacity(other.len());
-            write_lower_bytes(other.as_ref(), &mut out);
-            Scalar::Bytes(EvalBytes(Cow::Owned(out)))
+            let mut buf = EvalByteBuf(Vec::with_capacity(other.len()));
+            buf.write_lower_bytes(SourceBytes(other.as_ref()));
+            Scalar::Bytes(EvalBytes(Cow::Owned(buf.0)))
         }
-    }
-}
-
-/// Lowercase `bytes` borrowing verbatim when already lowercase ASCII or reusing `scratch` (zero per-hit allocs).
-pub(super) fn lower_scalar_into<'a>(bytes: EvalBytes<'a>, scratch: &'a mut Vec<u8>) -> Scalar<'a> {
-    match bytes.0 {
-        Cow::Borrowed(slice) if slice.is_ascii() && !slice.iter().any(u8::is_ascii_uppercase) => {
-            Scalar::Bytes(EvalBytes(Cow::Borrowed(slice)))
-        }
-        Cow::Owned(mut vec) if vec.is_ascii() => {
-            vec.make_ascii_lowercase();
-            Scalar::Bytes(EvalBytes(Cow::Owned(vec)))
-        }
-        other @ (Cow::Borrowed(_) | Cow::Owned(_)) => {
-            write_lower_bytes(other.as_ref(), scratch);
-            Scalar::Bytes(EvalBytes(Cow::Borrowed(scratch.as_slice())))
-        }
-    }
-}
-
-/// Convert a 4-bit nibble into its lowercase ASCII hexadecimal byte.
-#[inline]
-const fn hex_nibble(nibble: u8) -> u8 {
-    let masked = nibble & 0x0f_u8;
-    if masked < 10 {
-        b'0' + masked
-    } else {
-        b'a' + (masked - 10)
-    }
-}
-
-/// Natural-sort key buffer encoding length-prefixed numeric runs into a caller-supplied `Vec<u8>`.
-struct NaturalKeyBuf<'a> {
-    /// Accumulated natural-sort key bytes.
-    out: &'a mut Vec<u8>,
-}
-
-impl NaturalKeyBuf<'_> {
-    /// Append one contiguous ASCII digit `run` as a length-prefixed natural key segment.
-    fn append_digit_run(&mut self, run: &[u8]) -> Result<(), EvalReject> {
-        /// Significant digit slice for all-zero runs.
-        const ZERO_DIGIT: &[u8] = b"0";
-        let lead_zeros = run.iter().take_while(|&&digit| digit == b'0').count();
-        let sig = if lead_zeros < run.len() {
-            run.get(lead_zeros..).ok_or(EvalReject::Undefined)?
-        } else {
-            ZERO_DIGIT
-        };
-        let Ok(len) = u32::try_from(sig.len()) else {
-            return Err(EvalReject::Undefined);
-        };
-        let [b0, b1, b2, b3] = len.to_be_bytes();
-        self.out.push(0x01_u8);
-        self.out.extend_from_slice(&[
-            hex_nibble(b0 >> 4_u8),
-            hex_nibble(b0),
-            hex_nibble(b1 >> 4_u8),
-            hex_nibble(b1),
-            hex_nibble(b2 >> 4_u8),
-            hex_nibble(b2),
-            hex_nibble(b3 >> 4_u8),
-            hex_nibble(b3),
-        ]);
-        self.out.extend_from_slice(sig);
-        self.out.push(0x00_u8);
-        Ok(())
-    }
-
-    /// Encode `raw` into `self.out`.
-    fn write_all(&mut self, raw: &[u8]) -> Result<(), EvalReject> {
-        let mut idx = 0_usize;
-        while idx < raw.len() {
-            let Some(rest) = raw.get(idx..) else {
-                break;
-            };
-            let Some(&byte) = rest.first() else {
-                break;
-            };
-            if byte.is_ascii_digit() {
-                let run_len = rest
-                    .iter()
-                    .take_while(|digit| digit.is_ascii_digit())
-                    .count();
-                let run = rest.get(..run_len).ok_or(EvalReject::Undefined)?;
-                self.append_digit_run(run)?;
-                idx += run_len;
-            } else {
-                self.out.push(byte);
-                idx += 1;
-            }
-        }
-        Ok(())
     }
 }
 
 /// Encode `bytes` into an owned natural-sort comparison key with length-prefixed numeric runs.
 pub(super) fn natural_key_scalar(bytes: SourceBytes<'_>) -> Result<Scalar<'static>, EvalReject> {
-    let mut out = Vec::with_capacity(bytes.0.len() + 16);
-    NaturalKeyBuf { out: &mut out }.write_all(bytes.0)?;
-    Ok(Scalar::Bytes(EvalBytes(Cow::Owned(out))))
-}
-
-/// Encode `bytes` into reusable `scratch` as a natural-sort key (zero per-hit heap allocations).
-pub(super) fn natural_key_scalar_into<'a>(
-    bytes: SourceBytes<'_>,
-    scratch: &'a mut Vec<u8>,
-) -> Result<Scalar<'a>, EvalReject> {
-    scratch.clear();
-    scratch.reserve(bytes.0.len() + 16);
-    NaturalKeyBuf { out: scratch }.write_all(bytes.0)?;
-    Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(scratch.as_slice()))))
+    let mut buf = EvalByteBuf(Vec::with_capacity(bytes.0.len() + NAT_KEY_EXTRA_CAP));
+    buf.write_natural_key(bytes)?;
+    Ok(Scalar::Bytes(EvalBytes(Cow::Owned(buf.0))))
 }
 
 /// Concatenate two byte scalars into one owned byte scalar.
@@ -532,19 +547,6 @@ pub(super) fn concat_bytes_scalar(left: &EvalBytes<'_>, right: &EvalBytes<'_>) -
     joined.extend_from_slice(left.0.as_ref());
     joined.extend_from_slice(right.0.as_ref());
     Scalar::Bytes(EvalBytes(Cow::Owned(joined)))
-}
-
-/// Concatenate two byte scalars into reusable `scratch` (zero per-hit heap allocations).
-pub(super) fn concat_bytes_scalar_into<'a>(
-    left: &EvalBytes<'_>,
-    right: &EvalBytes<'_>,
-    scratch: &'a mut Vec<u8>,
-) -> Scalar<'a> {
-    scratch.clear();
-    scratch.reserve(left.0.len() + right.0.len());
-    scratch.extend_from_slice(left.0.as_ref());
-    scratch.extend_from_slice(right.0.as_ref());
-    Scalar::Bytes(EvalBytes(Cow::Borrowed(scratch.as_slice())))
 }
 
 /// Apply checked integer addition or subtraction to `lhs` and `rhs`.

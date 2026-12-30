@@ -6,12 +6,59 @@ use ryo_parser::FlatNode;
 use ryo_parser_json::{JsonField, JsonNodeKind, JsonParserStorage};
 
 /// Borrowed UTF-8 JSON/JSONC source slice (after optional BOM).
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SourceText<'a>(pub(super) &'a str);
 
+/// Borrowed UTF-8 JSON literal, key, or segment slice.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct JsonText<'a>(pub(super) &'a str);
+
+/// Reusable UTF-8 scratch buffer owned by `JsonTreeService` or pass helpers.
+#[repr(transparent)]
+#[derive(Debug)]
+pub(super) struct JsonTextBuf(pub(super) String);
+
 /// Opaque 4-byte `SyntaxTreeServicePort::Node` handle indexing into the flat preorder node array.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct JsonNode(pub(crate) u32);
+
+/// Zero-based positional child index within an array or object.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ChildPos(pub(super) u32);
+
+/// Byte index inside a UTF-8 string or decoded arena slice.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct JsoncEscapePos(pub(super) usize);
+
+/// Borrowed byte slice of an escaped JSON string body.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug)]
+pub(super) struct EscapedBytes<'a>(pub(super) &'a [u8]);
+
+/// 16-bit Unicode escape code unit decoded from 4 hex digits.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct HexCodeUnit(pub(super) u32);
+
+/// Single decoded Unicode scalar value from a JSON escape sequence.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct DecodedChar(pub(super) char);
+
+/// Static punctuation slice used during canonical expression-key serialization.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PunctText(pub(super) &'static str);
+
+/// Index into a sorted slice of canonical object members.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct MemberIdx(pub(super) usize);
 
 /// Reusable worker-local scratch storage for flat JSON walks.
 #[derive(Debug)]
@@ -28,7 +75,19 @@ pub(super) struct LazyJsonTokens {
     pub(super) token_kinds: KindMask,
 }
 
-/// Input bundle constructing a borrowed `JsonTreeReader` for one parsed file.
+/// Per-file parse outputs passed to `SyntaxTreeViewServicePort::view`.
+pub(super) struct JsonViewSpec<'ast> {
+    /// Flat preorder AST nodes for this file.
+    pub(super) nodes: &'ast [FlatNode<JsonNodeKind, JsonField>],
+    /// Validated UTF-8 source slice (after optional BOM).
+    pub(super) source: SourceText<'ast>,
+    /// Optional leading BOM byte shift.
+    pub(super) bom: Offset,
+    /// Total source length in bytes (including BOM).
+    pub(super) source_len: Offset,
+}
+
+/// Input bundle constructing a borrowed `JsonTreeService` for one parsed file.
 pub(super) struct JsonTreeInput<'ast, I> {
     /// Flat preorder AST nodes for this file.
     pub(super) nodes: &'ast [FlatNode<JsonNodeKind, JsonField>],
@@ -47,6 +106,10 @@ pub(super) struct JsonTreeInput<'ast, I> {
 pub(super) enum JsonPoint {
     /// Allocate worker-local parser storage.
     Storage,
+    /// Advertise provider capabilities.
+    Capabilities,
+    /// Report provider behavioral identity.
+    ProviderIdentity,
     /// Parse one JSON or JSONC file into the flat preorder node buffer.
     Parse,
     /// Lazily scan JSONC comments on demand.
@@ -58,6 +121,12 @@ impl From<JsonPoint> for PointName {
         match point {
             JsonPoint::Storage => {
                 concat!(module_path!(), stringify!(.), stringify!(storage)).into()
+            }
+            JsonPoint::Capabilities => {
+                concat!(module_path!(), stringify!(.), stringify!(capabilities)).into()
+            }
+            JsonPoint::ProviderIdentity => {
+                concat!(module_path!(), stringify!(.), stringify!(provider_identity)).into()
             }
             JsonPoint::Parse => concat!(module_path!(), stringify!(.), stringify!(parse)).into(),
             JsonPoint::Comments => {

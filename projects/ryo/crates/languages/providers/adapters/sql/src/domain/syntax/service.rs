@@ -8,8 +8,11 @@ use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::author::types::FixedNames;
+use ryo_language::connection::concepts::vocabulary::schema::{
+    BuiltGrammarClosure, ClosureRowSpec, LeafClosureSpec,
+};
 use ryo_language::connection::concepts::vocabulary::types::{KindRange, WalkVocabulary};
-use ryo_language::{GrammarClosure, Instruments, KindBits, NameText, PointName};
+use ryo_language::{Flag, GrammarClosure, Instruments, KindBits, NameText, PointName};
 use strum::IntoEnumIterator as _;
 
 ryo_language::kinds!(@names pub(super), types);
@@ -50,7 +53,7 @@ const STMT_NODES: &[Node] = &[
 ];
 
 /// Return whether `node` is a terminal SQL leaf production with zero AST children.
-const fn is_leaf_node(node: Node) -> LeafKind {
+const fn is_leaf_node(node: Node) -> Flag {
     if matches!(
         node,
         Node::Wildcard
@@ -63,19 +66,10 @@ const fn is_leaf_node(node: Node) -> LeafKind {
             | Node::BooleanLit
             | Node::NullLit
     ) {
-        LeafKind::Leaf
+        Flag::Raised
     } else {
-        LeafKind::Interior
+        Flag::Lowered
     }
-}
-
-/// Whether a SQL `Node` is a terminal leaf with zero AST children.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum LeafKind {
-    /// Zero AST children.
-    Leaf,
-    /// May own AST children.
-    Interior,
 }
 
 /// Builds the SQL grammar vocabulary under the worker's instruments.
@@ -229,11 +223,8 @@ fn grammar() -> Vec<GrammarClosure> {
     let all_non_root: Vec<Node> = Node::iter().filter(|&node| node != Node::Script).collect();
     let mut rows = Vec::with_capacity(Node::iter().count());
     for node in Node::iter() {
-        if is_leaf_node(node) == LeafKind::Leaf {
-            rows.push(WalkVocabulary::build_leaf_closure_row(
-                node_bits(node),
-                LEXICAL_KINDS,
-            ));
+        if is_leaf_node(node) == Flag::Raised {
+            rows.push(leaf_closure_row(node_bits(node), LEXICAL_KINDS));
             continue;
         }
         let direct = direct_children(node, &all_non_root);
@@ -242,13 +233,35 @@ fn grammar() -> Vec<GrammarClosure> {
         } else {
             &all_non_root
         };
-        rows.push(WalkVocabulary::build_closure_row(
+        rows.push(closure_row(
             node_bits(node),
             direct,
             descendants,
-            node_bits,
             LEXICAL_KINDS,
         ));
     }
     rows
+}
+
+/// Build one non-leaf grammar closure row from node slices and the shared lexical range.
+fn closure_row(
+    root: KindBits,
+    children: &[Node],
+    descendants: &[Node],
+    lexical: KindRange,
+) -> GrammarClosure {
+    let child_bits: Vec<KindBits> = children.iter().copied().map(node_bits).collect();
+    let desc_bits: Vec<KindBits> = descendants.iter().copied().map(node_bits).collect();
+    BuiltGrammarClosure::from(ClosureRowSpec {
+        root,
+        children: &child_bits,
+        descendants: &desc_bits,
+        lexical,
+    })
+    .0
+}
+
+/// Build one leaf grammar closure row over the shared lexical range.
+fn leaf_closure_row(root: KindBits, lexical: KindRange) -> GrammarClosure {
+    BuiltGrammarClosure::from(LeafClosureSpec { root, lexical }).0
 }

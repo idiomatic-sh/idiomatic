@@ -1,15 +1,19 @@
 //! Zero-copy flat-preorder `SyntaxTreeServicePort` and `PreorderWalkServicePort` for JSON/JSONC.
 
-use super::constants::BOM;
-use super::passes::{canonical, facts, pointer, tokens};
+use super::constants::{BOM, EMPTY_TEXT, PROVIDER_IDENTITY};
+use super::passes::facts::BorrowedFact;
+use super::passes::pointer::{ParentTable, PointerLookup, PointerScratch};
+use super::passes::{canonical, facts, tokens};
 use super::schemas;
 use super::types::{
-    JsonNode, JsonPoint, JsonTreeInput, JsonTreeStorage, LazyJsonTokens, SourceText,
+    JsonNode, JsonPoint, JsonTextBuf, JsonTreeInput, JsonTreeStorage, JsonViewSpec, LazyJsonTokens,
+    SourceText,
 };
-use crate::domain::fields::types::Field;
 use crate::domain::syntax::types::JsonDialect;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use crate::outbound::syntax_tree::types::JsonSessionState;
 use core::cell::{OnceCell, RefCell};
+use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
@@ -17,16 +21,11 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, FactBytesMatch, FieldChild, FileSemanticSummary, NodeFacts,
+    AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeInterest,
     NodeLookup, NodeOperator, OperatorTag, ScopedDirective, SemanticEdge, SiblingEdges,
-    SyntaxToken, TokenKindMasks, TokenSelection,
+    SyntaxFactBytes, SyntaxToken, TokenKindMasks, TokenSelection, WalkDecision,
 };
-use ryo_language::walk::concepts::syntax_tree::service::{
-    slice_tokens_in_span, walk_flat_preorder,
-};
-use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    ProviderCapabilities, SyntaxTreeSessionServicePort,
-};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
@@ -34,27 +33,20 @@ use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, SyntaxAcceptance,
     SyntaxProperty,
 };
-use ryo_parser::{
-    FlatNode, ParserServicePort, ParserSessionServicePort as _, ParserSource,
-    ParserStorageServicePort as _,
-};
-use ryo_parser_json::{JsonField, JsonNodeKind, JsonParser, JsonParserStorage, JsoncParser};
+use ryo_parser::{FlatNode, ParserSource};
+use ryo_parser_json::{JsonField, JsonNodeKind, JsonParserStorage};
 
-/// Local read-only syntax-tree view factory bound to one JSON adapter.
-trait SyntaxTreeViewServicePort {
+/// Internal view-binding contract mapping `JsonTreeSessionService` to its borrowed `SyntaxTreeServicePort`.
+trait SyntaxTreeViewServicePort<'a> {
     /// Borrowed read-only syntax tree implementation for one parsed JSON file.
-    type View<'ast>: SyntaxTreeServicePort
+    type View<'v>: SyntaxTreeServicePort
     where
-        Self: 'ast;
+        'a: 'v;
 
-    /// Construct a borrowed read-only syntax-tree view over `nodes`.
-    fn view<'ast>(
-        &'ast self,
-        nodes: &'ast [FlatNode<JsonNodeKind, JsonField>],
-        source: SourceText<'ast>,
-        bom: Offset,
-        source_len: Offset,
-    ) -> Self::View<'ast>;
+    /// Build a borrowed read-only syntax tree over `spec`.
+    fn view<'v>(&self, spec: JsonViewSpec<'v>) -> Self::View<'v>
+    where
+        'a: 'v;
 }
 
 /// Zero-copy flat-preorder JSON/JSONC syntax-tree outbound adapter.
@@ -62,30 +54,6 @@ trait SyntaxTreeViewServicePort {
 pub(super) struct SyntaxTreeJsoncTreeAdapter<I> {
     /// Exclusive measurement kit supplied by the composition root.
     instruments: I,
-}
-
-impl<I: Instruments> SyntaxTreeViewServicePort for SyntaxTreeJsoncTreeAdapter<I> {
-    type View<'ast>
-        = JsonTreeReader<'ast, I>
-    where
-        Self: 'ast;
-
-    #[inline]
-    fn view<'ast>(
-        &'ast self,
-        nodes: &'ast [FlatNode<JsonNodeKind, JsonField>],
-        source: SourceText<'ast>,
-        bom: Offset,
-        source_len: Offset,
-    ) -> Self::View<'ast> {
-        Self::View::from(JsonTreeInput {
-            nodes,
-            source,
-            bom,
-            source_len,
-            instruments: &self.instruments,
-        })
-    }
 }
 
 impl<I: Instruments> SyntaxTreeJsoncTreeAdapter<I> {
@@ -97,26 +65,29 @@ impl<I: Instruments> SyntaxTreeJsoncTreeAdapter<I> {
 
 impl<I: Instruments> SyntaxTreeOutboundPort for SyntaxTreeJsoncTreeAdapter<I> {
     type Storage = JsonTreeStorage;
-
-    fn storage(&self) -> Self::Storage {
-        self.instruments
-            .measure(JsonPoint::Storage.into(), || JsonTreeStorage {
-                parser: JsonParser.storage(),
-            })
-    }
-
-    fn capabilities(&self) -> ProviderCapabilities {
-        facts::capabilities()
-    }
-
-    fn provider_identity(&self) -> String {
-        String::from("json:jsonc_tree")
-    }
-
     type Session<'a, C: TreeConsumerServicePort + 'a>
         = JsonTreeSessionService<'a, I, C>
     where
         Self: 'a;
+
+    fn storage(&self) -> Self::Storage {
+        self.instruments
+            .measure(JsonPoint::Storage.into(), || JsonTreeStorage {
+                parser: JsonParserStorage::empty(),
+            })
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        self.instruments
+            .measure(JsonPoint::Capabilities.into(), facts::capabilities)
+    }
+
+    fn provider_identity(&self) -> NameText<'static> {
+        self.instruments
+            .measure(JsonPoint::ProviderIdentity.into(), || {
+                NameText::from(PROVIDER_IDENTITY)
+            })
+    }
 }
 
 /// Per-file session borrowing the adapter, engine consumer, and reusable storage.
@@ -132,74 +103,40 @@ pub(super) struct JsonTreeSessionService<'a, I, C> {
 impl<'a, I, C>
     From<(
         &'a SyntaxTreeJsoncTreeAdapter<I>,
-        &'a mut C,
-        &'a mut JsonTreeStorage,
+        JsonSessionState<'a, C, JsonTreeStorage>,
     )> for JsonTreeSessionService<'a, I, C>
 {
     fn from(
-        (adapter, consumer, storage): (
+        (adapter, state): (
             &'a SyntaxTreeJsoncTreeAdapter<I>,
-            &'a mut C,
-            &'a mut JsonTreeStorage,
+            JsonSessionState<'a, C, JsonTreeStorage>,
         ),
     ) -> Self {
         Self {
             adapter,
-            consumer,
-            storage,
+            consumer: state.consumer,
+            storage: state.storage,
         }
     }
 }
 
-impl<I, C> JsonTreeSessionService<'_, I, C>
-where
-    I: Instruments,
-    C: TreeConsumerServicePort,
-{
-    /// Parse `body_text` with standalone `parser` and walk the borrowed flat tree without copying.
-    fn open_with_parser<P>(
-        &mut self,
-        parser: &P,
-        body_text: &str,
-        bom: Offset,
-        source_len: Offset,
-    ) -> Result<SyntaxAcceptance, WalkError>
+impl<'a, I: Instruments, C> SyntaxTreeViewServicePort<'a> for JsonTreeSessionService<'a, I, C> {
+    type View<'v>
+        = JsonTreeService<'v, I>
     where
-        P: ParserServicePort<
-                Kind = JsonNodeKind,
-                Field = JsonField,
-                Storage = JsonParserStorage,
-                Extra = (),
-            >,
+        'a: 'v;
+
+    fn view<'v>(&self, spec: JsonViewSpec<'v>) -> Self::View<'v>
+    where
+        'a: 'v,
     {
-        let walk_result = {
-            let mut session = P::Session::from((parser, &mut self.storage.parser));
-            let parse_res = self
-                .adapter
-                .instruments
-                .measure(JsonPoint::Parse.into(), || {
-                    session.parse(ParserSource::from(body_text))
-                });
-            match parse_res {
-                Ok(parsed) => {
-                    let view = self.adapter.view(
-                        parsed.tree.as_slice(),
-                        SourceText(body_text),
-                        bom,
-                        source_len,
-                    );
-                    C::Walk::from((&mut *self.consumer, &view)).run()
-                }
-                Err(error) => {
-                    self.consumer
-                        .syntax_diagnostic(schemas::parse_error_span(error, bom));
-                    Err(WalkError::Rejected)
-                }
-            }
-        };
-        self.storage.parser.reset_storage();
-        walk_result?;
-        Ok(SyntaxAcceptance::Accepted)
+        Self::View::from(JsonTreeInput {
+            nodes: spec.nodes,
+            source: spec.source,
+            bom: spec.bom,
+            source_len: spec.source_len,
+            instruments: &self.adapter.instruments,
+        })
     }
 }
 
@@ -226,20 +163,80 @@ where
             return Err(WalkError::Rejected);
         };
         let (body_text, bom) = match full_text.strip_prefix(BOM) {
-            Some(stripped) => (stripped, Offset::from(3_u32)),
-            None => (full_text, Offset::from(0_u32)),
+            Some(stripped) => (SourceText(stripped), Offset::from(3_u32)),
+            None => (SourceText(full_text), Offset::from(0_u32)),
         };
 
-        match dialect {
-            JsonDialect::Strict => self.open_with_parser(&JsonParser, body_text, bom, source_len),
-            JsonDialect::Jsonc => self.open_with_parser(&JsoncParser, body_text, bom, source_len),
+        let mut local_storage = core::mem::replace(
+            &mut *self.storage,
+            JsonTreeStorage {
+                parser: JsonParserStorage::empty(),
+            },
+        );
+        let walk_result = match dialect {
+            JsonDialect::Strict => {
+                let res = self
+                    .adapter
+                    .instruments
+                    .measure(JsonPoint::Parse.into(), || {
+                        local_storage
+                            .parser
+                            .parse_strict(ParserSource::from(body_text.0))
+                    });
+                match res {
+                    Ok(parsed) => {
+                        let view = self.view(JsonViewSpec {
+                            nodes: parsed.tree.as_slice(),
+                            source: body_text,
+                            bom,
+                            source_len,
+                        });
+                        C::Walk::from((&mut *self.consumer, &view)).run()
+                    }
+                    Err(error) => {
+                        self.consumer
+                            .syntax_diagnostic(schemas::parse_error_span(error, bom));
+                        Err(WalkError::Rejected)
+                    }
+                }
+            }
+            JsonDialect::Jsonc => {
+                let res = self
+                    .adapter
+                    .instruments
+                    .measure(JsonPoint::Parse.into(), || {
+                        local_storage
+                            .parser
+                            .parse_jsonc(ParserSource::from(body_text.0))
+                    });
+                match res {
+                    Ok(parsed) => {
+                        let view = self.view(JsonViewSpec {
+                            nodes: parsed.tree.as_slice(),
+                            source: body_text,
+                            bom,
+                            source_len,
+                        });
+                        C::Walk::from((&mut *self.consumer, &view)).run()
+                    }
+                    Err(error) => {
+                        self.consumer
+                            .syntax_diagnostic(schemas::parse_error_span(error, bom));
+                        Err(WalkError::Rejected)
+                    }
+                }
+            }
             JsonDialect::Unsupported => Err(WalkError::Unsupported),
-        }
+        };
+        *self.storage = local_storage;
+        self.storage.parser.reset_storage();
+        walk_result?;
+        Ok(SyntaxAcceptance::Accepted)
     }
 }
 
 /// Read-only zero-copy `SyntaxTreeServicePort` view over one flat preorder JSON AST slice.
-pub(super) struct JsonTreeReader<'ast, I> {
+pub(super) struct JsonTreeService<'ast, I> {
     /// Borrowed flat preorder AST nodes for this file.
     nodes: &'ast [FlatNode<JsonNodeKind, JsonField>],
     /// Borrowed UTF-8 source text (after optional BOM).
@@ -255,16 +252,16 @@ pub(super) struct JsonTreeReader<'ast, I> {
     /// Lazily materialized JSONC comments in byte order.
     comments: OnceCell<Box<[RawComment]>>,
     /// Reusable per-file scratch buffer for decoding escaped JSON string facts.
-    string_scratch: RefCell<String>,
+    string_scratch: RefCell<JsonTextBuf>,
     /// Reusable per-file scratch buffer for canonical `ExpressionKey` formatting.
-    expr_key_scratch: RefCell<String>,
+    expr_key_scratch: RefCell<JsonTextBuf>,
     /// Lazily built O(N) parent-link table constructed only when `QualifiedName` is queried.
-    parent_table: OnceCell<pointer::ParentTable>,
+    parent_table: OnceCell<ParentTable>,
     /// Reusable per-file scratch buffers for O(depth) RFC 6901 JSON Pointer formatting.
-    pointer_scratch: RefCell<pointer::PointerScratch>,
+    pointer_scratch: RefCell<PointerScratch>,
 }
 
-impl<'ast, I> From<JsonTreeInput<'ast, I>> for JsonTreeReader<'ast, I> {
+impl<'ast, I> From<JsonTreeInput<'ast, I>> for JsonTreeService<'ast, I> {
     fn from(input: JsonTreeInput<'ast, I>) -> Self {
         Self {
             nodes: input.nodes,
@@ -274,15 +271,15 @@ impl<'ast, I> From<JsonTreeInput<'ast, I>> for JsonTreeReader<'ast, I> {
             instruments: input.instruments,
             lazy_tokens: OnceCell::new(),
             comments: OnceCell::new(),
-            string_scratch: RefCell::new(String::new()),
-            expr_key_scratch: RefCell::new(String::new()),
+            string_scratch: RefCell::new(JsonTextBuf(String::new())),
+            expr_key_scratch: RefCell::new(JsonTextBuf(String::new())),
             parent_table: OnceCell::new(),
-            pointer_scratch: RefCell::new(pointer::PointerScratch::empty()),
+            pointer_scratch: RefCell::new(PointerScratch::empty()),
         }
     }
 }
 
-impl<I> JsonTreeReader<'_, I> {
+impl<I> JsonTreeService<'_, I> {
     /// Lazily scan lexical tokens and their `KindMask` at most once per file.
     #[inline]
     fn ensure_tokens(&self) -> &LazyJsonTokens {
@@ -292,25 +289,14 @@ impl<I> JsonTreeReader<'_, I> {
 
     /// Lazily build the O(N) parent-link table at most once per file on first `QualifiedName`.
     #[inline]
-    fn ensure_parents(&self) -> &pointer::ParentTable {
+    fn ensure_parents(&self) -> &ParentTable {
         self.parent_table
-            .get_or_init(|| pointer::ParentTable::build(self.nodes))
-    }
-
-    /// Build `NodeFacts` for an already-fetched flat node.
-    #[inline]
-    fn facts_of(&self, flat: FlatNode<JsonNodeKind, JsonField>) -> NodeFacts {
-        NodeFacts {
-            kind: schemas::flat_kind_bits(flat.kind()),
-            field: schemas::flat_field_code(flat.field()),
-            tag: OperatorTag::Absent,
-            span: schemas::flat_node_span(flat, self.bom, self.source_len),
-        }
+            .get_or_init(|| ParentTable::build(self.nodes))
     }
 }
 
-/// Bound linear-array preorder traversal session pairing `JsonTreeReader` with one engine visitor.
-pub(crate) struct JsonPreorderWalkService<'a, T, V> {
+/// Bound linear-array preorder traversal session pairing `JsonTreeService` with one engine visitor.
+pub(super) struct JsonPreorderWalkService<'a, T, V> {
     /// Borrowed JSON syntax-tree view.
     tree: &'a T,
     /// Engine-owned preorder callback.
@@ -323,43 +309,81 @@ impl<'a, T, V> From<(&'a T, &'a mut V)> for JsonPreorderWalkService<'a, T, V> {
     }
 }
 
-impl<I, V> PreorderWalkServicePort for JsonPreorderWalkService<'_, JsonTreeReader<'_, I>, V>
+impl<I, V> PreorderWalkServicePort for JsonPreorderWalkService<'_, JsonTreeService<'_, I>, V>
 where
     I: Instruments,
     V: PreorderVisitorServicePort<JsonNode>,
 {
     fn run(self) -> Result<(), WalkError> {
-        let nodes = self.tree.nodes;
-        walk_flat_preorder(
-            nodes.len(),
-            |idx| {
-                nodes.get(idx).map_or_else(
-                    || schemas::flat_kind_bits(JsonNodeKind::JsonText),
-                    |flat| schemas::flat_kind_bits(flat.kind()),
-                )
-            },
-            |idx| {
-                nodes
-                    .get(idx)
-                    .map_or(Flag::Raised, |flat| schemas::flat_is_leaf(flat.kind()))
-            },
-            |idx| {
-                nodes.get(idx).map_or(idx.saturating_add(1_usize), |flat| {
-                    schemas::u32_to_usize(u32::from(flat.subtree_end()))
-                })
-            },
-            |idx| Ok(JsonNode(schemas::usize_to_u32(idx))),
-            |idx, node| {
-                nodes
-                    .get(idx)
-                    .map_or_else(|| self.tree.node(node), |&flat| self.tree.facts_of(flat))
-            },
-            self.visitor,
-        )
+        let (nodes, bom, source_len) = (self.tree.nodes, self.tree.bom, self.tree.source_len);
+        let (mut leaves, mut struct_depth, mut idx) =
+            (Vec::with_capacity(64_usize), 0_usize, 0_usize);
+        while idx < nodes.len() || !leaves.is_empty() {
+            if let Some(&(end, _, _)) = leaves.last()
+                && end <= idx
+            {
+                if let Some((_, node, structural)) = leaves.pop() {
+                    if structural == Flag::Raised {
+                        struct_depth = struct_depth.saturating_sub(1_usize);
+                    }
+                    self.visitor.leave(node);
+                }
+                continue;
+            }
+            let Some(&flat) = nodes.get(idx) else { break };
+            let kind = schemas::flat_kind_bits(flat.kind());
+            let leaf = schemas::flat_is_leaf(flat.kind());
+            let end = schemas::u32_to_usize(u32::from(flat.subtree_end()))
+                .clamp(idx.saturating_add(1_usize), nodes.len());
+            let interest = if struct_depth > 0_usize {
+                self.visitor.structural_interest(kind)
+            } else {
+                self.visitor.interest(kind)
+            };
+            idx = match interest {
+                NodeInterest::SkipSubtree => end,
+                NodeInterest::DescendOnly => {
+                    if leaf == Flag::Lowered {
+                        idx.saturating_add(1_usize)
+                    } else {
+                        end
+                    }
+                }
+                NodeInterest::AncestorsOnly if leaf == Flag::Raised => end,
+                NodeInterest::Visit if leaf == Flag::Raised => {
+                    let node = JsonNode(schemas::usize_to_u32(idx));
+                    self.visitor
+                        .visit_leaf(node, facts::flat_node_facts(flat, bom, source_len))?;
+                    end
+                }
+                NodeInterest::AncestorsOnly | NodeInterest::Visit => {
+                    let node = JsonNode(schemas::usize_to_u32(idx));
+                    let dec = if interest == NodeInterest::AncestorsOnly {
+                        self.visitor.enter_ancestor(node, kind)?
+                    } else {
+                        self.visitor
+                            .enter(node, facts::flat_node_facts(flat, bom, source_len))?
+                    };
+                    match dec {
+                        WalkDecision::Descend => {
+                            leaves.push((end, node, Flag::Lowered));
+                            idx.saturating_add(1_usize)
+                        }
+                        WalkDecision::DescendStructuralOnly => {
+                            struct_depth = struct_depth.saturating_add(1_usize);
+                            leaves.push((end, node, Flag::Raised));
+                            idx.saturating_add(1_usize)
+                        }
+                        WalkDecision::SkipSubtree => end,
+                    }
+                }
+            };
+        }
+        Ok(())
     }
 }
 
-impl<I: Instruments> SyntaxTreeServicePort for JsonTreeReader<'_, I> {
+impl<I: Instruments> SyntaxTreeServicePort for JsonTreeService<'_, I> {
     type Node = JsonNode;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
         = JsonPreorderWalkService<'a, Self, V>
@@ -374,7 +398,7 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeReader<'_, I> {
     #[inline]
     fn node(&self, node: Self::Node) -> NodeFacts {
         if let Some(&flat) = self.nodes.get(schemas::u32_to_usize(node.0)) {
-            self.facts_of(flat)
+            facts::flat_node_facts(flat, self.bom, self.source_len)
         } else {
             NodeFacts {
                 kind: schemas::flat_kind_bits(JsonNodeKind::JsonText),
@@ -413,18 +437,7 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeReader<'_, I> {
     }
 
     fn children(&self, node: Self::Node, out: &mut Vec<Self::Node>) {
-        let Some(&flat) = self.nodes.get(schemas::u32_to_usize(node.0)) else {
-            return;
-        };
-        let end_idx = u32::from(flat.subtree_end());
-        let mut child = node.0.saturating_add(1_u32);
-        while child < end_idx {
-            out.push(JsonNode(child));
-            let Some(&child_flat) = self.nodes.get(schemas::u32_to_usize(child)) else {
-                break;
-            };
-            child = u32::from(child_flat.subtree_end());
-        }
+        facts::push_children(self.nodes, node, out);
     }
 
     fn field_children(&self, node: Self::Node, field: FieldCode, out: &mut Vec<Self::Node>) {
@@ -435,41 +448,7 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeReader<'_, I> {
 
     #[inline]
     fn field_child(&self, node: Self::Node, field: FieldCode) -> FieldChild<Self::Node> {
-        let Some(&flat) = self.nodes.get(schemas::u32_to_usize(node.0)) else {
-            return FieldChild::Absent;
-        };
-        let name_code = FieldCode::from(Field::Name);
-        let value_code = FieldCode::from(Field::Value);
-        let end_idx = u32::from(flat.subtree_end());
-        match flat.kind() {
-            JsonNodeKind::JsonText if field == value_code => {
-                if end_idx > 1_u32 {
-                    FieldChild::Single(JsonNode(1_u32))
-                } else {
-                    FieldChild::Absent
-                }
-            }
-            JsonNodeKind::Member if field == name_code => {
-                FieldChild::Single(JsonNode(node.0.saturating_add(1_u32)))
-            }
-            JsonNodeKind::Member if field == value_code => {
-                let val_idx = node.0.saturating_add(2_u32);
-                if val_idx < end_idx {
-                    FieldChild::Single(JsonNode(val_idx))
-                } else {
-                    FieldChild::Absent
-                }
-            }
-            JsonNodeKind::JsonText
-            | JsonNodeKind::Object
-            | JsonNodeKind::Member
-            | JsonNodeKind::Array
-            | JsonNodeKind::String
-            | JsonNodeKind::EscapedString
-            | JsonNodeKind::Number
-            | JsonNodeKind::Boolean
-            | JsonNodeKind::Null => FieldChild::Absent,
-        }
+        facts::find_field_child(self.nodes, node, field)
     }
 
     fn tokens(&self, node: Self::Node, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
@@ -486,127 +465,107 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeReader<'_, I> {
     }
 
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
-        match property {
-            SyntaxProperty::StaticName
-            | SyntaxProperty::StringDecoded
-            | SyntaxProperty::StringRaw
-            | SyntaxProperty::StringEscaped
-            | SyntaxProperty::NumericValue
-            | SyntaxProperty::NumericRadix
-            | SyntaxProperty::NumericDigits
-            | SyntaxProperty::NumericFloat
-            | SyntaxProperty::NumericOrder
-            | SyntaxProperty::ExpressionKey
-            | SyntaxProperty::ExpressionPure => {
-                Ok(
-                    facts::node_local_fact(self.nodes, node, self.source, property)
-                        .unwrap_or(SyntaxValue::Absent),
-                )
-            }
-            SyntaxProperty::QualifiedName => {
-                match pointer::with_pointer(
-                    self.nodes,
-                    self.ensure_parents(),
-                    node,
-                    self.source,
-                    &self.pointer_scratch,
-                    |ptr| SyntaxValue::Text(ptr.into()),
-                ) {
-                    pointer::PointerLookup::Found(value) => Ok(value),
-                    pointer::PointerLookup::Absent => Ok(SyntaxValue::Absent),
-                }
-            }
-            SyntaxProperty::NumericSuffix
-            | SyntaxProperty::NumericExact
-            | SyntaxProperty::RangeStart
-            | SyntaxProperty::RangeEnd
-            | SyntaxProperty::DecorationTarget
-            | SyntaxProperty::DecorationArguments
-            | SyntaxProperty::DecorationItem
-            | SyntaxProperty::BindingId
-            | SyntaxProperty::BindingKind
-            | SyntaxProperty::BindingState
-            | SyntaxProperty::BindingAccess
-            | SyntaxProperty::BindingReads
-            | SyntaxProperty::BindingWrites
-            | SyntaxProperty::BindingDepth
-            | SyntaxProperty::BindingValueReads
-            | SyntaxProperty::BindingDeclaration
-            | SyntaxProperty::BindingTarget
-            | SyntaxProperty::ConstantKey
-            | SyntaxProperty::ScopeId
-            | SyntaxProperty::FlowReachable
-            | SyntaxProperty::FlowImplicitReturn
-            | SyntaxProperty::FlowPath
-            | SyntaxProperty::PatternStatus
-            | SyntaxProperty::PatternFlags
-            | SyntaxProperty::PatternCharacter
-            | SyntaxProperty::PatternClass
-            | SyntaxProperty::PatternSequence
-            | SyntaxProperty::PatternIssue
-            | SyntaxProperty::PatternReference => Err(WalkError::Unsupported),
+        if facts::is_supported_property(property) == Flag::Lowered {
+            return Err(WalkError::Unsupported);
         }
+        if property == SyntaxProperty::ExpressionKey {
+            return Ok(canonical::expression_key(self.nodes, node, self.source)
+                .unwrap_or(SyntaxValue::Absent));
+        }
+        if property == SyntaxProperty::QualifiedName {
+            if self.nodes.get(schemas::u32_to_usize(node.0)).is_none() {
+                return Ok(SyntaxValue::Absent);
+            }
+            if node.0 == 0_u32 {
+                return Ok(SyntaxValue::Text(EMPTY_TEXT.into()));
+            }
+            let mut local = core::mem::replace(
+                &mut *self.pointer_scratch.borrow_mut(),
+                PointerScratch::empty(),
+            );
+            let value =
+                match local.fill_pointer(self.nodes, self.ensure_parents(), node, self.source) {
+                    PointerLookup::Found => SyntaxValue::Text(local.as_text().0.into()),
+                    PointerLookup::Absent => SyntaxValue::Absent,
+                };
+            local.restore_into(&mut self.pointer_scratch.borrow_mut());
+            return Ok(value);
+        }
+        Ok(
+            facts::node_local_fact(self.nodes, node, self.source, property)
+                .unwrap_or(SyntaxValue::Absent),
+        )
     }
 
     #[inline]
-    fn with_fact_bytes<R>(
+    fn fact_bytes(
         &self,
         node: Self::Node,
         property: SyntaxProperty,
-        mut inspect: impl FnMut(&[u8]) -> R,
-    ) -> Result<FactBytesMatch<R>, WalkError> {
-        if property == SyntaxProperty::StaticName {
-            return Ok(facts::with_static_name_bytes(
-                self.nodes,
-                node,
-                self.source,
-                &self.string_scratch,
-                inspect,
-            ));
-        }
-        if property == SyntaxProperty::StringDecoded {
-            return Ok(facts::with_string_decoded_bytes(
-                self.nodes,
-                node,
-                self.source,
-                &self.string_scratch,
-                inspect,
-            ));
-        }
-        if property == SyntaxProperty::NumericDigits {
-            return Ok(facts::with_numeric_digits_bytes(
-                self.nodes,
-                node,
-                self.source,
-                inspect,
-            ));
+    ) -> Result<SyntaxFactBytes<'_>, WalkError> {
+        if matches!(
+            property,
+            SyntaxProperty::StaticName
+                | SyntaxProperty::StringDecoded
+                | SyntaxProperty::NumericDigits
+        ) {
+            let lookup = if property == SyntaxProperty::StaticName {
+                facts::static_name_lookup(self.nodes, node, self.source)
+            } else if property == SyntaxProperty::StringDecoded {
+                facts::string_decoded_lookup(self.nodes, node, self.source)
+            } else {
+                facts::numeric_digits_lookup(self.nodes, node, self.source)
+            };
+            return Ok(match lookup {
+                BorrowedFact::Absent => SyntaxFactBytes::Absent,
+                BorrowedFact::Direct(text) => {
+                    SyntaxFactBytes::Borrowed(ByteSlice::from(text.0.as_bytes()))
+                }
+                BorrowedFact::Escaped(inner) => {
+                    let mut buf =
+                        JsonTextBuf(core::mem::take(&mut self.string_scratch.borrow_mut().0));
+                    buf.0.clear();
+                    facts::decode_json_string_into(inner, &mut buf);
+                    let result = SyntaxFactBytes::from(buf.0.as_str());
+                    canonical::restore_text_buf(buf, &mut self.string_scratch.borrow_mut());
+                    result
+                }
+            });
         }
         if property == SyntaxProperty::ExpressionKey {
-            return Ok(canonical::with_expression_key_bytes(
-                self.nodes,
-                node,
-                self.source,
-                &self.expr_key_scratch,
-                inspect,
-            ));
+            let mut buf = JsonTextBuf(core::mem::take(&mut self.expr_key_scratch.borrow_mut().0));
+            buf.0.clear();
+            let outcome =
+                match canonical::write_expression_key(self.nodes, node, self.source, &mut buf) {
+                    Ok(()) => SyntaxFactBytes::from(buf.0.as_str()),
+                    Err(_) => SyntaxFactBytes::Absent,
+                };
+            canonical::restore_text_buf(buf, &mut self.expr_key_scratch.borrow_mut());
+            return Ok(outcome);
         }
         if property == SyntaxProperty::QualifiedName {
-            return Ok(
-                match pointer::with_pointer(
-                    self.nodes,
-                    self.ensure_parents(),
-                    node,
-                    self.source,
-                    &self.pointer_scratch,
-                    |ptr| inspect(ptr.as_bytes()),
-                ) {
-                    pointer::PointerLookup::Found(value) => FactBytesMatch::Found(value),
-                    pointer::PointerLookup::Absent => FactBytesMatch::Absent,
-                },
+            if self.nodes.get(schemas::u32_to_usize(node.0)).is_none() {
+                return Ok(SyntaxFactBytes::Absent);
+            }
+            if node.0 == 0_u32 {
+                return Ok(SyntaxFactBytes::Borrowed(ByteSlice::from(
+                    EMPTY_TEXT.as_bytes(),
+                )));
+            }
+            let mut local = core::mem::replace(
+                &mut *self.pointer_scratch.borrow_mut(),
+                PointerScratch::empty(),
             );
+            let outcome =
+                match local.fill_pointer(self.nodes, self.ensure_parents(), node, self.source) {
+                    PointerLookup::Found => SyntaxFactBytes::from(local.as_text().0),
+                    PointerLookup::Absent => SyntaxFactBytes::Absent,
+                };
+            local.restore_into(&mut self.pointer_scratch.borrow_mut());
+            return Ok(outcome);
         }
         match self.fact(node, property)? {
-            SyntaxValue::Text(text) => Ok(FactBytesMatch::Found(inspect(text.as_bytes()))),
+            SyntaxValue::Text(text) => Ok(SyntaxFactBytes::Text(text)),
             SyntaxValue::Absent
             | SyntaxValue::Number(_)
             | SyntaxValue::Expression(_)
@@ -614,7 +573,7 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeReader<'_, I> {
             | SyntaxValue::BindingAccess(_)
             | SyntaxValue::PatternStatus(_)
             | SyntaxValue::FloatOrder { .. }
-            | SyntaxValue::Items(_) => Ok(FactBytesMatch::Absent),
+            | SyntaxValue::Items(_) => Ok(SyntaxFactBytes::Absent),
         }
     }
 
@@ -624,23 +583,15 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeReader<'_, I> {
         token: SyntaxToken,
         property: SyntaxProperty,
     ) -> Result<SyntaxValue, WalkError> {
-        let owner_span = schemas::node_span(self.nodes, owner, self.bom, self.source_len);
-        if token.span.start < owner_span.start || token.span.end > owner_span.end {
-            return Ok(SyntaxValue::Absent);
-        }
-        if property == SyntaxProperty::StaticName {
-            let shift = schemas::u32_to_usize(u32::from(self.bom));
-            let start = schemas::u32_to_usize(u32::from(token.span.start)).saturating_sub(shift);
-            let end = schemas::u32_to_usize(u32::from(token.span.end)).saturating_sub(shift);
-            let text_val = if let Some(text) = self.source.0.get(start..end) {
-                SyntaxValue::Text(text.into())
-            } else {
-                SyntaxValue::Absent
-            };
-            Ok(text_val)
-        } else {
-            Err(WalkError::Unsupported)
-        }
+        facts::token_fact_value(
+            self.nodes,
+            owner,
+            token,
+            self.source,
+            self.bom,
+            self.source_len,
+            property,
+        )
     }
 
     fn semantic_diagnostics(&self, out: &mut Vec<ByteSpan>) {
@@ -668,22 +619,21 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeReader<'_, I> {
         selection: TokenSelection,
         out: &mut Vec<SyntaxToken>,
     ) {
-        let lazy = self.ensure_tokens();
-        let target = if span.start < span.end {
-            span
-        } else {
-            schemas::node_span(self.nodes, node, self.bom, self.source_len)
-        };
-        slice_tokens_in_span(&lazy.tokens, target, selection, out);
+        let tokens = &self.ensure_tokens().tokens;
+        tokens::push_span_tokens(
+            self.nodes,
+            node,
+            tokens,
+            span,
+            self.bom,
+            self.source_len,
+            selection,
+            out,
+        );
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut Vec<SyntaxToken>) {
-        let lazy = self.ensure_tokens();
-        for &tok in &lazy.tokens {
-            if selection.accepts(tok.kind, tok.significance) == Flag::Raised {
-                out.push(tok);
-            }
-        }
+        tokens::push_file_tokens(&self.ensure_tokens().tokens, selection, out);
     }
 
     fn absent_node_mask(&self) -> AbsentNodeMask {
@@ -718,8 +668,17 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeReader<'_, I> {
     }
 
     #[inline]
-    fn binding_nodes(&self, _filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
-        out.clear();
+    fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut Vec<Self::Node>) {
+        match filter {
+            BindingNodeFilter::ZeroRead
+            | BindingNodeFilter::ZeroValueRead
+            | BindingNodeFilter::SingleRead
+            | BindingNodeFilter::Unbound
+            | BindingNodeFilter::AlternativeDeclarations
+            | BindingNodeFilter::Shadowed
+            | BindingNodeFilter::WriteWithoutRead
+            | BindingNodeFilter::AllBindings => out.clear(),
+        }
     }
 
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {

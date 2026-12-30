@@ -1,16 +1,17 @@
 //! Canonical 128-bit Merkle `ExpressionKey` hashing over live Oxc AST nodes.
 
 use super::super::constants::{
-    BASE64URL_ALPHABET, EMPTY, KEY_ASYNC, KEY_ASYNC_STAR, KEY_BIGINT, KEY_BLOCK, KEY_CONSTRUCTOR,
-    KEY_DOT, KEY_EXPRESSION, KEY_GET, KEY_IMPORT_META, KEY_INDEX, KEY_INIT, KEY_METHOD,
-    KEY_NEW_TARGET, KEY_NUMBER, KEY_OPT_CHAIN, KEY_OPT_INDEX, KEY_OPT_PRIVATE, KEY_SET, KEY_STAR,
-    KEY_STRING, KEY_WRAPPER,
+    BASE64URL_ALPHABET, EMPTY, KEY_ARRAY_EXPR_PREFIX, KEY_ARRAY_PAT_PREFIX, KEY_ASYNC,
+    KEY_ASYNC_STAR, KEY_BIGINT, KEY_BLOCK, KEY_CLOSE_COLON, KEY_CONSTRUCTOR, KEY_DOT, KEY_ELISION,
+    KEY_EXPRESSION, KEY_GET, KEY_IDENT_PREFIX, KEY_IMPORT_META, KEY_INDEX, KEY_INIT,
+    KEY_LITERAL_PREFIX, KEY_MEMBER_PREFIX, KEY_METHOD, KEY_NEW_TARGET, KEY_NUMBER, KEY_OPT_CHAIN,
+    KEY_OPT_INDEX, KEY_OPT_PRIVATE, KEY_SET, KEY_STAR, KEY_STRING, KEY_THIS_PREFIX, KEY_WRAPPER,
 };
 use super::super::schemas;
 use super::super::types::{
     ExprShapeState, HashByte, HashWord, InlineDigest, NodeForm, OxcKind, OxcNode, SourceText,
 };
-use super::{child_emit, children, expressions};
+use super::{child_emit, children};
 use oxc_ast::ast::{
     ArrayAssignmentTarget, ArrayExpressionElement, ArrayPattern, MethodDefinitionKind, PropertyKind,
 };
@@ -19,6 +20,36 @@ use oxc_span::GetSpan as _;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::{Flag, Offset};
+
+/// Convert a slice length to a 64-bit hash word without lossy `.unwrap_or`.
+#[inline]
+pub(super) fn len_word(len: ArrayElemIdx) -> HashWord {
+    match u64::try_from(len.0) {
+        Ok(val) => HashWord(val),
+        Err(_) => HashWord(u64::MAX),
+    }
+}
+
+/// Element slot index inside an array pattern or array assignment target.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+pub(in super::super) struct ArrayElemIdx(usize);
+
+/// Index into `ExprKeyHasher::scratch`.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+pub(in super::super) struct HashScratchPos(usize);
+
+/// Active slice window `[start..end)` with cursor inside `ExprKeyHasher::scratch`.
+#[derive(Clone, Copy)]
+pub(in super::super) struct HashScratchRange {
+    /// Base offset in `scratch` to truncate back to when done.
+    start: HashScratchPos,
+    /// Next child index in `scratch`.
+    cursor: HashScratchPos,
+    /// Exclusive end offset in `scratch`.
+    end: HashScratchPos,
+}
 
 impl ExprShapeState<'_> {
     /// Mix a single byte into both 64-bit Merkle hash lanes.
@@ -57,11 +88,11 @@ impl ExprShapeState<'_> {
 
     /// Hash an identifier leaf into `self`.
     #[inline]
-    pub(super) fn hash_identifier(&mut self, text: &str) {
-        self.push_bytes(ByteSlice::from(b"(identifier:".as_slice()));
-        self.push_u64(HashWord(u64::try_from(text.len()).unwrap_or(u64::MAX)));
+    pub(super) fn hash_identifier(&mut self, text: SourceText<'_>) {
+        self.push_bytes(ByteSlice::from(KEY_IDENT_PREFIX));
+        self.push_u64(len_word(ArrayElemIdx(text.0.len())));
         self.push_byte(HashByte(b':'));
-        self.push_bytes(ByteSlice::from(text.as_bytes()));
+        self.push_bytes(ByteSlice::from(text.0.as_bytes()));
         self.push_byte(HashByte(b')'));
     }
 
@@ -77,7 +108,10 @@ impl ExprShapeState<'_> {
         let mut out = [b'A'; 22];
         for (idx_pos, slot) in out.iter_mut().enumerate() {
             let shift = idx_pos * 6;
-            let idx = usize::try_from((bits >> shift) & 63_u128).unwrap_or(0);
+            let idx = match usize::try_from((bits >> shift) & 63_u128) {
+                Ok(val) => val,
+                Err(_) => 0_usize,
+            };
             *slot = match BASE64URL_ALPHABET.get(idx) {
                 Some(&ch) => ch,
                 None => b'A',
@@ -221,7 +255,7 @@ pub(in super::super) enum HashTask<'ast> {
     /// Hash one `OxcNode` subtree.
     Node(OxcNode<'ast>),
     /// Hash a borrowed identifier leaf text directly.
-    IdentLeaf(&'ast str),
+    IdentLeaf(SourceText<'ast>),
     /// Emit a closing `)` delimiter for a composite node.
     CloseParen,
     /// Remaining `ArrayExpression` elements hashed left-to-right.
@@ -231,30 +265,19 @@ pub(in super::super) enum HashTask<'ast> {
         /// Owning `ArrayPattern`.
         pat: &'ast ArrayPattern<'ast>,
         /// Next element index to hash.
-        idx: usize,
+        idx: ArrayElemIdx,
     },
     /// Remaining `ArrayAssignmentTarget` elements and trailing rest children.
     ArrayAssignElems {
         /// Owning `ArrayAssignmentTarget`.
         arr: &'ast ArrayAssignmentTarget<'ast>,
         /// Next element slot index in `arr.elements`.
-        elem_idx: usize,
-        /// Base offset in `scratch` to truncate back to when done.
-        start: usize,
-        /// Next child index in `scratch`.
-        cursor: usize,
-        /// Exclusive end offset in `scratch`.
-        end: usize,
+        elem_idx: ArrayElemIdx,
+        /// Slice window in `scratch`.
+        range: HashScratchRange,
     },
     /// Remaining general children in `scratch[start..end]` starting at `cursor`.
-    ScratchRange {
-        /// Base offset in `scratch` to truncate back to when done.
-        start: usize,
-        /// Next child index in `scratch`.
-        cursor: usize,
-        /// Exclusive end offset in `scratch`.
-        end: usize,
-    },
+    ScratchRange(HashScratchRange),
 }
 
 /// Upper bound on retained child-enumeration scratch capacity during `ExpressionKey` hashing.
@@ -286,43 +309,39 @@ impl<'ast> ExprKeyHasher<'_, '_, 'ast> {
         if let AstKind::ParenthesizedExpression(paren) = kind {
             let inner = AstKind::from_expression(paren.expression.without_parentheses());
             self.stack
-                .push(HashTask::Node(expressions::wrap_ast_node(inner)));
+                .push(HashTask::Node(child_emit::wrap_ast_node(inner)));
             return Flag::Raised;
         }
         if let AstKind::IdentifierReference(ident) = kind {
-            self.state.hash_identifier(ident.name.as_str());
+            self.state.hash_identifier(SourceText(ident.name.as_str()));
             return Flag::Raised;
         }
         if let AstKind::IdentifierName(ident) = kind {
-            self.state.hash_identifier(ident.name.as_str());
+            self.state.hash_identifier(SourceText(ident.name.as_str()));
             return Flag::Raised;
         }
         if matches!(kind, AstKind::ThisExpression(_)) {
-            self.state
-                .push_bytes(ByteSlice::from(b"(this-expression:".as_slice()));
+            self.state.push_bytes(ByteSlice::from(KEY_THIS_PREFIX));
             self.state.push_u64(HashWord(0));
-            self.state.push_bytes(ByteSlice::from(b":)".as_slice()));
+            self.state.push_bytes(ByteSlice::from(KEY_CLOSE_COLON));
             return Flag::Raised;
         }
         if let AstKind::StaticMemberExpression(mem) = kind {
             let op = if mem.optional { KEY_OPT_CHAIN } else { KEY_DOT };
-            self.state
-                .push_bytes(ByteSlice::from(b"(member-expression:".as_slice()));
-            self.state
-                .push_u64(HashWord(u64::try_from(op.len()).unwrap_or(u64::MAX)));
+            self.state.push_bytes(ByteSlice::from(KEY_MEMBER_PREFIX));
+            self.state.push_u64(len_word(ArrayElemIdx(op.len())));
             self.state.push_byte(HashByte(b':'));
             self.state.push_bytes(ByteSlice::from(op.as_bytes()));
             let obj = AstKind::from_expression(mem.object.without_parentheses());
             self.stack.push(HashTask::CloseParen);
             self.stack
-                .push(HashTask::IdentLeaf(mem.property.name.as_str()));
+                .push(HashTask::IdentLeaf(SourceText(mem.property.name.as_str())));
             self.stack
-                .push(HashTask::Node(expressions::wrap_ast_node(obj)));
+                .push(HashTask::Node(child_emit::wrap_ast_node(obj)));
             return Flag::Raised;
         }
         if let AstKind::NumericLiteral(lit) = kind {
-            self.state
-                .push_bytes(ByteSlice::from(b"(literal".as_slice()));
+            self.state.push_bytes(ByteSlice::from(KEY_LITERAL_PREFIX));
             self.state
                 .push_bytes(ByteSlice::from(KEY_NUMBER.as_bytes()));
             self.state.push_u64(HashWord(lit.value.to_bits()));
@@ -336,10 +355,9 @@ impl<'ast> ExprKeyHasher<'_, '_, 'ast> {
     fn push_array_native(&mut self, kind: AstKind<'ast>) -> Flag {
         if let AstKind::ArrayExpression(arr) = kind {
             self.state
-                .push_bytes(ByteSlice::from(b"(array-expression:".as_slice()));
-            self.state.push_u64(HashWord(
-                u64::try_from(arr.elements.len()).unwrap_or(u64::MAX),
-            ));
+                .push_bytes(ByteSlice::from(KEY_ARRAY_EXPR_PREFIX));
+            self.state
+                .push_u64(len_word(ArrayElemIdx(arr.elements.len())));
             self.state.push_byte(HashByte(b':'));
             self.stack.push(HashTask::CloseParen);
             if !arr.elements.is_empty() {
@@ -348,40 +366,41 @@ impl<'ast> ExprKeyHasher<'_, '_, 'ast> {
             return Flag::Raised;
         }
         if let AstKind::ArrayPattern(pat) = kind {
+            self.state.push_bytes(ByteSlice::from(KEY_ARRAY_PAT_PREFIX));
             self.state
-                .push_bytes(ByteSlice::from(b"(array-pattern:".as_slice()));
-            self.state.push_u64(HashWord(
-                u64::try_from(pat.elements.len()).unwrap_or(u64::MAX),
-            ));
+                .push_u64(len_word(ArrayElemIdx(pat.elements.len())));
             self.state.push_byte(HashByte(b':'));
             self.stack.push(HashTask::CloseParen);
             if let Some(rest) = pat.rest.as_deref() {
-                self.stack.push(HashTask::Node(expressions::wrap_ast_node(
+                self.stack.push(HashTask::Node(child_emit::wrap_ast_node(
                     AstKind::BindingRestElement(rest),
                 )));
             }
             if !pat.elements.is_empty() {
-                self.stack.push(HashTask::ArrayPatternElems { pat, idx: 0 });
+                self.stack.push(HashTask::ArrayPatternElems {
+                    pat,
+                    idx: ArrayElemIdx(0),
+                });
             }
             return Flag::Raised;
         }
         if let AstKind::ArrayAssignmentTarget(arr) = kind {
+            self.state.push_bytes(ByteSlice::from(KEY_ARRAY_PAT_PREFIX));
             self.state
-                .push_bytes(ByteSlice::from(b"(array-pattern:".as_slice()));
-            self.state.push_u64(HashWord(
-                u64::try_from(arr.elements.len()).unwrap_or(u64::MAX),
-            ));
+                .push_u64(len_word(ArrayElemIdx(arr.elements.len())));
             self.state.push_byte(HashByte(b':'));
             let child_start = self.scratch.len();
-            children::push_children(expressions::wrap_ast_node(kind), self.len, self.scratch);
+            children::push_children(child_emit::wrap_ast_node(kind), self.len, self.scratch);
             let child_end = self.scratch.len();
             self.stack.push(HashTask::CloseParen);
             self.stack.push(HashTask::ArrayAssignElems {
                 arr,
-                elem_idx: 0,
-                start: child_start,
-                cursor: child_start,
-                end: child_end,
+                elem_idx: ArrayElemIdx(0),
+                range: HashScratchRange {
+                    start: HashScratchPos(child_start),
+                    cursor: HashScratchPos(child_start),
+                    end: HashScratchPos(child_end),
+                },
             });
             return Flag::Raised;
         }
@@ -406,8 +425,7 @@ impl<'ast> ExprKeyHasher<'_, '_, 'ast> {
                 let source = self.state.source;
                 let detail = self.state.expr_key_detail(kind, source);
                 self.state.push_byte(HashByte(b':'));
-                self.state
-                    .push_u64(HashWord(u64::try_from(detail.0.len()).unwrap_or(u64::MAX)));
+                self.state.push_u64(len_word(ArrayElemIdx(detail.0.len())));
                 self.state.push_byte(HashByte(b':'));
                 self.state.push_bytes(ByteSlice::from(detail.0.as_bytes()));
                 if child_emit::is_native_leaf(kind) == Flag::Raised {
@@ -421,8 +439,7 @@ impl<'ast> ExprKeyHasher<'_, '_, 'ast> {
                 self.state
                     .push_bytes(ByteSlice::from(<&'static str>::from(node.node).as_bytes()));
                 self.state.push_byte(HashByte(b':'));
-                self.state
-                    .push_u64(HashWord(u64::try_from(text.len()).unwrap_or(u64::MAX)));
+                self.state.push_u64(len_word(ArrayElemIdx(text.len())));
                 self.state.push_byte(HashByte(b':'));
                 self.state.push_bytes(ByteSlice::from(text.as_bytes()));
                 self.state.push_byte(HashByte(b')'));
@@ -449,11 +466,11 @@ impl<'ast> ExprKeyHasher<'_, '_, 'ast> {
         let end = self.scratch.len();
         self.stack.push(HashTask::CloseParen);
         if start < end {
-            self.stack.push(HashTask::ScratchRange {
-                start,
-                cursor: start,
-                end,
-            });
+            self.stack.push(HashTask::ScratchRange(HashScratchRange {
+                start: HashScratchPos(start),
+                cursor: HashScratchPos(start),
+                end: HashScratchPos(end),
+            }));
         }
     }
 
@@ -461,59 +478,58 @@ impl<'ast> ExprKeyHasher<'_, '_, 'ast> {
     fn step_array_assign_elems(
         &mut self,
         arr: &'ast ArrayAssignmentTarget<'ast>,
-        elem_idx: usize,
-        range: (usize, usize, usize),
+        elem_idx: ArrayElemIdx,
+        range: HashScratchRange,
     ) {
-        let (start, cursor, end) = range;
-        if let Some(elem) = arr.elements.get(elem_idx) {
+        let HashScratchRange { start, cursor, end } = range;
+        if let Some(elem) = arr.elements.get(elem_idx.0) {
             if elem.is_some() {
-                if let Some(&child) = self.scratch.get(cursor) {
+                if let Some(&child) = self.scratch.get(cursor.0) {
                     self.stack.push(HashTask::ArrayAssignElems {
                         arr,
-                        elem_idx: elem_idx + 1,
-                        start,
-                        cursor: cursor + 1,
-                        end,
+                        elem_idx: ArrayElemIdx(elem_idx.0 + 1),
+                        range: HashScratchRange {
+                            start,
+                            cursor: HashScratchPos(cursor.0 + 1),
+                            end,
+                        },
                     });
                     self.stack.push(HashTask::Node(child));
                 } else {
                     self.stack.push(HashTask::ArrayAssignElems {
                         arr,
-                        elem_idx: elem_idx + 1,
-                        start,
-                        cursor,
-                        end,
+                        elem_idx: ArrayElemIdx(elem_idx.0 + 1),
+                        range,
                     });
                 }
             } else {
-                self.state
-                    .push_bytes(ByteSlice::from(b"(elision)".as_slice()));
+                self.state.push_bytes(ByteSlice::from(KEY_ELISION));
                 self.stack.push(HashTask::ArrayAssignElems {
                     arr,
-                    elem_idx: elem_idx + 1,
-                    start,
-                    cursor,
-                    end,
+                    elem_idx: ArrayElemIdx(elem_idx.0 + 1),
+                    range,
                 });
             }
-        } else if cursor < end {
-            if let Some(&child) = self.scratch.get(cursor) {
+        } else if cursor.0 < end.0 {
+            if let Some(&child) = self.scratch.get(cursor.0) {
                 self.stack.push(HashTask::ArrayAssignElems {
                     arr,
                     elem_idx,
-                    start,
-                    cursor: cursor + 1,
-                    end,
+                    range: HashScratchRange {
+                        start,
+                        cursor: HashScratchPos(cursor.0 + 1),
+                        end,
+                    },
                 });
                 self.stack.push(HashTask::Node(child));
             } else {
-                self.scratch.truncate(start);
+                self.scratch.truncate(start.0);
                 if self.scratch.capacity() > SCRATCH_RETAIN_CAP {
                     self.scratch.shrink_to(SCRATCH_RETAIN_CAP);
                 }
             }
         } else {
-            self.scratch.truncate(start);
+            self.scratch.truncate(start.0);
             if self.scratch.capacity() > SCRATCH_RETAIN_CAP {
                 self.scratch.shrink_to(SCRATCH_RETAIN_CAP);
             }
@@ -533,11 +549,10 @@ impl<'ast> ExprKeyHasher<'_, '_, 'ast> {
                         }
                         match first {
                             ArrayExpressionElement::Elision(_) => {
-                                self.state
-                                    .push_bytes(ByteSlice::from(b"(elision)".as_slice()));
+                                self.state.push_bytes(ByteSlice::from(KEY_ELISION));
                             }
                             ArrayExpressionElement::SpreadElement(spread) => {
-                                self.stack.push(HashTask::Node(expressions::wrap_ast_node(
+                                self.stack.push(HashTask::Node(child_emit::wrap_ast_node(
                                     AstKind::SpreadElement(spread),
                                 )));
                             }
@@ -546,46 +561,45 @@ impl<'ast> ExprKeyHasher<'_, '_, 'ast> {
                                     first.to_expression().without_parentheses(),
                                 );
                                 self.stack
-                                    .push(HashTask::Node(expressions::wrap_ast_node(inner)));
+                                    .push(HashTask::Node(child_emit::wrap_ast_node(inner)));
                             }
                         }
                     }
                 }
                 HashTask::ArrayPatternElems { pat, idx } => {
-                    if let Some(elem) = pat.elements.get(idx) {
-                        self.stack
-                            .push(HashTask::ArrayPatternElems { pat, idx: idx + 1 });
+                    if let Some(elem) = pat.elements.get(idx.0) {
+                        self.stack.push(HashTask::ArrayPatternElems {
+                            pat,
+                            idx: ArrayElemIdx(idx.0 + 1),
+                        });
                         if let Some(binding) = elem {
-                            self.stack.push(HashTask::Node(expressions::wrap_ast_node(
+                            self.stack.push(HashTask::Node(child_emit::wrap_ast_node(
                                 children::binding_kind(binding),
                             )));
                         } else {
-                            self.state
-                                .push_bytes(ByteSlice::from(b"(elision)".as_slice()));
+                            self.state.push_bytes(ByteSlice::from(KEY_ELISION));
                         }
                     }
                 }
                 HashTask::ArrayAssignElems {
                     arr,
                     elem_idx,
-                    start,
-                    cursor,
-                    end,
-                } => self.step_array_assign_elems(arr, elem_idx, (start, cursor, end)),
-                HashTask::ScratchRange { start, cursor, end } => {
-                    if cursor < end {
-                        if let Some(&child) = self.scratch.get(cursor) {
-                            self.stack.push(HashTask::ScratchRange {
+                    range,
+                } => self.step_array_assign_elems(arr, elem_idx, range),
+                HashTask::ScratchRange(HashScratchRange { start, cursor, end }) => {
+                    if cursor.0 < end.0 {
+                        if let Some(&child) = self.scratch.get(cursor.0) {
+                            self.stack.push(HashTask::ScratchRange(HashScratchRange {
                                 start,
-                                cursor: cursor + 1,
+                                cursor: HashScratchPos(cursor.0 + 1),
                                 end,
-                            });
+                            }));
                             self.stack.push(HashTask::Node(child));
                         } else {
-                            self.scratch.truncate(start);
+                            self.scratch.truncate(start.0);
                         }
                     } else {
-                        self.scratch.truncate(start);
+                        self.scratch.truncate(start.0);
                     }
                 }
             }
@@ -605,21 +619,21 @@ pub(in super::super) fn expression_key_digest<'ast>(
     }
     let mut state = ExprShapeState::from(source);
     if let AstKind::IdentifierReference(ident) = kind {
-        state.hash_identifier(ident.name.as_str());
+        state.hash_identifier(SourceText(ident.name.as_str()));
         return state.finish_inline();
     }
     if let AstKind::IdentifierName(ident) = kind {
-        state.hash_identifier(ident.name.as_str());
+        state.hash_identifier(SourceText(ident.name.as_str()));
         return state.finish_inline();
     }
     if matches!(kind, AstKind::ThisExpression(_)) {
-        state.push_bytes(ByteSlice::from(b"(this-expression:".as_slice()));
+        state.push_bytes(ByteSlice::from(KEY_THIS_PREFIX));
         state.push_u64(HashWord(0));
-        state.push_bytes(ByteSlice::from(b":)".as_slice()));
+        state.push_bytes(ByteSlice::from(KEY_CLOSE_COLON));
         return state.finish_inline();
     }
     if let AstKind::NumericLiteral(lit) = kind {
-        state.push_bytes(ByteSlice::from(b"(literal".as_slice()));
+        state.push_bytes(ByteSlice::from(KEY_LITERAL_PREFIX));
         state.push_bytes(ByteSlice::from(KEY_NUMBER.as_bytes()));
         state.push_u64(HashWord(lit.value.to_bits()));
         state.push_byte(HashByte(b')'));
@@ -637,7 +651,7 @@ pub(in super::super) fn expression_key_digest<'ast>(
     };
     hasher
         .stack
-        .push(HashTask::Node(expressions::wrap_ast_node(kind)));
+        .push(HashTask::Node(child_emit::wrap_ast_node(kind)));
     hasher.drain_stack();
     hasher.state.finish_inline()
 }

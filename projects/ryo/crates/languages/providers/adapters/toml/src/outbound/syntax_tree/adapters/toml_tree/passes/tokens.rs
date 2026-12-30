@@ -1,16 +1,17 @@
 //! Lazy lexical token projection and TOML `#` comment collection.
 
-use super::super::constants::MAX_NESTING_DEPTH;
+use super::super::constants::{EMPTY_TEXT, MAX_NESTING_DEPTH};
 use super::super::schemas;
 use super::super::types::{
-    LazyTomlTokens, NodeLink, SourceText, StringForm, TomlNodeId, TomlTreeArena,
+    AstNodeLookup, LazyTomlTokens, NodeLink, SourceText, StringForm, TomlNodeId, TomlText,
+    TomlTextBuf, TomlTreeArena,
 };
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, SyntaxToken, TokenSelection, TokenSignificance,
+    KindMask, SyntaxToken, TokenProbe, TokenSelection, TokenSignificance,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
 use toml_parser::decoder::ScalarKind;
@@ -25,7 +26,7 @@ struct TokenScanner<'a> {
     /// Leading BOM byte shift.
     bom: Offset,
     /// Reusable scalar decoding scratch buffer.
-    decode_buf: String,
+    decode_buf: TomlTextBuf,
     /// Collected lexical tokens in source order.
     tokens: Vec<SyntaxToken>,
     /// Bitset of observed token kinds.
@@ -59,16 +60,17 @@ impl TokenScanner<'_> {
             EventKind::KeySep => (Kind::Token(Token::Dot), TokenSignificance::Significant),
             EventKind::KeyValSep => (Kind::Token(Token::Equals), TokenSignificance::Significant),
             EventKind::Scalar if form == StringForm::Bare => {
-                let mut raw_slice = "";
-                if let Some(sub) = self.source.0.get(span.start()..span.end()) {
-                    raw_slice = sub;
-                }
-                self.decode_buf.clear();
-                if self.decode_buf.capacity() > 256_usize {
-                    self.decode_buf.shrink_to(256_usize);
+                let raw_slice = if let Some(sub) = self.source.0.get(span.start()..span.end()) {
+                    TomlText(sub)
+                } else {
+                    TomlText(EMPTY_TEXT)
+                };
+                self.decode_buf.0.clear();
+                if self.decode_buf.0.capacity() > 256_usize {
+                    self.decode_buf.0.shrink_to(256_usize);
                 }
                 let raw = schemas::raw_from_form(raw_slice, form, span);
-                let classified = raw.decode_scalar(&mut self.decode_buf, &mut |_: ParseError| {});
+                let classified = raw.decode_scalar(&mut self.decode_buf.0, &mut |_: ParseError| {});
                 let tok = match classified {
                     ScalarKind::Boolean(_) => Token::BooleanLit,
                     ScalarKind::Integer(_) => Token::IntegerLit,
@@ -122,7 +124,7 @@ pub(in super::super) fn collect_tokens(source: SourceText<'_>, bom: Offset) -> L
     let mut scanner = TokenScanner {
         source,
         bom,
-        decode_buf: String::new(),
+        decode_buf: TomlTextBuf(String::new()),
         tokens: Vec::with_capacity(lexed.len()),
         token_kinds: KindMask::EMPTY,
     };
@@ -145,20 +147,14 @@ pub(in super::super) fn direct_tokens(
     selection: TokenSelection,
     out: &mut Vec<SyntaxToken>,
 ) {
-    let Some(node) = arena
-        .nodes
-        .get(usize::try_from(node_id.0).unwrap_or(0_usize))
-    else {
+    let AstNodeLookup::Found(node) = schemas::node_at(arena, node_id) else {
         return;
     };
     let owner_span = node.span;
     let mut child_spans: Vec<ByteSpan> = Vec::with_capacity(8_usize);
     let mut cursor = node.first_child;
     while let NodeLink::Node(child_id) = cursor {
-        if let Some(child) = arena
-            .nodes
-            .get(usize::try_from(child_id.0).unwrap_or(0_usize))
-        {
+        if let AstNodeLookup::Found(child) = schemas::node_at(arena, child_id) {
             child_spans.push(child.span);
             cursor = child.next_sibling;
         } else {
@@ -176,10 +172,44 @@ pub(in super::super) fn direct_tokens(
         if is_inside_any(tok.span, &child_spans) == Flag::Raised {
             continue;
         }
-        if selection.accepts(tok.kind, tok.significance) == Flag::Lowered {
+        if selection[TokenProbe {
+            kind: tok.kind,
+            significance: tok.significance,
+        }] == Flag::Lowered
+        {
             continue;
         }
         out.push(tok);
+    }
+}
+
+/// Append all tokens from a span-sorted `tokens` slice contained within `span` and accepted by
+/// `selection` into `out` in `O(log T + k)` time using `partition_point`.
+pub(in super::super) fn slice_tokens_in_span(
+    tokens: &[SyntaxToken],
+    span: ByteSpan,
+    selection: TokenSelection,
+    out: &mut Vec<SyntaxToken>,
+) {
+    if span.start >= span.end {
+        return;
+    }
+    let first_idx = tokens.partition_point(|token| token.span.start < span.start);
+    let Some(tail) = tokens.get(first_idx..) else {
+        return;
+    };
+    for &token in tail {
+        if token.span.start >= span.end {
+            break;
+        }
+        if token.span.end <= span.end
+            && selection[TokenProbe {
+                kind: token.kind,
+                significance: token.significance,
+            }] == Flag::Raised
+        {
+            out.push(token);
+        }
     }
 }
 

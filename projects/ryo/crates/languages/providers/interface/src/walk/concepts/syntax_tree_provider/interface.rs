@@ -1,15 +1,11 @@
 //! Parser session bound to reusable worker storage and one tree consumer.
 
+use super::types::{ProviderIdentity, TreeSessionContext};
 use crate::author::types::ByteSlice;
 use crate::connection::concepts::vocabulary::types::WalkVocabulary;
 use crate::connection::errors::WalkError;
 use crate::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
-use crate::{NameText, SyntaxAcceptance};
-pub use ryo_relations::description::types::{
-    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
-    SyntaxPropertyMask,
-};
+use crate::{NameText, ProviderCapabilities, SyntaxAcceptance};
 
 /// Language parser that lends a zero-copy native tree within its storage scope.
 pub trait SyntaxTreeProviderServicePort: Sized {
@@ -25,13 +21,13 @@ pub trait SyntaxTreeProviderServicePort: Sized {
     /// Immutable provider capability contract validated at pack compilation time.
     fn capabilities(&self) -> ProviderCapabilities;
 
-    /// Behavioral identity digest string (parser dialect/version/settings) hashed into
+    /// Behavioral identity digest (parser dialect/version/settings) hashed into
     /// warm-cache fingerprints so differently configured providers never collide.
-    fn provider_identity(&self) -> String;
+    fn provider_identity(&self) -> ProviderIdentity;
 
     /// Borrowed session binding this provider, one consumer, and worker storage.
     type Session<'a, C: TreeConsumerServicePort + 'a>: SyntaxTreeSessionServicePort
-        + From<(&'a Self, &'a mut C, &'a mut Self::Storage)>
+        + From<(&'a Self, TreeSessionContext<'a, C, Self::Storage>)>
     where
         Self: 'a;
 }

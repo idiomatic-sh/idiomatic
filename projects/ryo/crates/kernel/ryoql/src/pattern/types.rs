@@ -1,7 +1,5 @@
 //! Structural patterns retain scope and cardinality instead of relation names.
 
-mod lifecycle;
-
 use crate::query_tokens::types::{ByteOffset, QueryText, WordText};
 use ryo_relations::cells::types::Integer;
 use ryo_table::table::types::Count;
@@ -314,7 +312,7 @@ pub enum EdgeKeySpec {
 }
 
 /// A correlated subpattern.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct PatternEdge {
     /// Navigation from the enclosing node.
     pub axis: PatternAxis,
@@ -430,14 +428,6 @@ pub struct ConstDefinition {
 /// Closed catalog of standalone pattern and step declarations.
 #[derive(Clone, Debug)]
 pub struct PatternLibrary(pub BTreeMap<WordText, QueryText>);
-
-impl PatternLibrary {
-    /// Create an empty pattern library.
-    #[must_use]
-    pub const fn empty() -> Self {
-        Self(BTreeMap::new())
-    }
-}
 
 /// Location of a structural grammar error in its own document.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -623,7 +613,7 @@ pub enum WrittenDistinctSpec {
 }
 
 /// Presence of an optional `where` predicate in `compare`, `not exists`, `exists`, or `count`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum WrittenOptionalPredicate {
     /// No `where` filter; every row satisfies the clause.
     Unconditional,
@@ -714,16 +704,4 @@ pub struct QueryProgram {
     pub extract_clauses: Vec<WrittenExtractClause>,
     /// Stage-2 multi-file / hosted-relation `compare` clauses.
     pub compare_clauses: Vec<WrittenCompareClause>,
-}
-
-impl Drop for WrittenValue {
-    fn drop(&mut self) {
-        lifecycle::drop_written_value(self);
-    }
-}
-
-impl Drop for WrittenComparePredicate {
-    fn drop(&mut self) {
-        lifecycle::drop_compare_predicate(self);
-    }
 }
