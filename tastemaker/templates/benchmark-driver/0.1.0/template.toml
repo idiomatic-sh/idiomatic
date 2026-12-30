@@ -1,0 +1,27 @@
+description = "A Python preparation script for an isolated benchmark."
+why = "A benchmark that stages third-party sources must have a callable entry point."
+content = '''
+def main() -> None:
+    {% if scaffold | default(false) %}raise NotImplementedError("Implement the benchmark driver.")
+if __name__ == "__main__":
+    main(){% else %}pass{% endif %}
+'''
+
+[[scenarios]]
+id = "driver"
+scenario = "The driver defines an entry point."
+given.file = "build.py"
+given.files."build.py" = '''
+def main() -> None:
+    print("ready")
+'''
+
+[[scenarios]]
+id = "no-entry"
+scenario = "A script without a build function cannot prepare the experiment."
+given.file = "build.py"
+given.files."build.py" = '''
+def unrelated() -> None:
+    pass
+'''
+then.findings = [{ rule = "#template", path = "build.py" }]

@@ -1,0 +1,51 @@
+description = "A standalone Rust benchmark that cannot be published."
+why = "An experimental executable needs its own dependency graph and build profile, independent of any shipping product."
+content = '''
+[package]
+name = "{{ name }}"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+resolver = "3"
+'''
+
+[params.name]
+type = "string"
+description = "The name of the benchmark executable."
+
+[given]
+file = "Cargo.toml"
+params = { name = "reader-proof" }
+
+[[scenarios]]
+id = "isolated"
+scenario = "The benchmark can declare dependencies in its own workspace."
+given.files."Cargo.toml" = '''
+[package]
+name = "reader-proof"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+'''
+
+[[scenarios]]
+id = "published"
+scenario = "A publishable benchmark is refused."
+given.files."Cargo.toml" = '''
+[package]
+name = "reader-proof"
+version = "0.1.0"
+edition = "2024"
+publish = true
+
+[workspace]
+resolver = "3"
+'''
+then.findings = [{ rule = "#template", path = "Cargo.toml" }]
