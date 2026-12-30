@@ -5,7 +5,6 @@ use super::super::types::TrieBuildState;
 use super::ir_builders;
 use super::{classify, gates, trie_splits_drain};
 use crate::direct_match::concepts::compiler_dag_ir::constants::MAX_IR_NODES;
-use crate::direct_match::concepts::compiler_dag_ir::schema::ClauseIr;
 use crate::direct_match::concepts::compiler_shape::constants::{WORD_MASK, WORD_SHIFT};
 use crate::direct_match::concepts::compiler_shape::types::WordSlice;
 use crate::direct_match::concepts::compiler_trie::constants::{
@@ -13,7 +12,7 @@ use crate::direct_match::concepts::compiler_trie::constants::{
     USED_QUALIFIED_NAME, WILDCARD_KIND_THRESHOLD,
 };
 use crate::direct_match::concepts::compiler_trie::schema::{
-    ActiveShapeIr, Entry, FieldBindNode, LeafBindingRecord, LeafEntryBinding,
+    Entry, EntryShapeView, FieldBindNode, LeafBindingRecord, LeafEntryBinding,
 };
 use crate::direct_match::concepts::compiler_trie::types::{
     AtomBitLookup, AtomQuery, FieldBindIdx, ParentKinds, ParentSteps, ParentTarget, SplitKind,
@@ -169,9 +168,11 @@ pub(super) fn has_parent_ascend_candidate(
     multi_valued_fields: &MultiValuedFields,
 ) -> Flag {
     for entry in entries {
-        let shape = match trie_splits_drain::active_shape_ir(entry) {
-            ActiveShapeIr::Ir(shape_ir) => &shape_ir.vm_shape,
-            ActiveShapeIr::Raw(raw) => raw,
+        let shape = match entry.view {
+            EntryShapeView::Node {
+                shape: shape_ir, ..
+            } => &shape_ir.vm_shape,
+            EntryShapeView::AscendedParent(raw) => raw,
         };
         if shape_has_parent_ascend(shape, max_kind, multi_valued_fields) == Flag::Raised {
             return Flag::Raised;
@@ -183,9 +184,13 @@ pub(super) fn has_parent_ascend_candidate(
 /// Reports whether any entry requires a positive `SemanticEdge::Shadowed`.
 fn any_entry_has_shadowed(entries: &[Entry<'_>]) -> Flag {
     for entry in entries {
-        let has_edge = match trie_splits_drain::active_shape_ir(entry) {
-            ActiveShapeIr::Ir(shape_ir) => shape_ir.hints.has_shadowed,
-            ActiveShapeIr::Raw(raw) => has_positive_semantic_edge(raw, SemanticEdge::Shadowed),
+        let has_edge = match entry.view {
+            EntryShapeView::Node {
+                shape: shape_ir, ..
+            } => shape_ir.hints.has_shadowed,
+            EntryShapeView::AscendedParent(raw) => {
+                has_positive_semantic_edge(raw, SemanticEdge::Shadowed)
+            }
         };
         if has_edge == Flag::Raised {
             return Flag::Raised;
@@ -197,8 +202,10 @@ fn any_entry_has_shadowed(entries: &[Entry<'_>]) -> Flag {
 /// Reports whether any entry exposes an unconsumed `QualifiedName` exact split.
 fn any_entry_has_qualified_name(entries: &[Entry<'_>]) -> Flag {
     for entry in entries {
-        let has_qname = match trie_splits_drain::active_shape_ir(entry) {
-            ActiveShapeIr::Ir(shape_ir) => matches!(
+        let has_qname = match entry.view {
+            EntryShapeView::Node {
+                shape: shape_ir, ..
+            } => matches!(
                 trie_splits_drain::find_atom_bit(
                     shape_ir,
                     entry.atoms_rem,
@@ -206,7 +213,9 @@ fn any_entry_has_qualified_name(entries: &[Entry<'_>]) -> Flag {
                 ),
                 AtomBitLookup::Bit(_)
             ),
-            ActiveShapeIr::Raw(raw) => matches!(exact_qualified_name_set(raw), TextSet::Set(_)),
+            EntryShapeView::AscendedParent(raw) => {
+                matches!(exact_qualified_name_set(raw), TextSet::Set(_))
+            }
         };
         if has_qname {
             return Flag::Raised;
@@ -483,9 +492,7 @@ impl TrieBuildState {
         let mut ids = Vec::with_capacity(entries.len());
         let mut leaf_entries = Vec::with_capacity(entries.len());
         for &entry in entries {
-            if matches!(entry.ir, ClauseIr::Node(_))
-                && (entry.atoms_rem.0 != 0 || entry.root_atoms_rem.0 != 0)
-            {
+            if entry.atoms_rem.0 != 0 || entry.root_atoms_rem.0 != 0 {
                 self.unconsumed_atom_bug = Flag::Raised;
             }
             let idx = usize::from(entry.cid.0);

@@ -10,7 +10,7 @@ use ryo_language::author::concepts::decoded;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as _;
 use ryo_language::author::concepts::decoded::types::{FloatBits, FloatBuffer};
 use ryo_language::author::types::ByteSlice;
-use ryo_language::walk::concepts::syntax_tree_provider::interface::{
+use ryo_language::{
     BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,

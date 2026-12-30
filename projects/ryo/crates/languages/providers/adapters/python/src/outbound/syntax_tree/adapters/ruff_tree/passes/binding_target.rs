@@ -1,7 +1,7 @@
 //! Lazy stable initializer-target resolution for `SyntaxProperty::BindingTarget` in Python.
 
 use super::super::constants::{EMPTY_STR, SEMANTIC_AUX_SOFT_CAP, TARGET_STRING};
-use super::super::types::{IdentSlice, RenderBuf, ScopedSpan, SymbolIdx};
+use super::super::types::{IdentSlice, ScopedSpan, SymbolIdx};
 use super::binding_target_collect;
 use super::binding_target_storage::{
     BindingInit, BindingInitTable, BindingStability, BindingTargetBuild, BindingTargetTable,
@@ -18,6 +18,7 @@ use rustc_hash::FxHashMap;
 use ryo_language::Flag;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{SyntaxItem, SyntaxItemKey, SyntaxValue};
+use ryo_language::walk::concepts::syntax_tree::schema::SyntaxFactBytes;
 
 /// Expected target shape during iterative alias/callee resolution.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -495,15 +496,14 @@ pub(in super::super) fn build_lazy_targets_into(
     scratch.reset_bounded();
 }
 
-/// Render a finalized [`ResolvedBindingTarget`] text into caller-owned `buf` on demand.
-pub(super) fn render_resolved_target_into(
+/// Convert a finalized [`ResolvedBindingTarget`] directly into inline-capable `SyntaxFactBytes`.
+pub(super) fn resolved_target_to_fact_bytes(
     target: ResolvedBindingTarget,
     targets: &BindingTargetTable,
     sem: &PySemantic,
-    buf: &mut RenderBuf,
-) -> Result<Flag, WalkError> {
+) -> Result<SyntaxFactBytes<'static>, WalkError> {
     let ResolvedBindingTarget::Text(id) = target else {
-        return Ok(Flag::Lowered);
+        return Ok(SyntaxFactBytes::Absent);
     };
     let Ok(pos) = usize::try_from(id.0) else {
         return Err(WalkError::Library);
@@ -511,13 +511,14 @@ pub(super) fn render_resolved_target_into(
     let Some(entry) = targets.texts.get(pos) else {
         return Err(WalkError::Library);
     };
-    semantic_qual::render_prefix_tail_into(
-        entry.prefix,
-        TailText(entry.tail.as_str()),
-        &sem.module_prefixes,
-        &sem.import_prefixes,
-        buf,
-    )
+    Ok(SyntaxFactBytes::Text(
+        semantic_qual::format_prefix_tail_text(
+            entry.prefix,
+            TailText(entry.tail.as_str()),
+            &sem.module_prefixes,
+            &sem.import_prefixes,
+        )?,
+    ))
 }
 
 /// Convert a finalized [`ResolvedBindingTarget`] into an owned Ryo `SyntaxValue` on demand.
@@ -551,18 +552,17 @@ pub(super) fn resolved_target_to_syntax_value(
     }
 }
 
-/// Render `SyntaxProperty::BindingTarget` text for a pre-looked-up occurrence into `buf`.
-pub(in super::super) fn render_binding_target_for_occ(
+/// Resolve `SyntaxProperty::BindingTarget` for a pre-looked-up occurrence directly into `SyntaxFactBytes`.
+pub(in super::super) fn binding_target_fact_bytes_for_occ(
     sem: &PySemantic,
     occ: OccLookup,
     targets: &BindingTargetTable,
-    buf: &mut RenderBuf,
-) -> Result<Flag, WalkError> {
+) -> Result<SyntaxFactBytes<'static>, WalkError> {
     let OccLookup::Found(occ) = occ else {
-        return Ok(Flag::Lowered);
+        return Ok(SyntaxFactBytes::Absent);
     };
     if occ.res_kind != FinalResKind::Symbol {
-        return Ok(Flag::Lowered);
+        return Ok(SyntaxFactBytes::Absent);
     }
     let Ok(sym_pos) = usize::try_from(occ.symbol.0) else {
         return Err(WalkError::Library);
@@ -570,7 +570,7 @@ pub(in super::super) fn render_binding_target_for_occ(
     let Some(&target) = targets.per_symbol.get(sym_pos) else {
         return Err(WalkError::Library);
     };
-    render_resolved_target_into(target, targets, sem, buf)
+    resolved_target_to_fact_bytes(target, targets, sem)
 }
 
 /// Answer `SyntaxProperty::BindingTarget` for a pre-looked-up occurrence.

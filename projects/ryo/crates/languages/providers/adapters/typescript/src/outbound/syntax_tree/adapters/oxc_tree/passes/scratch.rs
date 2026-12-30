@@ -5,8 +5,8 @@ use super::super::constants::{
     REGEX_CACHE_RETAIN_CAP, TEXT_SCRATCH_RETAIN_BYTES, TOKEN_SCRATCH_RETAIN_CAP,
 };
 use super::super::types::{
-    AccessCounts, CachedPattern, ContextRange, InlineDigest, NodeIdx, NodeKey, OxcExpressionEffect,
-    OxcNode, OxcSpanBounds, SourceText, TextScratch, TokenScratch, TriviaEntry,
+    AccessCounts, CachedPattern, ContextRange, NodeIdx, NodeKey, OxcExpressionEffect, OxcNode,
+    OxcSpanBounds, SourceText, TextScratch, TokenScratch, TriviaEntry,
 };
 use super::binding_nodes::BindingFilterCtx;
 use super::expressions::EffectTask;
@@ -18,8 +18,11 @@ use oxc_parser::ParserReturn;
 use oxc_semantic::{Scoping, Semantic};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_stream::schema::FlowRegion;
-use ryo_language::walk::concepts::syntax_tree::schema::{BindingNodeFilter, KindMask};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    BindingNodeFilter, KindMask, SyntaxFactBytes,
+};
 
 /// Reusable non-`'ast` worker-local buffers retained and capped across files.
 pub(crate) struct OxcTreeScratch {
@@ -93,14 +96,12 @@ pub(in super::super) struct OxcTreeInput<'ast, I, D> {
     pub scratch: &'ast mut OxcTreeScratch,
 }
 
-/// Resolved UTF-8 bytes for zero-alloc `with_fact_bytes` without threading callbacks into helpers.
+/// Resolved UTF-8 bytes for `QualifiedName` helpers without threading callbacks.
 pub(in super::super) enum OxcFactBytes<'ast> {
     /// Property is absent or non-textual for this node.
     Absent,
     /// Borrowed slice directly from the source text, arena, or static constant.
     Borrowed(SourceText<'ast>),
-    /// Stack-allocated 22-byte inline `ExpressionKey` digest.
-    Inline(InlineDigest),
     /// Formatted value in worker-local `TextScratch` (caller restores buffer after inspecting).
     Scratch(TextScratch),
 }
@@ -168,6 +169,25 @@ impl<'ast> OxcReaderScratch<'ast> {
             scratch.0.shrink_to(TEXT_SCRATCH_RETAIN_BYTES);
         }
         *self.text_scratch = scratch;
+    }
+
+    /// Convert a resolved `OxcFactBytes` into `SyntaxFactBytes`, restoring any borrowed text scratch.
+    #[inline]
+    pub(in super::super) fn into_syntax_fact_bytes(
+        &mut self,
+        resolved: OxcFactBytes<'ast>,
+    ) -> SyntaxFactBytes<'ast> {
+        match resolved {
+            OxcFactBytes::Absent => SyntaxFactBytes::Absent,
+            OxcFactBytes::Borrowed(text) => {
+                SyntaxFactBytes::Borrowed(ByteSlice::from(text.0.as_bytes()))
+            }
+            OxcFactBytes::Scratch(text) => {
+                let result = SyntaxFactBytes::from(text.0.as_str());
+                self.restore_text_scratch(text);
+                result
+            }
+        }
     }
 
     /// Clear `qname_parts` and shrink oversized capacity back to `QNAME_PARTS_RETAIN_CAP`.

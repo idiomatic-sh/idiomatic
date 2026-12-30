@@ -16,7 +16,10 @@ pub(crate) trait CacheOutboundPort: Send + Sync {
     fn open_batch(&self, request: CacheOpenRequest) -> Result<CacheBatchOpened, CacheError>;
 
     /// Probe whether `key` exists in `batch` without decoding hits.
-    fn probe(&self, batch: BatchToken, key: &CacheKey) -> CacheProbe;
+    ///
+    /// # Errors
+    /// Returns [`CacheError`] when `batch` is unknown or already closed.
+    fn probe(&self, batch: BatchToken, key: &CacheKey) -> Result<CacheProbe, CacheError>;
 
     /// Open a pull-based chunked replay cursor for `key` inside `batch`.
     ///

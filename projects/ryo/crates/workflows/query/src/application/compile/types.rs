@@ -171,6 +171,8 @@ pub(crate) struct CompiledStageOneData {
     pub(crate) program: DirectProgram,
     /// Internally derived SHA-256 fingerprint.
     pub(crate) fingerprint: DigestBytes,
+    /// Sealed provider contract digest binding this pack to its originating provider.
+    pub(crate) provider_contract: DigestBytes,
     /// Compiled rule count (`DirectHit::rule.0 < rule_count.0`).
     pub(crate) rule_count: CompiledRuleCount,
     /// Vocabulary syntax kind count (`0` when unbounded).
@@ -253,6 +255,8 @@ pub(crate) struct CompiledMultiFileData {
     pub(crate) expected_hosted: Vec<ExpectedHostedSpec>,
     /// Internally derived SHA-256 fingerprint covering all stages and schemas.
     pub(crate) fingerprint: DigestBytes,
+    /// Sealed provider contract digest binding this pack to its originating provider.
+    pub(crate) provider_contract: DigestBytes,
     /// Number of Stage-1 extraction clauses compiled.
     pub(crate) extract_clause_count: CompiledClauseCount,
     /// Number of Stage-2 comparison clauses compiled.

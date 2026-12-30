@@ -5,7 +5,7 @@ use super::super::constants::{
     CHILD_SPANS_SOFT_CAP, LOCATE_CHILDREN_SOFT_CAP, LOCATE_ENTRIES_SOFT_CAP,
     LOCATE_PENDING_SOFT_CAP, SEMANTIC_AUX_SOFT_CAP, SEMANTIC_BINDINGS_SOFT_CAP,
     SEMANTIC_OCC_SOFT_CAP, SEMANTIC_SCOPES_SOFT_CAP, SEMANTIC_SYMBOLS_SOFT_CAP,
-    TARGET_RENDER_BUF_SOFT_CAP, TEXT_SCRATCH_SOFT_CAP, TOKEN_CSR_SOFT_CAP, TOKEN_MERGED_SOFT_CAP,
+    TEXT_SCRATCH_SOFT_CAP, TOKEN_CSR_SOFT_CAP, TOKEN_MERGED_SOFT_CAP,
 };
 use super::super::types::{AccessCount, CsrOffset, MaskedTokenSpan, ScopeDepth};
 use super::binding_target_storage::{
@@ -241,7 +241,6 @@ fn measure_storage_bytes(storage: &RuffTreeStorage) -> usize {
         .saturating_add(vec_bytes(&bts.visit_mark))
         .saturating_add(vec_bytes(&bts.alias_path))
         .saturating_add(locate_retained_bytes(&storage.locate_scratch))
-        .saturating_add(storage.target_render_buf.0.capacity())
         .saturating_add(storage.text_scratch.0.capacity())
 }
 
@@ -268,7 +267,6 @@ const fn storage_cap_bytes() -> usize {
                 + size_of::<SymbolPos>(),
         ))
         .saturating_add(locate_soft_cap_bytes())
-        .saturating_add(TARGET_RENDER_BUF_SOFT_CAP)
         .saturating_add(TEXT_SCRATCH_SOFT_CAP)
 }
 

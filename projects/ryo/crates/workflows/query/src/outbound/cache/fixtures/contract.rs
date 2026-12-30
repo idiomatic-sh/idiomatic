@@ -1,5 +1,6 @@
 //! Shared behavioral contract that every `CacheOutboundPort` adapter and fake must pass.
 
+use super::super::errors::CacheError;
 use super::super::interface::CacheOutboundPort;
 use super::super::types::{
     BatchToken, CacheByteCount, CacheDomainBounds, CacheEntryPath, CacheKey, CacheKindLimit,
@@ -89,7 +90,7 @@ pub(crate) fn check(adapter: &impl CacheOutboundPort) {
     };
     assert_eq!(cold.active, Flag::Raised);
     assert_eq!(cold.status, CacheOpenStatus::Created);
-    assert_eq!(adapter.probe(cold.token, &key_a), CacheProbe::Miss);
+    assert_eq!(adapter.probe(cold.token, &key_a), Ok(CacheProbe::Miss));
     let outcome_a = CachedOutcome::Accepted {
         hits: Arc::from([hit]),
         diagnostics: Arc::from([diag]),
@@ -124,11 +125,11 @@ pub(crate) fn check(adapter: &impl CacheOutboundPort) {
     assert_eq!(warm.status, CacheOpenStatus::Loaded);
     assert!(matches!(
         adapter.probe(warm.token, &key_a),
-        CacheProbe::Hit { .. }
+        Ok(CacheProbe::Hit { .. })
     ));
     assert!(matches!(
         adapter.probe(warm.token, &key_b),
-        CacheProbe::Hit { .. }
+        Ok(CacheProbe::Hit { .. })
     ));
     assert_replay(
         adapter,
@@ -147,4 +148,14 @@ pub(crate) fn check(adapter: &impl CacheOutboundPort) {
         diag,
     );
     adapter.discard_batch(warm.token);
+    assert_eq!(
+        adapter.probe(warm.token, &key_a),
+        Err(CacheError::ReadIo),
+        "probe after discard_batch must fail closed"
+    );
+    assert_eq!(
+        adapter.probe(BatchToken(u64::MAX), &key_a),
+        Err(CacheError::ReadIo),
+        "probe with unknown batch token must fail closed"
+    );
 }

@@ -14,17 +14,13 @@ Standalone, zero-Ryo-kernel-dependency pure-Rust strictly iterative O(1)-call-st
 ## Usage Example
 
 ```rust
-use ryo_parser::{
-    NodeCount, ParserServicePort as _, ParserSessionServicePort as _, ParserSource,
-    ParserStorageServicePort as _,
-};
-use ryo_parser_json::{JsonNodeKind, JsonParser, JsonParserSession};
+use ryo_parser::{NodeCount, ParserSource};
+use ryo_parser_json::{JsonNodeKind, JsonParserStorage};
 
-let mut storage = JsonParser.storage();
+let mut storage = JsonParserStorage::empty();
 let source = ParserSource::from(r#"{"ok": [1, true, null, "hi"]}"#);
 {
-    let mut session = JsonParserSession::from((&JsonParser, &mut storage));
-    let parsed = session.parse(source).expect("valid RFC 8259 JSON");
+    let parsed = storage.parse_strict(source).expect("valid RFC 8259 JSON");
     assert_eq!(parsed.tree.node_count(), NodeCount::from(9_usize));
     assert_eq!(parsed.tree.root().expect("root").kind(), JsonNodeKind::JsonText);
 }

@@ -1,6 +1,5 @@
 //! Scalar indices and execution-mode enums for flat VM bytecode emission.
 
-use crate::direct_match::concepts::vm_trie::schema::LeafOverride;
 use ryo_language::Count;
 
 /// Virtual machine register index.
@@ -126,24 +125,6 @@ pub(crate) enum InternedId {
     Full,
     /// Assigned 16-bit table index (or `DIRECT_PLAN_ROOT_SLOT0`).
     Id(PlanTableId),
-}
-
-/// Outcome of attempting to build a per-leaf override for one clause entry.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum EntryOverride {
-    /// Entry remains on the standard `VmTail` matcher path.
-    None,
-    /// Entry upgraded to a `DirectLeaf` or `ResumeLeaf` override.
-    Override(LeafOverride),
-}
-
-/// Provenance of a clause executing on the standard `VmTail` path.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ClauseOrigin {
-    /// AST node-only clause counted in `DagCoverageSummary::matcher_leaf_entries`.
-    NodeOnly,
-    /// Passthrough clause (token, file, line, mixed-element, or binding-root).
-    Passthrough,
 }
 
 /// Whether a dynamic text needle scan item sits on the target root or a nested descendant.

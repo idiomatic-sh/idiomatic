@@ -3,10 +3,13 @@
 #![cfg(test)]
 
 use super::super::super::harness::fixtures::{
-    self as harness, DirectTestError, FixtureNode, FixtureProvider,
+    self as harness, DirectTestError, FixtureNode, FixtureProvider, QuietKit,
 };
 use super::super::fixtures;
+use crate::direct_match::concepts::compiler::factory as compiler_factory;
+use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, OperatorTag};
+use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort as _;
 use ryo_language::{FieldCode, GrammarClosure, KindBits, SyntaxAcceptance, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause,
@@ -254,6 +257,16 @@ fn mixed_node_and_token_root_does_not_strip_node_only_field_proof_from_token_pat
     );
 
     let pack = vec![mixed_root_plan.clone(), mixed_root_plan];
+    let compiled_pack = compiler_factory::new(QuietKit).compile_with_capabilities(
+        &grammar,
+        provider.capabilities(),
+        &pack,
+    )?;
+    assert!(
+        compiled_pack.profile.dag_coverage.direct_leaf_entries.0 >= 2,
+        "mixed MatchElement::Element root must lower natively into DecisionDag DirectLeaf, got {:?}",
+        compiled_pack.profile.dag_coverage
+    );
     let pack_hits = harness::run_fixture_plans(&provider, &grammar, &pack, "mixed_root.rs", src)?;
     let rule0_spans: Vec<(u32, u32)> = pack_hits
         .iter()

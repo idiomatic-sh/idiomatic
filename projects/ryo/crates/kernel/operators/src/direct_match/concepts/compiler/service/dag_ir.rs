@@ -26,7 +26,7 @@ use crate::direct_match::concepts::compiler_dag_ir::types::{
 };
 use crate::direct_match::concepts::compiler_shape::types::ExportCaps;
 use crate::direct_match::concepts::program_ir::schema::{
-    CLAUSE_SCOPED_GUARDS_EMPTY, ClauseScopedGuards, CompiledEdge, CompiledShape, TokenRootPresence,
+    CLAUSE_SCOPED_GUARDS_EMPTY, ClauseScopedGuards, CompiledEdge, CompiledShape,
 };
 use crate::direct_match::concepts::vm_ir::schema::{
     AxisExec, CapturePattern, LineExact, OpSpellingFilter, SlotTarget,
@@ -92,7 +92,7 @@ pub(super) fn try_lower_dag_field_edge(
     let mut edge = edge;
     let target_shape = mem::replace(
         &mut edge.target,
-        placeholder_node_root(Box::new([]), TokenSelection::All),
+        placeholder_root(MatchElement::Node, Box::new([]), TokenSelection::All),
     );
     work.queue.push(LowerWorkItem {
         shape: target_shape,
@@ -396,10 +396,14 @@ pub(super) fn lower_node_clause(
     })
 }
 
-/// Build an empty node-only placeholder root preserving `kinds` and `kind_mask` for post-lowering metadata.
-fn placeholder_node_root(kinds: Box<[KindBits]>, kind_mask: TokenSelection) -> CompiledShape {
+/// Build an empty placeholder root preserving `element`, `kinds`, and `kind_mask` for post-lowering metadata.
+fn placeholder_root(
+    element: MatchElement,
+    kinds: Box<[KindBits]>,
+    kind_mask: TokenSelection,
+) -> CompiledShape {
     CompiledShape {
-        element: MatchElement::Node,
+        element,
         kinds,
         kind_mask,
         tags: Box::new([]),
@@ -427,7 +431,7 @@ fn placeholder_node_root(kinds: Box<[KindBits]>, kind_mask: TokenSelection) -> C
     }
 }
 
-/// Lower every draft clause ONCE into [`ClauseIr`], extracting all `DagAtom`s out of AST node-only clauses.
+/// Lower every draft clause ONCE into [`ClauseIr`], lowering ALL in-DAG clauses natively into `NodeClauseIr`.
 pub(super) fn lower_drafts_to_ir(
     drafts: &mut [DraftClause],
     inputs: &DagLowerInputs<'_>,
@@ -461,11 +465,8 @@ pub(super) fn lower_drafts_to_ir(
             Some(&flag) => flag,
             None => Flag::Lowered,
         };
-        let is_node_only_dag = routed_in_dag == Flag::Raised
-            && matches!(draft.clause.token_root, TokenRootPresence::NodeOnly)
-            && trie_select::is_node_only_target(&draft.root, inputs.node_kinds) == Flag::Raised;
-        if !is_node_only_dag {
-            out.push(ClauseIr::Passthrough {
+        if routed_in_dag == Flag::Lowered {
+            out.push(ClauseIr::NonDag {
                 screen_hints,
                 live_slots,
                 tuple_checks,
@@ -490,7 +491,8 @@ pub(super) fn lower_drafts_to_ir(
             track_anc_all,
         };
         let preserved_kinds: Box<[KindBits]> = draft.root.kinds.iter().copied().collect();
-        let placeholder = placeholder_node_root(preserved_kinds, draft.root.kind_mask);
+        let placeholder =
+            placeholder_root(draft.root.element, preserved_kinds, draft.root.kind_mask);
         let root_owned = mem::replace(&mut draft.root, placeholder);
         let LoweredNodeClause {
             nodes,

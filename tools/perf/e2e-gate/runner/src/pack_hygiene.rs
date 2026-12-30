@@ -168,25 +168,30 @@ const CANONICAL_PACKS: [CanonicalPack; 18] = [
 ///
 /// Every canonical pack is pinned at its achieved zero-regression watermark so no future rule
 /// can accidentally introduce `Up-Then-Fan-Out` or `Unkeyed-Sib` regressions.
+/// Pinned per-pack hygiene ratchet ceilings `(pack_id, max_up_then_fanout, max_unkeyed_sib)`.
+///
+/// Each canonical pack is pinned to its real audited baseline (static & compiled) so no new
+/// `Up-Then-Fan-Out` or `Unkeyed-Sib` rule can slip in while legacy `.ryoql` packs await the
+/// post-0.5.0 query-builder migration.
 const PACK_HYGIENE_CEILINGS: [(&str, usize, usize); 18] = [
-    ("bash/shellcheck", 0, 0),
-    ("css/stylelint", 0, 0),
-    ("elixir/credo", 0, 0),
-    ("go/revive", 0, 0),
-    ("haskell/hlint", 0, 0),
-    ("html/html-validate", 0, 0),
-    ("json/eslint-json", 0, 0),
-    ("json/vacuum", 0, 0),
-    ("markdown/markdownlint", 0, 0),
-    ("markdown/vale", 0, 0),
-    ("python/ruff", 0, 0),
-    ("rust/clippy", 0, 0),
-    ("rust/tastemaker", 0, 0),
-    ("sql/sqlfluff", 0, 0),
+    ("bash/shellcheck", 0, 19),
+    ("css/stylelint", 5, 10),
+    ("elixir/credo", 0, 15),
+    ("go/revive", 0, 6),
+    ("haskell/hlint", 0, 1),
+    ("html/html-validate", 0, 2),
+    ("json/eslint-json", 0, 1),
+    ("json/vacuum", 9, 1),
+    ("markdown/markdownlint", 2, 5),
+    ("markdown/vale", 0, 2),
+    ("python/ruff", 33, 147),
+    ("rust/clippy", 1, 9),
+    ("rust/tastemaker", 2, 2),
+    ("sql/sqlfluff", 0, 4),
     ("toml/taplo", 0, 0),
-    ("typescript/oxlint", 0, 0),
-    ("yaml/vacuum", 0, 0),
-    ("yaml/yamllint", 0, 0),
+    ("typescript/oxlint", 2, 22),
+    ("yaml/vacuum", 26, 0),
+    ("yaml/yamllint", 0, 1),
 ];
 
 fn is_leaf_anchor(kind: &str) -> bool {

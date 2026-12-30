@@ -8,7 +8,7 @@ use super::super::types::{DraftClause, FastGatePatcher, KindBuckets, PackCompile
 use super::{
     clause, clause_semantic, dag_emit_vm, dag_ir, gates, gates_fast_gate, pack_finalize,
     pack_prune, pack_slots, profile, regex_opt, scoped_guards, screening_compact, screening_policy,
-    trie,
+    trie, vm,
 };
 use crate::direct_match::concepts::binding_root::schema::FilterSortKey;
 use crate::direct_match::concepts::compiler_dag_ir::schema::{ClauseIr, DagLowerInputs};
@@ -18,8 +18,8 @@ use crate::direct_match::concepts::compiler_screening::types::{
 };
 use crate::direct_match::concepts::compiler_shape::types::ByteBox;
 use crate::direct_match::concepts::compiler_trie::schema::{BuiltTries, TriePackInputs};
-use crate::direct_match::concepts::compiler_vm::schema::EmittedPackIr;
-use crate::direct_match::concepts::program_ir::schema::TokenRootPresence;
+use crate::direct_match::concepts::compiler_vm::schema::{EmittedPackIr, VmCompileConfig};
+use crate::direct_match::concepts::program_ir::schema::{TokenRootPresence, TokenRootVm};
 use crate::direct_match::concepts::screen_ir::schema::{RegexScreenEntry, ScreenId};
 use crate::direct_match::concepts::vm_ir::schema::{ClauseFastGate, ClauseId, EdgeId};
 use crate::direct_match::concepts::vm_trie::schema::TrieNode;
@@ -203,6 +203,7 @@ impl PackCompiler {
         &mut self,
         grammar: &[GrammarClosure],
         plans: &[MatchPlan],
+        extra_exported: &[Box<[Count]>],
     ) -> Result<CompiledDraftBatch, DirectCompileError> {
         let mut node_kind_mask = KindMask::EMPTY;
         for closure in grammar {
@@ -216,6 +217,7 @@ impl PackCompiler {
                 .unwrap_or(0),
         );
         let mut drafts: Vec<DraftClause> = Vec::with_capacity(plans.len());
+        let mut tok_state = init_pack_compiler(self.st.capabilities).st;
         for (rule, local_idx, raw) in plans.iter().enumerate().flat_map(|(rule, plan)| {
             iter::once(&plan.first)
                 .chain(&plan.alternatives)
@@ -226,7 +228,7 @@ impl PackCompiler {
                 return Err(DirectCompileError::InvalidCapture);
             }
             let CompiledDraftOut {
-                draft,
+                mut draft,
                 next_max_kind,
             } = clause::compile_clause(
                 RuleOrdinal(rule),
@@ -237,6 +239,51 @@ impl PackCompiler {
                 max_kind,
             )?;
             max_kind = next_max_kind;
+            if draft.root.element == MatchElement::Element
+                && let TokenRootPresence::Token(meta) = &mut draft.clause.token_root
+            {
+                let CompiledDraftOut {
+                    draft: mut tok_draft,
+                    ..
+                } = clause::compile_clause(
+                    RuleOrdinal(rule),
+                    Count(local_idx),
+                    raw,
+                    &mut tok_state,
+                    node_kind_mask,
+                    max_kind,
+                )?;
+                let extra = match extra_exported.get(rule) {
+                    Some(slice) => slice.as_ref(),
+                    None => &[],
+                };
+                let live_slots = pack_slots::compute_live_export_slots(
+                    &tok_draft.clause,
+                    &tok_draft.root,
+                    extra,
+                );
+                let tuple_checks = pack_slots::extract_vm_tuple_checks(&mut tok_draft.clause);
+                let owner_dep_slots = pack_slots::compute_owner_dep_slots(
+                    &tok_draft.clause.conditions,
+                    &tok_draft.clause.or_groups,
+                );
+                let track_anc_all = if tok_draft.clause.anc_count_queries.is_empty() {
+                    Flag::Lowered
+                } else {
+                    Flag::Raised
+                };
+                let token_vm = vm::compile_vm(
+                    &mut tok_draft.root,
+                    VmCompileConfig {
+                        track_anc_all,
+                        owner_dep_slots,
+                        node_kinds: node_kind_mask,
+                        live_slots,
+                    },
+                    tuple_checks,
+                )?;
+                meta.vm = TokenRootVm::Dedicated(Box::new(token_vm));
+            }
             drafts.push(draft);
         }
         drafts.sort_unstable_by_key(pack_slots::primary_sort_key);
@@ -404,7 +451,7 @@ pub(super) fn compile_pack_with_exports(
         mut drafts,
         node_kind_mask,
         max_kind,
-    } = compiler.compile_drafts(grammar, plans)?;
+    } = compiler.compile_drafts(grammar, plans, extra_exported)?;
     let buckets = build_kind_buckets(
         &drafts,
         Count(plans.len()),

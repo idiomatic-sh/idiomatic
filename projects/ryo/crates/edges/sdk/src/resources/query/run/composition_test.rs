@@ -10,26 +10,20 @@ use super::types::{
 };
 use crate::cases::{Case, CaseName, Expect, Word};
 use instrumentation::Off;
-use ryo_language::{
-    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers, KindBits,
-    MultiValuedFields, Offset, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
-    SyntaxPropertyMask,
-};
-use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
-use ryo_operators::direct_match::schema::{DirectHit, DirectProgram, NodeIdentity, RuleOrdinal};
+use ryo_language::{KindBits, Offset};
+use ryo_operators::direct_match::schema::{DirectHit, NodeIdentity, RuleOrdinal};
 use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::query::interface::{
     FileLoaderServicePort as CoreFileLoaderServicePort,
     QuerySinkServicePort as CoreQuerySinkServicePort, QueryUseCase,
 };
 use ryo_query::inbound::use_cases::query::types::{
-    BatchExecutionStats, BatchPath as CoreBatchPath, CacheIdentityDomain,
-    CacheLoadOutcome as CoreCacheLoadOutcome, CompileMultiRequest, CompilePackRequest,
-    CompiledMultiPack, CompiledPack, FileCount, FileDelivery as CoreFileDelivery,
-    FileFindings as CoreFileFindings, FileHitChunk as CoreFileHitChunk, FileIndex as CoreFileIndex,
-    KindCount, LoadedSourceFile as CoreLoadedSourceFile, MultiFileReport, MultiFileRequest,
-    PackRuleCount, ProgramFingerprint, QueryReport, QueryRequest,
-    RecordedProfile as CoreRecordedProfile, StreamQueryReport, StreamQueryRequest,
+    BatchExecutionStats, BatchPath as CoreBatchPath, CacheLoadOutcome as CoreCacheLoadOutcome,
+    CompileMultiRequest, CompilePackRequest, CompiledMultiPack, CompiledPack, FileCount,
+    FileDelivery as CoreFileDelivery, FileFindings as CoreFileFindings,
+    FileHitChunk as CoreFileHitChunk, FileIndex as CoreFileIndex,
+    LoadedSourceFile as CoreLoadedSourceFile, MultiFileReport, MultiFileRequest, QueryReport,
+    QueryRequest, RecordedProfile as CoreRecordedProfile, StreamQueryReport, StreamQueryRequest,
 };
 
 /// No-op core loader used by composition test workflows.
@@ -258,41 +252,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn empty_direct_program() -> DirectProgram {
-    let compiler = ryo_operators::direct_match::concepts::compiler::factory::new(Off);
-    let caps = ProviderCapabilities {
-        supported_properties: SyntaxPropertyMask::EMPTY,
-        token_properties: SyntaxPropertyMask::EMPTY,
-        static_name_raw_bytes: RawNameNormalization::Normalized,
-        string_decoded_source: StringDecodedSource::LocalSpan,
-        escape_introducers: EscapeIntroducers::Backslash,
-        binding_target_source: BindingTargetSource::Verbatim,
-        scoped_directives: DirectiveSupport::Unsupported,
-        binding_root_axis: BindingRootSupport::Unsupported,
-        multi_valued_fields: MultiValuedFields::EMPTY,
-    };
-    match compiler.compile_with_capabilities(&[], caps, &[]) {
-        Ok(program) => program,
-        Err(err) => panic!("empty direct program failed: {err}"),
-    }
-}
-
 /// Execute `super::composition::build` with `input` and return the observed `run` answer.
 fn subject(input: Input) -> Result<Value, Failure> {
     let entry = super::composition::build(input.operation, input.instruments);
-    let direct = empty_direct_program();
-    let compiled_profile = direct.profile.clone();
+    let pack = super::entry_test::compile_empty_pack();
+    let compiled_fingerprint = ProgramFingerprintDigest(pack.fingerprint.0);
+    let compiled_profile = pack.program.profile.clone();
     let program = CompiledQuery {
-        compiled_pack: CompiledPack {
-            program: direct,
-            fingerprint: ProgramFingerprint([0_u8; 32]),
-            domain: CacheIdentityDomain {
-                rule_count: PackRuleCount(0_usize),
-                kind_count: KindCount(0_usize),
-            },
-            kind_names: Box::from([]),
-        },
-        compiled_fingerprint: ProgramFingerprintDigest([0_u8; 32]),
+        compiled_pack: pack,
+        compiled_fingerprint,
         compiled_rule_count: SdkRuleCount(0_usize),
         compiled_kind_names: Vec::new(),
         compiled_profile,

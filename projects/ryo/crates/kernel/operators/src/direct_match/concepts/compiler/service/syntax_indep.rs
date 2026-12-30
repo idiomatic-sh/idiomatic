@@ -4,7 +4,9 @@ use super::classify;
 use crate::direct_match::concepts::compiler_vm::constants::VALUE_STACK_RETAIN_CAP;
 use crate::direct_match::concepts::compiler_vm::schema::{ChunkStreamInputs, SyntaxIndepChecker};
 use crate::direct_match::concepts::compiler_vm::types::{ClauseStreamPhase, RuleStreamState};
-use crate::direct_match::concepts::program_ir::schema::{CompiledPolicy, TokenRootPresence};
+use crate::direct_match::concepts::program_ir::schema::{
+    CompiledPolicy, TokenRootPresence, TokenRootVm,
+};
 use crate::direct_match::concepts::vm_fused::schema::FusedBucket;
 use crate::direct_match::concepts::vm_ir::schema::{ClauseId, DynNeedleTarget};
 use crate::direct_match::concepts::vm_ops::schema::VmOp;
@@ -208,7 +210,8 @@ pub(super) fn compute_syntax_independent_rules(
         let is_lexical_token = matches!(
             &clause.token_root,
             TokenRootPresence::Token(tr)
-                if tr.has_owner_kinds == Flag::Lowered
+                if matches!(tr.vm, TokenRootVm::ClauseVm)
+                    && tr.has_owner_kinds == Flag::Lowered
                     && tr.has_req_anc == Flag::Lowered
                     && tr.has_req_proper_anc == Flag::Lowered
                     && clause.needs_ancestors == Flag::Lowered

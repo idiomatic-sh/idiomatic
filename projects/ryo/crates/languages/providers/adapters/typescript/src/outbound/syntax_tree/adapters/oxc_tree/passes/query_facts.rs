@@ -72,14 +72,12 @@ pub(in super::super) struct FileFactCtx<'a, 'ast> {
     pub imports: &'a OnceCell<ImportBindings<'ast>>,
 }
 
-/// Outcome of attempting scoping-free `OxcFactBytes` resolution.
+/// Outcome of attempting scoping-free `SyntaxFactBytes` resolution.
 pub(in super::super) enum LocalBytesOutcome<'ast> {
     /// Resolved directly without invoking `oxc_semantic`.
-    Resolved(OxcFactBytes<'ast>),
+    Resolved(SyntaxFactBytes<'ast>),
     /// Requires lazy `Scoping` (`QualifiedName`, alias `StringDecoded`, `BindingKind`, `BindingTarget`, `PatternFlags`).
     NeedsScoping(AstKind<'ast>),
-    /// Delegate to `query_fact` for any remaining textual property.
-    Fallback,
 }
 
 /// Outcome of attempting scoping-free `SyntaxValue` evaluation.
@@ -256,7 +254,7 @@ pub(super) fn try_eval_local_qname<'ast>(
     LocalQNameResult::Resolved(OxcFactBytes::Scratch(text))
 }
 
-/// Attempt scoping-free `OxcFactBytes` resolution for `with_fact_bytes`.
+/// Attempt scoping-free `SyntaxFactBytes` resolution for `fact_bytes`.
 pub(in super::super) fn eval_local_fact_bytes<'ast>(
     file: FileFactCtx<'_, 'ast>,
     node: OxcNode<'ast>,
@@ -266,87 +264,132 @@ pub(in super::super) fn eval_local_fact_bytes<'ast>(
     if property == SyntaxProperty::StaticName {
         return LocalBytesOutcome::Resolved(
             match facts::lookup_static_name_fact(file.source, node) {
-                StaticNameLookup::Borrowed(text) => OxcFactBytes::Borrowed(text),
-                StaticNameLookup::Absent => OxcFactBytes::Absent,
+                StaticNameLookup::Borrowed(text) => {
+                    SyntaxFactBytes::Borrowed(ByteSlice::from(text.0.as_bytes()))
+                }
+                StaticNameLookup::Absent => SyntaxFactBytes::Absent,
                 StaticNameLookup::Numeric(value) => {
                     let mut text = scratch.take_text_scratch();
                     text.0.clear();
                     if let Err(err) = write!(text.0, "{}", value.0) {
                         debug_assert!(!err.to_string().is_empty(), "String write never fails");
                     }
-                    OxcFactBytes::Scratch(text)
+                    let out = SyntaxFactBytes::from(text.0.as_str());
+                    scratch.restore_text_scratch(text);
+                    out
                 }
             },
         );
     }
     let NativeLookup::Native(native) = facts::native_kind(node.kind) else {
-        return LocalBytesOutcome::Resolved(OxcFactBytes::Absent);
+        return LocalBytesOutcome::Resolved(SyntaxFactBytes::Absent);
     };
-    if property == SyntaxProperty::QualifiedName {
-        return match try_eval_local_qname(file, native, scratch) {
-            LocalQNameResult::Resolved(bytes) => LocalBytesOutcome::Resolved(bytes),
+    match property {
+        SyntaxProperty::QualifiedName => match try_eval_local_qname(file, native, scratch) {
+            LocalQNameResult::Resolved(bytes) => {
+                LocalBytesOutcome::Resolved(scratch.into_syntax_fact_bytes(bytes))
+            }
             LocalQNameResult::NeedsScoping => LocalBytesOutcome::NeedsScoping(native),
-        };
-    }
-    if property == SyntaxProperty::ExpressionKey {
-        let mut buffers = ExprKeyBuffers {
-            scratch: &mut scratch.expr_scratch,
-            stack: &mut scratch.expr_key_stack,
-        };
-        return LocalBytesOutcome::Resolved(OxcFactBytes::Inline(
-            facts::eval_expression_key_digest(file.source, file.source_len, native, &mut buffers),
-        ));
-    }
-    if property == SyntaxProperty::StringDecoded {
-        if let Ok(decoded) = facts::direct_string_decoded(native) {
-            return LocalBytesOutcome::Resolved(OxcFactBytes::Borrowed(decoded));
+        },
+        SyntaxProperty::ExpressionKey => {
+            let mut buffers = ExprKeyBuffers {
+                scratch: &mut scratch.expr_scratch,
+                stack: &mut scratch.expr_key_stack,
+            };
+            let digest = facts::eval_expression_key_digest(
+                file.source,
+                file.source_len,
+                native,
+                &mut buffers,
+            );
+            let bytes = match core::str::from_utf8(&digest.0) {
+                Ok(text) => SyntaxFactBytes::from(text),
+                Err(_) => SyntaxFactBytes::Owned(SyntaxFactOwnedBytes(digest.0.as_slice().into())),
+            };
+            LocalBytesOutcome::Resolved(bytes)
         }
-        return if matches!(native, AstKind::IdentifierReference(_)) {
-            LocalBytesOutcome::NeedsScoping(native)
-        } else {
-            LocalBytesOutcome::Resolved(OxcFactBytes::Absent)
-        };
-    }
-    if property == SyntaxProperty::PatternFlags {
-        return match eval_pattern_direct(file, native, property, scratch) {
-            DirectPatternResult::Resolved(val) => LocalBytesOutcome::Resolved(match val {
-                SyntaxValue::Text(flag_text) => {
-                    let mut text = scratch.take_text_scratch();
-                    text.0.clear();
-                    text.0.push_str(flag_text.as_ref());
-                    OxcFactBytes::Scratch(text)
+        SyntaxProperty::StringDecoded => {
+            if let Ok(decoded) = facts::direct_string_decoded(native) {
+                return LocalBytesOutcome::Resolved(SyntaxFactBytes::Borrowed(ByteSlice::from(
+                    decoded.0.as_bytes(),
+                )));
+            }
+            if matches!(native, AstKind::IdentifierReference(_)) {
+                LocalBytesOutcome::NeedsScoping(native)
+            } else {
+                LocalBytesOutcome::Resolved(SyntaxFactBytes::Absent)
+            }
+        }
+        SyntaxProperty::PatternFlags => {
+            match eval_pattern_direct(file, native, property, scratch) {
+                DirectPatternResult::Resolved(SyntaxValue::Text(flag_text)) => {
+                    LocalBytesOutcome::Resolved(SyntaxFactBytes::Text(flag_text))
                 }
-                SyntaxValue::Absent
-                | SyntaxValue::Number(_)
-                | SyntaxValue::PatternStatus(_)
-                | SyntaxValue::BindingState(_)
-                | SyntaxValue::BindingAccess(_)
-                | SyntaxValue::Expression(_)
-                | SyntaxValue::FloatOrder { .. }
-                | SyntaxValue::Items(_) => OxcFactBytes::Absent,
-            }),
-            DirectPatternResult::NeedsScoping => LocalBytesOutcome::NeedsScoping(native),
-        };
+                DirectPatternResult::Resolved(
+                    SyntaxValue::Absent
+                    | SyntaxValue::Number(_)
+                    | SyntaxValue::PatternStatus(_)
+                    | SyntaxValue::BindingState(_)
+                    | SyntaxValue::BindingAccess(_)
+                    | SyntaxValue::Expression(_)
+                    | SyntaxValue::FloatOrder { .. }
+                    | SyntaxValue::Items(_),
+                ) => LocalBytesOutcome::Resolved(SyntaxFactBytes::Absent),
+                DirectPatternResult::NeedsScoping => LocalBytesOutcome::NeedsScoping(native),
+            }
+        }
+        SyntaxProperty::BindingKind | SyntaxProperty::BindingTarget => {
+            LocalBytesOutcome::NeedsScoping(native)
+        }
+        SyntaxProperty::StaticName
+        | SyntaxProperty::ExpressionPure
+        | SyntaxProperty::NumericRadix
+        | SyntaxProperty::NumericValue
+        | SyntaxProperty::NumericExact
+        | SyntaxProperty::NumericDigits
+        | SyntaxProperty::NumericSuffix
+        | SyntaxProperty::NumericFloat
+        | SyntaxProperty::RangeStart
+        | SyntaxProperty::NumericOrder
+        | SyntaxProperty::RangeEnd
+        | SyntaxProperty::StringRaw
+        | SyntaxProperty::StringEscaped
+        | SyntaxProperty::DecorationTarget
+        | SyntaxProperty::DecorationArguments
+        | SyntaxProperty::DecorationItem
+        | SyntaxProperty::PatternStatus
+        | SyntaxProperty::PatternCharacter
+        | SyntaxProperty::PatternClass
+        | SyntaxProperty::PatternReference
+        | SyntaxProperty::PatternIssue
+        | SyntaxProperty::PatternSequence
+        | SyntaxProperty::FlowPath
+        | SyntaxProperty::FlowReachable
+        | SyntaxProperty::FlowImplicitReturn
+        | SyntaxProperty::BindingId
+        | SyntaxProperty::BindingState
+        | SyntaxProperty::BindingAccess
+        | SyntaxProperty::BindingReads
+        | SyntaxProperty::BindingWrites
+        | SyntaxProperty::ScopeId
+        | SyntaxProperty::BindingDeclaration
+        | SyntaxProperty::BindingValueReads
+        | SyntaxProperty::BindingDepth
+        | SyntaxProperty::ConstantKey => LocalBytesOutcome::Resolved(SyntaxFactBytes::Absent),
     }
-    if matches!(
-        property,
-        SyntaxProperty::BindingKind | SyntaxProperty::BindingTarget
-    ) {
-        return LocalBytesOutcome::NeedsScoping(native);
-    }
-    LocalBytesOutcome::Fallback
 }
 
-/// Evaluate scoping-backed `OxcFactBytes` properties after `eval_local_fact_bytes` returned `NeedsScoping`.
+/// Evaluate scoping-backed `SyntaxFactBytes` properties after `eval_local_fact_bytes` returned `NeedsScoping`.
 pub(in super::super) fn eval_scoping_fact_bytes<'ast>(
     file: FileFactCtx<'_, 'ast>,
     scoping: ScopingRef<'_>,
     native: AstKind<'ast>,
     property: SyntaxProperty,
     scratch: &mut OxcReaderScratch<'ast>,
-) -> OxcFactBytes<'ast> {
+) -> SyntaxFactBytes<'ast> {
     if property == SyntaxProperty::QualifiedName {
-        return eval_qualified_name_bytes(file, scoping, native, scratch);
+        let resolved = eval_qualified_name_bytes(file, scoping, native, scratch);
+        return scratch.into_syntax_fact_bytes(resolved);
     }
     if property == SyntaxProperty::PatternFlags {
         let mut caches = PatternEvalCaches {
@@ -365,16 +408,20 @@ pub(in super::super) fn eval_scoping_fact_bytes<'ast>(
             SyntaxProperty::PatternFlags,
             &mut caches,
         );
-        if let SyntaxValue::Text(flag_text) = val {
-            let mut text = scratch.take_text_scratch();
-            text.0.clear();
-            text.0.push_str(flag_text.as_ref());
-            return OxcFactBytes::Scratch(text);
-        }
-        return OxcFactBytes::Absent;
+        return match val {
+            SyntaxValue::Text(flag_text) => SyntaxFactBytes::Text(flag_text),
+            SyntaxValue::Absent
+            | SyntaxValue::Number(_)
+            | SyntaxValue::PatternStatus(_)
+            | SyntaxValue::BindingState(_)
+            | SyntaxValue::BindingAccess(_)
+            | SyntaxValue::Expression(_)
+            | SyntaxValue::FloatOrder { .. }
+            | SyntaxValue::Items(_) => SyntaxFactBytes::Absent,
+        };
     }
     let ScopingRef::Present(scopes) = scoping else {
-        return OxcFactBytes::Absent;
+        return SyntaxFactBytes::Absent;
     };
     if property == SyntaxProperty::StringDecoded {
         let ctx = ResolveCtx {
@@ -383,8 +430,8 @@ pub(in super::super) fn eval_scoping_fact_bytes<'ast>(
             source_len: file.source_len,
         };
         return match facts::resolved_string_decoded(ctx, native, &mut scratch.locate_cache) {
-            Ok(decoded) => OxcFactBytes::Borrowed(decoded),
-            Err(_) => OxcFactBytes::Absent,
+            Ok(decoded) => SyntaxFactBytes::Borrowed(ByteSlice::from(decoded.0.as_bytes())),
+            Err(_) => SyntaxFactBytes::Absent,
         };
     }
     if property == SyntaxProperty::BindingKind {
@@ -392,7 +439,7 @@ pub(in super::super) fn eval_scoping_fact_bytes<'ast>(
             native,
             AstKind::IdentifierReference(_) | AstKind::BindingIdentifier(_)
         ) {
-            return OxcFactBytes::Absent;
+            return SyntaxFactBytes::Absent;
         }
         return match semantics_locate::scoping_binding_kind_str(
             scopes,
@@ -403,13 +450,13 @@ pub(in super::super) fn eval_scoping_fact_bytes<'ast>(
             native,
             &mut scratch.locate_cache,
         ) {
-            Ok(label) => OxcFactBytes::Borrowed(SourceText(label.0)),
-            Err(_) => OxcFactBytes::Absent,
+            Ok(label) => SyntaxFactBytes::Borrowed(ByteSlice::from(label.0.as_bytes())),
+            Err(_) => SyntaxFactBytes::Absent,
         };
     }
     if property == SyntaxProperty::BindingTarget {
         if !matches!(native, AstKind::IdentifierReference(_)) {
-            return OxcFactBytes::Absent;
+            return SyntaxFactBytes::Absent;
         }
         let ctx = ResolveCtx {
             scopes,
@@ -425,18 +472,22 @@ pub(in super::super) fn eval_scoping_fact_bytes<'ast>(
             Err(_) => TargetBytes::Absent,
         };
         return match target {
-            TargetBytes::Absent => OxcFactBytes::Absent,
-            TargetBytes::Direct(name) => OxcFactBytes::Borrowed(name),
+            TargetBytes::Absent => SyntaxFactBytes::Absent,
+            TargetBytes::Direct(name) => {
+                SyntaxFactBytes::Borrowed(ByteSlice::from(name.0.as_bytes()))
+            }
             TargetBytes::NewCtor(name) => {
                 let mut text = scratch.take_text_scratch();
                 text.0.clear();
                 text.0.push_str(NEW_PREFIX);
                 text.0.push_str(name.0);
-                OxcFactBytes::Scratch(text)
+                let out = SyntaxFactBytes::from(text.0.as_str());
+                scratch.restore_text_scratch(text);
+                out
             }
         };
     }
-    OxcFactBytes::Absent
+    SyntaxFactBytes::Absent
 }
 
 /// Attempt scoping-free `SyntaxValue` evaluation for `SyntaxTreeServicePort::fact`.
@@ -484,7 +535,7 @@ pub(in super::super) fn eval_local_fact<'ast>(
                 scratch.restore_text_scratch(text);
                 LocalFactOutcome::Resolved(val)
             }
-            LocalQNameResult::Resolved(OxcFactBytes::Absent | OxcFactBytes::Inline(_)) => {
+            LocalQNameResult::Resolved(OxcFactBytes::Absent) => {
                 LocalFactOutcome::Resolved(SyntaxValue::Absent)
             }
             LocalQNameResult::NeedsScoping => LocalFactOutcome::NeedsScoping(native),
@@ -559,7 +610,7 @@ pub(in super::super) fn eval_scoping_fact<'ast>(
                 scratch.restore_text_scratch(text);
                 val
             }
-            OxcFactBytes::Absent | OxcFactBytes::Inline(_) => SyntaxValue::Absent,
+            OxcFactBytes::Absent => SyntaxValue::Absent,
         };
     }
     if matches!(
@@ -644,29 +695,6 @@ pub(in super::super) fn eval_scoping_fact<'ast>(
     facts::scoping_binding_fact(scopes, native, property, scratch.access_counts)
 }
 
-/// Convert a fallback `SyntaxValue` into an `OxcFactBytes` carrier using reusable text scratch.
-pub(in super::super) fn value_to_fact_bytes<'ast>(
-    val: SyntaxValue,
-    scratch: &mut OxcReaderScratch<'ast>,
-) -> OxcFactBytes<'ast> {
-    match val {
-        SyntaxValue::Text(text) => {
-            let mut buf = scratch.take_text_scratch();
-            buf.0.clear();
-            buf.0.push_str(text.as_ref());
-            OxcFactBytes::Scratch(buf)
-        }
-        SyntaxValue::Absent
-        | SyntaxValue::Number(_)
-        | SyntaxValue::PatternStatus(_)
-        | SyntaxValue::BindingState(_)
-        | SyntaxValue::BindingAccess(_)
-        | SyntaxValue::Expression(_)
-        | SyntaxValue::FloatOrder { .. }
-        | SyntaxValue::Items(_) => OxcFactBytes::Absent,
-    }
-}
-
 /// Build a `SemanticEdgeQuery` ignoring ancestor collection.
 #[inline]
 pub(in super::super) const fn edge_query_ignore_ancestors(
@@ -704,29 +732,6 @@ pub(in super::super) fn resolve_semantic_summary(scoping: ScopingRef<'_>) -> Sem
         ScopingRef::Present(scopes) => semantics::compute_semantic_summary(scopes),
         ScopingRef::Absent => {
             SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW | SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN
-        }
-    }
-}
-
-/// Convert a resolved `OxcFactBytes` into `SyntaxFactBytes`, restoring any borrowed text scratch.
-#[inline]
-pub(in super::super) fn into_syntax_fact_bytes<'ast>(
-    resolved: OxcFactBytes<'ast>,
-    scratch: &mut OxcReaderScratch<'_>,
-) -> SyntaxFactBytes<'ast> {
-    match resolved {
-        OxcFactBytes::Absent => SyntaxFactBytes::Absent,
-        OxcFactBytes::Borrowed(text) => {
-            SyntaxFactBytes::Borrowed(ByteSlice::from(text.0.as_bytes()))
-        }
-        OxcFactBytes::Inline(digest) => match core::str::from_utf8(&digest.0) {
-            Ok(text) => SyntaxFactBytes::from(text),
-            Err(_) => SyntaxFactBytes::Owned(SyntaxFactOwnedBytes(digest.0.as_slice().into())),
-        },
-        OxcFactBytes::Scratch(text) => {
-            let result = SyntaxFactBytes::from(text.0.as_str());
-            scratch.restore_text_scratch(text);
-            result
         }
     }
 }

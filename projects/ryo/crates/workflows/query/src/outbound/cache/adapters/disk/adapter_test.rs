@@ -9,7 +9,7 @@ use crate::outbound::cache::constants::{
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::interface::CacheOutboundPort as _;
 use crate::outbound::cache::types::{
-    CacheByteCount, CacheDomainBounds, CacheEntryCap, CacheEntryPath, CacheFileByteCap,
+    BatchToken, CacheByteCount, CacheDomainBounds, CacheEntryCap, CacheEntryPath, CacheFileByteCap,
     CacheFileHitCap, CacheKey, CacheKindLimit, CacheLimits, CacheModuleId, CacheOpenRequest,
     CacheOpenStatus, CachePathByteCap, CacheProbe, CacheProgramDigest, CacheReplayStep,
     CacheRuleLimit, CacheStorage, CachedOutcome, SourceSha256,
@@ -169,11 +169,11 @@ fn merges_concurrent_flushes_and_rejects_out_of_domain_hits() {
     };
     assert!(matches!(
         adapter.probe(s3.token, &key_a),
-        CacheProbe::Hit { .. }
+        Ok(CacheProbe::Hit { .. })
     ));
     assert!(matches!(
         adapter.probe(s3.token, &key_b),
-        CacheProbe::Hit { .. }
+        Ok(CacheProbe::Hit { .. })
     ));
     let replay = match adapter.open_replay(s3.token, &key_b) {
         Ok(r) => r,
@@ -278,4 +278,124 @@ fn exercises_all_cache_error_variants() {
     assert!(matches!(variants[1], CacheError::DuplicateKey));
     assert!(matches!(variants[2], CacheError::EncodingOverflow));
     assert!(matches!(variants[3], CacheError::LockTimeout));
+}
+
+#[test]
+fn discard_batch_releases_active_replays_and_spills_and_refuses_invalid_probe() {
+    let dir = match tempfile::tempdir() {
+        Ok(dir) => dir,
+        Err(err) => panic!("tempdir failed: {err}"),
+    };
+    let adapter = factory::new(
+        CacheStorage::Directory(dir.path().to_path_buf()),
+        default_limits(),
+        Off,
+    );
+    let request = CacheOpenRequest {
+        fingerprint: CacheProgramDigest([9_u8; 32]),
+        domain: CacheDomainBounds {
+            rule_count: CacheRuleLimit(2_usize),
+            kind_count: CacheKindLimit(4_usize),
+        },
+    };
+    let key = sample_key(
+        CacheEntryPath(Arc::from("streamed.txt")),
+        CacheByteCount(32_u64),
+        SourceSha256([21_u8; 32]),
+    );
+    let hit = DirectHit {
+        rule: RuleOrdinal(0_usize),
+        id: NodeIdentity {
+            start: Offset::from(0_u32),
+            end: Offset::from(4_u32),
+            kind: KindBits::from(0_u16),
+        },
+        start: Offset::from(0_u32),
+        end: Offset::from(4_u32),
+    };
+    // Invalid batch token must fail closed on probe instead of returning Miss.
+    assert_eq!(
+        adapter.probe(BatchToken(42_424_242_u64), &key),
+        Err(CacheError::ReadIo)
+    );
+
+    // Seed one cached entry so warm sessions can open replay cursors.
+    let seed = match adapter.open_batch(request) {
+        Ok(opened) => opened,
+        Err(err) => panic!("seed open failed: {err}"),
+    };
+    let outcome = CachedOutcome::Accepted {
+        hits: Arc::from([hit]),
+        diagnostics: Arc::from([]),
+    };
+    assert_eq!(
+        adapter.record_outcome(seed.token, key.clone(), &outcome),
+        Ok(())
+    );
+    assert_eq!(adapter.flush_batch(seed.token), Ok(()));
+
+    // Keep an unrelated sibling batch alive to ensure discard only removes its own sessions.
+    let survivor = match adapter.open_batch(request) {
+        Ok(opened) => opened,
+        Err(err) => panic!("survivor open failed: {err}"),
+    };
+    let survivor_replay = match adapter.open_replay(survivor.token, &key) {
+        Ok(token) => token,
+        Err(err) => panic!("survivor open_replay failed: {err}"),
+    };
+    let survivor_spill = match adapter.begin_hit_spill(survivor.token, key.source_len) {
+        Ok(token) => token,
+        Err(err) => panic!("survivor begin_hit_spill failed: {err}"),
+    };
+
+    // Abort more batches than ACTIVE_CACHE_SESSIONS with active replay + spill sessions open.
+    // Without batch-scoped cleanup, this would hit CacheError::LimitExceeded at 4,096.
+    for _ in 0_usize..ACTIVE_CACHE_SESSIONS.saturating_add(16_usize) {
+        let aborted = match adapter.open_batch(request) {
+            Ok(opened) => opened,
+            Err(err) => panic!("aborted batch open failed: {err}"),
+        };
+        let replay = match adapter.open_replay(aborted.token, &key) {
+            Ok(token) => token,
+            Err(err) => panic!("aborted open_replay failed: {err}"),
+        };
+        let spill = match adapter.begin_hit_spill(aborted.token, key.source_len) {
+            Ok(token) => token,
+            Err(err) => panic!("aborted begin_hit_spill failed: {err}"),
+        };
+        assert_eq!(
+            adapter.append_spill_hits(aborted.token, spill, &[hit]),
+            Ok(())
+        );
+        // Cross-batch token use must fail closed.
+        assert_eq!(
+            adapter.next_replay_step(survivor.token, replay),
+            Err(CacheError::ReadIo)
+        );
+        assert_eq!(
+            adapter.append_spill_hits(survivor.token, spill, &[hit]),
+            Err(CacheError::WriteIo)
+        );
+        adapter.discard_batch(aborted.token);
+        assert_eq!(adapter.probe(aborted.token, &key), Err(CacheError::ReadIo));
+        assert_eq!(
+            adapter.next_replay_step(aborted.token, replay),
+            Err(CacheError::ReadIo)
+        );
+        assert_eq!(
+            adapter.append_spill_hits(aborted.token, spill, &[hit]),
+            Err(CacheError::ReadIo)
+        );
+    }
+
+    // Sibling batch sessions remained completely intact.
+    assert_eq!(
+        adapter.append_spill_hits(survivor.token, survivor_spill, &[hit]),
+        Ok(())
+    );
+    assert!(matches!(
+        adapter.next_replay_step(survivor.token, survivor_replay),
+        Ok(CacheReplayStep::Complete { .. })
+    ));
+    adapter.discard_batch(survivor.token);
 }

@@ -1,8 +1,8 @@
 //! Packed disk adapter implementing `CacheOutboundPort` with lazy `pread` and atomic merge-flush.
 
 use super::connection::{
-    self, CacheFileTarget, DiskBacking, DiskBatchMeta, PendingStageState, ReplayReaderState,
-    SpillSlot, StreamedHitsSpill,
+    self, CacheFileTarget, DiskBacking, DiskBatchMeta, OwnedReplaySession, OwnedSpillSession,
+    PendingStageState, ReplayReaderState, SpillSlot,
 };
 use super::constants::{
     ACTIVE_CACHE_SESSIONS, DIAG_BYTES, DIAG_CHUNK_COUNT, HIT_BYTES, HIT_CHUNK_COUNT,
@@ -54,8 +54,8 @@ pub(super) struct CacheDiskAdapter<I> {
         ActiveCacheSessions<
             Arc<DiskBatchMeta>,
             PendingStageState,
-            ReplayReaderState,
-            StreamedHitsSpill,
+            OwnedReplaySession,
+            OwnedSpillSession,
         >,
     >,
     /// Performance instrumentation recorder bound at construction.
@@ -306,16 +306,14 @@ impl<I: Instruments + Send + Sync> CacheOutboundPort for CacheDiskAdapter<I> {
         verdict
     }
 
-    fn probe(&self, batch: BatchToken, key: &CacheKey) -> CacheProbe {
-        let Ok(meta) = self.lookup_batch(batch) else {
-            return CacheProbe::Miss;
-        };
-        match meta.disk_index.get(key) {
+    fn probe(&self, batch: BatchToken, key: &CacheKey) -> Result<CacheProbe, CacheError> {
+        let meta = self.lookup_batch(batch)?;
+        Ok(match meta.disk_index.get(key) {
             Some(&entry_ref) => CacheProbe::Hit {
                 estimated_decode_bytes: Self::estimate_entry_bytes(entry_ref),
             },
             None => CacheProbe::Miss,
-        }
+        })
     }
 
     fn open_replay(&self, batch: BatchToken, key: &CacheKey) -> Result<ReplayToken, CacheError> {
@@ -369,7 +367,16 @@ impl<I: Instruments + Send + Sync> CacheOutboundPort for CacheDiskAdapter<I> {
         if replays.len() >= ACTIVE_CACHE_SESSIONS {
             return Err(CacheError::LimitExceeded);
         }
-        if replays.insert(token, state).is_some() {
+        if replays
+            .insert(
+                token,
+                OwnedReplaySession {
+                    owner: batch,
+                    state,
+                },
+            )
+            .is_some()
+        {
             return Err(CacheError::DuplicateKey);
         }
         Ok(token)
@@ -384,23 +391,41 @@ impl<I: Instruments + Send + Sync> CacheOutboundPort for CacheDiskAdapter<I> {
         if meta.limits.entries.0 == 0_usize {
             return Err(CacheError::LimitExceeded);
         }
-        let Some(state) = self
-            .sessions
-            .replays
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&replay)
-        else {
-            return Err(CacheError::ReadIo);
+        let owned = {
+            let mut replays = self
+                .sessions
+                .replays
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let Some(entry) = replays.get(&replay) else {
+                return Err(CacheError::ReadIo);
+            };
+            if entry.owner != batch {
+                return Err(CacheError::ReadIo);
+            }
+            let Some(removed) = replays.remove(&replay) else {
+                return Err(CacheError::ReadIo);
+            };
+            removed
         };
-        match Self::advance_replay(state)? {
+        match Self::advance_replay(owned.state)? {
             ReplayAdvance::More { step, next } => {
+                drop(self.lookup_batch(batch)?);
                 let mut replays = self
                     .sessions
                     .replays
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner);
-                if replays.insert(replay, next).is_some() {
+                if replays
+                    .insert(
+                        replay,
+                        OwnedReplaySession {
+                            owner: batch,
+                            state: next,
+                        },
+                    )
+                    .is_some()
+                {
                     return Err(CacheError::DuplicateKey);
                 }
                 Ok(step)
@@ -428,7 +453,16 @@ impl<I: Instruments + Send + Sync> CacheOutboundPort for CacheDiskAdapter<I> {
         if spills.len() >= ACTIVE_CACHE_SESSIONS {
             return Err(CacheError::LimitExceeded);
         }
-        if spills.insert(token, spill).is_some() {
+        if spills
+            .insert(
+                token,
+                OwnedSpillSession {
+                    owner: batch,
+                    spill,
+                },
+            )
+            .is_some()
+        {
             return Err(CacheError::DuplicateKey);
         }
         Ok(token)
@@ -449,7 +483,10 @@ impl<I: Instruments + Send + Sync> CacheOutboundPort for CacheDiskAdapter<I> {
         let Some(active) = spills.get_mut(&spill) else {
             return Err(CacheError::WriteIo);
         };
-        active.append_hits(hits, meta.domain, meta.limits)
+        if active.owner != batch {
+            return Err(CacheError::WriteIo);
+        }
+        active.spill.append_hits(hits, meta.domain, meta.limits)
     }
 
     fn commit_hit_spill(
@@ -459,14 +496,22 @@ impl<I: Instruments + Send + Sync> CacheOutboundPort for CacheDiskAdapter<I> {
         commit: StreamSpillCommit,
     ) -> Result<(), CacheError> {
         let meta = self.lookup_batch(batch)?;
-        let Some(mut active_spill) = self
-            .sessions
-            .spills
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&spill)
-        else {
-            return Err(CacheError::WriteIo);
+        let mut active_spill = {
+            let mut spills = self
+                .sessions
+                .spills
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let Some(entry) = spills.get(&spill) else {
+                return Err(CacheError::WriteIo);
+            };
+            if entry.owner != batch {
+                return Err(CacheError::WriteIo);
+            }
+            let Some(removed) = spills.remove(&spill) else {
+                return Err(CacheError::WriteIo);
+            };
+            removed.spill
         };
         if commit.key.path.0.len() > meta.limits.path_bytes.0
             || commit.key.module.0.len() > meta.limits.path_bytes.0
@@ -569,6 +614,16 @@ impl<I: Instruments + Send + Sync> CacheOutboundPort for CacheDiskAdapter<I> {
         else {
             return Ok(());
         };
+        self.sessions
+            .replays
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|_, entry| entry.owner != batch);
+        self.sessions
+            .spills
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|_, entry| entry.owner != batch);
         let Some(stage) = self
             .sessions
             .pending
@@ -647,5 +702,15 @@ impl<I: Instruments + Send + Sync> CacheOutboundPort for CacheDiskAdapter<I> {
         {
             // Dropped staged updates and any temporary spill files.
         }
+        self.sessions
+            .replays
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|_, entry| entry.owner != batch);
+        self.sessions
+            .spills
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|_, entry| entry.owner != batch);
     }
 }

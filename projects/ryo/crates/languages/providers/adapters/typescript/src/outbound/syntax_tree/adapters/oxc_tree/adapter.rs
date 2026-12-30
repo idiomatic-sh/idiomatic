@@ -539,33 +539,28 @@ where
         node: Self::Node,
         property: SyntaxProperty,
     ) -> Result<SyntaxFactBytes<'_>, WalkError> {
+        if facts::property_supported(property) == Flag::Lowered {
+            return Err(WalkError::Unsupported);
+        }
         let file = self.file_ctx();
         let local = {
             let mut scratch = self.scratch.borrow_mut();
             query_facts::eval_local_fact_bytes(file, node, property, &mut scratch)
         };
-        let resolved = match local {
-            LocalBytesOutcome::Resolved(bytes) => bytes,
+        match local {
+            LocalBytesOutcome::Resolved(bytes) => Ok(bytes),
             LocalBytesOutcome::NeedsScoping(native) => {
                 let active = self.active_scoping();
                 let mut scratch = self.scratch.borrow_mut();
-                query_facts::eval_scoping_fact_bytes(
+                Ok(query_facts::eval_scoping_fact_bytes(
                     file,
                     active.get(),
                     native,
                     property,
                     &mut scratch,
-                )
+                ))
             }
-            LocalBytesOutcome::Fallback => {
-                let val = self.query_fact(node, property)?;
-                query_facts::value_to_fact_bytes(val, &mut self.scratch.borrow_mut())
-            }
-        };
-        Ok(query_facts::into_syntax_fact_bytes(
-            resolved,
-            &mut self.scratch.borrow_mut(),
-        ))
+        }
     }
 
     #[inline]

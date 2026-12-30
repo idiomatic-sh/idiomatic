@@ -22,6 +22,7 @@ use super::super::super::schema::{
 };
 use super::super::super::types::{
     DirectExtractPlan, DirectMatchStreamBind, ProfiledStreamExecutionRequest,
+    StreamExecutionRequest,
 };
 use super::super::harness::fixtures::{
     self as harness, DirectTestError, FixtureNode, FixtureProvider, FixtureTree, QuietKit,
@@ -730,5 +731,125 @@ fn streaming_direct_hit_sink_flushes_bounded_deduped_chunks_with_exact_profile()
         streamed, reference,
         "streaming DirectHitSink output must match non-streaming reference bit-for-bit"
     );
+    Ok(())
+}
+
+/// Sink that aborts streaming immediately on the first delivered mid-file chunk.
+struct AbortOnFirstChunkSink {
+    chunks_seen: usize,
+    first_chunk_len: usize,
+    abort_err: WalkError,
+}
+
+impl DirectHitSinkServicePort for AbortOnFirstChunkSink {
+    fn on_hits(&mut self, hits: &[DirectHit]) -> Result<(), WalkError> {
+        self.chunks_seen += 1;
+        if self.chunks_seen == 1 {
+            self.first_chunk_len = hits.len();
+        }
+        Err(self.abort_err)
+    }
+}
+
+fn probe_abort<E: DirectMatchServicePort>(
+    exec: &mut E,
+    program: &DirectProgram,
+    source: &[u8],
+    abort_err: WalkError,
+    profile: Option<&mut ExecutionProfile>,
+    diagnosed: bool,
+) -> (Result<FileExecutionOutcome, WalkError>, usize, usize) {
+    let mut sink = AbortOnFirstChunkSink {
+        chunks_seen: 0,
+        first_chunk_len: 0,
+        abort_err,
+    };
+    let mut s = E::StreamSession::from(DirectMatchStreamBind {
+        service: exec,
+        sink: &mut sink,
+    });
+    let (file, src, extract) = (
+        FileContext::from("mega.rs"),
+        ByteSlice::from(source),
+        DirectExtractPlan::None,
+    );
+    let res = match (profile, diagnosed) {
+        (Some(profile), false) => {
+            s.execute_and_extract_profiled_streaming(ProfiledStreamExecutionRequest {
+                program,
+                extract,
+                file,
+                source: src,
+                profile,
+            })
+        }
+        (Some(profile), true) => {
+            s.execute_and_extract_diagnosed_profiled_streaming(ProfiledStreamExecutionRequest {
+                program,
+                extract,
+                file,
+                source: src,
+                profile,
+            })
+        }
+        (None, false) => s.execute_and_extract_streaming(StreamExecutionRequest {
+            program,
+            extract,
+            file,
+            source: src,
+        }),
+        (None, true) => s.execute_and_extract_diagnosed_streaming(StreamExecutionRequest {
+            program,
+            extract,
+            file,
+            source: src,
+        }),
+    };
+    drop(s);
+    (res, sink.chunks_seen, sink.first_chunk_len)
+}
+
+#[test]
+fn streaming_direct_hit_sink_delivers_mid_file_chunks_and_aborts_immediately_on_error()
+-> Result<(), DirectTestError> {
+    const TOTAL_ITEMS: usize = 50_000;
+    let (source, provider, _) = build_50k_ast_fixture(TOTAL_ITEMS);
+    let plans = build_50k_ast_plans();
+    let program = compiler::factory::new(QuietKit).compile_with_capabilities(
+        &[],
+        provider.capabilities(),
+        &plans,
+    )?;
+    let mut exec = harness::make_exec(&provider);
+    for diagnosed in [false, true] {
+        let mut profile = ExecutionProfile::from(&program);
+        let (res, chunks, first_len) = probe_abort(
+            &mut exec,
+            &program,
+            &source,
+            WalkError::Library,
+            Some(&mut profile),
+            diagnosed,
+        );
+        assert_eq!(res.err(), Some(WalkError::Library));
+        assert_eq!(chunks, 1);
+        assert!(first_len > 0 && first_len <= 32_768);
+        assert!(
+            profile.nodes_visited.0 < TOTAL_ITEMS,
+            "must halt mid-file, visited {}",
+            profile.nodes_visited.0
+        );
+        let (qres, qchunks, qlen) = probe_abort(
+            &mut exec,
+            &program,
+            &source,
+            WalkError::Rejected,
+            None,
+            diagnosed,
+        );
+        assert_eq!(qres.err(), Some(WalkError::Rejected));
+        assert_eq!(qchunks, 1);
+        assert!(qlen > 0 && qlen <= 32_768);
+    }
     Ok(())
 }

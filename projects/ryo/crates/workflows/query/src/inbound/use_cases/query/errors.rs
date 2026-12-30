@@ -93,4 +93,7 @@ pub enum QueryError {
     /// Two entries in the batch declared the same file path identity.
     #[error("duplicate file path supplied to multi-file comparison")]
     DuplicateFilePath,
+    /// A compiled pack was executed against a workflow bound to a different provider contract.
+    #[error("compiled pack provider contract does not match executing workflow")]
+    ProviderContractMismatch,
 }

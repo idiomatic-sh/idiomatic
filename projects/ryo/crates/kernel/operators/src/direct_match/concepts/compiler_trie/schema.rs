@@ -6,7 +6,7 @@ use super::types::{
     SplitKind, TrailSlot, TrieArenaIdx, TrieDepth, UsedFieldNode,
 };
 use crate::direct_match::concepts::compiler_dag_ir::schema::{
-    ClauseIr, DagAtom, DagFieldEdge, ShapeIr,
+    DagAtom, DagFieldEdge, NodeClauseIr, ShapeIr,
 };
 use crate::direct_match::concepts::compiler_dag_ir::types::{
     AtomBitMask, AtomSlotIdx, FieldNodeMask, IrNodeIdx,
@@ -94,18 +94,30 @@ pub(crate) struct TriePackInputs<'a> {
     pub(crate) binding_target_source: BindingTargetSource,
 }
 
+/// Active shape view tracked by a `DecisionDag` trie entry.
+#[derive(Clone, Copy)]
+pub(crate) enum EntryShapeView<'a> {
+    /// Lowered single-IR AST node (`0` = root, `1..64` = descended field child).
+    Node {
+        /// Index inside `Entry::ir.nodes`.
+        idx: IrNodeIdx,
+        /// Borrowed lowered `ShapeIr` for `idx`.
+        shape: &'a ShapeIr,
+    },
+    /// Temporary ascended-parent filter view during `TrieNode::Parent` splits.
+    AscendedParent(&'a CompiledShape),
+}
+
 /// Active clause entry threaded through single-IR dispatch-trie construction.
 #[derive(Clone, Copy)]
 pub(crate) struct Entry<'a> {
     /// Compact 16-bit clause identifier.
     pub(crate) cid: ClauseU16,
-    /// Lowered single-IR clause (`Node` vs `Passthrough`).
-    pub(crate) ir: &'a ClauseIr,
-    /// Original or ascended `CompiledShape` used ONLY for `Passthrough` and `AscendedParent` filter views.
-    pub(crate) raw_shape: &'a CompiledShape,
-    /// Active node index inside `NodeClauseIr::nodes` (`0` = root, `NO_IR_NODE` when `Passthrough`/`AscendedParent`).
-    pub(crate) node_idx: IrNodeIdx,
-    /// Bitmask of unconsumed `DagAtom`s on `node_idx` (`0` when `Passthrough`/`AscendedParent`).
+    /// Lowered single-IR AST clause (structurally guaranteed in-DAG).
+    pub(crate) ir: &'a NodeClauseIr,
+    /// Active shape view (`Node` inside `ir.nodes` or temporary `AscendedParent` filter view).
+    pub(crate) view: EntryShapeView<'a>,
+    /// Bitmask of unconsumed `DagAtom`s on the active `Node` (`0` while `AscendedParent`).
     pub(crate) atoms_rem: AtomBitMask,
     /// Saved root unconsumed `DagAtom` bitmask restored on `ResetToRoot`.
     pub(crate) root_atoms_rem: AtomBitMask,
@@ -136,14 +148,6 @@ pub(crate) struct BuildCtx<'a> {
     pub(crate) in_multi_field: Flag,
     /// Raised once traversal passed a multi-branch `ChildKind` split (forbids downstream `StreamExists` fields).
     pub(crate) after_child_kind: Flag,
-}
-
-/// Active view of an `Entry`'s current shape during `DecisionDag` compilation.
-pub(crate) enum ActiveShapeIr<'a> {
-    /// Lowered single-IR AST node (`ClauseIr::Node` at `AtOrBelowRoot`).
-    Ir(&'a ShapeIr),
-    /// Unlowered `CompiledShape` (`ClauseIr::Passthrough` or `TrieAscent::AscendedParent` filter view).
-    Raw(&'a CompiledShape),
 }
 
 /// Reusable collector gathering distinct allowed child kinds for a through-wrapped field edge.
@@ -199,8 +203,8 @@ pub(crate) enum ExactTextPick<'a> {
         /// Accepted exact byte words.
         words: WordSlice<'a>,
     },
-    /// Passthrough / ascended-parent filter match.
-    Raw(WordSlice<'a>),
+    /// Ascended-parent filter match.
+    AscendedParent(WordSlice<'a>),
 }
 
 /// First unconsumed `DagAtom` selected for exhaustive draining.

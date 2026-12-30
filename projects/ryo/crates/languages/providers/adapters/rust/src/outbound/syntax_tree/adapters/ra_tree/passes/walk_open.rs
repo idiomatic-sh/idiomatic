@@ -17,7 +17,7 @@ use ryo_language::walk::concepts::lexical_scope::schema::SemanticAnchorQuery;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     FieldChild, NodeFacts, NodeInterest, NodeOperator, OperatorTag, SemanticEdge, SiblingEdges,
-    SyntaxFactBytes, SyntaxToken, TokenProbe, TokenSelection,
+    SyntaxToken, TokenProbe, TokenSelection,
 };
 use ryo_language::{ByteSpan, ChildOrdinal, FieldCode, Flag, NameText, Offset, SyntaxProperty};
 
@@ -31,22 +31,6 @@ pub(in super::super) const fn ancestor_node<'ast>(input: &ChildVisitInput<'ast>)
         ordinal: input.ordinal,
         position: NodePosition::Child,
         sib_edges: input.sib_edges,
-    }
-}
-
-/// Convert a resolved `SyntaxValue` into a `SyntaxFactBytes` value for `fact_bytes`.
-#[inline]
-pub(in super::super) fn syntax_value_fact_bytes(val: SyntaxValue) -> SyntaxFactBytes<'static> {
-    match val {
-        SyntaxValue::Text(text) => SyntaxFactBytes::Text(text),
-        SyntaxValue::Expression(expr) => SyntaxFactBytes::from(expr.shape.as_ref()),
-        SyntaxValue::Absent
-        | SyntaxValue::Number(_)
-        | SyntaxValue::PatternStatus(_)
-        | SyntaxValue::BindingState(_)
-        | SyntaxValue::BindingAccess(_)
-        | SyntaxValue::FloatOrder { .. }
-        | SyntaxValue::Items(_) => SyntaxFactBytes::Absent,
     }
 }
 

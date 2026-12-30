@@ -22,6 +22,7 @@ use ryo_plan::pattern_plan::types::{
 };
 use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 impl<'a> ProfileBuilder<'a> {
     /// Iteratively tallies pushed predicates, regexes, and structural edge kinds for `root`.
@@ -150,7 +151,7 @@ impl<'a> ProfileBuilder<'a> {
 }
 
 /// Builds the top-`HIGH_FANOUT_LIMIT` kind fanout summary from kind buckets.
-fn build_high_fanout_kinds(by_kind: &[Vec<ClauseId>]) -> Box<[KindFanout]> {
+fn build_high_fanout_kinds(by_kind: &[Vec<ClauseId>]) -> Arc<[KindFanout]> {
     let mut fanout_vec: Vec<KindFanout> = by_kind
         .iter()
         .enumerate()
@@ -175,7 +176,7 @@ fn build_high_fanout_kinds(by_kind: &[Vec<ClauseId>]) -> Box<[KindFanout]> {
             .then_with(|| lhs.kind.cmp(&rhs.kind))
     });
     fanout_vec.truncate(HIGH_FANOUT_LIMIT);
-    fanout_vec.into_boxed_slice()
+    Arc::from(fanout_vec)
 }
 
 /// Classifies the first structural or fact-read step executed from `root` alongside its total-order key.
@@ -273,7 +274,7 @@ fn classify_first_step(root: &CompiledShape) -> ClassifiedFirstStep {
 fn build_shared_prefix_groups(
     drafts: &[DraftClause],
     by_kind: &[Vec<ClauseId>],
-) -> Box<[SharedPrefixGroup]> {
+) -> Arc<[SharedPrefixGroup]> {
     let mut counts: BTreeMap<SharedPrefixKey, SharedPrefixBucket> = BTreeMap::new();
     let entries = by_kind
         .iter()
@@ -517,12 +518,12 @@ pub(super) fn build_profile(
         }
         rule_profiles.push(rule_prof);
     }
-    prof.clause_owners = owners.into_boxed_slice();
-    prof.unscreened_rules = unscr.into_boxed_slice();
-    prof.token_root_rules = tokr.into_boxed_slice();
-    prof.unkeyed_sibling_rules = unkey.into_boxed_slice();
-    prof.descendant_rules = descr.into_boxed_slice();
-    prof.cfg_rules = cfgr.into_boxed_slice();
-    prof.rule_profiles = rule_profiles.into_boxed_slice();
+    prof.clause_owners = Arc::from(owners);
+    prof.unscreened_rules = Arc::from(unscr);
+    prof.token_root_rules = Arc::from(tokr);
+    prof.unkeyed_sibling_rules = Arc::from(unkey);
+    prof.descendant_rules = Arc::from(descr);
+    prof.cfg_rules = Arc::from(cfgr);
+    prof.rule_profiles = Arc::from(rule_profiles);
     prof
 }

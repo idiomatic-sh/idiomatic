@@ -9,7 +9,7 @@ use crate::direct_match::concepts::compiler_trie::constants::{
     USED_FACT_REGEX_EXCLUDE, USED_FACT_REGEX_MATCH, USED_TEXT_REGEX_EXCLUDE, USED_TEXT_REGEX_MATCH,
 };
 use crate::direct_match::concepts::compiler_trie::schema::{
-    ActiveShapeIr, BinarySplitOp, ChildScanCount, ChildScanCounter, Entry, FactRegexCount,
+    BinarySplitOp, ChildScanCount, ChildScanCounter, Entry, EntryShapeView, FactRegexCount,
     SplitBranch, SplitPlan, TextRegexAtom, TextRegexCount, TextRegexSource,
 };
 use crate::direct_match::concepts::compiler_trie::types::{
@@ -134,7 +134,9 @@ fn find_child_scan_exact_bit(
 fn find_best_scoped_guards(entries: &[Entry<'_>]) -> BestScopedGuards {
     let mut counts: FxHashMap<ClauseScopedGuards, Count> = FxHashMap::default();
     for entry in entries {
-        if let ActiveShapeIr::Ir(shape_ir) = trie_splits_drain::active_shape_ir(entry)
+        if let EntryShapeView::Node {
+            shape: shape_ir, ..
+        } = entry.view
             && let AtomBitLookup::Bit(bit) =
                 trie_splits_drain::find_atom_bit(shape_ir, entry.atoms_rem, AtomQuery::ScopedGuards)
             && let Some(DagAtom::ScopedGuards(guards)) = shape_ir.atoms.get(usize::from(bit.0))
@@ -161,7 +163,9 @@ fn build_scoped_guards_plan<'a>(
     let mut wildcard = Vec::with_capacity(entries.len());
     let query = AtomQuery::ScopedGuardsExact(best_guards);
     for &entry in entries {
-        if let ActiveShapeIr::Ir(shape_ir) = trie_splits_drain::active_shape_ir(&entry)
+        if let EntryShapeView::Node {
+            shape: shape_ir, ..
+        } = entry.view
             && let AtomBitLookup::Bit(bit) =
                 trie_splits_drain::find_atom_bit(shape_ir, entry.atoms_rem, query)
         {
@@ -224,7 +228,9 @@ fn plan_fact_regex_with_spec<'a>(
     }
     let mut counts: FxHashMap<FactRegexKey<'a>, FactRegexCount<'a>> = FxHashMap::default();
     for entry in entries {
-        if let ActiveShapeIr::Ir(shape_ir) = trie_splits_drain::active_shape_ir(entry)
+        if let EntryShapeView::Node {
+            shape: shape_ir, ..
+        } = entry.view
             && let AtomBitLookup::Bit(bit) =
                 trie_splits_drain::find_atom_bit(shape_ir, entry.atoms_rem, spec.query)
             && let Some(DagAtom::FactRegex {
@@ -255,7 +261,9 @@ fn plan_fact_regex_with_spec<'a>(
     let mut matched = Vec::with_capacity(entries.len());
     let mut wildcard = Vec::with_capacity(entries.len());
     for &entry in entries {
-        if let ActiveShapeIr::Ir(shape_ir) = trie_splits_drain::active_shape_ir(&entry)
+        if let EntryShapeView::Node {
+            shape: shape_ir, ..
+        } = entry.view
             && let AtomBitLookup::Bit(bit) =
                 find_fact_regex_exact_bit(shape_ir, entry.atoms_rem, best_key, spec)
         {
@@ -372,7 +380,9 @@ fn plan_text_regex_with_spec<'a>(
     }
     let mut counts: FxHashMap<RegexKey<'a>, TextRegexCount<'a>> = FxHashMap::default();
     for entry in entries {
-        if let ActiveShapeIr::Ir(shape_ir) = trie_splits_drain::active_shape_ir(entry)
+        if let EntryShapeView::Node {
+            shape: shape_ir, ..
+        } = entry.view
             && let TextRegexAtom::Found { key, source } =
                 find_text_regex_atom(shape_ir, entry.atoms_rem, spec.query)
         {
@@ -399,7 +409,9 @@ fn plan_text_regex_with_spec<'a>(
     let mut matched = Vec::with_capacity(entries.len());
     let mut wildcard = Vec::with_capacity(entries.len());
     for &entry in entries {
-        if let ActiveShapeIr::Ir(shape_ir) = trie_splits_drain::active_shape_ir(&entry)
+        if let EntryShapeView::Node {
+            shape: shape_ir, ..
+        } = entry.view
             && let AtomBitLookup::Bit(bit) =
                 find_text_regex_exact_bit(shape_ir, entry.atoms_rem, best_key, spec)
         {
@@ -529,7 +541,10 @@ fn plan_child_fact_scan_with_spec<'a>(
         seen: FxHashSet::default(),
     };
     for entry in entries {
-        if let ActiveShapeIr::Ir(shape_ir) = trie_splits_drain::active_shape_ir(entry) {
+        if let EntryShapeView::Node {
+            shape: shape_ir, ..
+        } = entry.view
+        {
             count_entry_child_scans(&mut counter, shape_ir, entry.atoms_rem, spec);
         }
     }
@@ -545,7 +560,9 @@ fn plan_child_fact_scan_with_spec<'a>(
     let mut matched = Vec::with_capacity(entries.len());
     let mut wildcard = Vec::with_capacity(entries.len());
     for &entry in entries {
-        if let ActiveShapeIr::Ir(shape_ir) = trie_splits_drain::active_shape_ir(&entry)
+        if let EntryShapeView::Node {
+            shape: shape_ir, ..
+        } = entry.view
             && let AtomBitLookup::Bit(bit) =
                 find_child_scan_exact_bit(shape_ir, entry.atoms_rem, best_key, spec)
         {

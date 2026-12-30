@@ -1,4 +1,3 @@
-# Project-level checks (obligated across the workspace: formatting, cross-crate architecture, dependency policy, merge checks and nightly suites).
 [[tools]]
 id = "cargo-fmt"
 groups = ["no-compile", "lint", "pr"]
@@ -8,7 +7,6 @@ timeout-seconds = 300
 [[tools]]
 id = "tastemaker"
 groups = ["no-compile", "lint", "pr"]
-# Prebuilt `tm` checks the product workspace and every Tastemaker lock in the repository.
 run = ["tm", "check", "--format", "sarif"]
 output = "sarif"
 timeout-seconds = 1800
@@ -20,14 +18,12 @@ timeout-seconds = 1800
 [[tools]]
 id = "cargo-clippy"
 groups = ["clippy"]
-# The merge gate ratchets workspace SARIF alongside strict Clippy on each affected crate.
 run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets --all-features --locked --message-format=json -- --cap-lints warn | uv run --project ../../ci --locked ci lint_code diagnostics | clippy-sarif"]
 output = "sarif"
 timeout-seconds = 3600
 [[tools]]
 id = "sdk-api"
 groups = ["api"]
-# The SDK's public API under [workspace.metadata.api]: what it leaks, what it records and what it breaks; a product that names none passes.
 run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "lint_architecture", "compatibility"]
 timeout-seconds = 3600
 [[tools]]
@@ -146,6 +142,96 @@ groups = ["crate/language", "crate-replay", "check", "pr"]
 target = "crates/languages/providers/interface/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-language"]
 [[tools]]
+id = "parser/clippy"
+groups = ["crate/parser", "crate-clippy", "pr", "pr-clippy"]
+target = "crates/languages/parsers/interface/**"
+run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-ryo-parser"]
+[[tools]]
+id = "parser/test"
+groups = ["crate/parser", "crate-test", "check", "pr", "pr-test"]
+target = "crates/languages/parsers/interface/**"
+run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-parser"]
+[[tools]]
+id = "parser/doc"
+groups = ["crate/parser", "crate-doc", "check", "pr", "pr-test"]
+target = "crates/languages/parsers/interface/**"
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-parser"]
+[[tools]]
+id = "parser-elixir/clippy"
+groups = ["crate/parser-elixir", "crate-clippy", "pr", "pr-clippy"]
+target = "crates/languages/parsers/grammars/elixir/**"
+run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-ryo-parser-elixir"]
+[[tools]]
+id = "parser-elixir/test"
+groups = ["crate/parser-elixir", "crate-test", "check", "pr", "pr-test"]
+target = "crates/languages/parsers/grammars/elixir/**"
+run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-parser-elixir"]
+[[tools]]
+id = "parser-elixir/doc"
+groups = ["crate/parser-elixir", "crate-doc", "check", "pr", "pr-test"]
+target = "crates/languages/parsers/grammars/elixir/**"
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-parser-elixir"]
+[[tools]]
+id = "parser-go/clippy"
+groups = ["crate/parser-go", "crate-clippy", "pr", "pr-clippy"]
+target = "crates/languages/parsers/grammars/go/**"
+run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-ryo-parser-go"]
+[[tools]]
+id = "parser-go/test"
+groups = ["crate/parser-go", "crate-test", "check", "pr", "pr-test"]
+target = "crates/languages/parsers/grammars/go/**"
+run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-parser-go"]
+[[tools]]
+id = "parser-go/doc"
+groups = ["crate/parser-go", "crate-doc", "check", "pr", "pr-test"]
+target = "crates/languages/parsers/grammars/go/**"
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-parser-go"]
+[[tools]]
+id = "parser-haskell/clippy"
+groups = ["crate/parser-haskell", "crate-clippy", "pr", "pr-clippy"]
+target = "crates/languages/parsers/grammars/haskell/**"
+run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-ryo-parser-haskell"]
+[[tools]]
+id = "parser-haskell/test"
+groups = ["crate/parser-haskell", "crate-test", "check", "pr", "pr-test"]
+target = "crates/languages/parsers/grammars/haskell/**"
+run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-parser-haskell"]
+[[tools]]
+id = "parser-haskell/doc"
+groups = ["crate/parser-haskell", "crate-doc", "check", "pr", "pr-test"]
+target = "crates/languages/parsers/grammars/haskell/**"
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-parser-haskell"]
+[[tools]]
+id = "parser-json/clippy"
+groups = ["crate/parser-json", "crate-clippy", "pr", "pr-clippy"]
+target = "crates/languages/parsers/grammars/json/**"
+run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-ryo-parser-json"]
+[[tools]]
+id = "parser-json/test"
+groups = ["crate/parser-json", "crate-test", "check", "pr", "pr-test"]
+target = "crates/languages/parsers/grammars/json/**"
+run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-parser-json"]
+[[tools]]
+id = "parser-json/doc"
+groups = ["crate/parser-json", "crate-doc", "check", "pr", "pr-test"]
+target = "crates/languages/parsers/grammars/json/**"
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-parser-json"]
+[[tools]]
+id = "parser-yaml/clippy"
+groups = ["crate/parser-yaml", "crate-clippy", "pr", "pr-clippy"]
+target = "crates/languages/parsers/grammars/yaml/**"
+run = ["cargo", "clippy", "--locked", "--all-features", "--no-deps", "--all-targets", "-p", "idiomatic-sh-ryo-parser-yaml"]
+[[tools]]
+id = "parser-yaml/test"
+groups = ["crate/parser-yaml", "crate-test", "check", "pr", "pr-test"]
+target = "crates/languages/parsers/grammars/yaml/**"
+run = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail", "-p", "idiomatic-sh-ryo-parser-yaml"]
+[[tools]]
+id = "parser-yaml/doc"
+groups = ["crate/parser-yaml", "crate-doc", "check", "pr", "pr-test"]
+target = "crates/languages/parsers/grammars/yaml/**"
+run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-sh-ryo-parser-yaml"]
+[[tools]]
 id = "engine/clippy"
 groups = ["crate/engine", "crate-clippy", "pr", "pr-clippy"]
 target = "crates/engine/**"
@@ -168,8 +254,6 @@ run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ry
 [[tools]]
 id = "memory-allocation"
 groups = ["crate/engine", "memory", "pr"]
-# Deterministic DHAT heap allocation counters (`total-blocks` and `max-bytes`, zero wall-clock timing noise)
-# across all fifteen isolated `idiomatic-sh-ryo-engine` allocation suites, emitted as Asymptote BMF JSON.
 run = ["bash", "-c", "set -o pipefail; cargo test --locked --package idiomatic-sh-ryo-engine --all-features --test allocations -- --test-threads=1 --nocapture | uv run --project ../../ci --locked ci performance allocations --marker RYO_DHAT_BMF --count 15"]
 output = "bmf"
 tolerance-percent = { total-blocks = 5, max-bytes = 5 }
@@ -538,30 +622,25 @@ id = "exclusive/doc"
 groups = ["crate/exclusive", "crate-doc", "check", "pr", "pr-test"]
 target = "../../tools/perf/instrumentation/adapters/exclusive/**"
 run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-instrumentation-exclusive"]
-# --- project-level gates, benchmarks and nightly suites ---
 [[tools]]
 id = "check-e2e-gate"
 groups = ["pr", "pr-perf", "pr-perf-main", "check"]
-# Exercise the standalone pure-Rust E2E gate runner tests outside the Ryo Cargo workspace.
 run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; cargo test --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --all-targets --offline --target-dir \"${CARGO_TARGET_DIR:-../../target}\""]
 timeout-seconds = 1800
 [[tools]]
 id = "torture-and-edge-gate"
 groups = ["pr", "pr-perf", "pr-perf-main", "benchmarks"]
-# Enforce synthetic adversarial torture shapes, D/M/N/R linearity gates, parallel speedup, warm-cache force-multiplier, and strict pack hygiene.
 run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; target_dir=\"${CARGO_TARGET_DIR:-../../target}\"; cargo build --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir \"$target_dir\"; \"$target_dir/release/e2e-shootout\" torture --skip-real --with-edge-gate --enforce && \"$target_dir/release/e2e-shootout\" pack-hygiene --strict"]
 timeout-seconds = 1800
 [[tools]]
 id = "e2e-bmf-ratchet"
 groups = ["pr", "pr-perf", "pr-perf-main", "benchmarks"]
-# Emit deterministic multi-language Asymptote BMF JSON (nodes_visited, anchor_dispatches, dispatches_per_1k_nodes, alloc_count, alloc_bytes, alloc_bytes_per_source_byte, allocs_per_kb).
 run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; target_dir=\"${CARGO_TARGET_DIR:-../../target}\"; cargo build --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir \"$target_dir\" >&2; \"$target_dir/release/e2e-shootout\" bmf-ratchet"]
 output = "bmf"
 tolerance-percent = { anchor_dispatches = 2, dispatches_per_1k_nodes = 2, alloc_count = 3, alloc_bytes = 3, alloc_bytes_per_source_byte = 3, allocs_per_kb = 3 }
 timeout-seconds = 1800
 [[tools]]
 id = "component-timings"
-# Linux same-runner clocks; runs on main/bench while PRs stay fast with per-crate replays and DHAT allocations.
 groups = ["pr-perf-main", "benchmarks"]
 run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "performance", "timings"]
 timeout-seconds = 7200
@@ -578,7 +657,6 @@ timeout-seconds = 3600
 [[tools]]
 id = "test-bdd"
 groups = ["check", "cross-os", "test-bdd"]
-# The cucumber runners (`tests/bdd.rs`, `harness = false`), which nextest's default filter leaves out.
 run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "acceptance_test", "scenarios"]
 timeout-seconds = 3600
 [[tools]]
@@ -594,26 +672,22 @@ timeout-seconds = 3600
 [[tools]]
 id = "cargo-doc"
 groups = ["check", "linux-check"]
-# The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
 run = ["cargo", "doc", "--workspace", "--no-deps", "--all-features", "--locked"]
 timeout-seconds = 3600
 [[tools]]
 id = "cargo-clippy-default"
 groups = ["clippy-all"]
-# The same, with the default features: code a feature turns off is compiled and linted as a user builds it.
 run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets --locked --message-format=json -- --cap-lints warn | uv run --project ../../ci --locked ci lint_code diagnostics | clippy-sarif"]
 output = "sarif"
 timeout-seconds = 3600
 [[tools]]
 id = "test-default"
 groups = ["workspace-tests", "default-tests", "cross-os", "test-default"]
-# Nextest runs libtest targets. BDD and doctests run in `test-bdd` and `<crate>/doc`.
 run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "unit_test", "defaults"]
 timeout-seconds = 3600
 [[tools]]
 id = "cargo-hack"
 groups = ["hack"]
-# Each package with no features, each feature alone and the default: one of the slowest checks, so CI's.
 run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "lint_code", "targets", "features"]
 timeout-seconds = 3600
 [[tools]]
@@ -624,19 +698,16 @@ timeout-seconds = 3600
 [[tools]]
 id = "coverage"
 groups = ["coverage"]
-# Line coverage, a report with no threshold: the run fails only when a test does.
 run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "coverage", "measurement"]
 timeout-seconds = 3600
 [[tools]]
 id = "cargo-msrv"
 groups = ["msrv"]
-# Read the workspace MSRV from the SDK.
 run = ["cargo", "msrv", "verify", "--path", "crates/edges/sdk", "--output-format", "minimal", "--", "cargo", "check", "--workspace", "--all-targets", "--all-features", "--locked"]
 timeout-seconds = 3600
 [[tools]]
 id = "fresh-resolution"
 groups = ["resolution"]
-# Build each published package with freshly resolved dependencies to catch reliance on the workspace lock.
 run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
 timeout-seconds = 7200
 [[tools]]

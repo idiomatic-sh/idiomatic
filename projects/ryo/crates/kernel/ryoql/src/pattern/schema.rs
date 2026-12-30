@@ -2,8 +2,8 @@
 
 use super::constants::{self as words, Terminal};
 use super::types::{
-    ElementClass, NodeProperty, PatternAxis, PatternError, WrittenClause, WrittenComparison,
-    WrittenExtent, WrittenExtractClause, WrittenExtractColumn, WrittenOrBranches, WrittenPattern,
+    ElementClass, PatternAxis, PatternError, WrittenClause, WrittenComparison, WrittenExtent,
+    WrittenExtractClause, WrittenExtractColumn, WrittenOrBranches, WrittenPattern,
     WrittenSuppression,
 };
 use crate::query_tokens::types::{ByteOffset, WordText};
@@ -172,19 +172,6 @@ pub(in crate::pattern) enum CaptureSeen {
     Absent,
     /// A `capture` property has already been parsed on this shape.
     Present,
-}
-
-impl From<&[NodeProperty]> for CaptureSeen {
-    fn from(properties: &[NodeProperty]) -> Self {
-        if properties
-            .iter()
-            .any(|prop| matches!(prop, NodeProperty::Capture(_)))
-        {
-            Self::Present
-        } else {
-            Self::Absent
-        }
-    }
 }
 
 /// Parsed trailing output attached to one `match` head (`extract`, `emit`, or `exclude`).

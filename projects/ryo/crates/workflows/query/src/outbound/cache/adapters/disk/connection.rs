@@ -11,7 +11,8 @@ use super::types::{
 };
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::types::{
-    CacheByteCount, CacheDomainBounds, CacheKey, CacheLimits, CacheProgramDigest, CachedOutcome,
+    BatchToken, CacheByteCount, CacheDomainBounds, CacheKey, CacheLimits, CacheProgramDigest,
+    CachedOutcome,
 };
 use ryo_language::{ByteSpan, SyntaxAcceptance};
 use ryo_operators::direct_match::schema::DirectHit;
@@ -160,6 +161,24 @@ pub(super) enum ReplayReaderState {
         /// Total diagnostic record count.
         diag_count: RecordCount,
     },
+}
+
+/// Active replay cursor tagged with its owning [`BatchToken`] for batch-scoped cleanup.
+#[derive(Debug)]
+pub(super) struct OwnedReplaySession {
+    /// Batch session that owns this replay cursor.
+    pub(super) owner: BatchToken,
+    /// Pull-based chunked replay cursor state.
+    pub(super) state: ReplayReaderState,
+}
+
+/// Active hit-spill writer tagged with its owning [`BatchToken`] for batch-scoped cleanup.
+#[derive(Debug)]
+pub(super) struct OwnedSpillSession {
+    /// Batch session that owns this temporary spill writer.
+    pub(super) owner: BatchToken,
+    /// Temporary hit-spill file collecting streamed `DirectHit` records.
+    pub(super) spill: StreamedHitsSpill,
 }
 
 /// Passive immutable metadata for one open disk warm-cache batch.

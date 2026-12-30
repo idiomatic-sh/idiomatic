@@ -10,7 +10,7 @@ use crate::direct_match::concepts::compiler_shape::types::{
     CompilerBytes, CompilerStr, FirstByteMask, KindCodeKey, WordSlice,
 };
 use crate::direct_match::concepts::compiler_vm::types::VmReg;
-use crate::direct_match::concepts::program_ir::schema::TokenRootPresence;
+use crate::direct_match::concepts::program_ir::schema::{TokenRootPresence, TokenRootVm};
 use crate::direct_match::concepts::vm_ir::schema::{
     AxisExec, CapturePattern, ClauseFastGate, ClauseId, CompiledRegex, LineExact,
 };
@@ -230,7 +230,14 @@ pub(super) fn extract_clause_discriminator(
     clause: &CompiledClause,
     gate: ClauseFastGate,
 ) -> ClauseDiscriminator<'_> {
-    let mut acc = scan_vm_ops(&clause.vm.ops, VmReg(0));
+    let ops = match &clause.token_root {
+        TokenRootPresence::Token(tr) => match &tr.vm {
+            TokenRootVm::ClauseVm => clause.vm.ops.as_ref(),
+            TokenRootVm::Dedicated(vm) => vm.ops.as_ref(),
+        },
+        TokenRootPresence::NodeOnly => clause.vm.ops.as_ref(),
+    };
+    let mut acc = scan_vm_ops(ops, VmReg(0));
     if let TokenRootPresence::Token(tr) = &clause.token_root {
         acc = merge_regex_list(acc, &tr.root_matches);
     }

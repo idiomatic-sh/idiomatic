@@ -668,8 +668,9 @@ pub(super) const fn map_query_error(err: QueryError) -> RunError {
         | QueryError::CacheLimitExceeded
         | QueryError::CacheCorrupt
         | QueryError::CacheDuplicateKey
-        | QueryError::EncodingOverflow
         | QueryError::CacheLockTimeout => RunError::Cache,
+        QueryError::EncodingOverflow => RunError::EncodingOverflow,
+        QueryError::ProviderContractMismatch => RunError::ProviderContractMismatch,
         QueryError::WorkerPanicked => RunError::WorkerPanicked,
         QueryError::LoaderFailed => RunError::LoaderFailed,
         QueryError::SinkFailed => RunError::SinkFailed,

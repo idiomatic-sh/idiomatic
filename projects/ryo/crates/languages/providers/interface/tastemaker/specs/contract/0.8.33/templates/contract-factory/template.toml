@@ -3,16 +3,20 @@ why = "The walk binds the selected parser, path recognizer and typed relation re
 content = '''
 {% if trait == "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort" and not (present["fills-module"] | default(true)) -%}
 {% if scaffold | default(false) -%}
-//! Bind the selected `SyntaxTreeOutboundPort` adapter into `WalkUseCaseImpl`.
+//! Bind the selected `SyntaxServicePort` and `SyntaxTreeOutboundPort` adapters into `WalkUseCaseImpl`.
 
 use super::use_case::WalkUseCaseImpl;
+use crate::domain::syntax::interface::SyntaxServicePort;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
 
-/// Construct the provider walk use case around `syntax`.
-#[must_use = "the use case owns the bound syntax tree adapter"]
-pub(crate) fn new(syntax: impl SyntaxTreeOutboundPort) -> impl SyntaxTreeProviderServicePort {
-    WalkUseCaseImpl::new(syntax)
+/// Construct the provider walk use case around `syntax` and `tree`.
+#[must_use = "the use case owns the bound syntax and tree adapters"]
+pub(crate) fn new(
+    syntax: impl SyntaxServicePort,
+    tree: impl SyntaxTreeOutboundPort,
+) -> impl SyntaxTreeProviderServicePort {
+    WalkUseCaseImpl::new(syntax, tree)
 }
 {% else -%}
 pub(crate) fn new() -> impl SyntaxTreeProviderServicePort {}

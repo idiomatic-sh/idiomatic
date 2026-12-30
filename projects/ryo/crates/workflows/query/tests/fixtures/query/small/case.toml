@@ -18,6 +18,7 @@ sha256 = "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
 query = "src/inbound/use_cases/query/use_case.rs"
 "query.compile" = "src/application/compile/service.rs"
 "query.batch" = "src/application/batch/service.rs"
+"query.stream_sink" = "src/application/stream_sink/service.rs"
 "query.cache" = "src/outbound/cache/adapters/disk/adapter.rs"
 "query.scheduler" = "src/outbound/scheduler/adapters/scoped_threads/adapter.rs"
 
@@ -25,6 +26,7 @@ query = "src/inbound/use_cases/query/use_case.rs"
 query = 1
 "query.compile" = 1
 "query.batch" = 1
+"query.stream_sink" = 1
 "query.cache" = 1
 "query.scheduler" = 1
 
@@ -32,6 +34,7 @@ query = 1
 query = ["findings"]
 "query.compile" = ["findings"]
 "query.batch" = ["findings"]
+"query.stream_sink" = ["findings"]
 "query.cache" = ["findings"]
 "query.scheduler" = ["findings"]
 
@@ -50,6 +53,12 @@ counts = {}
 [[points]]
 operation = "query.batch"
 point = "query.batch_single"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.stream_sink"
+point = "query.stream_sink"
 calls = 1
 counts = {}
 

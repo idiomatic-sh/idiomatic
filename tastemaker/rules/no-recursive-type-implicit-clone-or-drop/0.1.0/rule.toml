@@ -32,6 +32,7 @@ let pty-anc = axis(from=all-pty-nodes, relation="syntax-child", direction=neares
 let borrowed-ptys = select p.id as pty_id from pty-anc as p join ref-types as r on p.related = r.id;
 let owning-field-ptys = antijoin(left=all-field-ptys, right=borrowed-ptys, left-on=["pty_id"], right-on=["pty_id"]);
 
+let source-files = select id from tree where kind = "source-file";
 let mod-scopes = select id from tree where kind = "source-file" or kind = "module";
 let td-in-mod = axis(from=td-named, relation="syntax-child", direction=nearest-ancestor, domain=mod-scopes);
 let td-scoped = select id, file, name, span, related as mod_id from td-in-mod;
@@ -45,6 +46,7 @@ let type-reach = closure(edges=type-edges, source="src", destination="dst");
 let cyclic-type-ids-raw = select src as id from type-reach where src = dst;
 let cyclic-type-ids = project(from=cyclic-type-ids-raw, columns=["id"]);
 let recursive-types = select t.id as id, t.file as file, t.name as name, t.span as span from td-scoped as t join cyclic-type-ids as c on t.id = c.id;
+let rec-scoped = select t.id as id, t.file as file, t.name as name, t.mod_id as mod_id from td-scoped as t join cyclic-type-ids as c on t.id = c.id;
 
 let derive-paths = select id from "attribute-path" where glob_any(name, "{derive,*::derive}");
 let derive-metas = select e.parent as id from derive-paths as p join "syntax-child" as e on p.id = e.child;
@@ -76,18 +78,92 @@ let drop-exec-nodes = select id from tree where glob_any(kind, "{let-stmt,call-e
 let nonempty-drop-bodies = axis(from=drop-fn-bodies, relation="syntax-child", direction=descendant, domain=drop-exec-nodes);
 let nonempty-drop-impls-raw = select impl_id, file from nonempty-drop-bodies;
 let nonempty-drop-impls = project(from=nonempty-drop-impls-raw, columns=["impl_id", "file"]);
-let drop-self-tys = select d.impl_id as impl_id, d.file as file, e.child as ty from nonempty-drop-impls as d join "syntax-child" as e on d.impl_id = e.parent where e.field = "self-ty";
-let drop-self-ptys = select s.file as file, p.id as pty from drop-self-tys as s join path-types as p on s.ty = p.id;
-let drop-self-paths = select s.file as file, e.child as path from drop-self-ptys as s join "syntax-child" as e on s.pty = e.parent where e.field = "path";
-let drop-self-segs = select s.file as file, e.child as seg from drop-self-paths as s join "syntax-child" as e on s.path = e.parent where e.field = "segment";
-let drop-self-nrs = select s.file as file, e.child as nr from drop-self-segs as s join "syntax-child" as e on s.seg = e.parent where e.field = "name-ref";
-let drop-self-toks = select s.file as file, e.child as tok from drop-self-nrs as s join "syntax-child" as e on s.nr = e.parent;
-let drop-implemented = select s.file as file, t.text as name from drop-self-toks as s join idents as t on s.tok = t.id;
-let dropped-same-file = select r.id as id from recursive-types as r join drop-implemented as d on r.file = d.file and r.name = d.name;
-let rec-pkg = select r.id as id, r.name as name, fp.package as pkg from recursive-types as r join "file-package" as fp on r.file = fp.path;
-let drop-pkg = select d.name as name, fp.package as pkg from drop-implemented as d join "file-package" as fp on d.file = fp.path;
-let dropped-same-pkg = select r.id as id from rec-pkg as r join drop-pkg as d on r.pkg = d.pkg and r.name = d.name;
-let dropped-any = union(left=dropped-same-file, right=dropped-same-pkg);
+let drop-impl-nodes = select impl_id as id, file from nonempty-drop-impls;
+let drop-in-mod = axis(from=drop-impl-nodes, relation="syntax-child", direction=nearest-ancestor, domain=mod-scopes);
+let drop-scoped = select id as impl_id, file, related as mod_id from drop-in-mod;
+let drop-self-tys = select d.impl_id as impl_id, d.file as file, d.mod_id as mod_id, e.child as ty from drop-scoped as d join "syntax-child" as e on d.impl_id = e.parent where e.field = "self-ty";
+let drop-self-ptys = select s.impl_id as impl_id, s.file as file, s.mod_id as mod_id, p.id as pty from drop-self-tys as s join path-types as p on s.ty = p.id;
+let drop-self-paths = select s.impl_id as impl_id, s.file as file, s.mod_id as mod_id, e.child as path from drop-self-ptys as s join "syntax-child" as e on s.pty = e.parent where e.field = "path";
+let drop-self-refs = select s.impl_id as impl_id, s.file as file, s.mod_id as mod_id, r.path as self_path from drop-self-paths as s join refs as r on s.path = r.occurrence;
+
+let dropped-same-mod = select r.id as id from rec-scoped as r join drop-self-refs as d on r.mod_id = d.mod_id where d.self_path = r.name or d.self_path = concat("self::", r.name);
+
+let imports = select file, binding, target from "static-import";
+let drop-self-heads = replace(from=drop-self-refs, text="self_path", pattern="::.*$", replacement="", output="head");
+let drop-self-tails = replace(from=drop-self-heads, text="self_path", pattern="^[^:]+::", replacement="", output="tail");
+let drop-direct-imp = select d.impl_id as impl_id, d.file as file, i.target as resolved from drop-self-tails as d join imports as i on d.file = i.file and d.self_path = i.binding;
+let drop-prefix-imp = select d.impl_id as impl_id, d.file as file, concat(i.target, "::", d.tail) as resolved from drop-self-tails as d join imports as i on d.file = i.file and d.head = i.binding where d.self_path != d.head;
+let drop-imported = union(left=drop-direct-imp, right=drop-prefix-imp);
+let drop-imp-ids = project(from=drop-imported, columns=["impl_id"]);
+let drop-unimp-raw = antijoin(left=drop-self-refs, right=drop-imp-ids, left-on=["impl_id"], right-on=["impl_id"]);
+let drop-unimp = select impl_id, file, self_path as resolved from drop-unimp-raw where starts_with(self_path, "crate::") or starts_with(self_path, "super::") or starts_with(self_path, "self::");
+let drop-resolved = union(left=drop-imported, right=drop-unimp);
+
+let drop-rel1 = replace(from=drop-resolved, text="file", pattern="^(.*/)?src/|[.]rs$", replacement="", output="rel");
+let drop-rel2 = replace(from=drop-rel1, text="rel", pattern="^(lib|main)$|/mod$", replacement="", output="mod_slash");
+let drop-p0 = replace(from=drop-rel2, text="mod_slash", pattern="/", replacement="::", output="p0");
+let drop-p1 = replace(from=drop-p0, text="p0", pattern="(^|::)[^:]+$", replacement="", output="p1");
+let drop-p2 = replace(from=drop-p1, text="p1", pattern="(^|::)[^:]+$", replacement="", output="p2");
+let drop-p3 = replace(from=drop-p2, text="p2", pattern="(^|::)[^:]+$", replacement="", output="p3");
+let drop-p4 = replace(from=drop-p3, text="p3", pattern="(^|::)[^:]+$", replacement="", output="p4");
+
+let drop-crate-raw = select file, resolved from drop-p4 where starts_with(resolved, "crate::");
+let drop-crate = replace(from=drop-crate-raw, text="resolved", pattern="^crate::", replacement="", output="canon");
+let drop-crate-proj = project(from=drop-crate, columns=["file", "canon"]);
+
+let drop-self-raw = select file, p0, resolved from drop-p4 where starts_with(resolved, "self::");
+let drop-self-rest = replace(from=drop-self-raw, text="resolved", pattern="^self::", replacement="", output="rest");
+let drop-self-join = select file, concat(p0, "::", rest) as full from drop-self-rest;
+let drop-self-norm = replace(from=drop-self-join, text="full", pattern="^::", replacement="", output="canon");
+let drop-self-proj = project(from=drop-self-norm, columns=["file", "canon"]);
+
+let drop-s4-raw = select impl_id, file, p4, resolved from drop-p4 where starts_with(resolved, "super::super::super::super::");
+let drop-s4-ids = project(from=drop-s4-raw, columns=["impl_id"]);
+let drop-s4-rest = replace(from=drop-s4-raw, text="resolved", pattern="^super::super::super::super::", replacement="", output="rest");
+let drop-s4-join = select file, concat(p4, "::", rest) as full from drop-s4-rest;
+let drop-s4-norm = replace(from=drop-s4-join, text="full", pattern="^::", replacement="", output="canon");
+let drop-s4-proj = project(from=drop-s4-norm, columns=["file", "canon"]);
+
+let drop-le3 = antijoin(left=drop-p4, right=drop-s4-ids, left-on=["impl_id"], right-on=["impl_id"]);
+let drop-s3-raw = select impl_id, file, p3, resolved from drop-le3 where starts_with(resolved, "super::super::super::");
+let drop-s3-ids = project(from=drop-s3-raw, columns=["impl_id"]);
+let drop-s3-rest = replace(from=drop-s3-raw, text="resolved", pattern="^super::super::super::", replacement="", output="rest");
+let drop-s3-join = select file, concat(p3, "::", rest) as full from drop-s3-rest;
+let drop-s3-norm = replace(from=drop-s3-join, text="full", pattern="^::", replacement="", output="canon");
+let drop-s3-proj = project(from=drop-s3-norm, columns=["file", "canon"]);
+
+let drop-le2 = antijoin(left=drop-le3, right=drop-s3-ids, left-on=["impl_id"], right-on=["impl_id"]);
+let drop-s2-raw = select impl_id, file, p2, resolved from drop-le2 where starts_with(resolved, "super::super::");
+let drop-s2-ids = project(from=drop-s2-raw, columns=["impl_id"]);
+let drop-s2-rest = replace(from=drop-s2-raw, text="resolved", pattern="^super::super::", replacement="", output="rest");
+let drop-s2-join = select file, concat(p2, "::", rest) as full from drop-s2-rest;
+let drop-s2-norm = replace(from=drop-s2-join, text="full", pattern="^::", replacement="", output="canon");
+let drop-s2-proj = project(from=drop-s2-norm, columns=["file", "canon"]);
+
+let drop-le1 = antijoin(left=drop-le2, right=drop-s2-ids, left-on=["impl_id"], right-on=["impl_id"]);
+let drop-s1-raw = select file, p1, resolved from drop-le1 where starts_with(resolved, "super::");
+let drop-s1-rest = replace(from=drop-s1-raw, text="resolved", pattern="^super::", replacement="", output="rest");
+let drop-s1-join = select file, concat(p1, "::", rest) as full from drop-s1-rest;
+let drop-s1-norm = replace(from=drop-s1-join, text="full", pattern="^::", replacement="", output="canon");
+let drop-s1-proj = project(from=drop-s1-norm, columns=["file", "canon"]);
+
+let drop-c1 = union(left=drop-crate-proj, right=drop-self-proj);
+let drop-c2 = union(left=drop-s1-proj, right=drop-s2-proj);
+let drop-c3 = union(left=drop-s3-proj, right=drop-s4-proj);
+let drop-c4 = union(left=drop-c1, right=drop-c2);
+let drop-canon = union(left=drop-c4, right=drop-c3);
+
+let rec-top = select r.id as id, r.file as file, r.name as name from rec-scoped as r join source-files as sf on r.mod_id = sf.id;
+let rec-rel1 = replace(from=rec-top, text="file", pattern="^(.*/)?src/|[.]rs$", replacement="", output="rel");
+let rec-rel2 = replace(from=rec-rel1, text="rel", pattern="^(lib|main)$|/mod$", replacement="", output="mod_slash");
+let rec-mod = replace(from=rec-rel2, text="mod_slash", pattern="/", replacement="::", output="prefix");
+let rec-full = select id, file, concat(prefix, "::", name) as full from rec-mod;
+let rec-canon = replace(from=rec-full, text="full", pattern="^::", replacement="", output="canon");
+
+let rec-pkg = select r.id as id, r.canon as canon, fp.package as pkg from rec-canon as r join "file-package" as fp on r.file = fp.path;
+let drop-pkg = select d.canon as canon, fp.package as pkg from drop-canon as d join "file-package" as fp on d.file = fp.path;
+let dropped-same-pkg = select r.id as id from rec-pkg as r join drop-pkg as d on r.pkg = d.pkg and r.canon = d.canon;
+let dropped-any = union(left=dropped-same-mod, right=dropped-same-pkg);
 
 let missing-drop-raw = antijoin(left=recursive-types, right=dropped-any, left-on=["id"], right-on=["id"]);
 let bad-missing-drop = extend(from=missing-drop-raw, values={"reason": "lacks an explicit iterative `impl Drop` in its defining crate (compiler-generated recursive drop can overflow the stack)"});
@@ -270,4 +346,63 @@ pub struct AstNode {
 '''
 then.findings = [
   { path = "crates/beta/src/ast/types.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "same-name-in-different-module-of-same-crate-or-inline-mod-still-fails"
+scenario = "An `impl Drop` for `crate::bar::types::Node` (or `mod b::Node`) does not satisfy an unrelated `Node` in `crate::foo::types` (or `mod a::Node`) within the same crate, while `super::` relative imports still resolve accurately."
+given.include = ["**/*.rs", "**/Cargo.toml"]
+given.files.'crates/alpha/Cargo.toml' = '''
+[package]
+name = "alpha"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/alpha/src/foo/types.rs' = '''
+pub struct Node {
+    pub children: Vec<Node>,
+}
+'''
+given.files.'crates/alpha/src/bar/types.rs' = '''
+pub struct Node {
+    pub children: Vec<Node>,
+}
+'''
+given.files.'crates/alpha/src/bar/concepts/lifecycle/schema.rs' = '''
+use super::super::super::types::Node;
+
+impl Drop for Node {
+    fn drop(&mut self) {
+        let mut stack = std::mem::take(&mut self.children);
+        while let Some(mut node) = stack.pop() {
+            stack.append(&mut node.children);
+        }
+    }
+}
+'''
+given.files.'crates/alpha/src/inline.rs' = '''
+mod a {
+    pub struct Inner {
+        pub next: Option<Box<Inner>>,
+    }
+}
+
+mod b {
+    pub struct Inner {
+        pub next: Option<Box<Inner>>,
+    }
+
+    impl Drop for Inner {
+        fn drop(&mut self) {
+            let mut cur = self.next.take();
+            while let Some(mut n) = cur {
+                cur = n.next.take();
+            }
+        }
+    }
+}
+'''
+then.findings = [
+  { path = "crates/alpha/src/foo/types.rs", line = 1 },
+  { path = "crates/alpha/src/inline.rs", line = 2 },
 ]

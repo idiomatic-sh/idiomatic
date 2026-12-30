@@ -305,11 +305,6 @@ pub(crate) struct AccessCount(pub(crate) u32);
 #[repr(transparent)]
 pub(crate) struct CsrOffset(pub(crate) u32);
 
-/// Reusable worker-local UTF-8 byte buffer for `BindingTarget` rendering.
-#[derive(Debug)]
-#[repr(transparent)]
-pub(crate) struct RenderBuf(pub(crate) Vec<u8>);
-
 /// Reusable worker-local UTF-8 text buffer for scratch-formatted local facts.
 #[derive(Debug)]
 #[repr(transparent)]

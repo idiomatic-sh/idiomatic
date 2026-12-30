@@ -1,6 +1,6 @@
 //! Application service compiling Stage-1 rule packs and 2-stage multi-file queries.
 
-use super::constants::{MULTI_FILE_DOMAIN, STAGE_ONE_DOMAIN};
+use super::constants::{MULTI_FILE_DOMAIN, PROVIDER_CONTRACT_DOMAIN, STAGE_ONE_DOMAIN};
 use super::errors::CompileError;
 use super::interface::CompileServicePort;
 use super::types::{
@@ -157,6 +157,65 @@ impl Hasher for FingerprintHasher {
         self.push_count(DigestCount(bytes.len()));
         self.hasher.update(bytes);
     }
+
+    fn write_u8(&mut self, value: u8) {
+        self.hasher.update([value]);
+    }
+
+    fn write_u16(&mut self, value: u16) {
+        self.hasher.update(value.to_le_bytes());
+    }
+
+    fn write_u32(&mut self, value: u32) {
+        self.hasher.update(value.to_le_bytes());
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.hasher.update(value.to_le_bytes());
+    }
+
+    fn write_u128(&mut self, value: u128) {
+        self.hasher.update(value.to_le_bytes());
+    }
+
+    fn write_usize(&mut self, value: usize) {
+        self.push_count(DigestCount(value));
+    }
+
+    fn write_i8(&mut self, value: i8) {
+        self.hasher.update(value.to_le_bytes());
+    }
+
+    fn write_i16(&mut self, value: i16) {
+        self.hasher.update(value.to_le_bytes());
+    }
+
+    fn write_i32(&mut self, value: i32) {
+        self.hasher.update(value.to_le_bytes());
+    }
+
+    fn write_i64(&mut self, value: i64) {
+        self.hasher.update(value.to_le_bytes());
+    }
+
+    fn write_i128(&mut self, value: i128) {
+        self.hasher.update(value.to_le_bytes());
+    }
+
+    fn write_isize(&mut self, value: isize) {
+        let fill = if value < 0_isize { 0xFF_u8 } else { 0_u8 };
+        let mut out = [fill; 8];
+        let native = value.to_le_bytes();
+        out[..native.len()].copy_from_slice(&native);
+        self.hasher.update(out);
+    }
+}
+
+/// Derive a deterministic SHA-256 contract digest from `meta`'s identity, vocabulary, and capabilities.
+fn compute_provider_contract(meta: &ProviderCompileMeta) -> DigestBytes {
+    let mut hasher = FingerprintHasher::start(DigestDomain(PROVIDER_CONTRACT_DOMAIN));
+    hasher.push_provider_meta(meta);
+    hasher.finish()
 }
 
 /// Convert `meta` into [`PreparedVocabulary`] for RyoQL planning.
@@ -341,6 +400,8 @@ impl MultiPackAccumulator {
 pub(super) struct CompileService<E: CompileEnv> {
     /// Static provider vocabulary, capabilities, and identity metadata.
     meta: ProviderCompileMeta,
+    /// Deterministic SHA-256 digest of the bound provider's contract computed at construction.
+    contract_digest: DigestBytes,
     /// Injected Stage-1 pattern planner port.
     pattern_plan: E::PatternPlan,
     /// Injected multi-stage query planner port.
@@ -355,7 +416,7 @@ pub(super) struct CompileService<E: CompileEnv> {
 
 impl<E: CompileEnv> CompileService<E> {
     /// Construct [`CompileService`] with static provider metadata, compilers, and instrumentation.
-    pub(super) const fn new(
+    pub(super) fn new(
         meta: ProviderCompileMeta,
         pattern_plan: E::PatternPlan,
         compare_plan: E::ComparePlan,
@@ -363,8 +424,10 @@ impl<E: CompileEnv> CompileService<E> {
         compare: E::Compare,
         instruments: E::Instruments,
     ) -> Self {
+        let contract_digest = compute_provider_contract(&meta);
         Self {
             meta,
+            contract_digest,
             pattern_plan,
             compare_plan,
             compiler,
@@ -424,6 +487,7 @@ impl<E: CompileEnv> CompileService<E> {
         Ok(CompiledStageOneData {
             program,
             fingerprint,
+            provider_contract: self.contract_digest,
             rule_count,
             kind_count,
             kind_names,
@@ -479,10 +543,18 @@ impl<E: CompileEnv> CompileService<E> {
         for plan in &input.match_plans {
             hasher.push_hash(plan);
         }
+        hasher.push_count(DigestCount(input.match_rule_ordinals.len()));
+        for ordinal in &input.match_rule_ordinals {
+            hasher.push_count(DigestCount(ordinal.0));
+        }
         hasher.push_hash(&input.extract_plan);
         hasher.push_count(DigestCount(input.compare_plans.len()));
         for plan in &input.compare_plans {
             hasher.push_hash(plan);
+        }
+        hasher.push_count(DigestCount(input.compare_rule_ordinals.len()));
+        for ordinal in &input.compare_rule_ordinals {
+            hasher.push_count(DigestCount(ordinal.0));
         }
         hasher.push_count(DigestCount(input.expected_hosted.len()));
         for spec in &input.expected_hosted {
@@ -500,6 +572,7 @@ impl<E: CompileEnv> CompileService<E> {
             compare_rule_ordinals: input.compare_rule_ordinals.into_boxed_slice(),
             expected_hosted: input.expected_hosted,
             fingerprint,
+            provider_contract: self.contract_digest,
             extract_clause_count,
             compare_clause_count,
         })
@@ -507,6 +580,9 @@ impl<E: CompileEnv> CompileService<E> {
 }
 
 impl<E: CompileEnv> CompileServicePort for CompileService<E> {
+    fn provider_contract(&self) -> DigestBytes {
+        self.contract_digest
+    }
     fn compile_stage_one(
         &self,
         input: CompileStageOneInput,

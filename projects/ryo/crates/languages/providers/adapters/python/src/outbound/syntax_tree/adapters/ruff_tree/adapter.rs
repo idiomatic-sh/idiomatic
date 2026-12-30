@@ -2,7 +2,7 @@
 
 use super::constants::EMPTY_SOURCE;
 use super::passes::dismantle::GuardedParsedMod;
-use super::passes::reader_dispatch::{self, ResolvedFactBytes};
+use super::passes::reader_dispatch::{self, DirectLocalFactBytes};
 use super::passes::semantic_types::SemanticAnchor;
 use super::passes::storage::{
     RuffFileContext, RuffLexicalInput, RuffLexicalSpec, RuffReaderScratch, RuffTreeInput,
@@ -33,8 +33,8 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
     AbsentNodeMask, BindingNodeFilter, FieldChild, FileSemanticSummary, NodeFacts, NodeLookup,
-    NodeOperator, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxFactBytes,
-    SyntaxFactOwnedBytes, SyntaxToken, TokenKindMasks, TokenSelection,
+    NodeOperator, ScopedDirective, SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken,
+    TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::types::ProviderIdentity;
@@ -429,50 +429,6 @@ impl<'ast, I: Instruments> RuffTreeReader<'ast, I> {
             self.file.source_type,
         )
     }
-    /// Resolve a `with_fact_bytes` query into a `ResolvedFactBytes` carrier before user inspection.
-    #[inline]
-    fn resolve_fact_bytes_carrier(
-        &self,
-        node: PyNode<'ast>,
-        property: SyntaxProperty,
-    ) -> Result<ResolvedFactBytes<'ast>, WalkError> {
-        if property == SyntaxProperty::QualifiedName {
-            if self.may_have_qualified_name(node) == Flag::Lowered {
-                return Ok(ResolvedFactBytes::Absent);
-            }
-            self.ensure_semantic()?;
-            return Ok(reader_dispatch::resolve_qualified_name_bytes(
-                node,
-                &mut self.scratch.borrow_mut(),
-            ));
-        }
-        if reader_facts::is_local_bytes_property(property) == Flag::Raised {
-            return Ok(reader_dispatch::resolve_local_fact_bytes(
-                &self.file,
-                node,
-                property,
-                &mut self.scratch.borrow_mut(),
-            ));
-        }
-        if matches!(
-            property,
-            SyntaxProperty::BindingKind | SyntaxProperty::BindingTarget
-        ) {
-            self.ensure_semantic()?;
-            if property == SyntaxProperty::BindingTarget {
-                self.ensure_binding_targets();
-            }
-            let target = reader_facts::node_target(node, self.file.source_len);
-            let mut scratch = self.scratch.borrow_mut();
-            let occ = scratch.lookup_occ(target);
-            return reader_dispatch::resolve_binding_bytes(property, occ, &mut scratch);
-        }
-        let val = self.fact(node, property)?;
-        Ok(reader_dispatch::value_to_fact_bytes(
-            val,
-            &mut self.scratch.borrow_mut(),
-        ))
-    }
 }
 
 impl<'ast, I: Instruments> SyntaxTreeServicePort for RuffTreeReader<'ast, I> {
@@ -499,22 +455,84 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for RuffTreeReader<'ast, I> {
         node: Self::Node,
         property: SyntaxProperty,
     ) -> Result<SyntaxFactBytes<'_>, WalkError> {
-        match self.resolve_fact_bytes_carrier(node, property)? {
-            ResolvedFactBytes::Absent => Ok(SyntaxFactBytes::Absent),
-            ResolvedFactBytes::Borrowed(b) => Ok(SyntaxFactBytes::Borrowed(b)),
-            ResolvedFactBytes::TextScratch(text) => {
-                let out = SyntaxFactBytes::from(text.0.as_str());
-                self.scratch.borrow_mut().restore_text_scratch(text);
-                Ok(out)
+        match property {
+            SyntaxProperty::QualifiedName => {
+                if self.may_have_qualified_name(node) == Flag::Lowered {
+                    return Ok(SyntaxFactBytes::Absent);
+                }
+                self.ensure_semantic()?;
+                Ok(self
+                    .scratch
+                    .borrow()
+                    .semantic
+                    .qualified_name_fact_bytes(node.ast, node.origin))
             }
-            ResolvedFactBytes::RenderBuf(buf) => {
-                let out = match core::str::from_utf8(&buf.0) {
-                    Ok(text) => SyntaxFactBytes::from(text),
-                    Err(_) => SyntaxFactBytes::Owned(SyntaxFactOwnedBytes(buf.0.as_slice().into())),
-                };
-                self.scratch.borrow_mut().restore_render_buf(buf);
-                Ok(out)
+            SyntaxProperty::StaticName
+            | SyntaxProperty::StringDecoded
+            | SyntaxProperty::NumericDigits
+            | SyntaxProperty::ExpressionKey
+            | SyntaxProperty::ConstantKey
+            | SyntaxProperty::NumericOrder => {
+                match reader_dispatch::direct_local_fact_bytes(&self.file, node, property) {
+                    DirectLocalFactBytes::Resolved(bytes) => Ok(bytes),
+                    DirectLocalFactBytes::NeedsScratch => {
+                        Ok(reader_dispatch::format_local_fact_bytes(
+                            &self.file,
+                            node,
+                            property,
+                            &mut self.scratch.borrow_mut(),
+                        ))
+                    }
+                }
             }
+            SyntaxProperty::BindingKind => {
+                self.ensure_semantic()?;
+                let target = reader_facts::node_target(node, self.file.source_len);
+                let occ = self.scratch.borrow_mut().lookup_occ(target);
+                Ok(reader_dispatch::resolve_binding_kind_fact_bytes(
+                    occ,
+                    &self.scratch.borrow(),
+                ))
+            }
+            SyntaxProperty::BindingTarget => {
+                self.ensure_semantic()?;
+                self.ensure_binding_targets();
+                let target = reader_facts::node_target(node, self.file.source_len);
+                let occ = self.scratch.borrow_mut().lookup_occ(target);
+                reader_dispatch::resolve_binding_target_fact_bytes(occ, &self.scratch.borrow())
+            }
+            SyntaxProperty::StringRaw
+            | SyntaxProperty::StringEscaped
+            | SyntaxProperty::NumericValue
+            | SyntaxProperty::NumericFloat
+            | SyntaxProperty::NumericRadix
+            | SyntaxProperty::ExpressionPure
+            | SyntaxProperty::BindingId
+            | SyntaxProperty::BindingState
+            | SyntaxProperty::BindingAccess
+            | SyntaxProperty::BindingReads
+            | SyntaxProperty::BindingValueReads
+            | SyntaxProperty::BindingDepth
+            | SyntaxProperty::BindingWrites
+            | SyntaxProperty::BindingDeclaration
+            | SyntaxProperty::ScopeId => Ok(SyntaxFactBytes::Absent),
+            SyntaxProperty::NumericSuffix
+            | SyntaxProperty::NumericExact
+            | SyntaxProperty::RangeStart
+            | SyntaxProperty::RangeEnd
+            | SyntaxProperty::DecorationTarget
+            | SyntaxProperty::DecorationArguments
+            | SyntaxProperty::DecorationItem
+            | SyntaxProperty::FlowReachable
+            | SyntaxProperty::FlowImplicitReturn
+            | SyntaxProperty::FlowPath
+            | SyntaxProperty::PatternStatus
+            | SyntaxProperty::PatternFlags
+            | SyntaxProperty::PatternCharacter
+            | SyntaxProperty::PatternClass
+            | SyntaxProperty::PatternReference
+            | SyntaxProperty::PatternSequence
+            | SyntaxProperty::PatternIssue => Err(WalkError::Unsupported),
         }
     }
 

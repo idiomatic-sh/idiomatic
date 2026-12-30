@@ -4,8 +4,8 @@ use super::constants::{MULTI_VALUED_FIELDS, PROVIDER_IDENTITY};
 use super::passes::bindings::BindingEvent;
 use super::passes::traversal::{ChildVisit, ChildVisitInput, RaTreePoint};
 use super::passes::walk_helpers::{
-    self, AnchorTarget, AnchorTrail, DecisionOutcome, FastFactBytes, LocateStep, RaWalkEvent,
-    RaWalkStack, TrailBase,
+    self, AnchorTarget, AnchorTrail, DecisionOutcome, LocateStep, RaWalkEvent, RaWalkStack,
+    TrailBase,
 };
 use super::passes::walk_open::{self, ChildAction, ParsedRoot, ValidatedOpen};
 use super::passes::{bindings, comments, directives, traversal};
@@ -613,17 +613,14 @@ where
         node: Self::Node,
         property: SyntaxProperty,
     ) -> Result<SyntaxFactBytes<'_>, WalkError> {
-        match walk_helpers::fast_fact_bytes(self.root, self.bom, &self.qualified, node, property) {
-            FastFactBytes::Borrowed(t) => {
-                return Ok(SyntaxFactBytes::Borrowed(t.0.as_bytes().into()));
-            }
-            FastFactBytes::Owned(text) => return Ok(SyntaxFactBytes::from(text.0.as_ref())),
-            FastFactBytes::Absent => return Ok(SyntaxFactBytes::Absent),
-            FastFactBytes::QueryFact => {}
+        if property == SyntaxProperty::BindingKind {
+            return Ok(walk_helpers::binding_kind_fact_bytes(
+                self.ensure_bindings()
+                    .scope
+                    .query(traversal::node_span(node, self.bom), property),
+            ));
         }
-        Ok(walk_open::syntax_value_fact_bytes(
-            self.fact(node, property)?,
-        ))
+        walk_helpers::resolve_fact_bytes(self.root, self.bom, &self.qualified, node, property)
     }
     #[inline]
     fn is_leaf(&self, node: Self::Node) -> Flag {

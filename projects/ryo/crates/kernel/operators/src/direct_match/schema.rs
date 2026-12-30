@@ -385,7 +385,7 @@ pub struct DagCoverageSummary {
     /// Leaf entries remaining on full VM `Matcher` dispatch.
     pub matcher_leaf_entries: Count,
     /// Deduplicated node-only leaf stop sites whose first unabsorbed opcode is `DagRequired`.
-    pub unfused_dag_required: Box<[UnfusedDagOp]>,
+    pub unfused_dag_required: Arc<[UnfusedDagOp]>,
 }
 
 /// One high-fanout AST/token anchor kind in a compiled pack.
@@ -537,23 +537,23 @@ pub struct ProgramProfile {
     /// Fact-reading conditions remaining post-structural in `evaluator`.
     pub unpushed_fact_predicates: Count,
     /// Highest-fanout anchor kinds sorted descending by clause count.
-    pub high_fanout_kinds: Box<[KindFanout]>,
+    pub high_fanout_kinds: Arc<[KindFanout]>,
     /// Owner rule and local index for every flat compiled clause.
-    pub clause_owners: Box<[ClauseOwner]>,
+    pub clause_owners: Arc<[ClauseOwner]>,
     /// Rules with at least one unscreened clause.
-    pub unscreened_rules: Box<[RuleOrdinal]>,
+    pub unscreened_rules: Arc<[RuleOrdinal]>,
     /// Rules with at least one token-root clause.
-    pub token_root_rules: Box<[RuleOrdinal]>,
+    pub token_root_rules: Arc<[RuleOrdinal]>,
     /// Rules with at least one unkeyed sibling edge.
-    pub unkeyed_sibling_rules: Box<[RuleOrdinal]>,
+    pub unkeyed_sibling_rules: Arc<[RuleOrdinal]>,
     /// Rules with at least one descendant edge.
-    pub descendant_rules: Box<[RuleOrdinal]>,
+    pub descendant_rules: Arc<[RuleOrdinal]>,
     /// Rules requiring CFG analysis.
-    pub cfg_rules: Box<[RuleOrdinal]>,
+    pub cfg_rules: Arc<[RuleOrdinal]>,
     /// Per-rule static RyoQL profiles.
-    pub rule_profiles: Box<[PlanProfile]>,
+    pub rule_profiles: Arc<[PlanProfile]>,
     /// Top shared `(root_kind, first_step)` groups with `clause_count >= 2` sorted descending.
-    pub shared_prefix_groups: Box<[SharedPrefixGroup]>,
+    pub shared_prefix_groups: Arc<[SharedPrefixGroup]>,
     /// Static compile-time pre-parse screening coverage, compiled lane/chunk counts, and pruning ROI.
     pub screen_summary: ScreenSummary,
     /// Compile-time `DecisionDag` fusion coverage audit and any unfused `DagRequired` op stop sites.

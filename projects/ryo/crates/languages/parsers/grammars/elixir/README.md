@@ -14,19 +14,14 @@ Standalone, zero-Ryo-kernel-dependency pure-Rust strictly iterative O(1)-call-st
 ## Usage Example
 
 ```rust
-use ryo_parser::{
-    NodeIndex, ParserServicePort as _, ParserSessionServicePort as _, ParserSource,
-    ParserStorageServicePort as _,
-};
-use ryo_parser_elixir::{ElixirNodeKind, ElixirParser, ElixirParserSession};
+use ryo_parser::{NodeIndex, ParserSource};
+use ryo_parser_elixir::{ElixirNodeKind, ElixirParserStorage};
 
-let parser = ElixirParser;
-let mut storage = parser.storage();
+let mut storage = ElixirParserStorage::empty();
 let source = ParserSource::from("defmodule Demo do\n  def add(a, b), do: a + b\nend\n");
 
 {
-    let mut session = ElixirParserSession::from((&parser, &mut storage));
-    let parsed = session.parse(source).expect("valid Elixir parses");
+    let parsed = storage.parse(source).expect("valid Elixir parses");
     let root = parsed.tree.root().expect("non-empty flat tree");
     assert_eq!(root.kind(), ElixirNodeKind::Source);
     assert_eq!(parsed.tree.get_node(NodeIndex::ROOT), Ok(root));

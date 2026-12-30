@@ -58,23 +58,6 @@ pub(in super::super) fn root_node<'ast>(
     }
 }
 
-/// Whether `property` is a node-local byte-inspectable fact.
-#[inline]
-pub(in super::super) const fn is_local_bytes_property(property: SyntaxProperty) -> Flag {
-    if matches!(
-        property,
-        SyntaxProperty::StaticName
-            | SyntaxProperty::StringDecoded
-            | SyntaxProperty::NumericDigits
-            | SyntaxProperty::ExpressionKey
-            | SyntaxProperty::ConstantKey
-    ) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
 /// Whether `property` is answered directly from `PySemantic::query_occ`.
 #[inline]
 pub(in super::super) const fn is_semantic_occ_property(property: SyntaxProperty) -> Flag {

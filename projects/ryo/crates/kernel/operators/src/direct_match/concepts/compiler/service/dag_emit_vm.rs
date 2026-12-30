@@ -19,12 +19,10 @@ use crate::direct_match::concepts::compiler_vm::constants::{
 };
 use crate::direct_match::concepts::compiler_vm::schema::{
     ClauseLeafPlan, CompiledNodeClause, DagTableCatalog, EmittedPackIr, LeafOverrideEntry,
-    LeafPatchAcc, LeafPatchCounts, PreparedLeafOverrides, ResumePlanSpec, SlotNodeBind,
+    LeafPatchAcc, LeafPatchCounts, PreparedLeafPatch, ResumePlanSpec, SlotNodeBind,
     VmCompileConfig,
 };
-use crate::direct_match::concepts::compiler_vm::types::{
-    ClauseOrigin, DenseNodeIdx, EntryOverride, InternedId, PlanTableId,
-};
+use crate::direct_match::concepts::compiler_vm::types::{DenseNodeIdx, InternedId, PlanTableId};
 use crate::direct_match::concepts::vm_ir::schema::{ClauseFastGate, SlotTarget};
 use crate::direct_match::concepts::vm_ops::schema::VmOp;
 use crate::direct_match::concepts::vm_trie::schema::{
@@ -37,6 +35,7 @@ use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Count, Flag};
 use std::mem;
+use std::sync::Arc;
 
 /// Construct an empty [`LeafPatchAcc`] with initialized deduplicating tables and scratch buffers.
 fn new_leaf_patch_acc() -> LeafPatchAcc {
@@ -203,7 +202,7 @@ pub(super) fn patch_direct_entry(
     stream_fields: FieldNodeMask,
     field_bindings: &[FieldBindNode],
     acc: &mut LeafPatchAcc,
-) -> EntryOverride {
+) -> Result<LeafOverride, DirectCompileError> {
     acc.direct_binds_buf.clear();
     if acc.direct_binds_buf.capacity() > MAX_IR_NODES {
         acc.direct_binds_buf.shrink_to(MAX_IR_NODES);
@@ -212,7 +211,7 @@ pub(super) fn patch_direct_entry(
     for &bind in binds {
         let trail_idx = resolve_node_trail(field_bindings, entry.field_bind_head, bind.node_idx);
         if trail_idx == NO_TRAIL_SLOT {
-            return EntryOverride::None;
+            return Err(DirectCompileError::InvalidCapture);
         }
         if trail_idx.0 > 0 {
             captures_child = Flag::Raised;
@@ -227,10 +226,10 @@ pub(super) fn patch_direct_entry(
         captures_child,
     };
     let InternedId::Id(plan_id) = intern_direct_plan(&mut acc.catalog, direct_plan) else {
-        return EntryOverride::None;
+        return Err(DirectCompileError::VmCapacityExceeded);
     };
     collect_leaf_stream_field_tries(field_bindings, entry.field_bind_head, stream_fields, acc);
-    EntryOverride::Override(LeafOverride::Direct(plan_id.0))
+    Ok(LeafOverride::Direct(plan_id.0))
 }
 
 /// Resolve and intern a single `ClauseLeafPlan::Resume` entry at one leaf.
@@ -239,7 +238,7 @@ pub(super) fn patch_resume_entry(
     plan: &ResumePlanSpec,
     field_bindings: &[FieldBindNode],
     acc: &mut LeafPatchAcc,
-) -> EntryOverride {
+) -> Result<LeafOverride, DirectCompileError> {
     acc.trail_indices_buf.clear();
     if acc.trail_indices_buf.capacity() > MAX_DAG_RESUME_NODES {
         acc.trail_indices_buf.shrink_to(MAX_DAG_RESUME_NODES);
@@ -260,11 +259,11 @@ pub(super) fn patch_resume_entry(
     for &bind in &plan.regs {
         let trail_idx = resolve_node_trail(field_bindings, entry.field_bind_head, bind.node_idx);
         if trail_idx == NO_TRAIL_SLOT {
-            return EntryOverride::None;
+            return Err(DirectCompileError::InvalidCapture);
         }
         let dense = assign_dense_trail(acc, trail_idx);
         if dense == NO_DENSE_NODE {
-            return EntryOverride::None;
+            return Err(DirectCompileError::VmCapacityExceeded);
         }
         acc.reg_binds_buf.push(DagRegBind {
             reg: bind.reg.0,
@@ -274,11 +273,11 @@ pub(super) fn patch_resume_entry(
     for &bind in &plan.slots {
         let trail_idx = resolve_node_trail(field_bindings, entry.field_bind_head, bind.node_idx);
         if trail_idx == NO_TRAIL_SLOT {
-            return EntryOverride::None;
+            return Err(DirectCompileError::InvalidCapture);
         }
         let dense = assign_dense_trail(acc, trail_idx);
         if dense == NO_DENSE_NODE {
-            return EntryOverride::None;
+            return Err(DirectCompileError::VmCapacityExceeded);
         }
         acc.slot_binds_buf.push(DagSlotBind {
             slot: bind.slot.0,
@@ -288,11 +287,11 @@ pub(super) fn patch_resume_entry(
     for &node_idx in &plan.ancs {
         let trail_idx = resolve_node_trail(field_bindings, entry.field_bind_head, node_idx);
         if trail_idx == NO_TRAIL_SLOT {
-            return EntryOverride::None;
+            return Err(DirectCompileError::InvalidCapture);
         }
         let dense = assign_dense_trail(acc, trail_idx);
         if dense == NO_DENSE_NODE {
-            return EntryOverride::None;
+            return Err(DirectCompileError::VmCapacityExceeded);
         }
         acc.anc_nodes_buf.push(dense);
     }
@@ -306,7 +305,7 @@ pub(super) fn patch_resume_entry(
         streams_child: plan.streams_child,
     };
     let InternedId::Id(spec_id) = intern_resume_spec(&mut acc.catalog, spec) else {
-        return EntryOverride::None;
+        return Err(DirectCompileError::VmCapacityExceeded);
     };
     collect_leaf_stream_field_tries(
         field_bindings,
@@ -314,126 +313,130 @@ pub(super) fn patch_resume_entry(
         plan.stream_fields,
         acc,
     );
-    EntryOverride::Override(LeafOverride::Resume(spec_id.0))
+    Ok(LeafOverride::Resume(spec_id.0))
 }
 
-/// Patch all entries of one leaf record into `acc.current_overrides`, returning prepared override metadata.
+/// Patch all entries of one leaf record into `acc.current_overrides`, failing loudly on invalid bindings.
 pub(super) fn build_and_prepare_leaf_overrides(
     entries: &[LeafEntryBinding],
     leaf_plans: &[ClauseLeafPlan],
     field_bindings: &[FieldBindNode],
     acc: &mut LeafPatchAcc,
-) -> PreparedLeafOverrides {
+) -> Result<(), DirectCompileError> {
     acc.current_overrides.clear();
     if acc.current_overrides.capacity() > MAX_IR_NODES {
         acc.current_overrides.shrink_to(MAX_IR_NODES);
     }
     for &entry in entries {
         let Some(plan) = leaf_plans.get(usize::from(entry.cid.0)) else {
-            continue;
+            return Err(DirectCompileError::InvalidCapture);
         };
         match plan {
-            ClauseLeafPlan::VmTail { origin } => {
-                if *origin == ClauseOrigin::NodeOnly {
-                    acc.counts.matcher.0 += 1;
-                }
+            ClauseLeafPlan::VmTail => {
+                acc.counts.matcher.0 += 1;
             }
             ClauseLeafPlan::Direct {
                 binds,
                 stream_fields,
             } => {
-                if let EntryOverride::Override(leaf_override) =
-                    patch_direct_entry(entry, binds, *stream_fields, field_bindings, acc)
-                {
-                    acc.counts.direct.0 += 1;
-                    acc.current_overrides.push(LeafOverrideEntry {
-                        cid: entry.cid,
-                        leaf_override,
-                    });
-                }
+                let leaf_override =
+                    patch_direct_entry(entry, binds, *stream_fields, field_bindings, acc)?;
+                acc.counts.direct.0 += 1;
+                acc.current_overrides.push(LeafOverrideEntry {
+                    cid: entry.cid,
+                    leaf_override,
+                });
             }
             ClauseLeafPlan::Resume(spec) => {
-                if let EntryOverride::Override(leaf_override) =
-                    patch_resume_entry(entry, spec, field_bindings, acc)
-                {
-                    acc.counts.resume.0 += 1;
-                    acc.current_overrides.push(LeafOverrideEntry {
-                        cid: entry.cid,
-                        leaf_override,
-                    });
-                }
+                let leaf_override = patch_resume_entry(entry, spec, field_bindings, acc)?;
+                acc.counts.resume.0 += 1;
+                acc.current_overrides.push(LeafOverrideEntry {
+                    cid: entry.cid,
+                    leaf_override,
+                });
             }
         }
     }
-    let first = match acc.current_overrides.first() {
-        Some(entry) => EntryOverride::Override(entry.leaf_override),
-        None => EntryOverride::None,
-    };
-    PreparedLeafOverrides {
-        first,
-        start: Count(acc.leaf_overrides.len()),
-        len: Count(acc.current_overrides.len()),
-    }
+    Ok(())
 }
 
 /// Patch one `TrieNode::SingleLeaf` or `TrieNode::Leaf` using prepared override metadata.
 pub(super) fn patch_trie_leaf_node(
     node: &mut TrieNode,
     fast_gates: &[ClauseFastGate],
-    prepared: PreparedLeafOverrides,
-) {
-    match node {
-        TrieNode::SingleLeaf {
-            cid,
-            word,
-            bit,
-            gate,
-        } => {
-            let fg = match fast_gates.get(usize::from(*cid)) {
-                Some(&found) => found,
-                None => *gate,
+    patch: PreparedLeafPatch,
+) -> Result<(), DirectCompileError> {
+    match (node, patch) {
+        (
+            node @ TrieNode::SingleLeaf { .. },
+            PreparedLeafPatch::Single(LeafOverride::Direct(plan_id)),
+        ) => {
+            let TrieNode::SingleLeaf {
+                cid,
+                word,
+                bit,
+                gate,
+            } = *node
+            else {
+                return Err(DirectCompileError::InvalidCapture);
             };
-            match prepared.first {
-                EntryOverride::Override(LeafOverride::Direct(plan_id)) => {
-                    *node = TrieNode::DirectLeaf(DirectLeafData {
-                        cid: *cid,
-                        word: *word,
-                        bit: *bit,
-                        gate: fg,
-                        plan_id,
-                    });
-                }
-                EntryOverride::Override(LeafOverride::Resume(spec_id)) => {
-                    *node = TrieNode::ResumeLeaf(ResumeLeafData {
-                        cid: *cid,
-                        word: *word,
-                        bit: *bit,
-                        gate: fg,
-                        spec_id,
-                    });
-                }
-                EntryOverride::None => {
-                    *gate = fg;
-                }
-            }
+            let fg = match fast_gates.get(usize::from(cid)) {
+                Some(&found) => found,
+                None => gate,
+            };
+            *node = TrieNode::DirectLeaf(DirectLeafData {
+                cid,
+                word,
+                bit,
+                gate: fg,
+                plan_id,
+            });
+            Ok(())
         }
-        TrieNode::Leaf(multi) => {
-            if let (Ok(start), Ok(len)) = (
-                u32::try_from(prepared.start.0),
-                u16::try_from(prepared.len.0),
-            ) {
-                multi.overrides_start = start;
-                multi.overrides_len = len;
-            }
+        (
+            node @ TrieNode::SingleLeaf { .. },
+            PreparedLeafPatch::Single(LeafOverride::Resume(spec_id)),
+        ) => {
+            let TrieNode::SingleLeaf {
+                cid,
+                word,
+                bit,
+                gate,
+            } = *node
+            else {
+                return Err(DirectCompileError::InvalidCapture);
+            };
+            let fg = match fast_gates.get(usize::from(cid)) {
+                Some(&found) => found,
+                None => gate,
+            };
+            *node = TrieNode::ResumeLeaf(ResumeLeafData {
+                cid,
+                word,
+                bit,
+                gate: fg,
+                spec_id,
+            });
+            Ok(())
         }
-        TrieNode::DirectLeaf(_)
-        | TrieNode::ResumeLeaf(_)
-        | TrieNode::Split { .. }
-        | TrieNode::Field { .. }
-        | TrieNode::ChildKind { .. }
-        | TrieNode::ChildFactScan(_)
-        | TrieNode::Parent { .. }
-        | TrieNode::ResetToRoot { .. } => {}
+        (TrieNode::Leaf(multi), PreparedLeafPatch::Multi { start, len }) => {
+            multi.overrides_start = start;
+            multi.overrides_len = len;
+            Ok(())
+        }
+        (
+            TrieNode::SingleLeaf { .. }
+            | TrieNode::Leaf(_)
+            | TrieNode::DirectLeaf(_)
+            | TrieNode::ResumeLeaf(_)
+            | TrieNode::Split { .. }
+            | TrieNode::Field { .. }
+            | TrieNode::ChildKind { .. }
+            | TrieNode::ChildFactScan(_)
+            | TrieNode::Parent { .. }
+            | TrieNode::ResetToRoot { .. },
+            PreparedLeafPatch::Single(_) | PreparedLeafPatch::Multi { .. },
+        ) => Err(DirectCompileError::InvalidCapture),
     }
 }
 
@@ -486,7 +489,7 @@ fn plan_binds_slot0_only_on_root(plan: &ClauseLeafPlan, vm_ops: &[VmOp]) -> Flag
                 }
             }
         }
-        ClauseLeafPlan::VmTail { .. } => {}
+        ClauseLeafPlan::VmTail => {}
     }
     for op in vm_ops {
         if let VmOp::CaptureWhole { reg, slot } = op
@@ -519,42 +522,48 @@ pub(super) fn patch_built_trie_leaves(
     built: &mut BuiltTries,
     leaf_plans: &[ClauseLeafPlan],
     fast_gates: &[ClauseFastGate],
-) -> LeafPatchAcc {
+) -> Result<LeafPatchAcc, DirectCompileError> {
     let mut acc = new_leaf_patch_acc();
     let leaf_bindings = mem::take(&mut built.leaf_bindings);
     for record in &leaf_bindings {
         let Ok(arena_idx) = usize::try_from(record.leaf_id.0) else {
-            continue;
+            return Err(DirectCompileError::InvalidCapture);
         };
-        let prepared = build_and_prepare_leaf_overrides(
+        build_and_prepare_leaf_overrides(
             &record.entries,
             leaf_plans,
             &built.field_bindings,
             &mut acc,
-        );
-        if prepared.len.0 == 0 {
+        )?;
+        if acc.current_overrides.is_empty() {
             continue;
         }
-        let is_multi = matches!(built.arena.get(arena_idx), Some(TrieNode::Leaf(_)));
-        let final_prepared = if is_multi {
-            dag_emit_vm_tables::commit_multi_leaf_overrides(&mut acc)
-        } else {
-            prepared
+        let patch = match built.arena.get(arena_idx) {
+            Some(TrieNode::Leaf(_)) => dag_emit_vm_tables::commit_multi_leaf_overrides(&mut acc)?,
+            Some(TrieNode::SingleLeaf { .. }) => match acc.current_overrides.as_slice() {
+                [only] => PreparedLeafPatch::Single(only.leaf_override),
+                _ => return Err(DirectCompileError::InvalidCapture),
+            },
+            _ => return Err(DirectCompileError::InvalidCapture),
         };
-        if let Some(node) = built.arena.get_mut(arena_idx) {
-            patch_trie_leaf_node(node, fast_gates, final_prepared);
-        }
+        let Some(node) = built.arena.get_mut(arena_idx) else {
+            return Err(DirectCompileError::InvalidCapture);
+        };
+        patch_trie_leaf_node(node, fast_gates, patch)?;
     }
     for field_idx in mem::take(&mut acc.stream_field_nodes) {
-        if let Ok(idx) = usize::try_from(field_idx.0)
-            && let Some(TrieNode::Field {
-                stream_children, ..
-            }) = built.arena.get_mut(idx)
-        {
-            *stream_children = Flag::Raised;
-        }
+        let Ok(idx) = usize::try_from(field_idx.0) else {
+            return Err(DirectCompileError::InvalidCapture);
+        };
+        let Some(TrieNode::Field {
+            stream_children, ..
+        }) = built.arena.get_mut(idx)
+        else {
+            return Err(DirectCompileError::InvalidCapture);
+        };
+        *stream_children = Flag::Raised;
     }
-    acc
+    Ok(acc)
 }
 
 /// Emit `VmTail` bytecode directly from [`ClauseIr`] and patch `DirectLeaf`/`ResumeLeaf` onto `built`.
@@ -584,7 +593,7 @@ pub(super) fn emit_vm_tails_and_patch_leaves(
                 clauses.push(draft.clause);
                 leaf_plans.push(plan);
             }
-            ClauseIr::Passthrough {
+            ClauseIr::NonDag {
                 live_slots,
                 tuple_checks,
                 owner_dep_slots,
@@ -604,14 +613,12 @@ pub(super) fn emit_vm_tails_and_patch_leaves(
                 draft.clause.vm = vm_prog;
                 draft.clause.root_needles = mem::take(&mut draft.root.required_needles);
                 clauses.push(draft.clause);
-                leaf_plans.push(ClauseLeafPlan::VmTail {
-                    origin: ClauseOrigin::Passthrough,
-                });
+                leaf_plans.push(ClauseLeafPlan::VmTail);
             }
         }
     }
 
-    let acc = patch_built_trie_leaves(built, &leaf_plans, fast_gates);
+    let acc = patch_built_trie_leaves(built, &leaf_plans, fast_gates)?;
     let slot0_only_on_root: Box<[Flag]> = leaf_plans
         .iter()
         .zip(&clauses)
@@ -629,7 +636,7 @@ pub(super) fn emit_vm_tails_and_patch_leaves(
             direct_leaf_entries: acc.counts.direct,
             resume_leaf_entries: acc.counts.resume,
             matcher_leaf_entries: acc.counts.matcher,
-            unfused_dag_required: Box::new([]),
+            unfused_dag_required: Arc::from([]),
         },
     })
 }

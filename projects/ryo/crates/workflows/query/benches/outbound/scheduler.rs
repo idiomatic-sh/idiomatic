@@ -33,7 +33,7 @@ impl<I: Instruments, W: QueryUseCase + 'static> ReplayCase<I, W> for SchedulerRe
             }],
             recording: ProfileRecording::Off,
         }) {
-            Ok(report) => report.files.len(),
+            Ok(report) => report.files.iter().map(|file| file.hits.len()).sum(),
             Err(_) => 0_usize,
         }
     }

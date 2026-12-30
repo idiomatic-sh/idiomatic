@@ -6,17 +6,7 @@ use crate::resources::query::run::types::{
     BatchBytes, BatchPath, CompiledQuery, ProfileRecording, ProgramFingerprintDigest, RunRequest,
     SdkRuleCount, SourceFile,
 };
-use instrumentation::Off;
-use ryo_language::{
-    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
-    SyntaxPropertyMask,
-};
-use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
-use ryo_operators::direct_match::schema::DirectProgram;
-use ryo_query::inbound::use_cases::query::types::{
-    CacheIdentityDomain, CompiledPack, KindCount, PackRuleCount, ProgramFingerprint, QueryRequest,
-};
+use ryo_query::inbound::use_cases::query::types::QueryRequest;
 
 /// Wire input type tested by `CASES`.
 type Input = RunRequest;
@@ -47,40 +37,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn empty_direct_program() -> DirectProgram {
-    let compiler = ryo_operators::direct_match::concepts::compiler::factory::new(Off);
-    let caps = ProviderCapabilities {
-        supported_properties: SyntaxPropertyMask::EMPTY,
-        token_properties: SyntaxPropertyMask::EMPTY,
-        static_name_raw_bytes: RawNameNormalization::Normalized,
-        string_decoded_source: StringDecodedSource::LocalSpan,
-        escape_introducers: EscapeIntroducers::Backslash,
-        binding_target_source: BindingTargetSource::Verbatim,
-        scoped_directives: DirectiveSupport::Unsupported,
-        binding_root_axis: BindingRootSupport::Unsupported,
-        multi_valued_fields: MultiValuedFields::EMPTY,
-    };
-    match compiler.compile_with_capabilities(&[], caps, &[]) {
-        Ok(program) => program,
-        Err(err) => panic!("empty direct program failed: {err}"),
-    }
-}
-
 /// Build an empty compiled Stage-1 query fixture.
 fn empty_compiled_query() -> CompiledQuery {
-    let program = empty_direct_program();
-    let compiled_profile = program.profile.clone();
+    let pack = super::super::entry_test::compile_empty_pack();
+    let compiled_fingerprint = ProgramFingerprintDigest(pack.fingerprint.0);
+    let compiled_profile = pack.program.profile.clone();
     CompiledQuery {
-        compiled_pack: CompiledPack {
-            program,
-            fingerprint: ProgramFingerprint([0_u8; 32]),
-            domain: CacheIdentityDomain {
-                rule_count: PackRuleCount(0_usize),
-                kind_count: KindCount(0_usize),
-            },
-            kind_names: Box::from([]),
-        },
-        compiled_fingerprint: ProgramFingerprintDigest([0_u8; 32]),
+        compiled_pack: pack,
+        compiled_fingerprint,
         compiled_rule_count: SdkRuleCount(0_usize),
         compiled_kind_names: Vec::new(),
         compiled_profile,

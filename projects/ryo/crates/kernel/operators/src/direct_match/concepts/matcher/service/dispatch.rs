@@ -7,7 +7,9 @@ use super::super::types::{Cand, TokenRootAnchor, VmMatchTarget, VmRun};
 use super::{MatcherSessionService, OpStep, checks, local};
 use crate::direct_match::concepts::decision_dag::interface::DagResumeHit;
 use crate::direct_match::concepts::matched_hits::schema::{HitHeader, SlabLen, SlabStart};
-use crate::direct_match::concepts::program_ir::schema::AncKindsRef;
+use crate::direct_match::concepts::program_ir::schema::{
+    AncKindsRef, TokenRootPresence, TokenRootVm,
+};
 use crate::direct_match::concepts::vm_ir::schema::{ClauseId, SourceBytes};
 use crate::direct_match::concepts::vm_ops::schema::VmOp;
 use crate::direct_match::concepts::vm_trie::schema::MAX_DAG_RESUME_NODES;
@@ -66,11 +68,18 @@ where
             fi: anchor.field_index,
             pos: anchor.field_index,
         };
+        let prog = match &clause.token_root {
+            TokenRootPresence::Token(meta) => match &meta.vm {
+                TokenRootVm::ClauseVm => &clause.vm,
+                TokenRootVm::Dedicated(vm) => vm.as_ref(),
+            },
+            TokenRootPresence::NodeOnly => &clause.vm,
+        };
         let orig_base = target.step.base_ancestors;
         let mut run = VmRun {
             step: target.step,
             orig_base,
-            prog: &clause.vm,
+            prog,
             cid,
             indexed_slots: &clause.indexed_slots,
             anc_count_queries: &clause.anc_count_queries,

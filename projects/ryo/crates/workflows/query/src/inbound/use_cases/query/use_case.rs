@@ -13,9 +13,10 @@ use super::types::{
     ExpectedHostedColumn, ExpectedHostedSchema, ExtractedRowCount, FileCount, FileDiagnostic,
     FileFindings, FileIndex, HostedColumnName, HostedRelationName, KindCount,
     MultiFileExecutionStats, MultiFileReport, MultiFileRequest, PackRuleCount, PackRuleOrdinal,
-    ProfileRecording, ProgramFingerprint, QueryExecutionProfile, QueryPoint, QueryReport,
-    QueryRequest, RecordedProfile, RejectedFile, RejectedFilePolicy, ScreeningPolicy,
-    StreamQueryReport, StreamQueryRequest, StructuralHitCount, SyntaxKindName, VisitedNodeCount,
+    ProfileRecording, ProgramFingerprint, ProviderContractDigest, QueryExecutionProfile,
+    QueryPoint, QueryReport, QueryRequest, RecordedProfile, RejectedFile, RejectedFilePolicy,
+    ScreeningPolicy, StreamQueryReport, StreamQueryRequest, StructuralHitCount, SyntaxKindName,
+    VisitedNodeCount,
 };
 use crate::application::batch::errors::BatchError;
 use crate::application::batch::interface::BatchServicePort;
@@ -194,6 +195,7 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
         CompiledPack {
             program: data.program,
             fingerprint: ProgramFingerprint(data.fingerprint.0),
+            provider_contract: ProviderContractDigest(data.provider_contract.0),
             domain: CacheIdentityDomain {
                 rule_count: PackRuleCount(data.rule_count.0),
                 kind_count: KindCount(data.kind_count.0),
@@ -247,9 +249,19 @@ impl<E: QueryEnv> QueryUseCaseImpl<E> {
                 })
                 .collect(),
             fingerprint: ProgramFingerprint(data.fingerprint.0),
+            provider_contract: ProviderContractDigest(data.provider_contract.0),
             extract_clauses: ClauseCount(data.extract_clause_count.0),
             compare_clauses: ClauseCount(data.compare_clause_count.0),
         }
+    }
+
+    /// Verify that a compiled pack was produced against this workflow's exact provider contract.
+    fn verify_provider_contract(&self, actual: ProviderContractDigest) -> Result<(), QueryError> {
+        let expected = ProviderContractDigest(self.compile.provider_contract().0);
+        if actual != expected {
+            return Err(QueryError::ProviderContractMismatch);
+        }
+        Ok(())
     }
 
     /// Record standard `query.run` instrumentation counts on completion.
@@ -489,6 +501,16 @@ impl<E: QueryEnv> QueryUseCase for QueryUseCaseImpl<E> {
     fn query(&self, request: QueryRequest) -> Result<QueryReport, QueryError> {
         let start = self.instruments.enter(PointName::from(QueryPoint::Run));
         let rows_in = FileCount(request.files.len());
+        let zero_stats = BatchExecutionStats {
+            files_executed: FileCount(0_usize),
+            files_from_cache: FileCount(0_usize),
+            files_rejected: FileCount(0_usize),
+            files_rejected_live: FileCount(0_usize),
+        };
+        if let Err(err) = self.verify_provider_contract(request.program.provider_contract) {
+            self.record_query_run(start, rows_in, FileCount(0_usize), zero_stats);
+            return Err(err);
+        }
         let app_req = BatchInMemoryRequest {
             in_mem_program: request.program.program,
             in_mem_digest: BatchDigest(request.program.fingerprint.0),
@@ -568,12 +590,6 @@ impl<E: QueryEnv> QueryUseCase for QueryUseCaseImpl<E> {
                 profile: self.map_profile(report.profile),
             })
             .map_err(|err| self.map_batch_error(err));
-        let zero_stats = BatchExecutionStats {
-            files_executed: FileCount(0_usize),
-            files_from_cache: FileCount(0_usize),
-            files_rejected: FileCount(0_usize),
-            files_rejected_live: FileCount(0_usize),
-        };
         let (rows_out, stats) = match &verdict {
             Ok(report) => (FileCount(report.files.len()), report.stats),
             Err(_) => (FileCount(0_usize), zero_stats),
@@ -585,6 +601,16 @@ impl<E: QueryEnv> QueryUseCase for QueryUseCaseImpl<E> {
     fn query_stream(&self, request: StreamQueryRequest) -> Result<StreamQueryReport, QueryError> {
         let start = self.instruments.enter(PointName::from(QueryPoint::Run));
         let rows_in = FileCount(request.entries.len());
+        let zero_stats = BatchExecutionStats {
+            files_executed: FileCount(0_usize),
+            files_from_cache: FileCount(0_usize),
+            files_rejected: FileCount(0_usize),
+            files_rejected_live: FileCount(0_usize),
+        };
+        if let Err(err) = self.verify_provider_contract(request.stream_program.provider_contract) {
+            self.record_query_run(start, rows_in, FileCount(0_usize), zero_stats);
+            return Err(err);
+        }
         let app_req = BatchStreamRequest {
             stream_program: request.stream_program.program,
             stream_digest: BatchDigest(request.stream_program.fingerprint.0),
@@ -637,12 +663,6 @@ impl<E: QueryEnv> QueryUseCase for QueryUseCaseImpl<E> {
                 profile: self.map_profile(report.profile),
             })
             .map_err(|err| self.map_batch_error(err));
-        let zero_stats = BatchExecutionStats {
-            files_executed: FileCount(0_usize),
-            files_from_cache: FileCount(0_usize),
-            files_rejected: FileCount(0_usize),
-            files_rejected_live: FileCount(0_usize),
-        };
         let (rows_out, stats) = match &verdict {
             Ok(report) => (
                 FileCount(
@@ -662,6 +682,20 @@ impl<E: QueryEnv> QueryUseCase for QueryUseCaseImpl<E> {
     fn query_multi(&self, request: MultiFileRequest) -> Result<MultiFileReport, QueryError> {
         let start = self.instruments.enter(PointName::from(QueryPoint::Multi));
         let rows_in = FileCount(request.files.len());
+        if let Err(err) = self.verify_provider_contract(request.program.provider_contract) {
+            let counts = [
+                MeasurementCount {
+                    name: CountName::from(COUNT_ROWS_IN),
+                    value: self.count_amount(rows_in),
+                },
+                MeasurementCount {
+                    name: CountName::from(COUNT_ROWS_OUT),
+                    value: self.count_amount(FileCount(0_usize)),
+                },
+            ];
+            self.instruments.leave(start, &counts);
+            return Err(err);
+        }
         let app_req = BatchMultiRequest {
             has_match_program: request.program.has_match_program,
             match_program: request.program.match_program,

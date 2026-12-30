@@ -7,12 +7,12 @@ Ryo’s Rust provider reads Rust source files and Cargo manifests so queries can
 ```rust
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, SyntaxTreeServicePort,
-};
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
@@ -81,7 +81,13 @@ fn open_sample<P: SyntaxTreeProviderServicePort>(
     consumer: &mut CountingConsumer,
 ) -> Result<SyntaxAcceptance, WalkError> {
     let mut storage = provider.storage();
-    let mut session = P::Session::from((provider, consumer, &mut storage));
+    let mut session = P::Session::from((
+        provider,
+        TreeSessionContext {
+            consumer,
+            storage: &mut storage,
+        },
+    ));
     session.open_tree(
         NameText::from("src/lib.rs"),
         ByteSlice::from(b"pub fn answer() -> u32 { 42 }\n".as_slice()),

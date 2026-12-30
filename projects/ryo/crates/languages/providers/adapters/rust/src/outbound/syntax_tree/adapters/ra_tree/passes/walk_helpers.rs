@@ -3,21 +3,23 @@
 use super::super::constants::WALK_STACK_INIT_CAP;
 use super::super::schemas;
 use super::super::types::{
-    BorrowedLiteralFact, FrameLeave, GreenChild, GreenView, OwnedFactText, QualifiedLookup,
-    QualifiedSpanKey, QualifiedText, RaFieldFilter, RaNode, StructuralDepth,
+    BorrowedLiteralFact, FrameLeave, GreenChild, GreenView, QualifiedLookup, QualifiedSpanKey,
+    QualifiedText, RaFieldFilter, RaNode, StructuralDepth,
 };
 use super::traversal::{ChildVisitInput, WalkFrameMeta};
-use super::{expressions, literals, traversal};
+use super::{decorations, expressions, literals, traversal};
 use crate::domain::fields::types::SiblingContext;
 use crate::domain::labels::types::Precedence;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{self as syntax_types, Kind, LexemeText};
+use crate::domain::syntax::types::{self as syntax_types, Kind};
 use core::cell::OnceCell;
 use ra_ap_syntax::{NodeOrToken, SyntaxKind};
 use rustc_hash::FxHashMap;
+use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_scope::schema::AnchorSpan;
+use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    SemanticEdge, SiblingEdges, TokenSignificance, WalkDecision,
+    SemanticEdge, SiblingEdges, SyntaxFactBytes, TokenSignificance, WalkDecision,
 };
 use ryo_language::{
     ByteSpan, ChildOrdinal, Count, FieldCode, Flag, KindBits, Offset, SyntaxProperty,
@@ -123,52 +125,91 @@ pub(in super::super) const fn apply_walk_decision<'ast>(
     }
 }
 
-/// Fast-path result for `SyntaxTreeServicePort::with_fact_bytes` before full `fact()` dispatch.
-pub(in super::super) enum FastFactBytes<'a> {
-    /// Borrowed zero-copy UTF-8 text slice.
-    Borrowed(LexemeText<'a>),
-    /// Owned UTF-8 text (e.g. unescaped string literal or serialized expression shape).
-    Owned(OwnedFactText),
-    /// Property is definitely absent on this node.
-    Absent,
-    /// Delegate to `SyntaxTreeServicePort::fact` for general properties.
-    QueryFact,
+/// Project a `SyntaxProperty::BindingKind` lexical-scope value into `SyntaxFactBytes`.
+#[inline]
+pub(in super::super) fn binding_kind_fact_bytes(val: SyntaxValue) -> SyntaxFactBytes<'static> {
+    match val {
+        SyntaxValue::Text(text) => SyntaxFactBytes::Text(text),
+        SyntaxValue::Absent
+        | SyntaxValue::Number(_)
+        | SyntaxValue::PatternStatus(_)
+        | SyntaxValue::BindingState(_)
+        | SyntaxValue::BindingAccess(_)
+        | SyntaxValue::Expression(_)
+        | SyntaxValue::FloatOrder { .. }
+        | SyntaxValue::Items(_) => SyntaxFactBytes::Absent,
+    }
 }
 
-/// Attempt zero-copy or lightweight extraction for text-bearing properties in `with_fact_bytes`.
+/// Resolve all non-`BindingKind` `SyntaxProperty` queries directly into `SyntaxFactBytes`.
 #[inline]
-pub(in super::super) fn fast_fact_bytes<'a>(
+pub(in super::super) fn resolve_fact_bytes<'a>(
     root: GreenView<'_>,
     bom: Offset,
     qualified: &'a OnceCell<FxHashMap<QualifiedSpanKey, QualifiedText>>,
     node: RaNode<'a>,
     property: SyntaxProperty,
-) -> FastFactBytes<'a> {
-    if property == SyntaxProperty::QualifiedName {
-        return match traversal::lookup_qualified_str(root, bom, qualified, node) {
-            QualifiedLookup::Found(text) => FastFactBytes::Borrowed(text),
-            QualifiedLookup::Absent => FastFactBytes::Absent,
-        };
-    }
-    if matches!(
-        property,
+) -> Result<SyntaxFactBytes<'a>, WalkError> {
+    match property {
+        SyntaxProperty::QualifiedName => Ok(
+            match traversal::lookup_qualified_str(root, bom, qualified, node) {
+                QualifiedLookup::Found(text) => SyntaxFactBytes::Borrowed(text.0.as_bytes().into()),
+                QualifiedLookup::Absent => SyntaxFactBytes::Absent,
+            },
+        ),
         SyntaxProperty::NumericDigits
-            | SyntaxProperty::NumericSuffix
-            | SyntaxProperty::StringDecoded
-    ) {
-        return match literals::borrowed_literal_fact(node.green, property) {
-            BorrowedLiteralFact::Borrowed(text) => FastFactBytes::Borrowed(text),
-            BorrowedLiteralFact::Owned(text) => FastFactBytes::Owned(text),
-            BorrowedLiteralFact::Absent => FastFactBytes::Absent,
-        };
+        | SyntaxProperty::NumericSuffix
+        | SyntaxProperty::StringDecoded => Ok(
+            match literals::borrowed_literal_fact(node.green, property) {
+                BorrowedLiteralFact::Borrowed(text) => {
+                    SyntaxFactBytes::Borrowed(text.0.as_bytes().into())
+                }
+                BorrowedLiteralFact::Owned(text) => SyntaxFactBytes::from(text.0.as_ref()),
+                BorrowedLiteralFact::Absent => SyntaxFactBytes::Absent,
+            },
+        ),
+        SyntaxProperty::ExpressionKey => Ok(match expressions::expression_key_shape(node.green) {
+            Ok(shape) => SyntaxFactBytes::from(shape.0),
+            Err(_) => SyntaxFactBytes::Absent,
+        }),
+        SyntaxProperty::DecorationTarget | SyntaxProperty::DecorationArguments => {
+            Ok(decorations::decoration_fact_bytes(node.green, property))
+        }
+        SyntaxProperty::NumericOrder => Ok(literals::numeric_order_bytes(node.green)),
+        SyntaxProperty::ExpressionPure
+        | SyntaxProperty::DecorationItem
+        | SyntaxProperty::NumericValue
+        | SyntaxProperty::RangeStart
+        | SyntaxProperty::RangeEnd
+        | SyntaxProperty::NumericRadix
+        | SyntaxProperty::NumericFloat
+        | SyntaxProperty::StringRaw
+        | SyntaxProperty::StringEscaped
+        | SyntaxProperty::ScopeId
+        | SyntaxProperty::BindingId
+        | SyntaxProperty::BindingKind
+        | SyntaxProperty::BindingState
+        | SyntaxProperty::BindingAccess
+        | SyntaxProperty::BindingReads
+        | SyntaxProperty::BindingValueReads
+        | SyntaxProperty::BindingWrites
+        | SyntaxProperty::BindingDepth
+        | SyntaxProperty::BindingDeclaration => Ok(SyntaxFactBytes::Absent),
+        SyntaxProperty::NumericExact
+        | SyntaxProperty::StaticName
+        | SyntaxProperty::BindingTarget
+        | SyntaxProperty::ConstantKey
+        | SyntaxProperty::FlowReachable
+        | SyntaxProperty::FlowImplicitReturn
+        | SyntaxProperty::FlowPath
+        | SyntaxProperty::PatternStatus
+        | SyntaxProperty::PatternFlags
+        | SyntaxProperty::PatternCharacter
+        | SyntaxProperty::PatternClass
+        | SyntaxProperty::PatternReference
+        | SyntaxProperty::PatternSequence
+        | SyntaxProperty::PatternIssue => Err(WalkError::Unsupported),
     }
-    if property == SyntaxProperty::ExpressionKey {
-        return match expressions::expression_key_shape(node.green) {
-            Ok(shape) => FastFactBytes::Owned(OwnedFactText(shape.0.into_boxed_str())),
-            Err(_) => FastFactBytes::Absent,
-        };
-    }
-    FastFactBytes::QueryFact
 }
 
 /// Direct Rowan token descriptor produced while scanning one green node's children.

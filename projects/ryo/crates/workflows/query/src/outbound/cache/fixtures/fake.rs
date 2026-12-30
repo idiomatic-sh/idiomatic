@@ -130,16 +130,16 @@ impl CacheOutboundPort for CacheFake {
         })
     }
 
-    fn probe(&self, batch: BatchToken, key: &CacheKey) -> CacheProbe {
+    fn probe(&self, batch: BatchToken, key: &CacheKey) -> Result<CacheProbe, CacheError> {
         let guard = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(state) = guard.get(&batch) else {
-            return CacheProbe::Miss;
+            return Err(CacheError::ReadIo);
         };
         if state.active == Flag::Lowered {
-            return CacheProbe::Miss;
+            return Ok(CacheProbe::Miss);
         }
         let found = state.pending.get(key).or_else(|| state.snapshot.get(key));
-        match found {
+        Ok(match found {
             Some(outcome) => {
                 let (hits, diags) = match outcome {
                     CachedOutcome::Accepted { hits, diagnostics }
@@ -155,7 +155,7 @@ impl CacheOutboundPort for CacheFake {
                 }
             }
             None => CacheProbe::Miss,
-        }
+        })
     }
 
     fn open_replay(&self, batch: BatchToken, key: &CacheKey) -> Result<ReplayToken, CacheError> {

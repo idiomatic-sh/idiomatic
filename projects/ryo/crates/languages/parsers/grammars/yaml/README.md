@@ -14,11 +14,10 @@ Standalone, zero-Ryo-kernel-dep, pure-Rust strictly iterative O(1)-call-stack fl
 
 ```rust
 use ryo_parser::{
-    FlatNode, FlatPreorderWalk, FlatVisitorServicePort, NodeIndex, ParserServicePort as _,
-    ParserSessionServicePort as _, ParserSource, ParserStorageServicePort as _, WalkControl,
+    FlatNode, FlatPreorderWalk, FlatVisitorServicePort, NodeIndex, ParserSource, WalkControl,
     WalkInterest,
 };
-use ryo_parser_yaml::{YamlField, YamlNodeKind, YamlParser, YamlSession};
+use ryo_parser_yaml::{YamlField, YamlNodeKind, YamlStorage};
 
 struct PairCounter {
     pairs: usize,
@@ -63,12 +62,10 @@ impl FlatVisitorServicePort<YamlNodeKind, YamlField> for PairCounter {
     fn leave(&mut self, _index: NodeIndex) {}
 }
 
-let parser = YamlParser;
-let mut storage = parser.storage();
+let mut storage = YamlStorage::empty();
 let source = ParserSource::from("name: ryo\nitems: [1, 2]\n");
 {
-    let mut session = YamlSession::from((&parser, &mut storage));
-    let parsed = session.parse(source).expect("valid YAML 1.2 parses");
+    let parsed = storage.parse(source).expect("valid YAML 1.2 parses");
     let mut counter = PairCounter { pairs: 0 };
     FlatPreorderWalk::new(parsed.tree, &mut counter)
         .run()

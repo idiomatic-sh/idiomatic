@@ -6,7 +6,7 @@ use super::super::constants::{
 };
 use super::super::types::{
     AccessCount, AnnotationOrigin, FactBytesSlice, PACKED_ORIGIN_MAIN, ScopeDepth, ScopeIdx,
-    SymbolIdx, TextScratch,
+    SymbolIdx,
 };
 use super::dismantle::StringAnnotations;
 use super::semantic_qual::{self, QualLookupTables};
@@ -29,7 +29,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING, SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING,
     SEMANTIC_SUMMARY_HAS_UNBOUND_NAME, SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ,
     SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING, SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING,
-    SemanticEdge, SemanticSummaryMask,
+    SemanticEdge, SemanticSummaryMask, SyntaxFactBytes,
 };
 use ryo_language::{ByteSpan, Flag, SyntaxProperty};
 
@@ -418,16 +418,15 @@ impl PySemantic {
         }
     }
 
-    /// Resolve `SyntaxProperty::QualifiedName` into borrowed UTF-8 bytes without closures.
+    /// Resolve `SyntaxProperty::QualifiedName` directly into inline-capable `SyntaxFactBytes`.
     #[inline]
-    pub(in super::super) fn qualified_name_bytes<'a>(
-        &'a self,
+    pub(in super::super) fn qualified_name_fact_bytes(
+        &self,
         ast: AnyNodeRef<'_>,
         origin: AnnotationOrigin,
-        scratch: &'a mut TextScratch,
-    ) -> FactBytesSlice<'a> {
+    ) -> SyntaxFactBytes<'static> {
         let tables = self.qual_tables();
-        semantic_qual::resolve_ast_qualified_bytes(ast, origin, &tables, scratch)
+        semantic_qual::resolve_ast_qualified_fact_bytes(ast, origin, &tables)
     }
 
     /// Resolve `SyntaxProperty::BindingKind` into borrowed static UTF-8 bytes without closures.
@@ -435,7 +434,7 @@ impl PySemantic {
     pub(in super::super) fn binding_kind_bytes_for_occ(
         &self,
         occ: OccLookup,
-    ) -> FactBytesSlice<'_> {
+    ) -> FactBytesSlice<'static> {
         let OccLookup::Found(occ) = occ else {
             return FactBytesSlice::Absent;
         };

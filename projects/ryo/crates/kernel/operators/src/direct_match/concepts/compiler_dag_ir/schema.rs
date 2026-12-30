@@ -202,13 +202,14 @@ pub(crate) struct NodeClauseIr {
     pub(crate) track_anc_all: Flag,
 }
 
-/// Lowered IR for any clause in a pack (`Node` routed through `DecisionDag` vs `Passthrough`).
+/// Lowered IR for any clause in a pack (`Node` routed through `DecisionDag` vs `NonDag`).
 #[derive(Debug)]
 pub(crate) enum ClauseIr {
-    /// Node-only AST clause routed through `DecisionDag` (`emit_by_kind` / `exclude_by_kind`).
+    /// AST clause routed through `DecisionDag` (`emit_by_kind` / `exclude_by_kind`),
+    /// including mixed `MatchElement::Element` roots.
     Node(Box<NodeClauseIr>),
-    /// Token-root, file-root, line-root, mixed-element, or binding-root clause kept intact for VM.
-    Passthrough {
+    /// Non-DAG clause (`File`, `Line`, pure `Token`, or `BindingRootOnly`) never entering `DecisionDag`.
+    NonDag {
         /// Precomputed screen-pruning hints.
         screen_hints: ScreenPruneHints,
         /// Capture slots read outside their binding edge.

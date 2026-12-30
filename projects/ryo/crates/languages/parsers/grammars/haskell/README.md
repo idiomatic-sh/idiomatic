@@ -18,19 +18,14 @@ Standalone, zero-Ryo-kernel-dep pure-Rust strictly iterative O(1)-call-stack fla
 ## Usage Example
 
 ```rust
-use ryo_parser::{
-    NodeIndex, ParserServicePort as _, ParserSessionServicePort as _, ParserSource,
-    ParserStorageServicePort as _,
-};
-use ryo_parser_haskell::{HaskellNodeKind, HaskellParser, HaskellParserSession};
+use ryo_parser::{NodeIndex, ParserSource};
+use ryo_parser_haskell::{HaskellNodeKind, HaskellParserStorage};
 
-let parser = HaskellParser;
-let mut storage = parser.storage();
+let mut storage = HaskellParserStorage::empty();
 let source = ParserSource::from("module Demo where\n\nadd :: Int -> Int -> Int\nadd a b = a + b\n");
 
 {
-    let mut session = HaskellParserSession::from((&parser, &mut storage));
-    let parsed = session.parse(source).expect("valid Haskell parses");
+    let parsed = storage.parse(source).expect("valid Haskell parses");
     let root = parsed.tree.root().expect("non-empty flat tree");
     assert_eq!(root.kind(), HaskellNodeKind::Haskell);
     assert_eq!(parsed.tree.get_node(NodeIndex::ROOT), Ok(root));

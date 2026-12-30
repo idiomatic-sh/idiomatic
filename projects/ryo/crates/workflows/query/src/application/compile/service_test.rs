@@ -5,10 +5,10 @@ use super::factory;
 use super::interface::CompileServicePort;
 use super::types::{
     BuiltinFilesSchemaNames, CompileAdapterId, CompileHostedColumnName, CompileHostedRelationName,
-    CompileMultiPackInput, CompileProviderId, CompileRuleName, CompileRuleSource,
-    CompileStageOneInput, CompileStageOnePlansInput, CompiledKindCount, CompiledRuleCount,
-    ExpectedColumnSpec, ExpectedHostedSpec, HostedNullability, MultiRuleSourceInput,
-    ProviderCompileMeta, StageOneRuleSource,
+    CompileMultiPackInput, CompileMultiPlansInput, CompileProviderId, CompileRuleName,
+    CompileRuleOrdinal, CompileRuleSource, CompileStageOneInput, CompileStageOnePlansInput,
+    CompiledKindCount, CompiledRuleCount, ExpectedColumnSpec, ExpectedHostedSpec,
+    HostedNullability, MultiRuleSourceInput, ProviderCompileMeta, StageOneRuleSource,
 };
 use instrumentation::Off;
 use ryo_language::author::types::FixedNames;
@@ -22,7 +22,7 @@ use ryo_language::{
 };
 use ryo_operators::compare::errors::CompareCompileError;
 use ryo_operators::direct_match::errors::DirectCompileError;
-use ryo_plan::compare_plan::types::{CompareCellType, ParameterBindings};
+use ryo_plan::compare_plan::types::{CompareCellType, ExtractPlan, ParameterBindings};
 use ryo_ryoql::pattern::types::PatternLibrary;
 use ryo_table::table::types::Count;
 
@@ -251,4 +251,52 @@ fn compile_service_satisfies_contract_and_covers_error_variants() {
     assert!(matches!(direct_err, CompileError::Direct(_)));
     let compare_err = CompileError::from(CompareCompileError::EmptyBindings);
     assert!(matches!(compare_err, CompileError::Compare(_)));
+
+    // P1-02: multi-file fingerprints must incorporate both match_rule_ordinals and compare_rule_ordinals.
+    let fp_base = match valid.compile_multi_plans(CompileMultiPlansInput {
+        match_plans: Vec::new(),
+        match_rule_ordinals: vec![CompileRuleOrdinal(0_usize)],
+        extract_plan: ExtractPlan::empty(),
+        compare_plans: Vec::new(),
+        compare_rule_ordinals: vec![CompileRuleOrdinal(1_usize)],
+        expected_hosted: Vec::new(),
+    }) {
+        Ok(data) => data.fingerprint,
+        Err(err) => panic!("fp_base compile failed: {err}"),
+    };
+    let fp_match_ord = match valid.compile_multi_plans(CompileMultiPlansInput {
+        match_plans: Vec::new(),
+        match_rule_ordinals: vec![CompileRuleOrdinal(7_usize)],
+        extract_plan: ExtractPlan::empty(),
+        compare_plans: Vec::new(),
+        compare_rule_ordinals: vec![CompileRuleOrdinal(1_usize)],
+        expected_hosted: Vec::new(),
+    }) {
+        Ok(data) => data.fingerprint,
+        Err(err) => panic!("fp_match_ord compile failed: {err}"),
+    };
+    let fp_compare_ord = match valid.compile_multi_plans(CompileMultiPlansInput {
+        match_plans: Vec::new(),
+        match_rule_ordinals: vec![CompileRuleOrdinal(0_usize)],
+        extract_plan: ExtractPlan::empty(),
+        compare_plans: Vec::new(),
+        compare_rule_ordinals: vec![CompileRuleOrdinal(9_usize)],
+        expected_hosted: Vec::new(),
+    }) {
+        Ok(data) => data.fingerprint,
+        Err(err) => panic!("fp_compare_ord compile failed: {err}"),
+    };
+    assert_ne!(
+        fp_base, fp_match_ord,
+        "match_rule_ordinals must perturb the multi-file fingerprint"
+    );
+    assert_ne!(
+        fp_base, fp_compare_ord,
+        "compare_rule_ordinals must perturb the multi-file fingerprint"
+    );
+    assert_ne!(
+        valid.provider_contract(),
+        build_service("sample-v2", 1_usize).provider_contract(),
+        "provider_contract must differ when provider_identity changes"
+    );
 }

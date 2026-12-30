@@ -16,6 +16,10 @@ use std::path::PathBuf;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ProgramFingerprint(pub [u8; 32]);
 
+/// Sealed SHA-256 digest binding a compiled pack to its originating provider contract.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct ProviderContractDigest(pub(crate) [u8; 32]);
+
 /// Count of compiled rules enforced during warm-cache validation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PackRuleCount(pub usize);
@@ -405,12 +409,34 @@ pub enum CompilePackRequest {
 }
 
 /// Pure passive compiled Stage-1 executable returned by `QueryUseCase::compile`.
+///
+/// The internal provider contract seal prevents external callers from forging or cross-binding
+/// a compiled executable to a different provider:
+///
+/// ```compile_fail
+/// use ryo_query::inbound::use_cases::query::types::{
+///     CacheIdentityDomain, CompiledPack, KindCount, PackRuleCount, ProgramFingerprint,
+/// };
+/// fn forge(program: ryo_operators::direct_match::schema::DirectProgram) -> CompiledPack {
+///     CompiledPack {
+///         program,
+///         fingerprint: ProgramFingerprint([0_u8; 32]),
+///         domain: CacheIdentityDomain {
+///             rule_count: PackRuleCount(0_usize),
+///             kind_count: KindCount(0_usize),
+///         },
+///         kind_names: Box::new([]),
+///     }
+/// }
+/// ```
 #[derive(Clone, Debug)]
 pub struct CompiledPack {
     /// Physically compiled Stage-1 direct-match program.
     pub program: DirectProgram,
     /// Internally derived content-addressed fingerprint.
     pub fingerprint: ProgramFingerprint,
+    /// Sealed provider contract digest verified before execution or warm-cache access.
+    pub(crate) provider_contract: ProviderContractDigest,
     /// Validated hit-identity domain enforced on warm-cache decode and insertion.
     pub domain: CacheIdentityDomain,
     /// Ordered vocabulary syntax kind names indexed by `KindBits`.
@@ -550,6 +576,36 @@ pub enum CompileMultiRequest {
 }
 
 /// Pure passive compiled 2-stage multi-file executable returned by `QueryUseCase::compile_multi`.
+///
+/// The internal provider contract seal prevents external callers from forging or cross-binding
+/// a compiled 2-stage executable to a different provider:
+///
+/// ```compile_fail
+/// use ryo_language::Flag;
+/// use ryo_operators::compare::schema::{CompareProgram, ExtractProgram};
+/// use ryo_operators::direct_match::schema::DirectProgram;
+/// use ryo_query::inbound::use_cases::query::types::{
+///     ClauseCount, CompiledMultiPack, ProgramFingerprint,
+/// };
+/// fn forge(
+///     match_program: DirectProgram,
+///     extract: ExtractProgram,
+///     compare: CompareProgram,
+/// ) -> CompiledMultiPack {
+///     CompiledMultiPack {
+///         has_match_program: Flag::Lowered,
+///         match_program,
+///         match_rule_ordinals: Box::new([]),
+///         extract,
+///         compare,
+///         compare_rule_ordinals: Box::new([]),
+///         expected_hosted_schemas: Vec::new(),
+///         fingerprint: ProgramFingerprint([0_u8; 32]),
+///         extract_clauses: ClauseCount(0_usize),
+///         compare_clauses: ClauseCount(0_usize),
+///     }
+/// }
+/// ```
 #[derive(Clone, Debug)]
 pub struct CompiledMultiPack {
     /// Whether an ordinary Stage-1 match program is present.
@@ -568,6 +624,8 @@ pub struct CompiledMultiPack {
     pub expected_hosted_schemas: Vec<ExpectedHostedSchema>,
     /// Internally derived SHA-256 fingerprint covering all stages and schemas.
     pub fingerprint: ProgramFingerprint,
+    /// Sealed provider contract digest verified before Stage-1 or Stage-2 execution.
+    pub(crate) provider_contract: ProviderContractDigest,
     /// Number of Stage-1 extraction clauses compiled.
     pub extract_clauses: ClauseCount,
     /// Number of Stage-2 comparison clauses compiled.

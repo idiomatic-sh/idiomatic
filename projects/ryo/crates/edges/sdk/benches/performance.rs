@@ -409,7 +409,7 @@ impl<I: Instruments, E: RunEntryServicePort + 'static> ReplayCase<I, E> for RunE
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         match state.entry.run(state.request.clone()) {
-            Ok(report) => report.files.len(),
+            Ok(report) => report.files.iter().map(|file| file.hits.len()).sum(),
             Err(_) => 0_usize,
         }
     }

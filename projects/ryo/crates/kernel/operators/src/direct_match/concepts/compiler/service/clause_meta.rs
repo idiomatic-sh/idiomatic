@@ -8,7 +8,8 @@ use super::super::types::{ReqKindVisitor, RequiredKindCollector};
 use super::{classify, gates, trie_select};
 use crate::direct_match::concepts::compiler_shape::types::CostBucket;
 use crate::direct_match::concepts::program_ir::schema::{
-    AdjacentSameKind, CompiledEdge, CompiledPolicy, CompiledShape, TokenRootMeta, TokenRootPresence,
+    AdjacentSameKind, CompiledEdge, CompiledPolicy, CompiledShape, TokenRootMeta,
+    TokenRootPresence, TokenRootVm,
 };
 use crate::direct_match::concepts::vm_ir::schema::{
     CompiledRegex, KeyOrderGuard, RequiredAdjacentToken,
@@ -675,5 +676,6 @@ pub(super) fn build_token_root_presence(inputs: &TokenRootInputs<'_>) -> TokenRo
         has_req_proper_anc: anc_masks.has_req_proper_anc,
         req_proper_anc_kinds: Box::new(anc_masks.req_proper_anc_kinds),
         root_matches: sorted_matches,
+        vm: TokenRootVm::ClauseVm,
     })
 }

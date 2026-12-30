@@ -400,8 +400,8 @@ pub(crate) enum FactZeroPick {
     Absent,
     /// Entry carries `DagAtom::FactZero(property)` at `bit`.
     Atom(AtomSlotIdx),
-    /// Passthrough / ascended-parent filter match.
-    Raw,
+    /// Ascended-parent filter match.
+    AscendedParent,
 }
 
 /// Extracted single-tag constraint for `plan_tag_split`.
@@ -416,8 +416,8 @@ pub(crate) enum TagPick {
         /// Required tag kind code.
         tag: KindBits,
     },
-    /// Passthrough / ascended-parent filter match.
-    Raw(KindBits),
+    /// Ascended-parent filter match.
+    AscendedParent(KindBits),
 }
 
 /// Extracted immediate-parent kind constraint for `plan_parent_kind_split`.
@@ -462,8 +462,8 @@ pub(crate) enum NotInPick<'a> {
         /// Borrowed excluded byte words.
         words: KeyWordSlice<'a>,
     },
-    /// Passthrough / ascended-parent filter match.
-    Raw(KeyWordSlice<'a>),
+    /// Ascended-parent filter match.
+    AscendedParent(KeyWordSlice<'a>),
 }
 
 /// Most frequent unconsumed `ScopedGuards` mask across active entries.

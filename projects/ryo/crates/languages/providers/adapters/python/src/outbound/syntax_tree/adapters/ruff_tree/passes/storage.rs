@@ -1,12 +1,10 @@
 //! Worker-local reusable parse, token-CSR, locate, semantic, and rendering scratch for `ruff_tree`.
 
 use super::super::constants::{
-    CHILD_SPANS_SOFT_CAP, TARGET_RENDER_BUF_SOFT_CAP, TEXT_SCRATCH_SOFT_CAP, TOKEN_CSR_SOFT_CAP,
-    TOKEN_MERGED_SOFT_CAP,
+    CHILD_SPANS_SOFT_CAP, TEXT_SCRATCH_SOFT_CAP, TOKEN_CSR_SOFT_CAP, TOKEN_MERGED_SOFT_CAP,
 };
 use super::super::types::{
-    ManifestDiagnostic, ParentNode, PyNode, RenderBuf, SlicePos, SourceText, TextScratch,
-    TokenScratch,
+    ManifestDiagnostic, ParentNode, PyNode, SlicePos, SourceText, TextScratch, TokenScratch,
 };
 use super::binding_target;
 use super::binding_target_storage::{BindingTargetBuild, BindingTargetScratch, BindingTargetTable};
@@ -40,8 +38,6 @@ pub(crate) struct RuffTreeStorage {
     pub(crate) binding_target_scratch: BindingTargetScratch,
     /// Reusable `'static` hash maps and stacks for `semantic_edge` node location.
     pub(crate) locate_scratch: LocateScratch,
-    /// Reusable on-demand formatting scratch for `with_fact_bytes(BindingTarget)`.
-    pub(crate) target_render_buf: RenderBuf,
     /// Reusable worker-local UTF-8 scratch for `ExpressionKey`, `ConstantKey`, and `StringDecoded`.
     pub(crate) text_scratch: TextScratch,
 }
@@ -61,7 +57,6 @@ impl RuffTreeStorage {
             binding_targets: BindingTargetTable::new_empty(),
             binding_target_scratch: BindingTargetScratch::new(),
             locate_scratch: LocateScratch::new(),
-            target_render_buf: RenderBuf(Vec::new()),
             text_scratch: TextScratch(String::new()),
         }
     }
@@ -93,12 +88,6 @@ impl RuffTreeStorage {
         self.binding_targets.reset_bounded();
         self.binding_target_scratch.reset_bounded();
         self.locate_scratch.reset_bounded();
-        self.target_render_buf.0.clear();
-        if self.target_render_buf.0.capacity() > TARGET_RENDER_BUF_SOFT_CAP {
-            self.target_render_buf
-                .0
-                .shrink_to(TARGET_RENDER_BUF_SOFT_CAP);
-        }
         self.text_scratch.0.clear();
         if self.text_scratch.0.capacity() > TEXT_SCRATCH_SOFT_CAP {
             self.text_scratch.0.shrink_to(TEXT_SCRATCH_SOFT_CAP);
@@ -189,9 +178,7 @@ pub(in super::super) struct RuffReaderScratch<'ast> {
     pub(in super::super) binding_targets: &'ast mut BindingTargetTable,
     /// Borrowed worker-local transient `BindingTarget` build scratch.
     pub(in super::super) binding_target_scratch: &'ast mut BindingTargetScratch,
-    /// Borrowed worker-local scratch for rendering `BindingTarget` bytes.
-    pub(in super::super) target_render_buf: &'ast mut RenderBuf,
-    /// Borrowed worker-local UTF-8 scratch for local and qualified facts.
+    /// Borrowed worker-local UTF-8 scratch for local facts.
     pub(in super::super) text_scratch: &'ast mut TextScratch,
     /// Inline 1-entry cache for consecutive semantic occurrence queries on the same node.
     last_occ: LastOccCache,
@@ -207,7 +194,6 @@ impl<'ast> RuffReaderScratch<'ast> {
             locate_cache: LocateCache::new(&mut storage.locate_scratch),
             binding_targets: &mut storage.binding_targets,
             binding_target_scratch: &mut storage.binding_target_scratch,
-            target_render_buf: &mut storage.target_render_buf,
             text_scratch: &mut storage.text_scratch,
             last_occ: LastOccCache::Empty,
         }
@@ -283,22 +269,6 @@ impl<'ast> RuffReaderScratch<'ast> {
             scratch.0.shrink_to(TEXT_SCRATCH_SOFT_CAP);
         }
         *self.text_scratch = scratch;
-    }
-
-    /// Take the reusable `BindingTarget` render buffer out of `self`.
-    #[inline]
-    pub(in super::super) fn take_render_buf(&mut self) -> RenderBuf {
-        RenderBuf(core::mem::take(&mut self.target_render_buf.0))
-    }
-
-    /// Return `buf` to `self` with bounded retained capacity.
-    #[inline]
-    pub(in super::super) fn restore_render_buf(&mut self, mut buf: RenderBuf) {
-        buf.0.clear();
-        if buf.0.capacity() > TARGET_RENDER_BUF_SOFT_CAP {
-            buf.0.shrink_to(TARGET_RENDER_BUF_SOFT_CAP);
-        }
-        *self.target_render_buf = buf;
     }
 
     /// Emit direct node tokens using `self.token_scratch`.

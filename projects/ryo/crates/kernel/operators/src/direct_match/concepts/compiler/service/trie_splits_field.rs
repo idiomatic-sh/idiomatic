@@ -1,9 +1,8 @@
 //! Single-IR field-descent `DispatchTrie` split planner (`TrieNode::Field`).
 
 use super::{classify, trie_select, trie_select_fields, trie_splits_drain};
-use crate::direct_match::concepts::compiler_dag_ir::constants::NO_IR_NODE;
 use crate::direct_match::concepts::compiler_dag_ir::schema::{
-    ClauseIr, DagAtom, DagFieldEdge, ShapeIr, ThroughFieldEntry,
+    DagAtom, DagFieldEdge, ShapeIr, ThroughFieldEntry,
 };
 use crate::direct_match::concepts::compiler_dag_ir::types::{
     AtomBitMask, FieldNodeMask, IrNodeIdx,
@@ -11,7 +10,7 @@ use crate::direct_match::concepts::compiler_dag_ir::types::{
 use crate::direct_match::concepts::compiler_shape::types::{CostBucket, ThroughFieldKinds};
 use crate::direct_match::concepts::compiler_trie::constants::{NO_FIELD_BIND, SCRATCH_RETAIN_CAP};
 use crate::direct_match::concepts::compiler_trie::schema::{
-    ActiveShapeIr, BuildCtx, DagFieldPick, Entry, FieldBindNode, FieldPartitionWork,
+    BuildCtx, DagFieldPick, Entry, EntryShapeView, FieldBindNode, FieldPartitionWork,
     FieldScoreState, FieldSplitPlan, RawFieldEdgeLookup, ThroughFieldLookup, ThroughNarrowItem,
 };
 use crate::direct_match::concepts::compiler_trie::types::{
@@ -69,20 +68,18 @@ fn dag_field_edge_priority(edge: &DagFieldEdge, nodes: &[ShapeIr]) -> EdgeRank {
 /// Return the highest-priority unconsumed [`DagFieldEdge`] on `shape_ir` matching `field`.
 fn find_eligible_dag_field<'a>(
     shape_ir: &'a ShapeIr,
+    node_idx: IrNodeIdx,
     entry: &Entry<'_>,
     field: FieldCode,
     ctx: BuildCtx<'_>,
 ) -> DagFieldPick<'a> {
-    if entry.node_idx != IrNodeIdx(0) && entry.atoms_rem.0 != 0 {
+    if node_idx != IrNodeIdx(0) && entry.atoms_rem.0 != 0 {
         return DagFieldPick::Absent;
     }
     let is_multi = ctx.multi_valued_fields[field] == FieldMultiplicity::Multiple;
     if is_multi && (entry.atoms_rem.0 != 0 || entry.root_atoms_rem.0 != 0) {
         return DagFieldPick::Absent;
     }
-    let ClauseIr::Node(node_clause) = entry.ir else {
-        return DagFieldPick::Absent;
-    };
     let mut best = DagFieldPick::Absent;
     let mut best_rank = EdgeRank {
         has_exact: CostBucket(0),
@@ -98,7 +95,7 @@ fn find_eligible_dag_field<'a>(
         {
             continue;
         }
-        let rank = dag_field_edge_priority(edge, &node_clause.nodes);
+        let rank = dag_field_edge_priority(edge, &entry.ir.nodes);
         if matches!(best, DagFieldPick::Absent) || rank > best_rank {
             best = DagFieldPick::Found(edge);
             best_rank = rank;
@@ -184,14 +181,12 @@ pub(super) fn record_field_score(
 pub(super) fn score_ir_entry_fields(
     state: &mut FieldScoreState,
     entry: &Entry<'_>,
+    node_idx: IrNodeIdx,
     shape_ir: &ShapeIr,
     ascent: TrieAscent,
     multi_valued_fields: &MultiValuedFields,
 ) {
-    let ClauseIr::Node(node_clause) = entry.ir else {
-        return;
-    };
-    if entry.node_idx != IrNodeIdx(0) && entry.atoms_rem.0 != 0 {
+    if node_idx != IrNodeIdx(0) && entry.atoms_rem.0 != 0 {
         return;
     }
     for edge in &shape_ir.dag_fields {
@@ -212,7 +207,7 @@ pub(super) fn score_ir_entry_fields(
         if !state.seen_for_entry.insert(field) {
             continue;
         }
-        if let Some(child_ir) = node_clause.nodes.get(usize::from(edge.child_idx.0)) {
+        if let Some(child_ir) = entry.ir.nodes.get(usize::from(edge.child_idx.0)) {
             record_field_score(&mut state.scores, field, child_field_score(child_ir));
         }
     }
@@ -291,11 +286,21 @@ pub(super) fn pick_best_field_for_entries(
         if state.seen_for_entry.capacity() > SCRATCH_RETAIN_CAP {
             state.seen_for_entry.shrink_to(SCRATCH_RETAIN_CAP);
         }
-        match trie_splits_drain::active_shape_ir(entry) {
-            ActiveShapeIr::Ir(shape_ir) => {
-                score_ir_entry_fields(&mut state, entry, shape_ir, ascent, multi_valued_fields);
+        match entry.view {
+            EntryShapeView::Node {
+                idx: node_idx,
+                shape: shape_ir,
+            } => {
+                score_ir_entry_fields(
+                    &mut state,
+                    entry,
+                    node_idx,
+                    shape_ir,
+                    ascent,
+                    multi_valued_fields,
+                );
             }
-            ActiveShapeIr::Raw(shape) => {
+            EntryShapeView::AscendedParent(shape) => {
                 score_raw_entry_fields(
                     &mut state,
                     shape,
@@ -362,20 +367,17 @@ fn find_raw_field_edge<'a>(
 pub(super) fn push_ir_field_entry<'a>(
     work: &mut FieldPartitionWork<'a>,
     entry: Entry<'a>,
+    node_idx: IrNodeIdx,
     shape_ir: &'a ShapeIr,
     field: FieldCode,
     field_node_id: TrieId,
     ctx: BuildCtx<'_>,
 ) {
-    let ClauseIr::Node(node_clause) = entry.ir else {
-        work.wildcard.push(entry);
-        return;
-    };
     if ctx.depth.0 == 0 && slice_has_field(&shape_ir.hints.multi_fields, field) == Flag::Raised {
         work.multi_entries.push(entry);
     } else if let DagFieldPick::Found(dag_edge) =
-        find_eligible_dag_field(shape_ir, &entry, field, ctx)
-        && let Some(child_ir) = node_clause.nodes.get(usize::from(dag_edge.child_idx.0))
+        find_eligible_dag_field(shape_ir, node_idx, &entry, field, ctx)
+        && let Some(child_ir) = entry.ir.nodes.get(usize::from(dag_edge.child_idx.0))
     {
         let bind_head = match u32::try_from(work.new_binds.len()) {
             Ok(offset) if work.base_bind != NO_FIELD_BIND => {
@@ -395,8 +397,10 @@ pub(super) fn push_ir_field_entry<'a>(
             Ok(_) | Err(_) => NO_FIELD_BIND,
         };
         let next = Entry {
-            raw_shape: &child_ir.vm_shape,
-            node_idx: dag_edge.child_idx,
+            view: EntryShapeView::Node {
+                idx: dag_edge.child_idx,
+                shape: child_ir,
+            },
             atoms_rem: child_ir.all_atoms_mask,
             consumed_fields: FieldNodeMask(
                 entry.consumed_fields.0 | (1_u64 << dag_edge.child_idx.0),
@@ -441,7 +445,7 @@ pub(super) fn push_ir_field_entry<'a>(
     }
 }
 
-/// Partition one raw `CompiledShape` entry into `work`.
+/// Partition one ascended-parent `CompiledShape` entry into `work`.
 pub(super) fn push_raw_field_entry<'a>(
     work: &mut FieldPartitionWork<'a>,
     entry: Entry<'a>,
@@ -452,8 +456,7 @@ pub(super) fn push_raw_field_entry<'a>(
     if let RawFieldEdgeLookup::Found(edge) = find_raw_field_edge(shape, field, ctx.node_kinds) {
         let narrow = trie_select::is_narrow_kind_set(&edge.target, ctx.max_kind);
         let next = Entry {
-            raw_shape: &edge.target,
-            node_idx: NO_IR_NODE,
+            view: EntryShapeView::AscendedParent(&edge.target),
             atoms_rem: AtomBitMask(0),
             ..entry
         };
@@ -476,7 +479,7 @@ pub(super) fn push_raw_field_entry<'a>(
     }
 }
 
-/// Partition one `ShapeIr` or raw entry into `work`.
+/// Partition one `ShapeIr` or ascended-parent entry into `work`.
 pub(super) fn push_field_partition_entry<'a>(
     work: &mut FieldPartitionWork<'a>,
     entry: Entry<'a>,
@@ -484,11 +487,16 @@ pub(super) fn push_field_partition_entry<'a>(
     field_node_id: TrieId,
     ctx: BuildCtx<'_>,
 ) {
-    match trie_splits_drain::active_shape_ir(&entry) {
-        ActiveShapeIr::Ir(shape_ir) => {
-            push_ir_field_entry(work, entry, shape_ir, field, field_node_id, ctx);
+    match entry.view {
+        EntryShapeView::Node {
+            idx: node_idx,
+            shape: shape_ir,
+        } => {
+            push_ir_field_entry(work, entry, node_idx, shape_ir, field, field_node_id, ctx);
         }
-        ActiveShapeIr::Raw(shape) => push_raw_field_entry(work, entry, shape, field, ctx),
+        EntryShapeView::AscendedParent(shape) => {
+            push_raw_field_entry(work, entry, shape, field, ctx);
+        }
     }
 }
 

@@ -4,12 +4,15 @@ content = '''
 {% if scaffold | default(false) -%}
 //! The provider's {{ part }} use case.
 {% if trait == "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort" and not (present["fills-module"] | default(true)) %}
+use crate::domain::syntax::interface::SyntaxServicePort;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
+use crate::outbound::syntax_tree::types::SessionState;
+use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
-    ProviderCapabilities, SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::types::{
     ProviderIdentity, TreeSessionContext,
@@ -17,45 +20,52 @@ use ryo_language::walk::concepts::syntax_tree_provider::types::{
 use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 use ryo_language::{NameText, SyntaxAcceptance};
 
-/// Direct-tree provider use case delegating to the injected `SyntaxTreeOutboundPort`.
-pub(super) struct WalkUseCaseImpl<S> {
-    syntax: S,
+/// Direct-tree provider use case delegating vocabulary to `Y` and native parsing to `Tr`.
+pub(super) struct WalkUseCaseImpl<Y, Tr> {
+    syntax: Y,
+    tree: Tr,
 }
 
-impl<S> WalkUseCaseImpl<S> {
-    #[must_use = "the use case owns its bound syntax port"]
-    pub(super) const fn new(syntax: S) -> Self {
-        Self { syntax }
+impl<Y, Tr> WalkUseCaseImpl<Y, Tr> {
+    #[must_use = "the use case owns its bound syntax and tree ports"]
+    pub(super) const fn new(syntax: Y, tree: Tr) -> Self {
+        Self { syntax, tree }
     }
 }
 
 /// Zero-alloc per-file session binding the provider with one bundled `TreeSessionContext`.
-pub(super) struct TreeSessionService<'a, S, C>
+pub(super) struct TreeSessionService<'a, Tr, C>
 where
-    S: SyntaxTreeOutboundPort,
+    Tr: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort + 'a,
 {
-    inner: S::Session<'a, C>,
+    inner: Tr::Session<'a, C>,
 }
 
-impl<'a, S, C> From<(&'a WalkUseCaseImpl<S>, TreeSessionContext<'a, C, S::Storage>)>
-    for TreeSessionService<'a, S, C>
+impl<'a, Y, Tr, C> From<(&'a WalkUseCaseImpl<Y, Tr>, TreeSessionContext<'a, C, Tr::Storage>)>
+    for TreeSessionService<'a, Tr, C>
 where
-    S: SyntaxTreeOutboundPort,
+    Tr: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort + 'a,
 {
     fn from(
-        (owner, ctx): (&'a WalkUseCaseImpl<S>, TreeSessionContext<'a, C, S::Storage>),
+        (owner, ctx): (&'a WalkUseCaseImpl<Y, Tr>, TreeSessionContext<'a, C, Tr::Storage>),
     ) -> Self {
         Self {
-            inner: S::Session::from((&owner.syntax, ctx)),
+            inner: Tr::Session::from((
+                &owner.tree,
+                SessionState {
+                    consumer: ctx.consumer,
+                    storage: ctx.storage,
+                },
+            )),
         }
     }
 }
 
-impl<S, C> SyntaxTreeSessionServicePort for TreeSessionService<'_, S, C>
+impl<Tr, C> SyntaxTreeSessionServicePort for TreeSessionService<'_, Tr, C>
 where
-    S: SyntaxTreeOutboundPort,
+    Tr: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort,
 {
     fn open_tree(
@@ -67,26 +77,30 @@ where
     }
 }
 
-impl<S: SyntaxTreeOutboundPort> SyntaxTreeProviderServicePort for WalkUseCaseImpl<S> {
-    type Storage = S::Storage;
-    type Session<'a, C: TreeConsumerServicePort + 'a> = TreeSessionService<'a, S, C>
+impl<Y, Tr> SyntaxTreeProviderServicePort for WalkUseCaseImpl<Y, Tr>
+where
+    Y: SyntaxServicePort,
+    Tr: SyntaxTreeOutboundPort,
+{
+    type Storage = Tr::Storage;
+    type Session<'a, C: TreeConsumerServicePort + 'a> = TreeSessionService<'a, Tr, C>
     where
         Self: 'a;
 
     fn storage(&self) -> Self::Storage {
-        self.syntax.storage()
+        self.tree.storage()
     }
 
     fn grammar(&self) -> WalkVocabulary {
-        self.syntax.grammar()
+        self.syntax.vocabulary()
     }
 
     fn capabilities(&self) -> ProviderCapabilities {
-        self.syntax.capabilities()
+        self.tree.capabilities()
     }
 
     fn provider_identity(&self) -> ProviderIdentity {
-        self.syntax.provider_identity()
+        self.tree.provider_identity()
     }
 }
 {% elif trait == "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort" %}

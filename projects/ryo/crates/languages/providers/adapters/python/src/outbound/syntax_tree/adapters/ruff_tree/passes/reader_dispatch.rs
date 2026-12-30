@@ -3,12 +3,12 @@
 use super::super::constants::{IDENTITY_PREFIX, STUB_EXTENSION};
 use super::super::schemas;
 use super::super::types::{
-    FactBytesSlice, ManifestDiagnostic, PyNode, PyTokenKindMasks, RenderBuf, SourceText,
-    TextScratch,
+    FactBytesSlice, ManifestDiagnostic, PyNode, PyTokenKindMasks, SourceText,
 };
 use super::binding_target;
 use super::dismantle::StringAnnotations;
 use super::facts::{self, LocalFactBytes};
+use super::facts_numeric;
 use super::reader_facts;
 use super::semantic::OccLookup;
 use super::semantic_types::SemanticTarget;
@@ -23,7 +23,7 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    BindingNodeFilter, NodeFacts, NodeLookup, SyntaxToken,
+    BindingNodeFilter, NodeFacts, NodeLookup, SyntaxFactBytes, SyntaxToken,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::types::ProviderIdentity;
 use ryo_language::{ByteSpan, Flag, NameText, Offset, SyntaxProperty};
@@ -95,116 +95,75 @@ pub(in super::super) fn eval_scratch_value<'ast>(
     val
 }
 
-/// Resolved byte-slice carrier for `RuffTreeReader::with_fact_bytes`.
-pub(in super::super) enum ResolvedFactBytes<'a> {
-    /// Property is absent on this node.
-    Absent,
-    /// Borrowed UTF-8 byte slice valid for the duration of the lookup.
-    Borrowed(ByteSlice<'a>),
-    /// Owned temporary text scratch that must be restored after inspection.
-    TextScratch(TextScratch),
-    /// Owned temporary render buffer that must be restored after inspection.
-    RenderBuf(RenderBuf),
+/// Outcome of attempting scratch-free node-local `SyntaxFactBytes` resolution.
+pub(in super::super) enum DirectLocalFactBytes<'ast> {
+    /// Resolved directly without borrowing mutable scratch.
+    Resolved(SyntaxFactBytes<'ast>),
+    /// Requires formatting through worker-local `TextScratch`.
+    NeedsScratch,
 }
 
-/// Resolve local byte-oriented properties into a zero-copy or scratch-backed carrier.
+/// Attempt scratch-free node-local `SyntaxFactBytes` resolution for `StaticName`, `StringDecoded`, `NumericDigits`, or `NumericOrder`.
 #[inline]
-pub(in super::super) fn resolve_local_fact_bytes<'ast>(
+pub(in super::super) fn direct_local_fact_bytes<'ast>(
+    file: &RuffFileContext<'ast>,
+    node: PyNode<'ast>,
+    property: SyntaxProperty,
+) -> DirectLocalFactBytes<'ast> {
+    if property == SyntaxProperty::NumericOrder {
+        return DirectLocalFactBytes::Resolved(facts_numeric::numeric_order_fact_bytes(node.ast));
+    }
+    let source = reader_facts::node_source(node, file.source, file.annotations);
+    match facts::local_fact_bytes(node.ast, source, property) {
+        LocalFactBytes::Found(b) => DirectLocalFactBytes::Resolved(SyntaxFactBytes::Borrowed(b)),
+        LocalFactBytes::Absent => DirectLocalFactBytes::Resolved(SyntaxFactBytes::Absent),
+        LocalFactBytes::NeedsScratch => DirectLocalFactBytes::NeedsScratch,
+    }
+}
+
+/// Format a scratch-backed node-local property directly into `SyntaxFactBytes` and restore scratch.
+#[inline]
+pub(in super::super) fn format_local_fact_bytes<'ast>(
     file: &RuffFileContext<'ast>,
     node: PyNode<'ast>,
     property: SyntaxProperty,
     scratch: &mut RuffReaderScratch<'ast>,
-) -> ResolvedFactBytes<'ast> {
+) -> SyntaxFactBytes<'ast> {
     let source = reader_facts::node_source(node, file.source, file.annotations);
-    match facts::local_fact_bytes(node.ast, source, property) {
-        LocalFactBytes::Found(b) => ResolvedFactBytes::Borrowed(b),
-        LocalFactBytes::Absent => ResolvedFactBytes::Absent,
-        LocalFactBytes::NeedsScratch => {
-            let mut text = scratch.take_text_scratch();
-            let found = facts::write_scratch_fact(node.ast, source, property, &mut text);
-            if found == Flag::Raised {
-                ResolvedFactBytes::TextScratch(text)
-            } else {
-                scratch.restore_text_scratch(text);
-                ResolvedFactBytes::Absent
-            }
-        }
+    let mut text = scratch.take_text_scratch();
+    let found = facts::write_scratch_fact(node.ast, source, property, &mut text);
+    let out = if found == Flag::Raised {
+        SyntaxFactBytes::from(text.0.as_str())
+    } else {
+        SyntaxFactBytes::Absent
+    };
+    scratch.restore_text_scratch(text);
+    out
+}
+
+/// Resolve `BindingKind` directly into a zero-copy `'static` `SyntaxFactBytes::Borrowed` slice.
+#[inline]
+pub(in super::super) fn resolve_binding_kind_fact_bytes(
+    occ: OccLookup,
+    scratch: &RuffReaderScratch<'_>,
+) -> SyntaxFactBytes<'static> {
+    match scratch.semantic.binding_kind_bytes_for_occ(occ) {
+        FactBytesSlice::Found(b) => SyntaxFactBytes::Borrowed(b),
+        FactBytesSlice::Absent => SyntaxFactBytes::Absent,
     }
 }
 
-/// Resolve `BindingKind` bytes into a reusable `TextScratch` once `semantic` is built.
+/// Resolve `BindingTarget` directly into inline-capable `SyntaxFactBytes` without a render buffer copy.
 #[inline]
-pub(in super::super) fn resolve_binding_kind_bytes<'ast>(
+pub(in super::super) fn resolve_binding_target_fact_bytes(
     occ: OccLookup,
-    scratch: &mut RuffReaderScratch<'ast>,
-) -> ResolvedFactBytes<'ast> {
-    let RuffReaderScratch {
-        semantic,
-        text_scratch,
-        ..
-    } = scratch;
-    match semantic.binding_kind_bytes_for_occ(occ) {
-        FactBytesSlice::Found(b) => {
-            let mut text = TextScratch(core::mem::take(&mut text_scratch.0));
-            text.0.clear();
-            if let Ok(s) = core::str::from_utf8(<&[u8]>::from(b)) {
-                text.0.push_str(s);
-            }
-            ResolvedFactBytes::TextScratch(text)
-        }
-        FactBytesSlice::Absent => ResolvedFactBytes::Absent,
-    }
-}
-
-/// Render `BindingTarget` bytes into reusable render scratch once `semantic` and `binding_targets` are built.
-#[inline]
-pub(in super::super) fn resolve_binding_target_bytes<'ast>(
-    occ: OccLookup,
-    scratch: &mut RuffReaderScratch<'ast>,
-) -> Result<ResolvedFactBytes<'ast>, WalkError> {
-    let mut buf = scratch.take_render_buf();
-    buf.0.clear();
-    let rendered = binding_target::render_binding_target_for_occ(
+    scratch: &RuffReaderScratch<'_>,
+) -> Result<SyntaxFactBytes<'static>, WalkError> {
+    binding_target::binding_target_fact_bytes_for_occ(
         scratch.semantic,
         occ,
         scratch.binding_targets,
-        &mut buf,
-    );
-    match rendered {
-        Ok(Flag::Raised) => Ok(ResolvedFactBytes::RenderBuf(buf)),
-        Ok(Flag::Lowered) => {
-            scratch.restore_render_buf(buf);
-            Ok(ResolvedFactBytes::Absent)
-        }
-        Err(err) => {
-            scratch.restore_render_buf(buf);
-            Err(err)
-        }
-    }
-}
-
-/// Convert a fallback `SyntaxValue` into a scratch-backed `ResolvedFactBytes` carrier.
-#[inline]
-pub(in super::super) fn value_to_fact_bytes<'ast>(
-    val: SyntaxValue,
-    scratch: &mut RuffReaderScratch<'ast>,
-) -> ResolvedFactBytes<'ast> {
-    match val {
-        SyntaxValue::Text(text) => {
-            let mut buf = scratch.take_text_scratch();
-            buf.0.clear();
-            buf.0.push_str(text.as_ref());
-            ResolvedFactBytes::TextScratch(buf)
-        }
-        SyntaxValue::Absent
-        | SyntaxValue::Number(_)
-        | SyntaxValue::PatternStatus(_)
-        | SyntaxValue::BindingState(_)
-        | SyntaxValue::BindingAccess(_)
-        | SyntaxValue::Expression(_)
-        | SyntaxValue::FloatOrder { .. }
-        | SyntaxValue::Items(_) => ResolvedFactBytes::Absent,
-    }
+    )
 }
 
 /// Compute lexical token presence/adjacency masks for a syntax-error lexical view.
@@ -373,41 +332,6 @@ pub(in super::super) fn token_fact_guard(
             Flag::Lowered
         },
     )
-}
-
-/// Resolve `BindingKind` or `BindingTarget` bytes into a scratch-backed carrier once built.
-#[inline]
-pub(in super::super) fn resolve_binding_bytes<'ast>(
-    property: SyntaxProperty,
-    occ: OccLookup,
-    scratch: &mut RuffReaderScratch<'ast>,
-) -> Result<ResolvedFactBytes<'ast>, WalkError> {
-    if property == SyntaxProperty::BindingKind {
-        return Ok(resolve_binding_kind_bytes(occ, scratch));
-    }
-    resolve_binding_target_bytes(occ, scratch)
-}
-
-/// Resolve `QualifiedName` bytes into a reusable `TextScratch` once `semantic` is built.
-#[inline]
-pub(in super::super) fn resolve_qualified_name_bytes<'ast>(
-    node: PyNode<'ast>,
-    scratch: &mut RuffReaderScratch<'ast>,
-) -> ResolvedFactBytes<'ast> {
-    let mut text = scratch.take_text_scratch();
-    let found = match scratch
-        .semantic
-        .qualified_name_bytes(node.ast, node.origin, &mut text)
-    {
-        FactBytesSlice::Found(_) => Flag::Raised,
-        FactBytesSlice::Absent => Flag::Lowered,
-    };
-    if found == Flag::Raised {
-        ResolvedFactBytes::TextScratch(text)
-    } else {
-        scratch.restore_text_scratch(text);
-        ResolvedFactBytes::Absent
-    }
 }
 
 /// Resolve Python source dialect and collect PEP 484 stringized annotations when string tokens exist.

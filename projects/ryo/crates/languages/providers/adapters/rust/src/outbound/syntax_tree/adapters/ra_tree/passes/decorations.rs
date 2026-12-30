@@ -9,6 +9,7 @@ use ra_ap_syntax::{
     TextSize,
 };
 use ryo_language::walk::concepts::syntax_stream::schema::{SyntaxItem, SyntaxItemKey, SyntaxValue};
+use ryo_language::walk::concepts::syntax_tree::schema::SyntaxFactBytes;
 use ryo_language::{ByteSpan, Count, Flag, SyntaxProperty};
 
 /// Attribute payload variant when reading `DecorationItem` entries.
@@ -245,6 +246,34 @@ impl DecorationCollector {
             }
         }
         Ok(())
+    }
+}
+
+/// Extract textual `DecorationTarget` or `DecorationArguments` directly into `SyntaxFactBytes`.
+pub(in super::super) fn decoration_fact_bytes(
+    green: GreenView<'_>,
+    property: SyntaxProperty,
+) -> SyntaxFactBytes<'static> {
+    if schemas::raw_kind(green.0.kind().0) != SyntaxKind::ATTR
+        || schemas::has_syntax_error(green) == Flag::Raised
+    {
+        return SyntaxFactBytes::Absent;
+    }
+    let root = SyntaxNode::new_root(green.0.to_owned());
+    let Some(attr) = Attr::cast(root) else {
+        return SyntaxFactBytes::Absent;
+    };
+    if property == SyntaxProperty::DecorationTarget {
+        attr.path().map_or(SyntaxFactBytes::Absent, |path| {
+            SyntaxFactBytes::from(path.to_string())
+        })
+    } else if property == SyntaxProperty::DecorationArguments {
+        attr.as_simple_call()
+            .map_or(SyntaxFactBytes::Absent, |(_, args)| {
+                SyntaxFactBytes::from(args.to_string())
+            })
+    } else {
+        SyntaxFactBytes::Absent
     }
 }
 

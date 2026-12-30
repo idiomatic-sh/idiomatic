@@ -10,6 +10,7 @@ use core::fmt::Write as _;
 use ruff_python_ast::{AnyNodeRef, Number, UnaryOp};
 use ryo_language::Flag;
 use ryo_language::walk::concepts::syntax_stream::schema::{IntOrderInput, OrderSign, SyntaxValue};
+use ryo_language::walk::concepts::syntax_tree::schema::SyntaxFactBytes;
 
 /// Base `10^9` used for stack-allocated big-integer decimal expansion of large binary64 floats.
 const DECIMAL_LIMB_BASE: u64 = 1_000_000_000_u64;
@@ -370,6 +371,24 @@ fn encode_float_order(float_val: FloatVal, sign: NumericSign) -> Result<OrderKey
     buf.push_u128_order(floor_mag, floor_sign);
     buf.push_frac_hex(ord_frac);
     Ok(buf.into_key())
+}
+
+/// Resolve `SyntaxProperty::NumericOrder` directly into `SyntaxFactBytes`.
+pub(in super::super) fn numeric_order_fact_bytes(node: AnyNodeRef<'_>) -> SyntaxFactBytes<'static> {
+    match numeric_order_fact(node) {
+        Ok(SyntaxValue::Text(key)) => SyntaxFactBytes::Text(key),
+        Ok(
+            SyntaxValue::Absent
+            | SyntaxValue::Number(_)
+            | SyntaxValue::PatternStatus(_)
+            | SyntaxValue::BindingState(_)
+            | SyntaxValue::BindingAccess(_)
+            | SyntaxValue::Expression(_)
+            | SyntaxValue::FloatOrder { .. }
+            | SyntaxValue::Items(_),
+        )
+        | Err(_) => SyntaxFactBytes::Absent,
+    }
 }
 
 /// Lexicographically sortable `SyntaxValue` for `SyntaxProperty::NumericOrder`

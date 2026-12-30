@@ -5,6 +5,7 @@ use crate::direct_match::concepts::vm_ir::schema::{
     CompiledRegex, DescendBits, EdgeId, KeyOrderGuard, KindFlagBits, KindTokCount, LineExact,
     OpSpellingFilter, RequiredAdjacentToken, RequiredNeedle,
 };
+use crate::direct_match::concepts::vm_ops::schema::VmProgram;
 use crate::direct_match::concepts::vm_search::schema::CompiledByteRegex;
 use rustc_hash::FxHashSet;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
@@ -208,6 +209,18 @@ pub(crate) struct TokenRootMeta {
     pub(crate) req_proper_anc_kinds: Box<KindMask>,
     /// Positive root regexes evaluated on each candidate token.
     pub(crate) root_matches: Box<[CompiledRegex]>,
+    /// Bytecode executed when matching a candidate token on the lexical token-root path.
+    pub(crate) vm: TokenRootVm,
+}
+
+/// Bytecode program executed when a token-root clause matches on the lexical token path.
+#[derive(Clone, Debug)]
+pub(crate) enum TokenRootVm {
+    /// Reuse `CompiledClause::vm` directly (pure token-root clauses outside `DecisionDag`).
+    ClauseVm,
+    /// Dedicated unstripped token-root VM for mixed `MatchElement::Element` clauses whose
+    /// AST-node path is lowered natively into `DecisionDag`.
+    Dedicated(Box<VmProgram>),
 }
 
 /// Whether a clause anchors on AST nodes or lexical tokens.

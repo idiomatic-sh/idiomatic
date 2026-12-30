@@ -3,11 +3,14 @@
 use super::errors::CompileError;
 use super::types::{
     CompileMultiPackInput, CompileMultiPlansInput, CompileQueryPlanInput, CompileStageOneInput,
-    CompileStageOnePlansInput, CompiledMultiFileData, CompiledStageOneData,
+    CompileStageOnePlansInput, CompiledMultiFileData, CompiledStageOneData, DigestBytes,
 };
 
 /// Compile RyoQL sources or lowered plans against the bound provider's grammar and capabilities.
 pub(crate) trait CompileServicePort: Send + Sync {
+    /// Return the deterministic provider contract digest bound to this service at construction.
+    fn provider_contract(&self) -> DigestBytes;
+
     /// Lower, capability-check, and physically compile a Stage-1 RyoQL rule pack.
     ///
     /// # Errors

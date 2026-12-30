@@ -446,7 +446,7 @@ impl SpatialSetCache {
         }
     }
 
-    /// Return the lazily resolved non-overlapping spans for `set_id` with zero cloning for 0/1 kinds.
+    /// Return the lazily resolved non-overlapping spans for `set_id` with zero allocation for 0/1 kinds.
     fn merged_set(&mut self, set_id: SpatialSetId, kinds: &[KindBits]) -> &[ByteSpan] {
         let idx = usize::from(set_id.0);
         if idx >= self.sets.len() {
@@ -454,30 +454,46 @@ impl SpatialSetCache {
         }
         let needs_build = matches!(self.sets.get(idx), Some(CachedSpatialSet::Unbuilt));
         if needs_build {
-            let mut present: Vec<KindBits> = Vec::with_capacity(kinds.len());
+            let mut first = KindBits(0);
+            let mut has_first = Flag::Lowered;
+            let mut has_multiple = Flag::Lowered;
             for &kind in kinds {
-                if self.by_kind.contains_kind(kind) == Flag::Raised {
-                    present.push(kind);
+                if self.by_kind.contains_kind(kind) == Flag::Lowered {
+                    continue;
+                }
+                if has_first == Flag::Lowered {
+                    first = kind;
+                    has_first = Flag::Raised;
+                } else if kind != first {
+                    has_multiple = Flag::Raised;
+                    break;
+                } else {
+                    // Duplicate of the sole present kind seen so far.
                 }
             }
-            present.sort_unstable();
-            present.dedup();
-            let resolved = match present.as_slice() {
-                [] => CachedSpatialSet::Empty,
-                [only] => CachedSpatialSet::SingleKind(*only),
-                _ => {
-                    let key: Box<[KindBits]> = present.into_boxed_slice();
-                    let union_id = if let Some(&existing) = self.merged_index.get(&key) {
-                        existing
-                    } else {
-                        let built = kway_merge_kind_spans(&key, &self.by_kind);
-                        let new_id = MergedUnionId(self.merged_unions.len());
-                        self.merged_unions.push(built);
-                        self.merged_index.extend([(key, new_id)]);
-                        new_id
-                    };
-                    CachedSpatialSet::Merged(union_id)
-                }
+            let resolved = if has_first == Flag::Lowered {
+                CachedSpatialSet::Empty
+            } else if has_multiple == Flag::Lowered {
+                CachedSpatialSet::SingleKind(first)
+            } else {
+                let mut present: Vec<KindBits> = kinds
+                    .iter()
+                    .copied()
+                    .filter(|&kind| self.by_kind.contains_kind(kind) == Flag::Raised)
+                    .collect();
+                present.sort_unstable();
+                present.dedup();
+                let key: Box<[KindBits]> = present.into_boxed_slice();
+                let union_id = if let Some(&existing) = self.merged_index.get(&key) {
+                    existing
+                } else {
+                    let built = kway_merge_kind_spans(&key, &self.by_kind);
+                    let new_id = MergedUnionId(self.merged_unions.len());
+                    self.merged_unions.push(built);
+                    self.merged_index.extend([(key, new_id)]);
+                    new_id
+                };
+                CachedSpatialSet::Merged(union_id)
             };
             if let Some(slot) = self.sets.get_mut(idx) {
                 *slot = resolved;

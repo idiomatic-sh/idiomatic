@@ -165,7 +165,9 @@ fn build_corpus_context<'a>(
         let lines = match raw.last() {
             None => 0_usize,
             Some(&b'\n') => nl,
-            Some(_) => nl.saturating_add(1_usize),
+            Some(_) => nl
+                .checked_add(1_usize)
+                .ok_or(BatchError::EncodingOverflow)?,
         };
         let lines_i64 = i64::try_from(lines).map_err(|_| BatchError::EncodingOverflow)?;
         if accepted_lens
@@ -241,7 +243,7 @@ fn validate_hosted_row(
                 return Err(BatchError::HostedSchemaMismatch);
             }
             CompareCell::File(path) => {
-                if col.col_type != CompareCellType::File {
+                if col.col_type != CompareCellType::File || path.trim().is_empty() {
                     return Err(BatchError::HostedSchemaMismatch);
                 }
                 if corpus.rejected_paths.contains(&TextKey(path.as_ref())) {
@@ -249,14 +251,19 @@ fn validate_hosted_row(
                 }
             }
             CompareCell::Span { file, start, end } => {
-                if col.col_type != CompareCellType::Span || start.0 > end.0 {
+                if col.col_type != CompareCellType::Span
+                    || file.trim().is_empty()
+                    || start.0 > end.0
+                {
                     return Err(BatchError::HostedSchemaMismatch);
                 }
                 if corpus.rejected_paths.contains(&TextKey(file.as_ref())) {
                     rejected = Flag::Raised;
-                } else if let Some(limit) = corpus.accepted_lens.get(&TextKey(file.as_ref()))
-                    && u64::from(end.0) > limit.0
-                {
+                } else if let Some(limit) = corpus.accepted_lens.get(&TextKey(file.as_ref())) {
+                    if u64::from(end.0) > limit.0 {
+                        return Err(BatchError::HostedSchemaMismatch);
+                    }
+                } else {
                     return Err(BatchError::HostedSchemaMismatch);
                 }
             }
@@ -465,18 +472,19 @@ fn collect_stage_one_output(
                 .hits
                 .into_iter()
                 .map(|mut hit| {
-                    if let Some(&mapped) = match_map.get(hit.rule.0) {
-                        hit.rule = RuleOrdinal(mapped.0);
-                    }
-                    hit
+                    let &mapped = match_map
+                        .get(hit.rule.0)
+                        .ok_or(BatchError::EncodingOverflow)?;
+                    hit.rule = RuleOrdinal(mapped.0);
+                    Ok(hit)
                 })
-                .collect();
-            BatchFileHits {
+                .collect::<Result<Vec<_>, BatchError>>()?;
+            Ok(BatchFileHits {
                 entry_index: rec.index,
                 direct_hits,
-            }
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>, BatchError>>()?;
     Ok(MultiStageOneOutput {
         file_hits,
         rejected,
@@ -741,9 +749,11 @@ impl<E: BatchEnv> BatchServicePort for BatchService<E> {
                     self.compare.execute(&request.compare, &all_tables)?
                 };
                 for hit in &mut compare_hits {
-                    if let Some(&mapped) = request.compare_rule_ordinals.get(hit.rule.0) {
-                        hit.rule = RuleOrdinal(mapped.0);
-                    }
+                    let &mapped = request
+                        .compare_rule_ordinals
+                        .get(hit.rule.0)
+                        .ok_or(BatchError::EncodingOverflow)?;
+                    hit.rule = RuleOrdinal(mapped.0);
                 }
                 compare_hits.sort_unstable();
                 compare_hits.dedup();

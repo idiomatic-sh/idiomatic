@@ -4,11 +4,11 @@ use crate::inbound::use_cases::query::{PreparedQuery, QueryReplay};
 use instrumentation::Instruments;
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::query::types::{
-    BatchBytes, BatchPath, ProfileRecording, QueryRequest, SourceFile,
+    BatchBytes, BatchPath, CacheLoadOutcome, ProfileRecording, QueryRequest, SourceFile,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 
-/// Replay case exercising warm-cache batch lifecycle.
+/// Replay case exercising warm-cache batch lifecycle (open, record, flush, and warm replay).
 pub(crate) struct CacheReplay;
 
 impl<I: Instruments, W: QueryUseCase + 'static> ReplayCase<I, W> for CacheReplay {
@@ -21,7 +21,26 @@ impl<I: Instruments, W: QueryUseCase + 'static> ReplayCase<I, W> for CacheReplay
         capture: &Capture,
         kit: W,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        <QueryReplay as ReplayCase<I, W>>::prepare(capture, kit)
+        let prep = <QueryReplay as ReplayCase<I, W>>::prepare(capture, kit)?;
+        // Prime the warm-cache directory once so replay samples exercise real disk-cache hits.
+        let cold = prep
+            .prepared
+            .worker
+            .query(QueryRequest {
+                program: prep.prepared.pack.clone(),
+                files: vec![SourceFile {
+                    path: BatchPath(String::from("sample.txt")),
+                    source: BatchBytes(prep.prepared.input_bytes.clone()),
+                }],
+                recording: ProfileRecording::Off,
+            })
+            .map_err(|err| ReplayError::new(format!("cache cold prime failed: {err}")))?;
+        if cold.cache_load == CacheLoadOutcome::Disabled {
+            return Err(ReplayError::new(
+                "cache replay requires BatchCache::Directory",
+            ));
+        }
+        Ok(prep)
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -33,8 +52,13 @@ impl<I: Instruments, W: QueryUseCase + 'static> ReplayCase<I, W> for CacheReplay
             }],
             recording: ProfileRecording::Off,
         }) {
-            Ok(report) => report.files.len(),
-            Err(_) => 0_usize,
+            Ok(report)
+                if report.cache_load == CacheLoadOutcome::Loaded
+                    && report.stats.files_from_cache.0 == 1_usize =>
+            {
+                report.files.iter().map(|file| file.hits.len()).sum()
+            }
+            Ok(_) | Err(_) => 0_usize,
         }
     }
 

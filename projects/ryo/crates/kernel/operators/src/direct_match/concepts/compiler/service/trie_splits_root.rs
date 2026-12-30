@@ -4,7 +4,7 @@ use super::super::types::{DraftClause, TrieBuildState};
 use super::super::types::{KindLutPairs, TextTrieEntries};
 use super::ir_builders;
 use super::{trie_select, trie_splits_drain, trie_splits_field};
-use crate::direct_match::concepts::compiler_dag_ir::constants::{MAX_SHAPE_ATOMS, NO_IR_NODE};
+use crate::direct_match::concepts::compiler_dag_ir::constants::MAX_SHAPE_ATOMS;
 use crate::direct_match::concepts::compiler_dag_ir::schema::{ClauseIr, DagAtom};
 use crate::direct_match::concepts::compiler_dag_ir::types::{
     AtomBitMask, FieldNodeMask, IrNodeIdx,
@@ -15,14 +15,14 @@ use crate::direct_match::concepts::compiler_trie::constants::{
     USED_NOT_IN_STRING_DECODED, USED_NOT_IN_TEXT, USED_OP, USED_PARENT, USED_TAG, USED_TEXT,
 };
 use crate::direct_match::concepts::compiler_trie::schema::{
-    ActiveShapeIr, BinarySplitOp, BuildStep, Entry, KindEntry, KindLutSplitPlan, PendingAnyKind,
+    BinarySplitOp, BuildStep, Entry, EntryShapeView, KindEntry, KindLutSplitPlan, PendingAnyKind,
     PendingFieldSplit, PendingSplit, SplitBranch, SplitPlan, TextBranchTarget, TriePackInputs,
     TrieWorklist,
 };
 use crate::direct_match::concepts::compiler_trie::types::{
     AtomBitLookup, AtomQuery, EntrySpan, FieldPick, KindLutOp, NotInSplitKind, OwnedBuildCtx,
-    ParentKindPick, ParentKinds, PendingKindSlot, ResultSlot, SmallListLen, SplitKind, TagPick,
-    TrailSlot, TrieAscent, TrieDepth, TrieMask, UsedByteList,
+    ParentKindPick, PendingKindSlot, ResultSlot, SmallListLen, SplitKind, TagPick, TrailSlot,
+    TrieAscent, TrieDepth, TrieMask, UsedByteList,
 };
 use crate::direct_match::concepts::vm_ir::schema::{ClauseId, TRIE_EMPTY, TrieId};
 use crate::direct_match::concepts::vm_trie::schema::{
@@ -74,20 +74,20 @@ pub(super) fn append_bucket_entries<'a>(
             Ok(val) if val < u16::MAX => ClauseU16(val),
             Ok(_) | Err(_) => return Err(DirectCompileError::InvalidCapture),
         };
-        let (node_idx, atoms_rem, raw_shape) = match ir {
-            ClauseIr::Node(node_ir) => {
-                let Some(root_ir) = node_ir.nodes.first() else {
-                    return Err(DirectCompileError::InvalidCapture);
-                };
-                (IrNodeIdx(0), root_ir.all_atoms_mask, &root_ir.vm_shape)
-            }
-            ClauseIr::Passthrough { .. } => (NO_IR_NODE, AtomBitMask(0), &draft.root),
+        let ClauseIr::Node(node_ir) = ir else {
+            return Err(DirectCompileError::InvalidCapture);
         };
+        let Some(root_ir) = node_ir.nodes.first() else {
+            return Err(DirectCompileError::InvalidCapture);
+        };
+        let atoms_rem = root_ir.all_atoms_mask;
         out.push(Entry {
             cid,
-            ir,
-            raw_shape,
-            node_idx,
+            ir: node_ir,
+            view: EntryShapeView::Node {
+                idx: IrNodeIdx(0),
+                shape: root_ir,
+            },
             atoms_rem,
             root_atoms_rem: atoms_rem,
             consumed_fields: FieldNodeMask(0),
@@ -141,8 +141,10 @@ pub(super) fn seed_root_worklist<'a>(
 
 /// Inspect `entry` for a single exact tag constraint.
 fn extract_entry_tag(entry: &Entry<'_>) -> TagPick {
-    match trie_splits_drain::active_shape_ir(entry) {
-        ActiveShapeIr::Ir(shape_ir) => {
+    match entry.view {
+        EntryShapeView::Node {
+            shape: shape_ir, ..
+        } => {
             let AtomBitLookup::Bit(bit) =
                 trie_splits_drain::find_atom_bit(shape_ir, entry.atoms_rem, AtomQuery::Tag)
             else {
@@ -153,8 +155,8 @@ fn extract_entry_tag(entry: &Entry<'_>) -> TagPick {
                 _ => TagPick::Absent,
             }
         }
-        ActiveShapeIr::Raw(shape) => match shape.tags.as_ref() {
-            [only_tag] => TagPick::Raw(*only_tag),
+        EntryShapeView::AscendedParent(shape) => match shape.tags.as_ref() {
+            [only_tag] => TagPick::AscendedParent(*only_tag),
             _ => TagPick::Absent,
         },
     }
@@ -179,7 +181,7 @@ pub(super) fn plan_tag_split<'a>(entries: &[Entry<'a>], ctx: OwnedBuildCtx) -> S
                     entry: trie_splits_drain::consume_atom(entry, bit),
                 });
             }
-            TagPick::Raw(tag) => {
+            TagPick::AscendedParent(tag) => {
                 raw.push(KindEntry {
                     key: KindCodeKey(u16::from(tag)),
                     entry,
@@ -213,10 +215,12 @@ pub(super) fn plan_tag_split<'a>(entries: &[Entry<'a>], ctx: OwnedBuildCtx) -> S
     }))))
 }
 
-/// Inspect `entry` for a narrow immediate-parent kind constraint.
-fn extract_entry_parent_kinds<'a>(entry: &Entry<'a>, max_kind: Count) -> ParentKindPick<'a> {
-    match trie_splits_drain::active_shape_ir(entry) {
-        ActiveShapeIr::Ir(shape_ir) => {
+/// Inspect `entry` for a narrow immediate-parent kind constraint at root depth.
+fn extract_entry_parent_kinds<'a>(entry: &Entry<'a>) -> ParentKindPick<'a> {
+    match entry.view {
+        EntryShapeView::Node {
+            shape: shape_ir, ..
+        } => {
             if let AtomBitLookup::Bit(bit) = trie_splits_drain::find_atom_bit(
                 shape_ir,
                 entry.atoms_rem,
@@ -235,19 +239,13 @@ fn extract_entry_parent_kinds<'a>(entry: &Entry<'a>, max_kind: Count) -> ParentK
                 ParentKindPick::Hint(shape_ir.hints.parent_hint_kinds.as_ref())
             }
         }
-        ActiveShapeIr::Raw(shape) => match trie_select::direct_parent_kinds(shape, max_kind) {
-            ParentKinds::Edge { kinds, .. } => ParentKindPick::Hint(kinds),
-            ParentKinds::Absent => ParentKindPick::Absent,
-        },
+        EntryShapeView::AscendedParent(_) => ParentKindPick::Absent,
     }
 }
 
 /// Restores any `ParentKindOnly` atom bit on an overflow entry so `drain` consumes it.
 fn restore_parent_kind_atom(entry: Entry<'_>) -> Entry<'_> {
-    let ClauseIr::Node(ir) = entry.ir else {
-        return entry;
-    };
-    let Some(root_ir) = ir.nodes.first() else {
+    let Some(root_ir) = entry.ir.nodes.first() else {
         return entry;
     };
     let mut restored = entry;
@@ -268,19 +266,16 @@ pub(super) fn plan_parent_kind_split<'a>(
 ) -> SplitPlan<'a> {
     if ctx.depth.0 != 0
         || (ctx.used_mask.0 & USED_PARENT.0) != 0
-        || !entries.iter().any(|entry| {
-            !matches!(
-                extract_entry_parent_kinds(entry, ctx.max_kind),
-                ParentKindPick::Absent
-            )
-        })
+        || !entries
+            .iter()
+            .any(|entry| !matches!(extract_entry_parent_kinds(entry), ParentKindPick::Absent))
     {
         return SplitPlan::Leaf;
     }
     let mut raw = Vec::with_capacity(entries.len());
     let mut wildcard = Vec::with_capacity(entries.len());
     for &entry in entries {
-        match extract_entry_parent_kinds(&entry, ctx.max_kind) {
+        match extract_entry_parent_kinds(&entry) {
             ParentKindPick::Atom { bit, kinds } => {
                 trie_splits_drain::push_kind_entries(
                     &mut raw,
@@ -318,19 +313,15 @@ pub(super) fn plan_parent_kind_split<'a>(
 
 /// Resets one entry back to its root shape view and saved root remaining-atom bitmask.
 fn reset_entry_to_root(entry: Entry<'_>) -> Entry<'_> {
-    let (node_idx, raw_shape) = match entry.ir {
-        ClauseIr::Node(ir) => {
-            let root_shape = match ir.nodes.first() {
-                Some(root_ir) => &root_ir.vm_shape,
-                None => entry.raw_shape,
-            };
-            (IrNodeIdx(0), root_shape)
-        }
-        ClauseIr::Passthrough { .. } => (NO_IR_NODE, entry.raw_shape),
+    let view = match entry.ir.nodes.first() {
+        Some(root_ir) => EntryShapeView::Node {
+            idx: IrNodeIdx(0),
+            shape: root_ir,
+        },
+        None => entry.view,
     };
     Entry {
-        raw_shape,
-        node_idx,
+        view,
         atoms_rem: entry.root_atoms_rem,
         ..entry
     }

@@ -19,7 +19,7 @@ testing = []
 
 [dependencies]
 compact_str.workspace = true
-idiomatic-instrumentation = { path = "../../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
+idiomatic-instrumentation = { path = "../../../../../../tools/perf/instrumentation/interface", version = "0.2.0" }
 idiomatic-sh-ryo-relations = { path = "../../../kernel/relations", version = "0.5.0" }
 idiomatic-sh-ryo-table = { path = "../../../kernel/table/interface", version = "0.5.0" }
 rustc-hash.workspace = true

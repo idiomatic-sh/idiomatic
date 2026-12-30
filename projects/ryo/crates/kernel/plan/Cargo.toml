@@ -15,7 +15,7 @@ autobenches = false
 name = "ryo_plan"
 
 [dependencies]
-instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.2.0" }
 regex.workspace = true
 regex-syntax.workspace = true
 rustc-hash.workspace = true
@@ -27,7 +27,7 @@ thiserror.workspace = true
 [dev-dependencies]
 dhat.workspace = true
 divan.workspace = true
-instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0", features = ["recording"] }
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.2.0", features = ["recording"] }
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../tools/perf/runners/replay", features = ["paired-inputs"] }
 
 [lints]

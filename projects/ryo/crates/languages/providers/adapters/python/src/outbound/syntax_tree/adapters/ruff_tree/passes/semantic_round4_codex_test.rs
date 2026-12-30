@@ -3,7 +3,6 @@
 //! lifecycle on an 8 MiB stack (R4.06), and fail-loudly `BindingTarget` text handle lookups (R4.12).
 
 use super::super::factory;
-use super::super::types::RenderBuf;
 use super::binding_target;
 use super::binding_target_storage::{
     BindingTargetTable, ResolvedBindingTarget, TargetTextEntry, TargetTextId,
@@ -464,19 +463,13 @@ where
 /// handles must fail loudly with `Err(WalkError::Library)` instead of silently returning Absent.
 #[test]
 fn invalid_binding_target_text_and_prefix_handles_fail_loudly() {
-    let mut out = RenderBuf(Vec::new());
     let empty_targets = BindingTargetTable::new_empty();
     let empty_sem = PySemantic::new_empty();
 
     // 1. Out-of-bounds TargetTextId.
     let bad_target = ResolvedBindingTarget::Text(TargetTextId(77_u32));
     assert_eq!(
-        binding_target::render_resolved_target_into(
-            bad_target,
-            &empty_targets,
-            &empty_sem,
-            &mut out
-        ),
+        binding_target::resolved_target_to_fact_bytes(bad_target, &empty_targets, &empty_sem),
         Err(WalkError::Library)
     );
     assert_eq!(
@@ -492,12 +485,7 @@ fn invalid_binding_target_text_and_prefix_handles_fail_loudly() {
     });
     let valid_id = ResolvedBindingTarget::Text(TargetTextId(0_u32));
     assert_eq!(
-        binding_target::render_resolved_target_into(
-            valid_id,
-            &bad_import_targets,
-            &empty_sem,
-            &mut out
-        ),
+        binding_target::resolved_target_to_fact_bytes(valid_id, &bad_import_targets, &empty_sem),
         Err(WalkError::Library)
     );
     assert_eq!(
@@ -516,11 +504,10 @@ fn invalid_binding_target_text_and_prefix_handles_fail_loudly() {
         tail: CompactString::const_new("sub"),
     });
     assert_eq!(
-        binding_target::render_resolved_target_into(
+        binding_target::resolved_target_to_fact_bytes(
             valid_id,
             &valid_import_targets,
-            &bad_mod_sem,
-            &mut out
+            &bad_mod_sem
         ),
         Err(WalkError::Library)
     );

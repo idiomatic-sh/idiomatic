@@ -163,7 +163,15 @@ where
     ) -> Result<WhereTail, ByteOffset> {
         let mut conditions = Vec::with_capacity(2);
         let mut or_groups = Vec::with_capacity(1);
-        let mut capture_seen = CaptureSeen::from(tree.properties.as_slice());
+        let mut capture_seen = if tree
+            .properties
+            .iter()
+            .any(|prop| matches!(prop, NodeProperty::Capture(_)))
+        {
+            CaptureSeen::Present
+        } else {
+            CaptureSeen::Absent
+        };
         loop {
             let post_capture = policy.stop_after_capture == PolicyDecision::Permit
                 && capture_seen == CaptureSeen::Present;

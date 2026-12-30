@@ -1,8 +1,8 @@
 //! Pure data shapes for flat VM emission, static VM analysis, and `DecisionDag` leaf resume plans.
 
 use super::types::{
-    AncStepCount, CaptureSlotU16, ClauseOrigin, DenseNodeIdx, EntryOverride, GraphEdgeIdx,
-    GraphNodeIdx, NeedleOrigin, PlanTableId, SlotLookup, VmOpIdx, VmReg, VmRootStep,
+    AncStepCount, CaptureSlotU16, DenseNodeIdx, GraphEdgeIdx, GraphNodeIdx, NeedleOrigin,
+    PlanTableId, SlotLookup, VmOpIdx, VmReg, VmRootStep,
 };
 use crate::direct_match::concepts::binding_root::schema::BindingRootClause;
 use crate::direct_match::concepts::compiler_dag_ir::constants::MAX_IR_NODES;
@@ -260,10 +260,7 @@ pub(crate) struct ResumePlanSpec {
 /// Per-clause leaf emission plan derived directly from `NodeClauseIr` + `always_fields`.
 pub(crate) enum ClauseLeafPlan {
     /// Standard `VmTail` execution starting at `pc = 0` with root in register 0 (`SingleLeaf` / `Leaf`).
-    VmTail {
-        /// Whether this clause is a node-only clause counted in `DagCoverageSummary`.
-        origin: ClauseOrigin,
-    },
+    VmTail,
     /// 100% DAG-proven direct hit emission (empty `VmProgram`).
     Direct {
         /// Whole-node capture bindings materialized from leaf `field_bindings`.
@@ -445,15 +442,18 @@ pub(crate) struct NodeAtomRestoreBuf {
     pub(crate) exclude_source: Vec<ByteBox>,
 }
 
-/// Prepared leaf-override range ready to apply onto a single arena `TrieNode`.
+/// Prepared leaf-override patch ready to apply onto a single arena `TrieNode`.
 #[derive(Clone, Copy)]
-pub(crate) struct PreparedLeafOverrides {
-    /// Optional first override for upgrading `TrieNode::SingleLeaf`.
-    pub(crate) first: EntryOverride,
-    /// Start index inside `LeafPatchAcc::leaf_overrides` for `TrieNode::Leaf`.
-    pub(crate) start: Count,
-    /// Number of entries written for `TrieNode::Leaf`.
-    pub(crate) len: Count,
+pub(crate) enum PreparedLeafPatch {
+    /// Single-clause leaf upgraded to `DirectLeaf` or `ResumeLeaf`.
+    Single(LeafOverride),
+    /// Multi-clause leaf slice range inside `LeafPatchAcc::leaf_overrides`.
+    Multi {
+        /// Starting offset inside `LeafPatchAcc::leaf_overrides`.
+        start: u32,
+        /// Number of sorted `(cid, LeafOverride)` entries.
+        len: u16,
+    },
 }
 
 /// Bundled mutable state for leaf-override patching (avoids multi-`&mut` signatures and loop allocations).

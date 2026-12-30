@@ -23,8 +23,8 @@ use crate::outbound::scheduler::types::{ItemIndex, OpenWorkerState, StepVerdict}
 use instrumentation::Off;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::{
-    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers, Flag,
-    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers, Flag, KindBits,
+    MultiValuedFields, Offset, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxAcceptance, SyntaxPropertyMask,
 };
 use ryo_operators::compare::errors::CompareExecError;
@@ -33,7 +33,7 @@ use ryo_operators::compare::schema::{
     CompareCell, CompareProgram, CompareRow, ExtractProgram, RelationSet,
 };
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort as _;
-use ryo_operators::direct_match::schema::DirectProgram;
+use ryo_operators::direct_match::schema::{DirectHit, DirectProgram, NodeIdentity, RuleOrdinal};
 use ryo_plan::compare_plan::types::CompareCellType;
 
 fn build_compare() -> impl CompareServicePort {
@@ -403,4 +403,173 @@ fn batch_service_satisfies_contract_and_covers_error_variants() {
     assert_eq!(variants[4], BatchError::SinkFailed);
     assert_eq!(variants[5], BatchError::EncodingOverflow);
     assert!(matches!(variants[6], BatchError::Compare(_)));
+}
+
+#[test]
+fn hosted_span_rejects_unknown_path_and_preserves_rejected_file_exclusion() {
+    let prog = empty_program();
+    let compare_svc = build_compare();
+    let empty_compare = match compare_svc.compile(&[]) {
+        Ok(c) => c,
+        Err(err) => panic!("empty compare compile failed: {err}"),
+    };
+    let hosted_spec = BatchExpectedHosted {
+        rel_name: BatchHostedRelationName(Box::from("host.meta")),
+        rel_columns: Box::from([
+            BatchExpectedColumn {
+                col_name: BatchHostedColumnName(Box::from("path")),
+                col_type: CompareCellType::File,
+                col_nullability: BatchHostedNullability::NonNull,
+            },
+            BatchExpectedColumn {
+                col_name: BatchHostedColumnName(Box::from("loc")),
+                col_type: CompareCellType::Span,
+                col_nullability: BatchHostedNullability::Nullable,
+            },
+        ]),
+    };
+
+    // Unknown file path src/ghost.demo:0..2 must fail closed with HostedSchemaMismatch.
+    let service = build_service(Flag::Lowered);
+    let ghost_table = RelationSet {
+        name: Box::from("host.meta"),
+        columns: Box::from([Box::from("path"), Box::from("loc")]),
+        rows: vec![CompareRow {
+            cells: Box::from([
+                CompareCell::File(Box::from("src/a.demo")),
+                CompareCell::Span {
+                    file: Box::from("src/ghost.demo"),
+                    start: Offset::from(0_u32),
+                    end: Offset::from(2_u32),
+                },
+            ]),
+        }],
+    };
+    assert_eq!(
+        service.run_multi(empty_multi_req(
+            &prog,
+            &empty_compare,
+            vec![hosted_spec.clone()],
+            vec![BatchInMemoryEntry {
+                entry_path: BatchFilePath(String::from("src/a.demo")),
+                entry_bytes: BatchFileBytes(b"fn a { 1 }".to_vec()),
+            }],
+            vec![ghost_table],
+        )),
+        Err(BatchError::HostedSchemaMismatch)
+    );
+
+    // Rejected file path referenced in a hosted span is excluded cleanly under ExcludeFromComparison.
+    let rejecting = build_service(Flag::Raised);
+    let rejected_table = RelationSet {
+        name: Box::from("host.meta"),
+        columns: Box::from([Box::from("path"), Box::from("loc")]),
+        rows: vec![CompareRow {
+            cells: Box::from([
+                CompareCell::File(Box::from("src/bad.demo")),
+                CompareCell::Span {
+                    file: Box::from("src/bad.demo"),
+                    start: Offset::from(0_u32),
+                    end: Offset::from(2_u32),
+                },
+            ]),
+        }],
+    };
+    let excluded = match rejecting.run_multi(empty_multi_req(
+        &prog,
+        &empty_compare,
+        vec![hosted_spec],
+        vec![BatchInMemoryEntry {
+            entry_path: BatchFilePath(String::from("src/bad.demo")),
+            entry_bytes: BatchFileBytes(b"broken".to_vec()),
+        }],
+        vec![rejected_table],
+    )) {
+        Ok(report) => report,
+        Err(err) => panic!("rejected file exclusion must succeed: {err}"),
+    };
+    assert_eq!(
+        excluded.completeness,
+        BatchCompleteness::PartialExcludedRejected {
+            excluded_count: BatchFileCount(1_usize),
+        }
+    );
+}
+
+#[test]
+fn refuses_out_of_bounds_stage_one_ordinal() {
+    let cache = CacheFake::enabled();
+    let single_sched = SchedulerFake::new(
+        |_: &SingleWorkBatch| OpenWorkerState::Ready(Vec::new()),
+        |_: &SingleWorkBatch, _: &mut Vec<SingleWorkerRecord>, _: ItemIndex| StepVerdict::Continue,
+        |records: Vec<SingleWorkerRecord>| SingleWorkerSummary {
+            single_records: records,
+            single_profile: WorkerProfileState::Quiet,
+            single_error: WorkerErrorSlot::Clear,
+            single_panicked: Flag::Lowered,
+        },
+        || SingleWorkerSummary {
+            single_records: Vec::new(),
+            single_profile: WorkerProfileState::Quiet,
+            single_error: WorkerErrorSlot::Clear,
+            single_panicked: Flag::Raised,
+        },
+    );
+    let multi_sched = SchedulerFake::new(
+        |_: &MultiWorkBatch| OpenWorkerState::Ready(Vec::new()),
+        |batch: &MultiWorkBatch, records: &mut Vec<MultiWorkerRecord>, idx: ItemIndex| {
+            records.push(MultiWorkerRecord {
+                index: BatchFileIndex(idx.0),
+                path: batch.multi_entries[idx.0].entry_path.clone(),
+                acceptance: SyntaxAcceptance::Accepted,
+                hits: vec![DirectHit {
+                    rule: RuleOrdinal(3_usize),
+                    id: NodeIdentity {
+                        start: Offset::from(0_u32),
+                        end: Offset::from(1_u32),
+                        kind: KindBits::from(0_u16),
+                    },
+                    start: Offset::from(0_u32),
+                    end: Offset::from(1_u32),
+                }],
+                diagnostics: Vec::new(),
+                extracted_rows: Vec::new(),
+            });
+            StepVerdict::Continue
+        },
+        |records: Vec<MultiWorkerRecord>| MultiWorkerSummary {
+            multi_records: records,
+            multi_profile: WorkerProfileState::Quiet,
+            multi_error: WorkerErrorSlot::Clear,
+            multi_panicked: Flag::Lowered,
+        },
+        || MultiWorkerSummary {
+            multi_records: Vec::new(),
+            multi_profile: WorkerProfileState::Quiet,
+            multi_error: WorkerErrorSlot::Clear,
+            multi_panicked: Flag::Raised,
+        },
+    );
+    let service = factory::new(cache, single_sched, multi_sched, build_compare(), Off);
+    let prog = empty_program();
+    let compare_svc = build_compare();
+    let empty_compare = match compare_svc.compile(&[]) {
+        Ok(c) => c,
+        Err(err) => panic!("empty compare compile failed: {err}"),
+    };
+    let req = empty_multi_req(
+        &prog,
+        &empty_compare,
+        Vec::new(),
+        vec![BatchInMemoryEntry {
+            entry_path: BatchFilePath(String::from("a.txt")),
+            entry_bytes: BatchFileBytes(b"hello".to_vec()),
+        }],
+        Vec::new(),
+    );
+    assert_eq!(
+        service.run_multi(req),
+        Err(BatchError::EncodingOverflow),
+        "out-of-bounds match_rule_ordinals index must fail closed instead of keeping unmapped ordinal"
+    );
 }

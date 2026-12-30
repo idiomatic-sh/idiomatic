@@ -5,14 +5,14 @@
 
 use super::super::types::{KindLutPairs, RawClauseIds, TextTrieEntries};
 use super::ir_builders;
-use crate::direct_match::concepts::compiler_dag_ir::constants::{MAX_SHAPE_ATOMS, NO_IR_NODE};
-use crate::direct_match::concepts::compiler_dag_ir::schema::{ClauseIr, DagAtom, ShapeIr};
+use crate::direct_match::concepts::compiler_dag_ir::constants::MAX_SHAPE_ATOMS;
+use crate::direct_match::concepts::compiler_dag_ir::schema::{DagAtom, ShapeIr};
 use crate::direct_match::concepts::compiler_dag_ir::types::{AtomBitMask, AtomSlotIdx, IrNodeIdx};
 use crate::direct_match::concepts::compiler_shape::types::{
     ByteBox, ClauseU16, KindCodeKey, WordSlice,
 };
 use crate::direct_match::concepts::compiler_trie::schema::{
-    ActiveShapeIr, BinarySplitOp, Entry, GroupedKindSpans, KindBucketsPlan, KindEntry, PickedAtom,
+    BinarySplitOp, Entry, EntryShapeView, GroupedKindSpans, KindBucketsPlan, KindEntry, PickedAtom,
     SplitBranch, SplitPlan, TextBranchTarget,
 };
 use crate::direct_match::concepts::compiler_trie::types::{
@@ -34,26 +34,19 @@ use ryo_language::{Count, Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::Comparison;
 use ryo_relations::description::types::BindingTargetSource;
 
-/// Resolve the active [`ActiveShapeIr`] view for `entry`.
-#[inline]
-pub(super) fn active_shape_ir<'a>(entry: &Entry<'a>) -> ActiveShapeIr<'a> {
-    if entry.node_idx != NO_IR_NODE
-        && let ClauseIr::Node(ir) = entry.ir
-        && let Some(node_ir) = ir.nodes.get(usize::from(entry.node_idx.0))
-    {
-        ActiveShapeIr::Ir(node_ir)
-    } else {
-        ActiveShapeIr::Raw(entry.raw_shape)
-    }
-}
-
 /// Return `entry` with `DagAtom` ordinal `bit` cleared from `atoms_rem` (and `root_atoms_rem` if at root).
 #[inline]
 pub(super) fn consume_atom(mut entry: Entry<'_>, bit: AtomSlotIdx) -> Entry<'_> {
     if usize::from(bit.0) < MAX_SHAPE_ATOMS {
         let mask = !(1_u64 << bit.0);
         entry.atoms_rem = AtomBitMask(entry.atoms_rem.0 & mask);
-        if entry.node_idx == IrNodeIdx(0) {
+        if matches!(
+            entry.view,
+            EntryShapeView::Node {
+                idx: IrNodeIdx(0),
+                ..
+            }
+        ) {
             entry.root_atoms_rem = AtomBitMask(entry.root_atoms_rem.0 & mask);
         }
     }
@@ -730,7 +723,9 @@ pub(super) fn plan_drain_remaining_dag_atom<'a>(
     let mut picked = PickedAtom::Absent;
     for entry in entries {
         if entry.atoms_rem.0 != 0
-            && let ActiveShapeIr::Ir(shape_ir) = active_shape_ir(entry)
+            && let EntryShapeView::Node {
+                shape: shape_ir, ..
+            } = entry.view
             && let Ok(bit) = usize::try_from(entry.atoms_rem.0.trailing_zeros())
             && let Some(atom) = shape_ir.atoms.get(bit)
         {
@@ -750,7 +745,9 @@ pub(super) fn plan_drain_remaining_dag_atom<'a>(
     let mut matched_cids = Vec::with_capacity(entries.len());
     for &entry in entries {
         if entry.atoms_rem.0 != 0
-            && let ActiveShapeIr::Ir(shape_ir) = active_shape_ir(&entry)
+            && let EntryShapeView::Node {
+                shape: shape_ir, ..
+            } = entry.view
             && let AtomBitLookup::Bit(bit) =
                 find_matching_dag_atom_bit(shape_ir, entry.atoms_rem, atom)
         {

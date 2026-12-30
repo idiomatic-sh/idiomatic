@@ -2,8 +2,7 @@
 
 use super::super::constants::{BUILTIN_MODULE, EMPTY_STR};
 use super::super::types::{
-    AnnotationOrigin, FactBytesSlice, IdentSlice, PackedOrigin, QualifiedText, RenderBuf,
-    ScopedSpan, SpanKey, TextScratch,
+    AnnotationOrigin, IdentSlice, PackedOrigin, QualifiedText, ScopedSpan, SpanKey,
 };
 use super::semantic_types::{
     FinalOcc, ImportPrefixEntry, ImportPrefixIdx, ModulePrefixId, ModulePrefixText, QualHeadBloom,
@@ -14,9 +13,9 @@ use ruff_python_ast::{AnyNodeRef, Expr, ExprContext, ExprName, NodeKind as RuffN
 use ruff_text_size::Ranged as _;
 use rustc_hash::FxHashMap;
 use ryo_language::Flag;
-use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
+use ryo_language::walk::concepts::syntax_tree::schema::SyntaxFactBytes;
 
 /// Closed lookup result for lazy qualified-name resolution.
 enum QualMatch {
@@ -125,89 +124,20 @@ pub(super) fn has_valid_prefix(
     }
 }
 
-/// Render a structured `(prefix, tail)` binding target directly into caller-owned `out` bytes.
+/// Format a structured `(prefix, tail)` binding target directly into an inline-capable `CompactString`.
 ///
 /// For `QualPrefix::NONE`, `tail` is a direct un-prefixed identifier (`MyClass`).
 /// For `QualPrefix::BUILTIN`, renders `builtins.<tail>`.
 /// For `QualPrefix::Import`, renders `<module>[.<member>][.<tail>]`.
-pub(super) fn render_prefix_tail_into(
+pub(super) fn format_prefix_tail_text(
     prefix: QualPrefix,
     tail: TailText<'_>,
     module_prefixes: &[ModulePrefixText],
     import_prefixes: &[ImportPrefixEntry],
-    out: &mut RenderBuf,
-) -> Result<Flag, WalkError> {
+) -> Result<CompactString, WalkError> {
     let tail_str = tail.0;
     match prefix.decode() {
-        QualPrefixKind::None => {
-            out.0.extend_from_slice(tail_str.as_bytes());
-            Ok(Flag::Raised)
-        }
-        QualPrefixKind::Builtin => {
-            out.0
-                .reserve(BUILTIN_MODULE.len() + 1_usize + tail_str.len());
-            out.0.extend_from_slice(BUILTIN_MODULE.as_bytes());
-            if !tail_str.is_empty() {
-                out.0.push(b'.');
-                out.0.extend_from_slice(tail_str.as_bytes());
-            }
-            Ok(Flag::Raised)
-        }
-        QualPrefixKind::Import(idx) => {
-            let ImportPrefixHit::Found(entry) = get_import_prefix(import_prefixes, idx) else {
-                return Err(WalkError::Library);
-            };
-            match entry {
-                ImportPrefixEntry::Module(mod_id) => {
-                    let ModulePrefixHit::Found(base) = get_module_prefix(module_prefixes, *mod_id)
-                    else {
-                        return Err(WalkError::Library);
-                    };
-                    out.0
-                        .reserve(base.0.len() + usize::from(!tail_str.is_empty()) + tail_str.len());
-                    out.0.extend_from_slice(base.0.as_bytes());
-                    if !tail_str.is_empty() {
-                        out.0.push(b'.');
-                        out.0.extend_from_slice(tail_str.as_bytes());
-                    }
-                    Ok(Flag::Raised)
-                }
-                ImportPrefixEntry::FromMember { module, member } => {
-                    let ModulePrefixHit::Found(base) = get_module_prefix(module_prefixes, *module)
-                    else {
-                        return Err(WalkError::Library);
-                    };
-                    out.0.reserve(
-                        base.0.len()
-                            + 1_usize
-                            + member.0.len()
-                            + usize::from(!tail_str.is_empty())
-                            + tail_str.len(),
-                    );
-                    out.0.extend_from_slice(base.0.as_bytes());
-                    out.0.push(b'.');
-                    out.0.extend_from_slice(member.0.as_bytes());
-                    if !tail_str.is_empty() {
-                        out.0.push(b'.');
-                        out.0.extend_from_slice(tail_str.as_bytes());
-                    }
-                    Ok(Flag::Raised)
-                }
-            }
-        }
-    }
-}
-
-/// Format a structured `(prefix, tail)` binding target into an owned `SyntaxValue::Text` on demand.
-pub(super) fn format_prefix_tail_value(
-    prefix: QualPrefix,
-    tail: TailText<'_>,
-    module_prefixes: &[ModulePrefixText],
-    import_prefixes: &[ImportPrefixEntry],
-) -> Result<SyntaxValue, WalkError> {
-    let tail_str = tail.0;
-    match prefix.decode() {
-        QualPrefixKind::None => Ok(SyntaxValue::Text(tail_str.into())),
+        QualPrefixKind::None => Ok(CompactString::from(tail_str)),
         QualPrefixKind::Builtin => {
             let mut out =
                 CompactString::with_capacity(BUILTIN_MODULE.len() + 1_usize + tail_str.len());
@@ -216,7 +146,7 @@ pub(super) fn format_prefix_tail_value(
                 out.push('.');
                 out.push_str(tail_str);
             }
-            Ok(SyntaxValue::Text(out.as_str().into()))
+            Ok(out)
         }
         QualPrefixKind::Import(idx) => {
             let ImportPrefixHit::Found(entry) = get_import_prefix(import_prefixes, idx) else {
@@ -229,14 +159,14 @@ pub(super) fn format_prefix_tail_value(
                         return Err(WalkError::Library);
                     };
                     if tail_str.is_empty() {
-                        return Ok(SyntaxValue::Text(base.0.as_ref().into()));
+                        return Ok(CompactString::from(base.0.as_ref()));
                     }
                     let mut out =
                         CompactString::with_capacity(base.0.len() + 1_usize + tail_str.len());
                     out.push_str(base.0.as_ref());
                     out.push('.');
                     out.push_str(tail_str);
-                    Ok(SyntaxValue::Text(out.as_str().into()))
+                    Ok(out)
                 }
                 ImportPrefixEntry::FromMember { module, member } => {
                     let ModulePrefixHit::Found(base) = get_module_prefix(module_prefixes, *module)
@@ -258,11 +188,26 @@ pub(super) fn format_prefix_tail_value(
                         out.push('.');
                         out.push_str(tail_str);
                     }
-                    Ok(SyntaxValue::Text(out.as_str().into()))
+                    Ok(out)
                 }
             }
         }
     }
+}
+
+/// Format a structured `(prefix, tail)` binding target into an owned `SyntaxValue::Text` on demand.
+pub(super) fn format_prefix_tail_value(
+    prefix: QualPrefix,
+    tail: TailText<'_>,
+    module_prefixes: &[ModulePrefixText],
+    import_prefixes: &[ImportPrefixEntry],
+) -> Result<SyntaxValue, WalkError> {
+    Ok(SyntaxValue::Text(format_prefix_tail_text(
+        prefix,
+        tail,
+        module_prefixes,
+        import_prefixes,
+    )?))
 }
 
 /// Format a resolved `QualPrefix` + root name + attribute segments into a dotted `QualifiedText`.
@@ -531,14 +476,6 @@ fn decompose_chain(ast: AnyNodeRef<'_>) -> ChainDecompose<'_> {
     ChainDecompose::Absent
 }
 
-/// Head segments to join with trailing attributes when formatting a qualified name into scratch.
-enum DottedHead<'a> {
-    /// One prefix segment (`module`).
-    Single(IdentSlice<'a>),
-    /// Two prefix segments (`module.member` or `builtins.name`).
-    Pair(IdentSlice<'a>, IdentSlice<'a>),
-}
-
 /// Read-only semantic tables needed to resolve qualified names without closures.
 pub(super) struct QualLookupTables<'a> {
     /// Finalized binding occurrence map for head `ExprName` lookup.
@@ -551,88 +488,18 @@ pub(super) struct QualLookupTables<'a> {
     pub(super) qual_head_bloom: &'a QualHeadBloom,
 }
 
-/// Resolve `SyntaxProperty::QualifiedName` into a borrowed UTF-8 byte slice using `scratch` when formatting dots.
-pub(super) fn resolve_ast_qualified_bytes<'a>(
-    ast: AnyNodeRef<'_>,
-    origin: AnnotationOrigin,
-    tables: &QualLookupTables<'a>,
-    scratch: &'a mut TextScratch,
-) -> FactBytesSlice<'a> {
-    let ChainDecompose::Found(parts) = decompose_chain(ast) else {
-        return FactBytesSlice::Absent;
-    };
-    let head_ident = IdentSlice(parts.head.id.as_str());
-    if bloom_may_contain(tables.qual_head_bloom, head_ident) == Flag::Lowered {
-        return FactBytesSlice::Absent;
-    }
-    let head_key = SemanticTarget {
-        span: ScopedSpan {
-            origin: PackedOrigin::from(origin),
-            span: SpanKey::from(parts.head.range()),
-        },
-        kind: RuffNodeKind::ExprName,
-    };
-    let prefix = match tables.occurrences.get(&head_key) {
-        Some(occ) => occ.qual_prefix,
-        None => QualPrefix::NONE,
-    };
-    let attrs = parts.attrs();
-    let head_join = match prefix.decode() {
-        QualPrefixKind::None => return FactBytesSlice::Absent,
-        QualPrefixKind::Import(idx) => {
-            let ImportPrefixHit::Found(entry) = get_import_prefix(tables.import_prefixes, idx)
-            else {
-                return FactBytesSlice::Absent;
-            };
-            match entry {
-                ImportPrefixEntry::Module(mod_id) => {
-                    let ModulePrefixHit::Found(base) =
-                        get_module_prefix(tables.module_prefixes, *mod_id)
-                    else {
-                        return FactBytesSlice::Absent;
-                    };
-                    DottedHead::Single(IdentSlice(base.0.as_ref()))
-                }
-                ImportPrefixEntry::FromMember { module, member } => {
-                    let ModulePrefixHit::Found(base) =
-                        get_module_prefix(tables.module_prefixes, *module)
-                    else {
-                        return FactBytesSlice::Absent;
-                    };
-                    DottedHead::Pair(IdentSlice(base.0.as_ref()), IdentSlice(member.0.as_str()))
-                }
-            }
-        }
-        QualPrefixKind::Builtin => DottedHead::Pair(IdentSlice(BUILTIN_MODULE), head_ident),
-    };
-    scratch.0.clear();
-    match head_join {
-        DottedHead::Single(first) => scratch.0.push_str(first.0),
-        DottedHead::Pair(first, second) => {
-            scratch.0.push_str(first.0);
-            scratch.0.push('.');
-            scratch.0.push_str(second.0);
-        }
-    }
-    for part in attrs {
-        scratch.0.push('.');
-        scratch.0.push_str(part.0);
-    }
-    FactBytesSlice::Found(ByteSlice::from(scratch.0.as_bytes()))
-}
-
-/// Resolve `SyntaxProperty::QualifiedName` lazily from an `ExprName` or `ExprAttribute` AST node.
-pub(super) fn resolve_ast_qualified(
+/// Resolve `SyntaxProperty::QualifiedName` into inline-capable `SyntaxFactBytes` without scratch copying.
+pub(super) fn resolve_ast_qualified_fact_bytes(
     ast: AnyNodeRef<'_>,
     origin: AnnotationOrigin,
     tables: &QualLookupTables<'_>,
-) -> SyntaxValue {
+) -> SyntaxFactBytes<'static> {
     let ChainDecompose::Found(parts) = decompose_chain(ast) else {
-        return SyntaxValue::Absent;
+        return SyntaxFactBytes::Absent;
     };
     let head_ident = IdentSlice(parts.head.id.as_str());
     if bloom_may_contain(tables.qual_head_bloom, head_ident) == Flag::Lowered {
-        return SyntaxValue::Absent;
+        return SyntaxFactBytes::Absent;
     }
     let head_key = SemanticTarget {
         span: ScopedSpan {
@@ -646,7 +513,7 @@ pub(super) fn resolve_ast_qualified(
         None => QualPrefix::NONE,
     };
     if prefix == QualPrefix::NONE {
-        return SyntaxValue::Absent;
+        return SyntaxFactBytes::Absent;
     }
     let attrs = parts.attrs();
     match format_chain_with_prefix(
@@ -656,7 +523,21 @@ pub(super) fn resolve_ast_qualified(
         tables.module_prefixes,
         tables.import_prefixes,
     ) {
-        QualMatch::Found(text) => SyntaxValue::Text(text.0.as_str().into()),
-        QualMatch::Absent => SyntaxValue::Absent,
+        QualMatch::Found(text) => SyntaxFactBytes::Text(text.0),
+        QualMatch::Absent => SyntaxFactBytes::Absent,
+    }
+}
+
+/// Resolve `SyntaxProperty::QualifiedName` lazily from an `ExprName` or `ExprAttribute` AST node.
+pub(super) fn resolve_ast_qualified(
+    ast: AnyNodeRef<'_>,
+    origin: AnnotationOrigin,
+    tables: &QualLookupTables<'_>,
+) -> SyntaxValue {
+    match resolve_ast_qualified_fact_bytes(ast, origin, tables) {
+        SyntaxFactBytes::Text(text) => SyntaxValue::Text(text),
+        SyntaxFactBytes::Absent | SyntaxFactBytes::Borrowed(_) | SyntaxFactBytes::Owned(_) => {
+            SyntaxValue::Absent
+        }
     }
 }

@@ -14,7 +14,7 @@ use crate::direct_match::concepts::compiler_trie::constants::{
     USED_NOT_IN_TEXT, USED_OP, USED_QUALIFIED_NAME, USED_STATIC_NAME, USED_TEXT,
 };
 use crate::direct_match::concepts::compiler_trie::schema::{
-    ActiveShapeIr, BinarySplitOp, BuildCtx, Entry, ExactTextPick, SplitBranch, SplitPlan,
+    BinarySplitOp, BuildCtx, Entry, EntryShapeView, ExactTextPick, SplitBranch, SplitPlan,
     TextGroupSpan, TextKeyEntry, TextSplitPlan,
 };
 use crate::direct_match::concepts::compiler_trie::types::{
@@ -49,8 +49,10 @@ const fn split_used_bit(kind: SplitKind) -> TrieMask {
 
 /// Extract an exact byte-set constraint for `kind` from `entry`.
 fn extract_entry_exact_set<'a>(kind: SplitKind, entry: &Entry<'a>) -> ExactTextPick<'a> {
-    match trie_splits_drain::active_shape_ir(entry) {
-        ActiveShapeIr::Ir(shape_ir) => {
+    match entry.view {
+        EntryShapeView::Node {
+            shape: shape_ir, ..
+        } => {
             let AtomBitLookup::Bit(bit) = trie_splits_drain::find_atom_bit(
                 shape_ir,
                 entry.atoms_rem,
@@ -70,7 +72,7 @@ fn extract_entry_exact_set<'a>(kind: SplitKind, entry: &Entry<'a>) -> ExactTextP
                 _ => ExactTextPick::Absent,
             }
         }
-        ActiveShapeIr::Raw(shape) => {
+        EntryShapeView::AscendedParent(shape) => {
             let set = match kind {
                 SplitKind::Text => trie_select::exact_source_set(shape),
                 SplitKind::Op => trie_select::exact_op_set(shape),
@@ -82,7 +84,7 @@ fn extract_entry_exact_set<'a>(kind: SplitKind, entry: &Entry<'a>) -> ExactTextP
                 SplitKind::BindingTarget => trie_select::exact_binding_target_set(shape),
             };
             match set {
-                TextSet::Set(words) => ExactTextPick::Raw(words),
+                TextSet::Set(words) => ExactTextPick::AscendedParent(words),
                 TextSet::Absent => ExactTextPick::Absent,
             }
         }
@@ -159,7 +161,7 @@ pub(super) fn plan_text_split<'a>(
                 next.text_or_op = Flag::Raised;
                 push_text_key_entries(&mut flat, words, next);
             }
-            ExactTextPick::Raw(words) => {
+            ExactTextPick::AscendedParent(words) => {
                 branch_cids.push(entry.cid);
                 let next = Entry {
                     text_or_op: Flag::Raised,
@@ -199,8 +201,10 @@ pub(super) fn plan_text_split<'a>(
 
 /// Inspect `entry` for a `FactZero(property)` constraint.
 fn extract_entry_fact_zero(entry: &Entry<'_>, property: SyntaxProperty) -> FactZeroPick {
-    match trie_splits_drain::active_shape_ir(entry) {
-        ActiveShapeIr::Ir(shape_ir) => match trie_splits_drain::find_atom_bit(
+    match entry.view {
+        EntryShapeView::Node {
+            shape: shape_ir, ..
+        } => match trie_splits_drain::find_atom_bit(
             shape_ir,
             entry.atoms_rem,
             AtomQuery::FactZero(property),
@@ -208,9 +212,9 @@ fn extract_entry_fact_zero(entry: &Entry<'_>, property: SyntaxProperty) -> FactZ
             AtomBitLookup::Bit(bit) => FactZeroPick::Atom(bit),
             AtomBitLookup::Absent => FactZeroPick::Absent,
         },
-        ActiveShapeIr::Raw(shape) => {
+        EntryShapeView::AscendedParent(shape) => {
             if trie_select::has_fact_zero(shape, property) == Flag::Raised {
-                FactZeroPick::Raw
+                FactZeroPick::AscendedParent
             } else {
                 FactZeroPick::Absent
             }
@@ -239,7 +243,7 @@ pub(super) fn plan_fact_zero_split<'a>(
     for &entry in entries {
         match extract_entry_fact_zero(&entry, spec.property) {
             FactZeroPick::Atom(bit) => matched.push(trie_splits_drain::consume_atom(entry, bit)),
-            FactZeroPick::Raw => matched.push(entry),
+            FactZeroPick::AscendedParent => matched.push(entry),
             FactZeroPick::Absent => wildcard.push(entry),
         }
     }
@@ -267,14 +271,16 @@ pub(super) fn plan_fact_zero_split<'a>(
 
 /// Test whether `entry` requires a positive semantic edge `edge`.
 fn entry_has_semantic_edge(entry: &Entry<'_>, edge: SemanticEdge) -> Flag {
-    match trie_splits_drain::active_shape_ir(entry) {
-        ActiveShapeIr::Ir(shape_ir) if edge == SemanticEdge::Shadowed => {
-            shape_ir.hints.has_shadowed
+    match entry.view {
+        EntryShapeView::Node {
+            shape: shape_ir, ..
+        } if edge == SemanticEdge::Shadowed => shape_ir.hints.has_shadowed,
+        EntryShapeView::Node {
+            shape: shape_ir, ..
+        } => trie_select::has_positive_semantic_edge(&shape_ir.vm_shape, edge),
+        EntryShapeView::AscendedParent(shape) => {
+            trie_select::has_positive_semantic_edge(shape, edge)
         }
-        ActiveShapeIr::Ir(shape_ir) => {
-            trie_select::has_positive_semantic_edge(&shape_ir.vm_shape, edge)
-        }
-        ActiveShapeIr::Raw(shape) => trie_select::has_positive_semantic_edge(shape, edge),
     }
 }
 
@@ -387,18 +393,18 @@ pub(super) fn plan_fact_cmp_span_split<'a>(
     }))
 }
 
-/// Borrow the first excluded byte-word set for `prop` (`not in` / `!=`) on a raw shape.
-fn extract_not_in_fact_raw(shape: &CompiledShape, prop: SyntaxProperty) -> NotInPick<'_> {
+/// Borrow the first excluded byte-word set for `prop` (`not in` / `!=`) on an ascended parent shape.
+fn extract_not_in_fact_parent(shape: &CompiledShape, prop: SyntaxProperty) -> NotInPick<'_> {
     for test in &shape.fact_tests {
         if test.property != prop {
             continue;
         }
         match (test.operator, &test.expected) {
             (Comparison::NotIn, CompiledFactConst::ByteSet(set)) if !set.is_empty() => {
-                return NotInPick::Raw(KeyWordSlice(set.as_ref()));
+                return NotInPick::AscendedParent(KeyWordSlice(set.as_ref()));
             }
             (Comparison::Unequal, CompiledFactConst::Bytes(word)) => {
-                return NotInPick::Raw(KeyWordSlice(slice::from_ref(word)));
+                return NotInPick::AscendedParent(KeyWordSlice(slice::from_ref(word)));
             }
             _ => {}
         }
@@ -408,8 +414,10 @@ fn extract_not_in_fact_raw(shape: &CompiledShape, prop: SyntaxProperty) -> NotIn
 
 /// Extract zero-copy `NotInPick` for `kind` from `entry`.
 fn extract_entry_not_in<'a>(entry: &Entry<'a>, kind: NotInSplitKind) -> NotInPick<'a> {
-    match trie_splits_drain::active_shape_ir(entry) {
-        ActiveShapeIr::Ir(shape_ir) => {
+    match entry.view {
+        EntryShapeView::Node {
+            shape: shape_ir, ..
+        } => {
             let AtomBitLookup::Bit(bit) =
                 trie_splits_drain::find_atom_bit(shape_ir, entry.atoms_rem, AtomQuery::NotIn(kind))
             else {
@@ -428,19 +436,19 @@ fn extract_entry_not_in<'a>(entry: &Entry<'a>, kind: NotInSplitKind) -> NotInPic
                 _ => NotInPick::Absent,
             }
         }
-        ActiveShapeIr::Raw(shape) => match kind {
+        EntryShapeView::AscendedParent(shape) => match kind {
             NotInSplitKind::Text => {
                 if shape.exclude_source_one_of.is_empty() {
                     NotInPick::Absent
                 } else {
-                    NotInPick::Raw(KeyWordSlice(shape.exclude_source_one_of.as_ref()))
+                    NotInPick::AscendedParent(KeyWordSlice(shape.exclude_source_one_of.as_ref()))
                 }
             }
             NotInSplitKind::StaticName => {
-                extract_not_in_fact_raw(shape, SyntaxProperty::StaticName)
+                extract_not_in_fact_parent(shape, SyntaxProperty::StaticName)
             }
             NotInSplitKind::StringDecoded => {
-                extract_not_in_fact_raw(shape, SyntaxProperty::StringDecoded)
+                extract_not_in_fact_parent(shape, SyntaxProperty::StringDecoded)
             }
         },
     }
@@ -473,7 +481,7 @@ pub(super) fn plan_not_in_split<'a>(
     let mut counts: FxHashMap<KeyWordSlice<'a>, Count> = FxHashMap::default();
     for entry in entries {
         match extract_entry_not_in(entry, kind) {
-            NotInPick::Atom { words, .. } | NotInPick::Raw(words) => {
+            NotInPick::Atom { words, .. } | NotInPick::AscendedParent(words) => {
                 counts.entry(words).or_insert(Count(0)).0 += 1;
             }
             NotInPick::Absent => {}
@@ -492,8 +500,10 @@ pub(super) fn plan_not_in_split<'a>(
             NotInPick::Atom { bit, words } if words == best_words => {
                 matched.push(trie_splits_drain::consume_atom(entry, bit));
             }
-            NotInPick::Raw(words) if words == best_words => matched.push(entry),
-            NotInPick::Atom { .. } | NotInPick::Raw(_) | NotInPick::Absent => wildcard.push(entry),
+            NotInPick::AscendedParent(words) if words == best_words => matched.push(entry),
+            NotInPick::Atom { .. } | NotInPick::AscendedParent(_) | NotInPick::Absent => {
+                wildcard.push(entry);
+            }
         }
     }
     let next_mask = TrieMask(ctx.used_mask.0 | used_bit.0);

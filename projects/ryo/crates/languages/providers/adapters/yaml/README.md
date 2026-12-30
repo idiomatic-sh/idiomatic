@@ -1,18 +1,18 @@
 # idiomatic-sh-ryo-yaml
 
-Ryo’s YAML 1.2 provider reads YAML documents and streams with `tree-sitter-yaml` so queries can inspect mappings, sequences, scalars, and comments across configuration files.
+Ryo’s YAML 1.2 provider reads YAML documents and streams with a pure-Rust YAML 1.2 parser so queries can inspect mappings, sequences, scalars, and comments across configuration files.
 
 ## Usage example
 
 ```rust
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::interface::{
-    LexicalFileServicePort, SyntaxTreeServicePort,
-};
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
@@ -81,7 +81,13 @@ fn open_sample<P: SyntaxTreeProviderServicePort>(
     consumer: &mut CountingConsumer,
 ) -> Result<SyntaxAcceptance, WalkError> {
     let mut storage = provider.storage();
-    let mut session = P::Session::from((provider, consumer, &mut storage));
+    let mut session = P::Session::from((
+        provider,
+        TreeSessionContext {
+            consumer,
+            storage: &mut storage,
+        },
+    ));
     session.open_tree(
         NameText::from("config.yaml"),
         ByteSlice::from(b"enabled: true\n".as_slice()),

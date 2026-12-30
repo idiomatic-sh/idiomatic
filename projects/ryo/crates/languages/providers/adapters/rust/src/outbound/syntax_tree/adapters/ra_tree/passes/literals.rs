@@ -16,7 +16,7 @@ use ryo_language::author::concepts::decoded::types::FloatBits;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     FloatOrderValue, FloatPrecision, IntOrderInput, OrderSign, SyntaxValue,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::SyntaxToken;
+use ryo_language::walk::concepts::syntax_tree::schema::{SyntaxFactBytes, SyntaxToken};
 use ryo_language::{Flag, NameText, SyntaxProperty};
 use std::borrow::Cow;
 
@@ -362,6 +362,35 @@ pub(in super::super) fn borrowed_literal_fact(
             BorrowedLiteralFact::Owned(OwnedFactText(decoded.into()))
         }
         LiteralToken::Absent | LiteralToken::String(_) => BorrowedLiteralFact::Absent,
+    }
+}
+
+/// Extract `SyntaxProperty::NumericOrder` as `SyntaxFactBytes` for integer literals (absent for floats).
+pub(in super::super) fn numeric_order_bytes(green: GreenView<'_>) -> SyntaxFactBytes<'static> {
+    if schemas::has_syntax_error(green) == Flag::Raised {
+        return SyntaxFactBytes::Absent;
+    }
+    let raw = schemas::raw_kind(green.0.kind().0);
+    if !Expr::can_cast(raw) {
+        return SyntaxFactBytes::Absent;
+    }
+    let root = SyntaxNode::new_root(green.0.to_owned());
+    let Some(expr) = Expr::cast(root) else {
+        return SyntaxFactBytes::Absent;
+    };
+    match numeric_order(expr) {
+        Ok(SyntaxValue::Text(key)) => SyntaxFactBytes::Text(key),
+        Ok(
+            SyntaxValue::Absent
+            | SyntaxValue::Number(_)
+            | SyntaxValue::PatternStatus(_)
+            | SyntaxValue::BindingState(_)
+            | SyntaxValue::BindingAccess(_)
+            | SyntaxValue::Expression(_)
+            | SyntaxValue::FloatOrder { .. }
+            | SyntaxValue::Items(_),
+        )
+        | Err(_) => SyntaxFactBytes::Absent,
     }
 }
 

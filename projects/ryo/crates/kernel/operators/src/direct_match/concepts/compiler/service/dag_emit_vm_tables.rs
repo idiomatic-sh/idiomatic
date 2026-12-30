@@ -8,12 +8,10 @@ use crate::direct_match::concepts::compiler_shape::types::ExportCaps;
 use crate::direct_match::concepts::compiler_vm::constants::NO_VM_REG;
 use crate::direct_match::concepts::compiler_vm::schema::{
     ClauseLeafPlan, CompiledNodeClause, EmitEdgeCtx, IrTreeSummary, LeafPatchAcc, MergedEdge,
-    PreparedLeafOverrides, RegNodeBind, ReserveStep, ResumeBuildAcc, ResumePlanSpec,
-    ResumeVmEmitState, ShapeDepthWork, SlotNodeBind, VmCompileConfig,
+    PreparedLeafPatch, RegNodeBind, ReserveStep, ResumeBuildAcc, ResumePlanSpec, ResumeVmEmitState,
+    ShapeDepthWork, SlotNodeBind, VmCompileConfig,
 };
-use crate::direct_match::concepts::compiler_vm::types::{
-    CaptureSlotU16, ClauseOrigin, EntryOverride, PeakRegCount, VmReg,
-};
+use crate::direct_match::concepts::compiler_vm::types::{CaptureSlotU16, PeakRegCount, VmReg};
 use crate::direct_match::concepts::program_ir::constants::{MAX_VM_REGS, MAX_VM_SLOTS};
 use crate::direct_match::concepts::vm_ir::schema::{AxisExec, CapturePattern, SlotTarget};
 use crate::direct_match::concepts::vm_ops::schema::VmProgram;
@@ -594,9 +592,7 @@ fn try_compile_resume_tail(
     if !needs_resume {
         return Ok(CompiledNodeClause {
             vm: vm_prog,
-            plan: ClauseLeafPlan::VmTail {
-                origin: ClauseOrigin::NodeOnly,
-            },
+            plan: ClauseLeafPlan::VmTail,
         });
     }
     let probe_once = if emit_state.acc.has_probe_exists == Flag::Raised
@@ -683,15 +679,17 @@ pub(super) fn compile_node_clause_ir(
 }
 
 /// Append sorted `acc.current_overrides` onto `acc.leaf_overrides` for a multi-clause `TrieNode::Leaf`.
-pub(super) fn commit_multi_leaf_overrides(acc: &mut LeafPatchAcc) -> PreparedLeafOverrides {
+pub(super) fn commit_multi_leaf_overrides(
+    acc: &mut LeafPatchAcc,
+) -> Result<PreparedLeafPatch, DirectCompileError> {
     acc.current_overrides
         .sort_unstable_by_key(|entry| entry.cid);
-    let start = Count(acc.leaf_overrides.len());
-    let len = Count(acc.current_overrides.len());
+    let Ok(start) = u32::try_from(acc.leaf_overrides.len()) else {
+        return Err(DirectCompileError::VmCapacityExceeded);
+    };
+    let Ok(len) = u16::try_from(acc.current_overrides.len()) else {
+        return Err(DirectCompileError::VmCapacityExceeded);
+    };
     acc.leaf_overrides.extend_from_slice(&acc.current_overrides);
-    PreparedLeafOverrides {
-        first: EntryOverride::None,
-        start,
-        len,
-    }
+    Ok(PreparedLeafPatch::Multi { start, len })
 }

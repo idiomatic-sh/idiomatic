@@ -53,4 +53,10 @@ pub enum RunError {
     /// Caller-supplied streaming findings sink rejected a delivered file outcome.
     #[error("streaming findings sink failed")]
     SinkFailed,
+    /// A corpus, cache, or rule-ordinal count overflowed its encoding width.
+    #[error("encoding count or rule ordinal overflowed")]
+    EncodingOverflow,
+    /// A compiled query was executed against an SDK entry bound to a different provider contract.
+    #[error("compiled query provider contract does not match executing SDK entry")]
+    ProviderContractMismatch,
 }

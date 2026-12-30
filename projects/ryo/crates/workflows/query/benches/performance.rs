@@ -2,6 +2,7 @@
 
 use application::batch::BatchReplay;
 use application::compile::CompileReplay;
+use application::stream_sink::StreamSinkReplay;
 use inbound::use_cases::query::{self as query_replay, QueryReplay};
 use outbound::cache::CacheReplay;
 use outbound::scheduler::SchedulerReplay;
@@ -26,8 +27,16 @@ fn main() -> Result<(), ReplayError> {
     suite.run_with::<BatchReplay, _>(&manifest, |kit| {
         query_replay::replay_workflow(kit.at_point("query.batch_single"))
     })?;
+    suite.run_with::<StreamSinkReplay, _>(&manifest, |kit| {
+        query_replay::replay_workflow(kit.at_point("query.stream_sink"))
+    })?;
+    let cache_dir = tempfile::tempdir()
+        .map_err(|err| ReplayError::new(format!("cache replay tempdir failed: {err}")))?;
     suite.run_with::<CacheReplay, _>(&manifest, |kit| {
-        query_replay::replay_workflow(kit.at_point("query.cache_disk"))
+        query_replay::replay_workflow_cached(
+            cache_dir.path().to_path_buf(),
+            kit.at_point("query.cache_disk"),
+        )
     })?;
     suite.run_with::<SchedulerReplay, _>(&manifest, |kit| {
         query_replay::replay_workflow(kit.at_point("query.scheduler_run"))

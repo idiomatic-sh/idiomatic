@@ -44,6 +44,7 @@ use ryo_query::inbound::use_cases::query::types::{
     StreamFileEntry, StreamQueryRequest, StructuralHitCount, VisitedNodeCount,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use std::path::PathBuf;
 use std::str;
 
 /// Minimal single-node tree used by query replay workloads.
@@ -274,7 +275,7 @@ impl QuerySinkServicePort for ReplaySink {
     }
 }
 
-/// Build the replay `QueryUseCase` instance bound to `kit`.
+/// Build the replay `QueryUseCase` instance bound to `kit` with warm caching disabled.
 pub(crate) fn replay_workflow<I>(
     kit: I,
 ) -> impl QueryUseCase<Loader = ReplayLoader, Sink = ReplaySink>
@@ -285,6 +286,24 @@ where
         adapter_id: AdapterIdentifier(String::from("replay")),
         workers: ExecutionWorkers::Single,
         cache: BatchCache::Off,
+        screening: ScreeningPolicy::Screened,
+        modules: Vec::new(),
+    };
+    ryo_query::factory::new(settings, &REPLAY_PROVIDER, ReplayLoader, ReplaySink, kit)
+}
+
+/// Build the replay `QueryUseCase` instance bound to `kit` and a warm-cache directory.
+pub(crate) fn replay_workflow_cached<I>(
+    cache_dir: PathBuf,
+    kit: I,
+) -> impl QueryUseCase<Loader = ReplayLoader, Sink = ReplaySink>
+where
+    I: Instruments + Send + Sync + 'static,
+{
+    let settings = QuerySettings {
+        adapter_id: AdapterIdentifier(String::from("replay")),
+        workers: ExecutionWorkers::Single,
+        cache: BatchCache::Directory(cache_dir),
         screening: ScreeningPolicy::Screened,
         modules: Vec::new(),
     };
@@ -420,7 +439,7 @@ impl<I: Instruments, W: QueryUseCase + 'static> ReplayCase<I, W> for QueryReplay
             }],
             recording: ProfileRecording::On,
         }) {
-            Ok(report) => report.files.len(),
+            Ok(report) => report.files.iter().map(|file| file.hits.len()).sum(),
             Err(_) => 0_usize,
         }
     }

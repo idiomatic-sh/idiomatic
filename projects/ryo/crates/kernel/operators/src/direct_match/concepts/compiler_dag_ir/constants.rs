@@ -1,6 +1,6 @@
 //! Capacity limits and sentinels for single-IR `DecisionDag` lowering.
 
-use super::types::{AtomSlotIdx, IrNodeIdx};
+use super::types::AtomSlotIdx;
 
 /// Maximum `DagAtom`s stored per `ShapeIr` (`u64` remaining-atom bitmask).
 pub(crate) const MAX_SHAPE_ATOMS: usize = 64;
@@ -10,9 +10,6 @@ pub(crate) const MAX_IR_NODES: usize = 64;
 
 /// Sentinel indicating no `ClosedChildScan` atom is discharged by `child_kind_hint`.
 pub(crate) const NO_CHILD_KIND_ATOM: AtomSlotIdx = AtomSlotIdx(u8::MAX);
-
-/// Sentinel indicating no active `ShapeIr` node (`Passthrough` or `AscendedParent`).
-pub(crate) const NO_IR_NODE: IrNodeIdx = IrNodeIdx(u16::MAX);
 
 /// Maximum operator-spelling allow-set cardinality eligible for `DagAtom::OpExact`.
 pub(crate) const MAX_OP_EXACT_WORDS: usize = 8;

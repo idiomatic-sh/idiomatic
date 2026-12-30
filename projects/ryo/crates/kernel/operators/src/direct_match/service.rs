@@ -26,6 +26,7 @@ use ryo_language::walk::concepts::syntax_tree_provider::interface::{
 use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::{Count, Flag, NameText, SyntaxAcceptance};
 use std::ops::AddAssign;
+use std::sync::Arc;
 
 impl DagCoverageSummary {
     /// Create a zeroed `DecisionDag` coverage summary.
@@ -36,7 +37,7 @@ impl DagCoverageSummary {
             direct_leaf_entries: Count(0),
             resume_leaf_entries: Count(0),
             matcher_leaf_entries: Count(0),
-            unfused_dag_required: Box::new([]),
+            unfused_dag_required: Arc::from([]),
         }
     }
 }
@@ -71,15 +72,15 @@ impl ProgramProfile {
             max_anchor_fanout: Count(0),
             pushed_fact_predicates: Count(0),
             unpushed_fact_predicates: Count(0),
-            high_fanout_kinds: Box::new([]),
-            clause_owners: Box::new([]),
-            unscreened_rules: Box::new([]),
-            token_root_rules: Box::new([]),
-            unkeyed_sibling_rules: Box::new([]),
-            descendant_rules: Box::new([]),
-            cfg_rules: Box::new([]),
-            rule_profiles: Box::new([]),
-            shared_prefix_groups: Box::new([]),
+            high_fanout_kinds: Arc::from([]),
+            clause_owners: Arc::from([]),
+            unscreened_rules: Arc::from([]),
+            token_root_rules: Arc::from([]),
+            unkeyed_sibling_rules: Arc::from([]),
+            descendant_rules: Arc::from([]),
+            cfg_rules: Arc::from([]),
+            rule_profiles: Arc::from([]),
+            shared_prefix_groups: Arc::from([]),
             screen_summary: SCREEN_SUMMARY_EMPTY,
             dag_coverage: DagCoverageSummary::empty(),
         }
@@ -225,7 +226,16 @@ macro_rules! run_canonical_file {
             };
             let mut hits = Vec::new();
             let mut diagnostics = Vec::new();
+            let mut sink_failed = Flag::Lowered;
             let open_result = {
+                let on_hits_mut = &mut on_hits;
+                let mut checked_on_hits = |chunk: &[DirectHit]| match (on_hits_mut)(chunk) {
+                    Ok(()) => Ok(()),
+                    Err(err) => {
+                        sink_failed = Flag::Raised;
+                        Err(err)
+                    }
+                };
                 let match_target = match (match_prog, match_admitted) {
                     (MatchProgramSlot::Active(program), Flag::Raised) => WalkMatchTarget::Collect {
                         program,
@@ -248,7 +258,7 @@ macro_rules! run_canonical_file {
                         file,
                         source,
                         observer: &mut *observer,
-                        on_hits: &mut on_hits,
+                        on_hits: &mut checked_on_hits,
                         diagnostics: &mut diagnostics,
                     },
                 ));
@@ -263,7 +273,7 @@ macro_rules! run_canonical_file {
             };
             match open_result {
                 Ok(SyntaxAcceptance::Undetermined) => Err(WalkError::Library),
-                Err(err) if err != WalkError::Rejected => Err(err),
+                Err(err) if sink_failed == Flag::Raised || err != WalkError::Rejected => Err(err),
                 other => {
                     let acceptance = match other {
                         Ok(acc) => acc,

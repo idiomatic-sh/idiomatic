@@ -284,7 +284,7 @@ pub(super) fn prune_screens_for_unscreened_pack(
         };
         let hints = match ir {
             ClauseIr::Node(node_ir) => node_ir.screen_hints,
-            ClauseIr::Passthrough { screen_hints, .. } => *screen_hints,
+            ClauseIr::NonDag { screen_hints, .. } => *screen_hints,
         };
         pruner.prune_draft(Count(idx), draft, hints, text_coverage);
     }
