@@ -7,13 +7,14 @@ use ryo_relations::description::types::{
     SyntaxPropertyMask,
 };
 use std::hint;
+use std::io::{self, Write as _};
 
 /// Measure zero-allocation capability and multiplicity queries.
 fn measure_description() {
     let service = ryo_relations::factory::new(Off);
     let mask = SyntaxPropertyMask::EMPTY | SyntaxProperty::StaticName;
     let fields = MultiValuedFields::EMPTY | FieldCode::from(3_u16);
-    let _profiler = Profiler::builder().testing().build();
+    let profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();
     {
         let support = hint::black_box(
@@ -26,8 +27,15 @@ fn measure_description() {
         assert_eq!(mult, FieldMultiplicity::Multiple);
     }
     let after = HeapStats::get();
-    assert_eq!(after.total_blocks, before.total_blocks);
+    drop(profiler);
+    let total_blocks = after.total_blocks.saturating_sub(before.total_blocks);
+    let max_bytes = after.max_bytes.saturating_sub(before.curr_bytes);
+    assert_eq!(total_blocks, 0);
     assert_eq!(after.curr_bytes, before.curr_bytes);
+    drop(writeln!(
+        io::stdout(),
+        "RYO_DHAT_BMF\tdescription\tmax-bytes={max_bytes}\ttotal-blocks={total_blocks}"
+    ));
 }
 
 ryo_replay::allocation_cases! {

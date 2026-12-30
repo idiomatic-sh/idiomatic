@@ -14,6 +14,7 @@ use ryo_plan::compare_plan::types::{
 use ryo_ryoql::query_tokens::types::WordText;
 use ryo_table::table::types::Count;
 use std::hint;
+use std::io::{self, Write as _};
 
 /// Measure steady-state Stage-2 comparison execution within a tight allocation budget.
 fn measure_compare() {
@@ -68,12 +69,17 @@ fn measure_compare() {
     }
     let after = HeapStats::get();
     drop(profiler);
+    let total_blocks = after.total_blocks.saturating_sub(before.total_blocks);
+    let max_bytes = after.max_bytes.saturating_sub(before.curr_bytes);
     assert_eq!(after.curr_bytes, before.curr_bytes);
     assert!(
-        after.total_blocks - before.total_blocks <= 32,
-        "compare allocation budget exceeded: {} blocks",
-        after.total_blocks - before.total_blocks
+        total_blocks <= 32,
+        "compare allocation budget exceeded: {total_blocks} blocks"
     );
+    drop(writeln!(
+        io::stdout(),
+        "RYO_DHAT_BMF\tcompare\tmax-bytes={max_bytes}\ttotal-blocks={total_blocks}"
+    ));
 }
 
 ryo_replay::allocation_cases! {

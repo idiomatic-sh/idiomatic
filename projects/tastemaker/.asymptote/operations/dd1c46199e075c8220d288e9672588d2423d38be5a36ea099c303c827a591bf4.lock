@@ -1,0 +1,8 @@
+version = 1
+parents = ["533675cefbf6baeccd6e7264fc508b9fc04af97ad1460fb4930f8bffd6f02e9b"]
+
+[[perf]]
+reasons = ["Replace flaky timer-sampled RSS memory bench with deterministic DHAT heap allocation counters for check_cold, validate_cold, and validate_warm"]
+records = [
+  { tool = "memory", benchmark = "validate_cold", measure = "total-blocks", best = 68933.0 },
+]

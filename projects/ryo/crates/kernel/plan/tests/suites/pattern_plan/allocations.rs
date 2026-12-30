@@ -9,6 +9,7 @@ use ryo_relations::description::types::{
 };
 use ryo_ryoql::pattern::types::PatternLibrary;
 use std::hint;
+use std::io::{self, Write as _};
 
 /// Measure structural plan lowering with a fresh heap profiler.
 fn measure_pattern_plan() {
@@ -38,7 +39,7 @@ fn measure_pattern_plan() {
         scoped_directives: DirectiveSupport::Unsupported,
         binding_root_axis: BindingRootSupport::Unsupported,
     };
-    let _profiler = Profiler::builder().testing().build();
+    let profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();
     {
         let plan = hint::black_box(
@@ -58,12 +59,18 @@ fn measure_pattern_plan() {
         assert_eq!(plan.first.root.kinds, [0_u16.into()]);
     }
     let after = HeapStats::get();
+    drop(profiler);
+    let total_blocks = after.total_blocks.saturating_sub(before.total_blocks);
+    let max_bytes = after.max_bytes.saturating_sub(before.curr_bytes);
     assert_eq!(after.curr_bytes, before.curr_bytes);
     assert!(
-        after.total_blocks - before.total_blocks <= 64,
-        "allocation budget exceeded: {} blocks",
-        after.total_blocks - before.total_blocks
+        total_blocks <= 64,
+        "allocation budget exceeded: {total_blocks} blocks"
     );
+    drop(writeln!(
+        io::stdout(),
+        "RYO_DHAT_BMF\tpattern_plan\tmax-bytes={max_bytes}\ttotal-blocks={total_blocks}"
+    ));
 }
 
 ryo_replay::allocation_cases! {

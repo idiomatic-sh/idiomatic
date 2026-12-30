@@ -1611,6 +1611,17 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
     assert {"pr", "pr-perf", "pr-perf-main", "benchmarks"} <= set(by_id["torture-and-edge-gate"]["groups"])
     assert {"pr", "pr-perf", "pr-perf-main", "benchmarks"} <= set(by_id["e2e-bmf-ratchet"]["groups"])
     assert by_id["e2e-bmf-ratchet"]["output"] == "bmf"
+    assert by_id["e2e-bmf-ratchet"]["tolerance-percent"] == {
+        "nodes_visited": 2,
+        "anchor_dispatches": 2,
+        "dispatches_per_1k_nodes": 2,
+        "matcher_calls": 2,
+        "dag_steps": 2,
+        "alloc_count": 3,
+        "alloc_bytes": 3,
+        "alloc_bytes_per_source_byte": 3,
+        "allocs_per_kb": 3,
+    }
     # Every single one of the 32 workspace members in projects/ryo/Cargo.toml gets pure-Rust colocated per-crate tools
     # (`<crate>/clippy`, `<crate>/test`, `<crate>/doc`), and all 21 replay-enabled `crates/*` packages also get `<crate>/replay`.
     # Zero bucketing (`test-core`, `test-cli`, `test-language/*`) and zero Python wrappers (`test-main`, `test-affected`).
@@ -1889,9 +1900,42 @@ def test_workflows_never_change_the_asymptote_baseline() -> None:
 def test_no_tool_a_pull_request_runs_holds_a_time() -> None:
     for path in [ROOT / "asymptote.toml", *sorted(ROOT.glob("projects/*/asymptote.toml"))]:
         for tool in tomllib.loads(read(path))["tools"]:
-            if set(tool["groups"]) & {"pr", "pr-perf", "repository", "repository-check", "pull-request"}:
+            if set(tool["groups"]) & {"pr", "pr-perf", "memory", "repository", "repository-check", "pull-request"}:
                 timed = [m for m in tool.get("tolerance-percent", {}) if re.search(r"-m?s$", m)]
-                assert not timed, f"{path}: {tool['id']} holds a wall time {timed} in PR groups"
+                assert not timed, f"{path}: {tool['id']} holds a wall time {timed} in PR/memory groups"
+
+
+def test_every_crate_with_allocations_harness_has_a_deterministic_bmf_tool() -> None:
+    """Every crate with a DHAT `allocations` test harness must have a deterministic BMF lock tool in `asymptote.toml`."""
+    discovered = 0
+    for product in PRODUCTS:
+        product_root = ROOT / "projects" / product
+        workspace = tomllib.loads(read(product_root / "Cargo.toml"))
+        tools = tomllib.loads(read(product_root / "asymptote.toml"))["tools"]
+        crates_by_pkg = {pkg: short for short, pkg in manifest_factory.new(ROOT).crates(product)}
+        for member_rel in workspace["workspace"]["members"]:
+            member_dir = (product_root / member_rel).resolve()
+            has_harness = (member_dir / "tests/allocations.rs").is_file() or (
+                member_dir / "tests/allocations/main.rs"
+            ).is_file()
+            if not has_harness:
+                continue
+            discovered += 1
+            pkg = tomllib.loads(read(member_dir / "Cargo.toml"))["package"]["name"]
+            short = crates_by_pkg[pkg]
+            matching = [
+                tool
+                for tool in tools
+                if tool.get("output") == "bmf"
+                and "--test allocations" in " ".join(tool["run"])
+                and (f"--package {pkg}" in " ".join(tool["run"]) or f"-p {pkg}" in " ".join(tool["run"]))
+            ]
+            assert len(matching) == 1, (product, pkg, [t["id"] for t in matching])
+            tool = matching[0]
+            assert set(tool.get("tolerance-percent", {})) == {"max-bytes", "total-blocks"}, (product, tool["id"])
+            if product == "ryo":
+                assert f"crate/{short}" in tool["groups"] and "pr" in tool["groups"], (product, tool["id"])
+    assert discovered >= 9, f"expected at least 9 crates with DHAT allocations harnesses, found {discovered}"
 
 
 MOLD = "rui314/setup-mold@"
@@ -2078,7 +2122,7 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
             seen |= bucket
         expected = members("lint", "check", "clippy", "memory", "python-release")
         expected |= members("dylint", "coverage", "msrv", "clippy-all", "hack", "resolution", "workspace-tests")
-        assert len(expected) == (92 if product == "ryo" else 21)
+        assert len(expected) == (98 if product == "ryo" else 21)
         assert seen & members("cross-os") == {"test-bdd"}
         # Default-feature Nextest compiles all targets on each platform in one pass.
         assert seen | members("cross-os") == (expected - {"check-all-targets"}) | members(perf, "crate-clippy"), product

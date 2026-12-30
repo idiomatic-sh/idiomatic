@@ -15,6 +15,7 @@ use ryo_ryoql::pattern::interface::PatternServicePort as _;
 use ryo_ryoql::pattern::types::PatternLibrary;
 use ryo_table::table::types::Count;
 use std::hint;
+use std::io::{self, Write as _};
 
 /// Measure `PatternLowerServicePort::lower_rule` with a fresh heap profiler.
 fn measure_pattern_lower() {
@@ -43,7 +44,7 @@ fn measure_pattern_lower() {
         scoped_directives: DirectiveSupport::Unsupported,
         binding_root_axis: BindingRootSupport::Unsupported,
     };
-    let _profiler = Profiler::builder().testing().build();
+    let profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();
     {
         let plan = hint::black_box(
@@ -54,12 +55,18 @@ fn measure_pattern_lower() {
         assert_eq!(plan.first.root.capture, CaptureMode::Project);
     }
     let after = HeapStats::get();
+    drop(profiler);
+    let total_blocks = after.total_blocks.saturating_sub(before.total_blocks);
+    let max_bytes = after.max_bytes.saturating_sub(before.curr_bytes);
     assert_eq!(after.curr_bytes, before.curr_bytes);
     assert!(
-        after.total_blocks - before.total_blocks <= 64,
-        "allocation budget exceeded: {} blocks",
-        after.total_blocks - before.total_blocks
+        total_blocks <= 64,
+        "allocation budget exceeded: {total_blocks} blocks"
     );
+    drop(writeln!(
+        io::stdout(),
+        "RYO_DHAT_BMF\tpattern_lower\tmax-bytes={max_bytes}\ttotal-blocks={total_blocks}"
+    ));
 }
 
 ryo_replay::allocation_cases! {

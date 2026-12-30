@@ -79,9 +79,7 @@ fn validated(directory: &std::path::Path) -> Result<(), String> {
     }
 }
 
-/// Validating the memory bench's policy package (a rule with its scenarios, `benches/memory/ruff/policy`) succeeds, cold and then warm.
-/// How long validating takes and how much memory it reaches are measured over a pinned target by the `memory` bench, which asymptote
-/// holds to its best.
+/// Validating the replay policy fixture package (a rule with its scenarios, `tests/fixtures/policy`) succeeds, cold and then warm.
 #[test]
 fn validating_the_memory_bench_policy_succeeds_cold_and_warm() {
     let scratch = tempfile::tempdir().expect("the scene directory");
@@ -92,7 +90,7 @@ fn validating_the_memory_bench_policy_succeeds_cold_and_warm() {
         .expect("git starts");
     assert!(git.success(), "git init succeeds");
     crate::fixes::copy(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("benches/memory/ruff/policy"),
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/policy"),
         &scratch.path().join("policy"),
     )
     .expect("the fixture copied");

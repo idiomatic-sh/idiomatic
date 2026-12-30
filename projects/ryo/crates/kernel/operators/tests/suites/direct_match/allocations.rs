@@ -21,6 +21,15 @@ use ryo_plan::pattern_plan::types::{
 };
 use ryo_ryoql::query_tokens::types::WordText;
 use std::hint;
+use std::io::{self, Write as _};
+
+/// Emit one structured `RYO_DHAT_BMF` line after DHAT profiler teardown.
+fn emit_dhat_bmf(name: &str, max_bytes: usize, total_blocks: u64) {
+    drop(writeln!(
+        io::stdout(),
+        "RYO_DHAT_BMF\t{name}\tmax-bytes={max_bytes}\ttotal-blocks={total_blocks}"
+    ));
+}
 
 /// Compile `plans` and build a pre-warmed `DirectMatchServicePort` over `provider`.
 fn prepare_warm_executor<'a>(
@@ -117,12 +126,14 @@ fn measure_direct_match() {
     }
     let after = HeapStats::get();
     drop(profiler);
+    let total_blocks = after.total_blocks.saturating_sub(before.total_blocks);
+    let max_bytes = after.max_bytes.saturating_sub(before.curr_bytes);
     assert_eq!(after.curr_bytes, before.curr_bytes);
     assert!(
-        after.total_blocks - before.total_blocks <= 32,
-        "allocation budget exceeded: {} blocks",
-        after.total_blocks - before.total_blocks
+        total_blocks <= 32,
+        "allocation budget exceeded: {total_blocks} blocks"
     );
+    emit_dhat_bmf("direct_match", max_bytes, total_blocks);
 }
 
 /// Measure steady-state execution across 200 matching nodes on a pre-warmed `DirectMatchService`.
@@ -153,12 +164,14 @@ fn measure_direct_match_200_hits() {
     }
     let after = HeapStats::get();
     drop(profiler);
+    let total_blocks = after.total_blocks.saturating_sub(before.total_blocks);
+    let max_bytes = after.max_bytes.saturating_sub(before.curr_bytes);
     assert_eq!(after.curr_bytes, before.curr_bytes);
     assert!(
-        after.total_blocks - before.total_blocks <= 24,
-        "direct_match 200-hit exceeded budget: {} blocks",
-        after.total_blocks - before.total_blocks
+        total_blocks <= 24,
+        "direct_match 200-hit exceeded budget: {total_blocks} blocks"
     );
+    emit_dhat_bmf("direct_match_200_hits", max_bytes, total_blocks);
 }
 
 /// Measure steady-state execution of compound evaluator expressions across 200 hits.
@@ -234,12 +247,14 @@ fn measure_compound_evaluator_200_hits() {
     }
     let after = HeapStats::get();
     drop(profiler);
+    let total_blocks = after.total_blocks.saturating_sub(before.total_blocks);
+    let max_bytes = after.max_bytes.saturating_sub(before.curr_bytes);
     assert_eq!(after.curr_bytes, before.curr_bytes);
     assert!(
-        after.total_blocks - before.total_blocks <= 32,
-        "compound evaluator 200-hit exceeded budget: {} blocks",
-        after.total_blocks - before.total_blocks
+        total_blocks <= 32,
+        "compound evaluator 200-hit exceeded budget: {total_blocks} blocks"
     );
+    emit_dhat_bmf("compound_evaluator_200_hits", max_bytes, total_blocks);
 }
 
 /// Measure steady-state keyed sibling execution with 40 duplicate buckets.
@@ -321,12 +336,14 @@ fn measure_keyed_sibling_duplicates() {
     }
     let after = HeapStats::get();
     drop(profiler);
+    let total_blocks = after.total_blocks.saturating_sub(before.total_blocks);
+    let max_bytes = after.max_bytes.saturating_sub(before.curr_bytes);
     assert_eq!(after.curr_bytes, before.curr_bytes);
     assert!(
-        after.total_blocks - before.total_blocks <= 32,
-        "keyed sibling duplicates exceeded budget: {} blocks",
-        after.total_blocks - before.total_blocks
+        total_blocks <= 32,
+        "keyed sibling duplicates exceeded budget: {total_blocks} blocks"
     );
+    emit_dhat_bmf("keyed_sibling_duplicates", max_bytes, total_blocks);
 }
 
 /// Measure steady-state flat token-root execution across 200 matching tokens.
@@ -379,12 +396,14 @@ fn measure_token_roots_200_hits() {
     }
     let after = HeapStats::get();
     drop(profiler);
+    let total_blocks = after.total_blocks.saturating_sub(before.total_blocks);
+    let max_bytes = after.max_bytes.saturating_sub(before.curr_bytes);
     assert_eq!(after.curr_bytes, before.curr_bytes);
     assert!(
-        after.total_blocks - before.total_blocks <= 24,
-        "token roots 200-hit exceeded budget: {} blocks",
-        after.total_blocks - before.total_blocks
+        total_blocks <= 24,
+        "token roots 200-hit exceeded budget: {total_blocks} blocks"
     );
+    emit_dhat_bmf("token_roots_200_hits", max_bytes, total_blocks);
 }
 
 /// Measure steady-state multi-clause fused regex chunk execution across 200 matching flat tokens.
@@ -447,11 +466,17 @@ fn measure_multi_clause_regex_token_roots_200_hits() {
     }
     let after = HeapStats::get();
     drop(profiler);
+    let total_blocks = after.total_blocks.saturating_sub(before.total_blocks);
+    let max_bytes = after.max_bytes.saturating_sub(before.curr_bytes);
     assert_eq!(after.curr_bytes, before.curr_bytes);
     assert!(
-        after.total_blocks - before.total_blocks <= 24,
-        "multi-clause regex token roots 200-hit exceeded budget: {} blocks",
-        after.total_blocks - before.total_blocks
+        total_blocks <= 24,
+        "multi-clause regex token roots 200-hit exceeded budget: {total_blocks} blocks"
+    );
+    emit_dhat_bmf(
+        "multi_clause_regex_token_roots_200_hits",
+        max_bytes,
+        total_blocks,
     );
 }
 

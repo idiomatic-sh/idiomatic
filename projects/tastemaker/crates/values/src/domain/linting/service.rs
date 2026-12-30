@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::types::{ListingText, Partitioned, RefusalReason};
 use crate::domain::applications::types::{LintRuleId, Plan, Purpose};
-use crate::domain::definitions::constants::GIT_EXCLUDE;
 use crate::domain::definitions::types::{LocalPackage, PackagePath, QueryText, WorkspaceSection};
 use crate::domain::files::types::MachinePath;
 use crate::domain::findings::constants::QUERY;
@@ -73,12 +72,6 @@ pub fn prefixes(include: &ResolvedSelectors) -> Vec<RepoPath> {
     prefixes.sort();
     prefixes.dedup();
     prefixes
-}
-
-/// The repository's own exclude file, which shapes every walk.
-#[must_use]
-pub fn git_exclude() -> RepoPath {
-    RepoPath(GIT_EXCLUDE.into())
 }
 
 /// The paths of `within`, given relative to where the run started, as paths of the repository.

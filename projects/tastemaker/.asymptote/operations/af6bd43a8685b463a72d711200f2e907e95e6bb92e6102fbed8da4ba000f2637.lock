@@ -1,0 +1,7 @@
+version = 1
+parents = ["d329c725885a900eb8df11be49fc7af11892e69b137a3f0121414f8d3accf153"]
+
+perf-removed = [
+  { tool = "memory", benchmark = "ruff", measure = "cold-peak-kib" },
+  { tool = "memory", benchmark = "ruff", measure = "validate-peak-kib" },
+]

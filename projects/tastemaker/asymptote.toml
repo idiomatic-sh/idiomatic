@@ -179,15 +179,11 @@ timeout-seconds = 7200
 [[tools]]
 id = "memory"
 groups = ["memory"]
-# The memory bench (cli/benches/memory) over its pinned target, ruff at its pinned revision: the peak memory of the cold `tm check`
-# (`cold-peak-kib`) and the larger peak of `tm validate` over the target's definitions, cold and again warm (`validate-peak-kib`), each
-# the median of five rounds over a fresh checkout. Only these deterministic measures gate a pull request; a wall time on a shared runner
-# does not, so the bench publishes no time. Every run is held to four processors (the bench's `taskset --cpu-list 0-3`, which it refuses
-# on a machine without them), so the command runs the same four workers on every machine and the lock needs no machine. The peaks are
-# resident sets, which move with how many workers hold their tables at once, so 5%. Target, not gate: a peak under 500 MB.
-run = ["cargo", "bench", "--locked", "--package", "idiomatic-sh-tastemaker", "--bench", "memory"]
+# Deterministic DHAT heap allocation counters (`total-blocks` and `max-bytes`, zero wall-clock timing noise)
+# across isolated `idiomatic-sh-tastemaker-core` check and validate workloads, emitted as Asymptote BMF JSON.
+run = ["bash", "-c", "set -o pipefail; cargo test --locked --package idiomatic-sh-tastemaker-core --all-features --test allocations -- --test-threads=1 --nocapture | uv run --project ../../ci --locked ci performance allocations --marker TASTEMAKER_DHAT_BMF --count 3"]
 output = "bmf"
-tolerance-percent = { cold-peak-kib = 5, validate-peak-kib = 5 }
+tolerance-percent = { max-bytes = 5, total-blocks = 5 }
 timeout-seconds = 3600
 
 [[tools]]

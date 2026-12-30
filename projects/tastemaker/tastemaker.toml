@@ -2,7 +2,6 @@
 # Tastemaker is placed by the specs ryo is placed by (tastemaker): three crates, the command line, its
 # core and the values they share, the core and the values each a nu-hex. A crate exists only when something outside
 # calls it.
-# The memory bench's policy input (cli/benches/memory/ruff/policy) deliberately includes findings and ignore directives; its scenario expectations validate them.
 tastemaker = "0.3.1"
 workspace = { name = "tastemaker", dependencies = [{ package = "idiomatic.arch", path = "../../tastemaker" }] }
 rules = [
@@ -37,5 +36,4 @@ specs = [
   { spec = "idiomatic.arch/idiomatic-rust", include = ["."], params = { test-contracts = [], internal-crates = [], heap-accounting-owners = [], apart = "languages", allowed-paths = ["**/constants.rs", "**/errors.rs", "**/schemas.rs", "cli/src/**", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/src/inbound/use_cases/*/acceptance.rs", "**/tests/**", "**/fixtures/**", "**/fixtures.rs", "**/benches/**"], libraries = ["globset::*", "regex::*", "minijinja::*", "toml::*", "toml_edit::*", "blake3::*", "postcard::*", "ignore::*", "heck::*", "tempfile::*", "ryo::*"] }, description = "The Rust policy rules every product that writes Rust places once." },
   { spec = "idiomatic.arch/idiomatic-project", include = ["."], description = "The rules every product of the monorepo is held to: file length, catch-all names, the Cargo workspace and no tab-separated tables." },
   { spec = "idiomatic.arch/distribution", include = ["distribution"], params = { command = "tm", product = "tastemaker", organization = "idiomatic_sh", languages = "linked" }, description = "What tastemaker publishes beyond crates.io, each beside its smoke test, as one unpublished crate: npm's launcher and platform packages (carrying the PyPI wheel's binary) and PyPI's maturin project, and the README that says what ships where." },
-  { spec = "idiomatic.arch/memory-bench", include = ["cli/benches/memory"], params = { command = "tm", configuration = "tastemaker.toml", validate = "validate" }, description = "tastemaker's one live bench: the peak memory of a cold check and `validate` cold and warm over the Ruff target beside it, which asymptote's `memory` tool ratchets." },
 ]

@@ -17,6 +17,7 @@ use ryo_relations::description::types::{
 };
 use ryo_ryoql::pattern::types::PatternLibrary;
 use std::hint;
+use std::io::{self, Write as _};
 
 /// Measure multi-stage query planning with a fresh heap profiler.
 fn measure_compare_plan() {
@@ -45,7 +46,7 @@ fn measure_compare_plan() {
         binding_root_axis: BindingRootSupport::Unsupported,
     };
     let bindings = ParameterBindings::empty();
-    let _profiler = Profiler::builder().testing().build();
+    let profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();
     {
         let plan = hint::black_box(
@@ -63,12 +64,18 @@ fn measure_compare_plan() {
         assert!(matches!(plan.match_plan, StageOneMatch::Present(_)));
     }
     let after = HeapStats::get();
+    drop(profiler);
+    let total_blocks = after.total_blocks.saturating_sub(before.total_blocks);
+    let max_bytes = after.max_bytes.saturating_sub(before.curr_bytes);
     assert_eq!(after.curr_bytes, before.curr_bytes);
     assert!(
-        after.total_blocks - before.total_blocks <= 128,
-        "allocation budget exceeded: {} blocks",
-        after.total_blocks - before.total_blocks
+        total_blocks <= 128,
+        "allocation budget exceeded: {total_blocks} blocks"
     );
+    drop(writeln!(
+        io::stdout(),
+        "RYO_DHAT_BMF\tcompare_plan\tmax-bytes={max_bytes}\ttotal-blocks={total_blocks}"
+    ));
 }
 
 ryo_replay::allocation_cases! {

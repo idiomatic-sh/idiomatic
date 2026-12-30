@@ -14,6 +14,7 @@ use ryo_operators::direct_match::schema::FileContext;
 use ryo_operators::walk_runner;
 use ryo_operators::walk_runner::interface::WalkRunnerServicePort as _;
 use std::hint;
+use std::io::{self, Write as _};
 
 /// Measure steady-state pre-parse file screening for zero heap allocations.
 fn measure_walk_runner() {
@@ -63,13 +64,17 @@ fn measure_walk_runner() {
     }
     let after = HeapStats::get();
     drop(profiler);
+    let total_blocks = after.total_blocks.saturating_sub(before.total_blocks);
+    let max_bytes = after.max_bytes.saturating_sub(before.curr_bytes);
     assert_eq!(after.curr_bytes, before.curr_bytes);
     assert_eq!(
-        after.total_blocks,
-        before.total_blocks,
-        "steady-state file screening allocated {} blocks",
-        after.total_blocks - before.total_blocks
+        total_blocks, 0,
+        "steady-state file screening allocated {total_blocks} blocks"
     );
+    drop(writeln!(
+        io::stdout(),
+        "RYO_DHAT_BMF\twalk_runner\tmax-bytes={max_bytes}\ttotal-blocks={total_blocks}"
+    ));
 }
 
 ryo_replay::allocation_cases! {

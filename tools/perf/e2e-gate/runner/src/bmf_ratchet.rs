@@ -8,6 +8,8 @@
 //! - `nodes_visited`
 //! - `anchor_dispatches`
 //! - `dispatches_per_1k_nodes`
+//! - `matcher_calls` (`ExclusiveProfiler` exact `matcher::service` call count)
+//! - `dag_steps` (`ExclusiveProfiler` exact `decision_dag::service` dispatch count)
 //! - `alloc_count` (full-pipeline `CountingAlloc` delta: `fs::read` + parse + match + publish)
 //! - `alloc_bytes` (full-pipeline `CountingAlloc` delta: `fs::read` + parse + match + publish)
 //! - `alloc_bytes_per_source_byte` (`alloc_bytes / source_bytes`)
@@ -34,6 +36,9 @@ use std::fs;
 use std::path::Path;
 
 const MAX_FILE_BYTES: u64 = 128 * 1024 * 1024;
+const MATCHER_SERVICE_POINT: &str = "ryo_operators::direct_match::concepts::matcher::service";
+const DECISION_DAG_SERVICE_POINT: &str =
+    "ryo_operators::direct_match::concepts::decision_dag::service";
 
 fn format_error(args: std::fmt::Arguments<'_>) -> String {
     let mut out = String::new();
@@ -106,6 +111,10 @@ pub(crate) struct RatchetMetrics {
     pub(crate) nodes_visited: u64,
     pub(crate) anchor_dispatches: u64,
     pub(crate) dispatches_per_1k_nodes: f64,
+    /// Exact `matcher::service` invocations recorded by `ExclusiveProfiler`.
+    pub(crate) matcher_calls: u64,
+    /// Exact `decision_dag::service` dispatches recorded by `ExclusiveProfiler`.
+    pub(crate) dag_steps: u64,
     /// Instrumented-stage allocation count (`ExclusiveProfiler` stages only).
     pub(crate) stage_alloc_count: u64,
     /// Instrumented-stage allocated bytes (`ExclusiveProfiler` stages only).
@@ -152,9 +161,21 @@ impl RatchetMetrics {
             },
         );
         measures.insert(
+            "dag_steps",
+            BmfMeasure {
+                value: self.dag_steps as f64,
+            },
+        );
+        measures.insert(
             "dispatches_per_1k_nodes",
             BmfMeasure {
                 value: self.dispatches_per_1k_nodes,
+            },
+        );
+        measures.insert(
+            "matcher_calls",
+            BmfMeasure {
+                value: self.matcher_calls as f64,
             },
         );
         measures.insert(
@@ -387,18 +408,14 @@ pub(crate) fn collect_bmf_ratchet()
         ($make_provider:expr, $input:expr) => {{
             let profiler = ExclusiveProfiler::default();
             let provider = ($make_provider)(profiler.clone());
-            let runner = ryo_sdk::factory::new(
-                SdkSettings {
-                    provider_name: ProviderName($input.language_name.to_owned()),
-                    workers: ExecutionWorkers::Single,
-                    cache: BatchCache::Off,
-                    screening: ScreeningPolicy::Screened,
-                    modules: $input.modules.to_vec(),
-                },
-                &provider,
-                NoopSdkLoader,
-                NoopSdkSink,
-            );
+            let runner = SdkSettings {
+                provider_name: ProviderName($input.language_name.to_owned()),
+                workers: ExecutionWorkers::Single,
+                cache: BatchCache::Off,
+                screening: ScreeningPolicy::Screened,
+                modules: $input.modules.to_vec(),
+            }
+            .bind_instrumented(&provider, NoopSdkLoader, NoopSdkSink, profiler.clone());
             measure_with_runner(&profiler, &runner, &$input)
         }};
     }
@@ -740,6 +757,18 @@ fn measure_with_runner<R: RunEntryServicePort>(
         stage_alloc_count = stage_alloc_count.saturating_add(totals.self_alloc_count);
         stage_alloc_bytes = stage_alloc_bytes.saturating_add(totals.self_alloc_bytes);
     }
+    let Some(matcher_totals) = snapshot.points.get(MATCHER_SERVICE_POINT) else {
+        return Err(format_error(format_args!(
+            "{file_name}: missing ExclusiveProfiler point {MATCHER_SERVICE_POINT}"
+        )));
+    };
+    let Some(dag_totals) = snapshot.points.get(DECISION_DAG_SERVICE_POINT) else {
+        return Err(format_error(format_args!(
+            "{file_name}: missing ExclusiveProfiler point {DECISION_DAG_SERVICE_POINT}"
+        )));
+    };
+    let matcher_calls = matcher_totals.calls;
+    let dag_steps = dag_totals.calls;
 
     let RecordedProfile::Recorded(exec_profile) = report.profile else {
         return Err(format_error(format_args!(
@@ -798,6 +827,8 @@ fn measure_with_runner<R: RunEntryServicePort>(
         nodes_visited,
         anchor_dispatches,
         dispatches_per_1k_nodes,
+        matcher_calls,
+        dag_steps,
         stage_alloc_count: stage_alloc_count_u64,
         stage_alloc_bytes: stage_alloc_bytes_u64,
         alloc_count: process_alloc_count,
@@ -859,6 +890,8 @@ mod tests {
                 "nodes_visited",
                 "anchor_dispatches",
                 "dispatches_per_1k_nodes",
+                "matcher_calls",
+                "dag_steps",
                 "alloc_count",
                 "alloc_bytes",
                 "alloc_bytes_per_source_byte",
@@ -895,6 +928,14 @@ mod tests {
             assert!(
                 m1["dispatches_per_1k_nodes"].value > 0.0,
                 "{expected_bench} recorded 0 dispatches_per_1k_nodes"
+            );
+            assert!(
+                m1["matcher_calls"].value > 0.0,
+                "{expected_bench} recorded 0 matcher_calls"
+            );
+            assert!(
+                m1["dag_steps"].value > 0.0,
+                "{expected_bench} recorded 0 dag_steps"
             );
             assert!(
                 m1["alloc_count"].value > 0.0,
@@ -1037,18 +1078,14 @@ mod tests {
             fs::write(&path, bytes).expect("write");
             let profiler = ExclusiveProfiler::default();
             let provider = ryo_json::factory::new(profiler.clone());
-            let runner = ryo_sdk::factory::new(
-                SdkSettings {
-                    provider_name: ProviderName(spec.language_dir.to_owned()),
-                    workers: ExecutionWorkers::Single,
-                    cache: BatchCache::Off,
-                    screening: ScreeningPolicy::Screened,
-                    modules: modules.clone(),
-                },
-                &provider,
-                NoopSdkLoader,
-                NoopSdkSink,
-            );
+            let runner = SdkSettings {
+                provider_name: ProviderName(spec.language_dir.to_owned()),
+                workers: ExecutionWorkers::Single,
+                cache: BatchCache::Off,
+                screening: ScreeningPolicy::Screened,
+                modules: modules.clone(),
+            }
+            .bind_instrumented(&provider, NoopSdkLoader, NoopSdkSink, profiler.clone());
             let compiled = runner
                 .compile(pack_spec.clone())
                 .expect("compile json vacuum");

@@ -5,6 +5,7 @@ use instrumentation::Off;
 use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::types::Offset;
 use std::hint;
+use std::io::{self, Write as _};
 
 /// Verify that `TableService` adds zero heap allocations per byte-span call.
 fn measure_byte_span() {
@@ -18,10 +19,16 @@ fn measure_byte_span() {
     let live = HeapStats::get();
     let after = HeapStats::get();
     drop(profiler);
+    let total_blocks = live.total_blocks.saturating_sub(before.total_blocks);
+    let max_bytes = live.max_bytes.saturating_sub(before.curr_bytes);
     assert_eq!(u32::from(span.start), 4_u32);
     assert_eq!(u32::from(span.end), 10_u32);
-    assert_eq!(live.total_blocks - before.total_blocks, 0);
+    assert_eq!(total_blocks, 0);
     assert_eq!(after.curr_bytes, before.curr_bytes);
+    drop(writeln!(
+        io::stdout(),
+        "RYO_DHAT_BMF\tbyte_span\tmax-bytes={max_bytes}\ttotal-blocks={total_blocks}"
+    ));
 }
 
 ryo_replay::allocation_cases! {

@@ -21,9 +21,6 @@ pub const TAG_TEXT: &str = "Signature: 8a477f597d28d172789f06886806bc55\n# The s
 pub const GITIGNORE_TEXT: &str =
     "# The store of Tastemaker: rebuilt by any run, never checked in.\n*\n";
 
-/// The repository's own excludes, which a walk reads too.
-pub const GIT_EXCLUDE: &str = ".git/info/exclude";
-
 /// The folded key that ordered a workspace's crates in layers.
 pub const LAYERS_KEY: &str = "layers";
 /// The folded key that kept crates independent of each other.
