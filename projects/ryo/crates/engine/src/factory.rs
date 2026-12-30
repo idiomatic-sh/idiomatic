@@ -66,6 +66,7 @@ use ryo_operators::walk_runner;
 use ryo_plan::compare_plan::concepts::compare_lowerer;
 use ryo_plan::pattern_lower;
 use ryo_plan::pattern_plan::concepts::pattern_lowerer;
+use ryo_plan::query_builder;
 use ryo_ryoql::pattern::types::PatternLibrary;
 use sha2::{Digest as _, Sha256};
 use std::sync::Arc;
@@ -248,10 +249,22 @@ where
         ),
         i.clone(),
     );
+    let query_builder_svc = query_builder::factory::new(
+        query_builder::concepts::builder::factory::new(
+            pattern_lower::factory::new(pattern_lowerer::factory::new(i.clone()), i.clone()),
+            compare_lowerer::factory::new(
+                pattern_lower::factory::new(pattern_lowerer::factory::new(i.clone()), i.clone()),
+                i.clone(),
+            ),
+            i.clone(),
+        ),
+        i.clone(),
+    );
     crate::application::compile::factory::new(
         compile_meta,
         pattern_planner,
         compare_planner,
+        query_builder_svc,
         dm_compiler::factory::new(i.clone()),
         build_compare_service(i.clone()),
         instruments,

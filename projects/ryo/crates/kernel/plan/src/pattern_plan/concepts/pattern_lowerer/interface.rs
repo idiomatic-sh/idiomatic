@@ -1,7 +1,7 @@
 //! Structural pattern lowering, expansion, key inference, and static profiling contract.
 
 use crate::pattern_lower::types::{BoundClauses, ConditionEnv, LoweredScalar, RuleDefs};
-use crate::pattern_plan::types::{MatchPlan, PatternFault, StructuralMatch};
+use crate::pattern_plan::types::{MatchClause, MatchPlan, PatternFault, StructuralMatch};
 use ryo_relations::description::types::{KindVocabulary, MultiValuedFields, ProviderCapabilities};
 use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::{MatchRule, WrittenClause, WrittenValue};
@@ -70,4 +70,19 @@ pub trait PatternLowererServicePort: Send + Sync {
         name: &WordText,
         env: &mut ConditionEnv<'_>,
     ) -> Result<Count, PatternFault>;
+
+    /// Optimize (`specialize_op_tags`, `invert_root`, `infer_keys_with_metrics`) and validate
+    /// (`check_clause_guards`, `check_clause_scans`) a pre-bound `MatchClause`.
+    ///
+    /// # Errors
+    ///
+    /// Refuses empty node/element roots, invalid regex or `or` guards, and unbounded or Cartesian scans.
+    fn finalize_clause(
+        &self,
+        clause: MatchClause,
+        names: Vec<WordText>,
+        vocabulary: &KindVocabulary,
+        node_count: Count,
+        multi_valued_fields: MultiValuedFields,
+    ) -> Result<MatchClause, PatternFault>;
 }

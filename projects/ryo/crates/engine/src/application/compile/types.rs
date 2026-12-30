@@ -10,6 +10,7 @@ use ryo_plan::compare_plan::types::{
     CompareCellType, ComparePlan, ExtractPlan, ParameterBindings, QueryPlan,
 };
 use ryo_plan::pattern_plan::types::MatchPlan;
+use ryo_plan::query_builder::types::{MultiQuerySpec, QuerySpec};
 
 /// Raw 32-byte SHA-256 content digest derived internally for a compiled pack.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -160,6 +161,24 @@ pub(crate) struct CompileStageOnePlansInput {
     pub(crate) plans: Vec<MatchPlan>,
 }
 
+/// One typed Stage-1 query specification paired with its canonical rule identifier.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StageOneBuiltRule {
+    /// Canonical rule identifier.
+    pub(crate) rule_name: CompileRuleName,
+    /// Typed Stage-1 query specification.
+    pub(crate) spec: QuerySpec,
+}
+
+/// Input compiling a Stage-1 pack directly from typed [`QuerySpec`]s.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CompileStageOneBuiltInput {
+    /// Ordered typed Stage-1 queries.
+    pub(crate) rules: Vec<StageOneBuiltRule>,
+    /// Ordered key-value execution settings affecting semantics.
+    pub(crate) settings: Vec<CompileSetting>,
+}
+
 /// Ordered syntax kind name exported from a compiled Stage-1 pack.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct CompiledKindName(pub(crate) Box<str>);
@@ -224,6 +243,24 @@ pub(crate) struct CompileQueryPlanInput {
     /// Lowered single-query plan.
     pub(crate) query_plan: QueryPlan,
     /// Expected caller-hosted relation schemas.
+    pub(crate) expected_hosted: Vec<ExpectedHostedSpec>,
+}
+
+/// One typed 2-stage multi-file query specification paired with its canonical rule identifier.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MultiBuiltRuleInput {
+    /// Canonical rule identifier.
+    pub(crate) rule_name: CompileRuleName,
+    /// Typed 2-stage multi-file query specification.
+    pub(crate) spec: MultiQuerySpec,
+}
+
+/// Input compiling a fused multi-rule 2-stage pack directly from typed [`MultiQuerySpec`]s.
+#[derive(Clone, Debug)]
+pub(crate) struct CompileMultiBuiltInput {
+    /// Ordered typed multi-file queries.
+    pub(crate) rules: Vec<MultiBuiltRuleInput>,
+    /// Expected caller-hosted relation schemas validated before Stage-2 execution.
     pub(crate) expected_hosted: Vec<ExpectedHostedSpec>,
 }
 

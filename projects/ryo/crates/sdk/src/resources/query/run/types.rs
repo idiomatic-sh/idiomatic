@@ -1,3 +1,4 @@
+// tastemaker-ignore[idiomatic.arch/file-length]: Cohesive SDK passive data contract temporarily holding both typed BuiltQuery* specs and legacy RyoQL pack specs until the next PR deletes RyoQL.
 //! SDK-owned passive data contracts for compilation, single-file, streaming, and multi-file runs.
 
 use super::constants::SDK_RUN_POINT;
@@ -5,6 +6,7 @@ use instrumentation::PointName;
 use ryo_engine::inbound::use_cases::query::types::{CompiledMultiPack, CompiledPack};
 use ryo_language::{Flag, SyntaxAcceptance};
 use ryo_operators::direct_match::schema::ProgramProfile;
+use ryo_plan::query_builder::types::{MultiQuerySpec, QuerySpec};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
@@ -80,6 +82,24 @@ pub struct QuerySetting {
 pub struct QueryPackSpec {
     /// Ordered rule sources lowered and compiled into the executable.
     pub pack_rules: Vec<RuleSource>,
+    /// Ordered settings and parameters affecting execution semantics.
+    pub pack_settings: Vec<QuerySetting>,
+}
+
+/// One typed Stage-1 [`QuerySpec`] compiled into a [`CompiledQuery`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct BuiltQueryRule {
+    /// Canonical rule identifier.
+    pub rule_name: SdkRuleName,
+    /// Typed Stage-1 query specification.
+    pub query: QuerySpec,
+}
+
+/// SDK-owned Stage-1 pack specification compiled from typed [`QuerySpec`]s.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct BuiltQueryPackSpec {
+    /// Ordered typed Stage-1 queries lowered, verified, and compiled into the executable.
+    pub pack_rules: Vec<BuiltQueryRule>,
     /// Ordered settings and parameters affecting execution semantics.
     pub pack_settings: Vec<QuerySetting>,
 }
@@ -631,6 +651,24 @@ pub struct MultiFileRuleSpec {
 pub struct MultiFilePackSpec {
     /// Ordered rules lowered and compiled into one fused Stage-1 + Stage-2 executable.
     pub multi_rules: Vec<MultiFileRuleSpec>,
+    /// Specifications of any caller-hosted tables referenced by Stage-2 `compare` clauses.
+    pub hosted_specs: Vec<HostedRelationSpec>,
+}
+
+/// One typed 2-stage [`MultiQuerySpec`] inside a [`BuiltMultiQueryPackSpec`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct BuiltMultiQueryRule {
+    /// Canonical rule identifier.
+    pub multi_rule_name: SdkRuleName,
+    /// Typed 2-stage multi-file query specification.
+    pub multi_query: MultiQuerySpec,
+}
+
+/// Fused multi-rule 2-stage pack specification compiled from typed [`MultiQuerySpec`]s.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct BuiltMultiQueryPackSpec {
+    /// Ordered typed 2-stage queries lowered, verified, and compiled into one fused executable.
+    pub multi_rules: Vec<BuiltMultiQueryRule>,
     /// Specifications of any caller-hosted tables referenced by Stage-2 `compare` clauses.
     pub hosted_specs: Vec<HostedRelationSpec>,
 }

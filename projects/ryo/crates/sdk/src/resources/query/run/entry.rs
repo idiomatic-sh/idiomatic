@@ -4,9 +4,9 @@ use super::errors::RunError;
 use super::interface::{FileLoaderServicePort, QuerySinkServicePort, RunEntryServicePort};
 use super::schemas;
 use super::types::{
-    CompiledMultiFileQuery, CompiledQuery, MultiFilePackSpec, MultiFileRunReport,
-    MultiFileRunRequest, QueryPackSpec, RunReport, RunRequest, SdkRunPoint, StreamRunReport,
-    StreamRunRequest,
+    BuiltMultiQueryPackSpec, BuiltQueryPackSpec, CompiledMultiFileQuery, CompiledQuery,
+    MultiFilePackSpec, MultiFileRunReport, MultiFileRunRequest, QueryPackSpec, RunReport,
+    RunRequest, SdkRunPoint, StreamRunReport, StreamRunRequest,
 };
 use instrumentation::{Instruments, PointName};
 use ryo_engine::inbound::use_cases::query::interface::QueryUseCase;
@@ -55,8 +55,29 @@ where
         Ok(schemas::write_compiled_query(pack))
     }
 
+    fn compile_queries(&self, spec: BuiltQueryPackSpec) -> Result<CompiledQuery, RunError> {
+        let core_req = schemas::read_compile_built_pack(spec)?;
+        let pack = self
+            .operation
+            .compile(core_req)
+            .map_err(schemas::map_query_error)?;
+        Ok(schemas::write_compiled_query(pack))
+    }
+
     fn compile_multi(&self, spec: MultiFilePackSpec) -> Result<CompiledMultiFileQuery, RunError> {
         let core_req = schemas::read_compile_multi(spec)?;
+        let pack = self
+            .operation
+            .compile_multi(core_req)
+            .map_err(schemas::map_query_error)?;
+        Ok(schemas::write_compiled_multi(pack))
+    }
+
+    fn compile_multi_queries(
+        &self,
+        spec: BuiltMultiQueryPackSpec,
+    ) -> Result<CompiledMultiFileQuery, RunError> {
+        let core_req = schemas::read_compile_built_multi(spec)?;
         let pack = self
             .operation
             .compile_multi(core_req)

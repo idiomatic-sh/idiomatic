@@ -1,14 +1,15 @@
+// tastemaker-ignore[idiomatic.arch/file-length]: Cohesive compilation service temporarily hosting both typed QuerySpec and legacy RyoQL compilation until PR 5 deletes RyoQL.
 //! Application service compiling Stage-1 rule packs and 2-stage multi-file queries.
 
 use super::constants::{MULTI_FILE_DOMAIN, PROVIDER_CONTRACT_DOMAIN, STAGE_ONE_DOMAIN};
 use super::errors::CompileError;
 use super::interface::CompileServicePort;
 use super::types::{
-    BuiltinFilesSchemaNames, CompileMultiPackInput, CompileMultiPlansInput, CompilePoint,
-    CompileQueryPlanInput, CompileRuleOrdinal, CompileStageOneInput, CompileStageOnePlansInput,
-    CompiledClauseCount, CompiledKindCount, CompiledKindName, CompiledMultiFileData,
-    CompiledRuleCount, CompiledStageOneData, CompiledStageOneMatch, DigestBytes,
-    ExpectedHostedSpec, HostedNullability, ProviderCompileMeta,
+    BuiltinFilesSchemaNames, CompileMultiBuiltInput, CompileMultiPackInput, CompileMultiPlansInput,
+    CompilePoint, CompileQueryPlanInput, CompileRuleOrdinal, CompileStageOneBuiltInput,
+    CompileStageOneInput, CompileStageOnePlansInput, CompiledClauseCount, CompiledKindCount,
+    CompiledKindName, CompiledMultiFileData, CompiledRuleCount, CompiledStageOneData,
+    CompiledStageOneMatch, DigestBytes, ExpectedHostedSpec, HostedNullability, ProviderCompileMeta,
 };
 use crate::domain::compare_digest::types::{
     CapabilityAtoms, ComparePlanAtoms, ExtractPlanAtoms, GrammarAtoms,
@@ -27,6 +28,7 @@ use ryo_plan::compare_plan::types::{
 };
 use ryo_plan::pattern_plan::interface::PatternPlanServicePort;
 use ryo_plan::pattern_plan::types::MatchPlan;
+use ryo_plan::query_builder::interface::QueryBuilderServicePort;
 use ryo_relations::description::types::{
     FieldWord, FixedName, KindVocabulary, KindWord, LanguageName,
 };
@@ -41,6 +43,8 @@ pub(super) trait CompileEnv: Send + Sync {
     type PatternPlan: PatternPlanServicePort + Send + Sync;
     /// Multi-stage query planner port.
     type ComparePlan: ComparePlanServicePort + Send + Sync;
+    /// Typed query builder port.
+    type QueryBuilder: QueryBuilderServicePort + Send + Sync;
     /// Stage-1 physical direct-match compiler port.
     type Compiler: CompilerServicePort + Send + Sync;
     /// Stage-2 physical extract and compare compiler port.
@@ -377,6 +381,8 @@ pub(super) struct CompileService<E: CompileEnv> {
     pattern_plan: E::PatternPlan,
     /// Injected multi-stage query planner port.
     compare_plan: E::ComparePlan,
+    /// Injected typed query builder port.
+    query_builder: E::QueryBuilder,
     /// Injected Stage-1 physical direct-match compiler port.
     compiler: E::Compiler,
     /// Injected Stage-2 physical extract and compare compiler port.
@@ -391,6 +397,7 @@ impl<E: CompileEnv> CompileService<E> {
         meta: ProviderCompileMeta,
         pattern_plan: E::PatternPlan,
         compare_plan: E::ComparePlan,
+        query_builder: E::QueryBuilder,
         compiler: E::Compiler,
         compare: E::Compare,
         instruments: E::Instruments,
@@ -403,6 +410,7 @@ impl<E: CompileEnv> CompileService<E> {
             contract_digest,
             pattern_plan,
             compare_plan,
+            query_builder,
             compiler,
             compare,
             instruments,
@@ -711,5 +719,100 @@ impl<E: CompileEnv> CompileServicePort for CompileService<E> {
             compare_rule_ordinals,
             expected_hosted: input.expected_hosted,
         })
+    }
+
+    fn compile_stage_one_built(
+        &self,
+        input: CompileStageOneBuiltInput,
+    ) -> Result<CompiledStageOneData, CompileError> {
+        self.instruments
+            .measure(PointName::from(CompilePoint::Compile), || {
+                if input.rules.is_empty() {
+                    return Err(CompileError::EmptyRulePack);
+                }
+                self.require_provider_identity()?;
+                let prepared = build_kind_vocabulary(&self.meta)?;
+                let mut plans = Vec::with_capacity(input.rules.len());
+                let mut rule_names = Vec::with_capacity(input.rules.len());
+                for rule in input.rules {
+                    if rule.rule_name.0.trim().is_empty() {
+                        return Err(CompileError::BlankRule);
+                    }
+                    let plan = self
+                        .query_builder
+                        .build_match(
+                            &rule.spec,
+                            &prepared.vocab,
+                            prepared.node_count,
+                            self.meta.capabilities,
+                        )
+                        .map_err(|_| CompileError::PatternPlanFailed)?;
+                    plans.push(plan);
+                    rule_names.push(rule.rule_name);
+                }
+                let mut settings = input.settings;
+                settings.extend(self.meta.module_settings.iter().cloned());
+                self.compile_stage_one_plans_inner(CompileStageOnePlansInput {
+                    rule_names,
+                    settings,
+                    plans,
+                })
+            })
+    }
+
+    fn compile_multi_built(
+        &self,
+        input: CompileMultiBuiltInput,
+    ) -> Result<CompiledMultiFileData, CompileError> {
+        self.instruments
+            .measure(PointName::from(CompilePoint::Compile), || {
+                if input.rules.is_empty() {
+                    return Err(CompileError::EmptyRulePack);
+                }
+                self.require_provider_identity()?;
+                let prepared = build_kind_vocabulary(&self.meta)?;
+                let planner_schemas =
+                    build_planner_schemas(&input.expected_hosted, &self.meta.builtin_files)?;
+                let reserved = self.meta.builtin_files.relation_name.0.as_ref();
+                let hosted_names: BTreeSet<SchemaNameKey<'_>> = planner_schemas
+                    .iter()
+                    .filter(|schema| schema.name.as_ref() != reserved)
+                    .map(|schema| SchemaNameKey(schema.name.as_ref()))
+                    .collect();
+                let mut accum =
+                    MultiPackAccumulator::with_capacity(CompiledRuleCount(input.rules.len()));
+                for (rule_idx, rule) in input.rules.into_iter().enumerate() {
+                    if rule.rule_name.0.trim().is_empty() {
+                        return Err(CompileError::BlankRule);
+                    }
+                    let qplan = self
+                        .query_builder
+                        .build_query(
+                            &rule.spec,
+                            &prepared.vocab,
+                            prepared.node_count,
+                            &planner_schemas,
+                            self.meta.capabilities,
+                        )
+                        .map_err(|_| CompileError::ComparePlanFailed)?;
+                    accum.absorb_rule(
+                        CompileRuleOrdinal(rule_idx),
+                        qplan,
+                        &hosted_names,
+                        SchemaNameKey(reserved),
+                    )?;
+                }
+                let mut extract_plan = ExtractPlan::empty();
+                extract_plan.clauses = accum.extract_clauses;
+                extract_plan.schemas = accum.extract_schemas.into_values().collect();
+                self.compile_multi_plans_inner(CompileMultiPlansInput {
+                    match_plans: accum.match_plans,
+                    match_rule_ordinals: accum.match_rule_ordinals,
+                    extract_plan,
+                    compare_plans: accum.compare_plans,
+                    compare_rule_ordinals: accum.compare_rule_ordinals,
+                    expected_hosted: input.expected_hosted,
+                })
+            })
     }
 }

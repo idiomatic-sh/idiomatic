@@ -3,7 +3,8 @@
 use super::errors::RunError;
 use super::interface::{FileLoaderServicePort, QuerySinkServicePort, RunEntryServicePort as _};
 use super::types::{
-    BatchBytes, BatchCache, BatchPath, ByteOffset, CompiledMultiFileQuery, CompiledQuery,
+    BatchBytes, BatchCache, BatchPath, BuiltMultiQueryPackSpec, BuiltMultiQueryRule,
+    BuiltQueryPackSpec, BuiltQueryRule, ByteOffset, CompiledMultiFileQuery, CompiledQuery,
     CorpusFileMeta, ExecutionWorkers, FileContextMeta, FileDelivery, FileIndex, HostedCell,
     HostedCellType, HostedColumnNullability, HostedColumnSpec, HostedRelationSpec, HostedRow,
     HostedTable, LoadedSourceFile, MultiFilePackSpec, MultiFileRuleSpec, MultiFileRunRequest,
@@ -66,6 +67,12 @@ use ryo_language::{
 use ryo_operators::compare::errors::CompareExecError;
 use ryo_operators::direct_match::schema::{DirectHit, NodeIdentity, RuleOrdinal};
 use ryo_plan::compare_plan::types::{ComparePlan, ExtractPlan, QueryPlan, StageOneMatch};
+use ryo_plan::query_builder::types::{
+    CaptureBinding, CompareBindingSpec, CompareClauseSpec, ComparePredSpec, CompareValueExpr,
+    EmitExtent, ExtractClauseSpec, ExtractColumnSpec, FactComparison, FactExpr, FileFilter,
+    MatchQueryStage, MultiQuerySpec, NodeAnchor, QueryClause, QuerySpec, RuleArm,
+    SuppressionPolicy,
+};
 use std::fs;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -444,6 +451,7 @@ impl QueryUseCase for EntryStubWorkflow {
         }
         let rule_count = match request {
             CompilePackRequest::FromSources { rules, .. } => rules.len(),
+            CompilePackRequest::FromBuilt { rules, .. } => rules.len(),
             CompilePackRequest::FromPlans { plans, .. } => plans.len(),
         };
         Ok(compile_pack_with_rule_count(rule_count))
@@ -455,6 +463,10 @@ impl QueryUseCase for EntryStubWorkflow {
         }
         let expected_hosted_schemas = match request {
             CompileMultiRequest::FromSources {
+                expected_hosted_schemas,
+                ..
+            }
+            | CompileMultiRequest::FromBuilt {
                 expected_hosted_schemas,
                 ..
             }
@@ -570,6 +582,10 @@ enum EntryScenario {
     LiveHostedGhostSpan,
     /// Live SDK hosted row validation rejecting mismatched cell types.
     LiveHostedMismatchedCellType,
+    /// Live SDK typed `compile_queries` parity and Stage-0 file filter check.
+    LiveBuiltQueryParity,
+    /// Live SDK typed `compile_multi_queries` extract + equi-join compare execution.
+    LiveBuiltMultiQuery,
 }
 
 /// Declarative input pairing a scenario with a workflow stub outcome.
@@ -652,6 +668,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             outcome: StubOutcome::Succeed,
         },
         expect: Expect::Value(|| ObservedCount(1_usize)),
+    },
+    Case {
+        name: CaseName("compiles_and_runs_typed_stage_one_queries"),
+        word: Word::Succeeds,
+        input: || EntryInput {
+            scenario: EntryScenario::LiveBuiltQueryParity,
+            outcome: StubOutcome::Succeed,
+        },
+        expect: Expect::Value(|| ObservedCount(1_usize)),
+    },
+    Case {
+        name: CaseName("compiles_and_runs_typed_multi_stage_queries"),
+        word: Word::Succeeds,
+        input: || EntryInput {
+            scenario: EntryScenario::LiveBuiltMultiQuery,
+            outcome: StubOutcome::Succeed,
+        },
+        expect: Expect::Value(|| ObservedCount(2_usize)),
     },
     Case {
         name: CaseName("compiles_multi_file_pack"),
@@ -984,6 +1018,8 @@ fn subject(input: Input) -> Result<Value, Failure> {
             EntryScenario::LiveHostedMismatchedCellType => {
                 run_live_hosted_validation_check(Flag::Lowered)
             }
+            EntryScenario::LiveBuiltQueryParity => run_live_built_query_parity(),
+            EntryScenario::LiveBuiltMultiQuery => run_live_built_multi_query(),
         }
     })
 }
@@ -1262,4 +1298,147 @@ fn run_live_hosted_validation_check(check_ghost_span: Flag) -> Result<ObservedCo
         rejected_policy: RejectedFilePolicy::ExcludeFromComparison,
     })?;
     Ok(ObservedCount(report.multi_findings.len()))
+}
+
+fn run_live_built_query_parity() -> Result<ObservedCount, RunError> {
+    let provider = SdkTestProvider {
+        identity: "sdk-built:v1",
+        extra_kind: Flag::Lowered,
+        scoped_directives: DirectiveSupport::Unsupported,
+    };
+    let entry = crate::factory::new(
+        SdkSettings {
+            provider_name: ProviderName(String::from("demo")),
+            workers: ExecutionWorkers::Single,
+            cache: BatchCache::Off,
+            screening: ScreeningPolicy::Screened,
+            modules: Vec::new(),
+        },
+        &provider,
+        LiveStreamLoader,
+        LiveStreamSink,
+    );
+    let ryoql = entry.compile(QueryPackSpec {
+        pack_rules: vec![RuleSource {
+            rule_name: SdkRuleName(String::from("r0")),
+            rule_source: SdkRuleSource(String::from(
+                r#"match x: item where x.file glob "src/**"; emit x;"#,
+            )),
+        }],
+        pack_settings: Vec::new(),
+    })?;
+    let mut root = NodeAnchor::kind("item");
+    root.node_bind = CaptureBinding::Named("x".into());
+    let built = entry.compile_queries(BuiltQueryPackSpec {
+        pack_rules: vec![BuiltQueryRule {
+            rule_name: SdkRuleName(String::from("r0")),
+            query: QuerySpec::of(RuleArm::Emit {
+                clause: QueryClause {
+                    files: FileFilter {
+                        path_globs: vec!["src/**".into()],
+                        ..FileFilter::any()
+                    },
+                    ..QueryClause::matching(root)
+                },
+                primary: "x".into(),
+                extent: EmitExtent::Primary,
+                suppression: SuppressionPolicy::None,
+            }),
+        }],
+        pack_settings: Vec::new(),
+    })?;
+    assert_eq!(built.compiled_fingerprint, ryoql.compiled_fingerprint);
+    let report = entry.run(RunRequest {
+        program: built,
+        files: vec![
+            SourceFile {
+                path: BatchPath(String::from("tests/skip.demo")),
+                source: BatchBytes(b"body".to_vec()),
+            },
+            SourceFile {
+                path: BatchPath(String::from("src/hit.demo")),
+                source: BatchBytes(b"body".to_vec()),
+            },
+        ],
+        recording: ProfileRecording::Off,
+    })?;
+    let total_hits: usize = report.files.iter().map(|file| file.hits.len()).sum();
+    Ok(ObservedCount(total_hits))
+}
+
+fn run_live_built_multi_query() -> Result<ObservedCount, RunError> {
+    let provider = SdkTestProvider {
+        identity: "sdk-built-multi:v1",
+        extra_kind: Flag::Lowered,
+        scoped_directives: DirectiveSupport::Unsupported,
+    };
+    let entry = crate::factory::new(
+        SdkSettings {
+            provider_name: ProviderName(String::from("demo")),
+            workers: ExecutionWorkers::Single,
+            cache: BatchCache::Off,
+            screening: ScreeningPolicy::Screened,
+            modules: Vec::new(),
+        },
+        &provider,
+        LiveStreamLoader,
+        LiveStreamSink,
+    );
+    let mut root = NodeAnchor::kind("item");
+    root.node_bind = CaptureBinding::Named("x".into());
+    let compiled = entry.compile_multi_queries(BuiltMultiQueryPackSpec {
+        multi_rules: vec![BuiltMultiQueryRule {
+            multi_rule_name: SdkRuleName(String::from("dup")),
+            multi_query: MultiQuerySpec {
+                match_query: MatchQueryStage::Absent,
+                extracts: vec![ExtractClauseSpec {
+                    clause: QueryClause::matching(root),
+                    relation: "items".into(),
+                    columns: vec![
+                        ExtractColumnSpec::scalar("name", FactExpr::text_of("x")),
+                        ExtractColumnSpec::span("loc", "x"),
+                    ],
+                    suppression: SuppressionPolicy::None,
+                }],
+                compares: vec![CompareClauseSpec::clause(
+                    vec![
+                        CompareBindingSpec::bind("a", "items"),
+                        CompareBindingSpec::bind("b", "items"),
+                    ],
+                    ComparePredSpec::And(
+                        Box::new(ComparePredSpec::eq(
+                            CompareValueExpr::col("a", "name"),
+                            CompareValueExpr::col("b", "name"),
+                        )),
+                        Box::new(ComparePredSpec::Compare {
+                            left: CompareValueExpr::col("a", "loc"),
+                            comparison: FactComparison::Unequal,
+                            right: CompareValueExpr::col("b", "loc"),
+                        }),
+                    ),
+                    "a",
+                    "loc",
+                )],
+            },
+        }],
+        hosted_specs: Vec::new(),
+    })?;
+    let report = entry.run_multi(MultiFileRunRequest {
+        multi_program: compiled,
+        multi_files: vec![
+            SourceFile {
+                path: BatchPath(String::from("a.demo")),
+                source: BatchBytes(b"same".to_vec()),
+            },
+            SourceFile {
+                path: BatchPath(String::from("b.demo")),
+                source: BatchBytes(b"same".to_vec()),
+            },
+        ],
+        additional_files: Vec::new(),
+        hosted_tables: Vec::new(),
+        multi_recording: ProfileRecording::Off,
+        rejected_policy: RejectedFilePolicy::FailComparison,
+    })?;
+    Ok(ObservedCount(report.compare_hits.len()))
 }

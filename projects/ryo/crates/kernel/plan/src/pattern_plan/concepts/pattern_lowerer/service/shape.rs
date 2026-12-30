@@ -11,6 +11,7 @@ use super::invert;
 use super::keys;
 use super::resolve;
 use super::scalar_domain;
+use super::scans;
 use super::shape_step;
 use crate::pattern_lower::types::{BoundClause, ConditionEnv, RuleDefs};
 use crate::pattern_plan::concepts::expanded_shape::schema::ExpandedPattern;
@@ -232,6 +233,57 @@ fn bind_expanded_clause(
         names: scope.names,
         aliases,
     })
+}
+
+/// Optimize (`specialize_op_tags`, `invert_root`, `infer_keys_with_metrics`) and validate
+/// (`check_clause_guards`, `check_clause_scans`) a pre-bound `MatchClause`.
+pub(super) fn finalize_clause(
+    mut clause: MatchClause,
+    mut names: Vec<WordText>,
+    vocabulary: &KindVocabulary,
+    node_count: Count,
+    multi_valued_fields: MultiValuedFields,
+) -> Result<MatchClause, PatternFault> {
+    let mut stack = vec![&mut clause.root];
+    while let Some(shape) = stack.pop() {
+        shape_step::specialize_op_tags(vocabulary, shape)?;
+        stack.extend(shape.edges.iter_mut().rev().map(|edge| &mut edge.target));
+    }
+    if matches!(
+        clause.root.element,
+        MatchElement::Node | MatchElement::Element
+    ) && clause.root.kinds.is_empty()
+    {
+        return Err(PatternFault::Element);
+    }
+    invert::invert_root(
+        &mut clause.root,
+        clause.conditions.as_slice(),
+        vocabulary,
+        node_count,
+        multi_valued_fields,
+    );
+    let mut key_target = KeyInferTarget {
+        shape: &mut clause.root,
+        names: &mut names,
+    };
+    let metrics = keys::infer_keys_with_metrics(
+        &mut key_target,
+        clause.conditions.as_slice(),
+        EnclosingSeal::ExistsOnly,
+        multi_valued_fields,
+    );
+    debug_assert!(
+        metrics.shape_visits.0 >= 1_usize,
+        "edge key inference visits at least the root shape"
+    );
+    check_clause_guards(
+        &clause.root,
+        clause.conditions.as_slice(),
+        clause.or_groups.as_slice(),
+    )?;
+    scans::check_clause_scans(&clause, vocabulary, multi_valued_fields)?;
+    Ok(clause)
 }
 
 /// Expand and bind one `WrittenClause` with optional extra extraction slots.

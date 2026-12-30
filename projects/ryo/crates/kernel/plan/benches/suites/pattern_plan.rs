@@ -157,12 +157,21 @@ impl ReplayCase<RecordingKit> for PatternLowererReplay {
             .map_err(PatternFault::Syntax)?;
         let lowerer = pattern_lowerer::factory::new(state.2.clone());
         let capabilities = replay_capabilities();
-        let plan = PatternLowererServicePort::lower_rule(
+        let mut plan = PatternLowererServicePort::lower_rule(
             &lowerer,
             &rule,
             &state.1,
             1_usize.into(),
             capabilities,
+        )?;
+        let finalize_names = vec![WordText::from("x")];
+        plan.first = PatternLowererServicePort::finalize_clause(
+            &lowerer,
+            plan.first,
+            finalize_names,
+            &state.1,
+            1_usize.into(),
+            capabilities.multi_valued_fields,
         )?;
         let defs = RuleDefs {
             patterns: rule.patterns.as_slice(),

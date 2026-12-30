@@ -2,9 +2,10 @@
 
 use super::super::super::errors::ComparePlanError;
 use super::super::super::types::{
-    CompareExpr, ParameterBindings, QueryPlan, RelationSchema, ScalarEquiDir, ValidatedQuery,
+    CompareClause, CompareExpr, ParameterBindings, QueryPlan, RelationSchema, ScalarEquiDir,
+    ValidatedQuery,
 };
-use crate::pattern_plan::types::MatchPlan;
+use crate::pattern_plan::types::{MatchClause, MatchPlan};
 use ryo_relations::description::types::{KindVocabulary, ProviderCapabilities};
 use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::{ParamDefinition, QueryProgram};
@@ -67,4 +68,20 @@ pub trait CompareLowererServicePort: Send + Sync {
 
     /// Convert a wildcard glob pattern (`*`, `**`, `?`, `{a,b}`) into an anchored regex source.
     fn glob_to_regex_source(&self, glob: &WordText) -> WordText;
+
+    /// Validate regexes, provider capabilities, and physical dispatch admissibility on one `MatchClause`.
+    ///
+    /// # Errors
+    /// Refuses invalid regex/glob patterns, unsupported provider properties, or unindexable clauses.
+    fn admit_match_clause(
+        &self,
+        clause: &MatchClause,
+        capabilities: ProviderCapabilities,
+    ) -> Result<(), ComparePlanError>;
+
+    /// Validate Stage-2 regex/glob literals and join hypergraph connectivity on one `CompareClause`.
+    ///
+    /// # Errors
+    /// Refuses invalid regex/glob patterns, unbounded non-equi joins, constant-key Cartesian joins, or empty bindings.
+    fn admit_compare_clause(&self, clause: &CompareClause) -> Result<(), ComparePlanError>;
 }

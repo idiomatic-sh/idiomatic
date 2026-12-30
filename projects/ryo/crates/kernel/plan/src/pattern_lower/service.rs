@@ -3,7 +3,7 @@
 use super::interface::PatternLowerServicePort;
 use super::types::{BoundClauses, ConditionEnv, LoweredScalar, RuleDefs};
 use crate::pattern_plan::concepts::pattern_lowerer::interface::PatternLowererServicePort;
-use crate::pattern_plan::types::{MatchPlan, PatternFault, StructuralMatch};
+use crate::pattern_plan::types::{MatchClause, MatchPlan, PatternFault, StructuralMatch};
 use instrumentation::{Instruments, PointName};
 use ryo_relations::description::types::{KindVocabulary, MultiValuedFields, ProviderCapabilities};
 use ryo_relations::table::types::Count;
@@ -105,6 +105,26 @@ where
         self.instruments
             .measure(PointName::from(module_path!()), || {
                 self.lowerer.resolve_slot(name, env)
+            })
+    }
+
+    fn finalize_clause(
+        &self,
+        clause: MatchClause,
+        names: Vec<WordText>,
+        vocabulary: &KindVocabulary,
+        node_count: Count,
+        multi_valued_fields: MultiValuedFields,
+    ) -> Result<MatchClause, PatternFault> {
+        self.instruments
+            .measure(PointName::from(module_path!()), || {
+                self.lowerer.finalize_clause(
+                    clause,
+                    names,
+                    vocabulary,
+                    node_count,
+                    multi_valued_fields,
+                )
             })
     }
 }

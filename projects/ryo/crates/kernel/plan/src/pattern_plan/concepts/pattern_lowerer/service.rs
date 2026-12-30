@@ -2,7 +2,7 @@
 
 use super::interface::PatternLowererServicePort;
 use crate::pattern_lower::types::{BoundClauses, ConditionEnv, LoweredScalar, RuleDefs};
-use crate::pattern_plan::types::{MatchPlan, PatternFault, StructuralMatch};
+use crate::pattern_plan::types::{MatchClause, MatchPlan, PatternFault, StructuralMatch};
 use instrumentation::{Instruments, PointName};
 #[cfg(test)]
 use rustc_hash::FxHashSet;
@@ -122,6 +122,20 @@ impl<I: Instruments> PatternLowererServicePort for PatternLowererService<I> {
         self.instruments
             .measure(PointName::from(module_path!()), || {
                 Ok(conditions_leaf::assign_slot(env.names, env.aliases, name))
+            })
+    }
+
+    fn finalize_clause(
+        &self,
+        clause: MatchClause,
+        names: Vec<WordText>,
+        vocabulary: &KindVocabulary,
+        node_count: Count,
+        multi_valued_fields: MultiValuedFields,
+    ) -> Result<MatchClause, PatternFault> {
+        self.instruments
+            .measure(PointName::from(module_path!()), || {
+                shape::finalize_clause(clause, names, vocabulary, node_count, multi_valued_fields)
             })
     }
 }

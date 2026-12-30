@@ -81,9 +81,18 @@ impl ReplayCase<RecordingKit> for PatternLowerReplay {
             scoped_directives: DirectiveSupport::Unsupported,
             binding_root_axis: BindingRootSupport::Unsupported,
         };
-        let plan =
+        let mut plan =
             PatternLowerServicePort::lower_rule(&svc, &rule, &state.1, Count(1), capabilities)?;
         debug_assert!(plan.alternatives.is_empty(), "expected one compiled clause");
+        let finalize_names = vec![WordText::from("x")];
+        plan.first = PatternLowerServicePort::finalize_clause(
+            &svc,
+            plan.first,
+            finalize_names,
+            &state.1,
+            Count(1),
+            MultiValuedFields::EMPTY,
+        )?;
 
         let defs = RuleDefs {
             patterns: &rule.patterns,

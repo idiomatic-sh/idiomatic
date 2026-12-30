@@ -9,6 +9,7 @@ use ryo_plan::compare_plan::types::{
     CompareCellType, ComparePlan, ExtractPlan, ParameterBindings, QueryPlan,
 };
 use ryo_plan::pattern_plan::types::MatchPlan;
+use ryo_plan::query_builder::types::{MultiQuerySpec, QuerySpec};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
@@ -387,13 +388,29 @@ pub struct RuleSourceEntry {
     pub source: RuleSourceText,
 }
 
-/// Request compiling a Stage-1 rule pack from RyoQL sources or pre-lowered [`MatchPlan`]s.
+/// One rule name and typed Stage-1 [`QuerySpec`] compiled into a Stage-1 pack.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuiltRuleEntry {
+    /// Canonical rule identifier.
+    pub name: RuleName,
+    /// Typed Stage-1 query specification.
+    pub spec: QuerySpec,
+}
+
+/// Request compiling a Stage-1 rule pack from RyoQL sources, typed [`QuerySpec`]s, or pre-lowered [`MatchPlan`]s.
 #[derive(Clone, Debug)]
 pub enum CompilePackRequest {
     /// Lower and compile ordered RyoQL rule sources and settings.
     FromSources {
         /// Ordered rule sources.
         rules: Vec<RuleSourceEntry>,
+        /// Ordered execution settings affecting cache identity.
+        settings: Vec<DescriptorSetting>,
+    },
+    /// Lower, verify, and compile ordered typed [`QuerySpec`]s and settings.
+    FromBuilt {
+        /// Ordered typed query specifications.
+        rules: Vec<BuiltRuleEntry>,
         /// Ordered execution settings affecting cache identity.
         settings: Vec<DescriptorSetting>,
     },
@@ -546,13 +563,29 @@ pub struct MultiRuleSourceEntry {
     pub bindings: ParameterBindings,
 }
 
-/// Request compiling a 2-stage multi-file pack from RyoQL sources, one [`QueryPlan`], or raw plans.
+/// One rule name and typed 2-stage [`MultiQuerySpec`] compiled into a multi-file pack.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuiltMultiRuleEntry {
+    /// Canonical rule identifier.
+    pub name: RuleName,
+    /// Typed 2-stage multi-file query specification.
+    pub spec: MultiQuerySpec,
+}
+
+/// Request compiling a 2-stage multi-file pack from RyoQL sources, typed [`MultiQuerySpec`]s, one [`QueryPlan`], or raw plans.
 #[derive(Clone, Debug)]
 pub enum CompileMultiRequest {
     /// Lower and compile a fused multi-rule 2-stage pack.
     FromSources {
         /// Ordered multi-file rule sources and parameter bindings.
         rules: Vec<MultiRuleSourceEntry>,
+        /// Expected caller-hosted relation schemas validated before Stage-2 execution.
+        expected_hosted_schemas: Vec<ExpectedHostedSchema>,
+    },
+    /// Lower, verify, and compile a fused multi-rule 2-stage pack from typed [`MultiQuerySpec`]s.
+    FromBuilt {
+        /// Ordered typed multi-file query specifications.
+        rules: Vec<BuiltMultiRuleEntry>,
         /// Expected caller-hosted relation schemas validated before Stage-2 execution.
         expected_hosted_schemas: Vec<ExpectedHostedSchema>,
     },

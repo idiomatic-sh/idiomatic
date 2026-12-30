@@ -39,11 +39,11 @@ counts = {}
 [[points]]
 operation = "plan.pattern_lower"
 point = "ryo_plan::pattern_lower::service"
-calls = 5
+calls = 6
 counts = {}
 
 [[points]]
 operation = "plan.pattern_plan.pattern_lowerer"
 point = "ryo_plan::pattern_plan::concepts::pattern_lowerer::service"
-calls = 5
+calls = 6
 counts = {}

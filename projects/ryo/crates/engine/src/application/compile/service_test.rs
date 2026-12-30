@@ -5,10 +5,12 @@ use super::factory;
 use super::interface::CompileServicePort;
 use super::types::{
     BuiltinFilesSchemaNames, CompileAdapterId, CompileHostedColumnName, CompileHostedRelationName,
-    CompileMultiPackInput, CompileMultiPlansInput, CompileProviderId, CompileRuleName,
-    CompileRuleOrdinal, CompileRuleSource, CompileStageOneInput, CompileStageOnePlansInput,
-    CompiledKindCount, CompiledRuleCount, ExpectedColumnSpec, ExpectedHostedSpec,
-    HostedNullability, MultiRuleSourceInput, ProviderCompileMeta, StageOneRuleSource,
+    CompileMultiBuiltInput, CompileMultiPackInput, CompileMultiPlansInput, CompileProviderId,
+    CompileRuleName, CompileRuleOrdinal, CompileRuleSource, CompileStageOneBuiltInput,
+    CompileStageOneInput, CompileStageOnePlansInput, CompiledClauseCount, CompiledKindCount,
+    CompiledRuleCount, ExpectedColumnSpec, ExpectedHostedSpec, HostedNullability,
+    MultiBuiltRuleInput, MultiRuleSourceInput, ProviderCompileMeta, StageOneBuiltRule,
+    StageOneRuleSource,
 };
 use instrumentation::Off;
 use ryo_language::author::types::FixedNames;
@@ -25,6 +27,11 @@ use ryo_operators::direct_match::errors::DirectCompileError;
 use ryo_plan::compare_plan::types::{CompareCellType, ComparePlan, ExtractPlan, ParameterBindings};
 use ryo_plan::pattern_plan::interface::PatternPlanServicePort as _;
 use ryo_plan::pattern_plan::types::MatchPlan;
+use ryo_plan::query_builder::types::{
+    CaptureBinding, CompareBindingSpec, CompareClauseSpec, ComparePredSpec, CompareValueExpr,
+    EmitExtent, ExtractClauseSpec, ExtractColumnSpec, FactExpr, MatchQueryStage, MultiQuerySpec,
+    NodeAnchor, QueryClause, QuerySpec, RuleArm, SuppressionPolicy,
+};
 use ryo_relations::description::types::{GrammarClosure, KindVocabulary, KindWord, LanguageName};
 use ryo_relations::table::types::Count;
 use ryo_ryoql::pattern::types::PatternLibrary;
@@ -94,10 +101,22 @@ fn build_service(identity: &str, node_kinds: usize) -> impl CompileServicePort {
         compare_executor,
         Off,
     );
+    let qb_pat = ryo_plan::pattern_lower::factory::new(
+        ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
+        Off,
+    );
+    let qb_cmp_pat = ryo_plan::pattern_lower::factory::new(
+        ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
+        Off,
+    );
+    let qb_cmp = ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(qb_cmp_pat, Off);
+    let qb_core = ryo_plan::query_builder::concepts::builder::factory::new(qb_pat, qb_cmp, Off);
+    let query_builder = ryo_plan::query_builder::factory::new(qb_core, Off);
     factory::new(
         sample_meta(identity, node_kinds),
         pattern_plan,
         compare_plan,
+        query_builder,
         compiler,
         compare,
         Off,
@@ -556,7 +575,26 @@ fn golden_canonical_little_endian_digests_pin_framing_and_grammar_closures() {
         compare_executor,
         Off,
     );
-    let service = factory::new(meta, pattern_plan, compare_plan, compiler, compare, Off);
+    let qb_pat = ryo_plan::pattern_lower::factory::new(
+        ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
+        Off,
+    );
+    let qb_cmp_pat = ryo_plan::pattern_lower::factory::new(
+        ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
+        Off,
+    );
+    let qb_cmp = ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(qb_cmp_pat, Off);
+    let qb_core = ryo_plan::query_builder::concepts::builder::factory::new(qb_pat, qb_cmp, Off);
+    let query_builder = ryo_plan::query_builder::factory::new(qb_core, Off);
+    let service = factory::new(
+        meta,
+        pattern_plan,
+        compare_plan,
+        query_builder,
+        compiler,
+        compare,
+        Off,
+    );
 
     let contract_hex = hex_digest(service.provider_contract().0);
     let expected_contract_hex = hex_digest(expected_golden_contract_digest());
@@ -608,5 +646,77 @@ fn golden_canonical_little_endian_digests_pin_framing_and_grammar_closures() {
     assert_eq!(
         multi, "83163db5e9320c5db9e448b8cae1a130e604409bf8656b705735503d7e579ab0",
         "golden 2-stage multi-file pack SHA-256 hex digest drifted"
+    );
+
+    let mut item_root = NodeAnchor::kind("item");
+    item_root.node_bind = CaptureBinding::Named("x".into());
+    let built_stage1 = match service.compile_stage_one_built(CompileStageOneBuiltInput {
+        rules: vec![StageOneBuiltRule {
+            rule_name: CompileRuleName(Box::from("r0")),
+            spec: QuerySpec::of(RuleArm::Emit {
+                clause: QueryClause::matching(item_root.clone()),
+                primary: "x".into(),
+                extent: EmitExtent::Primary,
+                suppression: SuppressionPolicy::None,
+            }),
+        }],
+        settings: Vec::new(),
+    }) {
+        Ok(data) => hex_digest(data.fingerprint.0),
+        Err(err) => panic!("built stage1 compile failed: {err}"),
+    };
+    assert_eq!(
+        built_stage1, stage1,
+        "built QuerySpec must produce an identical Stage-1 fingerprint to equivalent RyoQL"
+    );
+    assert_eq!(
+        service
+            .compile_stage_one_built(CompileStageOneBuiltInput {
+                rules: Vec::new(),
+                settings: Vec::new(),
+            })
+            .err(),
+        Some(CompileError::EmptyRulePack)
+    );
+    let built_multi = match service.compile_multi_built(CompileMultiBuiltInput {
+        rules: vec![MultiBuiltRuleInput {
+            rule_name: CompileRuleName(Box::from("m0")),
+            spec: MultiQuerySpec {
+                match_query: MatchQueryStage::Absent,
+                extracts: vec![ExtractClauseSpec {
+                    clause: QueryClause::matching(item_root),
+                    relation: "items".into(),
+                    columns: vec![
+                        ExtractColumnSpec::scalar("name", FactExpr::text_of("x")),
+                        ExtractColumnSpec::span("loc", "x"),
+                    ],
+                    suppression: SuppressionPolicy::None,
+                }],
+                compares: vec![CompareClauseSpec::clause(
+                    vec![
+                        CompareBindingSpec::bind("a", "items"),
+                        CompareBindingSpec::bind("b", "items"),
+                    ],
+                    ComparePredSpec::eq(
+                        CompareValueExpr::col("a", "name"),
+                        CompareValueExpr::col("b", "name"),
+                    ),
+                    "a",
+                    "loc",
+                )],
+            },
+        }],
+        expected_hosted: Vec::new(),
+    }) {
+        Ok(data) => data,
+        Err(err) => panic!("built multi-stage query compile failed: {err}"),
+    };
+    assert_eq!(
+        built_multi.extract_clause_count,
+        CompiledClauseCount(1_usize)
+    );
+    assert_eq!(
+        built_multi.compare_clause_count,
+        CompiledClauseCount(1_usize)
     );
 }

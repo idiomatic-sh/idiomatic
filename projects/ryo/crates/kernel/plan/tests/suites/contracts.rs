@@ -5,3 +5,5 @@ mod compare_plan;
 mod pattern_lower;
 #[path = "pattern_plan/contracts_suite.rs"]
 mod pattern_plan;
+#[path = "query_builder/contracts_suite.rs"]
+mod query_builder;

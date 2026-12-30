@@ -2,21 +2,22 @@
 
 use super::errors::RunError;
 use super::types::{
-    BatchPath, BatchStats, ByteOffset, CacheLoadOutcome, CompareCellEntry, CompareFinding,
-    CompareHitSpan, ComparisonCompleteness, CompiledMultiFileQuery, CompiledQuery, DiagnosticSpan,
-    DiagnosticStage, FileDiagnostic, FileFindings, FileIndex, HitIdentity, HostedCell,
-    HostedCellType, HostedColumnNullability, HostedRelationSpec, HostedTable, MatchHit,
-    MultiFilePackSpec, MultiFileRunReport, MultiFileRunRequest, MultiFileStats, NodeKindCode,
-    ProfileRecording, ProfileSummary, ProgramFingerprintDigest, QueryPackSpec, QueryParamValue,
-    RecordedProfile, RejectedFile, RejectedFilePolicy, RuleIndex, RunReport, RunRequest,
-    SdkCellNumber, SdkCellText, SdkClauseCount, SdkColumnName, SdkDispatchCount, SdkExtractedRows,
-    SdkFileCount, SdkHitCount, SdkNodeCount, SdkRuleCount, SdkSyntaxKindName, StreamRunReport,
-    StreamRunRequest,
+    BatchPath, BatchStats, BuiltMultiQueryPackSpec, BuiltQueryPackSpec, ByteOffset,
+    CacheLoadOutcome, CompareCellEntry, CompareFinding, CompareHitSpan, ComparisonCompleteness,
+    CompiledMultiFileQuery, CompiledQuery, DiagnosticSpan, DiagnosticStage, FileDiagnostic,
+    FileFindings, FileIndex, HitIdentity, HostedCell, HostedCellType, HostedColumnNullability,
+    HostedRelationSpec, HostedTable, MatchHit, MultiFilePackSpec, MultiFileRunReport,
+    MultiFileRunRequest, MultiFileStats, NodeKindCode, ProfileRecording, ProfileSummary,
+    ProgramFingerprintDigest, QueryPackSpec, QueryParamValue, RecordedProfile, RejectedFile,
+    RejectedFilePolicy, RuleIndex, RunReport, RunRequest, SdkCellNumber, SdkCellText,
+    SdkClauseCount, SdkColumnName, SdkDispatchCount, SdkExtractedRows, SdkFileCount, SdkHitCount,
+    SdkNodeCount, SdkRuleCount, SdkSyntaxKindName, StreamRunReport, StreamRunRequest,
 };
 use ryo_engine::inbound::use_cases::query::errors::QueryError;
 use ryo_engine::inbound::use_cases::query::types::{
-    BatchBytes as CoreBatchBytes, BatchPath as CoreBatchPath, ByteLength as CoreByteLength,
-    CacheLoadOutcome as CoreCacheLoadOutcome, ColumnNullability as CoreColumnNullability,
+    BatchBytes as CoreBatchBytes, BatchPath as CoreBatchPath, BuiltMultiRuleEntry, BuiltRuleEntry,
+    ByteLength as CoreByteLength, CacheLoadOutcome as CoreCacheLoadOutcome,
+    ColumnNullability as CoreColumnNullability,
     ComparisonCompleteness as CoreComparisonCompleteness, CompileMultiRequest, CompilePackRequest,
     CompiledMultiPack, CompiledPack, CorpusByteCount as CoreCorpusByteCount,
     CorpusFileMeta as CoreCorpusFileMeta, CorpusLineCount as CoreCorpusLineCount,
@@ -153,6 +154,34 @@ pub(super) fn read_compile_pack(spec: QueryPackSpec) -> Result<CompilePackReques
     Ok(CompilePackRequest::FromSources { rules, settings })
 }
 
+/// Validate and convert an SDK `BuiltQueryPackSpec` into a core `CompilePackRequest`.
+pub(super) fn read_compile_built_pack(
+    spec: BuiltQueryPackSpec,
+) -> Result<CompilePackRequest, RunError> {
+    if spec.pack_rules.is_empty() {
+        return Err(RunError::InvalidSpec);
+    }
+    let mut rules = Vec::with_capacity(spec.pack_rules.len());
+    for rule in spec.pack_rules {
+        if rule.rule_name.0.trim().is_empty() {
+            return Err(RunError::InvalidSpec);
+        }
+        rules.push(BuiltRuleEntry {
+            name: CoreRuleName(Box::from(rule.rule_name.0.as_str())),
+            spec: rule.query,
+        });
+    }
+    let settings = spec
+        .pack_settings
+        .into_iter()
+        .map(|s| DescriptorSetting {
+            key: SettingKeyName(Box::from(s.setting_key.0.as_str())),
+            value: SettingValueText(Box::from(s.setting_value.0.as_str())),
+        })
+        .collect();
+    Ok(CompilePackRequest::FromBuilt { rules, settings })
+}
+
 /// Validate and convert hosted relation specifications into core `ExpectedHostedSchema`s.
 fn to_core_hosted_specs(
     specs: Vec<HostedRelationSpec>,
@@ -246,6 +275,30 @@ pub(super) fn read_compile_multi(spec: MultiFilePackSpec) -> Result<CompileMulti
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(CompileMultiRequest::FromSources {
+        rules,
+        expected_hosted_schemas,
+    })
+}
+
+/// Validate and convert an SDK `BuiltMultiQueryPackSpec` into a core `CompileMultiRequest`.
+pub(super) fn read_compile_built_multi(
+    spec: BuiltMultiQueryPackSpec,
+) -> Result<CompileMultiRequest, RunError> {
+    if spec.multi_rules.is_empty() {
+        return Err(RunError::InvalidSpec);
+    }
+    let expected_hosted_schemas = to_core_hosted_specs(spec.hosted_specs)?;
+    let mut rules = Vec::with_capacity(spec.multi_rules.len());
+    for rule in spec.multi_rules {
+        if rule.multi_rule_name.0.trim().is_empty() {
+            return Err(RunError::InvalidSpec);
+        }
+        rules.push(BuiltMultiRuleEntry {
+            name: CoreRuleName(Box::from(rule.multi_rule_name.0.as_str())),
+            spec: rule.multi_query,
+        });
+    }
+    Ok(CompileMultiRequest::FromBuilt {
         rules,
         expected_hosted_schemas,
     })

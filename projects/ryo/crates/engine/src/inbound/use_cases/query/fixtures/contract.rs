@@ -93,10 +93,18 @@ fn empty_pack() -> CompiledPack {
         compare_executor::factory::new(Off),
         Off,
     );
+    let qb_pat = pattern_lower::factory::new(pattern_lowerer::factory::new(Off), Off);
+    let qb_cmp = compare_lowerer::factory::new(
+        pattern_lower::factory::new(pattern_lowerer::factory::new(Off), Off),
+        Off,
+    );
+    let qb_core = ryo_plan::query_builder::concepts::builder::factory::new(qb_pat, qb_cmp, Off);
+    let query_builder = ryo_plan::query_builder::factory::new(qb_core, Off);
     let compile_svc = crate::application::compile::factory::new(
         meta,
         pattern_planner,
         compare_planner,
+        query_builder,
         ryo_operators::direct_match::concepts::compiler::factory::new(Off),
         compare_svc,
         Off,

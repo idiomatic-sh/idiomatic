@@ -2,8 +2,9 @@
 
 use super::errors::CompileError;
 use super::types::{
-    CompileMultiPackInput, CompileMultiPlansInput, CompileQueryPlanInput, CompileStageOneInput,
-    CompileStageOnePlansInput, CompiledMultiFileData, CompiledStageOneData, DigestBytes,
+    CompileMultiBuiltInput, CompileMultiPackInput, CompileMultiPlansInput, CompileQueryPlanInput,
+    CompileStageOneBuiltInput, CompileStageOneInput, CompileStageOnePlansInput,
+    CompiledMultiFileData, CompiledStageOneData, DigestBytes,
 };
 
 /// Compile RyoQL sources or lowered plans against the bound provider's grammar and capabilities.
@@ -54,5 +55,23 @@ pub(crate) trait CompileServicePort: Send + Sync {
     fn compile_query_plan(
         &self,
         input: CompileQueryPlanInput,
+    ) -> Result<CompiledMultiFileData, CompileError>;
+
+    /// Lower, verify, and physically compile typed Stage-1 [`ryo_plan::query_builder::types::QuerySpec`]s.
+    ///
+    /// # Errors
+    /// Returns [`CompileError`] on invalid specs, builder faults, or compilation errors.
+    fn compile_stage_one_built(
+        &self,
+        input: CompileStageOneBuiltInput,
+    ) -> Result<CompiledStageOneData, CompileError>;
+
+    /// Lower, verify, and physically compile typed 2-stage [`ryo_plan::query_builder::types::MultiQuerySpec`]s.
+    ///
+    /// # Errors
+    /// Returns [`CompileError`] on invalid specs, schema collisions, builder faults, or compilation errors.
+    fn compile_multi_built(
+        &self,
+        input: CompileMultiBuiltInput,
     ) -> Result<CompiledMultiFileData, CompileError>;
 }

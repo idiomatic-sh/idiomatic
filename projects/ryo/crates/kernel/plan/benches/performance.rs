@@ -6,6 +6,7 @@ use std::path::Path;
 use suites::compare_plan::{CompareLowererReplay, ComparePlanReplay};
 use suites::pattern_lower::PatternLowerReplay;
 use suites::pattern_plan::{PatternLowererReplay, PatternPlanReplay};
+use suites::query_builder::{BuilderCoreReplay, QueryBuilderReplay};
 
 /// Isolated benchmark and replay suites per concept.
 mod suites;
@@ -28,6 +29,12 @@ fn replay() -> Result<(), ReplayError> {
     suite.run::<ComparePlanReplay>(Capture::manifest(&fixtures.join("compare").join("basic")))?;
     suite
         .run::<CompareLowererReplay>(Capture::manifest(&fixtures.join("compare").join("basic")))?;
+    suite.run::<QueryBuilderReplay>(Capture::manifest(
+        &fixtures.join("query_builder").join("basic"),
+    ))?;
+    suite.run::<BuilderCoreReplay>(Capture::manifest(
+        &fixtures.join("query_builder").join("basic"),
+    ))?;
     suite.finish()
 }
 

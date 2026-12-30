@@ -7,8 +7,8 @@ use ryo_plan::compare_plan::{
     factory,
     interface::ComparePlanServicePort,
     types::{
-        CompareCellType, CompareColumnRef, CompareExpr, ParameterBindings, QueryPlan,
-        ScalarEquiDir, StageOneMatch,
+        CompareBindingPlan, CompareCellType, CompareClause, CompareColumnRef, CompareEmitAnchor,
+        CompareExpr, ComparePredicate, ParameterBindings, QueryPlan, ScalarEquiDir, StageOneMatch,
     },
 };
 use ryo_plan::pattern_lower;
@@ -224,6 +224,21 @@ impl ReplayCase<RecordingKit> for CompareLowererReplay {
             &bindings,
             capabilities,
         )?;
+        CompareLowererServicePort::admit_match_clause(&lowerer, &lowered.first, capabilities)?;
+        let sample_compare = CompareClause {
+            bindings: vec![CompareBindingPlan {
+                alias: WordText::from("a"),
+                relation: WordText::from("files"),
+            }],
+            predicate: ComparePredicate::True,
+            anchor: CompareEmitAnchor::FileColumn(CompareColumnRef {
+                binding: Count::ZERO,
+                column: Count::ZERO,
+                cell_type: CompareCellType::File,
+            }),
+            fields: Vec::new(),
+        };
+        CompareLowererServicePort::admit_compare_clause(&lowerer, &sample_compare)?;
         debug_assert!(
             lowered.alternatives.is_empty(),
             "expected single match clause without alternatives"

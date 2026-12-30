@@ -9,3 +9,5 @@ pub mod factory;
 pub mod pattern_lower;
 /// Vocabulary-bound structural pattern plans.
 pub mod pattern_plan;
+/// Typed 5-concept structural query builder lowering directly to canonical plans.
+pub mod query_builder;

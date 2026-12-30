@@ -1,3 +1,4 @@
+// tastemaker-ignore[idiomatic.arch/file-length]: Cohesive inbound query use case temporarily dispatching both typed QuerySpec and legacy RyoQL requests until PR 5 deletes RyoQL.
 //! Thin inbound orchestration delegating compilation and batch execution to application services.
 
 use super::constants::{
@@ -31,12 +32,13 @@ use crate::application::batch::types::{
 use crate::application::compile::errors::CompileError;
 use crate::application::compile::interface::CompileServicePort;
 use crate::application::compile::types::{
-    CompileHostedColumnName, CompileHostedRelationName, CompileMultiPackInput,
-    CompileMultiPlansInput, CompileQueryPlanInput, CompileRuleName, CompileRuleOrdinal,
-    CompileRuleSource, CompileSetting, CompileSettingKey, CompileSettingValue,
-    CompileStageOneInput, CompileStageOnePlansInput, CompiledMultiFileData, CompiledStageOneData,
-    CompiledStageOneMatch, ExpectedColumnSpec, ExpectedHostedSpec, HostedNullability,
-    MultiRuleSourceInput, StageOneRuleSource,
+    CompileHostedColumnName, CompileHostedRelationName, CompileMultiBuiltInput,
+    CompileMultiPackInput, CompileMultiPlansInput, CompileQueryPlanInput, CompileRuleName,
+    CompileRuleOrdinal, CompileRuleSource, CompileSetting, CompileSettingKey, CompileSettingValue,
+    CompileStageOneBuiltInput, CompileStageOneInput, CompileStageOnePlansInput,
+    CompiledMultiFileData, CompiledStageOneData, CompiledStageOneMatch, ExpectedColumnSpec,
+    ExpectedHostedSpec, HostedNullability, MultiBuiltRuleInput, MultiRuleSourceInput,
+    StageOneBuiltRule, StageOneRuleSource,
 };
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::types::{
@@ -400,6 +402,26 @@ where
                 })
                 .map(|data| self.from_compiled_stage_one(data))
                 .map_err(|err| self.map_compile_error(err)),
+            CompilePackRequest::FromBuilt { rules, settings } => self
+                .compile
+                .compile_stage_one_built(CompileStageOneBuiltInput {
+                    rules: rules
+                        .into_iter()
+                        .map(|rule| StageOneBuiltRule {
+                            rule_name: CompileRuleName(rule.name.0),
+                            spec: rule.spec,
+                        })
+                        .collect(),
+                    settings: settings
+                        .into_iter()
+                        .map(|setting| CompileSetting {
+                            setting_key: CompileSettingKey(setting.key.0),
+                            setting_value: CompileSettingValue(setting.value.0),
+                        })
+                        .collect(),
+                })
+                .map(|data| self.from_compiled_stage_one(data))
+                .map_err(|err| self.map_compile_error(err)),
             CompilePackRequest::FromPlans {
                 rule_names,
                 settings,
@@ -450,6 +472,23 @@ where
                             rule_name: CompileRuleName(rule.name.0),
                             rule_source: CompileRuleSource(rule.source.0),
                             bindings: rule.bindings,
+                        })
+                        .collect(),
+                    expected_hosted: self.to_compile_hosted(expected_hosted_schemas),
+                })
+                .map(|data| self.from_compiled_multi(data))
+                .map_err(|err| self.map_compile_error(err)),
+            CompileMultiRequest::FromBuilt {
+                rules,
+                expected_hosted_schemas,
+            } => self
+                .compile
+                .compile_multi_built(CompileMultiBuiltInput {
+                    rules: rules
+                        .into_iter()
+                        .map(|rule| MultiBuiltRuleInput {
+                            rule_name: CompileRuleName(rule.name.0),
+                            spec: rule.spec,
                         })
                         .collect(),
                     expected_hosted: self.to_compile_hosted(expected_hosted_schemas),

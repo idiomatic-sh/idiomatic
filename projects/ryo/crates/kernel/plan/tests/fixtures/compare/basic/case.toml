@@ -36,5 +36,5 @@ counts = {}
 [[points]]
 operation = "plan.compare_plan.compare_lowerer"
 point = "ryo_plan::compare_plan::concepts::compare_lowerer::service"
-calls = 5
+calls = 7
 counts = {}

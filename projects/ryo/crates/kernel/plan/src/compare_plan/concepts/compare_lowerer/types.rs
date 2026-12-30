@@ -510,3 +510,11 @@ pub(super) enum SubValueWork {
     /// Combine the top two substituted operands into a `Subtract`.
     BuildSubtract,
 }
+
+/// Worklist item unifying Stage-2 predicate and scalar expression regex validation in one pass.
+pub(super) enum CompareRegexWork<'a> {
+    /// Validate one boolean predicate node.
+    Pred(&'a ComparePredicate),
+    /// Validate one scalar expression node.
+    Expr(&'a CompareExpr),
+}

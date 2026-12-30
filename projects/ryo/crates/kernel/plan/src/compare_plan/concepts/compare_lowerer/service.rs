@@ -2,11 +2,12 @@
 
 use super::super::super::errors::ComparePlanError;
 use super::super::super::types::{
-    CompareExpr, ParameterBindings, QueryPlan, RelationSchema, ScalarEquiDir, ValidatedQuery,
+    CompareClause, CompareExpr, ParameterBindings, QueryPlan, RelationSchema, ScalarEquiDir,
+    ValidatedQuery,
 };
 use super::interface::CompareLowererServicePort;
 use crate::pattern_lower::interface::PatternLowerServicePort;
-use crate::pattern_plan::types::MatchPlan;
+use crate::pattern_plan::types::{MatchClause, MatchPlan};
 use instrumentation::{Instruments, PointName};
 use ryo_relations::description::types::{KindVocabulary, ProviderCapabilities};
 use ryo_relations::table::types::Count;
@@ -141,6 +142,27 @@ where
         self.instruments
             .measure(PointName::from(module_path!()), || {
                 regex_glob::glob_to_regex_word(glob)
+            })
+    }
+
+    fn admit_match_clause(
+        &self,
+        clause: &MatchClause,
+        capabilities: ProviderCapabilities,
+    ) -> Result<(), ComparePlanError> {
+        self.instruments
+            .measure(PointName::from(module_path!()), || {
+                regex_check::validate_match_clause_regexes(clause)?;
+                drop(admit::admit_match_clause(clause, capabilities)?);
+                Ok(())
+            })
+    }
+
+    fn admit_compare_clause(&self, clause: &CompareClause) -> Result<(), ComparePlanError> {
+        self.instruments
+            .measure(PointName::from(module_path!()), || {
+                regex_check::validate_compare_clause_regexes(clause)?;
+                join_check::validate_compare_joins(clause)
             })
     }
 }
