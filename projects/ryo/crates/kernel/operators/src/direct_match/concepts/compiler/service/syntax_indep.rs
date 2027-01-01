@@ -77,7 +77,10 @@ fn clause_meta_is_syntax_independent(clause: &CompiledClause) -> Flag {
         )
         && !matches!(
             clause.extent,
-            MatchExtent::Exclude(_) | MatchExtent::ExcludeSpan(_)
+            MatchExtent::Exclude(_)
+                | MatchExtent::ExcludeSpan(_)
+                | MatchExtent::ExcludeLine
+                | MatchExtent::ExcludeBounds(..)
         )
     {
         Flag::Raised
@@ -199,7 +202,10 @@ pub(super) fn compute_syntax_independent_rules(
     for (idx, clause) in clauses.iter().enumerate() {
         if matches!(
             clause.extent,
-            MatchExtent::Exclude(_) | MatchExtent::ExcludeSpan(_)
+            MatchExtent::Exclude(_)
+                | MatchExtent::ExcludeSpan(_)
+                | MatchExtent::ExcludeLine
+                | MatchExtent::ExcludeBounds(..)
         ) {
             continue;
         }
@@ -321,7 +327,10 @@ pub(super) fn compute_chunk_streamable_rules(inputs: &ChunkStreamInputs<'_>) -> 
     for (idx, clause) in inputs.clauses.iter().enumerate() {
         if matches!(
             clause.extent,
-            MatchExtent::Exclude(_) | MatchExtent::ExcludeSpan(_)
+            MatchExtent::Exclude(_)
+                | MatchExtent::ExcludeSpan(_)
+                | MatchExtent::ExcludeLine
+                | MatchExtent::ExcludeBounds(..)
         ) {
             continue;
         }

@@ -1,5 +1,0 @@
-match raise { exc: n: name } where n.static_name = "NotImplemented";
-emit n suppress comments("F901") from "python/ruff/noqa-directives";
-
-match raise { exc: call { func: n: name } } where n.static_name = "NotImplemented";
-emit n suppress comments("F901") from "python/ruff/noqa-directives";

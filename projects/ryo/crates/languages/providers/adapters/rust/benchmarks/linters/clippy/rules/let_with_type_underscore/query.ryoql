@@ -1,2 +1,0 @@
-match stmt: "let-stmt" { ty: "infer-type", first has start: token "let-kw", last has end: token semicolon };
-emit span(start,end) suppress attributes("clippy::let_with_type_underscore,clippy::complexity,clippy::all");

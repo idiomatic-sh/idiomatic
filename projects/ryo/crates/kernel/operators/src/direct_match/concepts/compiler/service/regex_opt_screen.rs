@@ -1,5 +1,6 @@
 //! HIR-based pre-parse needle extraction, first-byte screening, and screen-entry lowering.
 
+use super::super::types::{ActiveHirSeq, RegexScreenCompileBuf};
 use super::search_build;
 use super::{classify, regex_opt_ci_words};
 use crate::direct_match::concepts::compiler_screening::types::{
@@ -10,13 +11,13 @@ use crate::direct_match::concepts::compiler_shape::constants::{
     ASCII_LIMIT, WORD_MASK, WORD_SHIFT,
 };
 use crate::direct_match::concepts::compiler_shape::types::{
-    ByteBox, CompilerByte, CompilerBytes, FirstByteMask, WordList,
+    ByteBox, CompilerByte, CompilerBytes, CompilerStr, FirstByteMask, WordList,
 };
 use crate::direct_match::concepts::screen_ir::schema::{RegexScreenEntry, ScreenId};
 use crate::direct_match::concepts::vm_ir::schema::{CompiledNeedle, RequiredNeedle};
-use crate::direct_match::concepts::vm_search::schema::{RegexPattern, SingleNeedleBytes};
+use crate::direct_match::concepts::vm_search::schema::SingleNeedleBytes;
 use crate::direct_match::errors::DirectCompileError;
-use regex_syntax::hir::literal::{Extractor, Literal, Seq};
+use regex_syntax::hir::literal::{Extractor, Literal};
 use regex_syntax::hir::{Class, ClassBytes, ClassUnicode, Hir, HirKind};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::{Count, Flag};
@@ -40,21 +41,21 @@ pub(super) fn extract_hir_needles(hir: &Hir, out: &mut Vec<RequiredNeedle>) {
     };
     let mut scratch: Vec<CompiledNeedle> = Vec::with_capacity(6);
     let mut part_idx = 0_usize;
-    let mut active_seq: Option<Seq> = None;
+    let mut active_seq = ActiveHirSeq::Idle;
     let mut lit_idx = 0_usize;
     loop {
-        if let Some(seq) = active_seq.as_ref() {
+        if let ActiveHirSeq::Active(seq) = &active_seq {
             let lits = match seq.literals() {
                 Some(slice) => slice,
                 None => {
-                    active_seq = None;
+                    active_seq = ActiveHirSeq::Idle;
                     continue;
                 }
             };
             if let Some(lit) = lits.get(lit_idx) {
                 let raw = lit.as_bytes();
                 if raw.is_empty() {
-                    active_seq = None;
+                    active_seq = ActiveHirSeq::Idle;
                 } else {
                     scratch.push(search_build::build_compiled_needle(SingleNeedleBytes(raw)));
                     lit_idx += 1;
@@ -62,7 +63,7 @@ pub(super) fn extract_hir_needles(hir: &Hir, out: &mut Vec<RequiredNeedle>) {
             } else {
                 let boxed: Box<[CompiledNeedle]> = scratch.drain(..).collect();
                 classify::add_needle(out, RequiredNeedle::AnyOf(boxed));
-                active_seq = None;
+                active_seq = ActiveHirSeq::Idle;
             }
             continue;
         }
@@ -90,7 +91,7 @@ pub(super) fn extract_hir_needles(hir: &Hir, out: &mut Vec<RequiredNeedle>) {
             scratch.clear();
             scratch.shrink_to(6);
             lit_idx = 0;
-            active_seq = Some(seq);
+            active_seq = ActiveHirSeq::Active(seq);
         } else {
             // Bounded disjunction cap exceeded or empty literal sequence.
         }
@@ -582,17 +583,17 @@ pub(super) fn classify_whole_file_screen(hir: &Hir) -> WholeFileRegexScreen {
 /// Compiles a `RegexScreenSpec` into a specialized whole-file `RegexScreenEntry`.
 pub(super) fn compile_regex_screen_entry(
     spec: &RegexScreenSpec,
-    ci_words: &mut Vec<ByteBox>,
+    buf: &mut RegexScreenCompileBuf<'_>,
 ) -> Result<RegexScreenEntry, DirectCompileError> {
     let pat = match spec {
         RegexScreenSpec::CiAscii(words) => {
-            let res = intern_ci_words(ci_words, words);
-            ci_words.extend(res.new_words);
+            let res = intern_ci_words(buf.ci_words, words);
+            buf.ci_words.extend(res.new_words);
             return Ok(RegexScreenEntry::CiAscii(res.ids));
         }
         RegexScreenSpec::CiAsciiEscape(words) => {
-            let res = intern_ci_words(ci_words, words);
-            ci_words.extend(res.new_words);
+            let res = intern_ci_words(buf.ci_words, words);
+            buf.ci_words.extend(res.new_words);
             return Ok(RegexScreenEntry::CiAsciiEscape(res.ids));
         }
         RegexScreenSpec::MinLineLen(min_len) => {
@@ -600,10 +601,8 @@ pub(super) fn compile_regex_screen_entry(
         }
         RegexScreenSpec::Pattern(pat_text) => pat_text.0.as_ref(),
     };
-    let Ok(regex) = search_build::build_byte_regex(RegexPattern(pat)) else {
-        return Err(DirectCompileError::InvalidRegex);
-    };
     let Ok(hir) = regex_syntax::parse(pat) else {
+        let regex = buf.cache.compile_raw(CompilerStr(pat))?;
         return Ok(RegexScreenEntry::General(regex));
     };
     if let AsciiClassMask::Mask(mask) = try_small_ascii_mask(&hir) {
@@ -614,6 +613,7 @@ pub(super) fn compile_regex_screen_entry(
     {
         return Ok(entry);
     }
+    let regex = buf.cache.compile_raw(CompilerStr(pat))?;
     let first_bytes = collect_first_bytes(&hir);
     if first_bytes.hit == Flag::Raised {
         let common_low: u64 =

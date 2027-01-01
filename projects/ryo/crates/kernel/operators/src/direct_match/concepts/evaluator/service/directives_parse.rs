@@ -15,11 +15,11 @@ use crate::direct_match::concepts::vm_ir::schema::SourceBytes;
 use crate::direct_match::concepts::vm_search::schema::{
     CompiledByteCaptures, CompiledByteRegex, MatchedByteGroup,
 };
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::{ByteSpan, Flag, Offset};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// High-water retain capacity for per-file directive parser scratch buffers.
 const PARSER_SCRATCH_RETAIN_CAP: usize = 64;
@@ -29,7 +29,7 @@ const INITIAL_TARGETS_CAP: usize = 4;
 /// Construct an empty directive mark set.
 fn empty_directive_marks() -> DirectiveMarks {
     DirectiveMarks {
-        lines: FxHashSet::default(),
+        lines: FxHashSet::with_hasher(FxBuildHasher),
         ranges: Vec::new(),
     }
 }
@@ -424,7 +424,7 @@ pub(super) fn parse_directives<'a>(
         open_stack: Vec::new(),
         out: Vec::new(),
         scratch_codes: Vec::new(),
-        seen_codes: FxHashSet::default(),
+        seen_codes: FxHashSet::with_hasher(FxBuildHasher),
         scratch_key: Vec::new(),
     };
     for comment in comments {
@@ -471,11 +471,11 @@ pub(super) fn index_directives<'a>(
 ) -> Result<FxHashMap<RuleDirectiveTarget<'a>, DirectiveMarks>, WalkError> {
     let parsed = parse_directives(dir_re, entry_re, groups, src, starts, comments)?;
     if parsed.is_empty() {
-        return Ok(FxHashMap::default());
+        return Ok(FxHashMap::with_hasher(FxBuildHasher));
     }
     let end_off = Offset(directives_scan::usize_to_u32(RawOffsetUsize(src.0.len()))?.0);
     let mut table = DirectiveMarkTable {
-        marks: FxHashMap::default(),
+        marks: FxHashMap::with_hasher(FxBuildHasher),
         end_off,
     };
     let mut targets: Vec<RuleDirectiveTarget<'a>> = Vec::with_capacity(INITIAL_TARGETS_CAP);

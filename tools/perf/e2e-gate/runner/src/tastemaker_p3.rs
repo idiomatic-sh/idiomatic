@@ -1,21 +1,19 @@
 //! Canonical P3 Tastemaker multi-language, parameterized, 2-stage (`match`/`extract` + `compare`)
-//! execution adapter delegating compilation and execution strictly through `ryo_sdk`.
+//! execution adapter delegating compilation and execution strictly through the public `ryo` SDK.
 
-use crate::all_packs::{NoopSdkLoader, NoopSdkSink};
 use crate::{
-    ChunkHits, Cli, FileHitChunk, NativeBatch, PackRequest, ensure_unique_paths, load_request_json,
-    module_paths, normalize_rel_path, python_target,
+    Cli, NativeBatch, PackRequest, ensure_unique_paths, load_request_json, load_starlark_libraries,
+    python_target, structural,
 };
 use cpu_time::ProcessTime;
-use instrumentation::Instruments;
+use instrumentation::{Instruments, point_literal};
+use ryo_binding_starlark::rules::{
+    Client as _, Entry, ModulePath, ParamKey, ParamNumber, ParamText, ParamValue, Request, Source,
+};
 use ryo_sdk::query::{
-    BatchBytes, BatchCache, BatchPath, CompareHitSpan, CorpusFileMeta, ExecutionWorkers,
-    HostedCell, HostedCellType, HostedColumnNullability, HostedColumnSpec, HostedRelationSpec,
-    HostedRow, HostedTable, MultiFilePackSpec, MultiFileRuleSpec, MultiFileRunRequest,
-    ProfileRecording, ProviderName, QueryModule, QueryParamBinding, QueryParamValue,
-    RejectedFilePolicy, RunEntryServicePort as _, ScreeningPolicy, SdkCellNumber, SdkCellText,
-    SdkColumnName, SdkCorpusBytes, SdkLineCount, SdkModuleName, SdkModuleSource, SdkParamName,
-    SdkRelationName, SdkRuleName, SdkRuleSource, SdkSettings, SourceFile,
+    ByteSpan, Cache, CacheOutcome, Client as _, DiskFile, FileBytes, FileMeta, FilePath,
+    FileReadability, Files, Instrumented, ModulePath as SdkModulePath, Program as _, RuleId,
+    Settings, SourceFile, Span, StreamItem, Workers,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,22 +44,6 @@ pub(crate) struct ExportedRule {
     pub(crate) exclude: Vec<String>,
 }
 
-/// Exported `tastemaker.placed` relation row inside a pack JSON file.
-#[derive(Clone, Debug, Deserialize)]
-pub(crate) struct ExportedPlacedRow {
-    pub(crate) path: String,
-    #[serde(default)]
-    pub(crate) entry: String,
-    #[serde(default)]
-    pub(crate) package: String,
-    #[serde(default)]
-    pub(crate) template: String,
-    #[serde(default)]
-    pub(crate) version: String,
-    #[serde(default)]
-    pub(crate) spec: String,
-}
-
 /// Per-rule metadata attached to a `PackRequest` for canonical P3 Tastemaker execution.
 #[derive(Clone, Debug)]
 pub(crate) struct TastemakerRuleSpec {
@@ -75,7 +57,6 @@ pub(crate) struct TastemakerRuleSpec {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TastemakerPackMeta {
     pub(crate) rule_specs: BTreeMap<String, TastemakerRuleSpec>,
-    pub(crate) placed: Vec<ExportedPlacedRow>,
 }
 
 fn is_legacy_relational_query(query: &str) -> bool {
@@ -97,115 +78,97 @@ fn is_legacy_relational_query(query: &str) -> bool {
         .is_some_and(|ch| ch.is_ascii_whitespace())
 }
 
-fn json_array_to_param_value(
+fn json_value_to_param_value(
     rule_id: &str,
     name: &str,
-    items: &[serde_json::Value],
-) -> Result<QueryParamValue, String> {
-    let Some(first) = items.first() else {
-        return Ok(QueryParamValue::TextList(Vec::new()));
-    };
-    if first.is_string() {
-        let strs = items
-            .iter()
-            .map(|item| {
-                item.as_str().map(str::to_owned).ok_or_else(|| {
-                    let mut msg = String::new();
-                    if write!(
-                        &mut msg,
-                        "{rule_id}: parameter `{name}` array must contain uniform strings or integers"
-                    )
-                    .is_err()
-                    {
-                        unreachable!("writing to String cannot fail");
-                    }
-                    msg
-                })
-            })
-            .collect::<Result<Vec<String>, String>>()?;
-        return Ok(QueryParamValue::TextList(
-            strs.into_iter().map(SdkCellText).collect(),
-        ));
+    val: &serde_json::Value,
+) -> Result<ParamValue, String> {
+    enum Step<'a> {
+        Visit(&'a serde_json::Value),
+        BuildList(usize),
+        BuildMap(Vec<ParamKey>),
     }
-    if first.is_i64() {
-        let nums = items
-            .iter()
-            .map(|item| {
-                item.as_i64().ok_or_else(|| {
-                    let mut msg = String::new();
-                    if write!(
-                        &mut msg,
-                        "{rule_id}: parameter `{name}` array must contain uniform strings or integers"
-                    )
-                    .is_err()
-                    {
-                        unreachable!("writing to String cannot fail");
-                    }
-                    msg
-                })
-            })
-            .collect::<Result<Vec<i64>, String>>()?;
-        return Ok(QueryParamValue::NumberList(
-            nums.into_iter().map(SdkCellNumber).collect(),
-        ));
-    }
-    let mut msg = String::new();
-    if write!(
-        &mut msg,
-        "{rule_id}: parameter `{name}` array must contain uniform strings or integers"
-    )
-    .is_err()
-    {
-        unreachable!("writing to String cannot fail");
-    }
-    Err(msg)
-}
-
-/// Convert JSON `"parameters"` map into typed SDK `QueryParamBinding`s (fail closed on unsupported types).
-fn json_params_to_sdk_bindings(
-    rule_id: &str,
-    params: &BTreeMap<String, serde_json::Value>,
-) -> Result<Vec<QueryParamBinding>, String> {
-    params
-        .iter()
-        .map(|(name, val)| {
-            let value = match val {
+    let mut work: Vec<Step<'_>> = vec![Step::Visit(val)];
+    let mut out: Vec<ParamValue> = Vec::with_capacity(4);
+    let mut err_buf = String::new();
+    while let Some(step) = work.pop() {
+        match step {
+            Step::Visit(node) => match node {
                 serde_json::Value::String(s) => {
-                    QueryParamValue::Text(SdkCellText(s.as_str().to_owned()))
+                    out.push(ParamValue::Text(ParamText::from(s.as_str())));
                 }
                 serde_json::Value::Number(n) => {
-                    let i = n.as_i64().ok_or_else(|| {
-                        let mut msg = String::new();
+                    let Some(i) = n.as_i64() else {
+                        err_buf.clear();
                         if write!(
-                            &mut msg,
+                            &mut err_buf,
                             "{rule_id}: parameter `{name}` must be an integer, got `{n}`"
                         )
                         .is_err()
                         {
                             unreachable!("writing to String cannot fail");
                         }
-                        msg
-                    })?;
-                    QueryParamValue::Number(SdkCellNumber(i))
+                        return Err(err_buf);
+                    };
+                    out.push(ParamValue::Number(ParamNumber(i)));
                 }
-                serde_json::Value::Array(items) => json_array_to_param_value(rule_id, name, items)?,
+                serde_json::Value::Bool(b) => {
+                    out.push(if *b {
+                        ParamValue::True
+                    } else {
+                        ParamValue::False
+                    });
+                }
+                serde_json::Value::Array(items) => {
+                    work.push(Step::BuildList(items.len()));
+                    work.extend(items.iter().rev().map(Step::Visit));
+                }
+                serde_json::Value::Object(entries) => {
+                    let keys: Vec<ParamKey> =
+                        entries.keys().map(|k| ParamKey::from(k.as_str())).collect();
+                    work.push(Step::BuildMap(keys));
+                    work.extend(entries.values().rev().map(Step::Visit));
+                }
                 other => {
-                    let mut msg = String::new();
+                    err_buf.clear();
                     if write!(
-                        &mut msg,
+                        &mut err_buf,
                         "{rule_id}: unsupported parameter `{name}` value type: `{other}`"
                     )
                     .is_err()
                     {
                         unreachable!("writing to String cannot fail");
                     }
-                    return Err(msg);
+                    return Err(err_buf);
                 }
-            };
-            Ok(QueryParamBinding {
-                param_name: SdkParamName(name.as_str().to_owned()),
-                param_value: value,
-            })
+            },
+            Step::BuildList(len) => {
+                let split = out.len().saturating_sub(len);
+                let children = out.split_off(split);
+                out.push(ParamValue::List(children));
+            }
+            Step::BuildMap(keys) => {
+                let split = out.len().saturating_sub(keys.len());
+                let values = out.split_off(split);
+                let map: BTreeMap<ParamKey, ParamValue> = keys.into_iter().zip(values).collect();
+                out.push(ParamValue::Map(map));
+            }
+        }
+    }
+    out.pop()
+        .ok_or_else(|| String::from("internal error converting parameter value"))
+}
+
+/// Convert JSON `"parameters"` map into typed `BTreeMap<ParamKey, ParamValue>` (fail closed on unsupported types).
+fn json_params_to_binding_params(
+    rule_id: &str,
+    params: &BTreeMap<String, serde_json::Value>,
+) -> Result<BTreeMap<ParamKey, ParamValue>, String> {
+    params
+        .iter()
+        .map(|(name, val)| {
+            let value = json_value_to_param_value(rule_id, name, val)?;
+            Ok((ParamKey::from(name.as_str()), value))
         })
         .collect()
 }
@@ -324,57 +287,6 @@ pub(crate) fn path_allowed_by_globs(path: &str, include: &[String], exclude: &[S
     true
 }
 
-/// Hosted `tastemaker.placed` relation schema visible to Stage-2 `compare` clauses.
-fn placed_hosted_schema() -> HostedRelationSpec {
-    let non_null = |name: &str, cell_type: HostedCellType| HostedColumnSpec {
-        col_name: SdkColumnName(name.to_owned()),
-        cell_type,
-        nullability: HostedColumnNullability::NonNull,
-    };
-    HostedRelationSpec {
-        rel_name: SdkRelationName(String::from("tastemaker.placed")),
-        rel_columns: vec![
-            non_null("path", HostedCellType::File),
-            non_null("entry", HostedCellType::Text),
-            non_null("package", HostedCellType::Text),
-            non_null("template", HostedCellType::Text),
-            non_null("version", HostedCellType::Text),
-            non_null("spec", HostedCellType::Text),
-        ],
-    }
-}
-
-fn build_placed_hosted_table(placed: &[ExportedPlacedRow]) -> Result<HostedTable, String> {
-    let rows = placed
-        .iter()
-        .map(|entry| {
-            let norm = normalize_rel_path(&entry.path)?;
-            Ok(HostedRow {
-                cells: vec![
-                    HostedCell::File(BatchPath(norm)),
-                    HostedCell::Text(SdkCellText(entry.entry.as_str().to_owned())),
-                    HostedCell::Text(SdkCellText(entry.package.as_str().to_owned())),
-                    HostedCell::Text(SdkCellText(entry.template.as_str().to_owned())),
-                    HostedCell::Text(SdkCellText(entry.version.as_str().to_owned())),
-                    HostedCell::Text(SdkCellText(entry.spec.as_str().to_owned())),
-                ],
-            })
-        })
-        .collect::<Result<Vec<HostedRow>, String>>()?;
-    Ok(HostedTable {
-        table_name: SdkRelationName(String::from("tastemaker.placed")),
-        table_columns: vec![
-            SdkColumnName(String::from("path")),
-            SdkColumnName(String::from("entry")),
-            SdkColumnName(String::from("package")),
-            SdkColumnName(String::from("template")),
-            SdkColumnName(String::from("version")),
-            SdkColumnName(String::from("spec")),
-        ],
-        table_rows: rows,
-    })
-}
-
 /// Supported target language identifiers for P3 Tastemaker rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
@@ -484,22 +396,6 @@ impl TmLang {
     }
 }
 
-fn has_p3_stage_keyword(query: &str) -> bool {
-    let bytes = query.as_bytes();
-    let mut i = 0_usize;
-    while i < bytes.len() {
-        let rest = &bytes[i..];
-        if (rest[0] == b'e' && rest.starts_with(b"extract "))
-            || (rest[0] == b'c' && rest.starts_with(b"compare "))
-            || (rest[0] == b'p' && rest.starts_with(b"param "))
-        {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
 fn rule_lang_mask(spec: Option<&TastemakerRuleSpec>) -> Result<u16, &str> {
     let Some(spec) = spec else {
         return Ok(TmLang::Rust.bit());
@@ -517,9 +413,15 @@ fn rule_lang_mask(spec: Option<&TastemakerRuleSpec>) -> Result<u16, &str> {
     Ok(mask)
 }
 
-fn load_file_bytes(root: &Path, rel: &str, beside: Option<&str>) -> Result<Vec<u8>, String> {
+fn measure_file_bytes(root: &Path, rel: &str, beside: Option<&str>) -> Result<u64, String> {
     if let Some(edited) = beside {
-        return Ok(Vec::from(edited.as_bytes()));
+        return u64::try_from(edited.len()).map_err(|_| {
+            let mut msg = String::new();
+            if write!(&mut msg, "{rel}: byte length exceeds u64::MAX").is_err() {
+                unreachable!("writing to String cannot fail");
+            }
+            msg
+        });
     }
     let full = root.join(rel);
     let meta = fs::metadata(&full).map_err(|err| {
@@ -536,37 +438,17 @@ fn load_file_bytes(root: &Path, rel: &str, beside: Option<&str>) -> Result<Vec<u
         }
         return Err(msg);
     }
-    fs::read(&full).map_err(|err| {
-        let mut msg = String::new();
-        if write!(&mut msg, "{rel}: {err}").is_err() {
-            unreachable!("writing to String cannot fail");
-        }
-        msg
-    })
+    Ok(meta.len())
 }
 
-fn count_logical_lines(bytes: &[u8]) -> Result<u64, String> {
-    let nl = bytes.iter().filter(|&&b| b == b'\n').count();
-    let lines = match bytes.last() {
-        None => 0_usize,
-        Some(&b'\n') => nl,
-        Some(_) => nl.saturating_add(1_usize),
-    };
-    u64::try_from(lines).map_err(|_| String::from("line count exceeds u64::MAX"))
-}
-
-fn measure_file_stats(
-    root: &Path,
-    rel: &str,
-    beside: Option<&str>,
-) -> Result<(u64, usize), String> {
-    let bytes = load_file_bytes(root, rel, beside)?;
-    Ok((count_logical_lines(&bytes)?, bytes.len()))
-}
-
-/// Check whether a Tastemaker request can run on the fast single-file Rust structural path
-/// (with warm cache), OR requires full P3 multi-language / parameterized / 2-stage execution.
-pub(crate) fn requires_p3_multi_stage(request: &PackRequest) -> Result<bool, String> {
+/// Check whether a Tastemaker request needs multi-language / parameterized / include-exclude
+/// orchestration via `run_tastemaker_p3`, OR can run directly on the single-language Rust
+/// `ryo_sdk` path (which natively executes both single-file and cross-file Rust rules).
+pub(crate) fn requires_p3_multi_stage(
+    _cli: &Cli,
+    request: &PackRequest,
+    _pack: &Path,
+) -> Result<bool, String> {
     let mut err_buf = String::new();
     for (rule_id, query) in &request.rules {
         if is_legacy_relational_query(query) {
@@ -582,27 +464,18 @@ pub(crate) fn requires_p3_multi_stage(request: &PackRequest) -> Result<bool, Str
             return Err(err_buf);
         }
     }
-    let Some(meta) = request.tastemaker_meta.as_ref() else {
-        return Ok(false);
-    };
-    if !meta.placed.is_empty() {
-        return Ok(true);
-    }
-    if meta.rule_specs.values().any(|spec| {
-        !spec.parameters.is_empty() || !spec.include.is_empty() || !spec.exclude.is_empty()
-    }) {
-        return Ok(true);
-    }
-    if meta
-        .rule_specs
-        .values()
-        .flat_map(|spec| spec.languages.iter())
-        .any(|lang| !matches!(lang.as_str(), "rust" | "rs"))
-    {
-        return Ok(true);
-    }
-    for query in request.rules.values() {
-        if has_p3_stage_keyword(query) {
+    if let Some(meta) = request.tastemaker_meta.as_ref() {
+        if meta.rule_specs.values().any(|spec| {
+            !spec.parameters.is_empty() || !spec.include.is_empty() || !spec.exclude.is_empty()
+        }) {
+            return Ok(true);
+        }
+        if meta
+            .rule_specs
+            .values()
+            .flat_map(|spec| spec.languages.iter())
+            .any(|lang| !matches!(lang.as_str(), "rust" | "rs"))
+        {
             return Ok(true);
         }
     }
@@ -611,224 +484,288 @@ pub(crate) fn requires_p3_multi_stage(request: &PackRequest) -> Result<bool, Str
 
 struct P3PackExecutor<'a, K: Instruments> {
     request: &'a PackRequest,
+    cache_dir: Option<&'a Path>,
+    libraries: Option<BTreeMap<ModulePath, Source>>,
     rule_names: &'a [String],
     rule_queries: &'a [&'a str],
     rule_specs: &'a [Option<&'a TastemakerRuleSpec>],
-    rule_bindings: &'a [Vec<QueryParamBinding>],
-    query_modules: &'a [QueryModule],
-    placed_rows: &'a [ExportedPlacedRow],
     beside_by_path: BTreeMap<&'a str, &'a str>,
-    file_stats: Vec<(u64, usize)>,
     file_langs: Vec<Option<TmLang>>,
-    file_index_by_path: BTreeMap<&'a str, usize>,
-    exec_workers: ExecutionWorkers,
-    py_ver: ryo_python::settings::PythonTargetVersion,
+    file_index_by_path: BTreeMap<&'a str, u32>,
+    workers: Workers,
+    py_ver: ryo_python::settings::TargetVersion,
     kit: K,
-    flat_hits: Vec<(usize, usize, u32, u32, u32)>,
-    all_rejected: BTreeSet<String>,
+    hits: structural::StreamHitCollector,
+    all_evaluated: BTreeSet<std::sync::Arc<str>>,
+    all_replayed: BTreeSet<std::sync::Arc<str>>,
+    all_unreadable: BTreeSet<std::sync::Arc<str>>,
+    all_rejected: BTreeSet<std::sync::Arc<str>>,
+    loaded_caches: usize,
+    created_caches: usize,
 }
 
 impl<K: Instruments> P3PackExecutor<'_, K> {
-    fn run_language(&mut self, lang: TmLang, rule_indices: &[usize]) -> Result<(), String> {
+    fn run_language(
+        &mut self,
+        lang: TmLang,
+        rule_indices: &[usize],
+        is_last: bool,
+    ) -> Result<(), String> {
         let target_global_indices: Vec<usize> = self
             .file_langs
             .iter()
             .enumerate()
             .filter_map(|(idx, file_lang)| (*file_lang == Some(lang)).then_some(idx))
             .collect();
-        let target_files: Vec<SourceFile> = target_global_indices
+        if target_global_indices.is_empty() {
+            return Ok(());
+        }
+        let disk_files: Vec<DiskFile> = target_global_indices
             .iter()
-            .map(|&idx| {
+            .filter_map(|&idx| {
                 let rel = self.request.files[idx].as_str();
-                let bytes = load_file_bytes(
-                    &self.request.root,
-                    rel,
-                    self.beside_by_path.get(rel).copied(),
-                )?;
-                Ok(SourceFile {
-                    path: BatchPath(rel.to_owned()),
-                    source: BatchBytes(bytes),
-                })
-            })
-            .collect::<Result<Vec<SourceFile>, String>>()?;
-        let additional_files: Vec<CorpusFileMeta> = self
-            .file_langs
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, file_lang)| {
-                if *file_lang == Some(lang) {
-                    return None;
-                }
-                let (lines, bytes) = self.file_stats[idx];
-                Some(CorpusFileMeta {
-                    corpus_path: BatchPath(self.request.files[idx].as_str().to_owned()),
-                    corpus_lines: SdkLineCount(lines),
-                    corpus_bytes: SdkCorpusBytes(bytes),
+                (!self.beside_by_path.contains_key(rel)).then(|| DiskFile {
+                    path: FilePath::from(rel),
+                    module: SdkModulePath::from(""),
                 })
             })
             .collect();
-
-        let pack_spec = MultiFilePackSpec {
-            multi_rules: rule_indices
-                .iter()
-                .map(|&global_idx| MultiFileRuleSpec {
-                    multi_rule_name: SdkRuleName(self.rule_names[global_idx].as_str().to_owned()),
-                    multi_rule_source: SdkRuleSource(self.rule_queries[global_idx].to_owned()),
-                    multi_rule_params: Vec::from(self.rule_bindings[global_idx].as_slice()),
+        let overrides: Vec<SourceFile> = target_global_indices
+            .iter()
+            .filter_map(|&idx| {
+                let rel = self.request.files[idx].as_str();
+                self.beside_by_path.get(rel).map(|&edited| {
+                    let executable = structural::disk_file_executable(&self.request.root.join(rel));
+                    SourceFile {
+                        path: FilePath::from(rel),
+                        bytes: FileBytes(Vec::from(edited.as_bytes())),
+                        meta: FileMeta {
+                            executable,
+                            readable: FileReadability::Readable,
+                            module: SdkModulePath::from(""),
+                        },
+                    }
                 })
-                .collect(),
-            hosted_specs: vec![placed_hosted_schema()],
+            })
+            .collect();
+        let target_files = Files::Disk {
+            root: self.request.root.clone(),
+            files: disk_files,
+            overrides,
         };
-        let sdk_modules: Vec<QueryModule> = self.query_modules.to_vec();
-        let placed_table = build_placed_hosted_table(self.placed_rows)?;
+
+        let mut rule_index_by_name: BTreeMap<&str, usize> = BTreeMap::new();
+        let entries: Vec<Entry> = rule_indices
+            .iter()
+            .map(|&global_idx| {
+                let rule_name = self.rule_names[global_idx].as_str();
+                rule_index_by_name.insert(rule_name, global_idx);
+                let mut entry_path = String::with_capacity(rule_name.len() + 18);
+                if write!(&mut entry_path, "rules/{rule_name}/query.star").is_err() {
+                    unreachable!("writing to String cannot fail");
+                }
+                let params = match self.rule_specs[global_idx] {
+                    Some(spec) => json_params_to_binding_params(rule_name, &spec.parameters)?,
+                    None => BTreeMap::new(),
+                };
+                Ok(Entry {
+                    id: RuleId::from(rule_name),
+                    path: ModulePath(entry_path),
+                    source: Source::from(self.rule_queries[global_idx]),
+                    params,
+                })
+            })
+            .collect::<Result<Vec<Entry>, String>>()?;
+        let libraries = if is_last {
+            self.libraries.take().unwrap_or_default()
+        } else {
+            self.libraries.as_ref().map_or_else(BTreeMap::new, |libs| {
+                libs.iter()
+                    .map(|(k, v)| (ModulePath::from(k.0.as_str()), Source::from(v.0.as_str())))
+                    .collect()
+            })
+        };
         let lang_name = lang.as_str();
+        let loaded_rules = self
+            .kit
+            .measure_with_counts(const { point_literal(b"bind.run") }, &[], || {
+                ryo_binding_starlark::factory::new().load(Request { entries, libraries })
+            })
+            .map_err(|err| {
+                let mut msg = String::new();
+                if write!(&mut msg, "load starlark {lang_name}: {err}").is_err() {
+                    unreachable!("writing to String cannot fail");
+                }
+                msg
+            })?;
         let mut err_buf = String::new();
 
-        macro_rules! run_sdk_multi {
+        let cache = match self.cache_dir {
+            Some(dir) => Cache::Directory(dir.to_path_buf()),
+            None => Cache::Off,
+        };
+
+        macro_rules! run_sdk {
             ($provider_expr:expr) => {{
                 let provider = $provider_expr;
-                let runner = ryo_sdk::factory::new(
-                    SdkSettings {
-                        provider_name: ProviderName(lang_name.to_owned()),
-                        workers: self.exec_workers,
-                        cache: BatchCache::Off,
-                        screening: ScreeningPolicy::Diagnosed,
-                        modules: sdk_modules,
+                let client = ryo_sdk::factory::new(
+                    Settings {
+                        workers: self.workers,
+                        cache,
                     },
-                    &provider,
-                    NoopSdkLoader,
-                    NoopSdkSink,
+                    Instrumented {
+                        languages: &provider,
+                        instruments: self.kit.clone(),
+                    },
                 );
-                let compiled = runner.compile_multi(pack_spec).map_err(|err| {
+                let program = self
+                    .kit
+                    .measure_with_counts(
+                        const {
+                            point_literal(
+                                b"ryo_operators::direct_match::concepts::compiler::compile",
+                            )
+                        },
+                        &[],
+                        || client.compile(loaded_rules),
+                    )
+                    .map_err(|err| {
+                        let mut msg = String::new();
+                        if write!(&mut msg, "compile {lang_name}: {err}").is_err() {
+                            unreachable!("writing to String cannot fail");
+                        }
+                        msg
+                    })?;
+                let stream = program.query_stream(target_files).map_err(|err| {
                     let mut msg = String::new();
-                    if write!(&mut msg, "compile {lang_name}: {err}").is_err() {
+                    if write!(&mut msg, "execute {lang_name}: {err}").is_err() {
                         unreachable!("writing to String cannot fail");
                     }
                     msg
                 })?;
-                runner
-                    .run_multi(MultiFileRunRequest {
-                        multi_program: compiled,
-                        multi_files: target_files,
-                        additional_files,
-                        hosted_tables: vec![placed_table],
-                        multi_recording: ProfileRecording::Off,
-                        rejected_policy: RejectedFilePolicy::ExcludeFromComparison,
-                    })
-                    .map_err(|err| {
-                        let mut msg = String::new();
-                        if write!(&mut msg, "execute {lang_name}: {err}").is_err() {
-                            unreachable!("writing to String cannot fail");
+                let mut done_report = None;
+                for item in stream {
+                    match item {
+                        Ok(StreamItem::Result(result)) => {
+                            let rule_name = result.rule.0.as_ref();
+                            let Some(&global_rule) = rule_index_by_name.get(rule_name) else {
+                                err_buf.clear();
+                                if write!(
+                                    &mut err_buf,
+                                    "result referenced unknown rule `{rule_name}`"
+                                )
+                                .is_err()
+                                {
+                                    unreachable!("writing to String cannot fail");
+                                }
+                                return Err(err_buf);
+                            };
+                            let hit_file = result.file.0.as_ref();
+                            if let Some(spec) = self.rule_specs[global_rule]
+                                && !path_allowed_by_globs(hit_file, &spec.include, &spec.exclude)
+                            {
+                                continue;
+                            }
+                            let Some(&file_idx) = self.file_index_by_path.get(hit_file) else {
+                                err_buf.clear();
+                                if write!(
+                                    &mut err_buf,
+                                    "result referenced file `{hit_file}` outside corpus"
+                                )
+                                .is_err()
+                                {
+                                    unreachable!("writing to String cannot fail");
+                                }
+                                return Err(err_buf);
+                            };
+                            let (s, e) = match result.span {
+                                Span::Range(ByteSpan { start, end }) => (start.0, end.0),
+                                Span::File => (0_u32, 0_u32),
+                            };
+                            let rule_u32 = match u32::try_from(global_rule) {
+                                Ok(v) => v,
+                                Err(_) => {
+                                    err_buf.clear();
+                                    if write!(&mut err_buf, "rule index exceeds u32::MAX").is_err()
+                                    {
+                                        unreachable!("writing to String cannot fail");
+                                    }
+                                    return Err(err_buf);
+                                }
+                            };
+                            self.hits.push_hit(file_idx, rule_u32, s, e)?;
                         }
-                        msg
-                    })?
+                        Ok(StreamItem::Done(done)) => {
+                            done_report = Some(done);
+                        }
+                        Err(err) => {
+                            err_buf.clear();
+                            if write!(&mut err_buf, "execute {lang_name}: {err}").is_err() {
+                                unreachable!("writing to String cannot fail");
+                            }
+                            return Err(err_buf);
+                        }
+                    }
+                }
+                done_report.ok_or_else(|| {
+                    let mut msg = String::new();
+                    if write!(&mut msg, "execute {lang_name}: stream ended without Done").is_err() {
+                        unreachable!("writing to String cannot fail");
+                    }
+                    msg
+                })?
             }};
         }
 
-        let report = match lang {
-            TmLang::Rust => run_sdk_multi!(ryo_rust::factory::new(self.kit.clone())),
-            TmLang::Typescript => run_sdk_multi!(ryo_typescript::factory::new(self.kit.clone())),
-            TmLang::Python => run_sdk_multi!(ryo_python::factory::new(
+        let done = match lang {
+            TmLang::Rust => run_sdk!(ryo_rust::factory::new(self.kit.clone())),
+            TmLang::Typescript => run_sdk!(ryo_typescript::factory::new(self.kit.clone())),
+            TmLang::Python => run_sdk!(ryo_python::factory::new(
                 self.kit.clone(),
                 ryo_python::settings::Settings::new(self.py_ver),
             )),
-            TmLang::Go => run_sdk_multi!(ryo_go::factory::new(self.kit.clone())),
-            TmLang::Toml => run_sdk_multi!(ryo_toml::factory::new(self.kit.clone())),
-            TmLang::Json => run_sdk_multi!(ryo_json::factory::new(self.kit.clone())),
-            TmLang::Html => run_sdk_multi!(ryo_html::factory::new(self.kit.clone())),
-            TmLang::Css => run_sdk_multi!(ryo_css::factory::new(self.kit.clone())),
-            TmLang::Markdown => run_sdk_multi!(ryo_markdown::factory::new(self.kit.clone())),
-            TmLang::Yaml => run_sdk_multi!(ryo_yaml::factory::new(self.kit.clone())),
-            TmLang::Sql => run_sdk_multi!(ryo_sql::factory::new(self.kit.clone())),
-            TmLang::Bash => run_sdk_multi!(ryo_bash::factory::new(
+            TmLang::Go => run_sdk!(ryo_go::factory::new(self.kit.clone())),
+            TmLang::Toml => run_sdk!(ryo_toml::factory::new(self.kit.clone())),
+            TmLang::Json => run_sdk!(ryo_json::factory::new(self.kit.clone())),
+            TmLang::Html => run_sdk!(ryo_html::factory::new(self.kit.clone())),
+            TmLang::Css => run_sdk!(ryo_css::factory::new(self.kit.clone())),
+            TmLang::Markdown => run_sdk!(ryo_markdown::factory::new(self.kit.clone())),
+            TmLang::Yaml => run_sdk!(ryo_yaml::factory::new(self.kit.clone())),
+            TmLang::Sql => run_sdk!(ryo_sql::factory::new(self.kit.clone())),
+            TmLang::Bash => run_sdk!(ryo_bash::factory::new(
                 self.kit.clone(),
                 ryo_bash::settings::Settings::latest(),
             )),
-            TmLang::Haskell => run_sdk_multi!(ryo_haskell::factory::new(
+            TmLang::Haskell => run_sdk!(ryo_haskell::factory::new(
                 self.kit.clone(),
                 ryo_haskell::settings::Settings::latest(),
             )),
-            TmLang::Elixir => run_sdk_multi!(ryo_elixir::factory::new(self.kit.clone())),
+            TmLang::Elixir => run_sdk!(ryo_elixir::factory::new(self.kit.clone())),
         };
 
-        for rej in report.multi_rejected_files {
-            self.all_rejected.insert(rej.rejected_path.0);
+        match done.stats.cache {
+            CacheOutcome::Loaded => self.loaded_caches += 1,
+            CacheOutcome::Created => self.created_caches += 1,
+            CacheOutcome::Disabled => {}
         }
-        for (global_file_idx, hit) in report.multi_findings.into_iter().flat_map(|file_findings| {
-            let global_file_idx = target_global_indices[file_findings.file_index.0];
-            file_findings
-                .hits
-                .into_iter()
-                .map(move |hit| (global_file_idx, hit))
-        }) {
-            let path = &self.request.files[global_file_idx];
-            let global_rule = rule_indices[hit.rule.0];
-            if let Some(spec) = self.rule_specs[global_rule]
-                && !path_allowed_by_globs(path, &spec.include, &spec.exclude)
-            {
-                continue;
-            }
-            let rule_u32 = match u32::try_from(global_rule) {
-                Ok(v) => v,
-                Err(_) => {
-                    err_buf.clear();
-                    if write!(&mut err_buf, "rule index exceeds u32::MAX").is_err() {
-                        unreachable!("writing to String cannot fail");
-                    }
-                    return Err(err_buf);
-                }
-            };
-            let seq = self.flat_hits.len();
-            self.flat_hits
-                .push((global_file_idx, seq, rule_u32, hit.start.0, hit.end.0));
+        for path in done.stats.evaluated_files {
+            self.all_evaluated.insert(path.0);
         }
-        for hit in report.compare_hits {
-            let global_rule = rule_indices[hit.compare_rule.0];
-            let hit_file = hit.compare_file.0.as_str();
-            if let Some(spec) = self.rule_specs[global_rule]
-                && !path_allowed_by_globs(hit_file, &spec.include, &spec.exclude)
-            {
-                continue;
-            }
-            let Some(&file_idx) = self.file_index_by_path.get(hit_file) else {
-                err_buf.clear();
-                if write!(
-                    &mut err_buf,
-                    "Stage-2 compare hit referenced file `{hit_file}` outside corpus"
-                )
-                .is_err()
-                {
-                    unreachable!("writing to String cannot fail");
-                }
-                return Err(err_buf);
-            };
-            let (s, e) = match hit.compare_span {
-                CompareHitSpan::Range {
-                    range_start,
-                    range_end,
-                } => (range_start.0, range_end.0),
-                CompareHitSpan::FileOnly => (0_u32, 0_u32),
-            };
-            let rule_u32 = match u32::try_from(global_rule) {
-                Ok(v) => v,
-                Err(_) => {
-                    err_buf.clear();
-                    if write!(&mut err_buf, "rule index exceeds u32::MAX").is_err() {
-                        unreachable!("writing to String cannot fail");
-                    }
-                    return Err(err_buf);
-                }
-            };
-            let seq = self.flat_hits.len();
-            self.flat_hits.push((file_idx, seq, rule_u32, s, e));
+        for path in done.stats.replayed_files {
+            self.all_replayed.insert(path.0);
+        }
+        for path in done.stats.unreadable_files {
+            self.all_unreadable.insert(path.0);
+        }
+        for rej in done.rejected_files {
+            self.all_rejected.insert(rej.path.0);
         }
         Ok(())
     }
 }
 
-/// Execute a full P3 Tastemaker pack via `ryo_sdk::query::CompiledMultiFileQuery` +
-/// `MultiFileRunEntryServicePort`, supporting single-file rules, parameterized rules,
-/// Stage-1 `extract` + Stage-2 `compare`, hosted `tastemaker.placed`, built-in `files`,
+/// Execute a full P3 Tastemaker pack via the public `ryo` SDK (`Client::compile` + `Program::query`),
+/// supporting single-file rules, parameterized rules, Stage-1 `extract` + Stage-2 `compare`,
 /// `include`/`exclude` globs, and multi-language corpora.
 pub(crate) fn run_tastemaker_p3<K: Instruments>(
     cli: &Cli,
@@ -841,60 +778,12 @@ pub(crate) fn run_tastemaker_p3<K: Instruments>(
     if cli.workers == 0 {
         return Err("workers must be positive".into());
     }
-    let workers = cli.workers.min(request.files.len().max(1));
-    let exec_workers = if workers <= 1 {
-        ExecutionWorkers::Single
-    } else {
-        ExecutionWorkers::Parallel(NonZeroUsize::new(workers).expect("workers > 1"))
-    };
+    let workers_count = cli.workers.min(request.files.len().max(1));
+    let workers = Workers(NonZeroUsize::new(workers_count).expect("workers >= 1"));
     let overrides = load_request_json(cli.request_json.as_deref())?;
-    let mod_entries = module_paths(
-        pack,
-        overrides.as_ref().and_then(|r| r.query_modules.as_ref()),
-        Some("rust/tastemaker"),
-    )?;
-    let mut query_modules = Vec::with_capacity(mod_entries.len());
+    let query_modules = overrides.as_ref().and_then(|r| r.query_modules.as_ref());
+    let libraries = load_starlark_libraries(pack, query_modules, Some("rust/tastemaker"))?;
     let mut err_buf = String::new();
-    for (name, path) in mod_entries {
-        let file = pack.join(path);
-        let meta_info = match fs::metadata(&file) {
-            Ok(info) => info,
-            Err(err) => {
-                err_buf.clear();
-                if write!(&mut err_buf, "{} {err}", file.display()).is_err() {
-                    unreachable!("writing to String cannot fail");
-                }
-                return Err(err_buf);
-            }
-        };
-        if meta_info.len() > MAX_FILE_BYTES {
-            err_buf.clear();
-            if write!(
-                &mut err_buf,
-                "{} exceeds {MAX_FILE_BYTES} bytes",
-                file.display()
-            )
-            .is_err()
-            {
-                unreachable!("writing to String cannot fail");
-            }
-            return Err(err_buf);
-        }
-        let body = match fs::read_to_string(&file) {
-            Ok(body) => body,
-            Err(err) => {
-                err_buf.clear();
-                if write!(&mut err_buf, "{} {err}", file.display()).is_err() {
-                    unreachable!("writing to String cannot fail");
-                }
-                return Err(err_buf);
-            }
-        };
-        query_modules.push(QueryModule {
-            module_name: SdkModuleName(name),
-            module_source: SdkModuleSource(body),
-        });
-    }
 
     let start = Instant::now();
     let cpu = ProcessTime::now();
@@ -941,133 +830,148 @@ pub(crate) fn run_tastemaker_p3<K: Instruments>(
         rule_lang_masks.push(mask);
     }
 
-    let rule_bindings: Vec<Vec<QueryParamBinding>> = rule_names
+    rule_names
         .iter()
-        .enumerate()
-        .map(|(idx, name)| match rule_specs[idx] {
-            Some(spec) => json_params_to_sdk_bindings(name, &spec.parameters),
-            None => Ok(Vec::new()),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+        .zip(rule_specs.iter())
+        .try_for_each(|(name, spec)| {
+            if let Some(s) = spec {
+                let _ = json_params_to_binding_params(name, &s.parameters)?;
+            }
+            Ok::<(), String>(())
+        })?;
 
     let py_ver = python_target(py_target)?;
-    let placed_rows = meta.map_or(&[][..], |m| m.placed.as_slice());
 
     let beside_by_path: BTreeMap<&str, &str> = request
         .beside
         .iter()
         .map(|(p, body)| (p.as_str(), body.as_str()))
         .collect();
-    let file_stats: Vec<(u64, usize)> = request
-        .files
-        .iter()
-        .map(|rel| {
-            measure_file_stats(
-                &request.root,
-                rel,
-                beside_by_path.get(rel.as_str()).copied(),
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let source_bytes = request.files.iter().try_fold(0_u64, |acc, rel| {
+        let len = measure_file_bytes(
+            &request.root,
+            rel,
+            beside_by_path.get(rel.as_str()).copied(),
+        )?;
+        Ok::<u64, String>(acc.saturating_add(len))
+    })?;
     let file_langs: Vec<Option<TmLang>> = request
         .files
         .iter()
         .map(|rel| TmLang::from_path(rel))
         .collect();
-    let file_index_by_path: BTreeMap<&str, usize> = request
+    let file_index_by_path: BTreeMap<&str, u32> = request
         .files
         .iter()
         .enumerate()
-        .map(|(idx, rel)| (rel.as_str(), idx))
+        .map(|(idx, rel)| {
+            let idx_u32 = u32::try_from(idx).expect("file count exceeds u32::MAX");
+            (rel.as_str(), idx_u32)
+        })
         .collect();
-
-    let mut source_bytes = 0_u64;
-    for &(_, byte_len) in &file_stats {
-        let len_u64 = match u64::try_from(byte_len) {
-            Ok(v) => v,
-            Err(_) => {
-                err_buf.clear();
-                if write!(&mut err_buf, "file byte length exceeds u64::MAX").is_err() {
-                    unreachable!("writing to String cannot fail");
-                }
-                return Err(err_buf);
-            }
-        };
-        source_bytes = source_bytes.saturating_add(len_u64);
-    }
 
     let mut executor = P3PackExecutor {
         request,
+        cache_dir: cli.cache_dir.as_deref(),
+        libraries: Some(libraries),
         rule_names: &rule_names,
         rule_queries: &rule_queries,
         rule_specs: &rule_specs,
-        rule_bindings: &rule_bindings,
-        query_modules: &query_modules,
-        placed_rows,
         beside_by_path,
-        file_stats,
         file_langs,
         file_index_by_path,
-        exec_workers,
+        workers,
         py_ver,
         kit,
-        flat_hits: Vec::new(),
+        hits: structural::StreamHitCollector::new(crate::HIT_RAM_SPILL_THRESHOLD),
+        all_evaluated: BTreeSet::new(),
+        all_replayed: BTreeSet::new(),
+        all_unreadable: BTreeSet::new(),
         all_rejected: BTreeSet::new(),
+        loaded_caches: 0,
+        created_caches: 0,
     };
 
     let active_langs: Vec<TmLang> = TmLang::ALL
         .into_iter()
         .filter(|lang| (active_langs_mask & lang.bit()) != 0)
         .collect();
-    for lang in active_langs {
+    let active_count = active_langs.len();
+    for (lang_idx, lang) in active_langs.into_iter().enumerate() {
         let lang_bit = lang.bit();
         let rule_indices: Vec<usize> = rule_lang_masks
             .iter()
             .enumerate()
             .filter_map(|(idx, &mask)| ((mask & lang_bit) != 0).then_some(idx))
             .collect();
-        executor.run_language(lang, &rule_indices)?;
+        executor.run_language(lang, &rule_indices, lang_idx + 1 == active_count)?;
     }
+    let warm_cache_loaded = executor.loaded_caches;
+    let warm_cache_created = executor.created_caches;
 
-    let mut flat_hits = executor.flat_hits;
+    let chunks = executor.hits.finish()?;
+    let all_evaluated = executor.all_evaluated;
+    let all_replayed = executor.all_replayed;
+    let all_unreadable = executor.all_unreadable;
     let all_rejected = executor.all_rejected;
 
-    flat_hits.sort_unstable_by_key(|&(file_idx, seq, _, _, _)| (file_idx, seq));
-    let chunks: Vec<FileHitChunk> = flat_hits
-        .chunk_by(|a, b| a.0 == b.0)
-        .map(|group| {
-            let file_idx_u32 = u32::try_from(group[0].0)
-                .map_err(|_| String::from("file index exceeds u32::MAX"))?;
-            let hits: Vec<(u32, u32, u32)> =
-                group.iter().map(|&(_, _, r, s, e)| (r, s, e)).collect();
-            Ok((file_idx_u32, ChunkHits::Owned(hits)))
+    let live_paths: Vec<String> = all_evaluated
+        .into_iter()
+        .map(|path| String::from(path.as_ref()))
+        .collect();
+    let replayed_paths: Vec<String> = all_replayed
+        .into_iter()
+        .filter(|path| {
+            live_paths
+                .binary_search_by(|s| s.as_str().cmp(path.as_ref()))
+                .is_err()
         })
-        .collect::<Result<Vec<_>, String>>()?;
-
-    let mut processed_paths = request.files.clone();
+        .map(|path| String::from(path.as_ref()))
+        .collect();
+    let mut processed_paths: Vec<String> = live_paths
+        .iter()
+        .chain(replayed_paths.iter())
+        .map(|path| String::from(path.as_str()))
+        .collect();
     processed_paths.sort_unstable();
-    let live_paths = processed_paths.clone();
-    let refused_files: Vec<String> = all_rejected.into_iter().collect();
+    let refused_files: Vec<String> = all_rejected
+        .into_iter()
+        .map(|path| String::from(path.as_ref()))
+        .collect();
     let refused = refused_files.len();
+    let live_refused = refused_files
+        .iter()
+        .filter(|path| live_paths.binary_search(path).is_ok())
+        .count();
+    let files_processed = live_paths.len();
+    let cache_replayed = replayed_paths.len();
+    let skipped = request.files.len().saturating_sub(processed_paths.len());
+    let unread = all_unreadable.len();
+    let unread_samples: Vec<String> = all_unreadable
+        .into_iter()
+        .take(16)
+        .map(|path| String::from(path.as_ref()))
+        .collect();
 
     Ok(NativeBatch {
         rules: rule_names,
         files: request.files.clone(),
         processed_paths,
         live_paths,
-        replayed_paths: Vec::new(),
+        replayed_paths,
         chunks,
-        workers,
-        files_processed: request.files.len(),
-        cache_replayed: 0,
+        workers: workers_count,
+        files_processed,
+        cache_replayed,
+        skipped,
         source_bytes,
-        unread: 0,
-        unread_samples: Vec::new(),
+        unread,
+        unread_samples,
         refused,
-        live_refused: refused,
+        live_refused,
         refused_files,
-        warm_cache_loaded: 0,
-        warm_cache_created: 0,
+        warm_cache_loaded,
+        warm_cache_created,
         wall_ms: start.elapsed().as_secs_f64() * 1000.0,
         cpu_ms: cpu.elapsed().as_secs_f64() * 1000.0,
     })

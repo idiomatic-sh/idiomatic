@@ -3,11 +3,11 @@
 use crate::Flag;
 use crate::walk::concepts::syntax_stream::schema::{BindingAccess, BindingState};
 use crate::walk::concepts::syntax_tree::schema::SemanticEdge;
-use ryo_table::table::types::{ByteSpan, NameText};
+use ryo_relations::table::types::{ByteSpan, NameText};
 
 /// Dense lexical scope ordinal (`0` is always the file/module root scope).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct LexicalScopeId(pub usize);
+pub struct ScopeId(pub usize);
 
 /// Dense lexical symbol ordinal inside one file's scope table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -23,7 +23,7 @@ pub struct LexicalSymbolName(pub Box<str>);
 
 /// Lexical nesting depth (`0` for file/module root).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct LexicalScopeDepth(pub i64);
+pub struct LexScopeDepth(pub i64);
 
 /// Access counter for symbol reads or writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -35,7 +35,7 @@ pub struct LexicalSymbolCount(pub usize);
 
 /// Total number of lexical scopes in one file (always `>= 1`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct LexicalScopeCount(pub usize);
+pub struct ScopeCount(pub usize);
 
 /// Closed optional AST span anchor returned by O(1) semantic edge resolution.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -51,8 +51,8 @@ pub enum AnchorSpan {
 pub enum ParentScope {
     /// File/module root scope (no enclosing scope).
     Root,
-    /// Nested directly inside [`LexicalScopeId`].
-    Parent(LexicalScopeId),
+    /// Nested directly inside [`ScopeId`].
+    Parent(ScopeId),
 }
 
 /// Where a new declaration binds when the name is not yet declared in the active scope.
@@ -148,7 +148,7 @@ pub enum LexicalSymbolLookup {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SymbolView {
     /// Owning lexical scope.
-    pub scope: LexicalScopeId,
+    pub scope: ScopeId,
     /// Binding category spelling.
     pub kind: NameText<'static>,
     /// Primary declaration span.

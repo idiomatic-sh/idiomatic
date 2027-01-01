@@ -7,14 +7,14 @@ use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreePro
 use ryo_operators::compare::concepts::{compare_compiler, compare_executor};
 use ryo_operators::compare::factory as compare_factory;
 use ryo_operators::compare::interface::CompareServicePort as _;
-use ryo_operators::compare::schema::{CompareCell, CompareRow, ExtractedRow, RelationSet};
+use ryo_operators::compare::schema::{EvalCell, EvalRow, ExtractedRow, RelationSet};
 use ryo_operators::direct_match::concepts::compiler;
 use ryo_plan::compare_plan::types::{
     CompareBindingPlan, CompareCellType, CompareClause, CompareColumnRef, CompareEmitAnchor,
-    ComparePlan, ComparePredicate, ExtractPlan,
+    CompareEmitWitness, ComparePlan, ComparePredicate, ExtractPlan,
 };
-use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
+use ryo_relations::description::types::WordText;
+use ryo_relations::table::types::Count;
 
 #[test]
 fn compare_compiles_and_executes_single_relation_clause() {
@@ -26,13 +26,7 @@ fn compare_compiles_and_executes_single_relation_clause() {
     let svc = compare_factory::new(
         compiler::factory::new(Off),
         compare_compiler::factory::new(
-            ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(
-                ryo_plan::pattern_lower::factory::new(
-                    ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-                    Off,
-                ),
-                Off,
-            ),
+            ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(Off),
             Off,
         ),
         compare_executor::factory::new(Off),
@@ -50,6 +44,7 @@ fn compare_compiles_and_executes_single_relation_clause() {
                 column: Count(0),
                 cell_type: CompareCellType::File,
             }),
+            witness: CompareEmitWitness::Absent,
             fields: Vec::new(),
         }],
     };
@@ -58,8 +53,8 @@ fn compare_compiles_and_executes_single_relation_clause() {
     let relation = RelationSet {
         name: Box::from("items"),
         columns: Box::new([Box::from("file")]),
-        rows: vec![CompareRow {
-            cells: Box::new([CompareCell::File(Box::from(file_name))]),
+        rows: vec![EvalRow {
+            cells: Box::new([EvalCell::File(Box::from(file_name))]),
         }],
     };
     let hits = svc

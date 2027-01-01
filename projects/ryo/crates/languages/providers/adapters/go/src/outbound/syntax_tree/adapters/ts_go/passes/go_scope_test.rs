@@ -25,8 +25,8 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{ByteSpan, KindBits, NameText, SyntaxAcceptance, SyntaxProperty};
-use ryo_parser::ParserSource;
-use ryo_parser_go::GoParserStorage;
+use ryo_parser::tree::types::ParserSource;
+use ryo_parser_go::Storage;
 
 /// Observed Go AST node facts captured for assertions in scope regression tests.
 #[derive(Debug)]
@@ -420,7 +420,7 @@ fn measure_grouped_var_scans(count: usize) -> (usize, usize, usize) {
     }
     src.push_str("    )\n    _ = pkg\n}\n");
 
-    let mut parser_storage = GoParserStorage::empty();
+    let mut parser_storage = Storage::empty();
     let summary = {
         parser_storage
             .parse(ParserSource::from(src.as_str()))

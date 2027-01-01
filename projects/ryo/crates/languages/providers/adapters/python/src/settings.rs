@@ -4,34 +4,34 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Settings {
     /// Version used by the parser's syntax feature gates.
-    target_version: PythonTargetVersion,
+    target_version: TargetVersion,
 }
 
 impl Settings {
     /// Parse using `target_version`. `Latest` selects `ruff_python_parser`'s latest supported version.
     #[must_use = "discarding the constructed settings drops the configured target version"]
-    pub const fn new(target_version: PythonTargetVersion) -> Self {
+    pub const fn new(target_version: TargetVersion) -> Self {
         Self { target_version }
     }
 
-    /// Construct settings targeting the newest supported Python version (`PythonTargetVersion::Latest`).
+    /// Construct settings targeting the newest supported Python version (`TargetVersion::Latest`).
     #[must_use = "discarding the constructed settings drops the configured target version"]
     pub const fn latest() -> Self {
         Self {
-            target_version: PythonTargetVersion::Latest,
+            target_version: TargetVersion::Latest,
         }
     }
 
     /// The configured language version.
     #[must_use = "returns a value that should be used by the caller"]
-    pub(crate) const fn target_version(self) -> PythonTargetVersion {
+    pub(crate) const fn target_version(self) -> TargetVersion {
         self.target_version
     }
 }
 
 /// A Python version `ruff_python_parser` may use to decide whether syntax is supported.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum PythonTargetVersion {
+pub enum TargetVersion {
     /// Python 3.7.
     Py37,
     /// Python 3.8.

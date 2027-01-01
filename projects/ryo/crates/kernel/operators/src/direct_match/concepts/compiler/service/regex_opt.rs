@@ -1,6 +1,6 @@
 //! HIR-based regex lowering into fast prefix/suffix/class matchers and screen entries.
 
-use super::search_build;
+use super::super::types::{PackRegexCache, RegexScreenCompileBuf};
 use super::{regex_opt_ci_words, regex_opt_first_bytes, regex_opt_screen};
 use crate::direct_match::concepts::compiler_screening::types::{
     AsciiClassMask, CiAsciiWords, ExactRegexPick, LitAltSlices, RegexScreenSpec,
@@ -10,17 +10,35 @@ use crate::direct_match::concepts::compiler_shape::constants::{
     ASCII_LIMIT, WORD_MASK, WORD_SHIFT,
 };
 use crate::direct_match::concepts::compiler_shape::types::{
-    ByteBox, CompilerByte, CompilerBytes, CompilerStr, FirstByteMask,
+    CompilerByte, CompilerBytes, CompilerStr, FirstByteMask,
 };
+use crate::direct_match::concepts::program_ir::schema::RegexPatternKey;
 use crate::direct_match::concepts::screen_ir::schema::RegexScreenEntry;
 use crate::direct_match::concepts::vm_ir::schema::{
     AnyAsciiOrWordsData, CompiledRegex, FullRegexData, PrefixAsciiClassData, RequiredNeedle,
     StartsWithOneOfData,
 };
-use crate::direct_match::concepts::vm_search::schema::RegexPattern;
+use crate::direct_match::concepts::vm_search::schema::CompiledByteRegex;
 use crate::direct_match::errors::DirectCompileError;
 use regex_syntax::hir::{Class, Hir, HirKind, Look};
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::{Count, Flag};
+
+/// Creates an empty pack-local regex deduplication cache.
+pub(super) fn empty_regex_cache() -> PackRegexCache {
+    PackRegexCache {
+        compiled: FxHashMap::with_capacity_and_hasher(0_usize, FxBuildHasher),
+        raw: FxHashMap::with_capacity_and_hasher(0_usize, FxBuildHasher),
+    }
+}
+
+/// Returns a cached raw `CompiledByteRegex`, compiling once per unique pattern in the pack.
+pub(super) fn compile_raw_regex_cached(
+    pat: CompilerStr<'_>,
+    cache: &mut PackRegexCache,
+) -> Result<CompiledByteRegex, DirectCompileError> {
+    cache.compile_raw(pat)
+}
 
 /// Strips outer capturing-group wrappers from `hir`.
 #[inline]
@@ -50,9 +68,9 @@ pub(super) fn classify_whole_file_screen(hir: &Hir) -> WholeFileRegexScreen {
 #[inline]
 pub(super) fn compile_regex_screen_entry(
     spec: &RegexScreenSpec,
-    ci_words: &mut Vec<ByteBox>,
+    buf: &mut RegexScreenCompileBuf<'_>,
 ) -> Result<RegexScreenEntry, DirectCompileError> {
-    regex_opt_screen::compile_regex_screen_entry(spec, ci_words)
+    regex_opt_screen::compile_regex_screen_entry(spec, buf)
 }
 
 /// Returns `mask` with the bit corresponding to an ASCII byte set.
@@ -231,7 +249,7 @@ fn try_prefix_ascii_class(parts: &[Hir]) -> ExactRegexPick {
     let rep_hir: &Hir;
     match parts {
         [rep] => {
-            prefix = Box::default();
+            prefix = Box::from([]);
             rep_hir = rep;
         }
         [lit, rep] => {
@@ -271,7 +289,7 @@ fn try_any_ascii_or_words(hir: &Hir) -> ExactRegexPick {
         return ExactRegexPick::Fast(CompiledRegex::AnyAsciiOrWords(Box::new(
             AnyAsciiOrWordsData {
                 mask: mask.0,
-                words: Box::default(),
+                words: Box::from([]),
             },
         )));
     }
@@ -318,25 +336,32 @@ fn try_any_ascii_or_words(hir: &Hir) -> ExactRegexPick {
     )))
 }
 
-/// Compiles a regex pattern string into the fastest specialized `CompiledRegex` variant.
+/// Compiles a regex pattern string into the fastest specialized `CompiledRegex`, cached per pack.
 pub(super) fn compile_compiled_regex(
     pat: CompilerStr<'_>,
+    cache: &mut PackRegexCache,
 ) -> Result<CompiledRegex, DirectCompileError> {
-    if let Ok(hir) = regex_syntax::parse(pat.0) {
+    if let Some(existing) = cache.compiled.get(pat.0) {
+        return Ok(existing.clone());
+    }
+    let compiled = if let Ok(hir) = regex_syntax::parse(pat.0) {
         let min_len = hir.properties().minimum_len().unwrap_or(0);
-        if let ExactRegexPick::Fast(fast) = try_any_ascii_or_words(&hir) {
-            return Ok(fast);
-        }
-        if let HirKind::Concat(parts) = hir.kind() {
+        let fast_opt = if let ExactRegexPick::Fast(fast) = try_any_ascii_or_words(&hir) {
+            ExactRegexPick::Fast(fast)
+        } else if let HirKind::Concat(parts) = hir.kind() {
             match parts.as_slice() {
                 [lead, tail] if matches!(lead.kind(), HirKind::Look(Look::Start)) => {
                     if let HirKind::Literal(lit) = regex_opt_ci_words::unwrap_cap(tail).kind() {
-                        return Ok(CompiledRegex::StartsWith(lit.0.clone()));
+                        ExactRegexPick::Fast(CompiledRegex::StartsWith(lit.0.clone()))
+                    } else {
+                        ExactRegexPick::Absent
                     }
                 }
                 [lead, tail] if matches!(tail.kind(), HirKind::Look(Look::End)) => {
                     if let HirKind::Literal(lit) = regex_opt_ci_words::unwrap_cap(lead).kind() {
-                        return Ok(CompiledRegex::EndsWith(lit.0.clone()));
+                        ExactRegexPick::Fast(CompiledRegex::EndsWith(lit.0.clone()))
+                    } else {
+                        ExactRegexPick::Absent
                     }
                 }
                 [lead, mid @ .., tail]
@@ -348,10 +373,9 @@ pub(super) fn compile_compiled_regex(
                         && let ExactRegexPick::Fast(fast) =
                             compile_exact_anchored(regex_opt_ci_words::unwrap_cap(only))
                     {
-                        return Ok(fast);
-                    }
-                    if let ExactRegexPick::Fast(fast) = try_prefix_ascii_class(mid) {
-                        return Ok(fast);
+                        ExactRegexPick::Fast(fast)
+                    } else {
+                        try_prefix_ascii_class(mid)
                     }
                 }
                 [lead, rest @ ..]
@@ -362,36 +386,42 @@ pub(super) fn compile_compiled_regex(
                             Some(HirKind::Look(Look::End))
                         ) =>
                 {
-                    if let ExactRegexPick::Fast(fast) = try_starts_with_one_of(rest) {
-                        return Ok(fast);
-                    }
+                    try_starts_with_one_of(rest)
                 }
-                _ => {}
+                _ => ExactRegexPick::Absent,
+            }
+        } else {
+            ExactRegexPick::Absent
+        };
+        match fast_opt {
+            ExactRegexPick::Fast(fast) => fast,
+            ExactRegexPick::Absent => {
+                let fb = regex_opt_first_bytes::anchored_first_bytes_hir(&hir);
+                let has_first_byte = if fb.0 == [u64::MAX; 2] {
+                    Flag::Lowered
+                } else {
+                    Flag::Raised
+                };
+                let regex = cache.compile_raw(pat)?;
+                CompiledRegex::Full(Box::new(FullRegexData {
+                    regex,
+                    min_len,
+                    first_byte: fb.0,
+                    has_first_byte,
+                }))
             }
         }
-        let fb = regex_opt_first_bytes::anchored_first_bytes_hir(&hir);
-        let has_first_byte = if fb.0 == [u64::MAX; 2] {
-            Flag::Lowered
-        } else {
-            Flag::Raised
-        };
-        let Ok(regex) = search_build::build_byte_regex(RegexPattern(pat.0)) else {
-            return Err(DirectCompileError::InvalidRegex);
-        };
-        return Ok(CompiledRegex::Full(Box::new(FullRegexData {
+    } else {
+        let regex = cache.compile_raw(pat)?;
+        CompiledRegex::Full(Box::new(FullRegexData {
             regex,
-            min_len,
-            first_byte: fb.0,
-            has_first_byte,
-        })));
-    }
-    let Ok(regex) = search_build::build_byte_regex(RegexPattern(pat.0)) else {
-        return Err(DirectCompileError::InvalidRegex);
+            min_len: 0,
+            first_byte: [u64::MAX; 2],
+            has_first_byte: Flag::Lowered,
+        }))
     };
-    Ok(CompiledRegex::Full(Box::new(FullRegexData {
-        regex,
-        min_len: 0,
-        first_byte: [u64::MAX; 2],
-        has_first_byte: Flag::Lowered,
-    })))
+    cache
+        .compiled
+        .extend([(RegexPatternKey(Box::from(pat.0)), compiled.clone())]);
+    Ok(compiled)
 }

@@ -518,22 +518,6 @@ defaults = [
   "zst_offset",
 ]
 
-[query-modules]
-"rust/clippy/doc" = "fragments/doc.ryoql"
-"rust/clippy/item" = "fragments/item.ryoql"
-"rust/clippy/leftHigh" = "fragments/leftHigh.ryoql"
-"rust/clippy/leftHighReverse" = "fragments/leftHighReverse.ryoql"
-"rust/clippy/leftLow" = "fragments/leftLow.ryoql"
-"rust/clippy/leftLowReverse" = "fragments/leftLowReverse.ryoql"
-"rust/clippy/peel" = "fragments/peel.ryoql"
-"rust/clippy/prefix" = "fragments/prefix.ryoql"
-"rust/clippy/rightHigh" = "fragments/rightHigh.ryoql"
-"rust/clippy/rightHighReverse" = "fragments/rightHighReverse.ryoql"
-"rust/clippy/rightLow" = "fragments/rightLow.ryoql"
-"rust/clippy/rightLowReverse" = "fragments/rightLowReverse.ryoql"
-
-# Defaults deferred, each under the limitation that blocks it. 410 need types or the standard item a path names: semantic
-# analysis, which no provider answers yet.
 [deferred]
 # Rules whose decision reads the type of an expression, a trait implementation or a constant's value: semantic analysis, which
 # no provider answers.

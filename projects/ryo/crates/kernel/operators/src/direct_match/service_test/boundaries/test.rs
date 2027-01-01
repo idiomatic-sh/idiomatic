@@ -8,15 +8,15 @@
 
 use super::super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::super::concepts::decision_dag::interface::{
-    DecisionDagInput, DecisionDagOutput, DecisionDagScratch, DecisionDagServicePort,
-    DecisionDagSessionServicePort as _, ScopedGuardMask,
+    DagInput, DagOutput, DagScratch, DecisionDagServicePort, DecisionDagSessionServicePort as _,
+    ScopedGuardMask,
 };
 use super::super::super::concepts::matched_hits::schema::MatchedHits;
 use super::super::super::concepts::program_ir::schema::{ScreenedClauseDelta, TrieWordMask};
 use super::super::super::concepts::screener::interface::{
     ScreenerServicePort, ScreenerTableSessionServicePort as _,
 };
-use super::super::super::concepts::screener::types::{ActiveScreenView, ScreenerScratch};
+use super::super::super::concepts::screener::types::{ActiveScreenView, ScreenScratch};
 use super::super::super::concepts::vm_ir::schema::{BitWord, ClauseId, SourceBytes, TrieId};
 use super::super::super::concepts::vm_ops::schema::{DescLowerBound, DescUpperBound, VmOp};
 use super::super::super::concepts::vm_trie::schema::{
@@ -39,8 +39,8 @@ use ryo_plan::pattern_plan::types::{
     MatchElement, MatchExtent, MatchPlan, MatchProperty, Navigation, Seal, SpanBound,
     StructuralEdge, StructuralMatch, StructuralTest,
 };
-use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
+use ryo_relations::description::types::WordText;
+use ryo_relations::table::types::Count;
 use std::cell::Cell;
 use std::sync::Arc;
 
@@ -329,7 +329,7 @@ fn bit_is_set(words: &[BitWord], idx: usize) -> bool {
 
 fn prepare_screener_tables<S>(
     scr: &S,
-    scratch: &mut ScreenerScratch,
+    scratch: &mut ScreenScratch,
     tree: &FixtureTree<'_>,
     program: &DirectProgram,
     source: SourceBytes<'_>,
@@ -343,10 +343,10 @@ fn prepare_screener_tables<S>(
 
 fn dispatch_trie_node<D>(
     dispatcher: &D,
-    scratch: &mut DecisionDagScratch,
+    scratch: &mut DagScratch,
     tree: &FixtureTree<'_>,
     active: ActiveScreenView<'_>,
-    input: DecisionDagInput<'_, FixtureNodeId>,
+    input: DagInput<'_, FixtureNodeId>,
     out: &mut Vec<ClauseId>,
 ) -> Result<(), WalkError>
 where
@@ -362,7 +362,7 @@ where
     session.dispatch(
         active,
         input,
-        DecisionDagOutput {
+        DagOutput {
             candidates: out,
             resumes: &mut resumes,
             hits: &mut hits,
@@ -491,7 +491,7 @@ fn screener_and_decision_dag_handle_65535_vs_65536_trie_activation_entries()
     let view_a = scr.active_view(&scr_scratch);
     assert!(bit_is_set(view_a.trie_live, 65_535));
     assert!(!bit_is_set(view_a.trie_live, 65_536));
-    let make_input = |src: &'static [u8], trie_id| DecisionDagInput {
+    let make_input = |src: &'static [u8], trie_id| DagInput {
         program: &program,
         source: SourceBytes(src),
         ancestors: &[],

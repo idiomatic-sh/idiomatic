@@ -41,7 +41,7 @@ pub(crate) struct CompiledByteCaptures<'a>(pub(crate) Captures<'a>);
 
 /// Validated input for compiling a single regular expression pattern without a custom size ceiling.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct RegexPattern<'a>(pub(crate) &'a str);
+pub(crate) struct UnboundedRegexPattern<'a>(pub(crate) &'a str);
 
 /// Validated input for compiling a single byte regular expression with an explicit size ceiling.
 #[derive(Clone, Copy, Debug)]

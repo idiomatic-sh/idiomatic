@@ -1,5 +1,0 @@
-match c: call {
-    func: f: name | attribute,
-    not exists contains outside(call) except keyword { parent element "call-arguments" }
-} where f.qualified_name = "contextlib.suppress";
-emit c suppress comments("B022") from "python/ruff/noqa-directives";

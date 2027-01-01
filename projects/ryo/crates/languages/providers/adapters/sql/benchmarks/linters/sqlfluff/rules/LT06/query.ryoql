@@ -1,7 +1,0 @@
-match f: "function-call" {
-    has lp: token "l-paren" {
-        prior n: token ident | keyword | "quoted-ident" where n.excludes = "(?i)^(filter|over|within|as)$"
-    }
-} where lp.start > n.end
-  and between(n, lp) matches "^[ \t\r\n]+$";
-emit f suppress comments("LT06") from "sql/sqlfluff/sqlfluff-directives";

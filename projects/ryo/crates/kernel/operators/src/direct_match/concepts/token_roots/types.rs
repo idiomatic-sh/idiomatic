@@ -1,6 +1,6 @@
 //! Passive internal data types and transparent domain newtypes for `token_roots`.
 
-use super::interface::{TokenRootHit, TokenRootsScratch};
+use super::interface::{RootScanHit, RootScanScratch};
 use crate::direct_match::concepts::screener::types::ActiveScreenView;
 use crate::direct_match::concepts::vm_fused::schema::{
     LineNumberQuery, LiveChunkList, OwnerKindQuery,
@@ -31,7 +31,7 @@ pub(super) enum AdmittedTokenHit {
     /// Candidate clause was rejected by admission, owner-context, or fast-gate checks.
     Skip,
     /// Candidate clause passed and produced a token-root hit.
-    Hit(TokenRootHit),
+    Hit(RootScanHit),
 }
 
 /// Borrowed context for evaluating one AST-owned candidate token inside `eval_node`.
@@ -81,9 +81,9 @@ pub(super) struct FlatTokenRunner<'a> {
     /// Lazily populated physical line-start byte offsets.
     pub(super) line_starts: &'a mut Vec<Count>,
     /// Reusable flat live-chunk scratch.
-    pub(super) scratch: &'a mut TokenRootsScratch,
+    pub(super) scratch: &'a mut RootScanScratch,
     /// Destination hit buffer.
-    pub(super) out: &'a mut Vec<TokenRootHit>,
+    pub(super) out: &'a mut Vec<RootScanHit>,
 }
 
 /// Closed dispatch target selecting AST-owned or flat-scope clause evaluation without closures.
@@ -129,5 +129,5 @@ pub(super) struct BucketHitSink<'a, 'b> {
     /// Active AST-owned or flat-scope evaluation context.
     pub(super) target: BucketEvalTarget<'a>,
     /// Output buffer receiving admitted hits.
-    pub(super) out: &'b mut Vec<TokenRootHit>,
+    pub(super) out: &'b mut Vec<RootScanHit>,
 }

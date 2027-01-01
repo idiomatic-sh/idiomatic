@@ -367,7 +367,7 @@ pub(super) fn push_kind_entries<'a>(
 
 /// Group a sorted slice of `KindEntry` items into contiguous spans up to `max_groups`.
 fn group_sorted_kind_entries(raw: &[KindEntry<'_>], max_groups: Count) -> GroupedKindSpans {
-    let mut groups = Vec::with_capacity(raw.len().min(max_groups.0));
+    let mut groups = Vec::with_capacity(raw.len().min(max_groups.0).min(8));
     let mut kept_entries = 0_usize;
     let mut cur_start = 0_usize;
     let mut cur_key = match raw.first() {
@@ -740,9 +740,9 @@ pub(super) fn plan_drain_remaining_dag_atom<'a>(
         atom,
         DagAtom::OpExact(_) | DagAtom::SourceExact(_) | DagAtom::FactExact { .. }
     );
-    let mut matched = Vec::with_capacity(entries.len());
-    let mut wildcard = Vec::with_capacity(entries.len());
-    let mut matched_cids = Vec::with_capacity(entries.len());
+    let mut matched = Vec::with_capacity(1);
+    let mut wildcard = Vec::with_capacity(entries.len().saturating_sub(1));
+    let mut matched_cids = Vec::with_capacity(1);
     for &entry in entries {
         if entry.atoms_rem.0 != 0
             && let EntryShapeView::Node {

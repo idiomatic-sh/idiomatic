@@ -12,19 +12,19 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     FieldChild, SyntaxToken, TokenSelection, TokenSignificance,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
-use ryo_parser::FlatNode;
-use ryo_parser_yaml::{YamlCommentSpan, YamlField, YamlNodeFlagEntry, YamlNodeFlags, YamlNodeKind};
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_yaml::{CommentSpan, Field, NodeFlagEntry, NodeFlags, NodeKind};
 
 /// Zero-allocation on-demand token emitter writing directly into caller `out`.
 struct DirectTokenSink<'a> {
     /// Source byte slice.
     bytes: YamlBytes<'a>,
     /// Flat preorder AST nodes.
-    nodes: &'a [FlatNode<YamlNodeKind, YamlField>],
+    nodes: &'a [FlatNode<NodeKind, Field>],
     /// Sparse sorted per-node scalar/document auxiliary flags.
-    node_flags: &'a [YamlNodeFlagEntry],
+    node_flags: &'a [NodeFlagEntry],
     /// Sorted `#` comment spans captured during parsing.
-    comments: &'a [YamlCommentSpan],
+    comments: &'a [CommentSpan],
     /// Effective bitmask of requested tokens present in this file.
     filter: TokenBits,
     /// Half-open UTF-8 byte window tokens must lie within.
@@ -100,21 +100,17 @@ impl DirectTokenSink<'_> {
         }
     }
 
-    /// Emit `---` and `...` tokens directly owned by a `YamlNodeKind::Document`.
-    fn collect_document_tokens(&mut self, doc: YamlNode, flat: FlatNode<YamlNodeKind, YamlField>) {
+    /// Emit `---` and `...` tokens directly owned by a `NodeKind::Document`.
+    fn collect_document_tokens(&mut self, doc: YamlNode, flat: FlatNode<NodeKind, Field>) {
         let want_start = self.filter.has_token(Token::DocStart) == Flag::Raised;
         let want_end = self.filter.has_token(Token::DocEnd) == Flag::Raised;
         if !want_start && !want_end {
             return;
         }
         let flags = schemas::node_flags_at(self.node_flags, doc);
-        let has_start = want_start
-            && matches!(
-                flags,
-                YamlNodeFlags::DocHasStart | YamlNodeFlags::DocHasBoth
-            );
-        let has_end =
-            want_end && matches!(flags, YamlNodeFlags::DocHasEnd | YamlNodeFlags::DocHasBoth);
+        let has_start =
+            want_start && matches!(flags, NodeFlags::DocHasStart | NodeFlags::DocHasBoth);
+        let has_end = want_end && matches!(flags, NodeFlags::DocHasEnd | NodeFlags::DocHasBoth);
         if !has_start && !has_end {
             return;
         }
@@ -133,9 +129,7 @@ impl DirectTokenSink<'_> {
             let child_end = u32::from(child_flat.end());
             if matches!(
                 child_flat.kind(),
-                YamlNodeKind::YamlDirective
-                    | YamlNodeKind::TagDirective
-                    | YamlNodeKind::ReservedDirective
+                NodeKind::YamlDirective | NodeKind::TagDirective | NodeKind::ReservedDirective
             ) {
                 search_start = child_end;
             } else if body_start == flat_end {
@@ -184,7 +178,7 @@ impl DirectTokenSink<'_> {
     fn collect_flow_collection_tokens(
         &mut self,
         node: YamlNode,
-        flat: FlatNode<YamlNodeKind, YamlField>,
+        flat: FlatNode<NodeKind, Field>,
         open: Token,
         close: Token,
     ) {
@@ -280,14 +274,14 @@ impl DirectTokenSink<'_> {
     }
 
     /// Emit `?` and `:` tokens directly owned by a `BlockMappingPair` or `FlowPair`.
-    fn collect_pair_tokens(&mut self, pair: YamlNode, flat: FlatNode<YamlNodeKind, YamlField>) {
+    fn collect_pair_tokens(&mut self, pair: YamlNode, flat: FlatNode<NodeKind, Field>) {
         let want_q = self.filter.has_token(Token::Question) == Flag::Raised;
         let want_colon = self.filter.has_token(Token::Colon) == Flag::Raised;
         if !want_q && !want_colon {
             return;
         }
-        let key_child = schemas::pair_field_child(self.nodes, pair, YamlField::Key);
-        let val_child = schemas::pair_field_child(self.nodes, pair, YamlField::Value);
+        let key_child = schemas::pair_field_child(self.nodes, pair, Field::Key);
+        let val_child = schemas::pair_field_child(self.nodes, pair, Field::Value);
         let key_span = match key_child {
             FieldChild::Single(node) => self.nodes.get(schemas::u32_to_usize(node.0)).copied(),
             FieldChild::Absent | FieldChild::Multiple => None,
@@ -342,11 +336,11 @@ impl DirectTokenSink<'_> {
     }
 
     /// Emit single-byte prefix or quote-pair tokens for leaf-like YAML constructs.
-    fn collect_indicator_tokens(&mut self, flat: FlatNode<YamlNodeKind, YamlField>) {
+    fn collect_indicator_tokens(&mut self, flat: FlatNode<NodeKind, Field>) {
         let flat_start = u32::from(flat.start());
         let flat_end = u32::from(flat.end());
         match flat.kind() {
-            YamlNodeKind::BlockSequenceItem if flat_end > flat_start => {
+            NodeKind::BlockSequenceItem if flat_end > flat_start => {
                 self.push_tok(
                     YamlBytePos(flat_start),
                     YamlBytePos(flat_start.saturating_add(1_u32)),
@@ -354,7 +348,7 @@ impl DirectTokenSink<'_> {
                     TokenSignificance::Significant,
                 );
             }
-            YamlNodeKind::BlockScalar if flat_end > flat_start => {
+            NodeKind::BlockScalar if flat_end > flat_start => {
                 let first = self.bytes.0.get(schemas::u32_to_usize(flat_start)).copied();
                 let tok = if first == Some(b'>') {
                     Token::Greater
@@ -368,7 +362,7 @@ impl DirectTokenSink<'_> {
                     TokenSignificance::Significant,
                 );
             }
-            YamlNodeKind::Anchor if flat_end > flat_start => {
+            NodeKind::Anchor if flat_end > flat_start => {
                 self.push_tok(
                     YamlBytePos(flat_start),
                     YamlBytePos(flat_start.saturating_add(1_u32)),
@@ -376,7 +370,7 @@ impl DirectTokenSink<'_> {
                     TokenSignificance::Significant,
                 );
             }
-            YamlNodeKind::Alias if flat_end > flat_start => {
+            NodeKind::Alias if flat_end > flat_start => {
                 self.push_tok(
                     YamlBytePos(flat_start),
                     YamlBytePos(flat_start.saturating_add(1_u32)),
@@ -384,10 +378,10 @@ impl DirectTokenSink<'_> {
                     TokenSignificance::Significant,
                 );
             }
-            YamlNodeKind::SingleQuoteScalar | YamlNodeKind::DoubleQuoteScalar
+            NodeKind::SingleQuoteScalar | NodeKind::DoubleQuoteScalar
                 if flat_end >= flat_start.saturating_add(2_u32) =>
             {
-                let quote = if flat.kind() == YamlNodeKind::SingleQuoteScalar {
+                let quote = if flat.kind() == NodeKind::SingleQuoteScalar {
                     Token::SingleQuote
                 } else {
                     Token::DoubleQuote
@@ -405,86 +399,86 @@ impl DirectTokenSink<'_> {
                     TokenSignificance::Significant,
                 );
             }
-            YamlNodeKind::Stream
-            | YamlNodeKind::Document
-            | YamlNodeKind::BlockValue
-            | YamlNodeKind::FlowValue
-            | YamlNodeKind::BlockMapping
-            | YamlNodeKind::BlockMappingPair
-            | YamlNodeKind::BlockSequence
-            | YamlNodeKind::BlockSequenceItem
-            | YamlNodeKind::BlockScalar
-            | YamlNodeKind::FlowMapping
-            | YamlNodeKind::FlowPair
-            | YamlNodeKind::FlowSequence
-            | YamlNodeKind::PlainScalar
-            | YamlNodeKind::SingleQuoteScalar
-            | YamlNodeKind::DoubleQuoteScalar
-            | YamlNodeKind::BooleanScalar
-            | YamlNodeKind::FloatScalar
-            | YamlNodeKind::IntegerScalar
-            | YamlNodeKind::NullScalar
-            | YamlNodeKind::StringScalar
-            | YamlNodeKind::EscapeSequence
-            | YamlNodeKind::Alias
-            | YamlNodeKind::AliasName
-            | YamlNodeKind::Anchor
-            | YamlNodeKind::AnchorName
-            | YamlNodeKind::Tag
-            | YamlNodeKind::YamlDirective
-            | YamlNodeKind::YamlVersion
-            | YamlNodeKind::TagDirective
-            | YamlNodeKind::TagHandle
-            | YamlNodeKind::TagPrefix
-            | YamlNodeKind::ReservedDirective
-            | YamlNodeKind::DirectiveName
-            | YamlNodeKind::DirectiveParameter => {}
+            NodeKind::Stream
+            | NodeKind::Document
+            | NodeKind::BlockValue
+            | NodeKind::FlowValue
+            | NodeKind::BlockMapping
+            | NodeKind::BlockMappingPair
+            | NodeKind::BlockSequence
+            | NodeKind::BlockSequenceItem
+            | NodeKind::BlockScalar
+            | NodeKind::FlowMapping
+            | NodeKind::FlowPair
+            | NodeKind::FlowSequence
+            | NodeKind::PlainScalar
+            | NodeKind::SingleQuoteScalar
+            | NodeKind::DoubleQuoteScalar
+            | NodeKind::BooleanScalar
+            | NodeKind::FloatScalar
+            | NodeKind::IntegerScalar
+            | NodeKind::NullScalar
+            | NodeKind::StringScalar
+            | NodeKind::EscapeSequence
+            | NodeKind::Alias
+            | NodeKind::AliasName
+            | NodeKind::Anchor
+            | NodeKind::AnchorName
+            | NodeKind::Tag
+            | NodeKind::YamlDirective
+            | NodeKind::YamlVersion
+            | NodeKind::TagDirective
+            | NodeKind::TagHandle
+            | NodeKind::TagPrefix
+            | NodeKind::ReservedDirective
+            | NodeKind::DirectiveName
+            | NodeKind::DirectiveParameter => {}
         }
     }
 
     /// Emit direct tokens contributed by flat node `node`.
     #[inline]
-    fn collect_node_tokens(&mut self, node: YamlNode, flat: FlatNode<YamlNodeKind, YamlField>) {
+    fn collect_node_tokens(&mut self, node: YamlNode, flat: FlatNode<NodeKind, Field>) {
         match flat.kind() {
-            YamlNodeKind::Document => self.collect_document_tokens(node, flat),
-            YamlNodeKind::FlowMapping => {
+            NodeKind::Document => self.collect_document_tokens(node, flat),
+            NodeKind::FlowMapping => {
                 self.collect_flow_collection_tokens(node, flat, Token::LBrace, Token::RBrace);
             }
-            YamlNodeKind::FlowSequence => {
+            NodeKind::FlowSequence => {
                 self.collect_flow_collection_tokens(node, flat, Token::LBracket, Token::RBracket);
             }
-            YamlNodeKind::BlockMappingPair | YamlNodeKind::FlowPair => {
+            NodeKind::BlockMappingPair | NodeKind::FlowPair => {
                 self.collect_pair_tokens(node, flat);
             }
-            YamlNodeKind::BlockSequenceItem
-            | YamlNodeKind::BlockScalar
-            | YamlNodeKind::Anchor
-            | YamlNodeKind::Alias
-            | YamlNodeKind::SingleQuoteScalar
-            | YamlNodeKind::DoubleQuoteScalar => self.collect_indicator_tokens(flat),
-            YamlNodeKind::Stream
-            | YamlNodeKind::BlockValue
-            | YamlNodeKind::FlowValue
-            | YamlNodeKind::BlockMapping
-            | YamlNodeKind::BlockSequence
-            | YamlNodeKind::PlainScalar
-            | YamlNodeKind::BooleanScalar
-            | YamlNodeKind::FloatScalar
-            | YamlNodeKind::IntegerScalar
-            | YamlNodeKind::NullScalar
-            | YamlNodeKind::StringScalar
-            | YamlNodeKind::EscapeSequence
-            | YamlNodeKind::AliasName
-            | YamlNodeKind::AnchorName
-            | YamlNodeKind::Tag
-            | YamlNodeKind::YamlDirective
-            | YamlNodeKind::YamlVersion
-            | YamlNodeKind::TagDirective
-            | YamlNodeKind::TagHandle
-            | YamlNodeKind::TagPrefix
-            | YamlNodeKind::ReservedDirective
-            | YamlNodeKind::DirectiveName
-            | YamlNodeKind::DirectiveParameter => {}
+            NodeKind::BlockSequenceItem
+            | NodeKind::BlockScalar
+            | NodeKind::Anchor
+            | NodeKind::Alias
+            | NodeKind::SingleQuoteScalar
+            | NodeKind::DoubleQuoteScalar => self.collect_indicator_tokens(flat),
+            NodeKind::Stream
+            | NodeKind::BlockValue
+            | NodeKind::FlowValue
+            | NodeKind::BlockMapping
+            | NodeKind::BlockSequence
+            | NodeKind::PlainScalar
+            | NodeKind::BooleanScalar
+            | NodeKind::FloatScalar
+            | NodeKind::IntegerScalar
+            | NodeKind::NullScalar
+            | NodeKind::StringScalar
+            | NodeKind::EscapeSequence
+            | NodeKind::AliasName
+            | NodeKind::AnchorName
+            | NodeKind::Tag
+            | NodeKind::YamlDirective
+            | NodeKind::YamlVersion
+            | NodeKind::TagDirective
+            | NodeKind::TagHandle
+            | NodeKind::TagPrefix
+            | NodeKind::ReservedDirective
+            | NodeKind::DirectiveName
+            | NodeKind::DirectiveParameter => {}
         }
     }
 }

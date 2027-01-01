@@ -66,6 +66,7 @@ const FLOW_FACT_ZERO_SPECS: [FactZeroSpec; 2] = [
 fn choose_mid_split<'a>(
     entries: &[Entry<'a>],
     ctx: OwnedBuildCtx,
+    inputs: &TriePackInputs<'_>,
     arena_len: Count,
 ) -> SplitPlan<'a> {
     for spec in SYNTAX_FACT_ZERO_SPECS {
@@ -101,7 +102,7 @@ fn choose_mid_split<'a>(
         }
     }
     if let SplitPlan::Branch(branch) =
-        trie_splits_structural::plan_parent_ascend_split(entries, ctx, arena_len)
+        trie_splits_structural::plan_parent_ascend_split(entries, ctx, inputs, arena_len)
     {
         return SplitPlan::Branch(branch);
     }
@@ -127,6 +128,7 @@ impl TrieBuildState {
         &mut self,
         entries: &[Entry<'a>],
         ctx: OwnedBuildCtx,
+        inputs: &TriePackInputs<'_>,
         used_fields: &[FieldCode],
     ) -> SplitPlan<'a> {
         if let SplitPlan::Branch(branch) = trie_splits_root::plan_tag_split(entries, ctx) {
@@ -146,7 +148,9 @@ impl TrieBuildState {
         {
             return SplitPlan::Branch(branch);
         }
-        if let SplitPlan::Branch(branch) = trie_splits_root::plan_parent_kind_split(entries, ctx) {
+        if let SplitPlan::Branch(branch) =
+            trie_splits_root::plan_parent_kind_split(entries, ctx, inputs)
+        {
             return SplitPlan::Branch(branch);
         }
         if let SplitPlan::Branch(branch) =
@@ -179,11 +183,11 @@ impl TrieBuildState {
             return SplitPlan::Branch(branch);
         }
         if let SplitPlan::Branch(branch) =
-            trie_splits::plan_field_split_step(self, entries, ctx, used_fields)
+            trie_splits::plan_field_split_step(self, entries, ctx, inputs, used_fields)
         {
             return SplitPlan::Branch(branch);
         }
-        trie_splits_structural::plan_child_kind_split(entries, ctx)
+        trie_splits_structural::plan_child_kind_split(entries, ctx, inputs)
     }
 
     /// Try tail splits (scoped guards, regex, child scan, exhaustive drain, second field pass, reset).
@@ -191,6 +195,7 @@ impl TrieBuildState {
         &mut self,
         entries: &[Entry<'a>],
         ctx: OwnedBuildCtx,
+        inputs: &TriePackInputs<'_>,
         used_fields: &[FieldCode],
         root_used_fields: &[FieldCode],
     ) -> SplitPlan<'a> {
@@ -236,11 +241,11 @@ impl TrieBuildState {
             return SplitPlan::Branch(branch);
         }
         if let SplitPlan::Branch(branch) =
-            trie_splits::plan_field_split_step(self, entries, ctx, used_fields)
+            trie_splits::plan_field_split_step(self, entries, ctx, inputs, used_fields)
         {
             return SplitPlan::Branch(branch);
         }
-        trie_splits_root::plan_reset_to_root(entries, ctx, root_used_fields)
+        trie_splits_root::plan_reset_to_root(entries, ctx, inputs, root_used_fields)
     }
 
     /// Select the highest-priority split plan for `entries` under `ctx` (or `SplitPlan::Leaf`).
@@ -248,16 +253,21 @@ impl TrieBuildState {
         &mut self,
         entries: &[Entry<'a>],
         ctx: OwnedBuildCtx,
+        inputs: &TriePackInputs<'_>,
         used_fields: &[FieldCode],
         root_used_fields: &[FieldCode],
     ) -> SplitPlan<'a> {
-        if let SplitPlan::Branch(branch) = self.choose_early_split(entries, ctx, used_fields) {
+        if let SplitPlan::Branch(branch) =
+            self.choose_early_split(entries, ctx, inputs, used_fields)
+        {
             return SplitPlan::Branch(branch);
         }
-        if let SplitPlan::Branch(branch) = choose_mid_split(entries, ctx, Count(self.arena.len())) {
+        if let SplitPlan::Branch(branch) =
+            choose_mid_split(entries, ctx, inputs, Count(self.arena.len()))
+        {
             return SplitPlan::Branch(branch);
         }
-        self.choose_tail_split(entries, ctx, used_fields, root_used_fields)
+        self.choose_tail_split(entries, ctx, inputs, used_fields, root_used_fields)
     }
 }
 
@@ -348,6 +358,7 @@ pub(super) fn build_all_tries(
                 match state.choose_split_plan(
                     slice,
                     ctx,
+                    inputs,
                     &work.used_fields_scratch,
                     &work.root_used_fields_scratch,
                 ) {
@@ -356,7 +367,12 @@ pub(super) fn build_all_tries(
                         trie_select_fields::write_result(&mut work.results, dest, id);
                     }
                     SplitPlan::Branch(branch) => {
-                        trie_select_fields::schedule_split_branch(*branch, dest, &mut work);
+                        trie_select_fields::schedule_split_branch(
+                            *branch,
+                            dest,
+                            inputs.binding_target_source,
+                            &mut work,
+                        );
                     }
                 }
             }

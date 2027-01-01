@@ -4,7 +4,7 @@ use super::constants::{FACT_SCRATCH_RETAIN_BYTES, PROVIDER_IDENTITY};
 use super::passes::{expr_key, facts, pointer, token_bits, tokens};
 use super::schemas;
 use super::types::{
-    CommentScratch, ExprKeyScratch, FactMiss, FlagBits, PointerError, PointerLookup,
+    CommentScratch, ExprKeyScratch, FactMiss, NodeFlagBits, PointerError, PointerLookup,
     PointerScratch, PointerTable, SourceText, TokenView, TsYamlPoint, TsYamlStorage,
     TsYamlTreeInput, YamlNode, YamlTextBuffer,
 };
@@ -34,10 +34,10 @@ use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, SyntaxAcceptance,
     SyntaxProperty,
 };
-use ryo_parser::{FlatNode, ParseError, ParserSource};
+use ryo_parser::tree::errors::ParseError;
+use ryo_parser::tree::types::{FlatNode, ParserSource};
 use ryo_parser_yaml::{
-    YamlBlockScalarInfo, YamlCommentSpan, YamlField, YamlNodeFlagEntry, YamlNodeKind,
-    YamlTokenPresence,
+    BlockScalarInfo, CommentSpan, Field as ParserField, NodeFlagEntry, NodeKind, TokenPresence,
 };
 
 /// Local tree-view selection wired by the adapter factory.
@@ -135,7 +135,7 @@ where
         let view = <Self as TsYamlViewSelection<I>>::View::from(TsYamlTreeInput {
             nodes: parsed.tree.as_slice(),
             node_flags: parsed.node_flags,
-            node_flag_bits: FlagBits(parsed.node_flag_bits),
+            node_flag_bits: NodeFlagBits(parsed.node_flag_bits),
             block_scalars: parsed.block_scalars,
             comment_spans: parsed.comment_spans,
             present_tokens: parsed.present_tokens,
@@ -166,6 +166,7 @@ where
             return Err(WalkError::Rejected);
         };
 
+        self.storage.parser.reset_storage();
         schemas::reset_storage(self.storage);
         let parse_res = self
             .adapter
@@ -186,6 +187,7 @@ where
                     for span in &self.storage.diagnostics {
                         self.consumer.syntax_diagnostic(*span);
                     }
+                    self.storage.parser.reset_storage();
                     schemas::reset_storage(self.storage);
                     return Err(WalkError::Rejected);
                 }
@@ -195,6 +197,7 @@ where
                 | ParseError::UnclosedBuilderFrames { .. }
                 | ParseError::EmptyTree
                 | ParseError::InvalidTree(_) => {
+                    self.storage.parser.reset_storage();
                     schemas::reset_storage(self.storage);
                     return Err(WalkError::Library);
                 }
@@ -202,6 +205,7 @@ where
         }
 
         let walk_result = self.walk_view(SourceText(full_text));
+        self.storage.parser.reset_storage();
         schemas::reset_storage(self.storage);
         walk_result?;
         Ok(SyntaxAcceptance::Accepted)
@@ -211,17 +215,17 @@ where
 /// Read-only zero-copy `SyntaxTreeServicePort` view over one validated flat preorder YAML AST slice.
 pub(super) struct TsYamlTreeService<'ast, I> {
     /// Borrowed validated flat preorder AST nodes for this file.
-    nodes: &'ast [FlatNode<YamlNodeKind, YamlField>],
+    nodes: &'ast [FlatNode<NodeKind, ParserField>],
     /// Sparse sorted per-node scalar/document auxiliary flags (`Plain` omitted).
-    node_flags: &'ast [YamlNodeFlagEntry],
+    node_flags: &'ast [NodeFlagEntry],
     /// Dense 1-bit-per-node auxiliary flag bitset for O(1) scalar decode gating.
-    node_flag_bits: FlagBits<'ast>,
+    node_flag_bits: NodeFlagBits<'ast>,
     /// Precomputed block-scalar metadata sorted by `node_index`.
-    block_scalars: &'ast [YamlBlockScalarInfo],
+    block_scalars: &'ast [BlockScalarInfo],
     /// Sorted `#` comment spans captured during scanning.
-    comment_spans: &'ast [YamlCommentSpan],
+    comment_spans: &'ast [CommentSpan],
     /// Compact 4-byte bitset of YAML 1.2 lexical tokens observed during parsing.
-    present_tokens: YamlTokenPresence,
+    present_tokens: TokenPresence,
     /// Exact vocabulary `KindMask` of lexical tokens present in this file (computed in O(1), zero heap).
     token_kinds: KindMask,
     /// Borrowed UTF-8 YAML source text.
@@ -494,9 +498,9 @@ impl<I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'_, I> {
     #[inline]
     fn field_child(&self, node: Self::Node, field: FieldCode) -> FieldChild<Self::Node> {
         let target = if field == FieldCode::from(Field::Key) {
-            YamlField::Key
+            ParserField::Key
         } else if field == FieldCode::from(Field::Value) {
-            YamlField::Value
+            ParserField::Value
         } else {
             return FieldChild::Absent;
         };

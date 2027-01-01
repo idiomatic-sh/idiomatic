@@ -10,8 +10,8 @@ use super::super::types::{
 use rustc_hash::FxHashSet;
 use ryo_language::walk::concepts::lexical_scope::schema::NamespaceId;
 use ryo_language::{ByteSpan, Offset};
-use ryo_parser::FlatNode;
-use ryo_parser_elixir::{ElixirField, ElixirNodeKind, ElixirOperator};
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_elixir::{Field, NodeKind, Operator};
 
 /// Lexical value/variable namespace for Elixir bindings.
 pub(super) const EX_VAR_NS: NamespaceId = NamespaceId(0);
@@ -134,9 +134,9 @@ pub(super) enum ExWorkStep {
 /// Pure single-worklist Elixir scope collector emitting `ExScopeAction` records.
 pub(super) struct ExScopePass<'ast> {
     /// Flat preorder Elixir AST nodes.
-    pub(super) nodes: &'ast [FlatNode<ElixirNodeKind, ElixirField>],
+    pub(super) nodes: &'ast [FlatNode<NodeKind, Field>],
     /// Parallel 1-to-1 operator tags.
-    pub(super) operators: &'ast [ElixirOperator],
+    pub(super) operators: &'ast [Operator],
     /// Source text.
     pub(super) source: ExSourceText<'ast>,
     /// Spans already bound to a scope frame.
@@ -204,25 +204,23 @@ impl<'ast> ExScopePass<'ast> {
     /// Push a pattern-binding `StabClause` (`pat [when guard] -> body`) onto the LIFO stack.
     pub(super) fn push_pattern_stab_clause(&mut self, clause: ExNode, category: ExBindingCategory) {
         self.work.push(ExWorkStep::ExitScope);
-        if let NodeSlot::Present(right) =
-            schemas::child_by_field(self.nodes, clause, ElixirField::Right)
+        if let NodeSlot::Present(right) = schemas::child_by_field(self.nodes, clause, Field::Right)
         {
             self.work.push(ExWorkStep::Visit(right));
         }
-        if let NodeSlot::Present(left) =
-            schemas::child_by_field(self.nodes, clause, ElixirField::Left)
+        if let NodeSlot::Present(left) = schemas::child_by_field(self.nodes, clause, Field::Left)
             && let Some(&lflat) = self.nodes.get(schemas::u32_to_usize(left.0))
         {
-            if lflat.kind() == ElixirNodeKind::BinaryOperator
-                && schemas::node_op(self.operators, left) == ElixirOperator::When
+            if lflat.kind() == NodeKind::BinaryOperator
+                && schemas::node_op(self.operators, left) == Operator::When
             {
                 if let NodeSlot::Present(guard) =
-                    schemas::child_by_field(self.nodes, left, ElixirField::Right)
+                    schemas::child_by_field(self.nodes, left, Field::Right)
                 {
                     self.work.push(ExWorkStep::Visit(guard));
                 }
                 if let NodeSlot::Present(pat) =
-                    schemas::child_by_field(self.nodes, left, ElixirField::Left)
+                    schemas::child_by_field(self.nodes, left, Field::Left)
                 {
                     self.work.push(ExWorkStep::Pattern {
                         node: pat,
@@ -244,14 +242,11 @@ impl<'ast> ExScopePass<'ast> {
     /// Push a `cond` `StabClause` (where `left` is an expression) onto the LIFO stack.
     fn push_cond_stab_clause(&mut self, clause: ExNode) {
         self.work.push(ExWorkStep::ExitScope);
-        if let NodeSlot::Present(right) =
-            schemas::child_by_field(self.nodes, clause, ElixirField::Right)
+        if let NodeSlot::Present(right) = schemas::child_by_field(self.nodes, clause, Field::Right)
         {
             self.work.push(ExWorkStep::Visit(right));
         }
-        if let NodeSlot::Present(left) =
-            schemas::child_by_field(self.nodes, clause, ElixirField::Left)
-        {
+        if let NodeSlot::Present(left) = schemas::child_by_field(self.nodes, clause, Field::Left) {
             self.work.push(ExWorkStep::Visit(left));
         }
         self.work.push(ExWorkStep::EnterScope(clause));
@@ -263,7 +258,7 @@ impl<'ast> ExScopePass<'ast> {
         self.work.push(ExWorkStep::ExitScope);
         self.push_children(node, SiblingDispatch::Visit);
         if let NodeSlot::Present(do_block) =
-            schemas::child_by_kind(self.nodes, node, ElixirNodeKind::DoBlock)
+            schemas::child_by_kind(self.nodes, node, NodeKind::DoBlock)
         {
             self.push_children(do_block, SiblingDispatch::HoistModuleDefs);
         }
@@ -278,8 +273,7 @@ impl<'ast> ExScopePass<'ast> {
 
     /// Visit `alias` / `import` / `require` / `use` and record module alias bindings in `EX_MOD_NS`.
     pub(super) fn visit_directive_call(&mut self, node: ExNode) {
-        let NodeSlot::Present(args) =
-            schemas::child_by_kind(self.nodes, node, ElixirNodeKind::Arguments)
+        let NodeSlot::Present(args) = schemas::child_by_kind(self.nodes, node, NodeKind::Arguments)
         else {
             return;
         };
@@ -295,7 +289,7 @@ impl<'ast> ExScopePass<'ast> {
         if fflat.subtree_end() < aflat.subtree_end() {
             let second = ExNode(u32::from(fflat.subtree_end()));
             if let Some(&sflat) = self.nodes.get(schemas::u32_to_usize(second.0))
-                && sflat.kind() == ElixirNodeKind::Keywords
+                && sflat.kind() == NodeKind::Keywords
             {
                 let first_pair = second.0.saturating_add(1_u32);
                 let kw_end = u32::from(sflat.subtree_end());
@@ -327,17 +321,17 @@ impl<'ast> ExScopePass<'ast> {
             self.finish_directive_as_scan(call, first, found);
             return;
         };
-        if pflat.kind() == ElixirNodeKind::Pair
+        if pflat.kind() == NodeKind::Pair
             && let NodeSlot::Present(key_node) =
-                schemas::child_by_field(self.nodes, next_pair, ElixirField::Key)
+                schemas::child_by_field(self.nodes, next_pair, Field::Key)
             && schemas::node_text(self.nodes, key_node, self.source)
                 .trim_end()
                 .strip_suffix(':')
                 == Some(AS_OPTION_KEY)
             && let NodeSlot::Present(val_node) =
-                schemas::child_by_field(self.nodes, next_pair, ElixirField::Value)
+                schemas::child_by_field(self.nodes, next_pair, Field::Value)
             && let Some(&vflat) = self.nodes.get(schemas::u32_to_usize(val_node.0))
-            && vflat.kind() == ElixirNodeKind::Alias
+            && vflat.kind() == NodeKind::Alias
         {
             found = ExAliasOverride::Alias(val_node);
         }
@@ -377,7 +371,7 @@ impl<'ast> ExScopePass<'ast> {
         let Some(&fflat) = self.nodes.get(schemas::u32_to_usize(first.0)) else {
             return;
         };
-        if fflat.kind() == ElixirNodeKind::Alias {
+        if fflat.kind() == NodeKind::Alias {
             let raw = schemas::flat_text(fflat, self.source);
             let short = raw.rsplit('.').next().unwrap_or(raw).trim();
             let span = schemas::flat_span(fflat);
@@ -390,11 +384,11 @@ impl<'ast> ExScopePass<'ast> {
             );
             return;
         }
-        if fflat.kind() == ElixirNodeKind::Dot
+        if fflat.kind() == NodeKind::Dot
             && let NodeSlot::Present(right) =
-                schemas::child_by_field(self.nodes, first, ElixirField::Right)
+                schemas::child_by_field(self.nodes, first, Field::Right)
             && let Some(&rflat) = self.nodes.get(schemas::u32_to_usize(right.0))
-            && rflat.kind() == ElixirNodeKind::Tuple
+            && rflat.kind() == NodeKind::Tuple
         {
             self.push_children(right, SiblingDispatch::DirectiveAliasTuple { call });
         }
@@ -421,15 +415,13 @@ impl<'ast> ExScopePass<'ast> {
     pub(super) fn dispatch_child(
         &mut self,
         child: ExNode,
-        cflat: FlatNode<ElixirNodeKind, ElixirField>,
+        cflat: FlatNode<NodeKind, Field>,
         dispatch: SiblingDispatch,
     ) {
         match dispatch {
             SiblingDispatch::Visit => self.work.push(ExWorkStep::Visit(child)),
             SiblingDispatch::Dot => {
-                if !(cflat.kind() == ElixirNodeKind::Identifier
-                    && cflat.field() == ElixirField::Right)
-                {
+                if !(cflat.kind() == NodeKind::Identifier && cflat.field() == Field::Right) {
                     self.work.push(ExWorkStep::Visit(child));
                 }
             }
@@ -442,7 +434,7 @@ impl<'ast> ExScopePass<'ast> {
                 category,
             }),
             SiblingDispatch::AnonFn => {
-                if cflat.kind() == ElixirNodeKind::StabClause {
+                if cflat.kind() == NodeKind::StabClause {
                     self.push_pattern_stab_clause(child, ExBindingCategory::Parameter);
                 } else {
                     self.work.push(ExWorkStep::Visit(child));
@@ -450,9 +442,9 @@ impl<'ast> ExScopePass<'ast> {
             }
             SiblingDispatch::HoistModuleDefs => self.hoist_one_module_stmt(child, cflat),
             SiblingDispatch::FnDef => {
-                if cflat.kind() == ElixirNodeKind::Arguments {
+                if cflat.kind() == NodeKind::Arguments {
                     self.push_children(child, SiblingDispatch::FnFirstArg);
-                } else if cflat.kind() == ElixirNodeKind::DoBlock {
+                } else if cflat.kind() == NodeKind::DoBlock {
                     self.push_children(child, SiblingDispatch::Visit);
                 } else {
                     // Non-argument, non-do-block child.
@@ -460,9 +452,9 @@ impl<'ast> ExScopePass<'ast> {
             }
             SiblingDispatch::FnFirstArg => self.step_fn_first_arg(child, cflat),
             SiblingDispatch::ClauseForm(form_kind) => {
-                if cflat.kind() == ElixirNodeKind::Arguments {
+                if cflat.kind() == NodeKind::Arguments {
                     self.push_children(child, SiblingDispatch::Visit);
-                } else if cflat.kind() == ElixirNodeKind::DoBlock {
+                } else if cflat.kind() == NodeKind::DoBlock {
                     self.push_children(child, SiblingDispatch::ClauseDoBlock(form_kind));
                 } else {
                     // Non-argument, non-do-block child.
@@ -472,16 +464,16 @@ impl<'ast> ExScopePass<'ast> {
                 self.step_clause_do_child(child, cflat, form_kind);
             }
             SiblingDispatch::SubClauseBlock => {
-                if cflat.kind() == ElixirNodeKind::StabClause {
+                if cflat.kind() == NodeKind::StabClause {
                     self.push_pattern_stab_clause(child, ExBindingCategory::Variable);
                 } else {
                     self.work.push(ExWorkStep::Visit(child));
                 }
             }
             SiblingDispatch::BranchForm => {
-                if cflat.kind() == ElixirNodeKind::Arguments {
+                if cflat.kind() == NodeKind::Arguments {
                     self.push_children(child, SiblingDispatch::Visit);
-                } else if cflat.kind() == ElixirNodeKind::DoBlock {
+                } else if cflat.kind() == NodeKind::DoBlock {
                     self.work.push(ExWorkStep::ExitScope);
                     self.push_children(child, SiblingDispatch::BranchDoBlock);
                     self.work.push(ExWorkStep::EnterScope(child));
@@ -490,7 +482,7 @@ impl<'ast> ExScopePass<'ast> {
                 }
             }
             SiblingDispatch::BranchDoBlock => {
-                if cflat.kind() == ElixirNodeKind::ElseBlock {
+                if cflat.kind() == NodeKind::ElseBlock {
                     self.work.push(ExWorkStep::ExitScope);
                     self.push_children(child, SiblingDispatch::Visit);
                     self.work.push(ExWorkStep::EnterScope(child));
@@ -499,9 +491,9 @@ impl<'ast> ExScopePass<'ast> {
                 }
             }
             SiblingDispatch::GeneratorForm => {
-                if cflat.kind() == ElixirNodeKind::Arguments {
+                if cflat.kind() == NodeKind::Arguments {
                     self.push_children(child, SiblingDispatch::GeneratorArgs);
-                } else if cflat.kind() == ElixirNodeKind::DoBlock {
+                } else if cflat.kind() == NodeKind::DoBlock {
                     self.push_children(child, SiblingDispatch::GeneratorDoBlock);
                 } else {
                     // Non-argument, non-do-block child.
@@ -509,14 +501,14 @@ impl<'ast> ExScopePass<'ast> {
             }
             SiblingDispatch::GeneratorArgs => self.step_generator_arg(child, cflat),
             SiblingDispatch::GeneratorDoBlock => {
-                if cflat.kind() == ElixirNodeKind::ElseBlock {
+                if cflat.kind() == NodeKind::ElseBlock {
                     self.push_children(child, SiblingDispatch::SubClauseBlock);
                 } else {
                     self.work.push(ExWorkStep::Visit(child));
                 }
             }
             SiblingDispatch::DirectiveAliasTuple { call } => {
-                if cflat.kind() == ElixirNodeKind::Alias {
+                if cflat.kind() == NodeKind::Alias {
                     let raw = schemas::flat_text(cflat, self.source);
                     let short = raw.rsplit('.').next().unwrap_or(raw).trim();
                     let span = schemas::flat_span(cflat);
@@ -533,23 +525,18 @@ impl<'ast> ExScopePass<'ast> {
     }
 
     /// Hoist one top-level `def*` statement inside a module `DoBlock` into `EX_MOD_NS`.
-    fn hoist_one_module_stmt(
-        &mut self,
-        stmt: ExNode,
-        sflat: FlatNode<ElixirNodeKind, ElixirField>,
-    ) {
-        if sflat.kind() != ElixirNodeKind::Call {
+    fn hoist_one_module_stmt(&mut self, stmt: ExNode, sflat: FlatNode<NodeKind, Field>) {
+        if sflat.kind() != NodeKind::Call {
             return;
         }
-        let NodeSlot::Present(target) =
-            schemas::child_by_field(self.nodes, stmt, ElixirField::Target)
+        let NodeSlot::Present(target) = schemas::child_by_field(self.nodes, stmt, Field::Target)
         else {
             return;
         };
         let Some(&tflat) = self.nodes.get(schemas::u32_to_usize(target.0)) else {
             return;
         };
-        if tflat.kind() != ElixirNodeKind::Identifier
+        if tflat.kind() != NodeKind::Identifier
             || !matches!(
                 schemas::flat_text(tflat, self.source),
                 KW_DEF | KW_DEFP | KW_DEFMACRO | KW_DEFMACROP | KW_DEFGUARD | KW_DEFGUARDP
@@ -557,8 +544,7 @@ impl<'ast> ExScopePass<'ast> {
         {
             return;
         }
-        let NodeSlot::Present(args) =
-            schemas::child_by_kind(self.nodes, stmt, ElixirNodeKind::Arguments)
+        let NodeSlot::Present(args) = schemas::child_by_kind(self.nodes, stmt, NodeKind::Arguments)
         else {
             return;
         };
@@ -568,8 +554,8 @@ impl<'ast> ExScopePass<'ast> {
         let Some(&fflat) = self.nodes.get(schemas::u32_to_usize(first.0)) else {
             return;
         };
-        let head = if fflat.kind() == ElixirNodeKind::BinaryOperator {
-            match schemas::child_by_field(self.nodes, first, ElixirField::Left) {
+        let head = if fflat.kind() == NodeKind::BinaryOperator {
+            match schemas::child_by_field(self.nodes, first, Field::Left) {
                 NodeSlot::Present(left) => left,
                 NodeSlot::Absent => first,
             }
@@ -579,15 +565,15 @@ impl<'ast> ExScopePass<'ast> {
         let Some(&hflat) = self.nodes.get(schemas::u32_to_usize(head.0)) else {
             return;
         };
-        let name_node = if hflat.kind() == ElixirNodeKind::Identifier {
+        let name_node = if hflat.kind() == NodeKind::Identifier {
             NodeSlot::Present(head)
-        } else if hflat.kind() == ElixirNodeKind::Call {
-            match schemas::child_by_field(self.nodes, head, ElixirField::Target) {
+        } else if hflat.kind() == NodeKind::Call {
+            match schemas::child_by_field(self.nodes, head, Field::Target) {
                 NodeSlot::Present(callee)
                     if self
                         .nodes
                         .get(schemas::u32_to_usize(callee.0))
-                        .is_some_and(|cflat| cflat.kind() == ElixirNodeKind::Identifier) =>
+                        .is_some_and(|cflat| cflat.kind() == NodeKind::Identifier) =>
                 {
                     NodeSlot::Present(callee)
                 }
@@ -610,18 +596,15 @@ impl<'ast> ExScopePass<'ast> {
     }
 
     /// Process the first argument (head + optional `when` guard) of a `def*` call.
-    fn step_fn_first_arg(&mut self, arg: ExNode, arg_flat: FlatNode<ElixirNodeKind, ElixirField>) {
-        let (head, guard_slot) = if arg_flat.kind() == ElixirNodeKind::BinaryOperator
-            && schemas::node_op(self.operators, arg) == ElixirOperator::When
+    fn step_fn_first_arg(&mut self, arg: ExNode, arg_flat: FlatNode<NodeKind, Field>) {
+        let (head, guard_slot) = if arg_flat.kind() == NodeKind::BinaryOperator
+            && schemas::node_op(self.operators, arg) == Operator::When
         {
-            let left = match schemas::child_by_field(self.nodes, arg, ElixirField::Left) {
+            let left = match schemas::child_by_field(self.nodes, arg, Field::Left) {
                 NodeSlot::Present(lhs) => lhs,
                 NodeSlot::Absent => arg,
             };
-            (
-                left,
-                schemas::child_by_field(self.nodes, arg, ElixirField::Right),
-            )
+            (left, schemas::child_by_field(self.nodes, arg, Field::Right))
         } else {
             (arg, NodeSlot::Absent)
         };
@@ -629,9 +612,9 @@ impl<'ast> ExScopePass<'ast> {
             self.work.push(ExWorkStep::Visit(guard));
         }
         if let Some(&hflat) = self.nodes.get(schemas::u32_to_usize(head.0))
-            && hflat.kind() == ElixirNodeKind::Call
+            && hflat.kind() == NodeKind::Call
             && let NodeSlot::Present(params) =
-                schemas::child_by_kind(self.nodes, head, ElixirNodeKind::Arguments)
+                schemas::child_by_kind(self.nodes, head, NodeKind::Arguments)
         {
             self.work.push(ExWorkStep::Pattern {
                 node: params,
@@ -645,10 +628,10 @@ impl<'ast> ExScopePass<'ast> {
     fn step_clause_do_child(
         &mut self,
         child: ExNode,
-        cflat: FlatNode<ElixirNodeKind, ElixirField>,
+        cflat: FlatNode<NodeKind, Field>,
         form_kind: ClauseFormKind,
     ) {
-        if cflat.kind() == ElixirNodeKind::StabClause {
+        if cflat.kind() == NodeKind::StabClause {
             match form_kind {
                 ClauseFormKind::Cond => self.push_cond_stab_clause(child),
                 ClauseFormKind::Pattern => {
@@ -657,10 +640,10 @@ impl<'ast> ExScopePass<'ast> {
             }
         } else if matches!(
             cflat.kind(),
-            ElixirNodeKind::ElseBlock
-                | ElixirNodeKind::RescueBlock
-                | ElixirNodeKind::CatchBlock
-                | ElixirNodeKind::AfterBlock
+            NodeKind::ElseBlock
+                | NodeKind::RescueBlock
+                | NodeKind::CatchBlock
+                | NodeKind::AfterBlock
         ) {
             self.push_children(child, SiblingDispatch::SubClauseBlock);
         } else {
@@ -669,12 +652,11 @@ impl<'ast> ExScopePass<'ast> {
     }
 
     /// Process one clause inside `with`/`for` `Arguments`, evaluating RHS before binding LHS.
-    fn step_generator_arg(&mut self, clause: ExNode, cflat: FlatNode<ElixirNodeKind, ElixirField>) {
-        if cflat.kind() == ElixirNodeKind::BinaryOperator
-            && schemas::node_op(self.operators, clause) == ElixirOperator::LeftArrow
+    fn step_generator_arg(&mut self, clause: ExNode, cflat: FlatNode<NodeKind, Field>) {
+        if cflat.kind() == NodeKind::BinaryOperator
+            && schemas::node_op(self.operators, clause) == Operator::LeftArrow
         {
-            if let NodeSlot::Present(lhs) =
-                schemas::child_by_field(self.nodes, clause, ElixirField::Left)
+            if let NodeSlot::Present(lhs) = schemas::child_by_field(self.nodes, clause, Field::Left)
             {
                 self.work.push(ExWorkStep::Pattern {
                     node: lhs,
@@ -683,7 +665,7 @@ impl<'ast> ExScopePass<'ast> {
                 });
             }
             if let NodeSlot::Present(rhs) =
-                schemas::child_by_field(self.nodes, clause, ElixirField::Right)
+                schemas::child_by_field(self.nodes, clause, Field::Right)
             {
                 self.work.push(ExWorkStep::Visit(rhs));
             }

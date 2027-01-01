@@ -9,7 +9,9 @@ use crate::direct_match::concepts::compiler_vm::types::{
     TokenScopeNeed, VmOpIdx, VmReg, VmRootStep,
 };
 use crate::direct_match::concepts::program_ir::constants::{MAX_VM_REGS, MAX_VM_SLOTS};
-use crate::direct_match::concepts::program_ir::schema::{CompiledEdge, CompiledShape};
+use crate::direct_match::concepts::program_ir::schema::{
+    CompiledEdge, CompiledShape, SkipDescendMask,
+};
 use crate::direct_match::concepts::vm_ir::schema::{
     AncScope, AxisExec, CapturePattern, CompiledJoinTest, DynNeedleTarget, EdgeId, FieldScope,
     InlineKindsMatch, JoinAffix, JoinTarget, KeyOrigin, KindFilter, NeedleSlot, SibKeyMode,
@@ -20,7 +22,7 @@ use crate::direct_match::concepts::vm_ops::schema::{
     SiblingRange, VmOp,
 };
 use crate::direct_match::errors::DirectCompileError;
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SemanticEdge, TokenSelection};
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SemanticEdge};
 use ryo_language::{Count, FieldCode, Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, MatchElement, MatchProperty, Navigation, Seal,
@@ -28,22 +30,16 @@ use ryo_plan::pattern_plan::types::{
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
-/// Build a compact [`KindFilter`] from a target's sorted syntax kinds and precomputed mask.
-pub(super) fn build_kind_filter(kinds: &[KindBits], mask: TokenSelection) -> KindFilter {
+/// Build a compact [`KindFilter`] from a target's sorted syntax kinds.
+pub(super) fn build_kind_filter(kinds: &[KindBits]) -> KindFilter {
     match kinds {
         [] => KindFilter::Any,
         [first] => KindFilter::One(*first),
         [first, second] => KindFilter::Two(*first, *second),
         _ => {
-            let bits = match mask {
-                TokenSelection::Only(bits) => bits,
-                TokenSelection::All | TokenSelection::SignificantOnly => {
-                    let mut built = KindMask::EMPTY;
-                    built.extend(kinds.iter().copied());
-                    built
-                }
-            };
-            KindFilter::Mask(Box::new(bits))
+            let mut built = KindMask::EMPTY;
+            built.extend(kinds.iter().copied());
+            KindFilter::Mask(Box::new(built))
         }
     }
 }
@@ -269,14 +265,21 @@ fn build_parent_op(spec: EdgeEmitSpec) -> VmOp {
 
 /// Resolves the runtime token visibility scope required by `target`.
 fn resolve_target_tok_scope(target: &CompiledShape) -> TokScope {
+    if target.element == MatchElement::Node {
+        return TokScope::All;
+    }
     match vm_analysis::token_scope_need(target) {
         TokenScopeNeed::All => TokScope::All,
         TokenScopeNeed::SignificantOnly => TokScope::SignificantOnly,
-        TokenScopeNeed::Filtered => match target.kind_mask {
-            TokenSelection::All => TokScope::All,
-            TokenSelection::SignificantOnly => TokScope::SignificantOnly,
-            TokenSelection::Only(mask) => TokScope::Filtered(Box::new(mask)),
-        },
+        TokenScopeNeed::Filtered => {
+            if target.kinds.is_empty() {
+                TokScope::All
+            } else {
+                let mut mask = KindMask::EMPTY;
+                mask.extend(target.kinds.iter().copied());
+                TokScope::Filtered(Box::new(mask))
+            }
+        }
     }
 }
 
@@ -290,7 +293,7 @@ pub(super) fn build_edge_emit_spec(
 ) -> Result<EdgeEmitSpec, DirectCompileError> {
     let target = &edge.target;
     let exec = vm_analysis::resolve_axis_exec(edge.seal, sub_export)?;
-    let kinds = build_kind_filter(target.kinds.as_ref(), target.kind_mask);
+    let kinds = build_kind_filter(target.kinds.as_ref());
     let tok_scope = resolve_target_tok_scope(target);
     let pos_filter = match (target.requires_after, target.requires_before) {
         (Flag::Lowered, Flag::Lowered) => SibPosFilter::Any,
@@ -408,7 +411,10 @@ pub(super) fn build_descendant_op(
         kinds: spec.kinds,
         tok_scope: spec.tok_scope,
         stops,
-        skip_mask: Box::new(edge.skip_descend_mask),
+        skip_mask: match &edge.skip_descend_mask {
+            SkipDescendMask::Empty => Box::new(KindMask::EMPTY),
+            SkipDescendMask::Mask(mask) => Box::new(**mask),
+        },
         key_mode,
         needles_idx,
         dyn_needle,
@@ -440,6 +446,18 @@ pub(super) fn build_edge_op(
         {
             let anc = spec.push_anc;
             build_sibling_op(edge, spec, anc)
+        }
+        Navigation::Field(_) | Navigation::Child if !matches!(edge.key, EdgeKey::Unkeyed) => {
+            return Err(DirectCompileError::CyclicEdgeKey);
+        }
+        Navigation::Declaration
+        | Navigation::Shadowed
+        | Navigation::Parent
+        | Navigation::Nearest
+        | Navigation::Ancestor
+            if !matches!(edge.key, EdgeKey::Unkeyed) =>
+        {
+            return Err(DirectCompileError::CyclicEdgeKey);
         }
         Navigation::Field(field)
             if target_is_node_only

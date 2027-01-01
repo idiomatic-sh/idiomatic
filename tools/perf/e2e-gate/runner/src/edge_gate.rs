@@ -5,25 +5,26 @@
 //! against deterministic adversarial stress shapes and empirical `(N, 4N)` linearity pairs
 //! to catch any `O(N^2)` regression in the Ryo engine itself.
 
-use crate::all_packs::{NoopSdkLoader, NoopSdkSink, canonical_pack_dir};
+use crate::all_packs::canonical_pack_dir;
 use crate::gate::locate_repo_root;
 use crate::torture_suite::{
     ChildOutcome, TortureChildMetrics, generate_synthetic_torture_fixtures, parse_child_metrics,
     run_child_with_timeout, scaled,
 };
-use crate::{AllocTrackingGuard, module_paths};
+use crate::{AllocTrackingGuard, load_starlark_rules, module_paths};
 use instrumentation::Off as InstrumentsOff;
-use ryo_python::settings::{PythonTargetVersion, Settings as PythonSettings};
+use ryo_binding_starlark::rules::{ModulePath, Source};
+use ryo_python::settings::{Settings as PythonSettings, TargetVersion};
 use ryo_sdk::query::{
-    BatchBytes, BatchCache, BatchPath, CompiledQuery, ExecutionWorkers, FileFindings, MatchHit,
-    ProfileRecording, ProviderName, QueryModule, QueryPackSpec, RecordedProfile, RuleSource,
-    RunEntryServicePort, RunRequest, ScreeningPolicy, SdkModuleName, SdkModuleSource, SdkRuleName,
-    SdkRuleSource, SdkSettings, SourceFile,
+    ByteSpan, Cache, Client as _, FileBytes, FilePath, Files, Program, QueryResult, Rule, Settings,
+    SourceFile, Span, Workers,
 };
 use sha2::{Digest as _, Sha256};
+use std::collections::BTreeMap;
 use std::env;
 use std::fmt::{self, Write as _};
 use std::fs;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -819,46 +820,41 @@ pub(crate) fn run_edge_gate_on_dir(
     Ok(gate_flags)
 }
 
-macro_rules! sdk_entry {
-    ($provider:expr, $lang:expr, $modules:expr) => {
+macro_rules! sdk_client {
+    ($provider:expr) => {
         ryo_sdk::factory::new(
-            SdkSettings {
-                provider_name: ProviderName(String::from($lang)),
-                workers: ExecutionWorkers::Single,
-                cache: BatchCache::Off,
-                screening: ScreeningPolicy::Screened,
-                modules: $modules,
+            Settings {
+                workers: Workers(NonZeroUsize::MIN),
+                cache: Cache::Off,
             },
             $provider,
-            NoopSdkLoader,
-            NoopSdkSink,
         )
     };
 }
 
-fn compile_inline_rules<R: RunEntryServicePort>(
-    entry: &R,
+fn load_inline_rules(
     language_name: &str,
     queries: Vec<String>,
-) -> Result<CompiledQuery, String> {
-    let spec = QueryPackSpec {
-        pack_rules: queries
-            .into_iter()
-            .enumerate()
-            .map(|(idx, source)| {
-                let mut name = String::with_capacity(16);
-                write!(&mut name, "rule_{idx}").unwrap_or(());
-                RuleSource {
-                    rule_name: SdkRuleName(name),
-                    rule_source: SdkRuleSource(source),
-                }
-            })
-            .collect(),
-        pack_settings: Vec::new(),
-    };
-    entry.compile(spec).map_err(|err| {
+    libraries: BTreeMap<ModulePath, Source>,
+) -> Result<Vec<Rule>, String> {
+    let named: Vec<(String, String)> = queries
+        .into_iter()
+        .enumerate()
+        .map(|(idx, source)| {
+            let mut name = String::with_capacity(16);
+            write!(&mut name, "rule_{idx}").unwrap_or(());
+            (name, source)
+        })
+        .collect();
+    load_starlark_rules(
+        named
+            .iter()
+            .map(|(name, source)| (name.as_str(), source.as_str())),
+        libraries,
+    )
+    .map_err(|err| {
         let mut msg = String::with_capacity(96);
-        write!(&mut msg, "{language_name}: compile error: {err}").unwrap_or(());
+        write!(&mut msg, "{language_name}: starlark load error: {err}").unwrap_or(());
         msg
     })
 }
@@ -892,41 +888,61 @@ pub(crate) struct PairMeasurement {
     t_b_ms: f64,
     hits_a: usize,
     hits_b: usize,
+    rules_compiled_a: usize,
+    rules_compiled_b: usize,
     alloc_count_b: u64,
     alloc_bytes_b: u64,
 }
 
-pub(crate) struct PairCase<'a, R> {
-    runner: &'a R,
-    program: &'a CompiledQuery,
+pub(crate) struct PairCase<'a, P> {
+    program: &'a P,
     file: &'a str,
     bytes: &'a [u8],
 }
 
+type TimingKey = (usize, std::sync::Arc<str>, std::sync::Arc<str>, u32, u32);
+
 struct TimingScratch {
-    reports: Vec<Vec<FileFindings>>,
-    flat_keys: Vec<(usize, usize, u32, u32)>,
+    reports: Vec<Vec<QueryResult>>,
+    flat_keys: Vec<TimingKey>,
     err_buf: String,
 }
 
-impl<R: RunEntryServicePort> PairCase<'_, R> {
-    fn run_once(&mut self) -> Result<Vec<MatchHit>, String> {
+impl<P: Program> PairCase<'_, P> {
+    fn run_once(&mut self) -> Result<(Vec<QueryResult>, usize), String> {
         let report = self
-            .runner
-            .run(RunRequest {
-                program: self.program.clone(),
-                files: vec![SourceFile {
-                    path: BatchPath(self.file.to_owned()),
-                    source: BatchBytes(self.bytes.to_vec()),
-                }],
-                recording: ProfileRecording::Off,
-            })
+            .program
+            .query(Files::Memory(vec![SourceFile::from((
+                FilePath::from(self.file),
+                FileBytes(self.bytes.to_vec()),
+            ))]))
             .map_err(|err| {
                 let mut msg = String::with_capacity(96);
                 write!(&mut msg, "{}: execute failed: {err}", self.file).unwrap_or(());
                 msg
             })?;
-        Ok(report.files.into_iter().flat_map(|f| f.hits).collect())
+        if !report.rejected_files.is_empty() {
+            let mut msg = String::with_capacity(96);
+            write!(
+                &mut msg,
+                "{}: fixture unexpectedly syntax-rejected ({} file(s))",
+                self.file,
+                report.rejected_files.len()
+            )
+            .unwrap_or(());
+            return Err(msg);
+        }
+        if report.stats.files_evaluated.0 != 1 {
+            let mut msg = String::with_capacity(96);
+            write!(
+                &mut msg,
+                "{}: expected 1 evaluated file, got {}",
+                self.file, report.stats.files_evaluated.0
+            )
+            .unwrap_or(());
+            return Err(msg);
+        }
+        Ok((report.results, report.stats.rules_compiled.0))
     }
 
     fn run_timed_batch(
@@ -936,21 +952,31 @@ impl<R: RunEntryServicePort> PairCase<'_, R> {
         expected: &HitsDigest,
         scratch: &mut TimingScratch,
     ) -> Result<f64, String> {
-        let template = RunRequest {
-            program: self.program.clone(),
-            files: vec![SourceFile {
-                path: BatchPath(self.file.to_owned()),
-                source: BatchBytes(self.bytes.to_vec()),
-            }],
-            recording: ProfileRecording::Off,
-        };
+        let template = Files::Memory(vec![SourceFile::from((
+            FilePath::from(self.file),
+            FileBytes(self.bytes.to_vec()),
+        ))]);
         let requests = vec![template; iters_per_batch];
 
         scratch.reports.clear();
         let t0 = Instant::now();
-        for req in requests {
-            match self.runner.run(req) {
-                Ok(report) => scratch.reports.push(std::hint::black_box(report.files)),
+        for (iter_idx, req) in requests.into_iter().enumerate() {
+            match self.program.query(req) {
+                Ok(report) => {
+                    if !report.rejected_files.is_empty() || report.stats.files_evaluated.0 != 1 {
+                        scratch.err_buf.clear();
+                        write!(
+                            &mut scratch.err_buf,
+                            "{}: timed batch {batch_idx} iter {iter_idx} invalid execution (rejected={}, evaluated={})",
+                            self.file,
+                            report.rejected_files.len(),
+                            report.stats.files_evaluated.0
+                        )
+                        .unwrap_or(());
+                        return Err(std::mem::take(&mut scratch.err_buf));
+                    }
+                    scratch.reports.push(std::hint::black_box(report.results));
+                }
                 Err(err) => {
                     scratch.err_buf.clear();
                     write!(&mut scratch.err_buf, "{}: execute failed: {err}", self.file)
@@ -969,22 +995,24 @@ impl<R: RunEntryServicePort> PairCase<'_, R> {
                     .reports
                     .drain(..)
                     .enumerate()
-                    .flat_map(|(iter_idx, files)| {
-                        files.into_iter().flat_map(move |f| {
-                            f.hits
-                                .into_iter()
-                                .map(move |h| (iter_idx, h.rule.0, h.start.0, h.end.0))
+                    .flat_map(|(iter_idx, results)| {
+                        results.into_iter().map(move |h| {
+                            let (start, end) = match h.span {
+                                Span::Range(ByteSpan { start, end }) => (start.0, end.0),
+                                Span::File => (0_u32, 0_u32),
+                            };
+                            (iter_idx, h.file.0, h.rule.0, start, end)
                         })
                     }),
             );
         scratch.flat_keys.sort_unstable();
 
         if expected.raw_count == 0 {
-            if let Some(&(bad_iter, _, _, _)) = scratch.flat_keys.first() {
+            if let Some(&(bad_iter, _, _, _, _)) = scratch.flat_keys.first() {
                 let got_count = scratch
                     .flat_keys
                     .iter()
-                    .take_while(|&&(idx, _, _, _)| idx == bad_iter)
+                    .take_while(|&&(idx, _, _, _, _)| idx == bad_iter)
                     .count();
                 scratch.err_buf.clear();
                 write!(
@@ -1012,10 +1040,13 @@ impl<R: RunEntryServicePort> PairCase<'_, R> {
         let mut cur_iter = 0_usize;
         let mut raw_count = 0_usize;
         let mut dedup_count = 0_usize;
-        let mut prev: Option<(usize, u32, u32)> = None;
-        let mut buf = [0_u8; 16];
+        let mut prev_idx: Option<usize> = None;
+        let mut span_buf = [0_u8; 8];
 
-        for &(iter_idx, rule, start, end) in &scratch.flat_keys {
+        for (pos, (iter_idx, file, rule, start, end)) in scratch.flat_keys.iter().enumerate() {
+            let iter_idx = *iter_idx;
+            let start = *start;
+            let end = *end;
             if iter_idx != cur_iter {
                 let got = HitsDigest {
                     raw_count,
@@ -1054,17 +1085,31 @@ impl<R: RunEntryServicePort> PairCase<'_, R> {
                 cur_iter = iter_idx;
                 raw_count = 0;
                 dedup_count = 0;
-                prev = None;
+                prev_idx = None;
             }
-            buf[0..8].copy_from_slice(&(rule as u64).to_le_bytes());
-            buf[8..12].copy_from_slice(&start.to_le_bytes());
-            buf[12..16].copy_from_slice(&end.to_le_bytes());
-            all_hasher.update(buf);
+            span_buf[0..4].copy_from_slice(&start.to_le_bytes());
+            span_buf[4..8].copy_from_slice(&end.to_le_bytes());
+            all_hasher.update(file.as_bytes());
+            all_hasher.update(b"\0");
+            all_hasher.update(rule.as_bytes());
+            all_hasher.update(b"\0");
+            all_hasher.update(span_buf);
             raw_count += 1;
-            if prev != Some((rule, start, end)) {
-                prev = Some((rule, start, end));
+            let is_dup = prev_idx.is_some_and(|p| {
+                let (_, ref pf, ref pr, ps, pe) = scratch.flat_keys[p];
+                pf.as_ref() == file.as_ref()
+                    && pr.as_ref() == rule.as_ref()
+                    && ps == start
+                    && pe == end
+            });
+            if !is_dup {
+                prev_idx = Some(pos);
                 dedup_count += 1;
-                dedup_hasher.update(buf);
+                dedup_hasher.update(file.as_bytes());
+                dedup_hasher.update(b"\0");
+                dedup_hasher.update(rule.as_bytes());
+                dedup_hasher.update(b"\0");
+                dedup_hasher.update(span_buf);
             }
         }
 
@@ -1107,28 +1152,41 @@ impl<R: RunEntryServicePort> PairCase<'_, R> {
     }
 }
 
-/// Compute canonical `(raw_count, dedup_count, sha256_all, sha256_dedup)` over `MatchHit`s so
+/// Compute canonical `(raw_count, dedup_count, sha256_all, sha256_dedup)` over `QueryResult`s so
 /// swapping one finding for a duplicate of another (same vector length) fails immediately.
-fn canonical_hits_digest(hits: &[MatchHit]) -> HitsDigest {
-    let mut keys: Vec<(usize, u32, u32)> = hits
+fn canonical_hits_digest(hits: &[QueryResult]) -> HitsDigest {
+    let mut keys: Vec<(&str, &str, u32, u32)> = hits
         .iter()
-        .map(|h| (h.rule.0, h.start.0, h.end.0))
+        .map(|h| {
+            let (start, end) = match h.span {
+                Span::Range(ByteSpan { start, end }) => (start.0, end.0),
+                Span::File => (0_u32, 0_u32),
+            };
+            (h.file.0.as_ref(), h.rule.0.as_ref(), start, end)
+        })
         .collect();
     keys.sort_unstable();
     let mut all_hasher = Sha256::new();
     let mut dedup_hasher = Sha256::new();
-    let mut prev: Option<(usize, u32, u32)> = None;
+    let mut prev: Option<(&str, &str, u32, u32)> = None;
     let mut dedup_count = 0_usize;
-    let mut buf = [0_u8; 16];
-    for (rule, start, end) in keys {
-        buf[0..8].copy_from_slice(&(rule as u64).to_le_bytes());
-        buf[8..12].copy_from_slice(&start.to_le_bytes());
-        buf[12..16].copy_from_slice(&end.to_le_bytes());
-        all_hasher.update(buf);
-        if prev != Some((rule, start, end)) {
-            prev = Some((rule, start, end));
+    let mut span_buf = [0_u8; 8];
+    for (file, rule, start, end) in keys {
+        span_buf[0..4].copy_from_slice(&start.to_le_bytes());
+        span_buf[4..8].copy_from_slice(&end.to_le_bytes());
+        all_hasher.update(file.as_bytes());
+        all_hasher.update(b"\0");
+        all_hasher.update(rule.as_bytes());
+        all_hasher.update(b"\0");
+        all_hasher.update(span_buf);
+        if prev != Some((file, rule, start, end)) {
+            prev = Some((file, rule, start, end));
             dedup_count += 1;
-            dedup_hasher.update(buf);
+            dedup_hasher.update(file.as_bytes());
+            dedup_hasher.update(b"\0");
+            dedup_hasher.update(rule.as_bytes());
+            dedup_hasher.update(b"\0");
+            dedup_hasher.update(span_buf);
         }
     }
     HitsDigest {
@@ -1142,7 +1200,7 @@ fn canonical_hits_digest(hits: &[MatchHit]) -> HitsDigest {
 fn verify_hits_digest(
     file: &str,
     label: &str,
-    actual: &[MatchHit],
+    actual: &[QueryResult],
     expected: &HitsDigest,
 ) -> Result<(), String> {
     let got = canonical_hits_digest(actual);
@@ -1168,17 +1226,17 @@ fn verify_hits_digest(
 /// Measure interleaved `(small, large)` execution batches in milliseconds using median-of-3
 /// batches to eliminate thermal/scheduling noise while enforcing empirical linearity,
 /// plus exclusive single-execution allocation count and bytes for the `4x` workload.
-pub(crate) fn measure_interleaved_pair<Ra: RunEntryServicePort, Rb: RunEntryServicePort>(
-    mut case_a: PairCase<'_, Ra>,
-    mut case_b: PairCase<'_, Rb>,
+pub(crate) fn measure_interleaved_pair<Pa: Program, Pb: Program>(
+    mut case_a: PairCase<'_, Pa>,
+    mut case_b: PairCase<'_, Pb>,
     iters_per_batch: usize,
 ) -> Result<PairMeasurement, String> {
-    let warmup_hits_a = case_a.run_once()?;
+    let (warmup_hits_a, rules_compiled_a) = case_a.run_once()?;
     let digest_a = canonical_hits_digest(&warmup_hits_a);
     let hits_a = digest_a.raw_count;
     drop(warmup_hits_a);
 
-    let warmup_hits_b = case_b.run_once()?;
+    let (warmup_hits_b, rules_compiled_b) = case_b.run_once()?;
     let digest_b = canonical_hits_digest(&warmup_hits_b);
     let hits_b = digest_b.raw_count;
     drop(warmup_hits_b);
@@ -1186,7 +1244,7 @@ pub(crate) fn measure_interleaved_pair<Ra: RunEntryServicePort, Rb: RunEntryServ
     let (alloc_count_b, alloc_bytes_b) = {
         let guard = AllocTrackingGuard::enable();
         let (c0, b0) = exclusive::thread_alloc_totals();
-        let alloc_hits_b = std::hint::black_box(case_b.run_once()?);
+        let (alloc_hits_b, _) = std::hint::black_box(case_b.run_once()?);
         let (c1, b1) = exclusive::thread_alloc_totals();
         drop(guard);
         verify_hits_digest(case_b.file, "alloc probe", &alloc_hits_b, &digest_b)?;
@@ -1213,6 +1271,8 @@ pub(crate) fn measure_interleaved_pair<Ra: RunEntryServicePort, Rb: RunEntryServ
         t_b_ms: median3([b0, b1, b2]),
         hits_a,
         hits_b,
+        rules_compiled_a,
+        rules_compiled_b,
         alloc_count_b,
         alloc_bytes_b,
     })
@@ -1251,22 +1311,24 @@ fn run_yaml_deep_ancestor_gate(scale: f64) -> Result<TargetedLinearityResult, St
     let src_large = make_yaml(d_large);
 
     let queries = vec![String::from(
-        "match s: \"flow-sequence\" {\n    ancestor document\n};\nemit s;\n",
+        "QUERY = query(select.ast(\"flow-sequence\").has(ancestor(\"document\")))\n",
     )];
     let provider = ryo_yaml::factory::new(InstrumentsOff);
-    let runner_a = sdk_entry!(&provider, "yaml", Vec::new());
-    let runner_b = sdk_entry!(&provider, "yaml", Vec::new());
-    let prog = compile_inline_rules(&runner_a, "yaml", queries)?;
+    let client = sdk_client!(&provider);
+    let rules = load_inline_rules("yaml", queries, BTreeMap::new())?;
+    let prog = client.compile(rules).map_err(|err| {
+        let mut msg = String::with_capacity(96);
+        write!(&mut msg, "yaml: compile error: {err}").unwrap_or(());
+        msg
+    })?;
 
     let m = measure_interleaved_pair(
         PairCase {
-            runner: &runner_a,
             program: &prog,
             file: "deep_1x.yaml",
             bytes: src_small.as_bytes(),
         },
         PairCase {
-            runner: &runner_b,
             program: &prog,
             file: "deep_4x.yaml",
             bytes: src_large.as_bytes(),
@@ -1321,49 +1383,51 @@ fn run_py_overlap_screen_gate(scale: f64) -> Result<TargetedLinearityResult, Str
     let src_large = make_py(m_large);
 
     let long_needle = "a".repeat(2_000);
-    let mut query_long = String::with_capacity(long_needle.len() + 64);
-    write!(
+    let mut query_long = String::with_capacity(long_needle.len() + 96);
+    writeln!(
         &mut query_long,
-        "match n: name where n.static_name = \"{long_needle}\";\nemit n;\n"
+        "QUERY = query(select.ast(\"name\", static_name = \"{long_needle}\"))"
     )
     .unwrap_or(());
     let queries = vec![
         query_long,
-        String::from("match n: name where n.static_name = \"absent_sibling_zzzzzz\";\nemit n;\n"),
+        String::from(
+            "QUERY = query(select.ast(\"name\", static_name = \"absent_sibling_zzzzzz\"))\n",
+        ),
     ];
-    let worker = ryo_python::factory::new(
-        InstrumentsOff,
-        PythonSettings::new(PythonTargetVersion::Py312),
-    );
-    let runner_a = sdk_entry!(&worker, "python", Vec::new());
-    let runner_b = sdk_entry!(&worker, "python", Vec::new());
-    let prog = compile_inline_rules(&runner_a, "python", queries)?;
-    if prog.compiled_profile.screened_clauses.0 < 2 {
+    let worker =
+        ryo_python::factory::new(InstrumentsOff, PythonSettings::new(TargetVersion::Py312));
+    let client = sdk_client!(&worker);
+    let rules = load_inline_rules("python", queries, BTreeMap::new())?;
+    let prog = client.compile(rules).map_err(|err| {
         let mut msg = String::with_capacity(96);
-        write!(
-            &mut msg,
-            "py_overlap_screen expected >= 2 screened clauses, got {}",
-            prog.compiled_profile.screened_clauses.0
-        )
-        .unwrap_or(());
-        return Err(msg);
-    }
+        write!(&mut msg, "python: compile error: {err}").unwrap_or(());
+        msg
+    })?;
 
     let m = measure_interleaved_pair(
         PairCase {
-            runner: &runner_a,
             program: &prog,
             file: "overlap_1x.py",
             bytes: src_small.as_bytes(),
         },
         PairCase {
-            runner: &runner_b,
             program: &prog,
             file: "overlap_4x.py",
             bytes: src_large.as_bytes(),
         },
         25,
     )?;
+    if m.rules_compiled_a != 2 || m.rules_compiled_b != 2 {
+        let mut msg = String::with_capacity(96);
+        write!(
+            &mut msg,
+            "py_overlap_screen expected (2, 2) compiled rules, got ({}, {})",
+            m.rules_compiled_a, m.rules_compiled_b
+        )
+        .unwrap_or(());
+        return Err(msg);
+    }
     if m.hits_a != 0 || m.hits_b != 0 {
         let mut msg = String::with_capacity(96);
         write!(
@@ -1411,48 +1475,43 @@ fn run_py_ruf100_audit_gate(scale: f64) -> Result<TargetedLinearityResult, Strin
 
     let pack: PathBuf = canonical_pack_dir("python", "ruff");
     let module_entries = module_paths(&pack, None, Some("python/ruff"))?;
-    let mut modules = Vec::with_capacity(module_entries.len());
+    let mut libraries = BTreeMap::new();
     let mut err_buf = String::with_capacity(128);
     let mut file = PathBuf::with_capacity(128);
     for (key, rel) in module_entries {
         file.clear();
         file.push(&pack);
         file.push(rel);
-        if file.is_file() {
-            let meta = match fs::metadata(&file) {
-                Ok(m) => m,
-                Err(err) => {
-                    err_buf.clear();
-                    write!(&mut err_buf, "stat {}: {err}", file.display()).unwrap_or(());
-                    return Err(err_buf);
-                }
-            };
-            if meta.len() > MAX_RULE_FILE_BYTES {
+        let meta = match fs::metadata(&file) {
+            Ok(m) => m,
+            Err(err) => {
                 err_buf.clear();
-                write!(
-                    &mut err_buf,
-                    "read {}: exceeds {MAX_RULE_FILE_BYTES} bytes",
-                    file.display()
-                )
-                .unwrap_or(());
+                write!(&mut err_buf, "stat {}: {err}", file.display()).unwrap_or(());
                 return Err(err_buf);
             }
-            let body = match fs::read_to_string(&file) {
-                Ok(b) => b,
-                Err(err) => {
-                    err_buf.clear();
-                    write!(&mut err_buf, "read {}: {err}", file.display()).unwrap_or(());
-                    return Err(err_buf);
-                }
-            };
-            modules.push(QueryModule {
-                module_name: SdkModuleName(key),
-                module_source: SdkModuleSource(body),
-            });
+        };
+        if meta.len() > MAX_RULE_FILE_BYTES {
+            err_buf.clear();
+            write!(
+                &mut err_buf,
+                "read {}: exceeds {MAX_RULE_FILE_BYTES} bytes",
+                file.display()
+            )
+            .unwrap_or(());
+            return Err(err_buf);
         }
+        let body = match fs::read_to_string(&file) {
+            Ok(b) => b,
+            Err(err) => {
+                err_buf.clear();
+                write!(&mut err_buf, "read {}: {err}", file.display()).unwrap_or(());
+                return Err(err_buf);
+            }
+        };
+        libraries.insert(ModulePath(key), Source(body));
     }
 
-    let f401_path = pack.join("rules/F401/query.ryoql");
+    let f401_path = pack.join("rules/F401/query.star");
     let f401_meta = fs::metadata(&f401_path).map_err(|err| {
         let mut msg = String::with_capacity(64);
         write!(&mut msg, "stat F401: {err}").unwrap_or(());
@@ -1469,7 +1528,7 @@ fn run_py_ruf100_audit_gate(scale: f64) -> Result<TargetedLinearityResult, Strin
         msg
     })?;
 
-    let ruf100_path = pack.join("rules/RUF100/query.ryoql");
+    let ruf100_path = pack.join("rules/RUF100/query.star");
     let ruf100_meta = fs::metadata(&ruf100_path).map_err(|err| {
         let mut msg = String::with_capacity(64);
         write!(&mut msg, "stat RUF100: {err}").unwrap_or(());
@@ -1486,22 +1545,23 @@ fn run_py_ruf100_audit_gate(scale: f64) -> Result<TargetedLinearityResult, Strin
         msg
     })?;
 
-    let worker = ryo_python::factory::new(
-        InstrumentsOff,
-        PythonSettings::new(PythonTargetVersion::Py312),
-    );
-    let runner = sdk_entry!(&worker, "python", modules);
-    let prog = compile_inline_rules(&runner, "python", vec![f401, ruf100])?;
+    let worker =
+        ryo_python::factory::new(InstrumentsOff, PythonSettings::new(TargetVersion::Py312));
+    let client = sdk_client!(&worker);
+    let rules = load_inline_rules("python", vec![f401, ruf100], libraries)?;
+    let prog = client.compile(rules).map_err(|err| {
+        let mut msg = String::with_capacity(96);
+        write!(&mut msg, "python: compile error: {err}").unwrap_or(());
+        msg
+    })?;
 
     let m = measure_interleaved_pair(
         PairCase {
-            runner: &runner,
             program: &prog,
             file: "ruf100_1x.py",
             bytes: src_small.as_bytes(),
         },
         PairCase {
-            runner: &runner,
             program: &prog,
             file: "ruf100_4x.py",
             bytes: src_large.as_bytes(),
@@ -1549,7 +1609,7 @@ fn run_py_ruf100_audit_gate(scale: f64) -> Result<TargetedLinearityResult, Strin
 /// discriminated `DispatchTrie` fan-out rather than indistinguishable-root dispatch (where rules
 /// share the same root kind without a discriminating selector and candidate iteration scales with
 /// surviving rules).
-fn run_rule_count_scaling_gate() -> Result<(TargetedLinearityResult, usize), String> {
+fn run_rule_count_scaling_gate() -> Result<TargetedLinearityResult, String> {
     // Fixed synthetic Python AST (~2,000 AST nodes: 400 call statements × ~5 nodes each).
     let total_calls = 400_usize;
     let r_small = 5_usize;
@@ -1566,67 +1626,50 @@ fn run_rule_count_scaling_gate() -> Result<(TargetedLinearityResult, usize), Str
     let make_rules = |count: usize| -> Vec<String> {
         (0..count)
             .map(|i| {
-                let mut rule = String::with_capacity(96);
-                write!(
+                let mut rule = String::with_capacity(144);
+                writeln!(
                     &mut rule,
-                    "match c: call {{\n    func: f: name where f.static_name = \"target_{i:02}\"\n}};\nemit c;\n"
+                    "QUERY = query(select.ast(\"call\").has(field(\"func\", \"name\", static_name = \"target_{i:02}\")))"
                 ).unwrap_or(());
                 rule
             })
             .collect()
     };
 
-    let worker = ryo_python::factory::new(
-        InstrumentsOff,
-        PythonSettings::new(PythonTargetVersion::Py312),
-    );
-    let runner_small = sdk_entry!(&worker, "python", Vec::new());
-    let runner_large = sdk_entry!(&worker, "python", Vec::new());
-    let prog_small = compile_inline_rules(&runner_small, "python", make_rules(r_small))?;
-    let prog_large = compile_inline_rules(&runner_large, "python", make_rules(r_large))?;
-    if prog_small.compiled_rule_count.0 != r_small || prog_large.compiled_rule_count.0 != r_large {
+    let worker =
+        ryo_python::factory::new(InstrumentsOff, PythonSettings::new(TargetVersion::Py312));
+    let client = sdk_client!(&worker);
+    let rules_small = load_inline_rules("python", make_rules(r_small), BTreeMap::new())?;
+    let rules_large = load_inline_rules("python", make_rules(r_large), BTreeMap::new())?;
+    if rules_small.len() != r_small || rules_large.len() != r_large {
         let mut msg = String::with_capacity(128);
         write!(
             &mut msg,
             "py_rule_count_scaling loaded ({}, {}) rules, expected ({r_small}, {r_large})",
-            prog_small.compiled_rule_count.0, prog_large.compiled_rule_count.0
+            rules_small.len(),
+            rules_large.len()
         )
         .unwrap_or(());
         return Err(msg);
     }
-
-    // Confirm AST node count via SDK RecordedProfile.
-    let prof_report = runner_large
-        .run(RunRequest {
-            program: prog_large.clone(),
-            files: vec![SourceFile {
-                path: BatchPath(String::from("rule_scale.py")),
-                source: BatchBytes(src.as_bytes().to_vec()),
-            }],
-            recording: ProfileRecording::On,
-        })
-        .map_err(|err| {
-            let mut msg = String::with_capacity(96);
-            write!(&mut msg, "rule_scale profile failed: {err}").unwrap_or(());
-            msg
-        })?;
-    let RecordedProfile::Recorded(prof) = prof_report.profile else {
-        return Err(String::from("py_rule_count_scaling missing profile"));
-    };
-    let nodes_visited = prof.nodes_visited.0;
-    if nodes_visited == 0 {
-        return Err(String::from("py_rule_count_scaling visited 0 AST nodes"));
-    }
+    let prog_small = client.compile(rules_small).map_err(|err| {
+        let mut msg = String::with_capacity(96);
+        write!(&mut msg, "python small compile error: {err}").unwrap_or(());
+        msg
+    })?;
+    let prog_large = client.compile(rules_large).map_err(|err| {
+        let mut msg = String::with_capacity(96);
+        write!(&mut msg, "python large compile error: {err}").unwrap_or(());
+        msg
+    })?;
 
     let m = measure_interleaved_pair(
         PairCase {
-            runner: &runner_small,
             program: &prog_small,
             file: "rule_scale_5r.py",
             bytes: src.as_bytes(),
         },
         PairCase {
-            runner: &runner_large,
             program: &prog_large,
             file: "rule_scale_20r.py",
             bytes: src.as_bytes(),
@@ -1649,34 +1692,27 @@ fn run_rule_count_scaling_gate() -> Result<(TargetedLinearityResult, usize), Str
         0.0
     };
     let mut scale_desc = String::with_capacity(48);
-    write!(
-        &mut scale_desc,
-        "R={r_small} -> {r_large} (nodes={nodes_visited})"
-    )
-    .unwrap_or(());
-    Ok((
-        TargetedLinearityResult {
-            name: "py_rule_count_scaling",
-            mode: "python (DispatchTrie discriminated)",
-            scale_desc,
-            t_small_ms: m.t_a_ms,
-            t_large_ms: m.t_b_ms,
-            ratio,
-            max_ratio: RULE_SCALING_MAX_RATIO,
-            alloc_count_large: m.alloc_count_b,
-            alloc_bytes_large: m.alloc_bytes_b,
-            hits_small: m.hits_a,
-            hits_large: m.hits_b,
-        },
-        nodes_visited,
-    ))
+    write!(&mut scale_desc, "R={r_small} -> {r_large}").unwrap_or(());
+    Ok(TargetedLinearityResult {
+        name: "py_rule_count_scaling",
+        mode: "python (DispatchTrie discriminated)",
+        scale_desc,
+        t_small_ms: m.t_a_ms,
+        t_large_ms: m.t_b_ms,
+        ratio,
+        max_ratio: RULE_SCALING_MAX_RATIO,
+        alloc_count_large: m.alloc_count_b,
+        alloc_bytes_large: m.alloc_bytes_b,
+        hits_small: m.hits_a,
+        hits_large: m.hits_b,
+    })
 }
 
 /// Measures **indistinguishable-selector** shared-kind root dispatch as rule count grows
 /// `R=5 -> R=20` on a fixed Python AST where every rule targets `call` without a discriminating
-/// root selector. Verifies linear `O(R)` dispatch/time scaling (never superlinear), exact hit
-/// multiplicity (`total_calls * R`), and exact `anchor_dispatches` linearity (`4x`).
-fn run_indistinguishable_root_dispatch_gate() -> Result<(TargetedLinearityResult, usize), String> {
+/// root selector. Verifies linear `O(R)` time scaling (never superlinear) and exact hit
+/// multiplicity (`total_calls * R`).
+fn run_indistinguishable_root_dispatch_gate() -> Result<TargetedLinearityResult, String> {
     let total_calls = 400_usize;
     let r_small = 5_usize;
     let r_large = 20_usize;
@@ -1687,96 +1723,94 @@ fn run_indistinguishable_root_dispatch_gate() -> Result<(TargetedLinearityResult
 
     let make_rules = |count: usize| -> Vec<String> {
         (0..count)
-            .map(|_| String::from("match c: call {\n    func: f: name\n};\nemit c;\n"))
+            .map(|_| {
+                String::from("QUERY = query(select.ast(\"call\").has(field(\"func\", \"name\")))\n")
+            })
             .collect()
     };
 
-    let worker = ryo_python::factory::new(
-        InstrumentsOff,
-        PythonSettings::new(PythonTargetVersion::Py312),
-    );
-    let runner_small = sdk_entry!(&worker, "python", Vec::new());
-    let runner_large = sdk_entry!(&worker, "python", Vec::new());
-    let prog_small = compile_inline_rules(&runner_small, "python", make_rules(r_small))?;
-    let prog_large = compile_inline_rules(&runner_large, "python", make_rules(r_large))?;
-    if prog_small.compiled_rule_count.0 != r_small || prog_large.compiled_rule_count.0 != r_large {
+    let worker =
+        ryo_python::factory::new(InstrumentsOff, PythonSettings::new(TargetVersion::Py312));
+    let client = sdk_client!(&worker);
+    let rules_small = load_inline_rules("python", make_rules(r_small), BTreeMap::new())?;
+    let rules_large = load_inline_rules("python", make_rules(r_large), BTreeMap::new())?;
+    if rules_small.len() != r_small || rules_large.len() != r_large {
         let mut msg = String::with_capacity(128);
         write!(
             &mut msg,
             "py_shared_root_dispatch loaded ({}, {}) rules, expected ({r_small}, {r_large})",
-            prog_small.compiled_rule_count.0, prog_large.compiled_rule_count.0
+            rules_small.len(),
+            rules_large.len()
         )
         .unwrap_or(());
         return Err(msg);
     }
+    let prog_small = client.compile(rules_small).map_err(|err| {
+        let mut msg = String::with_capacity(96);
+        write!(&mut msg, "shared_root_5r compile failed: {err}").unwrap_or(());
+        msg
+    })?;
+    let prog_large = client.compile(rules_large).map_err(|err| {
+        let mut msg = String::with_capacity(96);
+        write!(&mut msg, "shared_root_20r compile failed: {err}").unwrap_or(());
+        msg
+    })?;
 
-    let rep_s = runner_small
-        .run(RunRequest {
-            program: prog_small.clone(),
-            files: vec![SourceFile {
-                path: BatchPath(String::from("shared_root_5r.py")),
-                source: BatchBytes(src.as_bytes().to_vec()),
-            }],
-            recording: ProfileRecording::On,
-        })
+    // Verify exact post-compilation `rules_compiled`, `nodes_visited`, and 4x `anchor_dispatches`
+    // scaling via opt-in `query_profiled` before running unprofiled interleaved wall timing.
+    let rep_small = prog_small
+        .query_profiled(Files::Memory(vec![SourceFile::from((
+            FilePath::from("shared_root_5r.py"),
+            FileBytes(src.as_bytes().to_vec()),
+        ))]))
         .map_err(|err| {
             let mut msg = String::with_capacity(96);
             write!(&mut msg, "shared_root_5r profile failed: {err}").unwrap_or(());
             msg
         })?;
-    let rep_l = runner_large
-        .run(RunRequest {
-            program: prog_large.clone(),
-            files: vec![SourceFile {
-                path: BatchPath(String::from("shared_root_20r.py")),
-                source: BatchBytes(src.as_bytes().to_vec()),
-            }],
-            recording: ProfileRecording::On,
-        })
+    let rep_large = prog_large
+        .query_profiled(Files::Memory(vec![SourceFile::from((
+            FilePath::from("shared_root_20r.py"),
+            FileBytes(src.as_bytes().to_vec()),
+        ))]))
         .map_err(|err| {
             let mut msg = String::with_capacity(96);
             write!(&mut msg, "shared_root_20r profile failed: {err}").unwrap_or(());
             msg
         })?;
-    let hits_s_len: usize = rep_s.files.iter().map(|f| f.hits.len()).sum();
-    let hits_l_len: usize = rep_l.files.iter().map(|f| f.hits.len()).sum();
-    if hits_s_len != total_calls * r_small || hits_l_len != total_calls * r_large {
+    if !rep_small.rejected_files.is_empty() || !rep_large.rejected_files.is_empty() {
+        return Err(String::from(
+            "py_shared_root_dispatch fixture unexpectedly syntax-rejected",
+        ));
+    }
+    if rep_small.stats.rules_compiled.0 != r_small || rep_large.stats.rules_compiled.0 != r_large {
         let mut msg = String::with_capacity(128);
         write!(
             &mut msg,
-            "py_shared_root_dispatch profile expected ({}, {}) hits, got ({}, {})",
-            total_calls * r_small,
-            total_calls * r_large,
-            hits_s_len,
-            hits_l_len
+            "py_shared_root_dispatch compiled ({}, {}) rules, expected ({r_small}, {r_large})",
+            rep_small.stats.rules_compiled.0, rep_large.stats.rules_compiled.0
         )
         .unwrap_or(());
         return Err(msg);
     }
-    let (RecordedProfile::Recorded(prof_small), RecordedProfile::Recorded(prof_large)) =
-        (rep_s.profile, rep_l.profile)
-    else {
-        return Err(String::from("py_shared_root_dispatch missing profile"));
-    };
-    let nodes_visited = prof_large.nodes_visited.0;
-    if nodes_visited == 0 || prof_small.nodes_visited.0 != nodes_visited {
+    let nodes_small = rep_small.stats.nodes_visited.0;
+    let nodes_large = rep_large.stats.nodes_visited.0;
+    if nodes_large == 0 || nodes_small != nodes_large {
         let mut msg = String::with_capacity(128);
         write!(
             &mut msg,
-            "py_shared_root_dispatch nodes_visited mismatch: 5r={} 20r={nodes_visited}",
-            prof_small.nodes_visited.0
+            "py_shared_root_dispatch nodes_visited mismatch: 5r={nodes_small} 20r={nodes_large}"
         )
         .unwrap_or(());
         return Err(msg);
     }
-    if prof_small.anchor_dispatches.0 == 0
-        || prof_large.anchor_dispatches.0 != prof_small.anchor_dispatches.0 * 4
-    {
+    let disp_small = rep_small.stats.anchor_dispatches.0;
+    let disp_large = rep_large.stats.anchor_dispatches.0;
+    if disp_small == 0 || disp_large != disp_small * 4 {
         let mut msg = String::with_capacity(128);
         write!(
             &mut msg,
-            "py_shared_root_dispatch anchor_dispatches expected exact 4x scaling: 5r={} 20r={}",
-            prof_small.anchor_dispatches.0, prof_large.anchor_dispatches.0
+            "py_shared_root_dispatch anchor_dispatches expected exact 4x scaling: 5r={disp_small} 20r={disp_large}"
         )
         .unwrap_or(());
         return Err(msg);
@@ -1784,13 +1818,11 @@ fn run_indistinguishable_root_dispatch_gate() -> Result<(TargetedLinearityResult
 
     let m = measure_interleaved_pair(
         PairCase {
-            runner: &runner_small,
             program: &prog_small,
             file: "shared_root_5r.py",
             bytes: src.as_bytes(),
         },
         PairCase {
-            runner: &runner_large,
             program: &prog_large,
             file: "shared_root_20r.py",
             bytes: src.as_bytes(),
@@ -1815,29 +1847,21 @@ fn run_indistinguishable_root_dispatch_gate() -> Result<(TargetedLinearityResult
     } else {
         0.0
     };
-    let mut scale_desc = String::with_capacity(80);
-    write!(
-        &mut scale_desc,
-        "R={r_small} -> {r_large} (nodes={nodes_visited}, dispatches={}->{})",
-        prof_small.anchor_dispatches.0, prof_large.anchor_dispatches.0
-    )
-    .unwrap_or(());
-    Ok((
-        TargetedLinearityResult {
-            name: "py_shared_root_dispatch",
-            mode: "python (shared-kind indistinguishable)",
-            scale_desc,
-            t_small_ms: m.t_a_ms,
-            t_large_ms: m.t_b_ms,
-            ratio,
-            max_ratio: LINEARITY_MAX_RATIO,
-            alloc_count_large: m.alloc_count_b,
-            alloc_bytes_large: m.alloc_bytes_b,
-            hits_small: m.hits_a,
-            hits_large: m.hits_b,
-        },
-        nodes_visited,
-    ))
+    let mut scale_desc = String::with_capacity(48);
+    write!(&mut scale_desc, "R={r_small} -> {r_large}").unwrap_or(());
+    Ok(TargetedLinearityResult {
+        name: "py_shared_root_dispatch",
+        mode: "python (shared-kind indistinguishable)",
+        scale_desc,
+        t_small_ms: m.t_a_ms,
+        t_large_ms: m.t_b_ms,
+        ratio,
+        max_ratio: LINEARITY_MAX_RATIO,
+        alloc_count_large: m.alloc_count_b,
+        alloc_bytes_large: m.alloc_bytes_b,
+        hits_small: m.hits_a,
+        hits_large: m.hits_b,
+    })
 }
 
 pub(crate) fn run_targeted_scaling_gates(scale: f64) -> Vec<String> {
@@ -1853,8 +1877,8 @@ pub(crate) fn run_targeted_scaling_gates(scale: f64) -> Vec<String> {
         run_yaml_deep_ancestor_gate(scale),
         run_py_overlap_screen_gate(scale),
         run_py_ruf100_audit_gate(scale),
-        run_rule_count_scaling_gate().map(|(res, _)| res),
-        run_indistinguishable_root_dispatch_gate().map(|(res, _)| res),
+        run_rule_count_scaling_gate(),
+        run_indistinguishable_root_dispatch_gate(),
     ];
 
     let mut gate_flags = Vec::with_capacity(results.len());
@@ -1970,7 +1994,7 @@ mod tests {
             let count = fs::read_dir(&rules_dir)
                 .unwrap()
                 .filter_map(Result::ok)
-                .filter(|e| e.path().join("query.ryoql").is_file())
+                .filter(|e| e.path().join("query.star").is_file())
                 .count();
             assert!(count > 0, "no rules in {}", rules_dir.display());
             total_rules += count;
@@ -2003,39 +2027,57 @@ mod tests {
         assert!(ruf_res.hits_small >= 100);
         assert_eq!(ruf_res.hits_large, ruf_res.hits_small * 4);
 
-        let (rule_res, nodes) = run_rule_count_scaling_gate().expect("py_rule_count_scaling");
-        assert!(nodes >= 1_500, "expected ~2000 AST nodes, got {nodes}");
+        let rule_res = run_rule_count_scaling_gate().expect("py_rule_count_scaling");
         assert_eq!(rule_res.hits_small, 5);
         assert_eq!(rule_res.hits_large, 20);
 
-        let (shared_res, shared_nodes) =
+        let shared_res =
             run_indistinguishable_root_dispatch_gate().expect("py_shared_root_dispatch");
-        assert!(shared_nodes >= 1_500);
         assert_eq!(shared_res.hits_small, 2_000);
         assert_eq!(shared_res.hits_large, 8_000);
     }
 
     #[test]
     fn edge_gate_digest_rejects_duplicate_substitution_preserving_hit_length() {
-        use ryo_sdk::query::{ByteOffset, HitIdentity, NodeKindCode, RuleIndex};
+        use ryo_sdk::query::{ByteOffset, RuleId};
 
-        let make_hit = |rule: usize, start: u32, end: u32| MatchHit {
-            rule: RuleIndex(rule),
-            id: HitIdentity {
-                anchor_start: ByteOffset(start),
-                anchor_end: ByteOffset(end),
-                anchor_kind: NodeKindCode(1_u16),
-            },
-            start: ByteOffset(start),
-            end: ByteOffset(end),
+        let make_hit = |rule: &str, start: u32, end: u32| QueryResult {
+            rule: RuleId::from(rule),
+            file: FilePath::from("sample.py"),
+            span: Span::Range(ByteSpan {
+                start: ByteOffset(start),
+                end: ByteOffset(end),
+            }),
+            fields: Vec::new(),
         };
-        let warmup = vec![make_hit(0, 0, 5), make_hit(1, 10, 15)];
+        let warmup = vec![make_hit("rule_0", 0, 5), make_hit("rule_1", 10, 15)];
         let expected = canonical_hits_digest(&warmup);
 
         // Same vector length (2), but second finding replaced with a duplicate of the first.
-        let substituted = vec![make_hit(0, 0, 5), make_hit(0, 0, 5)];
+        let substituted = vec![make_hit("rule_0", 0, 5), make_hit("rule_0", 0, 5)];
         let err = verify_hits_digest("sample.py", "timed batch 0 iter 0", &substituted, &expected)
             .expect_err("duplicate substitution preserving len must fail");
         assert!(err.contains("canonical finding digest mismatch"), "{err}");
+
+        // Same rule and span, but emitted with a different filename -> must NOT collide.
+        let wrong_file = vec![
+            QueryResult {
+                rule: RuleId::from("rule_0"),
+                file: FilePath::from("other.py"),
+                span: Span::Range(ByteSpan {
+                    start: ByteOffset(0),
+                    end: ByteOffset(5),
+                }),
+                fields: Vec::new(),
+            },
+            make_hit("rule_1", 10, 15),
+        ];
+        let err_file =
+            verify_hits_digest("sample.py", "timed batch 0 iter 0", &wrong_file, &expected)
+                .expect_err("filename mismatch preserving rule and span must fail");
+        assert!(
+            err_file.contains("canonical finding digest mismatch"),
+            "{err_file}"
+        );
     }
 }

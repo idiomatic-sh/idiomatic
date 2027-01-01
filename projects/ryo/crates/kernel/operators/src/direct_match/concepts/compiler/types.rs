@@ -15,29 +15,57 @@ use crate::direct_match::concepts::compiler_trie::schema::{
     BuiltTries, FieldBindNode, LeafBindingRecord,
 };
 use crate::direct_match::concepts::program_ir::schema::{
-    AncCountQuery, CompiledEdge, CompiledShape, MaxByteOffset,
+    AncCountQuery, CompiledEdge, CompiledShape, MaxByteOffset, RegexPatternKey,
 };
 use crate::direct_match::concepts::screen_ir::schema::{RegexScreenEntry, ScreenId};
 use crate::direct_match::concepts::vm_fused::schema::{ExcludeGroupSlot, PrefixByte, TrieNodeIdx};
 use crate::direct_match::concepts::vm_ir::schema::{
-    ClauseFastGate, ClauseId, EdgeId, RequiredAdjacentToken, TrieId,
+    ClauseFastGate, ClauseId, CompiledNeedle, CompiledRegex, EdgeId, RequiredAdjacentToken, TrieId,
 };
 use crate::direct_match::concepts::vm_ops::schema::VmTupleCol;
+use crate::direct_match::concepts::vm_search::schema::CompiledByteRegex;
 use crate::direct_match::concepts::vm_trie::schema::{ClauseSet, TrieNode};
 use crate::direct_match::schema::{
     ClauseOwner, CompiledClause, CompiledCondition, CompiledOrGroup, ProgramProfile, RuleOrdinal,
 };
+use regex_syntax::hir::literal::Seq;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Count, Flag, KindBits};
-use ryo_plan::pattern_plan::types::{MatchValue, PlanProfile, Series};
+use ryo_plan::pattern_plan::types::{MatchValue, Series};
 use ryo_relations::description::types::{EscapeIntroducers, ProviderCapabilities};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Monotonic pack-wide edge identifier allocator shared across primary and dedicated token-VM compilation.
+/// Pack-local cache deduplicating compiled byte and specialized regexes across clauses.
+pub(super) struct PackRegexCache {
+    /// Cached lowered `CompiledRegex` keyed by exact pattern source.
+    pub(super) compiled: FxHashMap<RegexPatternKey, CompiledRegex>,
+    /// Cached raw `CompiledByteRegex` keyed by exact pattern source (`O(1)` `Arc` clone).
+    pub(super) raw: FxHashMap<RegexPatternKey, CompiledByteRegex>,
+}
+
+/// Cohesive mutable accumulator for compiling whole-file regex screens with pack cache reuse.
+pub(super) struct RegexScreenCompileBuf<'a> {
+    /// Accumulated case-insensitive ASCII words referenced by `RegexScreenEntry::CiAscii*`.
+    pub(super) ci_words: &'a mut Vec<ByteBox>,
+    /// Pack-local compiled regex deduplication cache.
+    pub(super) cache: &'a mut PackRegexCache,
+}
+
+/// Cohesive mutable inputs for pack-level regex screen compilation and unscreened-pack pruning.
+pub(super) struct PackPruneMut<'a> {
+    /// Draft clauses whose redundant screens may be pruned.
+    pub(super) drafts: &'a mut [DraftClause],
+    /// Pack-local compiled regex deduplication cache.
+    pub(super) regex_cache: &'a mut PackRegexCache,
+}
+
+/// Monotonic pack-wide edge identifier allocator and shared regex cache across compilation lanes.
 pub(super) struct PackIdAllocator {
     /// Next non-zero pack-wide edge identifier to dispense.
     pub(super) next_edge: EdgeId,
+    /// Pack-wide compiled regex deduplication cache shared across primary and token lanes.
+    pub(super) regex_cache: PackRegexCache,
 }
 
 /// Cohesive mutable compilation environment bundling pack interning state and shared edge ID allocator.
@@ -175,12 +203,16 @@ pub(super) struct OwnerDepCollector<'a> {
     pub(super) mask: OwnerSlotMask,
 }
 
-/// Per-rule profile accumulator tracking rule-level cost counters and unscreened/CFG presence.
+/// Per-rule profile flags tracking which rule ordinals carry unscreened, token-root, unkeyed-sibling, descendant, or CFG clauses.
 pub(super) struct RuleProfileTrack {
-    /// Static cost profile for this rule.
-    pub(super) profile: PlanProfile,
     /// Raised if at least one clause in this rule has no pre-parse or file screens.
     pub(super) unscreened: Flag,
+    /// Raised if at least one clause in this rule is anchored on a non-node root.
+    pub(super) token_root: Flag,
+    /// Raised if at least one clause in this rule contains an unkeyed range-sibling edge.
+    pub(super) unkeyed_sibling: Flag,
+    /// Raised if at least one clause in this rule contains a descendant edge.
+    pub(super) descendant: Flag,
     /// Raised if at least one clause in this rule requires CFG analysis.
     pub(super) cfg: Flag,
 }
@@ -265,6 +297,8 @@ pub(super) struct ConditionSemanticAcc {
 pub(super) struct ClauseConditionCompiler<'a> {
     /// Pack-wide interning and capability state.
     pub(super) pack: &'a mut PackState,
+    /// Pack-wide compiled regex deduplication cache.
+    pub(super) regex_cache: &'a mut PackRegexCache,
     /// Per-clause literal screen groups buffer.
     pub(super) literal_groups: &'a mut Vec<Box<[ScreenId]>>,
     /// First DFS pre-order capability domain per bound slot.
@@ -523,4 +557,20 @@ pub(super) struct PrefixBuildNode {
 pub(super) struct PrefixTrieBuilder {
     /// Builder nodes allocated sequentially starting from root `0`.
     pub(super) nodes: Vec<PrefixBuildNode>,
+}
+
+/// Selected non-empty required needle group candidate during fused dispatch synthesis.
+pub(super) enum ChosenNeedles<'a> {
+    /// No eligible empty-free needle group found yet.
+    Absent,
+    /// Selected empty-free needle alternatives.
+    Chosen(&'a [CompiledNeedle]),
+}
+
+/// Active HIR literal extraction sequence state in `extract_hir_needles`.
+pub(super) enum ActiveHirSeq {
+    /// Ready to advance to the next HIR concatenation part.
+    Idle,
+    /// Draining extracted literals from an active `Seq`.
+    Active(Seq),
 }

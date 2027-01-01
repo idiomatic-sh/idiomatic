@@ -44,8 +44,8 @@ use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, MatchCondition, MatchElement, MatchProperty,
     MatchValue, Navigation, Seal, StructuralEdge, StructuralFactValue, StructuralTest,
 };
-use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
+use ryo_relations::description::types::WordText;
+use ryo_relations::table::types::Count;
 
 /// Provider exposing `BindingDeclaration` items, `StaticName`, and `NumericExact` for R2-P0-05/06 tests.
 struct SemanticEdgeCaseProvider {

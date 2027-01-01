@@ -18,7 +18,7 @@ name = "ryo_json"
 [dependencies]
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.5.0" }
 ryo_parser = { package = "idiomatic-sh-ryo-parser", path = "../../../parsers/interface", version = "0.5.0" }
-ryo_parser_json = { package = "idiomatic-sh-ryo-parser-json", path = "../../../parsers/grammars/json", version = "0.5.0" }
+ryo_parser_json = { package = "idiomatic-sh-ryo-parser-json", path = "../../../parsers/adapters/json", version = "0.5.0" }
 strum.workspace = true
 jsonc-parser = "=0.34.0"
 

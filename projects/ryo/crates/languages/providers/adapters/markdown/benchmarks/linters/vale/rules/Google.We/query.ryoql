@@ -1,3 +1,0 @@
-match t: token "text-span"
-    where t.capture = "((?i)\b(?:we'(?:ve|re)|we|ours?|us|let's)\b)";
-emit t suppress comments("Google.We") from "markdown/vale/directives";

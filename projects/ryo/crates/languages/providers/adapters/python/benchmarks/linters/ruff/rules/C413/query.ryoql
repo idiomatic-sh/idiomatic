@@ -1,6 +1,0 @@
-match call {
-    not exists after _,
-    func: sf: name | attribute,
-    parent element "call-arguments" { parent c: call { func: f: name | attribute } }
-} where f.qualified_name in ["builtins.list", "builtins.reversed"] and sf.qualified_name = "builtins.sorted";
-emit c suppress comments("C413") from "python/ruff/noqa-directives";

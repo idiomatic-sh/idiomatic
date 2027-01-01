@@ -1,2 +1,0 @@
-match a: assert { test: tuple { elts: _ } };
-emit a suppress comments("F631") from "python/ruff/noqa-directives";

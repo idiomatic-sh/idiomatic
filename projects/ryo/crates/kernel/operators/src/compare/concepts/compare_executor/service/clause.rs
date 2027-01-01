@@ -1,9 +1,9 @@
 //! Single-clause Stage-2 execution coordinator.
 
-use super::super::super::super::errors::CompareExecError;
-use super::super::super::super::schema::CompareRow;
+use super::super::super::super::errors::ExecError;
+use super::super::super::super::schema::EvalRow;
 use super::super::super::ir::schema::{
-    BindingIndex, ColumnIndex, CompiledCompareClause, ProbeCount,
+    BindingIndex, ColumnIndex, CompiledCompareClause, CompiledCycleSpec, ProbeCount,
 };
 use super::super::types::{
     BoundRow, BuiltSubquery, ClauseIndexes, JoinBudget, ProgramExecState, SccCacheKey,
@@ -18,11 +18,11 @@ impl JoinBudget {
         &mut self,
         clause: &'p CompiledCompareClause,
         indexes: &'p ClauseIndexes<'a, 'p>,
-    ) -> Result<Vec<Vec<BoundRow<'a>>>, CompareExecError> {
+    ) -> Result<Vec<Vec<BoundRow<'a>>>, ExecError> {
         let binding_count = usize::from(clause.binding_count);
         let seed_idx = BindingIndex(usize::from(clause.seed_binding));
         let seed_table = ctx::lookup_table(indexes.ctx, clause.seed_relation)?;
-        let mut seen_seeds: FxHashSet<&CompareRow> = FxHashSet::with_hasher(FxBuildHasher);
+        let mut seen_seeds: FxHashSet<&EvalRow> = FxHashSet::with_hasher(FxBuildHasher);
         let mut surviving: Vec<Vec<BoundRow<'a>>> = Vec::with_capacity(seed_table.rows.len());
         for row in &seed_table.rows {
             if !seen_seeds.insert(row) {
@@ -52,16 +52,40 @@ impl JoinBudget {
 pub(super) fn execute_clause(
     clause: &CompiledCompareClause,
     state: &mut ProgramExecState<'_>,
-) -> Result<(), CompareExecError> {
+) -> Result<(), ExecError> {
     for cycle_spec in &clause.cycles {
-        ctx::ensure_scc(
-            &mut state.ctx,
-            SccCacheKey {
-                edge_relation: cycle_spec.edge_relation,
-                src_column: ColumnIndex(usize::from(cycle_spec.src_column)),
-                dst_column: ColumnIndex(usize::from(cycle_spec.dst_column)),
-            },
-        )?;
+        match cycle_spec {
+            CompiledCycleSpec::Cyclic {
+                edge_relation,
+                src_column,
+                dst_column,
+                ..
+            } => {
+                ctx::ensure_scc(
+                    &mut state.ctx,
+                    SccCacheKey {
+                        edge_relation: *edge_relation,
+                        src_column: ColumnIndex(usize::from(*src_column)),
+                        dst_column: ColumnIndex(usize::from(*dst_column)),
+                    },
+                )?;
+            }
+            CompiledCycleSpec::ReachableCount {
+                edge_relation,
+                src_column,
+                dst_column,
+                ..
+            } => {
+                ctx::ensure_reachability(
+                    &mut state.ctx,
+                    SccCacheKey {
+                        edge_relation: *edge_relation,
+                        src_column: ColumnIndex(usize::from(*src_column)),
+                        dst_column: ColumnIndex(usize::from(*dst_column)),
+                    },
+                )?;
+            }
+        }
     }
     let mut clause_budget = ctx::fresh_join_budget();
     let mut built_subqueries: Vec<BuiltSubquery<'_>> = Vec::with_capacity(clause.subqueries.len());

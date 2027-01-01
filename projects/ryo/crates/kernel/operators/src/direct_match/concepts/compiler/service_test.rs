@@ -1,4 +1,4 @@
-//! Unit proofs for `CompilerService` lowering, pushdown, and static `EXPLAIN` profiling.
+//! Unit proofs for `CompilerService` lowering, pushdown, and static cost profiling.
 
 use super::factory;
 use super::interface::CompilerServicePort;
@@ -9,35 +9,42 @@ use crate::direct_match::concepts::compiler_trie::constants::NO_FIELD_BIND;
 use crate::direct_match::concepts::compiler_trie::schema::FieldBindNode;
 use crate::direct_match::concepts::compiler_trie::types::{FieldBindIdx, TrailSlot, TrieArenaIdx};
 use crate::direct_match::concepts::compiler_vm::schema::{LeafOverrideEntry, PreparedLeafPatch};
+use crate::direct_match::concepts::evaluator::factory as eval_factory;
+use crate::direct_match::concepts::flow_reachability::factory as flow_factory;
+use crate::direct_match::concepts::program_ir::schema::DirectoryGate;
+use crate::direct_match::concepts::screen_ir::schema::LiteralScreen;
+use crate::direct_match::concepts::screener::factory as screener_factory;
+use crate::direct_match::concepts::screener::interface::ScreenerServicePort as _;
 use crate::direct_match::concepts::vm_ir::schema::{
-    CLAUSE_FAST_GATE_EMPTY, ClauseId, CompiledNeedle, EdgeId,
+    CLAUSE_FAST_GATE_EMPTY, ClauseId, CompiledNeedle, EdgeId, SourceBytes,
 };
 use crate::direct_match::concepts::vm_ops::schema::VmOp;
 use crate::direct_match::concepts::vm_search::schema::{
-    BoundedRegexPattern, BoundedRegexPatterns, ByteNeedles, RegexPattern, SearchBuildError,
-    SingleNeedleBytes,
+    BoundedRegexPattern, BoundedRegexPatterns, ByteNeedles, SearchBuildError, SingleNeedleBytes,
+    UnboundedRegexPattern,
 };
 use crate::direct_match::concepts::vm_trie::schema::{
     ClauseSet, LeafOverride, MultiLeafData, SplitKey, TrieNode,
 };
 use crate::direct_match::errors::DirectCompileError;
 use instrumentation::Off;
-use ryo_language::{FieldCode, KindBits, SyntaxProperty};
+use ryo_language::{FieldCode, Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause,
     MatchCondition, MatchElement, MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation,
     Seal, StructuralEdge, StructuralFactValue, StructuralMatch, StructuralTest,
 };
+use ryo_relations::description::types::WordText;
 use ryo_relations::description::types::{
     BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
-use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 mod capabilities;
 mod exec_parity;
+mod screen_equiv;
 mod trie_and_screening;
 mod verify;
 
@@ -483,11 +490,11 @@ fn r2_23_compiled_multi_needle_requires_teddy_and_refuses_without_fallback() {
         .expect("CI automaton builds");
     assert!(ci.0.is_match(b"xx abcdef yy"));
 
-    let byte_re = super::service::build_byte_regex_for_test(RegexPattern("^foo_[0-9]+$"))
+    let byte_re = super::service::build_byte_regex_for_test(UnboundedRegexPattern("^foo_[0-9]+$"))
         .expect("valid byte regex");
     assert!(byte_re.0.is_match(b"foo_42"));
     assert_eq!(
-        super::service::build_byte_regex_for_test(RegexPattern("[unclosed")).unwrap_err(),
+        super::service::build_byte_regex_for_test(UnboundedRegexPattern("[unclosed")).unwrap_err(),
         SearchBuildError::Regex
     );
 
@@ -759,6 +766,107 @@ fn r9_p0_4_fused_dispatch_refuses_missing_gate() -> Result<(), DirectCompileErro
     assert_eq!(
         super::service::build_line_dispatch_for_test(&prog.body.clauses, &[], &[ClauseId(0)]).err(),
         Some(DirectCompileError::InvalidCapture)
+    );
+    Ok(())
+}
+
+#[test]
+fn screened_emit_with_unscreened_exclude_preserves_stage0_skipping_and_dir_gate()
+-> Result<(), DirectCompileError> {
+    let compiler = factory::new(Off);
+
+    // Emit arm screened by EndsWith("dataclass") + unscreened Exclude arm (no literals).
+    let emit_clause = MatchClause {
+        root: node_shape(
+            1,
+            vec![StructuralTest::EndsWith(WordText::from("dataclass"))],
+            Vec::new(),
+            CaptureMode::Project,
+        ),
+        extent: MatchExtent::Single,
+        conditions: Vec::new(),
+        or_groups: Vec::new(),
+        suppression: EmissionPolicy::Unconditional,
+    };
+    let exclude_clause = MatchClause {
+        root: node_shape(1, Vec::new(), Vec::new(), CaptureMode::Project),
+        extent: MatchExtent::Exclude(Count(0)),
+        conditions: Vec::new(),
+        or_groups: Vec::new(),
+        suppression: EmissionPolicy::Unconditional,
+    };
+    let plan = MatchPlan {
+        first: emit_clause,
+        alternatives: vec![exclude_clause],
+    };
+
+    let prog = compiler.compile_with_capabilities(&[], verbatim_caps(), &[plan])?;
+    assert_eq!(
+        prog.body.base_admit.any_unscreened,
+        Flag::Lowered,
+        "unscreened exclude arm must not disable pack-level Stage-0 screening"
+    );
+    assert!(
+        matches!(prog.body.literal_screen, LiteralScreen::Automaton { .. }),
+        "emit literal screen must not be pruned by unscreened exclude arm"
+    );
+
+    let screener = screener_factory::new(eval_factory::new(flow_factory::new(Off), Off), Off);
+    let mut scratch = screener.new_scratch();
+    assert_eq!(
+        screener.screen_file(
+            &mut scratch,
+            &prog,
+            "src/plain.py".into(),
+            SourceBytes(b"def hello():\n    return 42\n"),
+        ),
+        Flag::Lowered,
+        "Stage-0 screener must skip non-matching files before parsing"
+    );
+    assert_eq!(
+        screener.screen_file(
+            &mut scratch,
+            &prog,
+            "src/model.py".into(),
+            SourceBytes(b"@dataclass\nclass Point:\n    x: int\n"),
+        ),
+        Flag::Raised,
+        "Stage-0 screener must admit files matching the emit literal"
+    );
+
+    // Emit arm with directory prefix guard + unguarded Exclude arm preserves DirectoryGate::Prefixes.
+    let dir_emit = MatchClause {
+        root: node_shape(1, Vec::new(), Vec::new(), CaptureMode::Project),
+        extent: MatchExtent::Single,
+        conditions: vec![MatchCondition {
+            left: MatchValue::Read(Count(0), MatchProperty::File),
+            comparison: Comparison::Glob,
+            right: MatchValue::Bytes(WordText::from("src/models/*.py")),
+        }],
+        or_groups: Vec::new(),
+        suppression: EmissionPolicy::Unconditional,
+    };
+    let dir_exclude = MatchClause {
+        root: node_shape(1, Vec::new(), Vec::new(), CaptureMode::Project),
+        extent: MatchExtent::Exclude(Count(0)),
+        conditions: Vec::new(),
+        or_groups: Vec::new(),
+        suppression: EmissionPolicy::Unconditional,
+    };
+    let dir_prog = compiler.compile_with_capabilities(
+        &[],
+        verbatim_caps(),
+        &[MatchPlan {
+            first: dir_emit,
+            alternatives: vec![dir_exclude],
+        }],
+    )?;
+    assert!(
+        matches!(
+            &dir_prog.body.directory_gate,
+            DirectoryGate::Prefixes(prefixes) if prefixes.as_ref() == [Box::from("src/models/")]
+        ),
+        "unguarded exclude arm must not collapse DirectoryGate::Prefixes into AllDirectories"
     );
     Ok(())
 }

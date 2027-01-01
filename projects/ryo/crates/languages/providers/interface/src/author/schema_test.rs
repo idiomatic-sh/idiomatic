@@ -4,7 +4,7 @@ use super::concepts::symbol_table::types::SymbolText;
 use super::types::{ByteSlice, FixedWord, InvalidSequences, ValidatedSpan};
 use crate::connection::interface::ConnectionServicePort;
 use instrumentation::Off;
-use ryo_table::table::types::{ByteSpan, NameText, Offset};
+use ryo_relations::table::types::{ByteSpan, NameText, Offset};
 
 #[test]
 fn author_schema_conversions_validate_utf8_and_fixed_word_bytes() {

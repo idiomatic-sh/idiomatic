@@ -11,12 +11,12 @@ use super::super::types::{
 use super::facts;
 use ryo_language::Offset;
 use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, SyntaxValue};
-use ryo_parser::FlatNode;
-use ryo_parser_json::{JsonEscapeState, JsonField, JsonNodeKind};
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_json::{EscapeState, Field, NodeKind};
 
 /// Position-independent canonical JSON structural key for `ExpressionKey` comparison.
 pub(in super::super) fn expression_key(
-    nodes: &[FlatNode<JsonNodeKind, JsonField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     node: JsonNode,
     source: SourceText<'_>,
 ) -> Result<SyntaxValue, FactMiss> {
@@ -30,7 +30,7 @@ pub(in super::super) fn expression_key(
 
 /// Format the canonical JSON structural key for `node` into reusable `out`.
 pub(in super::super) fn write_expression_key(
-    nodes: &[FlatNode<JsonNodeKind, JsonField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     node: JsonNode,
     source: SourceText<'_>,
     out: &mut JsonTextBuf,
@@ -38,7 +38,7 @@ pub(in super::super) fn write_expression_key(
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return Err(FactMiss::Inapplicable);
     };
-    if flat.kind() == JsonNodeKind::JsonText {
+    if flat.kind() == NodeKind::JsonText {
         return Err(FactMiss::Inapplicable);
     }
     let mut writer = CanonicalWriter {
@@ -73,7 +73,7 @@ enum CanonicalStep {
     },
     /// Emit one pre-sorted object member at `idx` belonging to `obj_idx`.
     ObjectEmit {
-        /// Preorder index of the owning `JsonNodeKind::Object` node.
+        /// Preorder index of the owning `NodeKind::Object` node.
         obj_idx: JsonNode,
         /// Index into the sorted `CanonicalWriter::members` slice.
         idx: MemberIdx,
@@ -109,7 +109,7 @@ struct OpenObject {
 /// Reusable state for two-phase flat canonical JSON expression-key serialization.
 struct CanonicalWriter<'a, 'out> {
     /// Borrowed flat preorder JSON nodes.
-    nodes: &'a [FlatNode<JsonNodeKind, JsonField>],
+    nodes: &'a [FlatNode<NodeKind, Field>],
     /// Borrowed JSON source text.
     source: SourceText<'a>,
     /// Accumulated canonical JSON key output.
@@ -124,9 +124,9 @@ struct CanonicalWriter<'a, 'out> {
 
 impl CanonicalWriter<'_, '_> {
     /// Drain the explicit canonical serialization stack starting from `root`.
-    fn serialize_root(&mut self, root: JsonNode, kind: JsonNodeKind) {
+    fn serialize_root(&mut self, root: JsonNode, kind: NodeKind) {
         let mut stack = Vec::with_capacity(16_usize);
-        if kind == JsonNodeKind::Member {
+        if kind == NodeKind::Member {
             stack.push(CanonicalStep::Node(JsonNode(root.0.saturating_add(2_u32))));
             stack.push(CanonicalStep::KeyNode(JsonNode(
                 root.0.saturating_add(1_u32),
@@ -200,12 +200,12 @@ impl CanonicalWriter<'_, '_> {
                 continue;
             }
             if let Some(&cur_flat) = self.nodes.get(schemas::u32_to_usize(cur.0)) {
-                if cur_flat.kind() == JsonNodeKind::Object {
+                if cur_flat.kind() == NodeKind::Object {
                     open_objects.push(OpenObject {
                         obj_idx: cur,
                         subtree_end: JsonNode(u32::from(cur_flat.subtree_end())),
                     });
-                } else if cur_flat.kind() == JsonNodeKind::Member
+                } else if cur_flat.kind() == NodeKind::Member
                     && let Some(&top) = open_objects.last()
                 {
                     let key_idx = JsonNode(cur.0.saturating_add(1_u32));
@@ -213,8 +213,8 @@ impl CanonicalWriter<'_, '_> {
                         let key_start = JsoncEscapePos(self.key_arena.0.len());
                         let inner = facts::string_inner_slice(key_flat, self.source);
                         match key_flat.kind().escape_state() {
-                            JsonEscapeState::Plain => self.key_arena.0.push_str(inner.0),
-                            JsonEscapeState::Escaped => {
+                            EscapeState::Plain => self.key_arena.0.push_str(inner.0),
+                            EscapeState::Escaped => {
                                 facts::decode_json_string_into(inner, &mut self.key_arena);
                             }
                         }
@@ -251,11 +251,11 @@ impl CanonicalWriter<'_, '_> {
     }
 
     /// Append the canonical quoted representation of one string literal node into `self.out`.
-    fn write_string_flat(&mut self, flat: FlatNode<JsonNodeKind, JsonField>) {
+    fn write_string_flat(&mut self, flat: FlatNode<NodeKind, Field>) {
         let inner = facts::string_inner_slice(flat, self.source);
         let text = match flat.kind().escape_state() {
-            JsonEscapeState::Plain => inner.0,
-            JsonEscapeState::Escaped => {
+            EscapeState::Plain => inner.0,
+            EscapeState::Escaped => {
                 self.decode_scratch.0.clear();
                 if self.decode_scratch.0.capacity() > 512_usize {
                     self.decode_scratch.0.shrink_to(512_usize);
@@ -284,14 +284,14 @@ impl CanonicalWriter<'_, '_> {
             return;
         };
         match flat.kind() {
-            JsonNodeKind::String | JsonNodeKind::EscapedString => {
+            NodeKind::String | NodeKind::EscapedString => {
                 stack.push(CanonicalStep::StringNode(node_idx));
             }
-            JsonNodeKind::Number => {
+            NodeKind::Number => {
                 self.out.0.push_str(NUM_KEY_PREFIX);
                 self.out.0.push_str(facts::raw_slice(flat, self.source).0);
             }
-            JsonNodeKind::Boolean => {
+            NodeKind::Boolean => {
                 let raw = facts::raw_slice(flat, self.source);
                 self.out.0.push_str(if raw.0.starts_with('t') {
                     BOOL_TRUE_KEY
@@ -299,8 +299,8 @@ impl CanonicalWriter<'_, '_> {
                     BOOL_FALSE_KEY
                 });
             }
-            JsonNodeKind::Null => self.out.0.push_str(NULL_KEY),
-            JsonNodeKind::Array => {
+            NodeKind::Null => self.out.0.push_str(NULL_KEY),
+            NodeKind::Array => {
                 self.out.0.push('[');
                 stack.push(CanonicalStep::Punct(PunctText(CLOSE_BRACKET_TEXT)));
                 let first = JsonNode(node_idx.0.saturating_add(1_u32));
@@ -309,7 +309,7 @@ impl CanonicalWriter<'_, '_> {
                     stack.push(CanonicalStep::ArrayNext { child: first, end });
                 }
             }
-            JsonNodeKind::Object => {
+            NodeKind::Object => {
                 self.out.0.push('{');
                 stack.push(CanonicalStep::Punct(PunctText(CLOSE_BRACE_TEXT)));
                 let start = self
@@ -326,7 +326,7 @@ impl CanonicalWriter<'_, '_> {
                     });
                 }
             }
-            JsonNodeKind::JsonText | JsonNodeKind::Member => {}
+            NodeKind::JsonText | NodeKind::Member => {}
         }
     }
 }

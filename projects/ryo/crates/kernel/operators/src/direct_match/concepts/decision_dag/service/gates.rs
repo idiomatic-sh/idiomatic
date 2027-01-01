@@ -1,7 +1,7 @@
 //! Leaf fast-gate and sibling-edge checks for `DecisionDagSessionService`.
 
 use super::super::constants::MAX_INLINE_NEEDLE_SPAN;
-use super::super::interface::{DecisionDagInput, DecisionDagServicePort};
+use super::super::interface::{DagInput, DecisionDagServicePort};
 use super::super::types::{DagAsciiBitmap, DagAsciiByte, SiblingEdgesCache};
 use super::{DecisionDagSessionService, trie_eval};
 use crate::direct_match::concepts::program_ir::constants::{
@@ -53,7 +53,7 @@ fn any_needle_matches(patterns: &[CompiledNeedle], hay: SourceBytes<'_>) -> Flag
 #[inline]
 pub(super) fn check_leaf_gate<Node>(
     edges: SiblingEdges,
-    input: &DecisionDagInput<'_, Node>,
+    input: &DagInput<'_, Node>,
     cid: ClauseId,
     gate: ClauseFastGate,
 ) -> Flag {
@@ -147,7 +147,7 @@ where
     #[inline]
     pub(super) fn admit_leaf_gate(
         &mut self,
-        input: &DecisionDagInput<'_, T::Node>,
+        input: &DagInput<'_, T::Node>,
         cid: ClauseId,
         gate: ClauseFastGate,
         dedup_gen: DedupGen,

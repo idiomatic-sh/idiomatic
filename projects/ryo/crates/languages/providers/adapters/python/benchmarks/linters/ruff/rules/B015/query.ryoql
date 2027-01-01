@@ -1,2 +1,0 @@
-match expr { value: c: compare };
-emit c suppress comments("B015") from "python/ruff/noqa-directives";

@@ -279,7 +279,7 @@ fn empty_exact_clause_map() -> ExactClauseMap {
         len_mask: 0,
         first_byte: [0_u64; 2],
         last_byte: [0_u64; 2],
-        map: FxHashMap::default(),
+        map: FxHashMap::with_hasher(FxBuildHasher),
         unique_clauses: Box::new([]),
     }
 }
@@ -434,7 +434,7 @@ pub(super) fn build_exclude_prefix_index(mut raw: ExcludePrefixEntries) -> Exclu
 pub(super) fn build_exact_line_map(mut raw: ExactLineEntries) -> ExactLineMap {
     if raw.0.is_empty() {
         return ExactLineMap {
-            map: FxHashMap::default(),
+            map: FxHashMap::with_hasher(FxBuildHasher),
             unique_clauses: Box::new([]),
         };
     }
@@ -462,7 +462,7 @@ pub(super) fn build_exact_line_map(mut raw: ExactLineEntries) -> ExactLineMap {
 pub(super) fn build_owner_kind_map(mut raw: OwnerKindEntries) -> OwnerKindMap {
     if raw.0.is_empty() {
         return OwnerKindMap {
-            map: FxHashMap::default(),
+            map: FxHashMap::with_hasher(FxBuildHasher),
             unique_clauses: Box::new([]),
         };
     }
@@ -500,11 +500,11 @@ pub(super) fn empty_fused_bucket() -> FusedBucket {
             entries: Box::new([]),
         },
         exact_line: ExactLineMap {
-            map: FxHashMap::default(),
+            map: FxHashMap::with_hasher(FxBuildHasher),
             unique_clauses: Box::new([]),
         },
         owner_kind: OwnerKindMap {
-            map: FxHashMap::default(),
+            map: FxHashMap::with_hasher(FxBuildHasher),
             unique_clauses: Box::new([]),
         },
         kind_only: Box::new([]),

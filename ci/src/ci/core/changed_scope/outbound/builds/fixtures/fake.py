@@ -8,7 +8,7 @@ DEFAULT_GRAPHS: dict[str, WorkspaceCrates] = {
         members={
             "idiomatic-sh-ryo-table": "projects/ryo/crates/kernel/table/interface",
             "idiomatic-sh-ryo-engine": "projects/ryo/crates/engine",
-            "idiomatic-sh-ryo-sdk": "projects/ryo/crates/edges/sdk",
+            "idiomatic-sh-ryo-sdk": "projects/ryo/crates/sdk",
         },
         rdeps={
             "idiomatic-sh-ryo-table": frozenset({"idiomatic-sh-ryo-engine"}),

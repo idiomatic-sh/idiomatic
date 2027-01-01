@@ -1,48 +1,73 @@
-//! Inherent operations for flat preorder indices, nodes, and trees.
+//! Measured flat-tree construction and validation service plus value conversions.
 
-use super::constants;
-use super::errors::{ParseError, TreeInvariantError};
-use super::schema::{NO_NODE, NodeIndex, SourceOffset};
-use super::types::{
-    FlatNode, FlatTree, LeafClass, NodeCount, OpenNodeHandle, ParserSource, SiblingLink,
-    SiblingPosition, SiblingPresence, SourceSpan, ValidatedFlatTree,
+use super::constants::{
+    FINISH_BUILDER_POINT, VALIDATE_FLAT_TREE_POINT, VALIDATE_MONOTONIC_SPANS_POINT,
+    VALIDATE_TREE_POINT,
 };
-use super::validation;
+use super::errors::{InvariantError, ParseError, SiblingPosition};
+use super::interface::TreeServicePort;
+use super::schema::{
+    DEFAULT_WALK_STACK_CAPACITY, GENTLE_GROWTH_DIVISOR, GENTLE_GROWTH_THRESHOLD, NO_NODE,
+    NodeIndex, SourceOffset,
+};
+use super::types::{
+    BufferCapacity, BuilderCapacity, BuilderOpenFrame, FlatNode, FlatNodeParts, FlatTree,
+    FlatTreeBuilder, NodeCount, OpenNodeHandle, ParserSource, SiblingLink, SourceSpan,
+    ValidatedFlatTree,
+};
+use instrumentation::{Instruments, PointName};
 
-impl NodeIndex {
-    /// Preorder index `0`, always occupied by the root node of a valid flat tree.
-    pub const ROOT: Self = Self(0_u32);
-
-    /// Advance to the immediately following preorder index, failing loudly at `NO_NODE - 1`.
-    ///
-    /// # Errors
-    /// Returns [`ParseError::NodeIndexOverflow`] when incrementing reaches [`NO_NODE`].
-    #[inline]
-    pub fn checked_next(self) -> Result<Self, ParseError> {
-        let Some(next) = self.0.checked_add(1_u32) else {
-            return Err(ParseError::NodeIndexOverflow { index: usize::MAX });
-        };
-        if next == NO_NODE {
-            let overflow: usize = match NO_NODE.try_into() {
-                Ok(wide) => wide,
-                Err(_) => usize::MAX,
-            };
-            return Err(ParseError::NodeIndexOverflow { index: overflow });
-        }
-        Ok(Self(next))
+/// Transition an existing child's sibling boundary when a following sibling is appended.
+#[inline]
+const fn append_following_sibling(position: SiblingPosition) -> SiblingPosition {
+    match position {
+        SiblingPosition::Only | SiblingPosition::First => SiblingPosition::First,
+        SiblingPosition::Middle | SiblingPosition::Last => SiblingPosition::Middle,
     }
 }
 
-impl SourceOffset {
-    /// Byte offset `0` at the beginning of a source buffer.
-    pub const ZERO: Self = Self(0_u32);
+/// Construct an out-of-bounds [`ParseError`] for `index` against `len`.
+#[inline]
+fn out_of_bounds(index: NodeIndex, len: NodeCount) -> ParseError {
+    ParseError::InvalidTree(InvariantError::NodeOutOfBounds {
+        index: u32::from(index),
+        len: usize::from(len),
+    })
+}
+
+impl From<NodeIndex> for SiblingLink {
+    #[inline]
+    fn from(index: NodeIndex) -> Self {
+        Self::Node(index)
+    }
+}
+
+impl From<SiblingLink> for u32 {
+    #[inline]
+    fn from(link: SiblingLink) -> Self {
+        match link {
+            SiblingLink::None => NO_NODE,
+            SiblingLink::Node(index) => index.0,
+        }
+    }
+}
+
+impl From<u32> for SiblingLink {
+    #[inline]
+    fn from(raw: u32) -> Self {
+        if raw == NO_NODE {
+            Self::None
+        } else {
+            Self::Node(NodeIndex(raw))
+        }
+    }
 }
 
 impl SourceSpan {
     /// Construct a half-open source span `[start, end)`.
     #[must_use = "returns the constructed half-open source span"]
     #[inline]
-    pub const fn new(start: SourceOffset, end: SourceOffset) -> Self {
+    pub const fn range(start: SourceOffset, end: SourceOffset) -> Self {
         Self { start, end }
     }
 
@@ -57,402 +82,451 @@ impl SourceSpan {
     }
 }
 
-impl SiblingPosition {
-    /// Whether this node has a preceding direct sibling.
-    #[must_use = "returns whether a preceding direct sibling exists"]
-    #[inline]
-    pub const fn has_prev(self) -> SiblingPresence {
-        match self {
-            Self::Only | Self::First => SiblingPresence::Absent,
-            Self::Middle | Self::Last => SiblingPresence::Present,
-        }
-    }
-
-    /// Whether this node has a following direct sibling.
-    #[must_use = "returns whether a following direct sibling exists"]
-    #[inline]
-    pub const fn has_next(self) -> SiblingPresence {
-        match self {
-            Self::Only | Self::Last => SiblingPresence::Absent,
-            Self::First | Self::Middle => SiblingPresence::Present,
-        }
-    }
-
-    /// Transition an existing child's position when a new following sibling is appended.
-    #[must_use = "returns the updated sibling position"]
-    #[inline]
-    pub(super) const fn append_following_sibling(self) -> Self {
-        match self {
-            Self::Only | Self::First => Self::First,
-            Self::Middle | Self::Last => Self::Middle,
-        }
-    }
-}
-
-impl<K, F> FlatNode<K, F>
+impl<K, F> From<FlatNodeParts<K, F>> for FlatNode<K, F>
 where
     K: Copy,
     F: Copy,
 {
-    /// Construct a flat preorder node with explicit span, subtree bound, and sibling boundary position.
-    #[must_use = "returns the constructed flat preorder node"]
     #[inline]
-    pub const fn new(
+    fn from(parts: FlatNodeParts<K, F>) -> Self {
+        Self {
+            start: parts.span.start,
+            end: parts.span.end,
+            subtree_end: parts.subtree_end,
+            kind: parts.kind,
+            field: parts.field,
+            sibling_position: parts.sibling_position,
+        }
+    }
+}
+
+impl<'a, K, F> From<&'a [FlatNode<K, F>]> for FlatTree<'a, K, F>
+where
+    K: Copy,
+    F: Copy,
+{
+    #[inline]
+    fn from(nodes: &'a [FlatNode<K, F>]) -> Self {
+        Self { nodes }
+    }
+}
+
+impl<K, F> From<BuilderCapacity> for FlatTreeBuilder<K, F>
+where
+    K: Copy,
+    F: Copy,
+{
+    #[inline]
+    fn from(capacity: BuilderCapacity) -> Self {
+        Self {
+            nodes: Vec::with_capacity(usize::from(capacity.nodes)),
+            frames: Vec::with_capacity(usize::from(capacity.frames)),
+            last_root: SiblingLink::None,
+        }
+    }
+}
+
+/// Popped builder frame location and finalized exclusive subtree end index.
+#[derive(Clone, Copy, Debug)]
+struct PoppedFrame {
+    /// Slice slot of the closed branch node.
+    pos: NodeCount,
+    /// Exclusive preorder index marking the end of the closed node's subtree.
+    subtree_end: NodeIndex,
+}
+
+/// Measured flat-preorder tree construction and validation service.
+#[derive(Clone, Debug)]
+pub(super) struct TreeService<I>
+where
+    I: Instruments,
+{
+    /// Instrumentation recorder bound at construction.
+    instruments: I,
+}
+
+impl<I> TreeService<I>
+where
+    I: Instruments,
+{
+    /// Construct the tree service bound to `instruments`.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Grow the internal node buffer gently (+25%) above [`GENTLE_GROWTH_THRESHOLD`].
+    #[cold]
+    #[inline(never)]
+    fn grow_nodes_gentle<K, F>(nodes: &mut Vec<FlatNode<K, F>>) {
+        let cap = nodes.capacity();
+        if cap >= GENTLE_GROWTH_THRESHOLD {
+            let extra = (cap / GENTLE_GROWTH_DIVISOR).max(GENTLE_GROWTH_THRESHOLD);
+            nodes.reserve_exact(extra);
+        }
+    }
+
+    /// Link a newly pushed node at `new_index` into its enclosing parent's direct sibling chain in O(1).
+    fn link_next_child<K, F>(
+        builder: &mut FlatTreeBuilder<K, F>,
+        new_index: NodeIndex,
+    ) -> Result<SiblingPosition, ParseError> {
+        let prev_link = if let Some(frame) = builder.frames.last_mut() {
+            let prev = frame.last_child;
+            frame.last_child = SiblingLink::Node(new_index);
+            prev
+        } else {
+            let prev = builder.last_root;
+            builder.last_root = SiblingLink::Node(new_index);
+            prev
+        };
+        match prev_link {
+            SiblingLink::None => Ok(SiblingPosition::Only),
+            SiblingLink::Node(prev_index) => {
+                let prev_pos = usize::from(prev_index.to_count()?);
+                if let Some(prev_node) = builder.nodes.get_mut(prev_pos) {
+                    prev_node.sibling_position =
+                        append_following_sibling(prev_node.sibling_position);
+                }
+                Ok(SiblingPosition::Last)
+            }
+        }
+    }
+
+    /// Pop and verify the innermost open frame matches `handle`, returning its slice slot and `subtree_end`.
+    #[inline]
+    fn pop_open_frame<K, F>(
+        builder: &mut FlatTreeBuilder<K, F>,
+        handle: OpenNodeHandle,
+    ) -> Result<PoppedFrame, ParseError> {
+        let Some(frame) = builder.frames.pop() else {
+            return Err(ParseError::UnbalancedBuilderFrame {
+                expected: u32::from(NodeIndex::ROOT),
+                actual: u32::from(handle.index),
+            });
+        };
+        if frame.index != handle.index {
+            builder.frames.push(frame);
+            return Err(ParseError::UnbalancedBuilderFrame {
+                expected: u32::from(frame.index),
+                actual: u32::from(handle.index),
+            });
+        }
+        let subtree_end = NodeIndex::try_from(builder.nodes.len())?;
+        let pos = handle.index.to_count()?;
+        Ok(PoppedFrame { pos, subtree_end })
+    }
+}
+
+impl<I> TreeServicePort for TreeService<I>
+where
+    I: Instruments,
+{
+    #[inline]
+    fn empty_builder<K, F>(&self) -> FlatTreeBuilder<K, F>
+    where
+        K: Copy,
+        F: Copy,
+    {
+        FlatTreeBuilder {
+            nodes: Vec::new(),
+            frames: Vec::new(),
+            last_root: SiblingLink::None,
+        }
+    }
+
+    #[inline]
+    fn builder_with_capacity<K, F>(&self, capacity: BuilderCapacity) -> FlatTreeBuilder<K, F>
+    where
+        K: Copy,
+        F: Copy,
+    {
+        FlatTreeBuilder::from(capacity)
+    }
+
+    #[inline]
+    fn reset_builder<K, F>(&self, builder: &mut FlatTreeBuilder<K, F>, capacity: BuilderCapacity)
+    where
+        K: Copy,
+        F: Copy,
+    {
+        let node_limit = usize::from(capacity.nodes);
+        builder.nodes.clear();
+        if builder.nodes.capacity() > node_limit {
+            builder.nodes.shrink_to(node_limit);
+        }
+        let frame_limit = usize::from(capacity.frames);
+        builder.frames.clear();
+        if builder.frames.capacity() > frame_limit {
+            builder.frames.shrink_to(frame_limit);
+        }
+        builder.last_root = SiblingLink::None;
+    }
+
+    #[inline]
+    fn reserve_nodes<K, F>(&self, builder: &mut FlatTreeBuilder<K, F>, min_capacity: BufferCapacity)
+    where
+        K: Copy,
+        F: Copy,
+    {
+        let target = usize::from(min_capacity);
+        if builder.nodes.capacity() < target {
+            builder
+                .nodes
+                .reserve(target.saturating_sub(builder.nodes.len()));
+        }
+    }
+
+    #[inline]
+    fn reserve_nodes_exact<K, F>(
+        &self,
+        builder: &mut FlatTreeBuilder<K, F>,
+        min_capacity: BufferCapacity,
+    ) where
+        K: Copy,
+        F: Copy,
+    {
+        let target = usize::from(min_capacity);
+        if builder.nodes.capacity() < target {
+            builder
+                .nodes
+                .reserve_exact(target.saturating_sub(builder.nodes.len()));
+        }
+    }
+
+    #[inline]
+    fn set_open_kind<K, F>(
+        &self,
+        builder: &mut FlatTreeBuilder<K, F>,
+        handle: OpenNodeHandle,
+        kind: K,
+    ) -> Result<(), ParseError>
+    where
+        K: Copy,
+        F: Copy,
+    {
+        let len = NodeCount::from(builder.nodes.len());
+        let pos = usize::from(handle.index.to_count()?);
+        let Some(node) = builder.nodes.get_mut(pos) else {
+            return Err(out_of_bounds(handle.index, len));
+        };
+        node.kind = kind;
+        Ok(())
+    }
+
+    #[inline]
+    fn update_open_span<K, F>(
+        &self,
+        builder: &mut FlatTreeBuilder<K, F>,
+        handle: OpenNodeHandle,
+        span: SourceSpan,
+    ) -> Result<(), ParseError>
+    where
+        K: Copy,
+        F: Copy,
+    {
+        let len = NodeCount::from(builder.nodes.len());
+        let pos = usize::from(handle.index.to_count()?);
+        let Some(node) = builder.nodes.get_mut(pos) else {
+            return Err(out_of_bounds(handle.index, len));
+        };
+        node.start = span.start;
+        node.end = span.end;
+        Ok(())
+    }
+
+    #[inline]
+    fn extend_node_end<K, F>(
+        &self,
+        builder: &mut FlatTreeBuilder<K, F>,
+        index: NodeIndex,
+        end: SourceOffset,
+    ) -> Result<(), ParseError>
+    where
+        K: Copy,
+        F: Copy,
+    {
+        let len = NodeCount::from(builder.nodes.len());
+        let pos = usize::from(index.to_count()?);
+        let Some(node) = builder.nodes.get_mut(pos) else {
+            return Err(out_of_bounds(index, len));
+        };
+        if end > node.end {
+            node.end = end;
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn open_node<K, F>(
+        &self,
+        builder: &mut FlatTreeBuilder<K, F>,
+        kind: K,
+        field: F,
+        start: SourceOffset,
+    ) -> Result<OpenNodeHandle, ParseError>
+    where
+        K: Copy,
+        F: Copy,
+    {
+        let index = NodeIndex::try_from(builder.nodes.len())?;
+        let next_index = index.checked_next()?;
+        let position = Self::link_next_child(builder, index)?;
+        if builder.nodes.len() == builder.nodes.capacity() {
+            Self::grow_nodes_gentle(&mut builder.nodes);
+        }
+        builder.nodes.push(FlatNode::from(FlatNodeParts {
+            kind,
+            field,
+            span: SourceSpan::empty_at(start),
+            subtree_end: next_index,
+            sibling_position: position,
+        }));
+        builder.frames.push(BuilderOpenFrame {
+            index,
+            last_child: SiblingLink::None,
+        });
+        Ok(OpenNodeHandle { index })
+    }
+
+    #[inline]
+    fn close_node<K, F>(
+        &self,
+        builder: &mut FlatTreeBuilder<K, F>,
+        handle: OpenNodeHandle,
+        end: SourceOffset,
+    ) -> Result<NodeIndex, ParseError>
+    where
+        K: Copy,
+        F: Copy,
+    {
+        let popped = Self::pop_open_frame(builder, handle)?;
+        if let Some(node) = builder.nodes.get_mut(usize::from(popped.pos)) {
+            node.end = end;
+            node.subtree_end = popped.subtree_end;
+        }
+        if builder.frames.is_empty() && builder.frames.capacity() > DEFAULT_WALK_STACK_CAPACITY {
+            builder.frames.shrink_to(DEFAULT_WALK_STACK_CAPACITY);
+        }
+        Ok(handle.index)
+    }
+
+    #[inline]
+    fn close_node_with_span<K, F>(
+        &self,
+        builder: &mut FlatTreeBuilder<K, F>,
+        handle: OpenNodeHandle,
+        span: SourceSpan,
+    ) -> Result<NodeIndex, ParseError>
+    where
+        K: Copy,
+        F: Copy,
+    {
+        let popped = Self::pop_open_frame(builder, handle)?;
+        if let Some(node) = builder.nodes.get_mut(usize::from(popped.pos)) {
+            node.start = span.start;
+            node.end = span.end;
+            node.subtree_end = popped.subtree_end;
+        }
+        if builder.frames.is_empty() && builder.frames.capacity() > DEFAULT_WALK_STACK_CAPACITY {
+            builder.frames.shrink_to(DEFAULT_WALK_STACK_CAPACITY);
+        }
+        Ok(handle.index)
+    }
+
+    #[inline]
+    fn push_leaf<K, F>(
+        &self,
+        builder: &mut FlatTreeBuilder<K, F>,
         kind: K,
         field: F,
         span: SourceSpan,
-        subtree_end: NodeIndex,
-        sibling_position: SiblingPosition,
-    ) -> Self {
-        Self {
-            start: span.start,
-            end: span.end,
-            subtree_end,
+    ) -> Result<NodeIndex, ParseError>
+    where
+        K: Copy,
+        F: Copy,
+    {
+        let index = NodeIndex::try_from(builder.nodes.len())?;
+        let next_index = index.checked_next()?;
+        let position = Self::link_next_child(builder, index)?;
+        if builder.nodes.len() == builder.nodes.capacity() {
+            Self::grow_nodes_gentle(&mut builder.nodes);
+        }
+        builder.nodes.push(FlatNode::from(FlatNodeParts {
             kind,
             field,
-            sibling_position,
-        }
+            span,
+            subtree_end: next_index,
+            sibling_position: position,
+        }));
+        Ok(index)
     }
 
-    /// Language-specific AST production kind.
-    #[must_use = "returns the node production kind"]
-    #[inline]
-    pub const fn kind(&self) -> K {
-        self.kind
-    }
-
-    /// Incoming structural field from the parent production.
-    #[must_use = "returns the incoming parent field role"]
-    #[inline]
-    pub const fn field(&self) -> F {
-        self.field
-    }
-
-    /// Inclusive UTF-8 start byte offset.
-    #[must_use = "returns the inclusive start byte offset"]
-    #[inline]
-    pub const fn start(&self) -> SourceOffset {
-        self.start
-    }
-
-    /// Exclusive UTF-8 end byte offset.
-    #[must_use = "returns the exclusive end byte offset"]
-    #[inline]
-    pub const fn end(&self) -> SourceOffset {
-        self.end
-    }
-
-    /// Half-open UTF-8 source byte span.
-    #[must_use = "returns the node byte span"]
-    #[inline]
-    pub const fn span(&self) -> SourceSpan {
-        SourceSpan {
-            start: self.start,
-            end: self.end,
-        }
-    }
-
-    /// Exclusive preorder index immediately following this node's entire subtree.
-    #[must_use = "returns the exclusive subtree end node index"]
-    #[inline]
-    pub const fn subtree_end(&self) -> NodeIndex {
-        self.subtree_end
-    }
-
-    /// Precomputed sibling boundary position within the parent container.
-    #[must_use = "returns the precomputed sibling boundary position"]
-    #[inline]
-    pub const fn sibling_position(&self) -> SiblingPosition {
-        self.sibling_position
-    }
-
-    /// Classify whether this node at `self_index` is a leaf or branch in O(1).
-    #[must_use = "returns whether the node is a branch or leaf"]
-    #[inline]
-    pub const fn leaf_class(&self, self_index: NodeIndex) -> LeafClass {
-        let Some(next) = self_index.0.checked_add(1_u32) else {
-            return LeafClass::Leaf;
-        };
-        if self.subtree_end.0 > next {
-            LeafClass::Branch
-        } else {
-            LeafClass::Leaf
-        }
-    }
-
-    /// Resolve the first direct child of this node at `self_index` in O(1).
-    #[must_use = "returns the first direct child link"]
-    #[inline]
-    pub const fn first_child(&self, self_index: NodeIndex) -> SiblingLink {
-        let Some(next) = self_index.0.checked_add(1_u32) else {
-            return SiblingLink::None;
-        };
-        if next < self.subtree_end.0 {
-            SiblingLink::Node(NodeIndex(next))
-        } else {
-            SiblingLink::None
-        }
-    }
-
-    /// Resolve the next direct sibling of this node in O(1).
-    #[must_use = "returns the next direct sibling link"]
-    #[inline]
-    pub const fn next_sibling(&self) -> SiblingLink {
-        match self.sibling_position.has_next() {
-            SiblingPresence::Absent => SiblingLink::None,
-            SiblingPresence::Present => SiblingLink::Node(self.subtree_end),
-        }
-    }
-}
-
-impl<'a, K, F> FlatTree<'a, K, F> {
-    /// Borrow a contiguous flat preorder node slice as an unvalidated [`FlatTree`] view.
-    ///
-    /// Call [`Self::validate`] or [`validation::validate_flat_tree`] before relying on structural
-    /// invariants.
-    #[must_use = "returns the borrowed flat tree view"]
-    #[inline]
-    pub const fn from_slice(nodes: &'a [FlatNode<K, F>]) -> Self {
-        Self { nodes }
-    }
-
-    /// Expose the underlying contiguous flat preorder node slice.
-    #[must_use = "returns the contiguous flat node slice"]
-    #[inline]
-    pub const fn as_slice(&self) -> &'a [FlatNode<K, F>] {
-        self.nodes
-    }
-
-    /// Total number of nodes stored in this flat tree.
-    #[must_use = "returns the total flat node count"]
-    #[inline]
-    pub const fn node_count(&self) -> NodeCount {
-        NodeCount(self.nodes.len())
-    }
-
-    /// Look up the root node at index `0`, failing loudly when the tree is empty.
-    ///
-    /// # Errors
-    /// Returns [`TreeInvariantError::EmptyTree`] when the node slice is empty.
-    #[inline]
-    pub fn root(&self) -> Result<&'a FlatNode<K, F>, TreeInvariantError> {
-        match self.nodes.first() {
-            Some(node) => Ok(node),
-            None => Err(TreeInvariantError::EmptyTree),
-        }
-    }
-
-    /// Checked O(1) lookup of the node at `index`, never fabricating silent zero-span placeholders.
-    ///
-    /// # Errors
-    /// Returns [`TreeInvariantError::NodeOutOfBounds`] when `index` is out of bounds.
-    #[inline]
-    pub fn get_node(&self, index: NodeIndex) -> Result<&'a FlatNode<K, F>, TreeInvariantError> {
-        let Ok(pos) = constants::node_index_to_usize(index) else {
-            return Err(TreeInvariantError::NodeOutOfBounds {
-                index: u32::from(index),
-                len: self.nodes.len(),
-            });
-        };
-        match self.nodes.get(pos) {
-            Some(node) => Ok(node),
-            None => Err(TreeInvariantError::NodeOutOfBounds {
-                index: u32::from(index),
-                len: self.nodes.len(),
-            }),
-        }
-    }
-}
-
-impl<'a, K, F> FlatTree<'a, K, F>
-where
-    K: Copy,
-    F: Copy,
-{
-    /// Validate every structural and UTF-8 span invariant against `source` and promote this view
-    /// into a [`ValidatedFlatTree`].
-    ///
-    /// # Errors
-    /// Returns the first [`TreeInvariantError`] discovered by [`validation::validate_flat_tree`].
-    #[inline]
-    pub fn validate(
-        self,
+    fn validate_flat_tree<K, F>(
+        &self,
+        tree: FlatTree<'_, K, F>,
         source: ParserSource<'_>,
-    ) -> Result<ValidatedFlatTree<'a, K, F>, TreeInvariantError> {
-        validation::validate_flat_tree(self, source)?;
-        Ok(ValidatedFlatTree { tree: self })
+    ) -> Result<(), InvariantError>
+    where
+        K: Copy,
+        F: Copy,
+    {
+        self.instruments
+            .measure(PointName::from(VALIDATE_FLAT_TREE_POINT), || {
+                tree.validate(source).map(|_| ())
+            })
     }
 
-    /// Resolve the first direct child of `index` in O(1).
-    ///
-    /// # Errors
-    /// Returns [`TreeInvariantError::NodeOutOfBounds`] when `index` is out of bounds.
-    #[inline]
-    pub fn first_child(&self, index: NodeIndex) -> Result<SiblingLink, TreeInvariantError> {
-        let node = self.get_node(index)?;
-        Ok(node.first_child(index))
-    }
-
-    /// Resolve the next direct sibling of `index` in O(1).
-    ///
-    /// # Errors
-    /// Returns [`TreeInvariantError::NodeOutOfBounds`] when `index` is out of bounds.
-    #[inline]
-    pub fn next_sibling(&self, index: NodeIndex) -> Result<SiblingLink, TreeInvariantError> {
-        let node = self.get_node(index)?;
-        Ok(node.next_sibling())
-    }
-
-    /// Borrow the checked UTF-8 source slice covered by `index`.
-    ///
-    /// # Errors
-    /// Returns [`TreeInvariantError`] if `index` is out of bounds or its span is invalid for `source`.
-    #[inline]
-    pub fn slice_text<'src>(
+    fn validate_monotonic_spans(
         &self,
-        index: NodeIndex,
-        source: ParserSource<'src>,
-    ) -> Result<ParserSource<'src>, TreeInvariantError> {
-        let node = self.get_node(index)?;
-        let raw = source.0;
-        let idx_raw = u32::from(index);
-        let Ok(source_len) = SourceOffset::try_from(raw.len()) else {
-            return Err(TreeInvariantError::SourceLengthOverflow {
-                byte_len: raw.len(),
-            });
-        };
-        if node.start > node.end {
-            return Err(TreeInvariantError::InvertedSpan {
-                index: idx_raw,
-                start: u32::from(node.start),
-                end: u32::from(node.end),
-            });
-        }
-        if node.end > source_len {
-            return Err(TreeInvariantError::SpanOutOfSourceBounds {
-                index: idx_raw,
-                end: u32::from(node.end),
-                source_len: u32::from(source_len),
-            });
-        }
-        let Ok(start_pos) = constants::offset_to_usize(node.start) else {
-            return Err(TreeInvariantError::NonUtf8Boundary {
-                index: idx_raw,
-                offset: u32::from(node.start),
-            });
-        };
-        let Ok(end_pos) = constants::offset_to_usize(node.end) else {
-            return Err(TreeInvariantError::NonUtf8Boundary {
-                index: idx_raw,
-                offset: u32::from(node.end),
-            });
-        };
-        if !raw.is_char_boundary(start_pos) {
-            return Err(TreeInvariantError::NonUtf8Boundary {
-                index: idx_raw,
-                offset: u32::from(node.start),
-            });
-        }
-        if !raw.is_char_boundary(end_pos) {
-            return Err(TreeInvariantError::NonUtf8Boundary {
-                index: idx_raw,
-                offset: u32::from(node.end),
-            });
-        }
-        match raw.get(start_pos..end_pos) {
-            Some(slice) => Ok(ParserSource(slice)),
-            None => Err(TreeInvariantError::SpanOutOfSourceBounds {
-                index: idx_raw,
-                end: u32::from(node.end),
-                source_len: u32::from(source_len),
-            }),
-        }
-    }
-}
-
-impl<'a, K, F> ValidatedFlatTree<'a, K, F> {
-    /// Consume this proof wrapper and return the underlying [`FlatTree`] view.
-    #[must_use = "returns the underlying flat tree view"]
-    #[inline]
-    pub const fn into_flat_tree(self) -> FlatTree<'a, K, F> {
-        self.tree
+        spans: impl IntoIterator<Item = SourceSpan>,
+        source: ParserSource<'_>,
+    ) -> Result<(), InvariantError> {
+        self.instruments
+            .measure(PointName::from(VALIDATE_MONOTONIC_SPANS_POINT), || {
+                source.validate_monotonic_spans(spans)
+            })
     }
 
-    /// Expose the validated contiguous flat preorder node slice.
-    #[must_use = "returns the validated flat node slice"]
-    #[inline]
-    pub const fn as_slice(&self) -> &'a [FlatNode<K, F>] {
-        self.tree.as_slice()
-    }
-
-    /// Total number of nodes stored in this validated flat tree.
-    #[must_use = "returns the total flat node count"]
-    #[inline]
-    pub const fn node_count(&self) -> NodeCount {
-        self.tree.node_count()
-    }
-
-    /// Look up the root node at index `0`.
-    ///
-    /// # Errors
-    /// Returns [`TreeInvariantError::EmptyTree`] if the slice is empty.
-    #[inline]
-    pub fn root(&self) -> Result<&'a FlatNode<K, F>, TreeInvariantError> {
-        self.tree.root()
-    }
-
-    /// Checked O(1) lookup of the node at `index`.
-    ///
-    /// # Errors
-    /// Returns [`TreeInvariantError::NodeOutOfBounds`] when `index` is out of bounds.
-    #[inline]
-    pub fn get_node(&self, index: NodeIndex) -> Result<&'a FlatNode<K, F>, TreeInvariantError> {
-        self.tree.get_node(index)
-    }
-}
-
-impl<K, F> ValidatedFlatTree<'_, K, F>
-where
-    K: Copy,
-    F: Copy,
-{
-    /// Resolve the first direct child of `index` in O(1).
-    ///
-    /// # Errors
-    /// Returns [`TreeInvariantError::NodeOutOfBounds`] when `index` is out of bounds.
-    #[inline]
-    pub fn first_child(&self, index: NodeIndex) -> Result<SiblingLink, TreeInvariantError> {
-        self.tree.first_child(index)
-    }
-
-    /// Resolve the next direct sibling of `index` in O(1).
-    ///
-    /// # Errors
-    /// Returns [`TreeInvariantError::NodeOutOfBounds`] when `index` is out of bounds.
-    #[inline]
-    pub fn next_sibling(&self, index: NodeIndex) -> Result<SiblingLink, TreeInvariantError> {
-        self.tree.next_sibling(index)
-    }
-
-    /// Borrow the checked UTF-8 source slice covered by `index`.
-    ///
-    /// # Errors
-    /// Returns [`TreeInvariantError`] if `index` is out of bounds or its span is invalid for `source`.
-    #[inline]
-    pub fn slice_text<'src>(
+    fn validate_tree<'a, K, F>(
         &self,
-        index: NodeIndex,
-        source: ParserSource<'src>,
-    ) -> Result<ParserSource<'src>, TreeInvariantError> {
-        self.tree.slice_text(index, source)
+        tree: FlatTree<'a, K, F>,
+        source: ParserSource<'_>,
+    ) -> Result<ValidatedFlatTree<'a, K, F>, InvariantError>
+    where
+        K: Copy,
+        F: Copy,
+    {
+        self.instruments
+            .measure(PointName::from(VALIDATE_TREE_POINT), || {
+                tree.validate(source)
+            })
     }
-}
 
-impl OpenNodeHandle {
-    /// Preorder index assigned to the opened node.
-    #[must_use = "returns the opened node preorder index"]
-    #[inline]
-    pub const fn index(self) -> NodeIndex {
-        self.index
+    fn finish_builder<'a, K, F>(
+        &self,
+        builder: &'a mut FlatTreeBuilder<K, F>,
+        source: ParserSource<'_>,
+    ) -> Result<ValidatedFlatTree<'a, K, F>, ParseError>
+    where
+        K: Copy,
+        F: Copy,
+    {
+        self.instruments
+            .measure(PointName::from(FINISH_BUILDER_POINT), || {
+                if !builder.frames.is_empty() {
+                    return Err(ParseError::UnclosedBuilderFrames {
+                        remaining: builder.frames.len(),
+                    });
+                }
+                if builder.nodes.is_empty() {
+                    return Err(ParseError::EmptyTree);
+                }
+                builder.frames.clear();
+                if builder.frames.capacity() > DEFAULT_WALK_STACK_CAPACITY {
+                    builder.frames.shrink_to(DEFAULT_WALK_STACK_CAPACITY);
+                }
+                let validated = FlatTree::from(builder.nodes.as_slice()).validate(source)?;
+                Ok(validated)
+            })
     }
 }

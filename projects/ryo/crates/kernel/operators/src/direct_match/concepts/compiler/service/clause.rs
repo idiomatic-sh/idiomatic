@@ -38,7 +38,7 @@ use ryo_plan::pattern_plan::types::{
     Navigation, StructuralMatch, StructuralTest,
 };
 use ryo_relations::description::types::PropertySupport;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
@@ -182,7 +182,7 @@ fn collect_first_slot_domains(
     root: &StructuralMatch,
     node_kinds: KindMask,
 ) -> FxHashMap<Count, SlotCapabilityDomain> {
-    let mut domains = FxHashMap::default();
+    let mut domains = FxHashMap::with_hasher(FxBuildHasher);
     let mut stack = vec![root];
     while let Some(cur) = stack.pop() {
         let slot_opt = match cur.capture {
@@ -235,7 +235,7 @@ impl ClauseConditionCompiler<'_> {
         let mut raw_conditions = Vec::with_capacity(clause.conditions.len());
         for cond in &clause.conditions {
             conditions::validate_cond_regex(&clause.root, cond)?;
-            let compiled = conditions::compile_cond(cond)?;
+            let compiled = conditions::compile_cond(cond, self.regex_cache)?;
             if matches!(cond.left, MatchValue::Path(_)) || matches!(cond.right, MatchValue::Path(_))
             {
                 if self.pack.capabilities.supported_properties[SyntaxProperty::FlowPath]
@@ -274,7 +274,7 @@ impl ClauseConditionCompiler<'_> {
                     or_groups,
                 },
             needs_cfg: or_needs_cfg,
-        } = conditions::compile_or_groups(&clause.root, &clause.or_groups)?;
+        } = conditions::compile_or_groups(&clause.root, &clause.or_groups, self.regex_cache)?;
         if or_needs_cfg == Flag::Raised {
             self.needs_cfg = Flag::Raised;
         }
@@ -402,12 +402,15 @@ impl ClausePushdownState<'_> {
             SlotTarget::Absent => RootFactSpanCmp::Absent,
             SlotTarget::Slot(_) => gates::extract_root_fact_cmp_span(self.root, &cond_list),
         };
+        let before_join_len = cond_list.len();
         let cond_list = join_pushdown::push_join_tests(self.root, cond_list, self.col_slots);
         clause_meta::mark_keyed_order_guards(self.root, &cond_list);
-        if self.has_window == Flag::Raised {
-            edge_order::hoist_cheap_structural_guards_with_window(self.root);
-        } else {
-            edge_order::hoist_cheap_structural_guards_without_window(self.root);
+        if cond_list.len() < before_join_len {
+            if self.has_window == Flag::Raised {
+                edge_order::hoist_cheap_structural_guards_with_window(self.root);
+            } else {
+                edge_order::hoist_cheap_structural_guards_without_window(self.root);
+            }
         }
         edge_order::mark_row_independent_edges(self.root);
         let mut indexed_conds: Vec<(usize, CompiledCondition)> =
@@ -596,14 +599,26 @@ pub(super) fn compile_clause(
         pack.capabilities.multi_valued_fields,
         &key_only_slots,
     )?;
-    let compiled_conds = ClauseConditionCompiler {
-        pack,
-        literal_groups: &mut literal_groups,
-        first_domains: collect_first_slot_domains(&clause.root, node_kinds),
-        col_slots: BTreeSet::new(),
-        needs_cfg: Flag::Lowered,
-    }
-    .compile(clause)?;
+    let compiled_conds = if clause.conditions.is_empty() && clause.or_groups.is_empty() {
+        CompiledClauseConds {
+            file_guards: Vec::new(),
+            file_or_groups: Vec::new(),
+            raw_conditions: Vec::new(),
+            or_groups: Vec::new(),
+            col_slots: BTreeSet::new(),
+            needs_cfg: Flag::Lowered,
+        }
+    } else {
+        ClauseConditionCompiler {
+            pack,
+            regex_cache: &mut ids.regex_cache,
+            literal_groups: &mut literal_groups,
+            first_domains: collect_first_slot_domains(&clause.root, node_kinds),
+            col_slots: BTreeSet::new(),
+            needs_cfg: Flag::Lowered,
+        }
+        .compile(clause)?
+    };
     if compiled_conds.needs_cfg == Flag::Raised {
         needs_cfg = Flag::Raised;
     }

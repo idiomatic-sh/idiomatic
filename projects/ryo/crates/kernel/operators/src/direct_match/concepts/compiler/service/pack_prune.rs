@@ -23,16 +23,16 @@ use crate::direct_match::concepts::program_ir::schema::{
 };
 use crate::direct_match::concepts::screen_ir::schema::{RegexScreen, RegexScreenEntry, ScreenId};
 use crate::direct_match::concepts::vm_ir::schema::ClauseId;
-use crate::direct_match::concepts::vm_search::schema::{CompiledByteRegex, RegexPattern};
+use crate::direct_match::concepts::vm_search::schema::{CompiledByteRegex, UnboundedRegexPattern};
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::CompiledClause;
 use regex_syntax::Parser as RegexParser;
 use regex_syntax::hir::{Hir, HirKind};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_language::{Flag, KindBits};
-use ryo_plan::pattern_plan::types::MatchElement;
+use ryo_plan::pattern_plan::types::{MatchElement, MatchExtent};
 use ryo_relations::description::types::EscapeIntroducers;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::mem;
 
 /// Returns whether a literal screen group has 1..=3 long content words suitable for lazy screening.
@@ -228,7 +228,7 @@ pub(super) fn prune_screens_for_unscreened_pack(
     introducers: EscapeIntroducers,
     regex_entries: &[RegexScreenEntry],
 ) -> PruneOutcome {
-    let mut screened_kinds: FxHashSet<KindBits> = FxHashSet::default();
+    let mut screened_kinds: FxHashSet<KindBits> = FxHashSet::with_hasher(FxBuildHasher);
     for (kidx, bucket) in by_kind.iter().enumerate() {
         if bucket_all_screened(bucket, drafts) == Flag::Raised
             && let Ok(code) = u16::try_from(kidx)
@@ -238,7 +238,13 @@ pub(super) fn prune_screens_for_unscreened_pack(
     }
     let unscreened_needs_cfg = if drafts.iter().any(|draft| {
         let clause = &draft.clause;
-        clause.literal_groups.is_empty()
+        !matches!(
+            clause.extent,
+            MatchExtent::Exclude(_)
+                | MatchExtent::ExcludeSpan(_)
+                | MatchExtent::ExcludeLine
+                | MatchExtent::ExcludeBounds(..)
+        ) && clause.literal_groups.is_empty()
             && clause.regex_ids.is_empty()
             && clause.file_guards.is_empty()
             && clause.file_or_groups.is_empty()
@@ -250,7 +256,13 @@ pub(super) fn prune_screens_for_unscreened_pack(
     };
     let unscreened_needs_tokens = if drafts.iter().any(|draft| {
         let clause = &draft.clause;
-        clause.literal_groups.is_empty()
+        !matches!(
+            clause.extent,
+            MatchExtent::Exclude(_)
+                | MatchExtent::ExcludeSpan(_)
+                | MatchExtent::ExcludeLine
+                | MatchExtent::ExcludeBounds(..)
+        ) && clause.literal_groups.is_empty()
             && clause.regex_ids.is_empty()
             && clause.file_guards.is_empty()
             && clause.file_or_groups.is_empty()
@@ -269,7 +281,7 @@ pub(super) fn prune_screens_for_unscreened_pack(
         needles,
         introducers,
         regex_entries,
-        lazy_recovered: FxHashSet::default(),
+        lazy_recovered: FxHashSet::with_hasher(FxBuildHasher),
         stats: profile::empty_prune_stats(),
     };
     for (idx, ((draft, ir), &is_text)) in drafts
@@ -478,11 +490,12 @@ pub(super) fn compile_comment_grammar(
             if hir_always_captures_action(&hir) == Flag::Lowered {
                 return Err(DirectCompileError::InvalidRegex);
             }
-            let directive = match search_build::build_byte_regex(RegexPattern(&dir_text.0)) {
+            let directive = match search_build::build_byte_regex(UnboundedRegexPattern(&dir_text.0))
+            {
                 Ok(re) => re,
                 Err(..) => return Err(DirectCompileError::InvalidRegex),
             };
-            let entry = match search_build::build_byte_regex(RegexPattern(&entry_text.0)) {
+            let entry = match search_build::build_byte_regex(UnboundedRegexPattern(&entry_text.0)) {
                 Ok(re) => re,
                 Err(..) => return Err(DirectCompileError::InvalidRegex),
             };

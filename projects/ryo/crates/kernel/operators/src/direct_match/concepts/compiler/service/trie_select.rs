@@ -31,6 +31,27 @@ use std::slice;
 
 /// Collects the deduplicated `ClauseSet` of all entries reachable at this trie node.
 pub(super) fn live_set(entries: &[Entry<'_>]) -> ClauseSet {
+    let Some(first) = entries.first() else {
+        return ir_builders::empty_clause_set();
+    };
+    let word0 = first.cid.0 >> 6_u32;
+    let mut mask0 = 1_u64 << (first.cid.0 & 63_u16);
+    let mut single_word = true;
+    for entry in entries.iter().skip(1) {
+        if (entry.cid.0 >> 6_u32) == word0 {
+            mask0 |= 1_u64 << (entry.cid.0 & 63_u16);
+        } else {
+            single_word = false;
+            break;
+        }
+    }
+    if single_word {
+        return ClauseSet {
+            word0,
+            mask0,
+            extra: Box::new([]),
+        };
+    }
     ir_builders::build_clause_set(RawClauseIds(
         entries.iter().map(|entry| entry.cid.0).collect::<Vec<_>>(),
     ))

@@ -1,1 +1,0 @@
-pattern regexp = literal { has token "regular-expression" };

@@ -1,0 +1,160 @@
+description = "Methods in production inherent `impl` blocks taking `Self`, `&Self`, or `&mut Self` as their first parameter must use a receiver (`self`, `&self`, `&mut self`) instead of a named parameter."
+why = "Fluent builders and value methods in Rust take `self`, `&self`, or `&mut self` as a receiver so callers can chain `.method(...)` ergonomically. Writing `fn parent(selector: Self, ...)` or `fn inspect(item: &Self)` in an inherent `impl` forces ugly associated-call syntax (`Type::parent(x, ...)`) where a standard receiver belongs. Trait implementations (`impl Trait for Type`, such as `impl From<&Self> for Name`) must match the trait's fixed signature and are excluded."
+
+query = '''
+let nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let children = select l.parent as parent, l.ordinal as pos, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let test-only = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*((?:[^()]|\([^()]*\))*,\s*)?test\s*(,.*)?\))\s*\z");
+let test-desc-raw = axis(from=test-only, relation="syntax-child", direction=descendant, domain=nodes);
+let test-desc = select related as id from test-desc-raw;
+let test-nodes = union(left=test-only, right=test-desc);
+
+let all-impls = select id from nodes where kind = "impl";
+let for-kws = select id from "syntax-tree" where kind = "for-kw";
+let trait-impls = select l.parent as id from "syntax-child" as l join for-kws as r on l.child = r.id;
+let inherent-impls = antijoin(left=all-impls, right=trait-impls, left-on=["id"], right-on=["id"]);
+let prod-impls = antijoin(left=inherent-impls, right=test-nodes, left-on=["id"], right-on=["id"]);
+let impl-lists = select r.id as list from prod-impls as l join children as r on l.id = r.parent where r.kind = "assoc-item-list";
+let impl-fns-raw = select r.id as id from impl-lists as l join children as r on l.list = r.parent where r.kind = "fn";
+let impl-fns = antijoin(left=impl-fns-raw, right=test-nodes, left-on=["id"], right-on=["id"]);
+
+let param-lists = select l.id as fn_id, r.id as list from impl-fns as l join children as r on l.id = r.parent where r.kind = "param-list";
+let has-self-param = select l.fn_id as fn_id from param-lists as l join children as r on l.list = r.parent where r.kind = "self-param";
+let receiverless-lists = antijoin(left=param-lists, right=has-self-param, left-on=["fn_id"], right-on=["fn_id"]);
+
+let all-params = select l.fn_id as fn_id, l.list as list, r.id as param, r.pos as pos from receiverless-lists as l join children as r on l.list = r.parent where r.kind = "param";
+let later-params = select l.param as param from all-params as l join all-params as r on l.list = r.list where l.pos > r.pos;
+let first-params = antijoin(left=all-params, right=later-params, left-on=["param"], right-on=["param"]);
+
+let param-tys = select l.fn_id as fn_id, r.id as ty from first-params as l join children as r on l.param = r.parent where ends_with(r.kind, "-type");
+let wrappers = select l.id as src, r.id as dst from nodes as l join children as r on l.id = r.parent where glob_any(l.kind, "{ref-type,paren-type}") and ends_with(r.kind, "-type");
+let chain = closure(edges=wrappers, source="src", destination="dst");
+let unwrapped = select l.fn_id as fn_id, r.dst as ty from param-tys as l join chain as r on l.ty = r.src;
+let all-param-tys = union(left=param-tys, right=unwrapped);
+let leaf-tys = antijoin(left=all-param-tys, right=wrappers, left-on=["ty"], right-on=["src"]);
+let self-paths = select l.fn_id as fn_id, r.id as path from leaf-tys as l join children as r on l.ty = r.parent where r.kind = "path";
+let self-refs = select l.fn_id as id from self-paths as l join "reference" as r on l.path = r.occurrence where r.target = "Self";
+
+let findings = select l.file as file, l.span as span from nodes as l join self-refs as r on l.id = r.id;
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "Method takes `Self` as a named first parameter instead of a receiver"
+help = "Rewrite the first parameter as `self`, `&self`, or `&mut self` (or `mut self`) so callers can invoke it as a fluent method."
+
+[given]
+include = ["src/**/*.rs"]
+
+[[scenarios]]
+id = "receivers-and-constructors-pass"
+scenario = "Associated constructors without a Self first parameter, receiver methods, collection-of-Self constructors, and cfg(test) helpers pass."
+given.files."src/builder.rs" = '''
+pub struct Selector;
+
+impl Selector {
+    pub fn ast(kind: &str) -> Self {
+        let _ = kind;
+        Self
+    }
+
+    pub fn pair(left: u32, right: u32) -> Self {
+        let _ = (left, right);
+        Self
+    }
+
+    pub fn parent(self, other: Self) -> Self {
+        let _ = other;
+        self
+    }
+
+    pub fn matches(&self, other: &Self) -> bool {
+        let _ = other;
+        true
+    }
+
+    pub fn merge(&mut self, other: Self) {
+        let _ = other;
+    }
+
+    pub fn from_many(items: Vec<Self>) -> Self {
+        let _ = items;
+        Self
+    }
+
+    pub fn from_slice(items: &[Self]) -> Self {
+        let _ = items;
+        Self
+    }
+}
+
+#[cfg(test)]
+impl Selector {
+    fn test_helper(selector: Self) -> Self {
+        selector
+    }
+}
+'''
+
+[[scenarios]]
+id = "named-self-first-parameter-fails"
+scenario = "Methods whose first parameter is named Self, mut Self, &Self, &mut Self, or &'a Self fail."
+given.files."src/builder.rs" = '''
+pub struct Selector;
+
+impl Selector {
+    pub fn parent(selector: Self, kind: &str) -> Self {
+        let _ = kind;
+        selector
+    }
+
+    pub fn take(mut selector: Self) -> Self {
+        selector
+    }
+
+    pub fn inspect(selector: &Self) -> usize {
+        let _ = selector;
+        0
+    }
+
+    pub fn modify(selector: &mut Self) {
+        let _ = selector;
+    }
+
+    pub fn borrowed<'a>(selector: &'a Self) -> &'a Self {
+        selector
+    }
+}
+'''
+then.findings = [
+  { path = "src/builder.rs", line = 4 },
+  { path = "src/builder.rs", line = 9 },
+  { path = "src/builder.rs", line = 13 },
+  { path = "src/builder.rs", line = 18 },
+  { path = "src/builder.rs", line = 22 },
+]
+
+[[scenarios]]
+id = "trait-impl-from-self-allowed"
+scenario = "Trait implementations whose signature requires a named Self or &Self parameter pass, while inherent impls taking named Self still fail."
+given.files."src/name.rs" = '''
+#[derive(Clone)]
+pub struct Name(String);
+
+impl From<&Self> for Name {
+    fn from(value: &Self) -> Self {
+        value.clone()
+    }
+}
+
+impl Name {
+    pub fn rename(name: Self, next: &str) -> Self {
+        let _ = (name, next);
+        Self(String::new())
+    }
+}
+'''
+then.findings = [
+  { path = "src/name.rs", line = 11 },
+]

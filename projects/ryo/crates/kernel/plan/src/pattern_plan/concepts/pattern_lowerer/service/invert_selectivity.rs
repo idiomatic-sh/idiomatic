@@ -11,7 +11,7 @@ use crate::pattern_plan::types::{
 };
 use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_relations::description::types::SyntaxProperty;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::ops::ControlFlow;
 
 /// Advance a direct positive `Field` selectivity depth by one hop upward.

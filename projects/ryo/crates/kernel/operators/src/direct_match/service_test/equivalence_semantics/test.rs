@@ -42,12 +42,13 @@ use ryo_language::{
     ByteSpan, FieldCode, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty,
 };
 use ryo_plan::pattern_plan::types::{
-    CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, MatchClause, MatchCondition,
-    MatchElement, MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation, Seal,
-    StructuralEdge, StructuralFactValue, StructuralTest, Wrapper, WrapperBranch, WrapperField,
+    BoundWrapperBranch, BoundWrapperField, CaptureMode, Comparison, EdgeKey, EdgePath,
+    EmissionPolicy, MatchClause, MatchCondition, MatchElement, MatchExtent, MatchPlan,
+    MatchProperty, MatchValue, Navigation, Seal, StructuralEdge, StructuralFactValue,
+    StructuralTest, Wrapper,
 };
-use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
+use ryo_relations::description::types::WordText;
+use ryo_relations::table::types::Count;
 use std::cell::Cell;
 
 fn through_cardinality_provider() -> FixtureProvider {
@@ -96,14 +97,14 @@ fn through_and_through_any_navigation_cardinality_seals() -> Result<(), DirectTe
         field: FieldCode(2),
     });
     let multi_through = EdgePath::ThroughAny(vec![
-        WrapperBranch {
+        BoundWrapperBranch {
             kind: KindBits(2),
-            field: WrapperField::Field(FieldCode(2)),
+            field: BoundWrapperField::Field(FieldCode(2)),
             tests: Vec::new(),
         },
-        WrapperBranch {
+        BoundWrapperBranch {
             kind: KindBits(3),
-            field: WrapperField::Field(FieldCode(3)),
+            field: BoundWrapperField::Field(FieldCode(3)),
             tests: vec![StructuralTest::Source(WordText::from("unwrap"))],
         },
     ]);

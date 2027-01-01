@@ -1,5 +1,0 @@
-match raise { exc: e: name | attribute } where e.qualified_name in ["builtins.Exception", "builtins.BaseException"];
-emit e suppress comments("TRY002") from "python/ruff/noqa-directives";
-
-match raise { exc: c: call { func: f: name | attribute } } where f.qualified_name in ["builtins.Exception", "builtins.BaseException"];
-emit c suppress comments("TRY002") from "python/ruff/noqa-directives";

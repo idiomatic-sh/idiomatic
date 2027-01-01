@@ -1,12 +1,14 @@
 description = "Composite spec for an SDK crate: combines zero-mirror `rust-crate`, structural `sdk`, `injected-components`, and `the-sdk-picks-nothing-below`."
 why = "Bundles the crate, SDK public-boundary, and non-selection invariants into a single spec entry for `crates/edges/sdk`."
+params = { library = { type = "identifier", from = "workspace-name", description = "The SDK crate's Rust library name for its recorded `api.txt` listing." } }
 specs = [
   { spec = "idiomatic.arch/injected-components@0.2.31", include = ["."], params = { declarations = [], proofs = [] }, description = "Apply dependency inversion (DIP) through service traits and dependency injection (DI) through constructors. The composition root chooses implementations." },
-  { spec = "idiomatic.arch/rust-crate@0.2.9", include = ["."], description = "Zero-mirror Cargo manifest, README, lib root, and standard test/bench layout." },
-  { spec = "idiomatic.arch/sdk@0.3.22", include = ["."], description = "SDK resource structure and structural re-export boundary." },
+  { spec = "idiomatic.arch/rust-crate@0.2.10", include = ["."], description = "Zero-mirror Cargo manifest, README, lib root, and standard test/bench layout." },
+  { spec = "idiomatic.arch/sdk@0.3.23", include = ["."], description = "SDK resource structure and structural re-export boundary." },
 ]
 templates = [
   { alias = "license", template = "idiomatic.arch/unchecked@0.1.0", file = "LICENSE", count = { min = 0, max = 1 }, description = "The crate license or its link to the repository license." },
+  { alias = "public-api-listing", template = "idiomatic.arch/public-api@0.1.0", params = { library = { param = "library" } }, file = "api.txt", count = { min = 1, max = 1 }, description = "Required pinned public API listing for the SDK crate." },
 ]
 rules = [
   { rule = "idiomatic.arch/the-sdk-picks-nothing-below@0.1.0", include = ["src/**/*.rs"], exclude = ["**/*_test.rs"], description = "The SDK passes caller choices down without silently picking defaults from below." },
@@ -52,31 +54,57 @@ files.'sdk/src/lib.rs' = '''
 
 pub mod factory;
 
-mod resources;
-pub use resources::query;
+mod internal;
+mod public;
+pub use public::query;
 '''
-files.'sdk/src/resources.rs' = '''
+files.'sdk/src/public.rs' = '''
 pub mod query;
 '''
-files.'sdk/src/resources/query.rs' = '''
-mod run;
-pub use run::interface::RunEntryServicePort;
+files.'sdk/src/public/query.rs' = '''
+pub(crate) mod client;
+pub use client::RunClient;
+'''
+files.'sdk/src/public/query/client.rs' = '''
+pub trait RunClient { fn run(&self); }
+'''
+files.'sdk/src/internal.rs' = '''
+pub(crate) mod query;
+'''
+files.'sdk/src/internal/query.rs' = '''
+pub(crate) mod run;
 '''
 
 [[scenarios]]
 id = 'clean-sdk-reexport-passes'
 scenario = 'The SDK exposes a resource with its own entry.'
-then.only = ['idiomatic.arch/crate-public-surface', 'idiomatic.arch/rust-crate/cargo-manifest-shape', 'idiomatic.arch/sdk/reexport-boundary']
+then.only = ['idiomatic.arch/crate-public-surface', 'idiomatic.arch/rust-crate/cargo-manifest-shape', 'idiomatic.arch/sdk/reexport-boundary', 'idiomatic.arch/sdk/public-never-imports-internal']
+
+[[scenarios]]
+id = 'missing-public-api-listing-fails'
+scenario = 'An SDK crate missing `api.txt` fails `public-api-listing` count.'
+then.only = ['idiomatic.arch/public-api(public-api-listing)#count']
+then.findings = [
+  { rule = 'idiomatic.arch/public-api(public-api-listing)#count', path = 'sdk' },
+]
+
+[[scenarios]]
+id = 'present-public-api-listing-passes'
+scenario = 'An SDK crate with `api.txt` satisfies `public-api-listing` count.'
+given.files.'sdk/api.txt' = '''
+pub mod fixture
+'''
+then.only = ['idiomatic.arch/public-api(public-api-listing)#count']
 
 [[scenarios]]
 id = 'sdk-reexporting-adapter-fails'
 scenario = 'An SDK resource re-exporting an adapter type fails sdk/reexport-boundary.'
-given.files.'sdk/src/resources/query.rs' = '''
+given.files.'sdk/src/public/query.rs' = '''
 pub use demo_query::outbound::store::adapters::memory::MemoryAdapter;
 '''
 then.only = ['idiomatic.arch/sdk/reexport-boundary']
 then.findings = [
-  { rule = 'idiomatic.arch/sdk/reexport-boundary', path = 'sdk/src/resources/query.rs', line = 1 },
+  { rule = 'idiomatic.arch/sdk/reexport-boundary', path = 'sdk/src/public/query.rs', line = 1 },
 ]
 
 [[scenarios]]
@@ -91,51 +119,50 @@ then.findings = [
 
 [[scenarios]]
 id = "discovered-operation-needs-both-roles"
-scenario = "A second operation cannot borrow a neighboring contract or the crate factory."
-given.files."sdk/src/resources/maps/locate/entry.rs" = "pub(super) struct LocateEntry(Inputs);"
-then.only = ["idiomatic.arch/entry/interface#count", "idiomatic.arch/entry/factory(component-construction)#count"]
+scenario = "A second operation cannot borrow a neighboring factory."
+given.files."sdk/src/internal/maps/locate/entry.rs" = "pub(super) struct LocateEntry(Inputs);"
+then.only = ["idiomatic.arch/entry/factory(component-construction)#count"]
 then.findings = [
-  { rule = "idiomatic.arch/entry/interface#count", path = "sdk/src/resources/maps/locate" },
-  { rule = "idiomatic.arch/entry/factory(component-construction)#count", path = "sdk/src/resources/maps/locate" },
+  { rule = "idiomatic.arch/entry/factory(component-construction)#count", path = "sdk/src/internal/maps/locate" },
 ]
 
 [[scenarios]]
 id = "private-operation-constructor"
 scenario = "The operation constructor must stay crate-visible and return its own opaque contract."
-given.files."sdk/src/resources/maps/locate/factory.rs" = "pub fn new(input: Inputs) -> impl LocateEntryServicePort { LocateEntry::new(input) }"
+given.files."sdk/src/internal/maps/locate/factory.rs" = "pub fn new(input: Inputs) -> impl LocateClient { LocateEntry::new(input) }"
 then.only = ["idiomatic.arch/component-factory-shape"]
-then.findings = [{ rule = "idiomatic.arch/component-factory-shape", path = "sdk/src/resources/maps/locate/factory.rs", line = 1 }]
+then.findings = [{ rule = "idiomatic.arch/component-factory-shape", path = "sdk/src/internal/maps/locate/factory.rs", line = 1 }]
 
 [[scenarios]]
 id = "private-component-cannot-replace-public-factory"
 scenario = "A well-formed local constructor does not license a second public construction path."
-given.files."sdk/src/resources/maps/locate/factory.rs" = "pub(crate) fn new(input: Inputs) -> impl LocateEntryServicePort { LocateEntry::new(input) }"
-given.files."sdk/src/factory.rs" = "pub fn build(input: Inputs) -> impl LocateEntryServicePort { maps::locate::factory::new(input) }"
+given.files."sdk/src/internal/maps/locate/factory.rs" = "pub(crate) fn new(input: Inputs) -> impl LocateClient { LocateEntry::new(input) }"
+given.files."sdk/src/factory.rs" = "pub fn build(input: Inputs) -> impl LocateClient { crate::internal::maps::locate::factory::new(input) }"
 then.only = ["idiomatic.arch/factory-boundary", "idiomatic.arch/component-factory-shape"]
 then.findings = [{ rule = "idiomatic.arch/factory-boundary", path = "sdk/src/factory.rs", line = 1 }]
 
 [[scenarios]]
 id = "module-exposes-implementation"
 scenario = "A local factory cannot expose its implementation alongside its contract."
-given.files."sdk/src/resources/maps/locate.rs" = "pub(crate) mod factory; pub(crate) mod interface; pub(crate) mod entry;"
-given.files."sdk/src/resources/maps/locate/entry.rs" = "pub(super) struct LocateEntry(Inputs);"
+given.files."sdk/src/internal/maps/locate.rs" = "pub(crate) mod factory; pub(crate) mod entry;"
+given.files."sdk/src/internal/maps/locate/entry.rs" = "pub(super) struct LocateEntry(Inputs);"
 then.only = ["idiomatic.arch/component-module"]
-then.findings = [{ rule = "idiomatic.arch/component-module", path = "sdk/src/resources/maps/locate.rs", line = 1 }]
+then.findings = [{ rule = "idiomatic.arch/component-module", path = "sdk/src/internal/maps/locate.rs", line = 1 }]
 
 [[scenarios]]
 id = "discovered-role-needs-replay"
 scenario = "A new executable needs its own unit test and replay selector, even beside tested siblings."
-given.files."sdk/src/resources/maps/adjust/entry.rs" = 'struct Adjust;'
+given.files."sdk/src/internal/maps/adjust/entry.rs" = 'struct Adjust;'
 then.only = ["idiomatic.arch/component-replay", "idiomatic.arch/component-unit"]
-then.findings = [{ rule = "idiomatic.arch/component-replay", path = "sdk/src/resources/maps/adjust/entry.rs" }, { rule = "idiomatic.arch/component-unit", path = "sdk/src/resources/maps/adjust/entry.rs" }]
+then.findings = [{ rule = "idiomatic.arch/component-replay", path = "sdk/src/internal/maps/adjust/entry.rs" }, { rule = "idiomatic.arch/component-unit", path = "sdk/src/internal/maps/adjust/entry.rs" }]
 
 [[scenarios]]
 id = "replay-needs-own-answer"
 scenario = "A selector with a pinned file still needs a named comparison in this crate."
-given.files."sdk/src/resources/maps/adjust/entry.rs" = 'struct Adjust;'
+given.files."sdk/src/internal/maps/adjust/entry.rs" = 'struct Adjust;'
 given.files."sdk/tests/fixtures/adjust/small/case.toml" = '''
 [components]
-adjust = "src/resources/maps/adjust/entry.rs"
+adjust = "src/internal/maps/adjust/entry.rs"
 [operations]
 adjust = 1
 [[files]]

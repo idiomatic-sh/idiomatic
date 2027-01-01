@@ -11,7 +11,7 @@ use crate::direct_match::concepts::vm_search::schema::{CompiledByteCaptures, Mat
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::{Flag, Offset};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::cmp::Ordering;
 use std::str;
 

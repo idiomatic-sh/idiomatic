@@ -6,8 +6,8 @@ use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::connection::errors::WalkError;
-use ryo_parser::FlatNode;
-use ryo_parser_go::{GoField, GoNodeKind, GoTokenKind};
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_go::{Field, NodeKind, Token as ParserToken};
 use std::collections::HashSet;
 use strum::EnumCount as _;
 
@@ -50,20 +50,20 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(scenario: Input) -> Result<Value, Failure> {
     match scenario {
         Scenario::VocabularyLayout => {
-            assert_eq!(size_of::<FlatNode<GoNodeKind, GoField>>(), 16_usize);
-            assert_eq!(GoNodeKind::COUNT, Node::COUNT);
-            assert_eq!(GoField::COUNT, Role::COUNT);
-            assert_eq!(GoTokenKind::COUNT, Token::COUNT);
+            assert_eq!(size_of::<FlatNode<NodeKind, Field>>(), 16_usize);
+            assert_eq!(NodeKind::COUNT, Node::COUNT);
+            assert_eq!(Field::COUNT, Role::COUNT);
+            assert_eq!(ParserToken::COUNT, Token::COUNT);
 
-            let mut seen_tokens = HashSet::with_capacity(GoTokenKind::COUNT);
-            for (idx, tok) in GoTokenKind::ALL.into_iter().enumerate() {
+            let mut seen_tokens = HashSet::with_capacity(ParserToken::COUNT);
+            for (idx, tok) in ParserToken::ALL.into_iter().enumerate() {
                 assert_eq!(usize::try_from(tok.bit_index().0), Ok(idx));
                 let mapped = schemas::go_token_to_token(tok);
                 assert!(seen_tokens.insert(mapped));
             }
-            assert_eq!(seen_tokens.len(), Token::COUNT);
+            assert_eq!(seen_tokens.len(), ParserToken::COUNT);
 
-            Ok(GoNodeKind::COUNT + GoTokenKind::COUNT + GoField::COUNT)
+            Ok(NodeKind::COUNT + ParserToken::COUNT + Field::COUNT)
         }
         Scenario::OverflowMax => Ok(schemas::u32_to_usize(schemas::try_node_index(usize::MAX)?)),
         Scenario::OverflowSentinel => {

@@ -4,34 +4,34 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Settings {
     /// Target Haskell language edition.
-    edition: HaskellEdition,
+    edition: Edition,
 }
 
 impl Settings {
     /// Construct settings targeting `edition`.
     #[must_use = "discarding the constructed settings drops the configured edition"]
-    pub const fn new(edition: HaskellEdition) -> Self {
+    pub const fn new(edition: Edition) -> Self {
         Self { edition }
     }
 
-    /// Construct settings targeting the latest supported Haskell edition (`HaskellEdition::Ghc2024`).
+    /// Construct settings targeting the latest supported Haskell edition (`Edition::Ghc2024`).
     #[must_use = "discarding the constructed settings drops the configured edition"]
     pub const fn latest() -> Self {
         Self {
-            edition: HaskellEdition::Ghc2024,
+            edition: Edition::Ghc2024,
         }
     }
 
     /// Configured Haskell language edition.
     #[must_use = "returns a value that should be used by the caller"]
-    pub const fn edition(self) -> HaskellEdition {
+    pub const fn edition(self) -> Edition {
         self.edition
     }
 }
 
 /// Haskell language standard edition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum HaskellEdition {
+pub enum Edition {
     /// Haskell 98.
     Haskell98,
     /// Haskell 2010.

@@ -1,8 +1,8 @@
 //! Profiled `TokenRootsServicePort` implementation.
 
 use super::interface::{
-    ChunkPoolLen, ChunkPoolStart, FlatChunkRange, FlatTokenInput, TokenKindSlot, TokenRootHit,
-    TokenRootHitList, TokenRootInput, TokenRootsLexicalSessionServicePort, TokenRootsScratch,
+    ChunkPoolLen, ChunkPoolStart, FlatChunkRange, FlatTokenInput, RootScanHit, RootScanHitList,
+    RootScanInput, RootScanScratch, TokenKindSlot, TokenRootsLexicalSessionServicePort,
     TokenRootsServicePort, TokenRootsSessionServicePort,
 };
 use super::types::{
@@ -78,7 +78,7 @@ impl AdmittedClauses<'_> {
     }
 }
 
-impl TokenRootsScratch {
+impl RootScanScratch {
     /// Reset reusable `eval_flat` live-chunk scratch while capping retained capacities.
     fn reset_flat_scratch(&mut self, kind_count: Count) {
         for &tk in &self.touched_kinds {
@@ -169,7 +169,7 @@ impl TokenRootsScratch {
         &mut self,
         active: ActiveScreenView<'_>,
         input: FlatTokenInput<'_>,
-        out: &mut Vec<TokenRootHit>,
+        out: &mut Vec<RootScanHit>,
     ) -> Result<(), WalkError> {
         if self.scratch_tokens.0.is_empty() {
             return Ok(());
@@ -230,8 +230,8 @@ impl<I: Instruments> TokenRootsServicePort for TokenRootsService<I> {
     where
         Self: 'a;
 
-    fn new_scratch(&self) -> TokenRootsScratch {
-        TokenRootsScratch {
+    fn new_scratch(&self) -> RootScanScratch {
+        RootScanScratch {
             scratch_tokens: SyntaxTokenList(Vec::new()),
             live_chunks: Vec::new(),
             kind_range: Vec::new(),
@@ -240,7 +240,7 @@ impl<I: Instruments> TokenRootsServicePort for TokenRootsService<I> {
         }
     }
 
-    fn reset_file(&self, scratch: &mut TokenRootsScratch) {
+    fn reset_file(&self, scratch: &mut RootScanScratch) {
         self.instruments
             .measure_leaf(PointName::from(module_path!()), || {
                 scratch.scratch_tokens.0.clear();
@@ -260,7 +260,7 @@ pub(super) struct TokenRootsReader<'a, Owner, T> {
     /// Immutable borrow of the owning token-roots service.
     owner: &'a Owner,
     /// Reusable per-worker scratch buffers.
-    scratch: &'a mut TokenRootsScratch,
+    scratch: &'a mut RootScanScratch,
     /// Borrow of the live native syntax tree.
     tree: &'a T,
 }
@@ -268,7 +268,7 @@ pub(super) struct TokenRootsReader<'a, Owner, T> {
 impl<'a, Owner, T> TokenRootsReader<'a, Owner, T> {
     /// Bind a token-roots service, worker scratch, and syntax tree for one file walk.
     #[inline]
-    pub(super) fn with(owner: &'a Owner, scratch: &'a mut TokenRootsScratch, tree: &'a T) -> Self {
+    pub(super) fn with(owner: &'a Owner, scratch: &'a mut RootScanScratch, tree: &'a T) -> Self {
         Self {
             owner,
             scratch,
@@ -277,11 +277,11 @@ impl<'a, Owner, T> TokenRootsReader<'a, Owner, T> {
     }
 }
 
-impl<'a, Owner, T> From<(&'a Owner, &'a mut TokenRootsScratch, &'a T)>
+impl<'a, Owner, T> From<(&'a Owner, &'a mut RootScanScratch, &'a T)>
     for TokenRootsReader<'a, Owner, T>
 {
     #[inline]
-    fn from((owner, scratch, tree): (&'a Owner, &'a mut TokenRootsScratch, &'a T)) -> Self {
+    fn from((owner, scratch, tree): (&'a Owner, &'a mut RootScanScratch, &'a T)) -> Self {
         Self::with(owner, scratch, tree)
     }
 }
@@ -291,7 +291,7 @@ pub(super) struct TokenRootsLexicalReader<'a, Owner, L> {
     /// Immutable borrow of the owning token-roots service.
     owner: &'a Owner,
     /// Reusable per-worker scratch buffers.
-    scratch: &'a mut TokenRootsScratch,
+    scratch: &'a mut RootScanScratch,
     /// Borrow of the lexical-only file token stream.
     lexical: &'a L,
 }
@@ -299,11 +299,7 @@ pub(super) struct TokenRootsLexicalReader<'a, Owner, L> {
 impl<'a, Owner, L> TokenRootsLexicalReader<'a, Owner, L> {
     /// Bind a token-roots service, worker scratch, and lexical file for one rejected-file pass.
     #[inline]
-    pub(super) fn with(
-        owner: &'a Owner,
-        scratch: &'a mut TokenRootsScratch,
-        lexical: &'a L,
-    ) -> Self {
+    pub(super) fn with(owner: &'a Owner, scratch: &'a mut RootScanScratch, lexical: &'a L) -> Self {
         Self {
             owner,
             scratch,
@@ -312,11 +308,11 @@ impl<'a, Owner, L> TokenRootsLexicalReader<'a, Owner, L> {
     }
 }
 
-impl<'a, Owner, L> From<(&'a Owner, &'a mut TokenRootsScratch, &'a L)>
+impl<'a, Owner, L> From<(&'a Owner, &'a mut RootScanScratch, &'a L)>
     for TokenRootsLexicalReader<'a, Owner, L>
 {
     #[inline]
-    fn from((owner, scratch, lexical): (&'a Owner, &'a mut TokenRootsScratch, &'a L)) -> Self {
+    fn from((owner, scratch, lexical): (&'a Owner, &'a mut RootScanScratch, &'a L)) -> Self {
         Self::with(owner, scratch, lexical)
     }
 }
@@ -328,7 +324,7 @@ impl<I: Instruments, L: LexicalFileServicePort> TokenRootsLexicalSessionServiceP
         &mut self,
         active: ActiveScreenView<'_>,
         input: FlatTokenInput<'_>,
-        out: &mut TokenRootHitList,
+        out: &mut RootScanHitList,
     ) -> Result<(), WalkError> {
         self.owner
             .instruments
@@ -355,7 +351,7 @@ impl NodeTokenEvalCtx<'_> {
         &self,
         bucket: &FusedBucket,
         line_num: LineNumberQuery,
-        out: &mut Vec<TokenRootHit>,
+        out: &mut Vec<RootScanHit>,
     ) -> Result<(), WalkError> {
         fused::dispatch_bucket(
             bucket,
@@ -432,8 +428,8 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
     fn eval_node(
         &mut self,
         active: ActiveScreenView<'_>,
-        input: TokenRootInput<'_, T::Node>,
-        out: &mut TokenRootHitList,
+        input: RootScanInput<'_, T::Node>,
+        out: &mut RootScanHitList,
     ) -> Result<(), WalkError> {
         self.owner
             .instruments
@@ -516,7 +512,7 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
         &mut self,
         active: ActiveScreenView<'_>,
         input: FlatTokenInput<'_>,
-        out: &mut TokenRootHitList,
+        out: &mut RootScanHitList,
     ) -> Result<(), WalkError> {
         self.owner
             .instruments

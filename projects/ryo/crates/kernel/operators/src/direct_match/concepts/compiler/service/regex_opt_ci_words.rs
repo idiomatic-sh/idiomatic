@@ -5,7 +5,7 @@ use crate::direct_match::concepts::compiler_screening::types::{
 };
 use crate::direct_match::concepts::compiler_shape::types::{ByteBox, CompilerByte, CompilerBytes};
 use regex_syntax::hir::{Class, Hir, HirKind};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_language::Flag;
 
 /// Retained scratch capacity cap for reusable CI-word scanning buffers.
@@ -253,7 +253,7 @@ pub(super) fn extract_ci_ascii_words(hir: &Hir) -> CiAsciiWords {
         && alts.len() <= 256
     {
         let mut words = Vec::with_capacity(alts.len());
-        let mut seen: FxHashSet<ByteBox> = FxHashSet::default();
+        let mut seen: FxHashSet<ByteBox> = FxHashSet::with_hasher(FxBuildHasher);
         for alt in alts {
             scanner = scan_ci_words(scanner, alt);
             if best_is_selective(&scanner) == Flag::Lowered {

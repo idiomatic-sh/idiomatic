@@ -29,9 +29,6 @@ defaults = [
   "var-naming",
 ]
 
-[query-modules]
-"go/revive/revive-directives" = "fragments/revive-directives.ryoql"
-
 [rule-applicability]
 "atomic" = "accepted-syntax"
 "bare-return" = "accepted-syntax"
@@ -98,3 +95,6 @@ defaults = [
 "var-declaration" = "accepted-syntax"
 "var-naming" = "accepted-syntax"
 "waitgroup-by-value" = "accepted-syntax"
+
+[query-modules]
+"go/revive/revive-directives.star" = "fragments/revive-directives.star"

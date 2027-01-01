@@ -1,2 +1,0 @@
-match "with-statement" { has n: token keyword where n.text = "with" } where n.file matches "\.(?:c?js|jsx)$";
-emit n suppress comments("no-with") from "typescript/oxlint/eslint-directives";

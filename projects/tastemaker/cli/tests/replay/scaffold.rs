@@ -102,7 +102,7 @@ fn a_captured_nested_item_is_written_and_held() {
         "templates/constants/0.1.0",
         "templates/unit-test/0.1.0",
         "rules/case-expectation/0.1.0",
-        "rules/component-factory-shape/0.1.2",
+        "rules/component-factory-shape/0.1.3",
         "rules/component-module/0.1.0",
         "rules/error-name/0.1.0",
         "rules/factory-calls/0.1.0",

@@ -1,4 +1,0 @@
-match g: global {
-    not exists ancestor "function-def" | "async-function-def" | "class-def" | lambda
-};
-emit g suppress comments("PLW0604") from "python/ruff/noqa-directives";

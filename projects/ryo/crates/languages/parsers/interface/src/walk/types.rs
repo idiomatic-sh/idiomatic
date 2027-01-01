@@ -1,26 +1,26 @@
 //! Pure data definitions for strictly iterative flat preorder traversal.
 
 use crate::tree::schema::NodeIndex;
-use crate::tree::types::{FlatTree, NodeCount};
+use crate::tree::types::NodeCount;
 
-/// Pre-entry interest classification returned by [`super::interface::FlatVisitorServicePort::interest`].
+/// Pre-entry interest classification returned by [`super::concepts::visitor::interface::VisitorServicePort::interest`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum WalkInterest {
+pub enum Interest {
     /// Skip this node and its entire subtree immediately in O(1).
     SkipSubtree,
     /// Do not invoke callbacks for this node, but descend into its children if non-leaf.
     DescendOnly,
     /// Skip leaves; for branches invoke `enter_ancestor`, with balanced `leave` only when returning
-    /// [`WalkControl::Descend`] and completing without error.
+    /// [`Control::Descend`] and completing without error.
     AncestorsOnly,
     /// Visit leaves via `visit_leaf` and branches via `enter`, with balanced `leave` only when
-    /// returning [`WalkControl::Descend`] and completing without error.
+    /// returning [`Control::Descend`] and completing without error.
     Visit,
 }
 
 /// Traversal decision returned after entering a branch node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum WalkControl {
+pub enum Control {
     /// Descend into direct child productions in preorder, invoking `leave` after all descendants
     /// complete without error.
     Descend,
@@ -48,13 +48,4 @@ pub(super) struct PendingLeave {
     pub(super) index: NodeIndex,
     /// Whether completing this ancestor emits `visitor.leave`.
     pub(super) dispatch: LeaveDispatch,
-}
-
-/// Strictly iterative, zero-recursion preorder walker bound to a [`FlatTree`] and visitor.
-#[derive(Debug)]
-pub struct FlatPreorderWalk<'a, K, F, V> {
-    /// Borrowed flat preorder AST.
-    pub(super) tree: FlatTree<'a, K, F>,
-    /// Consumer-supplied preorder visitor.
-    pub(super) visitor: &'a mut V,
 }

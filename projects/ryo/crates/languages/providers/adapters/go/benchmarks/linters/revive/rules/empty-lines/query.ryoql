@@ -1,9 +1,0 @@
-match "function-declaration" | "method-declaration" | "func-literal" {
-    body: b: "block" {
-        has "statement-list" {
-            first has s1: _,
-            last has s2: _
-        }
-    }
-} where (s1.start_line > b.start_line + 1 or b.end_line > s2.end_line + 1);
-emit b suppress comments("empty-lines") from "go/revive/revive-directives";

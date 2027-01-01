@@ -5,8 +5,8 @@ use super::super::schemas;
 use super::super::types::{GoLocalName, GoNode, IdentSlice, ImportPath, NodeSlot, SourceText};
 use super::literals;
 use ryo_language::Flag;
-use ryo_parser::FlatNode;
-use ryo_parser_go::{GoField, GoNodeKind, GoOperator, GoTokenKind};
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_go::{Field, NodeKind, Operator, Token};
 use std::borrow::Cow;
 
 /// Wrap a borrowed Go identifier slice into a zero-allocation [`GoLocalName`].
@@ -15,11 +15,11 @@ pub(super) const fn local_name(slice: IdentSlice<'_>) -> GoLocalName<'_> {
     GoLocalName(Cow::Borrowed(slice.0))
 }
 
-/// Outcome of looking up a flat Go node's concrete [`GoNodeKind`].
+/// Outcome of looking up a flat Go node's concrete [`NodeKind`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum NodeKindLookup {
-    /// Node index was in bounds and carries this [`GoNodeKind`].
-    Known(GoNodeKind),
+    /// Node index was in bounds and carries this [`NodeKind`].
+    Known(NodeKind),
     /// Node index was out of bounds.
     Absent,
 }
@@ -60,7 +60,7 @@ pub(super) struct GoChildEntry {
     /// Preorder child handle.
     pub node: GoNode,
     /// Fetched 16-byte flat node record.
-    pub flat: FlatNode<GoNodeKind, GoField>,
+    pub flat: FlatNode<NodeKind, Field>,
 }
 
 /// Declaration identifier paired with its enclosing declaration or spec anchor node.
@@ -75,7 +75,7 @@ pub(super) struct GoNamedChildEntry {
 /// Zero-allocation iterator over direct children of one flat Go AST node.
 pub(super) struct GoChildIter<'a> {
     /// Flat preorder Go AST slice.
-    nodes: &'a [FlatNode<GoNodeKind, GoField>],
+    nodes: &'a [FlatNode<NodeKind, Field>],
     /// Next direct child preorder index.
     idx: GoNode,
     /// Exclusive subtree end index of the parent node.
@@ -99,7 +99,7 @@ impl Iterator for GoChildIter<'_> {
 
 /// Iterate over every direct child of `owner` in preorder index order without allocation.
 #[inline]
-pub(super) fn children(nodes: &[FlatNode<GoNodeKind, GoField>], owner: GoNode) -> GoChildIter<'_> {
+pub(super) fn children(nodes: &[FlatNode<NodeKind, Field>], owner: GoNode) -> GoChildIter<'_> {
     let end = match nodes.get(schemas::u32_to_usize(owner.0)) {
         Some(&pflat) => GoNode(u32::from(pflat.subtree_end())),
         None => GoNode(0_u32),
@@ -111,12 +111,12 @@ pub(super) fn children(nodes: &[FlatNode<GoNodeKind, GoField>], owner: GoNode) -
     }
 }
 
-/// Zero-allocation iterator over direct children of one node matching a specific [`GoField`].
+/// Zero-allocation iterator over direct children of one node matching a specific [`Field`].
 pub(super) struct GoFieldChildIter<'a> {
     /// Underlying direct-child cursor.
     inner: GoChildIter<'a>,
     /// Required field role.
-    field: GoField,
+    field: Field,
 }
 
 impl Iterator for GoFieldChildIter<'_> {
@@ -136,9 +136,9 @@ impl Iterator for GoFieldChildIter<'_> {
 /// Iterate over every direct child of `owner` whose field matches `field`.
 #[inline]
 pub(super) fn children_with_field(
-    nodes: &[FlatNode<GoNodeKind, GoField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     owner: GoNode,
-    field: GoField,
+    field: Field,
 ) -> GoFieldChildIter<'_> {
     GoFieldChildIter {
         inner: children(nodes, owner),
@@ -173,7 +173,7 @@ enum NamedCursor<'a> {
 /// Zero-allocation iterator over every `import_spec` inside an `import_declaration`.
 pub(super) struct GoImportSpecIter<'a> {
     /// Flat preorder Go AST slice.
-    nodes: &'a [FlatNode<GoNodeKind, GoField>],
+    nodes: &'a [FlatNode<NodeKind, Field>],
     /// Direct children of the `import_declaration`.
     outer: GoChildIter<'a>,
     /// Active cursor over an `import_spec_list`, if currently scanning one.
@@ -187,7 +187,7 @@ impl Iterator for GoImportSpecIter<'_> {
         loop {
             if let ChildCursor::Active(list) = &mut self.list {
                 if let Some(entry) = list.next() {
-                    if entry.flat.kind() == GoNodeKind::ImportSpec {
+                    if entry.flat.kind() == NodeKind::ImportSpec {
                         return Some(entry.node);
                     }
                     continue;
@@ -195,10 +195,10 @@ impl Iterator for GoImportSpecIter<'_> {
                 self.list = ChildCursor::Idle;
             }
             let entry = self.outer.next()?;
-            if entry.flat.kind() == GoNodeKind::ImportSpec {
+            if entry.flat.kind() == NodeKind::ImportSpec {
                 return Some(entry.node);
             }
-            if entry.flat.kind() == GoNodeKind::ImportSpecList {
+            if entry.flat.kind() == NodeKind::ImportSpecList {
                 self.list = ChildCursor::Active(children(self.nodes, entry.node));
             }
         }
@@ -207,7 +207,7 @@ impl Iterator for GoImportSpecIter<'_> {
 
 /// Iterate over every `import_spec` inside an `import_declaration` in source order.
 pub(super) fn import_specs(
-    nodes: &[FlatNode<GoNodeKind, GoField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     decl: GoNode,
 ) -> GoImportSpecIter<'_> {
     GoImportSpecIter {
@@ -220,7 +220,7 @@ pub(super) fn import_specs(
 /// Zero-allocation iterator over `(name, param_decl)` pairs inside a `parameter_list`.
 pub(super) struct GoParamDeclNameIter<'a> {
     /// Flat preorder Go AST slice.
-    nodes: &'a [FlatNode<GoNodeKind, GoField>],
+    nodes: &'a [FlatNode<NodeKind, Field>],
     /// Direct children of the `parameter_list`.
     outer: GoChildIter<'a>,
     /// Active parameter declaration and its `name` field cursor.
@@ -244,11 +244,11 @@ impl Iterator for GoParamDeclNameIter<'_> {
             let entry = self.outer.next()?;
             if matches!(
                 entry.flat.kind(),
-                GoNodeKind::ParameterDeclaration | GoNodeKind::VariadicParameterDeclaration
+                NodeKind::ParameterDeclaration | NodeKind::VariadicParameterDeclaration
             ) {
                 self.active = NamedCursor::Active(GoActiveNamedIter {
                     decl: entry.node,
-                    names: children_with_field(self.nodes, entry.node, GoField::Name),
+                    names: children_with_field(self.nodes, entry.node, Field::Name),
                 });
             }
         }
@@ -257,7 +257,7 @@ impl Iterator for GoParamDeclNameIter<'_> {
 
 /// Iterate over every declared parameter identifier `(name, decl)` in a `parameter_list`.
 pub(super) fn param_decl_names(
-    nodes: &[FlatNode<GoNodeKind, GoField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     list: GoNode,
 ) -> GoParamDeclNameIter<'_> {
     GoParamDeclNameIter {
@@ -270,7 +270,7 @@ pub(super) fn param_decl_names(
 /// Zero-allocation iterator over `(name, type_param_decl)` pairs inside a `type_parameter_list`.
 pub(super) struct GoTypeParamNameIter<'a> {
     /// Flat preorder Go AST slice.
-    nodes: &'a [FlatNode<GoNodeKind, GoField>],
+    nodes: &'a [FlatNode<NodeKind, Field>],
     /// Direct children of the `type_parameter_list`.
     outer: GoChildIter<'a>,
     /// Active type parameter declaration and its `name` field cursor.
@@ -292,10 +292,10 @@ impl Iterator for GoTypeParamNameIter<'_> {
                 self.active = NamedCursor::Idle;
             }
             let entry = self.outer.next()?;
-            if entry.flat.kind() == GoNodeKind::TypeParameterDeclaration {
+            if entry.flat.kind() == NodeKind::TypeParameterDeclaration {
                 self.active = NamedCursor::Active(GoActiveNamedIter {
                     decl: entry.node,
-                    names: children_with_field(self.nodes, entry.node, GoField::Name),
+                    names: children_with_field(self.nodes, entry.node, Field::Name),
                 });
             }
         }
@@ -304,7 +304,7 @@ impl Iterator for GoTypeParamNameIter<'_> {
 
 /// Iterate over every declared type parameter identifier `(name, decl)` in a `type_parameter_list`.
 pub(super) fn type_param_names(
-    nodes: &[FlatNode<GoNodeKind, GoField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     list: GoNode,
 ) -> GoTypeParamNameIter<'_> {
     GoTypeParamNameIter {
@@ -317,7 +317,7 @@ pub(super) fn type_param_names(
 /// Zero-allocation iterator over `var_spec` or `const_spec` nodes inside a `var_declaration` or `const_declaration`.
 pub(super) struct GoDeclValueSpecIter<'a> {
     /// Flat preorder Go AST slice.
-    nodes: &'a [FlatNode<GoNodeKind, GoField>],
+    nodes: &'a [FlatNode<NodeKind, Field>],
     /// Direct children of the declaration.
     outer: GoChildIter<'a>,
     /// Active cursor over a `var_spec_list`, if currently scanning one.
@@ -331,10 +331,7 @@ impl Iterator for GoDeclValueSpecIter<'_> {
         loop {
             if let ChildCursor::Active(list) = &mut self.list {
                 if let Some(entry) = list.next() {
-                    if matches!(
-                        entry.flat.kind(),
-                        GoNodeKind::VarSpec | GoNodeKind::ConstSpec
-                    ) {
+                    if matches!(entry.flat.kind(), NodeKind::VarSpec | NodeKind::ConstSpec) {
                         return Some(entry.node);
                     }
                     continue;
@@ -342,13 +339,10 @@ impl Iterator for GoDeclValueSpecIter<'_> {
                 self.list = ChildCursor::Idle;
             }
             let entry = self.outer.next()?;
-            if matches!(
-                entry.flat.kind(),
-                GoNodeKind::VarSpec | GoNodeKind::ConstSpec
-            ) {
+            if matches!(entry.flat.kind(), NodeKind::VarSpec | NodeKind::ConstSpec) {
                 return Some(entry.node);
             }
-            if entry.flat.kind() == GoNodeKind::VarSpecList {
+            if entry.flat.kind() == NodeKind::VarSpecList {
                 self.list = ChildCursor::Active(children(self.nodes, entry.node));
             }
         }
@@ -358,7 +352,7 @@ impl Iterator for GoDeclValueSpecIter<'_> {
 /// Zero-allocation flat iterator over `(name, spec)` pairs inside a `var_declaration` or `const_declaration`.
 pub(super) struct GoDeclValueSpecNameIter<'a> {
     /// Flat preorder Go AST slice.
-    nodes: &'a [FlatNode<GoNodeKind, GoField>],
+    nodes: &'a [FlatNode<NodeKind, Field>],
     /// Specs yielded by the enclosing declaration.
     specs: GoDeclValueSpecIter<'a>,
     /// Active spec anchor and its `name` field cursor.
@@ -382,7 +376,7 @@ impl Iterator for GoDeclValueSpecNameIter<'_> {
             let spec = self.specs.next()?;
             self.active = NamedCursor::Active(GoActiveNamedIter {
                 decl: spec,
-                names: children_with_field(self.nodes, spec, GoField::Name),
+                names: children_with_field(self.nodes, spec, Field::Name),
             });
         }
     }
@@ -390,7 +384,7 @@ impl Iterator for GoDeclValueSpecNameIter<'_> {
 
 /// Iterate over every `(name, spec)` inside a `var_declaration` or `const_declaration`.
 pub(super) fn decl_value_spec_names(
-    nodes: &[FlatNode<GoNodeKind, GoField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     decl: GoNode,
 ) -> GoDeclValueSpecNameIter<'_> {
     GoDeclValueSpecNameIter {
@@ -407,7 +401,7 @@ pub(super) fn decl_value_spec_names(
 /// Zero-allocation iterator over `(name, spec)` pairs inside a `type_declaration`.
 pub(super) struct GoTypeSpecIter<'a> {
     /// Flat preorder Go AST slice.
-    nodes: &'a [FlatNode<GoNodeKind, GoField>],
+    nodes: &'a [FlatNode<NodeKind, Field>],
     /// Direct children of the `type_declaration`.
     outer: GoChildIter<'a>,
 }
@@ -417,11 +411,9 @@ impl Iterator for GoTypeSpecIter<'_> {
 
     fn next(&mut self) -> Option<Self::Item> {
         for entry in self.outer.by_ref() {
-            if matches!(
-                entry.flat.kind(),
-                GoNodeKind::TypeSpec | GoNodeKind::TypeAlias
-            ) && let NodeSlot::Present(name) =
-                schemas::child_by_field(self.nodes, entry.node, GoField::Name)
+            if matches!(entry.flat.kind(), NodeKind::TypeSpec | NodeKind::TypeAlias)
+                && let NodeSlot::Present(name) =
+                    schemas::child_by_field(self.nodes, entry.node, Field::Name)
             {
                 return Some(GoNamedChildEntry {
                     name,
@@ -434,10 +426,7 @@ impl Iterator for GoTypeSpecIter<'_> {
 }
 
 /// Iterate over every `(name, spec)` inside a `type_declaration`.
-pub(super) fn type_specs(
-    nodes: &[FlatNode<GoNodeKind, GoField>],
-    decl: GoNode,
-) -> GoTypeSpecIter<'_> {
+pub(super) fn type_specs(nodes: &[FlatNode<NodeKind, Field>], decl: GoNode) -> GoTypeSpecIter<'_> {
     GoTypeSpecIter {
         nodes,
         outer: children(nodes, decl),
@@ -456,7 +445,7 @@ impl Iterator for GoShortVarIdentIter<'_> {
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         for entry in self.outer.by_ref() {
-            if entry.flat.kind() == GoNodeKind::Identifier {
+            if entry.flat.kind() == NodeKind::Identifier {
                 return Some(entry.node);
             }
         }
@@ -467,7 +456,7 @@ impl Iterator for GoShortVarIdentIter<'_> {
 /// Iterate over every `identifier` node on the LHS `expression_list` of a short variable declaration.
 #[inline]
 pub(super) fn short_var_idents(
-    nodes: &[FlatNode<GoNodeKind, GoField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     lhs: GoNode,
 ) -> GoShortVarIdentIter<'_> {
     GoShortVarIdentIter {
@@ -475,9 +464,9 @@ pub(super) fn short_var_idents(
     }
 }
 
-/// Resolve the concrete [`GoNodeKind`] of `node` inside `nodes` in O(1).
+/// Resolve the concrete [`NodeKind`] of `node` inside `nodes` in O(1).
 #[inline]
-pub(super) fn kind_of(nodes: &[FlatNode<GoNodeKind, GoField>], node: GoNode) -> NodeKindLookup {
+pub(super) fn kind_of(nodes: &[FlatNode<NodeKind, Field>], node: GoNode) -> NodeKindLookup {
     match nodes.get(schemas::u32_to_usize(node.0)) {
         Some(&flat) => NodeKindLookup::Known(flat.kind()),
         None => NodeKindLookup::Absent,
@@ -487,7 +476,7 @@ pub(super) fn kind_of(nodes: &[FlatNode<GoNodeKind, GoField>], node: GoNode) -> 
 /// Borrow source text for `node`.
 #[inline]
 pub(super) fn text_of<'a>(
-    nodes: &[FlatNode<GoNodeKind, GoField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     node: GoNode,
     source: SourceText<'a>,
 ) -> IdentSlice<'a> {
@@ -499,10 +488,10 @@ pub(super) fn text_of<'a>(
 
 /// Whether `range_clause` or `receive_statement` uses `:=` rather than `=`.
 #[inline]
-pub(super) fn has_define_token(operators: &[GoOperator], node: GoNode) -> Flag {
+pub(super) fn has_define_token(operators: &[Operator], node: GoNode) -> Flag {
     if matches!(
         operators.get(schemas::u32_to_usize(node.0)),
-        Some(&GoOperator::Token(GoTokenKind::Define))
+        Some(&Operator::Token(Token::Define))
     ) {
         Flag::Raised
     } else {
@@ -545,11 +534,11 @@ pub(super) fn default_import_name(import_path: IdentSlice<'_>) -> IdentSlice<'_>
 
 /// Resolve the local package name, canonical import path, and declaration node of one `import_spec`.
 pub(super) fn resolve_import_spec<'a>(
-    nodes: &[FlatNode<GoNodeKind, GoField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     spec: GoNode,
     source: SourceText<'a>,
 ) -> ResolvedImport<'a> {
-    let NodeSlot::Present(path_node) = schemas::child_by_field(nodes, spec, GoField::Path) else {
+    let NodeSlot::Present(path_node) = schemas::child_by_field(nodes, spec, Field::Path) else {
         return ResolvedImport::None;
     };
     let NodeKindLookup::Known(path_kind) = kind_of(nodes, path_node) else {
@@ -561,11 +550,11 @@ pub(super) fn resolve_import_spec<'a>(
         return ResolvedImport::None;
     };
     let (local_name, ident_node) =
-        if let NodeSlot::Present(name_node) = schemas::child_by_field(nodes, spec, GoField::Name) {
+        if let NodeSlot::Present(name_node) = schemas::child_by_field(nodes, spec, Field::Name) {
             let NodeKindLookup::Known(name_kind) = kind_of(nodes, name_node) else {
                 return ResolvedImport::None;
             };
-            if matches!(name_kind, GoNodeKind::BlankIdentifier | GoNodeKind::Dot) {
+            if matches!(name_kind, NodeKind::BlankIdentifier | NodeKind::Dot) {
                 return ResolvedImport::None;
             }
             (local_name(text_of(nodes, name_node, source)), name_node)
@@ -590,10 +579,7 @@ pub(super) fn resolve_import_spec<'a>(
 
 /// Extract the canonical callable signature and body fields of a function, method, or func literal.
 #[inline]
-pub(super) fn callable_parts(
-    nodes: &[FlatNode<GoNodeKind, GoField>],
-    node: GoNode,
-) -> CallableParts {
+pub(super) fn callable_parts(nodes: &[FlatNode<NodeKind, Field>], node: GoNode) -> CallableParts {
     let mut parts = CallableParts {
         receiver: NodeSlot::Absent,
         type_parameters: NodeSlot::Absent,
@@ -603,15 +589,15 @@ pub(super) fn callable_parts(
     };
     for entry in children(nodes, node) {
         let field = entry.flat.field();
-        if field == GoField::Receiver {
+        if field == Field::Receiver {
             parts.receiver = NodeSlot::Present(entry.node);
-        } else if field == GoField::TypeParameters {
+        } else if field == Field::TypeParameters {
             parts.type_parameters = NodeSlot::Present(entry.node);
-        } else if field == GoField::Parameters {
+        } else if field == Field::Parameters {
             parts.parameters = NodeSlot::Present(entry.node);
-        } else if field == GoField::Result {
+        } else if field == Field::Result {
             parts.result = NodeSlot::Present(entry.node);
-        } else if field == GoField::Body {
+        } else if field == Field::Body {
             parts.body = NodeSlot::Present(entry.node);
         } else {
             // Name or unfielded child.

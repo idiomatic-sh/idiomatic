@@ -1,6 +1,6 @@
 //! Single-binding equi-join connectivity probe over unused general conjuncts.
 
-use super::super::super::super::errors::CompareCompileError;
+use super::super::super::super::errors::PlanCompileError;
 use super::super::super::ir::schema::{BindingIndex, CompiledJoinKeyPair};
 use super::super::constants::PROBE_KEYS_RETAIN_CAP;
 use super::super::types::{ConjunctStatus, EquiMatch};
@@ -20,7 +20,7 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
         status: &[ConjunctStatus],
         joined: &BTreeSet<BindingIndex>,
         scratch: &mut Vec<CompiledJoinKeyPair>,
-    ) -> Result<Flag, CompareCompileError> {
+    ) -> Result<Flag, PlanCompileError> {
         for (idx, conj) in general_conjuncts.iter().enumerate() {
             if status.get(idx).copied() != Some(ConjunctStatus::Unused) {
                 continue;

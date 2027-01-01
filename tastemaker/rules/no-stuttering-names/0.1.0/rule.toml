@@ -1,0 +1,144 @@
+description = "Public `struct`, `enum`, and `trait` names must not stutter their owning crate or module stem as a redundant prefix."
+why = "Repeating the owning crate or module name on public types (`SdkOptions` inside `sdk`, `BindingParam` inside `binding`, `QueryRule` inside `query`, `BatchPath` inside `batch`) adds noise to every call site (`sdk::SdkOptions`, `binding::BindingParam`). Name public types concisely for their concept; exact matches (`Cache` in `cache/`), standard-library collision shields (`<Mod>Error`, `<Mod>Result`, `<Mod>Option`), and role-mandated hexagonal names (`*UseCase`, `*OutboundPort`, `*ServicePort`, `*Item`, `*Client`, `*Schema`, `*SchemaError`, `*EntryService`, `*CommandService`, `*Adapter`) remain permitted."
+
+query = '''
+let nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let test-only = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*((?:[^()]|\([^()]*\))*,\s*)?test\s*(,.*)?\))\s*\z");
+let test-desc-raw = axis(from=test-only, relation="syntax-child", direction=descendant, domain=nodes);
+let test-desc = select related as id from test-desc-raw;
+let test-nodes = union(left=test-only, right=test-desc);
+
+let decls-raw = select l.id as id, l.file as file, l.span as span, r.name as name from nodes as l join "defines" as r on l.id = r.id where glob_any(l.kind, "{struct,enum,trait}");
+let decls = antijoin(left=decls-raw, right=test-nodes, left-on=["id"], right-on=["id"]);
+let pub-decls = select l.id as id, l.file as file, l.span as span, l.name as name from decls as l join "visibility" as r on l.id = r.declaration where r.text = "pub";
+
+let candidates = select id, file, span, name from pub-decls where not glob_any(name, "{*UseCase,*UseCaseImpl,*OutboundPort,*ServicePort,*Item,*Client,*Schema,*SchemaError,*EntryService,*CommandService,*Adapter}");
+
+let files = select file from nodes where kind = "source-file";
+
+let crate-deep = capture(from=files, path="file", pattern="{*outer}/{stem}/src/{*rest}", captures=["outer","stem","rest"]);
+let crate-top = capture(from=files, path="file", pattern="{stem}/src/{*rest}", captures=["stem","rest"]);
+let crate-stems-a = select file, stem from crate-deep;
+let crate-stems-b = select file, stem from crate-top;
+let crate-stems = union(left=crate-stems-a, right=crate-stems-b);
+
+let file-stem-a = capture(from=files, path="file", pattern="{*dir}/{stem}.rs", captures=["dir","stem"]);
+let file-stem-b = capture(from=files, path="file", pattern="{stem}.rs", captures=["stem"]);
+let file-stems-1 = select file, stem from file-stem-a;
+let file-stems-2 = select file, stem from file-stem-b;
+let file-stems = union(left=file-stems-1, right=file-stems-2);
+
+let parent-dir-a = capture(from=files, path="file", pattern="{*outer}/{stem}/{leaf}.rs", captures=["outer","stem","leaf"]);
+let parent-dir-b = capture(from=files, path="file", pattern="{stem}/{leaf}.rs", captures=["stem","leaf"]);
+let parent-stems-1 = select file, stem from parent-dir-a;
+let parent-stems-2 = select file, stem from parent-dir-b;
+let parent-stems = union(left=parent-stems-1, right=parent-stems-2);
+
+let resource-dir-a = capture(from=files, path="file", pattern="{*outer}/resources/{stem}/{verb}/{leaf}.rs", captures=["outer","stem","verb","leaf"]);
+let resource-dir-b = capture(from=files, path="file", pattern="resources/{stem}/{verb}/{leaf}.rs", captures=["stem","verb","leaf"]);
+let resource-stems-1 = select file, stem from resource-dir-a;
+let resource-stems-2 = select file, stem from resource-dir-b;
+let resource-stems = union(left=resource-stems-1, right=resource-stems-2);
+
+let internal-dir-a = capture(from=files, path="file", pattern="{*outer}/internal/{stem}/{verb}/{leaf}.rs", captures=["outer","stem","verb","leaf"]);
+let internal-dir-b = capture(from=files, path="file", pattern="internal/{stem}/{verb}/{leaf}.rs", captures=["stem","verb","leaf"]);
+let internal-stems-1 = select file, stem from internal-dir-a;
+let internal-stems-2 = select file, stem from internal-dir-b;
+let internal-stems = union(left=internal-stems-1, right=internal-stems-2);
+
+let iface-pkg = capture(from=files, path="file", pattern="{*outer}/{stem}/interface/src/{*rest}", captures=["outer","stem","rest"]);
+let iface-pkg-stems = select file, stem from iface-pkg;
+
+let raw-stems-1 = union(left=crate-stems, right=file-stems);
+let raw-stems-2 = union(left=raw-stems-1, right=parent-stems);
+let raw-stems-3 = union(left=raw-stems-2, right=resource-stems);
+let raw-stems-4 = union(left=raw-stems-3, right=internal-stems);
+let raw-stems = union(left=raw-stems-4, right=iface-pkg-stems);
+
+let domain-stems = select file, stem from raw-stems where not glob_any(stem, "{src,crates,lib,main,mod,types,errors,interface,client,public,internal,service,factory,composition,connections,schemas,schema,constants,entry,command,use_case,adapter,item,view,contract,macros,fixtures,cases,inbound,outbound,domain,application,resources,use_cases,contracts,concepts,collections,adapters,providers,parsers,grammars,output,kernel,languages}");
+
+let plural-stems = select file, stem from domain-stems where matches(stem, "^.{2,}[^s]s$");
+let singular-stems-raw = replace(from=plural-stems, text="stem", pattern="s$", replacement="", output="singular");
+let singular-stems = select file, singular as stem from singular-stems-raw;
+let all-stems = union(left=domain-stems, right=singular-stems);
+
+let joined = select l.file as file, l.span as span, l.name as name, r.stem as stem from candidates as l join all-stems as r on l.file = r.file;
+let stutter = select file, span, name, stem from joined where glob_any(name, concat(pascal(stem), "[A-Z]*")) and name != concat(pascal(stem), "Result") and name != concat(pascal(stem), "Error") and name != concat(pascal(stem), "Option");
+emit stutter subject "file" key("span", "name");
+'''
+
+[diagnostic]
+primary = "span"
+message = "Public declaration `{name}` stutters its owning crate/module stem `{stem}`"
+help = "Drop the redundant `{stem}` prefix from `{name}` (exact matches, `<Mod>Error`/`<Mod>Result`/`<Mod>Option` collision shields, and hexagonal role suffixes remain allowed)."
+
+[given]
+include = ["**/src/**/*.rs"]
+
+[[scenarios]]
+id = "clean-and-shielded-names-pass"
+scenario = "Concise names, exact matches, stdlib collision shields, hexagonal role suffixes, non-pub helpers, and cfg(test) types pass."
+given.files."crates/sdk/src/public/query/types.rs" = '''
+pub struct Options {
+    pub limit: usize,
+}
+
+pub struct Rule;
+pub struct Report;
+pub struct QueryResult;
+pub struct QueryError;
+pub struct QueryOption;
+pub struct RequestSchema;
+
+struct SdkPrivateHelper;
+
+#[cfg(test)]
+pub struct SdkFixtureRecord;
+'''
+given.files."crates/sdk/src/public/query/client.rs" = '''
+pub trait Client {
+    fn run(&self);
+}
+pub trait RunClient {
+    fn run(&self);
+}
+'''
+given.files."crates/sdk/src/internal/query/run/entry.rs" = '''
+pub struct RunEntryService;
+'''
+given.files."crates/kernel/plan/src/select/interface.rs" = '''
+pub trait SelectServicePort {
+    fn lower(&self);
+}
+'''
+given.files."crates/kernel/plan/src/select/types.rs" = '''
+pub struct Selector;
+'''
+given.files."crates/engine/src/outbound/cache/types.rs" = '''
+pub struct Cache;
+pub struct CachedOutcome;
+'''
+
+[[scenarios]]
+id = "stuttering-crate-and-module-names-fail"
+scenario = "Public types stuttering their owning crate, module directory, or resource directory fail."
+given.files."crates/sdk/src/public/query/types.rs" = '''
+pub struct SdkOptions;
+pub struct QueryRule;
+'''
+given.files."crates/sdk/src/internal/query/run/types.rs" = '''
+pub struct RunReport;
+'''
+given.files."crates/bindings/interface/src/binding/types.rs" = '''
+pub struct BindingParam;
+'''
+given.files."crates/engine/src/application/batch/types.rs" = '''
+pub struct BatchPath;
+'''
+then.findings = [
+  { path = "crates/sdk/src/public/query/types.rs", line = 1 },
+  { path = "crates/sdk/src/public/query/types.rs", line = 2 },
+  { path = "crates/sdk/src/internal/query/run/types.rs", line = 1 },
+  { path = "crates/bindings/interface/src/binding/types.rs", line = 1 },
+  { path = "crates/engine/src/application/batch/types.rs", line = 1 },
+]

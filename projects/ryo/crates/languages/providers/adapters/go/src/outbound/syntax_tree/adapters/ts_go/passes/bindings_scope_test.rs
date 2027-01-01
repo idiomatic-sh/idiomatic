@@ -364,7 +364,8 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         }
         Scenario::ProbedLazinessAndStorage => {
             let lazy_calls = Arc::new(AtomicUsize::new(0_usize));
-            let adapter = ts_go_factory::new(LazyCountingKit(Arc::clone(&lazy_calls)));
+            let kit = LazyCountingKit(Arc::clone(&lazy_calls));
+            let adapter = ts_go_factory::new(kit);
             let provider = GoAdapterProvider(adapter);
             let cap_bytes = MAX_RETAINED_CAPACITY
                 .saturating_add(BINDING_SYMBOLS_RETAIN_CAP)

@@ -2,7 +2,7 @@
 
 use super::super::super as support;
 use super::super::super::super::interface::CompareServicePort as _;
-use super::super::super::super::schema::{CompareCell, ExtractProgram};
+use super::super::super::super::schema::{EvalCell, ExtractProgram};
 use super::super::super::{MiniNodeId, MiniProvider, MiniTree, MiniWalk};
 use crate::direct_match::concepts::matched_hits::schema::{
     HitHeader, MatchedHits, SlabLen, SlabStart,
@@ -31,7 +31,7 @@ use ryo_plan::pattern_plan::types::{
     CaptureMode, EmissionPolicy, LineSpatialFilter, MatchClause, MatchElement, MatchExtent,
     MatchProperty, MatchValue, StructuralMatch,
 };
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::WordText;
 
 /// Tree adapter delegating to `MiniTree` while exposing custom `RawComment`s for directive tests.
 struct CommentedTree<'a> {
@@ -422,7 +422,7 @@ fn extraction_audit_comments_matches_ordinary_evaluation_exactly() {
     let mut extracted_spans: Vec<(usize, u32, u32)> = extracted_rows
         .iter()
         .map(|item| {
-            let CompareCell::Span { start, end, .. } = &item.row.cells[0] else {
+            let EvalCell::Span { start, end, .. } = &item.row.cells[0] else {
                 panic!("expected span in column 0");
             };
             (item.relation_index, start.0, end.0)
@@ -443,11 +443,12 @@ fn extraction_audit_comments_matches_ordinary_evaluation_exactly() {
         .iter()
         .filter(|item| item.relation_index == 1_usize)
         .map(|item| match &item.row.cells[1] {
-            CompareCell::Text(val) => val.as_ref(),
-            other @ (CompareCell::Absent
-            | CompareCell::Number(_)
-            | CompareCell::File(_)
-            | CompareCell::Span { .. }) => panic!("expected text cell, got {other:?}"),
+            EvalCell::Text(val) => val.as_ref(),
+            other @ (EvalCell::Absent
+            | EvalCell::Number(_)
+            | EvalCell::File(_)
+            | EvalCell::Span { .. }
+            | EvalCell::Witness(_)) => panic!("expected text cell, got {other:?}"),
         })
         .collect();
     assert_eq!(

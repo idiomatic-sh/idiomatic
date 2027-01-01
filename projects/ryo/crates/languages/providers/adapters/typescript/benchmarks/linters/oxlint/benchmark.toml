@@ -119,21 +119,6 @@ defaults = [
   "unicorn.prefer-string-starts-ends-with",
 ]
 
-[query-modules]
-"typescript/oxlint/eslint-directives" = "fragments/eslint-directives.ryoql"
-"typescript/oxlint/parenthesized" = "fragments/parenthesized.ryoql"
-"typescript/oxlint/constness" = "fragments/constness.ryoql"
-"typescript/oxlint/unique-bindings" = "fragments/unique-bindings.ryoql"
-"typescript/oxlint/constant-values" = "fragments/constant-values.ryoql"
-"typescript/oxlint/regexp-without-global" = "fragments/regexp-without-global.ryoql"
-"typescript/oxlint/javascript-files" = "fragments/javascript-files.ryoql"
-"typescript/oxlint/quoted-strings" = "fragments/quoted-strings.ryoql"
-"typescript/oxlint/constructors" = "fragments/constructors.ryoql"
-"typescript/oxlint/super-calls" = "fragments/super-calls.ryoql"
-"typescript/oxlint/control-flow" = "fragments/control-flow.ryoql"
-
-# oxlint runs no rule on a file that does not parse or that its semantic syntax check rejects: it reports only the parse error
-# there, as the `invalid-syntax` diagnostic. Each default therefore runs on the files the parser accepts.
 [rule-applicability]
 "eslint.constructor-super" = "accepted-syntax"
 "eslint.for-direction" = "accepted-syntax"
@@ -231,3 +216,6 @@ defaults = [
 "unicorn.no-useless-spread" = "accepted-syntax"
 "unicorn.prefer-set-size" = "accepted-syntax"
 "unicorn.prefer-string-starts-ends-with" = "accepted-syntax"
+
+[query-modules]
+"typescript/oxlint/eslint-directives.star" = "fragments/eslint-directives.star"

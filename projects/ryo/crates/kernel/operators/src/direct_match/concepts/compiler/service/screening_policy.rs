@@ -2,10 +2,9 @@
 
 use super::super::types::{PackState, ShapeCtx};
 use super::regex_opt;
-use super::search_build;
 use crate::direct_match::concepts::compiler_screening::schema::{
-    ByteVecBuf, CompiledPosRegex, CompiledPosRegexHir, DirPrefix, DirPrefixKey, DirSlice,
-    LiteralScreenBuf, ParsedHir, ShapeScreenBuf, StripTask,
+    ByteVecBuf, DirPrefix, DirPrefixKey, DirSlice, ExtractedRegexHir, LiteralScreenBuf, ParsedHir,
+    ShapeScreenBuf, StripTask,
 };
 use crate::direct_match::concepts::compiler_screening::types::{
     CiAsciiWords, CommentSpec, RegexScreenSpec, WholeFileRegexScreen,
@@ -15,16 +14,16 @@ use crate::direct_match::concepts::compiler_shape::types::{
 };
 use crate::direct_match::concepts::program_ir::schema::{CompiledPolicy, DirectoryGate};
 use crate::direct_match::concepts::screen_ir::schema::ScreenId;
-use crate::direct_match::concepts::vm_search::schema::RegexPattern;
+use crate::direct_match::concepts::vm_ir::schema::RequiredNeedle;
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::CompiledClause;
 use regex_syntax::Parser as HirParser;
 use regex_syntax::hir::literal::Extractor;
 use regex_syntax::hir::{Hir, HirKind, Look};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_language::{Count, Flag};
 use ryo_plan::pattern_plan::types::{
-    Comparison, EmissionPolicy, MatchElement, MatchProperty, MatchValue,
+    Comparison, EmissionPolicy, MatchElement, MatchExtent, MatchProperty, MatchValue,
 };
 use ryo_relations::description::types::DirectiveSupport;
 use std::{mem, str};
@@ -210,14 +209,8 @@ pub(super) fn screen_pos_regex_with_ci(pat: CompilerStr<'_>, buf: &mut ShapeScre
     }
 }
 
-/// Compiles `pat`, extracts required byte needles, and returns any parsed HIR.
-fn compile_and_extract_needles(
-    pat: CompilerStr<'_>,
-) -> Result<CompiledPosRegexHir, DirectCompileError> {
-    let regex = match search_build::build_byte_regex(RegexPattern(pat.0)) {
-        Ok(regex) => regex,
-        Err(..) => return Err(DirectCompileError::InvalidRegex),
-    };
+/// Parses `pat` HIR once and extracts required byte needles without compiling a byte regex engine.
+fn extract_needles_and_hir(pat: CompilerStr<'_>) -> ExtractedRegexHir {
     let mut needles = Vec::new();
     let parsed = match regex_syntax::parse(pat.0) {
         Ok(hir) => {
@@ -226,10 +219,7 @@ fn compile_and_extract_needles(
         }
         Err(..) => ParsedHir::Unparsed,
     };
-    Ok(CompiledPosRegexHir {
-        compiled: CompiledPosRegex { regex, needles },
-        parsed,
-    })
+    ExtractedRegexHir { needles, parsed }
 }
 
 /// Registers literal or case-insensitive ASCII screens for `hir`, returning `Flag::Raised` if added.
@@ -261,35 +251,32 @@ pub(super) fn screen_ctx_literals_or_ci(hir: &Hir, ctx: &mut ShapeCtx<'_>) -> Fl
     Flag::Lowered
 }
 
-/// Compiles a positive regex pattern on a non-positive branch without pre-parse screening.
-pub(super) fn compile_pos_regex_unscreened(
-    pat: CompilerStr<'_>,
-) -> Result<CompiledPosRegex, DirectCompileError> {
-    let res = compile_and_extract_needles(pat)?;
-    Ok(res.compiled)
+/// Extracts required byte needles for a positive regex on a non-positive branch without screening.
+pub(super) fn screen_pos_regex_unscreened(pat: CompilerStr<'_>) -> Vec<RequiredNeedle> {
+    extract_needles_and_hir(pat).needles
 }
 
-/// Compiles a positive regex pattern on a non-root positive branch and populates literal/CI screens.
-pub(super) fn compile_pos_regex_positive(
+/// Extracts required byte needles and populates literal/CI screens on a non-root positive branch.
+pub(super) fn screen_pos_regex_positive(
     pat: CompilerStr<'_>,
     ctx: &mut ShapeCtx<'_>,
-) -> Result<CompiledPosRegex, DirectCompileError> {
-    let res = compile_and_extract_needles(pat)?;
+) -> Vec<RequiredNeedle> {
+    let res = extract_needles_and_hir(pat);
     if let ParsedHir::Parsed(hir) = res.parsed {
         match screen_ctx_literals_or_ci(&hir, ctx) {
             Flag::Raised | Flag::Lowered => {}
         }
     }
-    Ok(res.compiled)
+    res.needles
 }
 
-/// Compiles a positive regex pattern on the clause root and populates literal, CI, and regex screens.
-pub(super) fn compile_pos_regex_root(
+/// Extracts required byte needles and populates literal, CI, and regex screens on the clause root.
+pub(super) fn screen_pos_regex_root(
     pat: CompilerStr<'_>,
     element: MatchElement,
     ctx: &mut ShapeCtx<'_>,
-) -> Result<CompiledPosRegex, DirectCompileError> {
-    let res = compile_and_extract_needles(pat)?;
+) -> Vec<RequiredNeedle> {
+    let res = extract_needles_and_hir(pat);
     if let ParsedHir::Parsed(hir) = res.parsed
         && screen_ctx_literals_or_ci(&hir, ctx) == Flag::Lowered
     {
@@ -342,7 +329,7 @@ pub(super) fn compile_pos_regex_root(
             // Pattern cannot be safely lowered to a whole-file screen.
         }
     }
-    Ok(res.compiled)
+    res.needles
 }
 
 /// Removes line/start/end anchors from `hir`, rejecting non-anchor lookarounds.
@@ -566,15 +553,23 @@ pub(super) fn extract_clause_dir_prefix(
     DirPrefix::Unrestricted
 }
 
-/// Computes the pack-wide directory gate from all clauses' file-path guards.
+/// Computes the pack-wide directory gate from all emit clauses' file-path guards.
 pub(super) fn compute_dir_gate(clauses: &[CompiledClause]) -> DirectoryGate {
-    if clauses.is_empty() {
-        return DirectoryGate::AllDirectories;
-    }
-    let mut seen: FxHashSet<DirPrefixKey> = FxHashSet::default();
+    let mut seen: FxHashSet<DirPrefixKey> = FxHashSet::with_hasher(FxBuildHasher);
     let mut prefixes: Vec<Box<str>> = Vec::with_capacity(clauses.len());
     let mut lit = ByteVecBuf(Vec::with_capacity(64));
+    let mut emit_count = 0_usize;
     for clause in clauses {
+        if matches!(
+            clause.extent,
+            MatchExtent::Exclude(_)
+                | MatchExtent::ExcludeSpan(_)
+                | MatchExtent::ExcludeLine
+                | MatchExtent::ExcludeBounds(..)
+        ) {
+            continue;
+        }
+        emit_count += 1;
         let DirPrefix::Prefix(prefix) = extract_clause_dir_prefix(clause, &mut lit) else {
             return DirectoryGate::AllDirectories;
         };
@@ -583,6 +578,9 @@ pub(super) fn compute_dir_gate(clauses: &[CompiledClause]) -> DirectoryGate {
             seen.extend([key]);
             prefixes.push(prefix.0);
         }
+    }
+    if emit_count == 0 {
+        return DirectoryGate::AllDirectories;
     }
     DirectoryGate::Prefixes(prefixes.into_boxed_slice())
 }

@@ -4,8 +4,8 @@
 
 use super::super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::super::concepts::evaluator::interface::{
-    EvalStreamInput, EvaluatorServicePort, EvaluatorStreamServicePort as _, EvaluatorStreamTarget,
-    ExtractStreamInput,
+    EvalStreamInput, EvaluatorServicePort, EvaluatorStreamServicePort as _, ExtractStreamInput,
+    StreamTarget,
 };
 use super::super::super::concepts::matched_hits::schema::{
     HitHeader, MatchedHits, SlabLen, SlabStart,
@@ -20,7 +20,7 @@ use super::super::harness::fixtures::{
     self as harness, DirectTestError, FixtureNode, FixtureNodeId, FixtureProvider, FixtureTree,
     QuietKit,
 };
-use crate::compare::schema::{CompareCell, CompiledExtractColumn, CompiledExtractSpec};
+use crate::compare::schema::{CompiledExtractColumn, CompiledExtractSpec, EvalCell};
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, OperatorTag};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort as _;
 use ryo_language::{FieldCode, KindBits, SyntaxAcceptance, SyntaxProperty};
@@ -30,8 +30,8 @@ use ryo_plan::pattern_plan::types::{
     MatchCondition, MatchElement, MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation,
     OrBranches, Seal, Series, StructuralEdge, StructuralMatch, StructuralTest,
 };
-use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
+use ryo_relations::description::types::WordText;
+use ryo_relations::table::types::Count;
 use std::cell::Cell;
 
 fn wave_b1_provider() -> FixtureProvider {
@@ -392,7 +392,7 @@ where
     let mut extraction = E::Stream::from((
         reader,
         &tree,
-        EvaluatorStreamTarget::Extract(ExtractStreamInput {
+        StreamTarget::Extract(ExtractStreamInput {
             program: &program,
             specs: &specs,
             file,
@@ -408,7 +408,7 @@ where
         let mut findings = E::Stream::from((
             reader,
             &tree,
-            EvaluatorStreamTarget::Evaluate(EvalStreamInput {
+            StreamTarget::Evaluate(EvalStreamInput {
                 program: &program,
                 file,
                 source,
@@ -451,11 +451,8 @@ where
         anc_counts: Vec::new(),
     })?;
     assert_eq!(extracted.0.len(), 2);
-    assert_eq!(extracted.0[0].row.cells.as_ref(), &[CompareCell::Number(0)]);
-    assert_eq!(
-        extracted.0[1].row.cells.as_ref(),
-        &[CompareCell::Number(11)]
-    );
+    assert_eq!(extracted.0[0].row.cells.as_ref(), &[EvalCell::Number(0)]);
+    assert_eq!(extracted.0[1].row.cells.as_ref(), &[EvalCell::Number(11)]);
     Ok(())
 }
 

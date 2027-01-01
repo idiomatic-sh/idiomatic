@@ -1,0 +1,21 @@
+version = 1
+parents = ["326ac2deeb1fdbe3f2b4bf48a9ef2aaea7636403dddc439dc4b712bceae1c815"]
+
+[[perf]]
+reasons = ["0.5.0 pure-SDK Program::query + Stats provenance + Starlark pack cutover (Python -13.6% alloc_bytes/-14.1% allocs, YAML -12.9% alloc_bytes)", "seed initial e2e-bmf-ratchet baseline for ryo 0.5.0"]
+records = [
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/json-vacuum", measure = "alloc_count", best = 443.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/json-vacuum", measure = "allocs_per_kb", best = 22.675931017245688 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/python", measure = "anchor_dispatches", best = 306.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/python", measure = "dispatches_per_1k_nodes", best = 34.552845528455286 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/typescript", measure = "alloc_bytes", best = 919952.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/typescript", measure = "alloc_bytes_per_source_byte", best = 62.962973102457056 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/typescript", measure = "alloc_count", best = 451.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/typescript", measure = "allocs_per_kb", best = 31.60796660050647 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/typescript", measure = "anchor_dispatches", best = 994.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/typescript", measure = "dispatches_per_1k_nodes", best = 316.45972620184654 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/yaml-vacuum", measure = "alloc_count", best = 429.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/yaml-vacuum", measure = "allocs_per_kb", best = 34.13333333333333 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/yaml-vacuum", measure = "anchor_dispatches", best = 232.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/yaml-vacuum", measure = "dispatches_per_1k_nodes", best = 28.663207314059797 },
+]

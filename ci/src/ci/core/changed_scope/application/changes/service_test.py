@@ -65,19 +65,19 @@ def test_a_change_to_root_only_documents_runs_no_products() -> None:
 )
 def test_root_only_ci_paths_skip_product_jobs_and_preserve_crate_scope(path: str) -> None:
     assert pull_request(path) == Plan(products=(), affected_crates=(), perf_products=(), skips=DECIDED)
-    cli = "projects/ryo/crates/edges/sdk/src/lib.rs"
+    cli = "projects/ryo/crates/sdk/src/lib.rs"
     assert pull_request(path, cli) == pull_request(cli)
 
 
 def test_agent_instructions_are_root_documents_and_preserve_product_changes() -> None:
     instructions = ("AGENTS.md", "CLAUDE.md")
     assert pull_request(*instructions) == pull_request("README.md")
-    product = "projects/ryo/crates/edges/sdk/src/lib.rs"
+    product = "projects/ryo/crates/sdk/src/lib.rs"
     assert pull_request(*instructions, product) == pull_request(product)
 
 
 def test_a_change_inside_ryo_closes_over_affected_crates_only() -> None:
-    sdk_only = pull_request("projects/ryo/crates/edges/sdk/src/lib.rs", "projects/ryo/CHANGELOG.md")
+    sdk_only = pull_request("projects/ryo/crates/sdk/src/lib.rs", "projects/ryo/CHANGELOG.md")
     assert sdk_only.products == ("ryo",)
     assert sdk_only.crates == (CrateTarget("ryo", "sdk"),)
     assert sdk_only.perf_products == ("ryo",)
@@ -99,7 +99,7 @@ def test_a_product_readme_edit_fails_closed_to_run_readme_tests() -> None:
 
 def test_simultaneous_edit_to_product_and_reader_runs_all_reader_crates() -> None:
     plan = pull_request(
-        "projects/ryo/crates/edges/sdk/src/lib.rs",
+        "projects/ryo/crates/sdk/src/lib.rs",
         "projects/tastemaker/cli/src/main.rs",
         built={"tastemaker": {"ryo"}},
     )
@@ -166,7 +166,7 @@ def test_contributor_skills_run_only_repository_checks_and_leave_other_paths_alo
 def test_the_readers_are_closed_over_local_builds_and_manifest_targets() -> None:
     built = {"tastemaker": {"ryo"}}
     named = {"asymptote": {"tastemaker"}}
-    assert pull_request("projects/ryo/crates/edges/sdk/src/lib.rs", built=built, named=named).products == (
+    assert pull_request("projects/ryo/crates/sdk/src/lib.rs", built=built, named=named).products == (
         "ryo",
         "tastemaker",
         "asymptote",
@@ -246,7 +246,7 @@ def test_a_shared_path_checks_every_product_and_crate(path: str) -> None:
 )
 def test_a_path_no_list_names_is_refused_not_guessed(path: str, refusal: str) -> None:
     with pytest.raises(Refused) as refused:
-        pull_request("projects/ryo/crates/edges/sdk/src/lib.rs", path)
+        pull_request("projects/ryo/crates/sdk/src/lib.rs", path)
     assert str(refused.value) == refusal
 
 
@@ -475,7 +475,7 @@ def test_workspace_inputs_and_empty_or_complete_selections_keep_workspace_checks
 
 def test_package_scope_is_per_product_and_readers_keep_workspace_checks():
     selection = job(
-        "projects/ryo/crates/edges/sdk/src/lib.rs",
+        "projects/ryo/crates/sdk/src/lib.rs",
         "projects/asymptote/cli/src/main.rs",
         built={"tastemaker": {"ryo"}},
     )

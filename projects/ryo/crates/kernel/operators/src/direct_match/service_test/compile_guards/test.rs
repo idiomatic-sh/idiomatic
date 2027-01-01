@@ -13,8 +13,8 @@ use ryo_plan::pattern_plan::types::{
     MatchCondition, MatchElement, MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation,
     OrBranches, Seal, Series, StructuralEdge, StructuralMatch, StructuralTest,
 };
-use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
+use ryo_relations::description::types::WordText;
+use ryo_relations::table::types::Count;
 
 #[test]
 fn public_compile_guards_reject_node_regex_and_unsafe_or_groups() {
@@ -612,11 +612,12 @@ fn compile_rejects_extended_cartesian_axes_actionless_directives_and_oov_kinds()
         },
         alternatives: Vec::new(),
     };
-    let fanout_wrapper = EdgePath::ThroughAny(vec![ryo_plan::pattern_plan::types::WrapperBranch {
-        kind: KindBits(3),
-        field: ryo_plan::pattern_plan::types::WrapperField::Any,
-        tests: Vec::new(),
-    }]);
+    let fanout_wrapper =
+        EdgePath::ThroughAny(vec![ryo_plan::pattern_plan::types::BoundWrapperBranch {
+            kind: KindBits(3),
+            field: ryo_plan::pattern_plan::types::BoundWrapperField::Any,
+            tests: Vec::new(),
+        }]);
     for edges in [
         vec![
             make_edge(Navigation::Child, EdgePath::Direct, 1),

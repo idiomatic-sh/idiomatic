@@ -1,0 +1,26 @@
+version = 1
+parents = ["98d60e60c85d575df8cfc84747dbbc945ec914fc0513853be98b53acfecb014f"]
+
+[[perf]]
+reasons = ["0.5.0 pure-SDK Program::query + Stats provenance + Starlark pack cutover (Python -13.6% alloc_bytes/-14.1% allocs, YAML -12.9% alloc_bytes)", "seed initial e2e-bmf-ratchet baseline for ryo 0.5.0"]
+records = [
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/json-vacuum", measure = "alloc_count", best = 436.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/json-vacuum", measure = "allocs_per_kb", best = 22.317620594851288 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/typescript", measure = "alloc_bytes", best = 902352.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/typescript", measure = "alloc_bytes_per_source_byte", best = 61.758401204571896 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/typescript", measure = "alloc_count", best = 444.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/typescript", measure = "allocs_per_kb", best = 31.117377318458697 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/yaml-vacuum", measure = "alloc_count", best = 422.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/yaml-vacuum", measure = "allocs_per_kb", best = 33.57637917637918 },
+]
+
+[[perf]]
+reasons = ["seed initial e2e-bmf-ratchet baseline for ryo 0.5.0"]
+records = [
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/python", measure = "alloc_bytes", best = 2420729.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/python", measure = "alloc_bytes_per_source_byte", best = 127.70252162903566 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/python", measure = "alloc_count", best = 6526.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/python", measure = "allocs_per_kb", best = 352.5334458746571 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/yaml-vacuum", measure = "alloc_bytes", best = 378817.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/yaml-vacuum", measure = "alloc_bytes_per_source_byte", best = 29.434110334110333 },
+]

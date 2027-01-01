@@ -15,7 +15,7 @@ use super::string_decode;
 use crate::domain::labels::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use crate::settings::BashVersion;
+use crate::settings::Version;
 use ryo_language::Flag;
 
 /// Scanned here-document delimiter bounds and quoting status.
@@ -198,7 +198,7 @@ impl BashParser<'_, '_> {
         let op_start = self.pos_byte();
         let (op_tok, op_len, is_close_fd) =
             if self.starts_with(TOK_REDIR_BOTH_APPEND) == Flag::Raised {
-                if self.version == BashVersion::Bash3 {
+                if self.version == Version::Bash3 {
                     let err_end = schemas::to_byte_pos(self.pos.0.saturating_add(3_usize));
                     return Err(Self::syntax_err_span(op_start, err_end));
                 }

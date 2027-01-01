@@ -2,17 +2,13 @@
 
 use ryo_relations::cells::types::Integer;
 use ryo_relations::description::schema::FlowOperator;
-use ryo_relations::description::types::{FieldCode, KindBits, SyntaxProperty};
-use ryo_ryoql::pattern::types::{OccurrenceTest, PatternError, WitnessSelection};
-use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
+use ryo_relations::description::types::{FieldCode, KindBits, SyntaxProperty, WordText};
+use ryo_relations::table::types::Count;
 use std::collections::BTreeMap;
 
 /// Structural compilation rejects unresolved names before any source opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PatternFault {
-    /// Malformed source.
-    Syntax(PatternError),
     /// Unknown suppression mechanism.
     Suppression(WordText),
     /// Unknown provider kind.
@@ -29,6 +25,16 @@ pub enum PatternFault {
     Element,
     /// A number exceeds the operand representation.
     Range,
+    /// A `Nearest` edge nested unbounded descendant/sibling scans or targeted a grammar root.
+    NearestNestingForbidden,
+    /// An unselective root walked upward into a descendant or unkeyed multi-valued fan-out.
+    UpThenFanOutForbidden,
+    /// An unkeyed `After`/`Before` sibling scan exceeded O(1) positional bounds.
+    UnkeyedSiblingScanForbidden,
+    /// An unkeyed `Descendant` scan was nested inside another `Descendant` scan.
+    NestedDescendantScanForbidden,
+    /// A single shape contained more than one unkeyed `Descendant` scan.
+    UnboundedMultiDescendantForbidden,
 }
 
 /// Which captured range survives a structural match.
@@ -104,22 +110,22 @@ pub struct Wrapper {
     pub field: FieldCode,
 }
 
-/// Target child role followed by one wrapper step branch.
+/// Target child role followed by one vocabulary-bound wrapper step branch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum WrapperField {
+pub enum BoundWrapperField {
     /// Follow only children with this exact field role.
     Field(FieldCode),
     /// Follow any direct child regardless of field role (`Kind._`).
     Any,
 }
 
-/// One branch of a multi-branch, unfielded, or predicated wrapper step.
+/// One branch of a multi-branch, unfielded, or predicated vocabulary-bound wrapper step.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct WrapperBranch {
+pub struct BoundWrapperBranch {
     /// Wrapper production kind.
     pub kind: KindBits,
     /// Child role followed on each iteration.
-    pub field: WrapperField,
+    pub field: BoundWrapperField,
     /// Optional node-local predicates gating this wrapper step.
     pub tests: Vec<StructuralTest>,
 }
@@ -132,7 +138,7 @@ pub enum EdgePath {
     /// Follow the indicated role through zero or more wrappers.
     Through(Wrapper),
     /// Follow any matching wrapper branch through zero or more wrappers.
-    ThroughAny(Vec<WrapperBranch>),
+    ThroughAny(Vec<BoundWrapperBranch>),
     /// Stop descending at these kinds.
     Outside(Vec<KindBits>),
 }
@@ -370,6 +376,10 @@ pub enum MatchExtent {
     Exclude(Count),
     /// Remove inclusive-hull projected ranges spanning through the other binding.
     ExcludeSpan(Count),
+    /// Remove full-line projected ranges containing the primary binding.
+    ExcludeLine,
+    /// Remove custom projected ranges between two composable binding bounds.
+    ExcludeBounds(SpanBound, SpanBound),
     /// Earliest surviving range per source identity.
     First,
     /// Preserve the first binding unchanged.
@@ -432,6 +442,28 @@ pub enum Series {
     Value(Box<MatchValue>),
 }
 
+/// Occurrence test applied to control-flow reachability witnesses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum OccurrenceTest {
+    /// No path establishes the witness, or a normal path misses it.
+    Missing,
+    /// One path can observe the witness twice.
+    Repeated,
+    /// Project the witnesses in reachable instructions.
+    Present,
+    /// No matching instruction is reachable.
+    Absent,
+}
+
+/// Which matching leaves an instruction contributes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WitnessSelection {
+    /// Every matching leaf in evaluation order.
+    All,
+    /// A single explicitly requested zero-based position.
+    At(Count),
+}
+
 /// Vocabulary-bound flow instruction selector resolved to `KindBits` and closed `FlowOperator` during planning.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BoundInstructionSelector {
@@ -443,7 +475,7 @@ pub struct BoundInstructionSelector {
     pub selection: WitnessSelection,
 }
 
-/// Vocabulary-bound control-flow reachability query lowered from `ryo_ryoql::PathQuery`.
+/// Vocabulary-bound control-flow reachability query lowered from `PathQuery`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum BoundPathQuery {
     /// Any control-flow path reaches an implicit/empty block end.
@@ -515,35 +547,6 @@ pub enum MatchValue {
     Subtract(Box<Self>, Box<Self>),
 }
 
-/// Static RyoQL construct cost profile emitted for every lowered `MatchPlan` (`EXPLAIN`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct PlanProfile {
-    /// Total alternative clauses in this plan (`1 + alternatives.len()`).
-    pub clauses: Count,
-    /// Clauses anchored on a lexical token or mixed element (`Token` / `Element`).
-    pub token_root_clauses: Count,
-    /// Total descendant (`contains`) edges across all clauses.
-    pub descendant_edges: Count,
-    /// Total ancestor (`ancestor` / `nearest`) edges across all clauses.
-    pub ancestor_edges: Count,
-    /// Total unkeyed range-sibling (`after` / `before`) edges.
-    pub unkeyed_sibling_edges: Count,
-    /// Total automatically keyed (`EdgeKey::Equal`) range-sibling edges.
-    pub keyed_sibling_edges: Count,
-    /// Total lexical token edges (`has token`, `prev`, `next`, `leading`, etc.).
-    pub token_edges: Count,
-    /// Total `where` conditions reading semantic, binding, scope, or qualified facts.
-    pub semantic_conditions: Count,
-    /// Total `where` conditions reading control-flow (`Flow*`) properties.
-    pub flow_conditions: Count,
-    /// Total `where` conditions using window aggregates (`Maximum`, `DistinctCount`).
-    pub window_conditions: Count,
-    /// Total parenthesized `where (... or ...)` disjunction groups.
-    pub or_groups: Count,
-    /// Total regex predicates (`matches` / `excludes`) across structural tests and conditions.
-    pub regex_predicates: Count,
-}
-
 /// Bound comparison operator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Comparison {
@@ -591,3 +594,11 @@ pub struct MatchCondition {
     /// Right operand.
     pub right: MatchValue,
 }
+
+/// Ordered capture-slot word names indexed by slot ordinal during pattern finalization.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SlotNames(pub Vec<WordText>);
+
+/// Ordered batch of lowered single-file `MatchPlan`s produced by pack lowering.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct MatchPlans(pub Vec<MatchPlan>);

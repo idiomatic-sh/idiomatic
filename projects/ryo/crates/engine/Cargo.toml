@@ -1,15 +1,15 @@
 [package]
 name = "idiomatic-sh-ryo-engine"
-description = "Stateless zero-copy file-walk execution engine composing ryo_operators over native syntax trees."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+description = "Execute compiled structural query packs over repository corpora with zero-copy workers"
+keywords = ["static-analysis", "query", "ryo", "engine"]
+categories = ["development-tools"]
 autotests = false
 autobenches = false
-keywords = ["ryo", "engine", "query", "static-analysis"]
-categories = ["development-tools"]
 
 [lib]
 name = "ryo_engine"
@@ -18,24 +18,39 @@ name = "ryo_engine"
 instrumentation = { package = "idiomatic-instrumentation", path = "../../../../tools/perf/instrumentation/interface", version = "0.1.1" }
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../languages/providers/interface", version = "0.5.0" }
 ryo_operators = { package = "idiomatic-sh-ryo-operators", path = "../kernel/operators", version = "0.5.0" }
+ryo_plan = { package = "idiomatic-sh-ryo-plan", path = "../kernel/plan", version = "0.5.0" }
+ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../kernel/relations", version = "0.5.0" }
+sha2.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(all(target_arch = "aarch64", not(target_os = "windows")))'.dependencies]
+sha2 = { workspace = true, features = ["asm"] }
 
 [dev-dependencies]
+cargo_metadata.workspace = true
+cucumber.workspace = true
 dhat.workspace = true
 instrumentation = { package = "idiomatic-instrumentation", path = "../../../../tools/perf/instrumentation/interface", version = "0.1.1", features = ["recording"] }
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../tools/perf/runners/replay" }
+tempfile.workspace = true
+tokio.workspace = true
+
+[[test]]
+name = "allocations"
+path = "tests/allocations/main.rs"
+harness = false
+
+[[test]]
+name = "bdd"
+harness = false
+
+[[test]]
+name = "points"
+path = "tests/points/main.rs"
 
 [[bench]]
 name = "performance"
 path = "benches/performance.rs"
-harness = false
-
-[[test]]
-name = "contracts"
-path = "tests/contracts.rs"
-
-[[test]]
-name = "allocations"
-path = "tests/allocations.rs"
 harness = false
 
 [lints]

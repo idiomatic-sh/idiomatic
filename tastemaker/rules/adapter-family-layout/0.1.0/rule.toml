@@ -1,0 +1,96 @@
+description = "Every declared extension family uses the uniform `interface/` + `adapters/` layout, where each concrete adapter is either a single crate or a literal `{<role>/, sdk/}` pair."
+why = "Enforces one uniform directory primitive across all extension families (parsers, providers, bindings, etc.): only `interface/` and `adapters/` may sit directly beneath a family root (rejecting ad-hoc tiers like `grammars/`, `sdks/`, or concrete names beside `interface/`), and each concrete adapter under `adapters/<name>/` must be either a single crate (`adapters/<name>/Cargo.toml`) or a literal `{<role>/, sdk/}` split pair (`adapters/<name>/<role>/Cargo.toml` and `adapters/<name>/sdk/Cargo.toml`) with no generic `core/` or stray sibling directories."
+
+query = '''
+param families: list<table>;
+let files = project(from="filesystem.file", columns=["path"]);
+let fams = rows(from=$families, columns=["root", "role"]);
+let files-k = extend(from=files, values={"k": 1});
+let fams-k = extend(from=fams, values={"k": 1});
+let family-files = select l.path as path, r.root as root, r.role as role from files-k as l join fams-k as r on l.k = r.k where starts_with(l.path, concat(r.root, "/"));
+
+let ok-tier1 = select path, root, role from family-files where starts_with(path, concat(root, "/interface/")) or starts_with(path, concat(root, "/adapters/"));
+let bad-tier1-raw = antijoin(left=family-files, right=ok-tier1, left-on=["path", "root"], right-on=["path", "root"]);
+let bad-tier1-proj = project(from=bad-tier1-raw, columns=["path", "root", "role"]);
+let bad-tier1 = extend(from=bad-tier1-proj, values={"problem": "must live under `interface/` or `adapters/` beneath its extension family root"});
+
+let adapter-files = select path, root, role from family-files where starts_with(path, concat(root, "/adapters/"));
+let adapter-rel = replace(from=adapter-files, text="path", pattern="^.*?/adapters/", replacement="", output="rel");
+let bad-adapter-stray-raw = select path, root, role from adapter-rel where not glob_any(rel, "*/*");
+let bad-adapter-stray = extend(from=bad-adapter-stray-raw, values={"problem": "stray file directly under `adapters/`; place files inside a concrete adapter directory"});
+
+let adapter-nested = select path, root, role, rel from adapter-rel where glob_any(rel, "*/*");
+let adapter-parts = capture(from=adapter-nested, path="rel", pattern="{name}/{*sub}", captures=["name", "sub"]);
+let single-crate-raw = select root, name from adapter-parts where sub = "Cargo.toml";
+let single-crate = project(from=single-crate-raw, columns=["root", "name"]);
+
+let non-single-parts = antijoin(left=adapter-parts, right=single-crate, left-on=["root", "name"], right-on=["root", "name"]);
+let ok-split-files = select path, root, role, name, sub from non-single-parts where starts_with(sub, concat(role, "/")) or starts_with(sub, "sdk/");
+let bad-split-files-raw = antijoin(left=non-single-parts, right=ok-split-files, left-on=["path"], right-on=["path"]);
+let bad-split-files-proj = project(from=bad-split-files-raw, columns=["path", "root", "role"]);
+let bad-split-files = extend(from=bad-split-files-proj, values={"problem": "must live under `<adapter>/<role>/` or `<adapter>/sdk/` for a split adapter (or place `Cargo.toml` directly under `<adapter>/` for a single-crate adapter)"});
+
+let has-role-manifest = select root, name from non-single-parts where sub = concat(role, "/Cargo.toml");
+let has-sdk-manifest = select root, name from non-single-parts where sub = "sdk/Cargo.toml";
+let complete-split = select l.root as root, l.name as name from has-role-manifest as l join has-sdk-manifest as r on l.root = r.root and l.name = r.name;
+let incomplete-split-files = antijoin(left=ok-split-files, right=complete-split, left-on=["root", "name"], right-on=["root", "name"]);
+let incomplete-split-proj = project(from=incomplete-split-files, columns=["path", "root", "role"]);
+let bad-incomplete = extend(from=incomplete-split-proj, values={"problem": "split adapter must contain both `<role>/Cargo.toml` and `sdk/Cargo.toml`"});
+
+let f1 = union(left=bad-tier1, right=bad-adapter-stray);
+let f2 = union(left=f1, right=bad-split-files);
+let findings = union(left=f2, right=bad-incomplete);
+emit findings subject "path" key("path", "problem");
+'''
+
+[params.families]
+type = "list<table>"
+description = "Extension-family descriptors `{ root = \"...\", role = \"...\" }` whose layout must use `interface/` and `adapters/` (with either single-crate adapters or literal `{<role>/, sdk/}` split adapters)."
+
+[diagnostic]
+primary = "path"
+message = "`{path}` (family `{root}`, role `{role}`): {problem}"
+help = "Organize every extension family strictly as `<root>/interface/` and `<root>/adapters/<name>/`, where each concrete adapter is either a single crate (`Cargo.toml` at `<name>/Cargo.toml`) or a literal `{<role>/, sdk/}` pair."
+
+[given]
+include = ['**']
+params = { families = [{ root = 'crates/parsers', role = 'parser' }, { root = 'crates/providers', role = 'provider' }, { root = 'crates/bindings', role = 'binding' }] }
+
+[[scenarios]]
+id = 'single-crate-and-split-role-sdk-adapters-pass'
+scenario = 'Single-crate adapters (even with nested outbound adapters/) and literal {<role>/, sdk/} split adapters pass.'
+given.files.'crates/parsers/interface/Cargo.toml' = '[package]'
+given.files.'crates/parsers/adapters/go/Cargo.toml' = '[package]'
+given.files.'crates/providers/interface/Cargo.toml' = '[package]'
+given.files.'crates/providers/adapters/rust/Cargo.toml' = '[package]'
+given.files.'crates/providers/adapters/rust/src/outbound/pool/adapters/local/adapter.rs' = ''
+given.files.'crates/bindings/interface/Cargo.toml' = '[package]'
+given.files.'crates/bindings/adapters/script/binding/Cargo.toml' = '[package]'
+given.files.'crates/bindings/adapters/script/sdk/Cargo.toml' = '[package]'
+
+[[scenarios]]
+id = 'nonstandard-family-tier-directories-fail'
+scenario = 'Ad-hoc family directories like grammars/ or concrete names beside interface/ fail.'
+given.files.'crates/parsers/interface/Cargo.toml' = '[package]'
+given.files.'crates/parsers/grammars/go/Cargo.toml' = '[package]'
+given.files.'crates/bindings/interface/Cargo.toml' = '[package]'
+given.files.'crates/bindings/script/sdk/Cargo.toml' = '[package]'
+then.findings = [
+  { path = 'crates/parsers/grammars/go/Cargo.toml' },
+  { path = 'crates/bindings/script/sdk/Cargo.toml' },
+]
+
+[[scenarios]]
+id = 'generic-core-stray-role-and-incomplete-split-fail'
+scenario = 'A split adapter using generic core/, an extra sibling directory, or missing sdk/Cargo.toml fails.'
+given.files.'crates/bindings/interface/Cargo.toml' = '[package]'
+given.files.'crates/bindings/adapters/alpha/binding/Cargo.toml' = '[package]'
+given.files.'crates/bindings/adapters/alpha/sdk/Cargo.toml' = '[package]'
+given.files.'crates/bindings/adapters/alpha/extra/Cargo.toml' = '[package]'
+given.files.'crates/bindings/adapters/beta/core/Cargo.toml' = '[package]'
+given.files.'crates/bindings/adapters/beta/sdk/Cargo.toml' = '[package]'
+then.findings = [
+  { path = 'crates/bindings/adapters/alpha/extra/Cargo.toml' },
+  { path = 'crates/bindings/adapters/beta/core/Cargo.toml' },
+  { path = 'crates/bindings/adapters/beta/sdk/Cargo.toml' },
+]

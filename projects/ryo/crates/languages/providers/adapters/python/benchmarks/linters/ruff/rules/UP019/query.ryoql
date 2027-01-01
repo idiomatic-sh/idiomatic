@@ -1,2 +1,0 @@
-match x: name | attribute where x.qualified_name in ["typing.Text", "typing_extensions.Text"];
-emit x suppress comments("UP019") from "python/ruff/noqa-directives";

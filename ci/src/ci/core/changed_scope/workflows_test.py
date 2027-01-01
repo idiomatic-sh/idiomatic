@@ -1022,28 +1022,56 @@ def test_product_scoped_pr_selection() -> None:
     assert len(all_ryo) == 32
     assert [c.crate for c in all_tm] == ["values", "core", "cli"]
     assert [c.crate for c in all_asy] == ["values", "core", "cli"]
-    # Only the SDK changes. CHANGELOG.md is documentation.
-    ryo_sdk = changed("projects/ryo/crates/edges/sdk/src/lib.rs", "projects/ryo/CHANGELOG.md")
+    # Only the SDK changes (bindings, starlark, and starlark-sdk depend on sdk). CHANGELOG.md is documentation.
+    ryo_sdk = changed("projects/ryo/crates/sdk/src/lib.rs", "projects/ryo/CHANGELOG.md")
     assert ryo_sdk == ChangesPlan(
         products=("ryo",),
-        affected_crates=(ChangesCrateTarget("ryo", "sdk"),),
+        affected_crates=(
+            ChangesCrateTarget("ryo", "sdk"),
+            ChangesCrateTarget("ryo", "bindings"),
+            ChangesCrateTarget("ryo", "starlark"),
+            ChangesCrateTarget("ryo", "starlark-sdk"),
+        ),
         perf_products=("ryo",),
         skips=(),
     )
     # Product README edits fail closed so executable README tests (`tests/readme.rs`, `schemas_test.rs`) always run.
     assert changed("projects/ryo/README.md").crates == all_ryo
     assert changed("projects/asymptote/README.md").crates == all_asy
-    # Ryo operators PR closes over operators -> engine -> query -> sdk, and query closes over query -> sdk.
+    # Ryo operators PR closes over operators -> engine -> sdk -> bindings -> starlark -> starlark-sdk.
     ryo_operators = changed("projects/ryo/crates/kernel/operators/src/lib.rs")
-    assert [c.crate for c in ryo_operators.crates] == ["operators", "engine", "query", "sdk"]
-    ryo_query = changed("projects/ryo/crates/workflows/query/src/lib.rs")
-    assert [c.crate for c in ryo_query.crates] == ["query", "sdk"]
+    assert [c.crate for c in ryo_operators.crates] == [
+        "operators",
+        "engine",
+        "sdk",
+        "bindings",
+        "starlark",
+        "starlark-sdk",
+    ]
+    ryo_engine = changed("projects/ryo/crates/engine/src/lib.rs")
+    assert [c.crate for c in ryo_engine.crates] == ["engine", "sdk", "bindings", "starlark", "starlark-sdk"]
+    # Binding crate PRs close cleanly across bindings -> starlark -> starlark-sdk.
+    assert [c.crate for c in changed("projects/ryo/crates/bindings/interface/src/lib.rs").crates] == [
+        "bindings",
+        "starlark",
+        "starlark-sdk",
+    ]
+    assert [c.crate for c in changed("projects/ryo/crates/bindings/adapters/starlark/binding/src/lib.rs").crates] == [
+        "starlark",
+        "starlark-sdk",
+    ]
+    assert [c.crate for c in changed("projects/ryo/crates/bindings/adapters/starlark/sdk/src/lib.rs").crates] == [
+        "starlark-sdk",
+    ]
     # SDK callers choose their providers.
     ryo_css = changed("projects/ryo/crates/languages/providers/adapters/css/src/lib.rs")
     assert [c.crate for c in ryo_css.crates] == ["css"]
     gate = changes_composition.build_changes()
     assert gate.workspace_rows(ryo_css)[0]["packages"] == "idiomatic-sh-ryo-css"
-    assert gate.workspace_rows(ryo_sdk)[0]["packages"] == "idiomatic-sh-ryo-sdk"
+    assert gate.workspace_rows(ryo_sdk)[0]["packages"] == (
+        "idiomatic-sh-ryo-sdk,idiomatic-sh-ryo-bindings,"
+        "idiomatic-sh-ryo-binding-starlark-runtime,idiomatic-sh-ryo-binding-starlark"
+    )
     assert gate.workspace_rows(changed("projects/ryo/Cargo.lock"))[0]["packages"] == ""
     # E2E-gate-only PR runs Ryo workspace checks without crate shards.
     assert changed("tools/perf/e2e-gate/runner/src/gate.rs") == ChangesPlan(
@@ -1643,35 +1671,12 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
     declared_ryo_crates = manifest_factory.new(ROOT).crates("ryo")
     assert len(declared_ryo_crates) == len(ws_members) == 32
     assert {pkg for _, pkg in declared_ryo_crates} == set(ws_members)
-    # Direct-tree language provider adapters are verified by per-crate unit/doc tests plus e2e-gate/torture/bmf-ratchet
-    # rather than standalone `benches/performance.rs` replay targets; core kernel/engine/query/sdk crates keep `<crate>/replay`.
-    no_replay_product_crates = {
-        "idiomatic-sh-ryo-table",
-        "idiomatic-sh-ryo-relations",
-        "idiomatic-sh-ryo-parser",
-        "idiomatic-sh-ryo-parser-elixir",
-        "idiomatic-sh-ryo-parser-go",
-        "idiomatic-sh-ryo-parser-haskell",
-        "idiomatic-sh-ryo-parser-json",
-        "idiomatic-sh-ryo-parser-yaml",
-        "idiomatic-sh-ryo-bash",
-        "idiomatic-sh-ryo-css",
-        "idiomatic-sh-ryo-elixir",
-        "idiomatic-sh-ryo-go",
-        "idiomatic-sh-ryo-haskell",
-        "idiomatic-sh-ryo-html",
-        "idiomatic-sh-ryo-json",
-        "idiomatic-sh-ryo-markdown",
-        "idiomatic-sh-ryo-python",
-        "idiomatic-sh-ryo-rust",
-        "idiomatic-sh-ryo-sql",
-        "idiomatic-sh-ryo-toml",
-        "idiomatic-sh-ryo-typescript",
-        "idiomatic-sh-ryo-yaml",
-    }
+    # Every product crate declaring `benches/performance.rs` MUST wire `<crate>/replay` in `asymptote.toml`;
+    # language/parser adapter crates without `benches/performance.rs` are verified by per-crate unit/doc tests plus e2e-gate.
     replay_count = 0
     for short, pkg in declared_ryo_crates:
         rel, is_product_crate = ws_members[pkg]
+        has_perf_bench = (ryo_root / rel / "benches/performance.rs").is_file()
         expected_target = f"{rel}/**"
         clippy_tool = by_id[f"{short}/clippy"]
         assert clippy_tool["run"] == [
@@ -1703,7 +1708,7 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         assert doc_tool["run"] == ["cargo", "test", "--locked", "--all-features", "--doc", "-p", pkg]
         assert doc_tool["target"] == expected_target
         assert {f"crate/{short}", "crate-doc", "check", "pr", "pr-test"} <= set(doc_tool["groups"])
-        if is_product_crate and pkg not in no_replay_product_crates:
+        if is_product_crate and has_perf_bench:
             replay_count += 1
             replay_tool = by_id[f"{short}/replay"]
             assert replay_tool["run"] == [
@@ -1723,7 +1728,7 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
             assert {f"crate/{short}", "crate-replay", "check", "pr"} <= set(replay_tool["groups"])
         else:
             assert f"{short}/replay" not in by_id
-    assert replay_count == 7
+    assert replay_count == 10
 
     # Operator baseline lives in `crate/operators`; engine DHAT keeps its lockfile id `memory-allocation` in `crate/engine`.
     assert by_id["operator-baseline"]["run"] == [
@@ -1848,14 +1853,25 @@ def test_every_asymptote_target_glob_is_valid_git_pathspec_matching_tracked_file
             assert "{" not in target and "}" not in target, (
                 f"{manifest}:{tool['id']} uses unsupported brace alternation in Git glob: {target}"
             )
-            matched = subprocess.run(
-                ["git", "ls-files", "--", f":(glob){target}"],
-                cwd=manifest.parent,
-                check=True,
-                capture_output=True,
-                text=True,
-            ).stdout.strip()
-            assert matched, f"{manifest}:{tool['id']} target `:(glob){target}` matches zero tracked files"
+            matched = set(
+                subprocess.run(
+                    ["git", "ls-files", "--cached", "--", f":(glob){target}"],
+                    cwd=manifest.parent,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.splitlines()
+            )
+            deleted = set(
+                subprocess.run(
+                    ["git", "ls-files", "--deleted", "--", f":(glob){target}"],
+                    cwd=manifest.parent,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.splitlines()
+            )
+            assert matched - deleted, f"{manifest}:{tool['id']} target `:(glob){target}` matches zero tracked files"
 
 
 def test_every_job_using_full_profile_sets_up_node_first() -> None:
@@ -2078,14 +2094,14 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
             seen |= bucket
         expected = members("lint", "check", "clippy", "memory", "python-release")
         expected |= members("dylint", "coverage", "msrv", "clippy-all", "hack", "resolution", "workspace-tests")
-        assert len(expected) == (92 if product == "ryo" else 21)
+        assert len(expected) == (95 if product == "ryo" else 21)
         assert seen & members("cross-os") == {"test-bdd"}
         # Default-feature Nextest compiles all targets on each platform in one pass.
         assert seen | members("cross-os") == (expected - {"check-all-targets"}) | members(perf, "crate-clippy"), product
 
 
 def test_linux_runs_memory_even_when_the_owning_crate_is_unaffected() -> None:
-    plan = changed("projects/ryo/crates/edges/sdk/src/lib.rs")
+    plan = changed("projects/ryo/crates/sdk/src/lib.rs")
     assert changes_composition.build_changes().release_test_rows(plan) == [
         {"product": "ryo", "suite": suite} for suite in ("documentation", "memory", "python-release")
     ]

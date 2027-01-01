@@ -1,17 +1,17 @@
 //! Stateless `WalkRunnerServicePort` orchestrating AST, binding-root, lexical, and evaluation passes.
 
 use super::concepts::walk_pass::interface::{WalkPassServicePort, WalkPassSessionServicePort as _};
-use super::concepts::walk_pass::types::{WalkPassInput, WalkPassSessionBind};
+use super::concepts::walk_pass::types::{PassInput, PassSessionBind};
 use super::constants::{
     HIT_ANC_RETAIN_CAP, HIT_BINDINGS_RETAIN_CAP, HIT_HEADERS_RETAIN_CAP, POINT_LEXICAL_READER,
     POINT_SCREEN_FILE, POINT_SYNTAX_DIAGNOSTIC, POINT_TREE_READER, POINT_WALK_READER,
 };
 use super::interface::WalkRunnerServicePort;
-use super::types::{ExtractTarget, WalkMatchTarget, WalkPhase, WalkRunInput, WalkRunnerScratch};
+use super::types::{ExtractTarget, RunnerScratch, WalkMatchTarget, WalkPhase, WalkRunInput};
 use crate::direct_match::concepts::decision_dag::interface::DecisionDagServicePort;
 use crate::direct_match::concepts::evaluator::interface::{
-    EvalStreamInput, EvaluatorServicePort, EvaluatorStreamServicePort as _, EvaluatorStreamTarget,
-    ExtractStreamInput, LexicalEvalStreamServicePort as _,
+    EvalStreamInput, EvaluatorServicePort, EvaluatorStreamServicePort as _, ExtractStreamInput,
+    LexicalEvalStreamServicePort as _, StreamTarget,
 };
 use crate::direct_match::concepts::matched_hits::schema::MatchedHits;
 use crate::direct_match::concepts::matcher::interface::{
@@ -99,13 +99,13 @@ macro_rules! run_walk_pass {
             &mut $self.scratch.trie,
             $self.tree,
         ));
-        let mut pass = P::Session::from(WalkPassSessionBind {
+        let mut pass = P::Session::from(PassSessionBind {
             owner: &$self.owner.pass,
             scratch: &mut $self.scratch.pass,
             tree: $self.tree,
             matcher: &mut $matcher,
             decision_dag: &mut dag,
-            input: WalkPassInput { program: $prog, source: $source, observer: &mut obs },
+            input: PassInput { program: $prog, source: $source, observer: &mut obs },
             on_chunk: |$c: &mut MatchedHits<T::Node>| $body,
         });
         run_walk_pass!(@exec $phase, pass, $prog, $hit_slab);
@@ -247,8 +247,8 @@ where
         &self.instruments
     }
 
-    fn new_scratch(&self) -> WalkRunnerScratch {
-        WalkRunnerScratch {
+    fn new_scratch(&self) -> RunnerScratch {
+        RunnerScratch {
             pass: self.pass.new_scratch(),
             matcher: self.matcher.new_scratch(),
             trie: self.decision_dag.new_scratch(),
@@ -259,7 +259,7 @@ where
 
     fn screen_file(
         &self,
-        scratch: &mut WalkRunnerScratch,
+        scratch: &mut RunnerScratch,
         program: &DirectProgram,
         file: FileContext<'_>,
         src: ByteSlice<'_>,
@@ -271,7 +271,7 @@ where
             })
     }
 
-    fn file_flags(&self, scratch: &WalkRunnerScratch) -> FileScreenFlags {
+    fn file_flags(&self, scratch: &RunnerScratch) -> FileScreenFlags {
         self.pass.file_flags(&scratch.pass)
     }
 }
@@ -283,7 +283,7 @@ pub(super) struct WalkRunnerReader<'a, 'p, Owner: WalkRunnerServicePort, F> {
     /// Immutable borrow of the stateless walk runner.
     owner: &'a Owner,
     /// Mutable borrow of per-worker reusable scratch.
-    scratch: &'a mut WalkRunnerScratch,
+    scratch: &'a mut RunnerScratch,
     /// Borrowed per-file execution inputs and output sinks.
     input: WalkRunInput<'a, 'p, F>,
 }
@@ -293,7 +293,7 @@ impl<'a, 'p, Owner: WalkRunnerServicePort, F> WalkRunnerReader<'a, 'p, Owner, F>
     pub(super) fn new<Kit: Instruments>(
         instruments: &'a Kit,
         owner: &'a Owner,
-        scratch: &'a mut WalkRunnerScratch,
+        scratch: &'a mut RunnerScratch,
         input: WalkRunInput<'a, 'p, F>,
     ) -> Self
     where
@@ -309,18 +309,11 @@ impl<'a, 'p, Owner: WalkRunnerServicePort, F> WalkRunnerReader<'a, 'p, Owner, F>
 }
 
 impl<'a, 'p, Owner: WalkRunnerServicePort, F>
-    From<(
-        &'a Owner,
-        &'a mut WalkRunnerScratch,
-        WalkRunInput<'a, 'p, F>,
-    )> for WalkRunnerReader<'a, 'p, Owner, F>
+    From<(&'a Owner, &'a mut RunnerScratch, WalkRunInput<'a, 'p, F>)>
+    for WalkRunnerReader<'a, 'p, Owner, F>
 {
     fn from(
-        (owner, scratch, input): (
-            &'a Owner,
-            &'a mut WalkRunnerScratch,
-            WalkRunInput<'a, 'p, F>,
-        ),
+        (owner, scratch, input): (&'a Owner, &'a mut RunnerScratch, WalkRunInput<'a, 'p, F>),
     ) -> Self {
         Self::new(owner.runner_kit(), owner, scratch, input)
     }
@@ -445,7 +438,7 @@ pub(super) struct WalkRunnerLexicalTreeReader<'a, 'p, Owner, L, F> {
     /// Immutable borrow of the stateless walk runner.
     owner: &'a Owner,
     /// Mutable borrow of per-worker reusable scratch.
-    scratch: &'a mut WalkRunnerScratch,
+    scratch: &'a mut RunnerScratch,
     /// Borrow of the rejected file's `LexicalFileServicePort`.
     lexical: &'a L,
     /// Borrowed per-file execution inputs and output sinks.
@@ -456,7 +449,7 @@ impl<'a, 'p, Owner, L, F> WalkRunnerLexicalTreeReader<'a, 'p, Owner, L, F> {
     /// Bind an owner, worker scratch, lexical file view, and run input for one lexical walk.
     pub(super) fn with(
         owner: &'a Owner,
-        scratch: &'a mut WalkRunnerScratch,
+        scratch: &'a mut RunnerScratch,
         lexical: &'a L,
         input: WalkRunInput<'a, 'p, F>,
     ) -> Self {
@@ -472,7 +465,7 @@ impl<'a, 'p, Owner, L, F> WalkRunnerLexicalTreeReader<'a, 'p, Owner, L, F> {
 impl<'a, 'p, Owner, L, F>
     From<(
         &'a Owner,
-        &'a mut WalkRunnerScratch,
+        &'a mut RunnerScratch,
         &'a L,
         WalkRunInput<'a, 'p, F>,
     )> for WalkRunnerLexicalTreeReader<'a, 'p, Owner, L, F>
@@ -480,7 +473,7 @@ impl<'a, 'p, Owner, L, F>
     fn from(
         args: (
             &'a Owner,
-            &'a mut WalkRunnerScratch,
+            &'a mut RunnerScratch,
             &'a L,
             WalkRunInput<'a, 'p, F>,
         ),
@@ -539,7 +532,7 @@ where
                     &self.owner.pass,
                     &mut self.scratch.pass,
                     self.lexical,
-                    WalkPassInput {
+                    PassInput {
                         program: prog,
                         source,
                         observer: &mut obs,
@@ -566,7 +559,7 @@ pub(super) struct WalkRunnerTreeReader<'a, 'p, Owner, T, F> {
     /// Immutable borrow of the stateless walk runner.
     owner: &'a Owner,
     /// Mutable borrow of per-worker reusable scratch.
-    scratch: &'a mut WalkRunnerScratch,
+    scratch: &'a mut RunnerScratch,
     /// Borrow of the live native syntax tree.
     tree: &'a T,
     /// Borrowed per-file execution inputs and output sinks.
@@ -577,7 +570,7 @@ impl<'a, 'p, Owner, T, F> WalkRunnerTreeReader<'a, 'p, Owner, T, F> {
     /// Bind an owner, worker scratch, live syntax tree, and run input for one file walk.
     pub(super) fn with(
         owner: &'a Owner,
-        scratch: &'a mut WalkRunnerScratch,
+        scratch: &'a mut RunnerScratch,
         tree: &'a T,
         input: WalkRunInput<'a, 'p, F>,
     ) -> Self {
@@ -593,7 +586,7 @@ impl<'a, 'p, Owner, T, F> WalkRunnerTreeReader<'a, 'p, Owner, T, F> {
 impl<'a, 'p, Owner, T, F>
     From<(
         &'a Owner,
-        &'a mut WalkRunnerScratch,
+        &'a mut RunnerScratch,
         &'a T,
         WalkRunInput<'a, 'p, F>,
     )> for WalkRunnerTreeReader<'a, 'p, Owner, T, F>
@@ -601,7 +594,7 @@ impl<'a, 'p, Owner, T, F>
     fn from(
         args: (
             &'a Owner,
-            &'a mut WalkRunnerScratch,
+            &'a mut RunnerScratch,
             &'a T,
             WalkRunInput<'a, 'p, F>,
         ),
@@ -653,7 +646,7 @@ where
                 let mut eval_stream = E::Stream::from((
                     &self.owner.evaluator,
                     self.tree,
-                    EvaluatorStreamTarget::Evaluate(eval_input),
+                    StreamTarget::Evaluate(eval_input),
                     &mut *self.input.on_hits,
                 ));
                 run_walk_pass!(emit, self, prog, source, matcher, hit_slab, |c| {
@@ -698,7 +691,7 @@ where
                         let mut ex_stream = E::Stream::from((
                             &self.owner.evaluator,
                             self.tree,
-                            EvaluatorStreamTarget::Exclude(eval_input),
+                            StreamTarget::Exclude(eval_input),
                             &mut noop,
                         ));
                         let mut saw_exclude_chunk = Flag::Lowered;
@@ -732,7 +725,7 @@ where
                 let mut extract_stream = E::Stream::from((
                     &self.owner.evaluator,
                     self.tree,
-                    EvaluatorStreamTarget::Extract(ExtractStreamInput {
+                    StreamTarget::Extract(ExtractStreamInput {
                         program: &ext.direct,
                         specs: &ext.specs,
                         file: self.input.file,

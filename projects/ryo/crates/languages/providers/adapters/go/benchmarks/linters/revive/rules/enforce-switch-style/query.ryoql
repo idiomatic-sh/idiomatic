@@ -1,4 +1,0 @@
-match sw: "expression-switch-statement" | "type-switch-statement" {
-    not exists has "default-case"
-};
-emit sw suppress comments("enforce-switch-style") from "go/revive/revive-directives";

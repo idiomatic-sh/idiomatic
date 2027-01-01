@@ -18,7 +18,7 @@ use super::types::{
     PrefixStack, TokenRanks,
 };
 use super::types::{
-    CachedDirectItem, DescBucketCursor, DescBucketRange, MatcherScratch, MatcherState,
+    CachedDirectItem, DescBucketCursor, DescBucketRange, MatchScratch, MatcherState,
     MatcherWorkerScratch, RootTokenCache, TokenRootAnchor, VmMatchTarget,
 };
 use crate::direct_match::concepts::decision_dag::interface::DagResumeHit;
@@ -634,10 +634,10 @@ impl<I: Instruments> MatcherServicePort for MatcherService<I> {
     where
         Self: 'a;
 
-    fn new_scratch(&self) -> MatcherScratch {
+    fn new_scratch(&self) -> MatchScratch {
         self.instruments
             .measure_leaf(PointName::from(POINT_NEW_SCRATCH), || {
-                MatcherScratch(worker_scratch::new_worker_scratch())
+                MatchScratch(worker_scratch::new_worker_scratch())
             })
     }
 
@@ -703,9 +703,9 @@ impl<Owner: MatcherServicePort, T: SyntaxTreeServicePort> Drop
 }
 
 impl<'a, Owner: MatcherServicePort, T: SyntaxTreeServicePort>
-    From<(&'a Owner, &'a mut MatcherScratch, &'a T)> for MatcherSessionService<'a, Owner, T>
+    From<(&'a Owner, &'a mut MatchScratch, &'a T)> for MatcherSessionService<'a, Owner, T>
 {
-    fn from((owner, scratch, tree): (&'a Owner, &'a mut MatcherScratch, &'a T)) -> Self {
+    fn from((owner, scratch, tree): (&'a Owner, &'a mut MatchScratch, &'a T)) -> Self {
         Self::new(owner.matcher_kit(), &mut scratch.0, tree)
     }
 }

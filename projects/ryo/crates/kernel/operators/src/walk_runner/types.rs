@@ -1,10 +1,10 @@
 //! Passive per-file run input, reusable worker scratch, and target enums for `walk_runner`.
 
-use super::concepts::walk_pass::types::WalkPassScratch;
+use super::concepts::walk_pass::types::PassScratch;
 use crate::compare::schema::{ExtractProgram, ExtractedRow};
-use crate::direct_match::concepts::decision_dag::interface::DecisionDagScratch;
+use crate::direct_match::concepts::decision_dag::interface::DagScratch;
 use crate::direct_match::concepts::matched_hits::schema::HitHeader;
-use crate::direct_match::concepts::matcher::types::MatcherScratch;
+use crate::direct_match::concepts::matcher::types::MatchScratch;
 use crate::direct_match::concepts::program_ir::schema::SlotAncCount;
 use crate::direct_match::schema::{DirectHit, DirectProgram, FileContext, WalkObserver};
 use ryo_language::Flag;
@@ -13,13 +13,13 @@ use ryo_language::walk::concepts::syntax_tree::schema::DiagnosticSpanList;
 
 /// Reusable per-worker scratch buffers owned outside stateless [`super::interface::WalkRunnerServicePort`].
 #[derive(Debug)]
-pub struct WalkRunnerScratch {
+pub struct RunnerScratch {
     /// Reusable walk-pass screening, token-root, and line scratch buffers.
-    pub(super) pass: WalkPassScratch,
+    pub(super) pass: PassScratch,
     /// Reusable structural VM matcher scratch buffers.
-    pub(super) matcher: MatcherScratch,
+    pub(super) matcher: MatchScratch,
     /// Reusable trie-dispatch deduplication scratch buffers.
-    pub(super) trie: DecisionDagScratch,
+    pub(super) trie: DagScratch,
     /// Recycled `MatchedHits::headers` buffer persisted across files on this worker.
     pub(super) hit_headers: Vec<HitHeader>,
     /// Recycled `MatchedHits::anc_counts` buffer persisted across files on this worker.

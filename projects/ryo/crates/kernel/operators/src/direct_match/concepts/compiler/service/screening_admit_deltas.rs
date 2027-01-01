@@ -306,7 +306,10 @@ fn classify_screened_clauses(
         };
         let class = if matches!(
             clause.extent,
-            MatchExtent::Exclude(_) | MatchExtent::ExcludeSpan(_)
+            MatchExtent::Exclude(_)
+                | MatchExtent::ExcludeSpan(_)
+                | MatchExtent::ExcludeLine
+                | MatchExtent::ExcludeBounds(..)
         ) {
             ClauseScreenClass::ScreenedExclude
         } else {

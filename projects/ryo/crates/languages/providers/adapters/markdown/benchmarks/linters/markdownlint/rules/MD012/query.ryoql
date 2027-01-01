@@ -1,4 +1,0 @@
-match b: token "blank-line" {
-    prev token "blank-line"
-};
-emit b suppress comments("MD012", "no-multiple-blanks") from "markdown/markdownlint/directives";

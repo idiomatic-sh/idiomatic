@@ -1,2 +1,0 @@
-match n: token whitespace where n.capture = "([\x0b\x0c\u{0085}\u{00a0}\u{1680}\u{180e}\u{2000}-\u{200b}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}]+)" and n.start > 0;
-emit n suppress comments("no-irregular-whitespace") from "typescript/oxlint/eslint-directives";

@@ -5,3 +5,6 @@ defaults = ["RUF019"]
 parser-configuration = "python-target=3.10"
 query-modules = { "python/ruff/noqa-line-map" = "fragments/noqa-line-map.ryoql", "python/ruff/noqa-locations" = "fragments/noqa-locations.ryoql", "python/ruff/noqa-additional-locations" = "fragments/noqa-additional-locations.ryoql", "python/ruff/boolean-test-context" = "fragments/boolean-test-context.ryoql", "python/ruff/in-comparison" = "fragments/in-comparison.ryoql", "python/ruff/type-definition-context" = "fragments/type-definition-context.ryoql", "python/ruff/evaluated-targets" = "fragments/evaluated-targets.ryoql", "python/ruff/without-effect" = "fragments/without-effect.ryoql", "python/ruff/suppress-matches" = "fragments/suppress-matches.ryoql", "python/ruff/noqa-codes" = "fragments/noqa-codes.ryoql", "python/ruff/noqa-blankets" = "fragments/noqa-blankets.ryoql", "python/ruff/noqa-ranges" = "fragments/noqa-ranges.ryoql", "python/ruff/noqa-heads" = "fragments/noqa-heads.ryoql" }
 rule-applicability = { "RUF019" = "accepted-syntax" }
+
+[query-modules]
+"python/ruff/noqa-directives.star" = "fragments/noqa-directives.star"

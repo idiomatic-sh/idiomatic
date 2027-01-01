@@ -1,12 +1,12 @@
 //! Data structures and state representations for acyclic edge-key inference and cacheability analysis.
 
 use crate::pattern_plan::types::{
-    MatchCondition, MatchProperty, MatchValue, Navigation, Seal, StructuralEdge, StructuralMatch,
+    EdgeKey, MatchCondition, MatchProperty, MatchValue, Navigation, Seal, StructuralEdge,
+    StructuralMatch,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_relations::description::types::{FieldMultiplicity, MultiValuedFields};
-use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
+use ryo_relations::description::types::{FieldMultiplicity, MultiValuedFields, WordText};
+use ryo_relations::table::types::Count;
 use std::collections::{BTreeSet, VecDeque};
 use std::slice::IterMut;
 
@@ -185,6 +185,10 @@ pub(in crate::pattern_plan) struct ShapeSummary {
     pub(in crate::pattern_plan) non_binding_depth: NonBindDepth,
     /// Starting offset of this shape's child edge targets in `PatternTreeSummary::edge_targets`.
     pub(in crate::pattern_plan) edge_start: Count,
+    /// Inclusive start offset of this subtree's bindings in `PatternTreeSummary::preorder_bindings`.
+    pub(in crate::pattern_plan) bind_start: Count,
+    /// Exclusive end offset of this subtree's bindings in `PatternTreeSummary::preorder_bindings`.
+    pub(in crate::pattern_plan) bind_end: Count,
     /// Raised when `shape` or any binding descendant binds a user slot (`Project` or `Operand`).
     pub(in crate::pattern_plan) has_user_bound: SeenRef,
     /// Raised when `shape` or any `Seal::Exists` descendant has an indexable inline equality join.
@@ -225,6 +229,58 @@ pub(in crate::pattern_plan) struct PatternTreeSummary {
     pub(in crate::pattern_plan) slot_ranges: FxHashMap<Count, SliceSpan>,
     /// Flat array of binding entries sorted by `shape_id` per slot range.
     pub(in crate::pattern_plan) slot_entries: Vec<ShapeBindingEntry>,
+    /// All slot bindings in exact DFS preorder, sliced per shape by `[bind_start..bind_end)`.
+    pub(in crate::pattern_plan) preorder_bindings: Vec<RawSlotBinding>,
+}
+
+/// Pre-indexed equality candidate `Read(left_slot, prop) == Read(right_slot, prop)` from clause conditions.
+#[derive(Clone, Copy)]
+pub(in crate::pattern_plan) struct EqKeyCandidate {
+    /// Original condition ordinal preserving deterministic priority order.
+    pub(in crate::pattern_plan) cond_idx: Count,
+    /// Left-hand capture slot.
+    pub(in crate::pattern_plan) left_slot: Count,
+    /// Right-hand capture slot.
+    pub(in crate::pattern_plan) right_slot: Count,
+    /// Shared indexable scalar property.
+    pub(in crate::pattern_plan) property: MatchProperty,
+}
+
+/// Pre-indexed per-clause condition metadata eliminating Θ(N²) condition rescans in edge-key inference.
+pub(in crate::pattern_plan) struct ConditionKeyIndex {
+    /// Indexable equality candidates in ascending original condition order.
+    pub(in crate::pattern_plan) candidates: Vec<EqKeyCandidate>,
+    /// Flat CSR range metadata mapping each capture slot to its incident candidate indices.
+    pub(in crate::pattern_plan) slot_cand_ranges: FxHashMap<Count, SliceSpan>,
+    /// Flat CSR array of candidate indices sorted ascending per slot.
+    pub(in crate::pattern_plan) slot_cand_indices: Vec<Count>,
+    /// Set of capture slots whose `MatchProperty::FieldIndex` is read anywhere in clause conditions.
+    pub(in crate::pattern_plan) field_index_slots: FxHashSet<Count>,
+    /// Deterministic list of capture slots reading `MatchProperty::FieldIndex`.
+    pub(in crate::pattern_plan) field_index_slots_list: Vec<Count>,
+}
+
+/// Borrowed lookup bundle passed to `infer_edge_key` to keep parameter count compact.
+#[derive(Clone, Copy)]
+pub(in crate::pattern_plan) struct KeyLookupRef<'a> {
+    /// Precomputed single-pass pattern tree summary.
+    pub(in crate::pattern_plan) summary: &'a PatternTreeSummary,
+    /// Pre-indexed per-clause equality candidates and `FieldIndex` slot sets.
+    pub(in crate::pattern_plan) cond_index: &'a ConditionKeyIndex,
+}
+
+/// Best nested equality candidate discovered so far (ordered by earliest original condition ordinal).
+#[derive(Clone, Copy)]
+pub(in crate::pattern_plan) enum BestKeyCandidate {
+    /// No nested candidate found yet.
+    None,
+    /// Earliest matching candidate by `cond_idx`.
+    Found {
+        /// Original clause condition index.
+        cond_idx: Count,
+        /// Lowered equality edge key.
+        key: EdgeKey,
+    },
 }
 
 /// Closed lookup result for a shape's outgoing edge target `ShapeId`.
@@ -427,6 +483,8 @@ pub(in crate::pattern_plan) enum SummaryStep<'a> {
 pub(in crate::pattern_plan) struct KeyInferState<'a> {
     /// Clause-level `where` conditions.
     pub(in crate::pattern_plan) conditions: &'a [MatchCondition],
+    /// Pre-indexed equality candidates and `FieldIndex` slots built once per clause.
+    pub(in crate::pattern_plan) cond_index: ConditionKeyIndex,
     /// Provider multi-valued field contract.
     pub(in crate::pattern_plan) multi_valued_fields: MultiValuedFields,
     /// Mutable slot-name table for allocating synthetic `KeyOnly` slots.
@@ -661,4 +719,17 @@ pub(in crate::pattern_plan) struct DirectEdgeCtx<'a, 'b, 'c> {
     pub(in crate::pattern_plan) engine: &'c mut KeyInferEngine<'a, 'b>,
     /// Candidate non-sibling edge.
     pub(in crate::pattern_plan) edge: &'c mut StructuralEdge,
+}
+
+/// Closed selector for the active owner slot set during inline-join key inference.
+#[derive(Clone, Copy)]
+pub(in crate::pattern_plan) enum InlineOwnerScope<'a> {
+    /// All visible owner slots in `state.owner_set`.
+    AllOwners,
+    /// Inner-only owner slots in `state.restricted_owners`.
+    Restricted,
+    /// Prior sibling-field owner slots materialized in `state.sibling_scratch`.
+    SiblingScratch,
+    /// Prior multi-valued field owner slots borrowed from the parent frame.
+    Borrowed(&'a FxHashSet<Count>),
 }

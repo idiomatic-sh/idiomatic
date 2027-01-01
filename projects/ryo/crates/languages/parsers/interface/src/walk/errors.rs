@@ -1,32 +1,15 @@
 //! Structured error type returned by strictly iterative flat preorder traversal.
 
-use crate::tree::errors::TreeInvariantError;
-use core::fmt::{Display, Formatter, Result as FmtResult};
+use crate::tree::errors::InvariantError;
+use thiserror::Error;
 
-/// Error returned by [`super::types::FlatPreorderWalk::run`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Error returned by [`super::interface::WalkServicePort`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum FlatWalkError<E> {
     /// The traversed [`crate::tree::types::FlatTree`] violated a structural preorder invariant.
-    InvalidTree(TreeInvariantError),
-    /// The bound [`super::interface::FlatVisitorServicePort`] aborted traversal with its own error.
+    #[error("flat preorder walk invariant error: {0}")]
+    InvalidTree(#[from] InvariantError),
+    /// The bound [`super::concepts::visitor::interface::VisitorServicePort`] aborted traversal with its own error.
+    #[error("flat preorder visitor error: {0}")]
     Visitor(E),
-}
-
-impl<E> From<TreeInvariantError> for FlatWalkError<E> {
-    #[inline]
-    fn from(error: TreeInvariantError) -> Self {
-        Self::InvalidTree(error)
-    }
-}
-
-impl<E> Display for FlatWalkError<E>
-where
-    E: Display,
-{
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        match self {
-            Self::InvalidTree(error) => write!(f, "flat preorder walk invariant error: {error}"),
-            Self::Visitor(error) => write!(f, "flat preorder visitor error: {error}"),
-        }
-    }
 }

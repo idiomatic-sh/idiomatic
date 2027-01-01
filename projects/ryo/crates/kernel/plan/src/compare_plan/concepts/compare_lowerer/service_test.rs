@@ -2,24 +2,24 @@
 
 use super::super::super::errors::ComparePlanError;
 use super::super::super::types::{
-    CompareCellType, CompareColumnRef, CompareExpr, ParamValue, ParameterBindings,
-    RelationColumnSchema, RelationSchema, ScalarEquiDir, StageOneMatch,
+    CompareBindingPlan, CompareCellType, CompareClause, CompareColumnRef, CompareComparison,
+    CompareEmitAnchor, CompareEmitWitness, CompareExpr, ComparePredicate, ScalarEquiDir,
 };
 use super::factory;
 use super::interface::CompareLowererServicePort;
-use crate::pattern_lower;
-use crate::pattern_plan::concepts::pattern_lowerer;
+use super::types::PatternValidationCache;
+use crate::pattern_plan::types::{
+    CaptureMode, Comparison, EmissionPolicy, LineSpatialFilter, MatchClause, MatchCondition,
+    MatchElement, MatchExtent, MatchProperty, MatchValue, StructuralMatch, StructuralTest,
+};
 use instrumentation::Off;
 use ryo_relations::cells::types::Integer;
 use ryo_relations::description::types::{
-    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers, FieldWord,
-    KindVocabulary, KindWord, LanguageName, MultiValuedFields, ProviderCapabilities,
-    RawNameNormalization, StringDecodedSource, SyntaxProperty, SyntaxPropertyMask,
+    BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers, KindBits,
+    MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
+    SyntaxProperty, SyntaxPropertyMask, WordText,
 };
-use ryo_ryoql::pattern::interface::PatternServicePort as _;
-use ryo_ryoql::pattern::types::{PatternLibrary, QueryProgram};
-use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 fn test_caps() -> ProviderCapabilities {
     ProviderCapabilities {
@@ -35,66 +35,55 @@ fn test_caps() -> ProviderCapabilities {
     }
 }
 
-fn test_vocab() -> KindVocabulary {
-    KindVocabulary {
-        grammar: Vec::new(),
-        roots: vec![KindWord::from("program".to_owned())],
-        language: LanguageName::from("generic".to_owned()),
-        kinds: ["program", "fn_def", "block", "ident", "tok"]
-            .map(|word| KindWord::from(word.to_owned()))
-            .to_vec(),
-        fields: ["", "name", "body"]
-            .map(|word| FieldWord::from(word.to_owned()))
-            .to_vec(),
-        fixed: Vec::new(),
-    }
-}
-
 fn make_lowerer() -> impl CompareLowererServicePort {
-    let inner = pattern_lower::factory::new(pattern_lowerer::factory::new(Off), Off);
-    factory::new(inner, Off)
-}
-
-fn parse_program(source: &str) -> QueryProgram {
-    let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
-    parser.parse_program(source.into()).expect("valid ryoql")
+    factory::new(Off)
 }
 
 fn check(lowerer: &impl CompareLowererServicePort) {
-    let vocab = test_vocab();
     let caps = test_caps();
-    let empty = ParameterBindings::empty();
-    let source = "match fn_node: fn_def; emit fn_node;";
+    let match_clause = MatchClause {
+        root: StructuralMatch {
+            element: MatchElement::Node,
+            kinds: vec![KindBits::from(1_u16)],
+            line_spatial: LineSpatialFilter::Any,
+            tests: vec![StructuralTest::Source(WordText::from("abc"))],
+            edges: Vec::new(),
+            capture: CaptureMode::Project,
+        },
+        extent: MatchExtent::Single,
+        conditions: Vec::new(),
+        or_groups: Vec::new(),
+        suppression: EmissionPolicy::Unconditional,
+    };
+    lowerer
+        .admit_match_clause(&match_clause, caps)
+        .expect("contract admit_match_clause");
+    let mut cache = PatternValidationCache::empty();
+    lowerer
+        .admit_match_clause_cached(&match_clause, caps, &mut cache)
+        .expect("contract admit_match_clause_cached");
 
-    let validated = lowerer
-        .validate_program(
-            parse_program(source),
-            &vocab,
-            Count(4_usize),
-            &[],
-            &[],
-            caps,
-        )
-        .expect("contract validate_program");
-    assert_eq!(validated.match_clauses, Count(1_usize));
-
-    let match_plan = lowerer
-        .lower_match_only(parse_program(source), &vocab, Count(4_usize), &empty, caps)
-        .expect("contract lower_match_only");
-    assert!(match_plan.alternatives.is_empty());
-
-    let query_plan = lowerer
-        .plan_program(
-            parse_program(source),
-            &vocab,
-            Count(4_usize),
-            &[],
-            &empty,
-            caps,
-        )
-        .expect("contract plan_program");
-    assert!(matches!(query_plan.match_plan, StageOneMatch::Present(_)));
+    let file_col = CompareColumnRef {
+        binding: Count::ZERO,
+        column: Count::ZERO,
+        cell_type: CompareCellType::File,
+    };
+    let compare_clause = CompareClause {
+        bindings: vec![CompareBindingPlan {
+            alias: WordText::from("a"),
+            relation: WordText::from("files"),
+        }],
+        predicate: ComparePredicate::True,
+        anchor: CompareEmitAnchor::FileColumn(file_col),
+        witness: CompareEmitWitness::Absent,
+        fields: Vec::new(),
+    };
+    lowerer
+        .admit_compare_clause(&compare_clause)
+        .expect("contract admit_compare_clause");
+    lowerer
+        .admit_compare_clause_cached(&compare_clause, &mut cache)
+        .expect("contract admit_compare_clause_cached");
 
     let left_col = CompareExpr::Column(CompareColumnRef {
         binding: Count::ZERO,
@@ -166,109 +155,169 @@ fn cancels_algebraic_and_constant_capture_equi_keys() {
 #[test]
 fn rejects_unsupported_properties_unindexable_clauses_and_unbounded_subqueries() {
     let lowerer = make_lowerer();
-    let vocab = test_vocab();
-    let hosted = vec![
-        RelationSchema {
-            name: WordText::from("rows"),
-            columns: vec![
-                RelationColumnSchema {
-                    name: WordText::from("file"),
-                    cell_type: CompareCellType::File,
-                },
-                RelationColumnSchema {
-                    name: WordText::from("val"),
-                    cell_type: CompareCellType::Number,
-                },
-            ],
-        },
-        RelationSchema {
-            name: WordText::from("other"),
-            columns: vec![
-                RelationColumnSchema {
-                    name: WordText::from("file"),
-                    cell_type: CompareCellType::File,
-                },
-                RelationColumnSchema {
-                    name: WordText::from("val"),
-                    cell_type: CompareCellType::Number,
-                },
-            ],
-        },
-    ];
     let restricted = ProviderCapabilities {
         supported_properties: SyntaxPropertyMask::ALL - SyntaxProperty::RangeStart,
         ..test_caps()
     };
+    let prop_clause = MatchClause {
+        root: StructuralMatch {
+            element: MatchElement::Node,
+            kinds: vec![KindBits::from(3_u16)],
+            line_spatial: LineSpatialFilter::Any,
+            tests: Vec::new(),
+            edges: Vec::new(),
+            capture: CaptureMode::Project,
+        },
+        extent: MatchExtent::Single,
+        conditions: vec![MatchCondition {
+            left: MatchValue::Read(Count::ZERO, MatchProperty::Fact(SyntaxProperty::RangeStart)),
+            comparison: Comparison::AtLeast,
+            right: MatchValue::Number(Integer::from(0_i64)),
+        }],
+        or_groups: Vec::new(),
+        suppression: EmissionPolicy::Unconditional,
+    };
     assert_eq!(
-        lowerer.validate_program(
-            parse_program("match n: ident where n.range_start >= 0; emit n;"),
-            &vocab,
-            Count(4_usize),
-            &hosted,
-            &[],
-            restricted,
-        ),
+        lowerer.admit_match_clause(&prop_clause, restricted),
         Err(ComparePlanError::UnsupportedProperty(
             SyntaxProperty::RangeStart
         ))
     );
+
+    let line_clause = MatchClause {
+        root: StructuralMatch {
+            element: MatchElement::Line,
+            kinds: Vec::new(),
+            line_spatial: LineSpatialFilter::Any,
+            tests: Vec::new(),
+            edges: Vec::new(),
+            capture: CaptureMode::Project,
+        },
+        extent: MatchExtent::Single,
+        conditions: Vec::new(),
+        or_groups: Vec::new(),
+        suppression: EmissionPolicy::Unconditional,
+    };
     assert_eq!(
-        lowerer.validate_program(
-            parse_program("match l: line; emit l;"),
-            &vocab,
-            Count(4_usize),
-            &hosted,
-            &[],
-            test_caps(),
-        ),
+        lowerer.admit_match_clause(&line_clause, test_caps()),
         Err(ComparePlanError::UnindexableClause)
     );
+
+    let outer_file = CompareColumnRef {
+        binding: Count::ZERO,
+        column: Count::ZERO,
+        cell_type: CompareCellType::File,
+    };
+    let outer_val = CompareColumnRef {
+        binding: Count::ZERO,
+        column: Count(1_usize),
+        cell_type: CompareCellType::Number,
+    };
+    let inner_val = CompareColumnRef {
+        binding: Count(1_usize),
+        column: Count(1_usize),
+        cell_type: CompareCellType::Number,
+    };
+    let unbounded_subquery = CompareClause {
+        bindings: vec![CompareBindingPlan {
+            alias: WordText::from("a"),
+            relation: WordText::from("rows"),
+        }],
+        predicate: ComparePredicate::Exists {
+            relation: WordText::from("other"),
+            predicate: Box::new(ComparePredicate::Compare(CompareComparison {
+                left_expr: CompareExpr::Column(outer_val),
+                operator: Comparison::Less,
+                right_expr: CompareExpr::Column(inner_val),
+            })),
+        },
+        anchor: CompareEmitAnchor::FileColumn(outer_file),
+        witness: CompareEmitWitness::Absent,
+        fields: Vec::new(),
+    };
     assert_eq!(
-        lowerer.validate_program(
-            parse_program(
-                "compare a in rows where exists (b in other where a.val < b.val); emit a.file;"
-            ),
-            &vocab,
-            Count(4_usize),
-            &hosted,
-            &[],
-            test_caps(),
-        ),
+        lowerer.admit_compare_clause(&unbounded_subquery),
         Err(ComparePlanError::UnboundedJoin)
     );
-}
-
-#[test]
-fn substitutes_typed_params_and_translates_globs() {
-    let lowerer = make_lowerer();
-    let vocab = test_vocab();
-    let mut bindings = ParameterBindings::empty();
-    drop(bindings.0.insert(
-        WordText::from("n"),
-        ParamValue::Number(Integer::from(3_i64)),
-    ));
-    drop(bindings.0.insert(
-        WordText::from("allowed"),
-        ParamValue::TextList(vec![WordText::from("alpha"), WordText::from("beta")]),
-    ));
-    let query = "
-        param n: number;
-        param allowed: list<text>;
-        const NAMES = $allowed;
-        match fn_node: fn_def { name: nm: ident where nm.text in @NAMES } where fn_node.line >= $n;
-        emit fn_node;
-    ";
-    let plan = lowerer
-        .lower_match_only(
-            parse_program(query),
-            &vocab,
-            Count(4_usize),
-            &bindings,
-            test_caps(),
-        )
-        .expect("parameterized rule lowers");
-    assert!(plan.alternatives.is_empty());
 
     let single = lowerer.glob_to_regex_source(&WordText::from("a?.txt"));
     assert_eq!(single.as_ref(), "^a[^/]\\.txt$");
+
+    // Verify cached admission deduplicates valid patterns and still rejects invalid ones.
+    let mut cache = PatternValidationCache::empty();
+    let valid_dir_clause = MatchClause {
+        root: StructuralMatch {
+            element: MatchElement::Node,
+            kinds: vec![KindBits::from(1_u16)],
+            line_spatial: LineSpatialFilter::Any,
+            tests: vec![StructuralTest::Matches(WordText::from("^foo_[0-9]+$"))],
+            edges: Vec::new(),
+            capture: CaptureMode::Project,
+        },
+        extent: MatchExtent::Single,
+        conditions: Vec::new(),
+        or_groups: Vec::new(),
+        suppression: EmissionPolicy::Comments {
+            rules: Box::from([WordText::from("R1")]),
+            directive: WordText::from("(?P<same>noqa)"),
+            entry: WordText::from("[A-Z]+[0-9]+"),
+        },
+    };
+    lowerer
+        .admit_match_clause_cached(&valid_dir_clause, test_caps(), &mut cache)
+        .expect("first cached match admission succeeds");
+    lowerer
+        .admit_match_clause_cached(&valid_dir_clause, test_caps(), &mut cache)
+        .expect("repeated cached match admission hits cache cleanly");
+
+    let mut invalid_entry_clause = valid_dir_clause;
+    invalid_entry_clause.suppression = EmissionPolicy::Comments {
+        rules: Box::from([WordText::from("R2")]),
+        directive: WordText::from("(?P<same>noqa)"),
+        entry: WordText::from("[unclosed"),
+    };
+    assert_eq!(
+        lowerer.admit_match_clause_cached(&invalid_entry_clause, test_caps(), &mut cache),
+        Err(ComparePlanError::InvalidRegex(WordText::from("[unclosed")))
+    );
+
+    let valid_cmp = CompareClause {
+        bindings: vec![CompareBindingPlan {
+            alias: WordText::from("a"),
+            relation: WordText::from("files"),
+        }],
+        predicate: ComparePredicate::Compare(CompareComparison {
+            left_expr: CompareExpr::Column(outer_file),
+            operator: Comparison::Matches,
+            right_expr: CompareExpr::Text(WordText::from("^src/.*\\.py$")),
+        }),
+        anchor: CompareEmitAnchor::FileColumn(outer_file),
+        witness: CompareEmitWitness::Absent,
+        fields: Vec::new(),
+    };
+    lowerer
+        .admit_compare_clause_cached(&valid_cmp, &mut cache)
+        .expect("first cached compare admission succeeds");
+    lowerer
+        .admit_compare_clause_cached(&valid_cmp, &mut cache)
+        .expect("repeated cached compare admission hits cache cleanly");
+
+    let invalid_cmp = CompareClause {
+        bindings: vec![CompareBindingPlan {
+            alias: WordText::from("a"),
+            relation: WordText::from("files"),
+        }],
+        predicate: ComparePredicate::Compare(CompareComparison {
+            left_expr: CompareExpr::Column(outer_file),
+            operator: Comparison::Matches,
+            right_expr: CompareExpr::Text(WordText::from("(unclosed")),
+        }),
+        anchor: CompareEmitAnchor::FileColumn(outer_file),
+        witness: CompareEmitWitness::Absent,
+        fields: Vec::new(),
+    };
+    assert_eq!(
+        lowerer.admit_compare_clause_cached(&invalid_cmp, &mut cache),
+        Err(ComparePlanError::InvalidRegex(WordText::from("(unclosed")))
+    );
 }

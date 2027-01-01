@@ -1,5 +1,6 @@
 //! Raw-byte regex synthesis helpers for fused dispatch discriminators.
 
+use super::super::types::ChosenNeedles;
 use crate::direct_match::concepts::compiler_screening::constants::{
     RE_ALT_ANCHOR_END_CLOSE, RE_ANCHOR_END_CLOSE, RE_BYTES_ANCHOR_ALT_OPEN,
     RE_BYTES_ANCHOR_OPT_EMPTY, RE_BYTES_ANCHOR_START, RE_BYTES_GROUP_OPEN, RE_DOUBLE_CLOSE,
@@ -249,7 +250,7 @@ pub(super) fn compiled_regex_to_pattern(regex: &CompiledRegex) -> ClauseDiscrimi
 pub(super) fn first_needle_group_regex(needles: &[RequiredNeedle]) -> SynthesizedPattern {
     let mut group_idx = 0_usize;
     let mut alt_idx = 0_usize;
-    let mut chosen: Option<&[CompiledNeedle]> = None;
+    let mut chosen = ChosenNeedles::Absent;
     while let Some(RequiredNeedle::AnyOf(alts)) = needles.get(group_idx) {
         if alts.is_empty() {
             group_idx += 1;
@@ -265,12 +266,12 @@ pub(super) fn first_needle_group_regex(needles: &[RequiredNeedle]) -> Synthesize
                 alt_idx += 1;
             }
             None => {
-                chosen = Some(alts);
+                chosen = ChosenNeedles::Chosen(alts);
                 break;
             }
         }
     }
-    let Some(alts) = chosen else {
+    let ChosenNeedles::Chosen(alts) = chosen else {
         return SynthesizedPattern::Absent;
     };
     let mut buf = CompilerString(String::from(RE_BYTES_GROUP_OPEN));

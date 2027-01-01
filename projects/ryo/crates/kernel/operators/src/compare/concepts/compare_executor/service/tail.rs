@@ -1,6 +1,6 @@
 //! Per-tuple residual predicate, top-level subquery, and cycle check verification.
 
-use super::super::super::super::errors::CompareExecError;
+use super::super::super::super::errors::ExecError;
 use super::super::super::ir::schema::CompiledCompareClause;
 use super::super::types::{BoundRow, ClauseIndexes, JoinBudget};
 use super::{cycle, pred};
@@ -12,7 +12,7 @@ pub(super) fn check_tuple_tail<'a, 'p>(
     tuple: &[BoundRow<'a>],
     indexes: &'p ClauseIndexes<'a, 'p>,
     clause_budget: &mut JoinBudget,
-) -> Result<Flag, CompareExecError> {
+) -> Result<Flag, ExecError> {
     if pred::eval_all_preds(
         clause.residual_predicates.as_ref(),
         tuple,

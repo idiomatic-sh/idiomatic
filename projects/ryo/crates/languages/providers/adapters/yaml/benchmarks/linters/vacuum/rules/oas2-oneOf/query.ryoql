@@ -1,7 +1,0 @@
-match pair: "block-mapping-pair" | "flow-pair" {
-    key: k: "flow-node" | "block-node",
-    ancestor "document" { has "block-node" | "flow-node" { has root_map: "block-mapping" | "flow-mapping" {
-        has sw: "block-mapping-pair" | "flow-pair" where sw.static_name = "swagger"
-    } } }
-} where pair.static_name = "oneOf";
-emit k;

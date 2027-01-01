@@ -1,0 +1,60 @@
+format = 1
+corpus = "sdk"
+corpus_revision = "0000000000000000000000000000000000000000"
+engine_revision = "0000000000000000000000000000000000000000"
+workload = "Canonical Starlark SDK script load entry replay."
+
+[[files]]
+path = "sample.star"
+roles = ["input"]
+sha256 = "8c5f98cc172a029b126351581be967ce643c8babe047c45e0ef4dc5ff8ad11cb"
+
+[[files]]
+path = "answer.txt"
+roles = ["expected"]
+sha256 = "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+
+[components]
+"sdk.load" = "src/internal/rules/load/entry.rs"
+
+[operations]
+"sdk.load" = 1
+
+[expected_outputs]
+"sdk.load" = ["rules"]
+
+[[points]]
+operation = "sdk.load"
+point = "sdk.load"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "sdk.load"
+point = "ryo_binding_starlark_runtime::inbound::use_cases::load::use_case::LoadUseCaseImpl.load"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "sdk.load"
+point = "ryo_binding_starlark_runtime::application::eval::service::EvalService.eval"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "sdk.load"
+point = "ryo_binding_starlark_runtime::outbound::vm::adapters::starlark_rust::adapter::VmStarlarkRustAdapter.evaluate_batch"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "sdk.load"
+point = "ryo_binding_starlark_runtime::outbound::vm::adapters::starlark_rust::adapter::VmStarlarkRustAdapter.drop_module"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "sdk.load"
+point = "ryo_binding_starlark_runtime::factory::VmBridge.estimate_arg_bytes"
+calls = 4
+counts = {}

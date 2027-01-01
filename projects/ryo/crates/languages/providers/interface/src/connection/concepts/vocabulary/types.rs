@@ -2,7 +2,7 @@
 
 use crate::author::types::FixedNames;
 use crate::{GrammarClosure, KindBits};
-use ryo_table::table::types::{Count, NameText};
+use ryo_relations::table::types::{Count, NameText};
 
 /// Half-open contiguous range `[start, end)` of vocabulary kind codes (for example, all lexical
 /// token and extra kinds following the leading AST node kinds in `kinds!`).

@@ -125,7 +125,7 @@ id = "fresh-resolution"
 groups = ["resolution"]
 # Each published crate packaged without the workspace's Cargo.lock and built from its package: its dependencies resolve
 # fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
+run = ["bash", "-c", "set -euo pipefail; meta=$(cargo metadata --no-deps --locked --format-version 1); rm -rf \"$(jq -r '.target_directory' <<< \"$meta\")/package\"; jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' <<< \"$meta\" | xargs cargo package --exclude-lockfile"]
 timeout-seconds = 7200
 
 '''
@@ -261,7 +261,7 @@ id = "fresh-resolution"
 groups = ["resolution"]
 # Each published crate packaged without the workspace's Cargo.lock and built from its package: its dependencies resolve
 # fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
+run = ["bash", "-c", "set -euo pipefail; meta=$(cargo metadata --no-deps --locked --format-version 1); rm -rf \"$(jq -r '.target_directory' <<< \"$meta\")/package\"; jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' <<< \"$meta\" | xargs cargo package --exclude-lockfile"]
 timeout-seconds = 7200
 
 '''
@@ -387,7 +387,7 @@ id = "fresh-resolution"
 groups = ["resolution"]
 # Each published crate packaged without the workspace's Cargo.lock and built from its package: its dependencies resolve
 # fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
+run = ["bash", "-c", "set -euo pipefail; meta=$(cargo metadata --no-deps --locked --format-version 1); rm -rf \"$(jq -r '.target_directory' <<< \"$meta\")/package\"; jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' <<< \"$meta\" | xargs cargo package --exclude-lockfile"]
 timeout-seconds = 7200
 
 '''
@@ -519,7 +519,7 @@ id = "fresh-resolution"
 groups = ["resolution"]
 # Each published crate packaged without the workspace's Cargo.lock and built from its package: its dependencies resolve
 # fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
+run = ["bash", "-c", "set -euo pipefail; meta=$(cargo metadata --no-deps --locked --format-version 1); rm -rf \"$(jq -r '.target_directory' <<< \"$meta\")/package\"; jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' <<< \"$meta\" | xargs cargo package --exclude-lockfile"]
 timeout-seconds = 7200
 
 '''
@@ -651,7 +651,7 @@ id = "fresh-resolution"
 groups = ["resolution"]
 # Each published crate packaged without the workspace's Cargo.lock and built from its package: its dependencies resolve
 # fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
+run = ["bash", "-c", "set -euo pipefail; meta=$(cargo metadata --no-deps --locked --format-version 1); rm -rf \"$(jq -r '.target_directory' <<< \"$meta\")/package\"; jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' <<< \"$meta\" | xargs cargo package --exclude-lockfile"]
 timeout-seconds = 7200
 
 '''
@@ -788,7 +788,7 @@ id = "fresh-resolution"
 groups = ["resolution"]
 # Each published crate packaged without the workspace's Cargo.lock and built from its package: its dependencies resolve
 # fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
+run = ["bash", "-c", "set -euo pipefail; meta=$(cargo metadata --no-deps --locked --format-version 1); rm -rf \"$(jq -r '.target_directory' <<< \"$meta\")/package\"; jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' <<< \"$meta\" | xargs cargo package --exclude-lockfile"]
 timeout-seconds = 7200
 
 '''
@@ -921,7 +921,7 @@ id = "fresh-resolution"
 groups = ["resolution"]
 # Each published crate packaged without the workspace's Cargo.lock and built from its package: its dependencies resolve
 # fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
+run = ["bash", "-c", "set -euo pipefail; meta=$(cargo metadata --no-deps --locked --format-version 1); rm -rf \"$(jq -r '.target_directory' <<< \"$meta\")/package\"; jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' <<< \"$meta\" | xargs cargo package --exclude-lockfile"]
 timeout-seconds = 7200
 
 '''
@@ -1049,7 +1049,7 @@ id = "fresh-resolution"
 groups = ["resolution"]
 # Each published crate packaged without the workspace's Cargo.lock and built from its package: its dependencies resolve
 # fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
+run = ["bash", "-c", "set -euo pipefail; meta=$(cargo metadata --no-deps --locked --format-version 1); rm -rf \"$(jq -r '.target_directory' <<< \"$meta\")/package\"; jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' <<< \"$meta\" | xargs cargo package --exclude-lockfile"]
 timeout-seconds = 7200
 
 '''
@@ -1179,7 +1179,7 @@ id = "fresh-resolution"
 groups = ["resolution"]
 # Each published crate packaged without the workspace's Cargo.lock and built from its package: its dependencies resolve
 # fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
+run = ["bash", "-c", "set -euo pipefail; meta=$(cargo metadata --no-deps --locked --format-version 1); rm -rf \"$(jq -r '.target_directory' <<< \"$meta\")/package\"; jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' <<< \"$meta\" | xargs cargo package --exclude-lockfile"]
 timeout-seconds = 7200
 
 '''
@@ -1310,7 +1310,7 @@ id = "fresh-resolution"
 groups = ["resolution"]
 # Each published crate packaged without the workspace's Cargo.lock and built from its package: its dependencies resolve
 # fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
+run = ["bash", "-c", "set -euo pipefail; meta=$(cargo metadata --no-deps --locked --format-version 1); rm -rf \"$(jq -r '.target_directory' <<< \"$meta\")/package\"; jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' <<< \"$meta\" | xargs cargo package --exclude-lockfile"]
 timeout-seconds = 7200
 
 '''
@@ -1442,7 +1442,7 @@ id = "fresh-resolution"
 groups = ["resolution"]
 # Each published crate packaged without the workspace's Cargo.lock and built from its package: its dependencies resolve
 # fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
+run = ["bash", "-c", "set -euo pipefail; meta=$(cargo metadata --no-deps --locked --format-version 1); rm -rf \"$(jq -r '.target_directory' <<< \"$meta\")/package\"; jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' <<< \"$meta\" | xargs cargo package --exclude-lockfile"]
 timeout-seconds = 7200
 
 '''
@@ -1573,7 +1573,7 @@ id = "fresh-resolution"
 groups = ["resolution"]
 # Each published crate packaged without the workspace's Cargo.lock and built from its package: its dependencies resolve
 # fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
+run = ["bash", "-c", "set -euo pipefail; meta=$(cargo metadata --no-deps --locked --format-version 1); rm -rf \"$(jq -r '.target_directory' <<< \"$meta\")/package\"; jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' <<< \"$meta\" | xargs cargo package --exclude-lockfile"]
 timeout-seconds = 7200
 
 '''
@@ -1702,7 +1702,7 @@ id = "fresh-resolution"
 groups = ["resolution"]
 # Each published crate packaged without the workspace's Cargo.lock and built from its package: its dependencies resolve
 # fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
+run = ["bash", "-c", "set -euo pipefail; meta=$(cargo metadata --no-deps --locked --format-version 1); rm -rf \"$(jq -r '.target_directory' <<< \"$meta\")/package\"; jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' <<< \"$meta\" | xargs cargo package --exclude-lockfile"]
 timeout-seconds = 7200
 
 '''
@@ -1835,7 +1835,7 @@ id = "fresh-resolution"
 groups = ["resolution"]
 # Each published crate packaged without the workspace's Cargo.lock and built from its package: its dependencies resolve
 # fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
+run = ["bash", "-c", "set -euo pipefail; meta=$(cargo metadata --no-deps --locked --format-version 1); rm -rf \"$(jq -r '.target_directory' <<< \"$meta\")/package\"; jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' <<< \"$meta\" | xargs cargo package --exclude-lockfile"]
 timeout-seconds = 7200
 
 '''
@@ -1966,7 +1966,7 @@ id = "fresh-resolution"
 groups = ["resolution"]
 # Each published crate packaged without the workspace's Cargo.lock and built from its package: its dependencies resolve
 # fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
+run = ["bash", "-c", "set -euo pipefail; meta=$(cargo metadata --no-deps --locked --format-version 1); rm -rf \"$(jq -r '.target_directory' <<< \"$meta\")/package\"; jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' <<< \"$meta\" | xargs cargo package --exclude-lockfile"]
 timeout-seconds = 7200
 
 '''
@@ -2096,7 +2096,7 @@ id = "fresh-resolution"
 groups = ["resolution"]
 # Each published crate packaged without the workspace's Cargo.lock and built from its package: its dependencies resolve
 # fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
+run = ["bash", "-c", "set -euo pipefail; meta=$(cargo metadata --no-deps --locked --format-version 1); rm -rf \"$(jq -r '.target_directory' <<< \"$meta\")/package\"; jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' <<< \"$meta\" | xargs cargo package --exclude-lockfile"]
 timeout-seconds = 7200
 
 '''
@@ -2227,7 +2227,7 @@ id = "fresh-resolution"
 groups = ["resolution"]
 # Each published crate packaged without the workspace's Cargo.lock and built from its package: its dependencies resolve
 # fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
+run = ["bash", "-c", "set -euo pipefail; meta=$(cargo metadata --no-deps --locked --format-version 1); rm -rf \"$(jq -r '.target_directory' <<< \"$meta\")/package\"; jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' <<< \"$meta\" | xargs cargo package --exclude-lockfile"]
 timeout-seconds = 7200
 
 '''
@@ -2376,7 +2376,7 @@ id = "fresh-resolution"
 groups = ["resolution"]
 # Each published crate packaged without the workspace's Cargo.lock and built from its package: its dependencies resolve
 # fresh, as a user's `cargo install` or `cargo add` resolves them, so a crate that builds only against our lock is caught.
-run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' | xargs cargo package --exclude-lockfile"]
+run = ["bash", "-c", "set -euo pipefail; meta=$(cargo metadata --no-deps --locked --format-version 1); rm -rf \"$(jq -r '.target_directory' <<< \"$meta\")/package\"; jq -r '.packages[] | select(.publish != []) | \"--package=\" + .name' <<< \"$meta\" | xargs cargo package --exclude-lockfile"]
 timeout-seconds = 7200
 
 '''

@@ -6,7 +6,7 @@ use super::super::constants::{
 };
 use super::super::schemas;
 use super::super::types::{
-    ChildHit, FactMiss, FlagBits, ResolvedNode, SourceText, SpanError, YamlBytes, YamlNode,
+    ChildHit, FactMiss, NodeFlagBits, ResolvedNode, SourceText, SpanError, YamlBytes, YamlNode,
     YamlSlice, YamlTextBuffer,
 };
 use super::{scalar, scalar_schema};
@@ -20,8 +20,8 @@ use ryo_language::{
     SyntaxPropertyMask,
 };
 use ryo_language::{Flag, SyntaxProperty};
-use ryo_parser::FlatNode;
-use ryo_parser_yaml::{YamlBlockScalarInfo, YamlField, YamlNodeKind};
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_yaml::{BlockScalarInfo, Field, NodeKind};
 
 /// Immutable capability contract for the flat-preorder YAML 1.2 adapter.
 pub(in super::super) fn capabilities() -> ProviderCapabilities {
@@ -70,9 +70,9 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
 
 /// Resolve node-local YAML syntax facts directly from a flat `YamlNode` (excluding `ExpressionKey` and `QualifiedName`).
 pub(in super::super) fn node_local_fact(
-    nodes: &[FlatNode<YamlNodeKind, YamlField>],
-    node_flag_bits: FlagBits<'_>,
-    block_scalars: &[YamlBlockScalarInfo],
+    nodes: &[FlatNode<NodeKind, Field>],
+    node_flag_bits: NodeFlagBits<'_>,
+    block_scalars: &[BlockScalarInfo],
     node: YamlNode,
     source: SourceText<'_>,
     property: SyntaxProperty,
@@ -103,11 +103,11 @@ pub(in super::super) fn node_local_fact(
 /// Cohesive resolver materializing decoded YAML scalar bytes into reusable caller scratch or borrowing zero-copy.
 struct ScalarBytesResolver<'a, 's> {
     /// Flat preorder YAML AST nodes.
-    nodes: &'a [FlatNode<YamlNodeKind, YamlField>],
+    nodes: &'a [FlatNode<NodeKind, Field>],
     /// Dense 1-bit-per-node auxiliary flag bitset.
-    node_flag_bits: FlagBits<'a>,
+    node_flag_bits: NodeFlagBits<'a>,
     /// Precomputed block-scalar metadata side table.
-    block_scalars: &'a [YamlBlockScalarInfo],
+    block_scalars: &'a [BlockScalarInfo],
     /// Borrowed UTF-8 YAML source text.
     source: SourceText<'s>,
     /// Caller-managed reusable decode buffer.
@@ -119,10 +119,10 @@ impl<'s> ScalarBytesResolver<'_, 's> {
     #[inline]
     fn resolve_quoted(
         self,
-        flat: FlatNode<YamlNodeKind, YamlField>,
+        flat: FlatNode<NodeKind, Field>,
         node: YamlNode,
     ) -> Result<YamlBytes<'s>, FactMiss> {
-        let is_double = flat.kind() == YamlNodeKind::DoubleQuoteScalar;
+        let is_double = flat.kind() == NodeKind::DoubleQuoteScalar;
         let quote_bytes = if is_double {
             DOUBLE_QUOTE_BYTES
         } else {
@@ -163,10 +163,7 @@ impl<'s> ScalarBytesResolver<'_, 's> {
             return Err(FactMiss::Invariant);
         };
         let mut flat = first;
-        while matches!(
-            flat.kind(),
-            YamlNodeKind::BlockValue | YamlNodeKind::FlowValue
-        ) {
+        while matches!(flat.kind(), NodeKind::BlockValue | NodeKind::FlowValue) {
             let ChildHit::Found {
                 node: child_node, ..
             } = schemas::first_value_child(self.nodes, node)
@@ -181,19 +178,16 @@ impl<'s> ScalarBytesResolver<'_, 's> {
         }
         if matches!(
             flat.kind(),
-            YamlNodeKind::BooleanScalar
-                | YamlNodeKind::NullScalar
-                | YamlNodeKind::IntegerScalar
-                | YamlNodeKind::FloatScalar
+            NodeKind::BooleanScalar
+                | NodeKind::NullScalar
+                | NodeKind::IntegerScalar
+                | NodeKind::FloatScalar
         ) {
             let raw = schemas::flat_bytes(flat, self.source)
                 .map_err(|SpanError::OutOfBounds| FactMiss::Invariant)?;
             return Ok(scalar::trim_ascii_yaml_ws(raw));
         }
-        if matches!(
-            flat.kind(),
-            YamlNodeKind::PlainScalar | YamlNodeKind::StringScalar
-        ) {
+        if matches!(flat.kind(), NodeKind::PlainScalar | NodeKind::StringScalar) {
             if schemas::node_has_flag(self.node_flag_bits, node) == Flag::Lowered {
                 let raw = schemas::flat_bytes(flat, self.source)
                     .map_err(|SpanError::OutOfBounds| FactMiss::Invariant)?;
@@ -209,11 +203,11 @@ impl<'s> ScalarBytesResolver<'_, 's> {
         }
         if matches!(
             flat.kind(),
-            YamlNodeKind::DoubleQuoteScalar | YamlNodeKind::SingleQuoteScalar
+            NodeKind::DoubleQuoteScalar | NodeKind::SingleQuoteScalar
         ) {
             return self.resolve_quoted(flat, node);
         }
-        if flat.kind() == YamlNodeKind::BlockScalar {
+        if flat.kind() == NodeKind::BlockScalar {
             self.scratch.0.clear();
             self.scratch.0.shrink_to(FACT_SCRATCH_RETAIN_BYTES);
             scalar::decode_block_scalar_into(
@@ -232,9 +226,9 @@ impl<'s> ScalarBytesResolver<'_, 's> {
 /// Zero-alloc fast path resolving YAML `StaticName` UTF-8 bytes into source or caller scratch.
 #[inline]
 pub(in super::super) fn resolve_static_name_bytes<'s>(
-    nodes: &[FlatNode<YamlNodeKind, YamlField>],
-    node_flag_bits: FlagBits<'_>,
-    block_scalars: &[YamlBlockScalarInfo],
+    nodes: &[FlatNode<NodeKind, Field>],
+    node_flag_bits: NodeFlagBits<'_>,
+    block_scalars: &[BlockScalarInfo],
     node: YamlNode,
     source: SourceText<'s>,
     scratch: &'s mut YamlTextBuffer,
@@ -242,11 +236,8 @@ pub(in super::super) fn resolve_static_name_bytes<'s>(
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return Err(FactMiss::Invariant);
     };
-    if matches!(
-        flat.kind(),
-        YamlNodeKind::BlockMappingPair | YamlNodeKind::FlowPair
-    ) {
-        let FieldChild::Single(key_node) = schemas::pair_field_child(nodes, node, YamlField::Key)
+    if matches!(flat.kind(), NodeKind::BlockMappingPair | NodeKind::FlowPair) {
+        let FieldChild::Single(key_node) = schemas::pair_field_child(nodes, node, Field::Key)
         else {
             return Err(FactMiss::Inapplicable);
         };
@@ -261,11 +252,11 @@ pub(in super::super) fn resolve_static_name_bytes<'s>(
     }
     if matches!(
         flat.kind(),
-        YamlNodeKind::Anchor
-            | YamlNodeKind::AnchorName
-            | YamlNodeKind::Alias
-            | YamlNodeKind::AliasName
-            | YamlNodeKind::Tag
+        NodeKind::Anchor
+            | NodeKind::AnchorName
+            | NodeKind::Alias
+            | NodeKind::AliasName
+            | NodeKind::Tag
     ) {
         let raw = schemas::flat_bytes(flat, source)
             .map_err(|SpanError::OutOfBounds| FactMiss::Invariant)?;
@@ -289,9 +280,9 @@ pub(in super::super) fn resolve_static_name_bytes<'s>(
 /// Zero-alloc fast path resolving YAML `StringDecoded` UTF-8 bytes into source or caller scratch.
 #[inline]
 pub(in super::super) fn resolve_string_decoded_bytes<'s>(
-    nodes: &[FlatNode<YamlNodeKind, YamlField>],
-    node_flag_bits: FlagBits<'_>,
-    block_scalars: &[YamlBlockScalarInfo],
+    nodes: &[FlatNode<NodeKind, Field>],
+    node_flag_bits: NodeFlagBits<'_>,
+    block_scalars: &[BlockScalarInfo],
     node: YamlNode,
     source: SourceText<'s>,
     scratch: &'s mut YamlTextBuffer,
@@ -302,11 +293,11 @@ pub(in super::super) fn resolve_string_decoded_bytes<'s>(
     } = scalar::unwrap_value_node(nodes, node)?;
     if !matches!(
         inner_flat.kind(),
-        YamlNodeKind::DoubleQuoteScalar
-            | YamlNodeKind::SingleQuoteScalar
-            | YamlNodeKind::BlockScalar
-            | YamlNodeKind::StringScalar
-            | YamlNodeKind::PlainScalar
+        NodeKind::DoubleQuoteScalar
+            | NodeKind::SingleQuoteScalar
+            | NodeKind::BlockScalar
+            | NodeKind::StringScalar
+            | NodeKind::PlainScalar
     ) {
         return Err(FactMiss::Inapplicable);
     }
@@ -322,20 +313,17 @@ pub(in super::super) fn resolve_string_decoded_bytes<'s>(
 
 /// Static spelling of a YAML mapping pair key, scalar, anchor, alias, or tag.
 fn static_name(
-    nodes: &[FlatNode<YamlNodeKind, YamlField>],
-    node_flag_bits: FlagBits<'_>,
-    block_scalars: &[YamlBlockScalarInfo],
+    nodes: &[FlatNode<NodeKind, Field>],
+    node_flag_bits: NodeFlagBits<'_>,
+    block_scalars: &[BlockScalarInfo],
     node: YamlNode,
     source: SourceText<'_>,
 ) -> Result<SyntaxValue, FactMiss> {
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return Err(FactMiss::Invariant);
     };
-    if matches!(
-        flat.kind(),
-        YamlNodeKind::BlockMappingPair | YamlNodeKind::FlowPair
-    ) {
-        let FieldChild::Single(key_node) = schemas::pair_field_child(nodes, node, YamlField::Key)
+    if matches!(flat.kind(), NodeKind::BlockMappingPair | NodeKind::FlowPair) {
+        let FieldChild::Single(key_node) = schemas::pair_field_child(nodes, node, Field::Key)
         else {
             return Err(FactMiss::Inapplicable);
         };
@@ -344,11 +332,11 @@ fn static_name(
     }
     if matches!(
         flat.kind(),
-        YamlNodeKind::Anchor
-            | YamlNodeKind::AnchorName
-            | YamlNodeKind::Alias
-            | YamlNodeKind::AliasName
-            | YamlNodeKind::Tag
+        NodeKind::Anchor
+            | NodeKind::AnchorName
+            | NodeKind::Alias
+            | NodeKind::AliasName
+            | NodeKind::Tag
     ) {
         let raw = schemas::flat_text(flat, source)
             .map_err(|SpanError::OutOfBounds| FactMiss::Invariant)?;
@@ -365,7 +353,7 @@ fn static_name(
 /// Borrow trimmed numeric digits for zero-copy `NumericDigits` queries.
 #[inline]
 pub(in super::super) fn numeric_digits_slice<'a>(
-    nodes: &[FlatNode<YamlNodeKind, YamlField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     node: YamlNode,
     source: SourceText<'a>,
 ) -> Result<YamlSlice<'a>, FactMiss> {
@@ -374,7 +362,7 @@ pub(in super::super) fn numeric_digits_slice<'a>(
     } = scalar::unwrap_value_node(nodes, node)?;
     if !matches!(
         inner_flat.kind(),
-        YamlNodeKind::IntegerScalar | YamlNodeKind::FloatScalar
+        NodeKind::IntegerScalar | NodeKind::FloatScalar
     ) {
         return Err(FactMiss::Inapplicable);
     }
@@ -385,9 +373,9 @@ pub(in super::super) fn numeric_digits_slice<'a>(
 
 /// Decoded, raw, or escaped facts for YAML scalar strings.
 fn string_fact(
-    nodes: &[FlatNode<YamlNodeKind, YamlField>],
-    node_flag_bits: FlagBits<'_>,
-    block_scalars: &[YamlBlockScalarInfo],
+    nodes: &[FlatNode<NodeKind, Field>],
+    node_flag_bits: NodeFlagBits<'_>,
+    block_scalars: &[BlockScalarInfo],
     node: YamlNode,
     source: SourceText<'_>,
     property: SyntaxProperty,
@@ -398,22 +386,22 @@ fn string_fact(
     } = scalar::unwrap_value_node(nodes, node)?;
     if !matches!(
         inner_flat.kind(),
-        YamlNodeKind::DoubleQuoteScalar
-            | YamlNodeKind::SingleQuoteScalar
-            | YamlNodeKind::BlockScalar
-            | YamlNodeKind::StringScalar
-            | YamlNodeKind::PlainScalar
+        NodeKind::DoubleQuoteScalar
+            | NodeKind::SingleQuoteScalar
+            | NodeKind::BlockScalar
+            | NodeKind::StringScalar
+            | NodeKind::PlainScalar
     ) {
         return Err(FactMiss::Inapplicable);
     }
     if property == SyntaxProperty::StringRaw {
-        let is_raw = !matches!(inner_flat.kind(), YamlNodeKind::DoubleQuoteScalar);
+        let is_raw = !matches!(inner_flat.kind(), NodeKind::DoubleQuoteScalar);
         return Ok(SyntaxValue::Number(i64::from(is_raw).into()));
     }
     if property == SyntaxProperty::StringEscaped {
         let has_escape = matches!(
             inner_flat.kind(),
-            YamlNodeKind::DoubleQuoteScalar | YamlNodeKind::SingleQuoteScalar
+            NodeKind::DoubleQuoteScalar | NodeKind::SingleQuoteScalar
         ) && u32::from(inner_flat.subtree_end())
             > inner_node.0.saturating_add(1_u32);
         return Ok(SyntaxValue::Number(i64::from(has_escape).into()));
@@ -424,7 +412,7 @@ fn string_fact(
 
 /// Numeric literal facts for YAML 1.2 integer and float scalars.
 fn numeric_fact(
-    nodes: &[FlatNode<YamlNodeKind, YamlField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     node: YamlNode,
     source: SourceText<'_>,
     property: SyntaxProperty,
@@ -434,7 +422,7 @@ fn numeric_fact(
     } = scalar::unwrap_value_node(nodes, node)?;
     if !matches!(
         inner_flat.kind(),
-        YamlNodeKind::IntegerScalar | YamlNodeKind::FloatScalar
+        NodeKind::IntegerScalar | NodeKind::FloatScalar
     ) {
         return Err(FactMiss::Inapplicable);
     }
@@ -446,7 +434,7 @@ fn numeric_fact(
     );
     if property == SyntaxProperty::NumericFloat {
         return Ok(SyntaxValue::Number(
-            i64::from(inner_flat.kind() == YamlNodeKind::FloatScalar).into(),
+            i64::from(inner_flat.kind() == NodeKind::FloatScalar).into(),
         ));
     }
     if property == SyntaxProperty::NumericDigits {
@@ -463,7 +451,7 @@ fn numeric_fact(
         return Ok(SyntaxValue::Number(radix.into()));
     }
     if property == SyntaxProperty::NumericValue {
-        if inner_flat.kind() != YamlNodeKind::IntegerScalar {
+        if inner_flat.kind() != NodeKind::IntegerScalar {
             return Err(FactMiss::Inapplicable);
         }
         let parsed = scalar_schema::parse_yaml_int(raw)?;
@@ -476,8 +464,8 @@ fn numeric_fact(
 }
 
 /// Build a lexicographically sortable numeric key for a YAML numeric scalar.
-fn numeric_order_key(kind: YamlNodeKind, raw: YamlSlice<'_>) -> Result<SyntaxValue, FactMiss> {
-    if kind == YamlNodeKind::IntegerScalar {
+fn numeric_order_key(kind: NodeKind, raw: YamlSlice<'_>) -> Result<SyntaxValue, FactMiss> {
+    if kind == NodeKind::IntegerScalar {
         let signed = i128::from(scalar_schema::parse_yaml_int(raw)?.0);
         return Ok(SyntaxValue::from(SignedIntOrder(signed)));
     }
@@ -514,7 +502,7 @@ pub(in super::super) const fn is_supported_property(property: SyntaxProperty) ->
 
 /// Append all direct AST children of `node` in source order into `out`.
 pub(in super::super) fn push_children(
-    nodes: &[FlatNode<YamlNodeKind, YamlField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     node: YamlNode,
     out: &mut Vec<YamlNode>,
 ) {

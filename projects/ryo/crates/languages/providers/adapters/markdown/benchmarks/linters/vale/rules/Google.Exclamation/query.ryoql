@@ -1,3 +1,0 @@
-match t: token "text-span"
-    where t.capture = "(\w+!(?:\s|$))";
-emit t suppress comments("Google.Exclamation") from "markdown/vale/directives";

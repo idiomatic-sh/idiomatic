@@ -10,7 +10,7 @@ use crate::direct_match::concepts::vm_ir::schema::{ClauseId, SourceBytes};
 use crate::direct_match::schema::{BoundSlot, CompiledClause, DirectHit};
 use ryo_language::{Flag, Offset};
 use ryo_plan::pattern_plan::types::{MatchExtent, SpanBound};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Convert a byte index into a `u32` `Offset` or return `Err(())` on overflow.
 #[inline]
@@ -91,8 +91,11 @@ pub(super) const fn extent_needs_lines(extent: MatchExtent) -> Flag {
     if matches!(
         extent,
         MatchExtent::Line
-            | MatchExtent::Bounds(SpanBound::LineStart(_) | SpanBound::NextLine(_), _,)
-            | MatchExtent::Bounds(_, SpanBound::LineStart(_) | SpanBound::NextLine(_),)
+            | MatchExtent::ExcludeLine
+            | MatchExtent::Bounds(SpanBound::LineStart(_) | SpanBound::NextLine(_), _)
+            | MatchExtent::Bounds(_, SpanBound::LineStart(_) | SpanBound::NextLine(_))
+            | MatchExtent::ExcludeBounds(SpanBound::LineStart(_) | SpanBound::NextLine(_), _)
+            | MatchExtent::ExcludeBounds(_, SpanBound::LineStart(_) | SpanBound::NextLine(_))
     ) {
         Flag::Raised
     } else {
@@ -165,7 +168,7 @@ where
             | MatchExtent::First
             | MatchExtent::Single
             | MatchExtent::Keyed(_) => (first.start, first.end),
-            MatchExtent::Line => {
+            MatchExtent::Line | MatchExtent::ExcludeLine => {
                 let starts = self.line_starts;
                 let line = starts.partition_point(|st| st.0 <= offset_to_usize_sat(first.start).0);
                 let line_start = starts.get(line.checked_sub(1).ok_or(())?).ok_or(())?.0;
@@ -188,7 +191,9 @@ where
                 let other = find_slot(slot)?;
                 (first.start.min(other.start), first.end.max(other.end))
             }
-            MatchExtent::Bounds(lo, hi) => (self.resolve_bound(lo)?, self.resolve_bound(hi)?),
+            MatchExtent::Bounds(lo, hi) | MatchExtent::ExcludeBounds(lo, hi) => {
+                (self.resolve_bound(lo)?, self.resolve_bound(hi)?)
+            }
         };
         if start > end {
             return Err(());
@@ -196,6 +201,8 @@ where
         let id_slot = match clause.extent {
             MatchExtent::Keyed(slot) | MatchExtent::Exclude(slot) => slot,
             MatchExtent::ExcludeSpan(_)
+            | MatchExtent::ExcludeLine
+            | MatchExtent::ExcludeBounds(..)
             | MatchExtent::First
             | MatchExtent::Single
             | MatchExtent::Line
@@ -263,7 +270,10 @@ where
         };
         if matches!(
             clause.extent,
-            MatchExtent::Exclude(_) | MatchExtent::ExcludeSpan(_)
+            MatchExtent::Exclude(_)
+                | MatchExtent::ExcludeSpan(_)
+                | MatchExtent::ExcludeLine
+                | MatchExtent::ExcludeBounds(..)
         ) {
             self.excluded.extend([ExcludedKey { hit: hk, span: sk }]);
             return RecordAction::Done;

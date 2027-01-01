@@ -1,4 +1,0 @@
-match h: "except-handler" {
-    type: tuple { not exists elts: _ }
-};
-emit h suppress comments("B029") from "python/ruff/noqa-directives";

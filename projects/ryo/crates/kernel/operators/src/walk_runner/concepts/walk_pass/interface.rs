@@ -1,6 +1,6 @@
 //! Stateless service port for per-pass preorder tree traversal, binding-root dispatch, and lexical walks.
 
-use super::types::{WalkPassInput, WalkPassScratch, WalkPassSessionBind};
+use super::types::{PassInput, PassScratch, PassSessionBind};
 use crate::direct_match::concepts::decision_dag::interface::DecisionDagSessionServicePort;
 use crate::direct_match::concepts::matched_hits::schema::MatchedHits;
 use crate::direct_match::concepts::matcher::interface::MatcherSessionServicePort;
@@ -66,7 +66,7 @@ pub trait WalkPassServicePort {
     /// Instrumentation kit owned by this walk-pass service.
     type Kit: Instruments;
 
-    /// Per-pass session opened via `WalkPassSessionBind`.
+    /// Per-pass session opened via `PassSessionBind`.
     type Session<
         'a,
         'p,
@@ -75,7 +75,7 @@ pub trait WalkPassServicePort {
         TDS: DecisionDagSessionServicePort<T::Node> + 'p,
         F: FnMut(&mut MatchedHits<T::Node>) -> Result<(), WalkError> + 'p,
     >: WalkPassSessionServicePort<T::Node>
-        + From<WalkPassSessionBind<'a, 'p, Self, T, MS, TDS, F>>
+        + From<PassSessionBind<'a, 'p, Self, T, MS, TDS, F>>
     where
         Self: 'p + Sized,
         'a: 'p;
@@ -90,9 +90,9 @@ pub trait WalkPassServicePort {
     >: TreeWalkServicePort
         + From<(
             &'p Self,
-            &'p mut WalkPassScratch,
+            &'p mut PassScratch,
             &'p L,
-            WalkPassInput<'a, 'p>,
+            PassInput<'a, 'p>,
             F,
         )>
     where
@@ -109,24 +109,24 @@ pub trait WalkPassServicePort {
     fn pass_kit(&self) -> &Self::Kit;
 
     /// Allocate fresh reusable per-worker walk-pass scratch buffers.
-    fn new_scratch(&self) -> WalkPassScratch;
+    fn new_scratch(&self) -> PassScratch;
 
     /// Screen one file before parsing and report whether any clause may match.
     fn screen_file(
         &self,
-        scratch: &mut WalkPassScratch,
+        scratch: &mut PassScratch,
         program: &DirectProgram,
         file: FileContext<'_>,
         src: SourceBytes<'_>,
     ) -> Flag;
 
     /// Read per-file lexical and flow demand flags after screening.
-    fn file_flags(&self, scratch: &WalkPassScratch) -> FileScreenFlags;
+    fn file_flags(&self, scratch: &PassScratch) -> FileScreenFlags;
 
     /// Mark rules that emitted Phase-1 hits without recording exact hit spans.
     fn mark_hit_rules(
         &self,
-        scratch: &mut WalkPassScratch,
+        scratch: &mut PassScratch,
         program: &DirectProgram,
         published: &[DirectHit],
     ) -> Flag;
@@ -134,7 +134,7 @@ pub trait WalkPassServicePort {
     /// Mark rules that emitted Phase-1 hits and record exact hit spans for exclude pruning.
     fn mark_hit_rules_with_spans(
         &self,
-        scratch: &mut WalkPassScratch,
+        scratch: &mut PassScratch,
         program: &DirectProgram,
         published: &[DirectHit],
     ) -> Flag;

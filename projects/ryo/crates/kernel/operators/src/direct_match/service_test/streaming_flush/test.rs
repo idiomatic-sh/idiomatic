@@ -21,8 +21,7 @@ use super::super::super::schema::{
     RuleOrdinal, WalkObserver,
 };
 use super::super::super::types::{
-    DirectExtractPlan, DirectMatchStreamBind, ProfiledStreamExecutionRequest,
-    StreamExecutionRequest,
+    DirectExtractPlan, ProfiledStreamExecutionRequest, StreamBind, StreamExecutionRequest,
 };
 use super::super::harness::fixtures::{
     self as harness, DirectTestError, FixtureNode, FixtureNodeId, FixtureProvider, FixtureTree,
@@ -32,7 +31,7 @@ use crate::walk_runner::concepts::walk_pass;
 use crate::walk_runner::concepts::walk_pass::interface::{
     WalkPassServicePort, WalkPassSessionServicePort as _,
 };
-use crate::walk_runner::concepts::walk_pass::types::{WalkPassInput, WalkPassSessionBind};
+use crate::walk_runner::concepts::walk_pass::types::{PassInput, PassSessionBind};
 use crate::walk_runner::types::WalkPhase;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
@@ -58,8 +57,8 @@ use ryo_plan::pattern_plan::types::{
     MatchElement, MatchExtent, MatchPlan, MatchProperty, MatchValue, StructuralMatch,
     StructuralTest,
 };
-use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
+use ryo_relations::description::types::WordText;
+use ryo_relations::table::types::Count;
 use std::cell::Cell;
 
 const DIRECTIVE_RX: &str = r"(?s)^\s*(?:(?P<same>disable-line)|(?P<next>disable-next-line)|(?P<disable>disable)|(?P<enable>enable))(?:\s+(?P<list>.*?))?$";
@@ -117,13 +116,13 @@ where
     let mut total_flushed_hits = 0_usize;
     let mut peak_headers_cap = 0_usize;
     {
-        let mut sess = P::Session::from(WalkPassSessionBind {
+        let mut sess = P::Session::from(PassSessionBind {
             owner: pass_svc,
             scratch: &mut pass_scratch,
             tree,
             matcher: &mut matcher_sess,
             decision_dag: &mut trie_sess,
-            input: WalkPassInput {
+            input: PassInput {
                 program,
                 source: SourceBytes(source),
                 observer: &mut observer,
@@ -664,7 +663,7 @@ fn run_profiled_stream<E: DirectMatchServicePort, H: DirectHitSinkServicePort>(
     sink: &mut H,
     request: ProfiledStreamExecutionRequest<'_>,
 ) -> Result<FileExecutionOutcome, WalkError> {
-    let mut stream = E::StreamSession::from(DirectMatchStreamBind {
+    let mut stream = E::StreamSession::from(StreamBind {
         service: exec,
         sink,
     });
@@ -776,7 +775,7 @@ fn probe_abort<E: DirectMatchServicePort>(
         first_chunk_len: 0,
         abort_err,
     };
-    let mut s = E::StreamSession::from(DirectMatchStreamBind {
+    let mut s = E::StreamSession::from(StreamBind {
         service: exec,
         sink: &mut sink,
     });
@@ -970,5 +969,5 @@ fn make_stream_session<'a, E: DirectMatchServicePort, H: DirectHitSinkServicePor
     service: &'a mut E,
     sink: &'a mut H,
 ) -> E::StreamSession<'a, H> {
-    E::StreamSession::from(DirectMatchStreamBind { service, sink })
+    E::StreamSession::from(StreamBind { service, sink })
 }

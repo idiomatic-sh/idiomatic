@@ -1,18 +1,41 @@
 [package]
 name = "idiomatic-sh-ryo-parser"
-description = "Standalone, zero-dependency flat preorder parser contract, structural validator, iterative walker, and invariant verification harness for Ryo language parsers."
+description = "Standalone, zero-Ryo-kernel-dep flat preorder parser contract, structural validator, iterative walker, and invariant verification harness for Ryo language parsers."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
+autotests = false
 autobenches = false
 keywords = ["parser", "ast", "preorder", "flat-tree", "ryo"]
 categories = ["parsing", "development-tools"]
 
 [lib]
 name = "ryo_parser"
+
+[dependencies]
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../../tools/perf/instrumentation/interface", version = "0.1.1" }
+thiserror.workspace = true
+
+[dev-dependencies]
+dhat.workspace = true
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
+
+[[test]]
+name = "contracts"
+path = "tests/contracts.rs"
+
+[[test]]
+name = "allocations"
+path = "tests/allocations.rs"
+harness = false
+
+[[bench]]
+name = "performance"
+path = "benches/performance.rs"
+harness = false
 
 [lints]
 workspace = true

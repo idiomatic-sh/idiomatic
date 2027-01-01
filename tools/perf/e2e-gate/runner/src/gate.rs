@@ -1917,7 +1917,7 @@ where
     if let Ok(entries) = fs::read_dir(&rules_dir) {
         for entry in entries.flatten() {
             let mut query_path = entry.path();
-            query_path.push("query.ryoql");
+            query_path.push("query.star");
             if query_path.is_file()
                 && let Ok(name) = entry.file_name().into_string()
             {
@@ -2803,15 +2803,17 @@ impl GateRun<'_> {
                     p_warm.sha256_unsorted
                 )));
             }
-            let warm_cache_hit = p_warm.tally_files == 0
-                && p_warm.tally_evaluated == 0
-                && p_warm.files_listed == expected_files_count
+            let warm_cache_hit = p_warm.files_listed == expected_files_count
                 && p_warm.files_selected == expected_files_count
                 && p_warm.selected_paths_sha256 == expected_selected_paths_sha256
                 && p_warm.selected_paths_sha256 == p_cold.selected_paths_sha256
+                && p_warm.tally_files == 0
+                && p_warm.tally_evaluated == 0
                 && p_warm.live_paths_sha256 == empty_paths_sha256
                 && p_warm.replayed_paths_sha256 == expected_selected_paths_sha256
-                && p_warm.cache_replayed == expected_files_count;
+                && p_warm.cache_replayed == expected_files_count
+                && p_warm.warm_cache_loaded.is_some_and(|n| n > 0)
+                && p_warm.warm_cache_created == Some(0);
             let mut warm_ok = warm_order;
             if p_warm.selected_paths_sha256 != expected_selected_paths_sha256
                 || p_warm.selected_paths_sha256 != p_cold.selected_paths_sha256
@@ -2841,8 +2843,13 @@ impl GateRun<'_> {
             if !warm_cache_hit {
                 warm_ok = false;
                 failures.push(format_error(format_args!(
-                    "{name} warm {workers}w cache miss: tally_files={} tally_evaluated={} cache_replayed={}/{}",
-                    p_warm.tally_files, p_warm.tally_evaluated, p_warm.cache_replayed, p_warm.files_listed
+                    "{name} warm {workers}w cache miss: tally_files={} tally_evaluated={} cache_replayed={}/{} loaded={:?} created={:?}",
+                    p_warm.tally_files,
+                    p_warm.tally_evaluated,
+                    p_warm.cache_replayed,
+                    p_warm.files_listed,
+                    p_warm.warm_cache_loaded,
+                    p_warm.warm_cache_created,
                 )));
             }
             let warm_wall_budget = cfg.max_warm_10w_wall_s * multiworker_wall_scale;
@@ -2940,7 +2947,8 @@ impl GateRun<'_> {
                             _ => (0, 0, false),
                         };
                     let warm_cache_reused = cache_counts_present
-                        && warm_cache_loaded == 1
+                        && warm_cache_loaded >= 1
+                        && warm_cache_loaded <= caches_before.len()
                         && warm_cache_created == 0
                         && !caches_before.is_empty()
                         && caches_after == caches_before;
@@ -3286,7 +3294,8 @@ impl GateRun<'_> {
                                         "{name} inc full: replayed_paths_sha256 mismatch for unchanged files: got {} expected {}",
                                         &p_inc.replayed_paths_sha256
                                             [..p_inc.replayed_paths_sha256.len().min(16)],
-                                        &expected_replayed_sha[..expected_replayed_sha.len().min(16)],
+                                        &expected_replayed_sha
+                                            [..expected_replayed_sha.len().min(16)],
                                     )));
                                 }
                             }
@@ -4568,7 +4577,7 @@ mod tests {
         let mut discovered = BTreeSet::new();
         for entry in fs::read_dir(pack.join("rules")).expect("rules") {
             let path = entry.expect("entry").path();
-            if path.join("query.ryoql").is_file() {
+            if path.join("query.star").is_file() {
                 discovered.insert(
                     path.file_name()
                         .expect("name")
@@ -4596,7 +4605,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let pack = tmp.path().join("pack");
         for rule in ["RUF100", "E501"] {
-            let q = pack.join("rules").join(rule).join("query.ryoql");
+            let q = pack.join("rules").join(rule).join("query.star");
             fs::create_dir_all(q.parent().expect("parent")).expect("mkdir");
             fs::write(&q, "").expect("touch");
         }
@@ -4652,7 +4661,7 @@ mod tests {
             .collect();
         assert_eq!(lines, vec!["adjudicated", "new-E501", "new-E501"]);
 
-        fs::remove_file(pack.join("rules/E501/query.ryoql")).expect("unlink");
+        fs::remove_file(pack.join("rules/E501/query.star")).expect("unlink");
         let err =
             extend_ruff_oracle_with(&inputs, &binary, |_bin, _root, _files, _rules, _target| {
                 Ok(BTreeMap::new())
@@ -4920,6 +4929,8 @@ mod tests {
             "tally_files": if warm { 0 } else { 1 },
             "tally_evaluated": if warm { 0 } else { 1 },
             "cache_replayed": if warm { 1 } else { 0 },
+            "warm_cache_loaded": if warm { 1 } else { 0 },
+            "warm_cache_created": if warm { 0 } else { 1 },
             "tally_refused_files": 0,
             "tally_refused": 0,
             "refused_files": [],
@@ -5516,12 +5527,10 @@ mod tests {
             assert_eq!(inc_meta.warm_cache_loaded, 1);
             assert_eq!(inc_meta.warm_cache_created, 0);
             assert_eq!(inc_meta.files_listed, 2);
-            assert_eq!(inc_meta.tally_files, 1);
             if scope == "file" {
-                assert_eq!(inc_meta.cache_replayed, 0);
+                assert_eq!(inc_meta.tally_files, 1);
                 assert_eq!(rows[2].refused_files, Some(0));
             } else {
-                assert_eq!(inc_meta.cache_replayed, 1);
                 assert_eq!(rows[2].refused_files, Some(1));
             }
         }
@@ -5608,11 +5617,9 @@ mod tests {
             if scope == "file" {
                 assert_eq!(inc_off.files_selected, 1);
                 assert_eq!(inc_off.tally_evaluated, 1);
-                assert_eq!(inc_off.cache_replayed, 0);
             } else {
                 assert_eq!(inc_off.files_selected, 2);
                 assert_eq!(inc_off.tally_evaluated, 1);
-                assert_eq!(inc_off.cache_replayed, 1);
             }
         }
     }

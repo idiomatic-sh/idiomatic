@@ -1,4 +1,4 @@
-//! Structural pattern lowering, expansion, key inference, and static profiling sub-concept.
+//! Structural pattern lowering, expansion, and key inference sub-concept.
 
 mod constants;
 pub mod factory;

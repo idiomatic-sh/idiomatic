@@ -1,0 +1,104 @@
+description = "Each internal SDK entry resolves to a verb method and a publicly exported resource client contract."
+why = "The handle comes from the crate factory. Every operation in `src/internal/<resource>/<verb>/entry.rs` must implement `fn <verb>` and correspond to a `Client` or `<Verb>Client` trait declared in `src/public/<resource>/client.rs` and publicly re-exported by `src/public/<resource>.rs`."
+query = '''
+let listed-files = select l."path" as "file" from "filesystem.file" as l;
+let files = project(from=listed-files, columns=["file"]);
+let verbs-nested = capture(from=files, path="file", pattern="{*root}/src/internal/{resource}/{verb}/entry.rs", captures=["root", "resource", "verb"]);
+let verbs-flat-a = capture(from=files, path="file", pattern="src/internal/{resource}/{verb}/entry.rs", captures=["resource", "verb"]);
+let verbs-flat = extend(from=verbs-flat-a, values={"root": ""});
+let verbs = union(left=verbs-nested, right=verbs-flat);
+
+let methods = select file, name from "function";
+let implemented = select l.file as file, l.root as root, l.resource as resource, l.verb as verb from verbs as l join methods as r on l.file = r.file and l.verb = r.name;
+
+let uses = select id from "syntax-tree" where kind = "use" and text = "";
+let vis = select id from "syntax-tree" where kind = "visibility";
+let inner = select id from "syntax-tree" where kind = "visibility-inner";
+let scoped = select l.parent as id from "syntax-child" as l join inner as r on l.child = r.id;
+let unrestricted = antijoin(left=vis, right=scoped, left-on=["id"], right-on=["id"]);
+let visible-use = select l.parent as id from "syntax-child" as l join unrestricted as r on l.child = r.id;
+let exports = select l.id as id from uses as l join visible-use as r on l.id = r.id;
+let leaves = select occurrence as id, file, target from "static-import";
+let public = axis(from=exports, relation="syntax-child", direction=descendant, domain=leaves);
+let visible = select l.file as file, l.target as target from leaves as l join public as r on l.id = r.related;
+
+let res-nested = capture(from=visible, path="file", pattern="{*root}/src/public/{resource}.rs", captures=["root", "resource"]);
+let res-flat-a = capture(from=visible, path="file", pattern="src/public/{resource}.rs", captures=["resource"]);
+let res-flat = extend(from=res-flat-a, values={"root": ""});
+let resources = union(left=res-nested, right=res-flat);
+
+let contracts-a = capture(from=resources, path="target", pattern="client::{port}", captures=["port"]);
+let contracts-b = capture(from=resources, path="target", pattern="self::client::{port}", captures=["port"]);
+let contracts = union(left=contracts-a, right=contracts-b);
+
+let traits = select file, name from "defines" where kind = "trait" and (name = "Client" or ends_with(name, "Client"));
+let owned-nested = capture(from=traits, path="file", pattern="{*root}/src/public/{resource}/client.rs", captures=["root", "resource"]);
+let owned-flat-a = capture(from=traits, path="file", pattern="src/public/{resource}/client.rs", captures=["resource"]);
+let owned-flat = extend(from=owned-flat-a, values={"root": ""});
+let owned = union(left=owned-nested, right=owned-flat);
+
+let exported = select l.root as root, l.resource as resource, l.name as port from owned as l join contracts as r on l.root = r.root and l.resource = r.resource and l.name = r.port;
+let ok-all = select l.file as file from implemented as l join exported as r on l.root = r.root and l.resource = r.resource where r.port = "Client" or r.port = concat(pascal(l.verb), "Client");
+let unresolved = antijoin(left=verbs, right=ok-all, left-on=["file"], right-on=["file"]);
+let found = project(from=unresolved, columns=["file"]);
+emit found subject "file" key("file");
+'''
+
+[diagnostic]
+primary = "file"
+message = "The operation needs a matching method and a public resource export of its client contract."
+help = "Implement `fn <verb>` in `src/internal/<resource>/<verb>/entry.rs`, declare `Client` or `<Verb>Client` in `src/public/<resource>/client.rs`, and export it with `pub use client::Client;` (or `pub use client::<Verb>Client;`) in `src/public/<resource>.rs`."
+
+[given]
+include = ["**/*.rs"]
+files.'demo/src/public/query.rs' = 'pub use client::RunClient;'
+files.'demo/src/public/query/client.rs' = 'pub trait RunClient { fn run(&self); }'
+files.'demo/src/internal/query/run/entry.rs' = 'impl RunClient for RunEntryService { fn run(&self) {} }'
+
+[[scenarios]]
+id = "contract"
+scenario = "An exported <Verb>Client or bare Client contract with an operation implementation resolves."
+
+[[scenarios]]
+id = "bare-client-resolves"
+scenario = "A single-entry resource exposing bare Client with a returned Program handle resolves."
+given.files.'demo/src/public/query.rs' = 'pub use client::{Client, Program};'
+given.files.'demo/src/public/query/client.rs' = "pub trait Program { fn run(&self); } pub trait Client { type Program<'a>: Program where Self: 'a; fn compile(&self) -> Self::Program<'_>; }"
+given.files.'demo/src/internal/query/run/entry.rs' = 'impl Client for RunEntryService { fn compile(&self) {} } impl Program for ProgramHandle { fn run(&self) {} }'
+
+[[scenarios]]
+id = "private"
+scenario = "A private import cannot expose the trait."
+given.files.'demo/src/public/query.rs' = 'use client::RunClient;'
+then.findings = [{ path = "demo/src/internal/query/run/entry.rs" }]
+
+[[scenarios]]
+id = "missing"
+scenario = "A module declaration alone cannot expose its operation."
+given.files.'demo/src/public/query.rs' = 'pub(crate) mod client;'
+then.findings = [{ path = "demo/src/internal/query/run/entry.rs" }]
+
+[[scenarios]]
+id = "other"
+scenario = "A different verb's client cannot stand in for this verb."
+given.files.'demo/src/public/query.rs' = 'pub use client::ListClient;'
+given.files.'demo/src/public/query/client.rs' = 'pub trait ListClient { fn list(&self); }'
+then.findings = [{ path = "demo/src/internal/query/run/entry.rs" }]
+
+[[scenarios]]
+id = "wrong-method"
+scenario = "The method name must still match the verb."
+given.files.'demo/src/internal/query/run/entry.rs' = 'impl Runner { pub fn walk(&self) {} }'
+then.findings = [{ path = "demo/src/internal/query/run/entry.rs" }]
+
+[[scenarios]]
+id = "verb-function"
+scenario = "A standalone function cannot replace the contract."
+given.files.'demo/src/public/query.rs' = 'pub use types::Runner;'
+then.findings = [{ path = "demo/src/internal/query/run/entry.rs" }]
+
+[[scenarios]]
+id = "crate-only"
+scenario = "A crate-local export does not expose the contract to consumers."
+given.files.'demo/src/public/query.rs' = 'pub(crate) use client::RunClient;'
+then.findings = [{ path = 'demo/src/internal/query/run/entry.rs' }]

@@ -1,2 +1,0 @@
-match "variable-declarator" { id: x: identifier { has n: token "identifier-token" }, not exists init: _, not exists ancestor "for-statement" | "for-of-statement" | "for-in-statement" | "ts-module-declaration", not exists parent "variable-declaration" { has kw: token "identifier-token" | keyword where kw.text = "declare" } } where x.binding_value_reads > 0 and x.binding_writes = 0 and x.file excludes "\.d\.[cm]?ts$";
-emit n suppress comments("no-unassigned-vars") from "typescript/oxlint/eslint-directives";

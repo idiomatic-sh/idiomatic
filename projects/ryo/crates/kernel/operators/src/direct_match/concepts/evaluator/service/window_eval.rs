@@ -5,7 +5,7 @@ use super::super::schema::{
     BoundLookup, EvalInt, EvalReject, GroupWinTask, OpEntry, StreamEnv, WindowValue,
 };
 use super::super::types::{
-    EvalCtx, FactRow, FactView, GroupWinResult, GroupWinTaskCollector, WinScalar,
+    BestWinScalar, EvalCtx, FactRow, FactView, GroupWinResult, GroupWinTaskCollector, WinScalar,
 };
 use super::{EvaluatorStreamService, condition, extent, policy, scalars, window};
 use crate::direct_match::concepts::program_ir::schema::DirectBoundNode;
@@ -323,18 +323,21 @@ where
                 series: Series::Value(expr),
                 rx_offset,
             } => {
-                let mut best: Option<WinScalar> = None;
+                let mut best = BestWinScalar::Absent;
                 for row in rows {
                     let val = self.eval_row_inner(expr, row, env, expr_regexes, rx_offset)?;
-                    let replace = match &best {
-                        None => true,
-                        Some(cur) => val.cmp(cur) == Ordering::Greater,
-                    };
-                    if replace {
-                        best = Some(val);
+                    match &best {
+                        BestWinScalar::Absent => best = BestWinScalar::Found(val),
+                        BestWinScalar::Found(cur) if val.cmp(cur) == Ordering::Greater => {
+                            best = BestWinScalar::Found(val);
+                        }
+                        BestWinScalar::Found(_) => {}
                     }
                 }
-                best.ok_or(EvalReject::Undefined)
+                match best {
+                    BestWinScalar::Found(val) => Ok(val),
+                    BestWinScalar::Absent => Err(EvalReject::Undefined),
+                }
             }
             GroupWinTask::Max { series, .. } => window::eval_series(series, rows)?
                 .into_iter()

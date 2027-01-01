@@ -4,34 +4,34 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Settings {
     /// Target Bash language version.
-    version: BashVersion,
+    version: Version,
 }
 
 impl Settings {
     /// Construct settings targeting `version`.
     #[must_use = "discarding the constructed settings drops the configured version"]
-    pub const fn new(version: BashVersion) -> Self {
+    pub const fn new(version: Version) -> Self {
         Self { version }
     }
 
-    /// Construct settings targeting the latest supported GNU Bash version (`BashVersion::Bash5`).
+    /// Construct settings targeting the latest supported GNU Bash version (`Version::Bash5`).
     #[must_use = "discarding the constructed settings drops the configured version"]
     pub const fn latest() -> Self {
         Self {
-            version: BashVersion::Bash5,
+            version: Version::Bash5,
         }
     }
 
     /// Configured Bash language version.
     #[must_use = "returns a value that should be used by the caller"]
-    pub const fn version(self) -> BashVersion {
+    pub const fn version(self) -> Version {
         self.version
     }
 }
 
 /// Target GNU Bash language version.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum BashVersion {
+pub enum Version {
     /// GNU Bash 3.2.
     Bash3,
     /// GNU Bash 4.4.

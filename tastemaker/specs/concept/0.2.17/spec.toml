@@ -28,7 +28,7 @@ templates = [
 ]
 rules = [
   { alias = "collection-namespace", rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "collections" }, { placed-by = "collection-module" }], params = { case-table = "refused" }, description = "A collection registry declares its modules. Operations belong to the implementation." },
-  { rule = "idiomatic.arch/component-factory-shape@0.1.2", include = ["factory.rs"], params = { contracts = ["*ServicePort"] }, description = "Return the service interface from factory::new." },
+  { rule = "idiomatic.arch/component-factory-shape@0.1.3", include = ["factory.rs"], params = { contracts = ["*ServicePort"] }, description = "Return the service interface from factory::new." },
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.1", include = ["interface.rs", "service.rs", "service_test.rs", "factory.rs"], description = "Fill each required Rust slot in this role." },
   { rule = "idiomatic.arch/no-vacuous-tests@0.1.0", include = [{ placed-by = "group-test" }], description = "Proofs execute a real subject over nonempty cases." },
   { rule = "idiomatic.arch/test-shape@0.1.0", include = [{ placed-by = "group-test" }], description = "Every test of the concept is a runner named for a case word over a `CASES` table." },

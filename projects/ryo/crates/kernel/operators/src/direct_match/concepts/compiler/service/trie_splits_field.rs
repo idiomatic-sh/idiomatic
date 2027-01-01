@@ -19,7 +19,7 @@ use crate::direct_match::concepts::compiler_trie::types::{
 };
 use crate::direct_match::concepts::program_ir::schema::CompiledShape;
 use crate::direct_match::concepts::vm_ir::schema::{AxisExec, TrieId};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Count, FieldCode, Flag};
 use ryo_plan::pattern_plan::types::{EdgePath, Navigation};
@@ -180,6 +180,7 @@ pub(super) fn record_field_score(
 /// Score all eligible candidate fields for one `ShapeIr` entry.
 pub(super) fn score_ir_entry_fields(
     state: &mut FieldScoreState,
+    used_fields: &[FieldCode],
     entry: &Entry<'_>,
     node_idx: IrNodeIdx,
     shape_ir: &ShapeIr,
@@ -191,7 +192,7 @@ pub(super) fn score_ir_entry_fields(
     }
     for edge in &shape_ir.dag_fields {
         let field = edge.field;
-        if state.used_set.contains(&field)
+        if slice_has_field(used_fields, field) == Flag::Raised
             || (entry.consumed_fields.0 & (1_u64 << edge.child_idx.0)) != 0
         {
             continue;
@@ -218,19 +219,22 @@ pub(super) fn score_ir_entry_fields(
         };
         rem &= rem - 1;
         if let Some(DagAtom::AbsentField(field)) = shape_ir.atoms.get(bit)
-            && !state.used_set.contains(field)
+            && slice_has_field(used_fields, *field) == Flag::Lowered
             && state.seen_for_entry.insert(*field)
         {
             record_field_score(&mut state.scores, *field, ZERO_FIELD_SCORE);
         }
     }
     for &field in &shape_ir.hints.multi_fields {
-        if !state.used_set.contains(&field) && state.seen_for_entry.insert(field) {
+        if slice_has_field(used_fields, field) == Flag::Lowered
+            && state.seen_for_entry.insert(field)
+        {
             record_field_score(&mut state.scores, field, ZERO_FIELD_SCORE);
         }
     }
     for entry_tf in &shape_ir.hints.through_fields {
-        if !state.used_set.contains(&entry_tf.field) && state.seen_for_entry.insert(entry_tf.field)
+        if slice_has_field(used_fields, entry_tf.field) == Flag::Lowered
+            && state.seen_for_entry.insert(entry_tf.field)
         {
             record_field_score(&mut state.scores, entry_tf.field, ZERO_FIELD_SCORE);
         }
@@ -240,6 +244,7 @@ pub(super) fn score_ir_entry_fields(
 /// Score all eligible candidate fields for one raw `CompiledShape` entry.
 pub(super) fn score_raw_entry_fields(
     state: &mut FieldScoreState,
+    used_fields: &[FieldCode],
     shape: &CompiledShape,
     max_kind: Count,
     node_kinds: KindMask,
@@ -248,7 +253,7 @@ pub(super) fn score_raw_entry_fields(
 ) {
     for edge in &shape.edges {
         if let Navigation::Field(field) = edge.navigation
-            && !state.used_set.contains(&field)
+            && slice_has_field(used_fields, field) == Flag::Lowered
             && matches!(edge.through, EdgePath::Direct)
             && trie_select::is_node_only_target(&edge.target, node_kinds) == Flag::Raised
         {
@@ -277,9 +282,8 @@ pub(super) fn pick_best_field_for_entries(
     multi_valued_fields: &MultiValuedFields,
 ) -> FieldPick {
     let mut state = FieldScoreState {
-        used_set: used_fields.iter().copied().collect(),
-        seen_for_entry: FxHashSet::default(),
-        scores: FxHashMap::default(),
+        seen_for_entry: FxHashSet::with_hasher(FxBuildHasher),
+        scores: FxHashMap::with_hasher(FxBuildHasher),
     };
     for entry in entries {
         state.seen_for_entry.clear();
@@ -293,6 +297,7 @@ pub(super) fn pick_best_field_for_entries(
             } => {
                 score_ir_entry_fields(
                     &mut state,
+                    used_fields,
                     entry,
                     node_idx,
                     shape_ir,
@@ -303,6 +308,7 @@ pub(super) fn pick_best_field_for_entries(
             EntryShapeView::AscendedParent(shape) => {
                 score_raw_entry_fields(
                     &mut state,
+                    used_fields,
                     shape,
                     max_kind,
                     node_kinds,
@@ -509,15 +515,15 @@ pub(super) fn partition_field_split<'a>(
     ctx: BuildCtx<'_>,
 ) -> FieldSplitPlan<'a> {
     let mut work = FieldPartitionWork {
-        direct_raw: Vec::with_capacity(entries.len()),
+        direct_raw: Vec::new(),
         occupied_kinds: KindMask::EMPTY,
         through_narrow: Vec::new(),
         any_kind_entries: Vec::new(),
         through_present: Vec::new(),
         absent_entries: Vec::new(),
         multi_entries: Vec::new(),
-        wildcard: Vec::with_capacity(entries.len()),
-        new_binds: Vec::with_capacity(entries.len()),
+        wildcard: Vec::new(),
+        new_binds: Vec::new(),
         base_bind,
     };
     for &entry in entries {

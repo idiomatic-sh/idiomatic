@@ -1,2 +1,0 @@
-match l: line where l.capture = "([ \t]+)$";
-emit l suppress comments("trailing-spaces") from "yaml/yamllint/yamllint-directives";

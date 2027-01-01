@@ -160,8 +160,6 @@ pub(crate) struct ThroughKindCollector {
 
 /// Co-mutated state for scoring candidate field splits across active entries.
 pub(crate) struct FieldScoreState {
-    /// O(1) lookup set of field codes already split at the current level.
-    pub(crate) used_set: FxHashSet<FieldCode>,
     /// Per-entry deduplication set of candidate field codes.
     pub(crate) seen_for_entry: FxHashSet<FieldCode>,
     /// Accumulated heuristic scores by candidate field code.

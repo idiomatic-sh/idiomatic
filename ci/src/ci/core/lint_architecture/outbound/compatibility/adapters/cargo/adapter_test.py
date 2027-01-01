@@ -242,6 +242,55 @@ def test_a_toolchain_pin_alone_does_not_select_an_api(tmp_path, monkeypatch) -> 
     assert calls == []
 
 
+def test_partial_api_metadata_without_package_fails_loudly(tmp_path, monkeypatch) -> None:
+    (tmp_path / "Cargo.toml").write_text(
+        '[workspace]\n\n[workspace.metadata.api]\nnightly = "nightly-2026-08-01"\nlisting = "crates/sdk/api.txt"\n'
+    )
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda argv, **options: calls.append(argv))
+    with pytest.raises(RuntimeError, match="without `package` or `packages`"):
+        sdk_api.check(tmp_path)
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("manifest", "pattern"),
+    [
+        (
+            '[workspace.metadata.api]\nnightly = "nightly-2026-08-01"\npackage = "a"\nlibrary = "a"\nlisting = "a.txt"\npackages = []\n',
+            "both `package` and `packages`",
+        ),
+        (
+            '[workspace.metadata.api]\nnightly = "nightly-2026-08-01"\npackages = []\n',
+            "`packages` must be a non-empty list",
+        ),
+        (
+            '[workspace.metadata.api]\nnightly = "nightly-2026-08-01"\n[[workspace.metadata.api.packages]]\npackage = "a"\nlibrary = "a"\n',
+            "must declare a non-empty `listing`",
+        ),
+        (
+            '[workspace.metadata.api]\n[[workspace.metadata.api.packages]]\npackage = "a"\nlibrary = "a"\nlisting = "a.txt"\n',
+            "non-empty `nightly`",
+        ),
+        (
+            '[workspace.metadata.api]\nnightly = "nightly-2026-08-01"\n[[workspace.metadata.api.packages]]\npackage = "a"\nlibrary = "a"\nlisting = "a.txt"\n[[workspace.metadata.api.packages]]\npackage = "a"\nlibrary = "a"\nlisting = "b.txt"\n',
+            "duplicate package `a`",
+        ),
+        (
+            '[workspace.metadata.api]\nnightly = "nightly-2026-08-01"\nlisting = "a.txt"\n[[workspace.metadata.api.packages]]\npackage = "a"\nlibrary = "a"\nlisting = "a.txt"\n',
+            "alongside `packages`",
+        ),
+    ],
+)
+def test_malformed_api_metadata_is_refused(tmp_path, monkeypatch, manifest: str, pattern: str) -> None:
+    (tmp_path / "Cargo.toml").write_text(f"[workspace]\n\n{manifest}")
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda argv, **options: calls.append(argv))
+    with pytest.raises(RuntimeError, match=pattern):
+        sdk_api.check(tmp_path)
+    assert calls == []
+
+
 # The manifests of the baseline the last check handed to semver-checks.
 CHECKED: list[str] = []
 
@@ -440,10 +489,245 @@ def test_another_product_s_tag_is_not_the_baseline(tmp_path) -> None:
     assert sdk_api.baseline(root, "demo") == "idiomatic-sh-demo-v0.1.4"
 
 
-def test_a_product_with_no_release_refuses(tmp_path) -> None:
+def test_a_product_with_no_release_returns_no_baseline(tmp_path) -> None:
     root = released(tmp_path, {"idiomatic-sh-other-v0.2.0": "main"})
-    with pytest.raises(RuntimeError, match="no released tag of demo to compare the SDK with"):
-        sdk_api.baseline(root, "demo")
+    assert sdk_api.baseline(root, "demo") is None
+
+
+def test_pre_first_release_runs_leaks_and_listing_and_skips_only_semver_checks(tmp_path, monkeypatch) -> None:
+    (tmp_path / "projects/demo").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "projects/demo/Cargo.toml").write_text(MANIFEST)
+    (tmp_path / "projects/demo/api.txt").write_text("pub fn demo::lint()\n")
+    (tmp_path / "target/doc").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "target/doc/demo.json").write_text(json.dumps(document("lint", "serde")))
+    calls = []
+
+    def fake(argv, **options):
+        calls.append(argv)
+        out = ""
+        if argv[:2] == ["git", "rev-parse"]:
+            out = f"{tmp_path}\n"
+        elif argv[:2] == ["git", "tag"]:
+            out = ""
+        elif argv[:2] == ["cargo", "metadata"]:
+            out = json.dumps(
+                {
+                    "target_directory": str(tmp_path / "target"),
+                    **graph(INTERNAL, manifest_path=str(tmp_path / "projects/demo/sdk/Cargo.toml")),
+                }
+            )
+        elif "public-api" in argv:
+            out = "pub fn demo::lint()\n"
+        return subprocess.CompletedProcess(argv, 0, stdout=out)
+
+    monkeypatch.setattr(subprocess, "run", fake)
+    sdk_api.check(tmp_path / "projects/demo")
+    assert any("rustdoc" in call for call in calls)
+    assert any("public-api" in call for call in calls)
+    assert not any(call[:2] == ["cargo", "semver-checks"] for call in calls)
+    assert not any(call[:2] == ["git", "archive"] for call in calls)
+
+    # Pre-first-release MUST still fail on leaks and listing mismatches.
+    (tmp_path / "target/doc/demo.json").write_text(json.dumps(document("lint", "ryo_core")))
+    with pytest.raises(RuntimeError, match="reaches an internal crate"):
+        sdk_api.check(tmp_path / "projects/demo")
+
+
+def multi_package_workspace(
+    tmp_path: Path,
+    monkeypatch,
+    *,
+    docs: dict[str, dict],
+    listings: dict[str, str],
+    tags: str = "idiomatic-sh-demo-v0.1.0\n",
+    baseline_members: tuple[str, ...] = ("demo-sdk", "demo-binding-sdk"),
+) -> list:
+    """Runs `sdk_api.check` against a two-SDK workspace where `demo-binding-sdk` depends on sibling public SDK `demo-sdk`
+    plus internal crate `demo_runtime` (and transitively `ryo_core` through `demo-sdk`)."""
+    manifest = """[workspace]
+members = ["crates/sdk", "crates/binding-sdk"]
+
+[workspace.metadata.api]
+nightly = "nightly-2026-08-01"
+
+[[workspace.metadata.api.packages]]
+package = "demo-sdk"
+library = "demo"
+listing = "crates/sdk/api.txt"
+
+[[workspace.metadata.api.packages]]
+package = "demo-binding-sdk"
+library = "demo_binding"
+listing = "crates/binding-sdk/api.txt"
+"""
+    (tmp_path / "projects/demo/crates/sdk").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "projects/demo/crates/binding-sdk").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "projects/demo/Cargo.toml").write_text(manifest)
+    (tmp_path / "projects/demo/crates/sdk/api.txt").write_text("pub fn demo::run()\n")
+    (tmp_path / "projects/demo/crates/binding-sdk/api.txt").write_text("pub fn demo_binding::load()\n")
+    (tmp_path / "target/doc").mkdir(parents=True, exist_ok=True)
+    for lib_name, doc in docs.items():
+        (tmp_path / "target/doc" / f"{lib_name}.json").write_text(json.dumps(doc))
+
+    def member(name: str) -> str:
+        return f"path+file:///w/{name}#0.1.0"
+
+    def edge(pkg: str) -> dict:
+        return {"pkg": pkg, "dep_kinds": [{"kind": None, "target": None}]}
+
+    meta = {
+        "target_directory": str(tmp_path / "target"),
+        "workspace_members": [
+            member("demo_sdk"),
+            member("demo_binding_sdk"),
+            member("demo_runtime"),
+            member("ryo_core"),
+        ],
+        "packages": [
+            {
+                "id": member("demo_sdk"),
+                "name": "demo-sdk",
+                "manifest_path": str(tmp_path / "projects/demo/crates/sdk/Cargo.toml"),
+                "targets": [{"name": "demo", "kind": ["lib"]}],
+            },
+            {
+                "id": member("demo_binding_sdk"),
+                "name": "demo-binding-sdk",
+                "manifest_path": str(tmp_path / "projects/demo/crates/binding-sdk/Cargo.toml"),
+                "targets": [{"name": "demo_binding", "kind": ["lib"]}],
+            },
+            {
+                "id": member("demo_runtime"),
+                "name": "demo-runtime",
+                "manifest_path": str(tmp_path / "projects/demo/crates/runtime/Cargo.toml"),
+                "targets": [{"name": "demo_runtime", "kind": ["lib"]}],
+            },
+            {
+                "id": member("ryo_core"),
+                "name": "ryo-core",
+                "manifest_path": str(tmp_path / "projects/demo/crates/core/Cargo.toml"),
+                "targets": [{"name": "ryo_core", "kind": ["lib"]}],
+            },
+        ],
+        "resolve": {
+            "nodes": [
+                {"id": member("demo_sdk"), "deps": [edge(member("ryo_core"))]},
+                {
+                    "id": member("demo_binding_sdk"),
+                    "deps": [edge(member("demo_sdk")), edge(member("demo_runtime"))],
+                },
+                {"id": member("demo_runtime"), "deps": []},
+                {"id": member("ryo_core"), "deps": []},
+            ]
+        },
+    }
+
+    calls = []
+
+    def fake(argv, **options):
+        calls.append(argv)
+        out = ""
+        if argv[:2] == ["git", "rev-parse"]:
+            out = f"{tmp_path}\n"
+        elif argv[:2] == ["git", "tag"]:
+            out = tags
+        elif argv[:2] == ["cargo", "metadata"]:
+            out = json.dumps(meta)
+        elif "public-api" in argv:
+            pkg = argv[argv.index("-p") + 1]
+            out = listings[pkg]
+        elif argv[:2] == ["git", "ls-tree"]:
+            out = "projects/demo/Cargo.toml\n"
+        elif argv[:2] == ["git", "archive"]:
+            with tarfile.open(argv[argv.index("-o") + 1], "w") as tar:
+                root_toml = b"[workspace]\n"
+                entry = tarfile.TarInfo("projects/demo/Cargo.toml")
+                entry.size = len(root_toml)
+                tar.addfile(entry, io.BytesIO(root_toml))
+                for pkg_name in baseline_members:
+                    content = f'[package]\nname = "{pkg_name}"\nversion = "0.1.0"\n'.encode()
+                    info = tarfile.TarInfo(f"projects/demo/crates/{pkg_name}/Cargo.toml")
+                    info.size = len(content)
+                    tar.addfile(info, io.BytesIO(content))
+        return subprocess.CompletedProcess(argv, 0, stdout=out)
+
+    monkeypatch.setattr(subprocess, "run", fake)
+    sdk_api.check(tmp_path / "projects/demo")
+    return calls
+
+
+def test_multi_package_checks_all_sdks_and_allows_sibling_public_sdk_types(tmp_path, monkeypatch) -> None:
+    calls = multi_package_workspace(
+        tmp_path,
+        monkeypatch,
+        docs={
+            "demo": document("run", "serde"),
+            # `demo_binding` returns a type from sibling public SDK `demo`: allowed!
+            "demo_binding": document("load", "demo"),
+        },
+        listings={
+            "demo-sdk": "pub fn demo::run()\n",
+            "demo-binding-sdk": "pub fn demo_binding::load()\n",
+        },
+        baseline_members=("demo-sdk",),
+    )
+    rustdoc_pkgs = [call[call.index("-p") + 1] for call in calls if "rustdoc" in call]
+    public_api_pkgs = [call[call.index("-p") + 1] for call in calls if "public-api" in call]
+    semver_pkgs = [call[call.index("-p") + 1] for call in calls if call[:2] == ["cargo", "semver-checks"]]
+    assert rustdoc_pkgs == ["demo-sdk", "demo-binding-sdk"]
+    assert public_api_pkgs == ["demo-sdk", "demo-binding-sdk"]
+    # `demo-binding-sdk` did not exist at the baseline tag, so semver-checks runs only on `demo-sdk`.
+    assert semver_pkgs == ["demo-sdk"]
+    assert (tmp_path / "projects/demo/target/sdk-api/demo-sdk/metadata.json").is_file()
+    assert (tmp_path / "projects/demo/target/sdk-api/demo-binding-sdk/metadata.json").is_file()
+
+
+def test_multi_package_fails_when_second_sdk_leaks_direct_or_transitive_internal_type(tmp_path, monkeypatch) -> None:
+    with pytest.raises(RuntimeError, match=r"(?s)demo-binding-sdk.*demo_runtime::types::Thing"):
+        multi_package_workspace(
+            tmp_path,
+            monkeypatch,
+            docs={
+                "demo": document("run", "serde"),
+                "demo_binding": document("load", "demo_runtime"),
+            },
+            listings={
+                "demo-sdk": "pub fn demo::run()\n",
+                "demo-binding-sdk": "pub fn demo_binding::load()\n",
+            },
+        )
+    # Transitive internal crate reached through sibling public SDK `demo-sdk` is STILL flagged!
+    with pytest.raises(RuntimeError, match=r"(?s)demo-binding-sdk.*ryo_core::types::Thing"):
+        multi_package_workspace(
+            tmp_path,
+            monkeypatch,
+            docs={
+                "demo": document("run", "serde"),
+                "demo_binding": document("load", "ryo_core"),
+            },
+            listings={
+                "demo-sdk": "pub fn demo::run()\n",
+                "demo-binding-sdk": "pub fn demo_binding::load()\n",
+            },
+        )
+
+
+def test_multi_package_fails_when_second_sdk_listing_mismatches(tmp_path, monkeypatch) -> None:
+    with pytest.raises(RuntimeError, match="crates/binding-sdk/api.txt"):
+        multi_package_workspace(
+            tmp_path,
+            monkeypatch,
+            docs={
+                "demo": document("run", "serde"),
+                "demo_binding": document("load", "demo"),
+            },
+            listings={
+                "demo-sdk": "pub fn demo::run()\n",
+                "demo-binding-sdk": "pub fn demo_binding::changed()\n",
+            },
+        )
+    diff = (tmp_path / "projects/demo/target/sdk-api/demo-binding-sdk/diff.txt").read_text()
+    assert "+pub fn demo_binding::changed()" in diff
 
 
 def test_a_pre_move_release_uses_its_own_workspace_and_manifest(tmp_path, monkeypatch) -> None:

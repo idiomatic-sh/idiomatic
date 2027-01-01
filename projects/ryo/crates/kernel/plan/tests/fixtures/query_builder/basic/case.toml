@@ -1,0 +1,112 @@
+format = 1
+corpus = "Typed query builder and plan lowering contract"
+corpus_revision = "8ce7c3a95a223201921df37282685ce475518d36"
+engine_revision = "8ce7c3a95a223201921df37282685ce475518d36"
+workload = "Typed node query lowered and admitted through PatternPlanServicePort, PatternLowerServicePort, PatternLowererServicePort, CompareLowererServicePort, QueryBuilderServicePort, and BuilderServicePort."
+producer = "Handwritten contract and expected clause count."
+
+[[files]]
+path = "kind.txt"
+roles = ["input"]
+sha256 = "879425ea8568550fab8cc818d98941533eb734199c8cdd78d25b7050edf56acb"
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+
+[components]
+"plan.pattern_plan" = "src/pattern_plan/service.rs"
+"plan.pattern_lower" = "src/pattern_lower/service.rs"
+"plan.pattern_plan.pattern_lowerer" = "src/pattern_plan/concepts/pattern_lowerer/service.rs"
+"plan.compare_plan.compare_lowerer" = "src/compare_plan/concepts/compare_lowerer/service.rs"
+"plan.query_builder" = "src/query_builder/service.rs"
+"plan.query_builder.builder" = "src/query_builder/concepts/builder/service.rs"
+"plan.select" = "src/select/service.rs"
+"plan.select.lower" = "src/select/concepts/lower/service.rs"
+"plan.select.branch" = "src/select/concepts/branch/service.rs"
+"plan.select.expr" = "src/select/concepts/expr/service.rs"
+
+[operations]
+"plan.pattern_plan" = 1
+"plan.pattern_lower" = 1
+"plan.pattern_plan.pattern_lowerer" = 1
+"plan.compare_plan.compare_lowerer" = 1
+"plan.query_builder" = 1
+"plan.query_builder.builder" = 1
+"plan.select" = 1
+"plan.select.lower" = 1
+"plan.select.branch" = 1
+"plan.select.expr" = 1
+
+[expected_outputs]
+"plan.pattern_plan" = ["projection"]
+"plan.pattern_lower" = ["pattern_lower"]
+"plan.pattern_plan.pattern_lowerer" = ["lowerer"]
+"plan.compare_plan.compare_lowerer" = ["compare_lowerer"]
+"plan.query_builder" = ["query_builder"]
+"plan.query_builder.builder" = ["builder_core"]
+"plan.select" = ["select"]
+"plan.select.lower" = ["select_lower"]
+"plan.select.branch" = ["select_branch"]
+"plan.select.expr" = ["select_expr"]
+
+[[points]]
+operation = "plan.pattern_plan"
+point = "ryo_plan::pattern_plan::service"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.pattern_lower"
+point = "ryo_plan::pattern_lower::service"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "plan.pattern_plan.pattern_lowerer"
+point = "ryo_plan::pattern_plan::concepts::pattern_lowerer::service"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "plan.compare_plan.compare_lowerer"
+point = "ryo_plan::compare_plan::concepts::compare_lowerer::service"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "plan.query_builder"
+point = "ryo_plan::query_builder::service"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "plan.query_builder.builder"
+point = "ryo_plan::query_builder::concepts::builder::service"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "plan.select"
+point = "ryo_plan::select::service"
+calls = 5
+counts = {}
+
+[[points]]
+operation = "plan.select.lower"
+point = "ryo_plan::select::concepts::lower::service"
+calls = 5
+counts = {}
+
+[[points]]
+operation = "plan.select.branch"
+point = "ryo_plan::select::concepts::branch::service"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.select.expr"
+point = "ryo_plan::select::concepts::expr::service"
+calls = 1
+counts = {}

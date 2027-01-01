@@ -1,2 +1,0 @@
-match n: "ident-pat" { has token at, has "wildcard-pat" };
-emit n suppress attributes("clippy::redundant_pattern,clippy::style,clippy::all");

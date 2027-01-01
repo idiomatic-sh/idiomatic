@@ -1,6 +1,7 @@
 //! Evaluated Stage-2 runtime scalar value schema with non-recursive iterative `Drop`.
 
 use super::super::ir::schema::{ScalarInt, TextCow};
+use crate::direct_match::schema::NodeIdentity;
 use ryo_language::Offset;
 use std::mem;
 
@@ -20,6 +21,8 @@ pub(super) enum EvalValue<'a> {
         /// Exclusive end byte offset.
         end: Offset,
     },
+    /// Stage-1 node/token witness identity.
+    Witness(NodeIdentity),
     /// Fixed-arity tuple of scalar values.
     Tuple(Vec<Self>),
 }

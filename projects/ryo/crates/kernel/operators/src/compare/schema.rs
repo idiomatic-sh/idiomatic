@@ -3,14 +3,14 @@
 use super::concepts::ir::schema::CompiledCompareClause;
 use crate::direct_match::concepts::program_ir::schema::FactRead;
 use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
-use crate::direct_match::schema::{DirectProgram, RuleOrdinal};
+use crate::direct_match::schema::{DirectProgram, NodeIdentity, RuleOrdinal};
 use ryo_language::{ByteSpan, Offset};
 use ryo_plan::compare_plan::types::{CompareCellType, ExtractExpr};
 use std::cmp::Ordering;
 
-/// One typed cell stored in a Stage-2 relation row or emitted in a `CompareHit`.
+/// One typed cell stored in a Stage-2 relation row or emitted in a `EvalHit`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum CompareCell {
+pub enum EvalCell {
     /// Missing / undefined scalar value (e.g. failed `capture`/`strip_prefix` or overflow).
     Absent,
     /// UTF-8 string value.
@@ -28,13 +28,15 @@ pub enum CompareCell {
         /// Exclusive UTF-8 end byte offset.
         end: Offset,
     },
+    /// Stage-1 node/token witness identity preserving hit cardinality across Stage-2 deduplication.
+    Witness(NodeIdentity),
 }
 
 /// One typed row inside a `RelationSet`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct CompareRow {
+pub struct EvalRow {
     /// Positional cells aligned with `RelationSet::columns`.
-    pub cells: Box<[CompareCell]>,
+    pub cells: Box<[EvalCell]>,
 }
 
 /// In-memory set of typed rows for one extracted or hosted relation.
@@ -45,15 +47,15 @@ pub struct RelationSet {
     /// Ordered column names.
     pub columns: Box<[Box<str>]>,
     /// Rows belonging to this relation.
-    pub rows: Vec<CompareRow>,
+    pub rows: Vec<EvalRow>,
 }
 
-/// Optional byte span attached to a `CompareHit` (zero bare `Option`).
+/// Optional byte span attached to a `EvalHit` (zero bare `Option`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HitSpan {
     /// Finding applies to the whole file without a byte range.
     FileOnly,
-    /// Finding targets a specific byte range within `CompareHit::file`.
+    /// Finding targets a specific byte range within `EvalHit::file`.
     Range(ByteSpan),
 }
 
@@ -76,9 +78,18 @@ impl PartialOrd for HitSpan {
     }
 }
 
+/// Internal Stage-1 witness identity preserved through Stage-2 deduplication.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum HitWitness {
+    /// No Stage-1 witness identity attached.
+    None,
+    /// Originating Stage-1 node/token witness identity.
+    Identity(NodeIdentity),
+}
+
 /// One deterministically ordered finding emitted by Stage-2 `CompareServicePort`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct CompareHit {
+pub struct EvalHit {
     /// Zero-based rule ordinal inside the compiled pack.
     pub rule: RuleOrdinal,
     /// Repository-relative logical file path.
@@ -86,12 +97,14 @@ pub struct CompareHit {
     /// Optional byte span within `file`.
     pub span: HitSpan,
     /// Deterministic structured key-value payload cells emitted by the rule.
-    pub cells: Box<[(Box<str>, CompareCell)]>,
+    pub cells: Box<[(Box<str>, EvalCell)]>,
+    /// Internal Stage-1 witness identity preserving distinct witnesses that emit the same span.
+    pub witness: HitWitness,
 }
 
 /// Ordered list of deterministically sorted findings emitted by `CompareServicePort`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CompareHitList(pub Vec<CompareHit>);
+pub struct EvalHitList(pub Vec<EvalHit>);
 
 /// Ordered list of materialized `RelationSet`s produced from Stage-1 extracted rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,7 +120,7 @@ pub struct ExtractedRow {
     /// Zero-based index into `ExtractProgram::relations`.
     pub relation_index: usize,
     /// Extracted row cells.
-    pub row: CompareRow,
+    pub row: EvalRow,
 }
 
 /// Compiled column projection inside one `CompiledExtractSpec`.
@@ -154,7 +167,7 @@ pub struct ExtractProgram {
 
 /// Immutable compiled Stage-2 comparison program shared across executions.
 #[derive(Clone, Debug)]
-pub struct CompareProgram {
+pub struct EvalProgram {
     /// Unique validated relation names referenced by this program (indexed by `RelationId`).
     pub(crate) relations: Box<[Box<str>]>,
     /// Compiled comparison clauses across all rules in the pack.

@@ -6,8 +6,8 @@ use super::super::constants::{
 };
 use super::super::types::{
     LexCand, LexCollectPhase, LexExecState, LexFactKind, LexFrame, LexStackMark, LexStage,
-    LexStepVerdict, LexStreamPhase, LexYield, MatchCount, OpIndex, RegId, SpanLen, SpanOffset,
-    SpanRange, VmPc, WalkPassScratch,
+    LexStepVerdict, LexStreamPhase, LexYield, MatchCount, OpIndex, PassScratch, RegId, SpanLen,
+    SpanOffset, SpanRange, VmPc,
 };
 use super::{lexical_checks, lines, local_helpers};
 use crate::direct_match::concepts::vm_ir::schema::{
@@ -21,7 +21,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::TokenSelection;
 use ryo_language::{ByteSpan, Count, Flag, Offset};
 use ryo_plan::pattern_plan::types::MatchElement;
 
-impl WalkPassScratch {
+impl PassScratch {
     /// Reset per-clause lexical VM state and seed register 0 with `root`.
     pub(super) fn lex_start_clause(&mut self, cid: ClauseId, root: LexCand) {
         self.lex_vm.regs.clear();

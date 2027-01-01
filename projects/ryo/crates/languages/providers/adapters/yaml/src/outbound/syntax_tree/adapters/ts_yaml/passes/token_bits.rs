@@ -8,7 +8,7 @@ use crate::domain::tokens::types::Token;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::{FieldChild, KindMask, TokenSelection};
 use ryo_language::{ByteSpan, Flag, Offset};
-use ryo_parser_yaml::{YamlCommentSpan, YamlLexToken, YamlTokenPresence, YamlTokenState};
+use ryo_parser_yaml::{CommentSpan, LexToken, TokenPresence, TokenState};
 
 /// Compact 32-bit filter mask over the 17 YAML lexical tokens emitted by `ts_yaml`.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -84,32 +84,32 @@ impl TokenBits {
 
     /// Include `token`'s bit if `lex` is present in `present`.
     #[inline]
-    fn add_if_present(&mut self, present: YamlTokenPresence, lex: YamlLexToken, token: Token) {
-        if present.contains(lex) == YamlTokenState::Present {
+    fn add_if_present(&mut self, present: TokenPresence, lex: LexToken, token: Token) {
+        if present.contains(lex) == TokenState::Present {
             self.0 |= Self::of(token).0;
         }
     }
 
-    /// Convert parser-computed `YamlTokenPresence` into a `TokenBits` mask in O(1).
-    pub(super) fn from_presence(present: YamlTokenPresence) -> Self {
+    /// Convert parser-computed `TokenPresence` into a `TokenBits` mask in O(1).
+    pub(super) fn from_presence(present: TokenPresence) -> Self {
         let mut bits = Self::EMPTY;
-        bits.add_if_present(present, YamlLexToken::DocStart, Token::DocStart);
-        bits.add_if_present(present, YamlLexToken::DocEnd, Token::DocEnd);
-        bits.add_if_present(present, YamlLexToken::LBrace, Token::LBrace);
-        bits.add_if_present(present, YamlLexToken::RBrace, Token::RBrace);
-        bits.add_if_present(present, YamlLexToken::LBracket, Token::LBracket);
-        bits.add_if_present(present, YamlLexToken::RBracket, Token::RBracket);
-        bits.add_if_present(present, YamlLexToken::Colon, Token::Colon);
-        bits.add_if_present(present, YamlLexToken::Comma, Token::Comma);
-        bits.add_if_present(present, YamlLexToken::Dash, Token::Dash);
-        bits.add_if_present(present, YamlLexToken::Question, Token::Question);
-        bits.add_if_present(present, YamlLexToken::Ampersand, Token::Ampersand);
-        bits.add_if_present(present, YamlLexToken::Star, Token::Star);
-        bits.add_if_present(present, YamlLexToken::Pipe, Token::Pipe);
-        bits.add_if_present(present, YamlLexToken::Greater, Token::Greater);
-        bits.add_if_present(present, YamlLexToken::SingleQuote, Token::SingleQuote);
-        bits.add_if_present(present, YamlLexToken::DoubleQuote, Token::DoubleQuote);
-        bits.add_if_present(present, YamlLexToken::Comment, Token::Comment);
+        bits.add_if_present(present, LexToken::DocStart, Token::DocStart);
+        bits.add_if_present(present, LexToken::DocEnd, Token::DocEnd);
+        bits.add_if_present(present, LexToken::LBrace, Token::LBrace);
+        bits.add_if_present(present, LexToken::RBrace, Token::RBrace);
+        bits.add_if_present(present, LexToken::LBracket, Token::LBracket);
+        bits.add_if_present(present, LexToken::RBracket, Token::RBracket);
+        bits.add_if_present(present, LexToken::Colon, Token::Colon);
+        bits.add_if_present(present, LexToken::Comma, Token::Comma);
+        bits.add_if_present(present, LexToken::Dash, Token::Dash);
+        bits.add_if_present(present, LexToken::Question, Token::Question);
+        bits.add_if_present(present, LexToken::Ampersand, Token::Ampersand);
+        bits.add_if_present(present, LexToken::Star, Token::Star);
+        bits.add_if_present(present, LexToken::Pipe, Token::Pipe);
+        bits.add_if_present(present, LexToken::Greater, Token::Greater);
+        bits.add_if_present(present, LexToken::SingleQuote, Token::SingleQuote);
+        bits.add_if_present(present, LexToken::DoubleQuote, Token::DoubleQuote);
+        bits.add_if_present(present, LexToken::Comment, Token::Comment);
         bits
     }
 
@@ -176,7 +176,7 @@ impl TokenRange {
     }
 }
 
-/// Cohesive builder projecting `YamlTokenPresence` into a vocabulary `KindMask` without loops.
+/// Cohesive builder projecting `TokenPresence` into a vocabulary `KindMask` without loops.
 struct KindMaskBuilder {
     /// Accumulated vocabulary bitset.
     mask: KindMask,
@@ -185,71 +185,51 @@ struct KindMaskBuilder {
 impl KindMaskBuilder {
     /// Set `kind` in `self.mask` if `lex` is present in `present`.
     #[inline]
-    fn record(&mut self, present: YamlTokenPresence, lex: YamlLexToken, kind: Kind) {
-        if present.contains(lex) == YamlTokenState::Present {
+    fn record(&mut self, present: TokenPresence, lex: LexToken, kind: Kind) {
+        if present.contains(lex) == TokenState::Present {
             self.mask.extend([syntax_types::kind_bits(kind)]);
         }
     }
 }
 
-/// Build the exact file-level lexical `KindMask` in O(1) directly from `YamlTokenPresence`.
-pub(in super::super) fn token_kind_mask(present: YamlTokenPresence) -> KindMask {
+/// Build the exact file-level lexical `KindMask` in O(1) directly from `TokenPresence`.
+pub(in super::super) fn token_kind_mask(present: TokenPresence) -> KindMask {
     let mut builder = KindMaskBuilder {
         mask: KindMask::EMPTY,
     };
+    builder.record(present, LexToken::DocStart, Kind::Token(Token::DocStart));
+    builder.record(present, LexToken::DocEnd, Kind::Token(Token::DocEnd));
+    builder.record(present, LexToken::LBrace, Kind::Token(Token::LBrace));
+    builder.record(present, LexToken::RBrace, Kind::Token(Token::RBrace));
+    builder.record(present, LexToken::LBracket, Kind::Token(Token::LBracket));
+    builder.record(present, LexToken::RBracket, Kind::Token(Token::RBracket));
+    builder.record(present, LexToken::Colon, Kind::Token(Token::Colon));
+    builder.record(present, LexToken::Comma, Kind::Token(Token::Comma));
+    builder.record(present, LexToken::Dash, Kind::Token(Token::Dash));
+    builder.record(present, LexToken::Question, Kind::Token(Token::Question));
+    builder.record(present, LexToken::Ampersand, Kind::Token(Token::Ampersand));
+    builder.record(present, LexToken::Star, Kind::Token(Token::Star));
+    builder.record(present, LexToken::Pipe, Kind::Token(Token::Pipe));
+    builder.record(present, LexToken::Greater, Kind::Token(Token::Greater));
     builder.record(
         present,
-        YamlLexToken::DocStart,
-        Kind::Token(Token::DocStart),
-    );
-    builder.record(present, YamlLexToken::DocEnd, Kind::Token(Token::DocEnd));
-    builder.record(present, YamlLexToken::LBrace, Kind::Token(Token::LBrace));
-    builder.record(present, YamlLexToken::RBrace, Kind::Token(Token::RBrace));
-    builder.record(
-        present,
-        YamlLexToken::LBracket,
-        Kind::Token(Token::LBracket),
-    );
-    builder.record(
-        present,
-        YamlLexToken::RBracket,
-        Kind::Token(Token::RBracket),
-    );
-    builder.record(present, YamlLexToken::Colon, Kind::Token(Token::Colon));
-    builder.record(present, YamlLexToken::Comma, Kind::Token(Token::Comma));
-    builder.record(present, YamlLexToken::Dash, Kind::Token(Token::Dash));
-    builder.record(
-        present,
-        YamlLexToken::Question,
-        Kind::Token(Token::Question),
-    );
-    builder.record(
-        present,
-        YamlLexToken::Ampersand,
-        Kind::Token(Token::Ampersand),
-    );
-    builder.record(present, YamlLexToken::Star, Kind::Token(Token::Star));
-    builder.record(present, YamlLexToken::Pipe, Kind::Token(Token::Pipe));
-    builder.record(present, YamlLexToken::Greater, Kind::Token(Token::Greater));
-    builder.record(
-        present,
-        YamlLexToken::SingleQuote,
+        LexToken::SingleQuote,
         Kind::Token(Token::SingleQuote),
     );
     builder.record(
         present,
-        YamlLexToken::DoubleQuote,
+        LexToken::DoubleQuote,
         Kind::Token(Token::DoubleQuote),
     );
-    builder.record(present, YamlLexToken::Comment, Kind::Token(Token::Comment));
-    builder.record(present, YamlLexToken::Whitespace, Kind::Extra(Extra::Ws));
+    builder.record(present, LexToken::Comment, Kind::Token(Token::Comment));
+    builder.record(present, LexToken::Whitespace, Kind::Extra(Extra::Ws));
     builder.mask
 }
 
 /// Find the byte offset of the first `target` byte in `bytes[lo..hi]` outside `comments`.
 pub(super) fn find_byte_outside_comments(
     bytes: YamlBytes<'_>,
-    comments: &[YamlCommentSpan],
+    comments: &[CommentSpan],
     lo: YamlBytePos,
     hi: YamlBytePos,
     target: TargetByte,
@@ -284,7 +264,7 @@ pub(super) fn find_byte_outside_comments(
 /// Find a 3-byte document marker (`---` or `...`) in `bytes[lo..hi]` outside `comments`.
 pub(super) fn find_marker_outside_comments(
     bytes: YamlBytes<'_>,
-    comments: &[YamlCommentSpan],
+    comments: &[CommentSpan],
     lo: YamlBytePos,
     hi: YamlBytePos,
     marker: DocMarker,
@@ -315,7 +295,7 @@ pub(super) fn find_marker_outside_comments(
 
 /// Lazily materialize `#` comments in byte order into `out` with the leading `#` stripped from `body`.
 pub(in super::super) fn collect_comments_into(
-    comment_spans: &[YamlCommentSpan],
+    comment_spans: &[CommentSpan],
     source: SourceText<'_>,
     out: &mut Vec<RawComment>,
 ) {

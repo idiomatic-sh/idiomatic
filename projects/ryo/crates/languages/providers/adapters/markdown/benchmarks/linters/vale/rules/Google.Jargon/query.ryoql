@@ -1,3 +1,0 @@
-match t: token "text-span"
-    where t.capture = "((?i)\b(?:break-glass|camel ?case|out-of-the-box|swim ?lane)\b)";
-emit t suppress comments("Google.Jargon") from "markdown/vale/directives";

@@ -9,8 +9,8 @@ use super::super::types::SpatialSpan;
 use super::super::types::{
     BindingGroupSpan, ClauseBitWordBase, GuardDepth, GuardId, GuardMask, GuardUndoEntry,
     KindSpanCsr, LexExecState, LexStackMark, LexStage, LexVmScratch, LineLiveChunks, LiveGuards,
-    PassSetup, SpatialSetCache, VmPc, WalkBalanceState, WalkPassAsciiByte, WalkPassInput,
-    WalkPassScratch, WalkPassState,
+    PassInput, PassScratch, PassSetup, SpatialSetCache, VmPc, WalkBalanceState, WalkPassAsciiByte,
+    WalkPassState,
 };
 use super::lines;
 use crate::direct_match::concepts::matched_hits::schema::{
@@ -18,8 +18,8 @@ use crate::direct_match::concepts::matched_hits::schema::{
 };
 #[cfg(test)]
 use crate::direct_match::concepts::program_ir::schema::SpatialSetId;
-use crate::direct_match::concepts::screener::types::{ScreenerScratch, TokenRootPlan};
-use crate::direct_match::concepts::token_roots::interface::{TokenRootHitList, TokenRootsScratch};
+use crate::direct_match::concepts::screener::types::{ScreenScratch, TokenRootPlan};
+use crate::direct_match::concepts::token_roots::interface::{RootScanHitList, RootScanScratch};
 use crate::direct_match::concepts::vm_ir::schema::{
     BitWord, ClauseId, LexicalNoNode, Nanos, SourceBytes,
 };
@@ -37,7 +37,7 @@ use ryo_language::{ByteSpan, Count, Flag, KindBits};
 use std::collections::BTreeMap;
 use std::mem;
 
-impl WalkPassInput<'_, '_> {
+impl PassInput<'_, '_> {
     /// Return `Flag::Raised` iff profiling is active on this pass.
     #[inline(always)]
     pub(super) const fn is_profiled(&self) -> Flag {
@@ -219,7 +219,7 @@ impl WalkPassInput<'_, '_> {
     }
 }
 
-impl WalkPassScratch {
+impl PassScratch {
     /// Clear lexical hit buffers while capping retained capacities.
     #[inline]
     pub(super) fn clear_lexical_hits(
@@ -332,12 +332,12 @@ pub(super) const fn empty_lex_vm() -> LexVmScratch {
     }
 }
 
-/// Construct a fresh reusable `WalkPassScratch` wrapping child `screener` and `token_roots` scratch.
+/// Construct a fresh reusable `PassScratch` wrapping child `screener` and `token_roots` scratch.
 pub(super) fn new_walk_pass_scratch(
-    screener: ScreenerScratch,
-    token_roots: TokenRootsScratch,
-) -> WalkPassScratch {
-    WalkPassScratch {
+    screener: ScreenScratch,
+    token_roots: RootScanScratch,
+) -> PassScratch {
+    PassScratch {
         screener,
         token_roots,
         line_starts: Vec::new(),
@@ -351,7 +351,7 @@ pub(super) fn new_walk_pass_scratch(
             prev: Vec::new(),
             next: Vec::new(),
         },
-        token_hits: TokenRootHitList(Vec::new()),
+        token_hits: RootScanHitList(Vec::new()),
         spatial_cache: empty_spatial_cache(),
         lexical_tokens: SyntaxTokenList(Vec::new()),
         lex_vm: empty_lex_vm(),

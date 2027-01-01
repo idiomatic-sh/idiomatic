@@ -3,8 +3,10 @@
 use super::super::schemas;
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
-use ryo_parser::{FlatNode, NodeIndex, SiblingPosition, SourceOffset, SourceSpan};
-use ryo_parser_haskell::{HaskellField, HaskellNodeKind};
+use ryo_parser::tree::errors::SiblingPosition;
+use ryo_parser::tree::schema::{NodeIndex, SourceOffset};
+use ryo_parser::tree::types::{FlatNode, FlatNodeParts, SourceSpan};
+use ryo_parser_haskell::{Field, NodeKind};
 
 #[derive(Clone, Copy, Debug)]
 enum Given {
@@ -58,20 +60,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(input: Given) -> Seen {
     match input {
-        Given::FlatNodeSize => Seen::Size(size_of::<FlatNode<HaskellNodeKind, HaskellField>>()),
-        Given::FlatSpan => Seen::Span(schemas::flat_span(FlatNode::new(
-            HaskellNodeKind::Variable,
-            HaskellField::None,
-            SourceSpan::new(SourceOffset::from(4_u32), SourceOffset::from(9_u32)),
-            NodeIndex::try_from(1_u32).unwrap_or(NodeIndex::ROOT),
-            SiblingPosition::Only,
-        ))),
-        Given::OperatorFieldRoundtrip => {
-            Seen::FieldCode(schemas::flat_field_code(HaskellField::Operator))
-        }
+        Given::FlatNodeSize => Seen::Size(size_of::<FlatNode<NodeKind, Field>>()),
+        Given::FlatSpan => Seen::Span(schemas::flat_span(FlatNode::from(FlatNodeParts {
+            kind: NodeKind::Variable,
+            field: Field::None,
+            span: SourceSpan::range(SourceOffset::from(4_u32), SourceOffset::from(9_u32)),
+            subtree_end: NodeIndex::try_from(1_u32).unwrap_or(NodeIndex::ROOT),
+            sibling_position: SiblingPosition::Only,
+        }))),
+        Given::OperatorFieldRoundtrip => Seen::FieldCode(schemas::flat_field_code(Field::Operator)),
         Given::LeafClassification => Seen::LeafPair(
-            schemas::flat_is_leaf(HaskellNodeKind::Variable),
-            schemas::flat_is_leaf(HaskellNodeKind::Apply),
+            schemas::flat_is_leaf(NodeKind::Variable),
+            schemas::flat_is_leaf(NodeKind::Apply),
         ),
     }
 }

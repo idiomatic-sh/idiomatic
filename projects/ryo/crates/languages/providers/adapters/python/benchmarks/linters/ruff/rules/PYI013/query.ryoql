@@ -1,5 +1,0 @@
-match "class-def" {
-    count(body: _) > 1,
-    body: s: expr { value: v: constant where v.text = "..." }
-};
-emit s suppress comments("PYI013") from "python/ruff/noqa-directives";

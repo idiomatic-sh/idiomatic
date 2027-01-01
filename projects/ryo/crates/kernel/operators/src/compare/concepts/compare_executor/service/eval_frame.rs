@@ -1,7 +1,7 @@
 //! Stage-2 leaf reads, single-frame post-order reductions, and `EvalValue` cell conversions.
 
-use super::super::super::super::errors::CompareExecError;
-use super::super::super::super::schema::CompareCell;
+use super::super::super::super::errors::ExecError;
+use super::super::super::super::schema::EvalCell;
 use super::super::super::ir::schema::{
     ArityCount, CompareTextSlice, CompiledCompareExpr, ScalarInt, TextCow, TextKey,
 };
@@ -14,7 +14,7 @@ use std::borrow::Cow;
 use std::mem;
 
 /// Convert an evaluated scalar `EvalValue` into a hashable `KeyCell` (rejects tuples loudly).
-pub(super) fn eval_value_to_key_cell(val: &EvalValue<'_>) -> Result<KeyCell, CompareExecError> {
+pub(super) fn eval_value_to_key_cell(val: &EvalValue<'_>) -> Result<KeyCell, ExecError> {
     match val {
         EvalValue::Str(text) => Ok(KeyCell::Str(TextKey(Box::from(text.0.as_ref())))),
         EvalValue::Num(num) => Ok(KeyCell::Num(*num)),
@@ -23,23 +23,23 @@ pub(super) fn eval_value_to_key_cell(val: &EvalValue<'_>) -> Result<KeyCell, Com
             start: *start,
             end: *end,
         }),
-        EvalValue::Tuple(_) => Err(CompareExecError::UnsupportedTupleConversion),
+        EvalValue::Witness(id) => Ok(KeyCell::Witness(*id)),
+        EvalValue::Tuple(_) => Err(ExecError::UnsupportedTupleConversion),
     }
 }
 
-/// Convert an evaluated scalar `EvalValue` into an owned `CompareCell` for hit payload emission.
-pub(super) fn eval_value_to_compare_cell(
-    val: &EvalValue<'_>,
-) -> Result<CompareCell, CompareExecError> {
+/// Convert an evaluated scalar `EvalValue` into an owned `EvalCell` for hit payload emission.
+pub(super) fn eval_value_to_compare_cell(val: &EvalValue<'_>) -> Result<EvalCell, ExecError> {
     match val {
-        EvalValue::Str(text) => Ok(CompareCell::Text(Box::from(text.0.as_ref()))),
-        EvalValue::Num(num) => Ok(CompareCell::Number(num.0)),
-        EvalValue::Span { file, start, end } => Ok(CompareCell::Span {
+        EvalValue::Str(text) => Ok(EvalCell::Text(Box::from(text.0.as_ref()))),
+        EvalValue::Num(num) => Ok(EvalCell::Number(num.0)),
+        EvalValue::Span { file, start, end } => Ok(EvalCell::Span {
             file: Box::from(file.0.as_ref()),
             start: *start,
             end: *end,
         }),
-        EvalValue::Tuple(_) => Err(CompareExecError::UnsupportedTupleConversion),
+        EvalValue::Witness(id) => Ok(EvalCell::Witness(*id)),
+        EvalValue::Tuple(_) => Err(ExecError::UnsupportedTupleConversion),
     }
 }
 
@@ -47,26 +47,27 @@ pub(super) fn eval_value_to_compare_cell(
 pub(super) fn eval_leaf<'a>(
     expr: &CompiledCompareExpr,
     rows: &[BoundRow<'a>],
-) -> Result<EvalOutcome<'a>, CompareExecError> {
+) -> Result<EvalOutcome<'a>, ExecError> {
     match expr {
         CompiledCompareExpr::Column(col_ref) => {
             let Some(BoundRow::Row(row)) = rows.get(usize::from(col_ref.binding)) else {
-                return Err(CompareExecError::ColumnOutOfBounds);
+                return Err(ExecError::ColumnOutOfBounds);
             };
             let Some(cell) = row.cells.get(usize::from(col_ref.column)) else {
-                return Err(CompareExecError::ColumnOutOfBounds);
+                return Err(ExecError::ColumnOutOfBounds);
             };
             match cell {
-                CompareCell::Absent => Ok(EvalOutcome::Absent),
-                CompareCell::Text(text) | CompareCell::File(text) => Ok(EvalOutcome::Value(
+                EvalCell::Absent => Ok(EvalOutcome::Absent),
+                EvalCell::Text(text) | EvalCell::File(text) => Ok(EvalOutcome::Value(
                     EvalValue::Str(TextCow(Cow::Borrowed(text.as_ref()))),
                 )),
-                CompareCell::Number(num) => Ok(EvalOutcome::Value(EvalValue::Num(ScalarInt(*num)))),
-                CompareCell::Span { file, start, end } => Ok(EvalOutcome::Value(EvalValue::Span {
+                EvalCell::Number(num) => Ok(EvalOutcome::Value(EvalValue::Num(ScalarInt(*num)))),
+                EvalCell::Span { file, start, end } => Ok(EvalOutcome::Value(EvalValue::Span {
                     file: TextCow(Cow::Borrowed(file.as_ref())),
                     start: *start,
                     end: *end,
                 })),
+                EvalCell::Witness(id) => Ok(EvalOutcome::Value(EvalValue::Witness(*id))),
             }
         }
         CompiledCompareExpr::Text(text) => Ok(EvalOutcome::Value(EvalValue::Str(TextCow(

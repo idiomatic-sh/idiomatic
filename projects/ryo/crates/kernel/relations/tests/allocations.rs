@@ -11,5 +11,8 @@ static ALLOCATOR: Alloc = Alloc;
 mod suites;
 
 fn main() -> Result<()> {
-    ryo_replay::run_allocations(&[suites::description::allocations::ALLOCATION_CASES])
+    ryo_replay::run_allocations(&[
+        suites::description::allocations::ALLOCATION_CASES,
+        suites::table::allocations::ALLOCATION_CASES,
+    ])
 }

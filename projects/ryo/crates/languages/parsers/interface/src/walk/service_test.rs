@@ -1,13 +1,18 @@
-//! Unit tests for strictly iterative O(1)-stack `FlatPreorderWalk`.
+//! Unit tests for strictly iterative O(1)-stack `WalkService`.
 
+use super::concepts::visitor::interface::VisitorServicePort;
 use super::errors::FlatWalkError;
-use super::interface::FlatVisitorServicePort;
-use super::types::{FlatPreorderWalk, WalkControl, WalkInterest};
-use crate::tree::errors::{ParseError, TreeInvariantError};
+use super::factory;
+use super::interface::WalkServicePort;
+use super::types::{Control, Interest};
+use crate::tree::errors::{InvariantError, ParseError, SiblingPosition};
+use crate::tree::factory as tree_factory;
+use crate::tree::interface::TreeServicePort as _;
 use crate::tree::schema::{NodeIndex, SourceOffset};
 use crate::tree::types::{
-    FlatNode, FlatTree, FlatTreeBuilder, ParserSource, SiblingPosition, SourceSpan,
+    FlatNode, FlatNodeParts, FlatTree, FlatTreeBuilder, ParserSource, SourceSpan,
 };
+use instrumentation::Off;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -44,15 +49,15 @@ struct RecordingVisitor {
     skip_on_ancestor: Option<u32>,
 }
 
-impl FlatVisitorServicePort<Kind, Field> for RecordingVisitor {
+impl VisitorServicePort<Kind, Field> for RecordingVisitor {
     type Error = AbortCode;
 
-    fn interest(&self, kind: Kind) -> WalkInterest {
+    fn interest(&self, kind: Kind) -> Interest {
         match kind {
-            Kind::Root | Kind::Keep | Kind::Leaf => WalkInterest::Visit,
-            Kind::Ancestor => WalkInterest::AncestorsOnly,
-            Kind::Transparent => WalkInterest::DescendOnly,
-            Kind::Skipped => WalkInterest::SkipSubtree,
+            Kind::Root | Kind::Keep | Kind::Leaf => Interest::Visit,
+            Kind::Ancestor => Interest::AncestorsOnly,
+            Kind::Transparent => Interest::DescendOnly,
+            Kind::Skipped => Interest::SkipSubtree,
         }
     }
 
@@ -60,33 +65,29 @@ impl FlatVisitorServicePort<Kind, Field> for RecordingVisitor {
         &mut self,
         index: NodeIndex,
         _node: FlatNode<Kind, Field>,
-    ) -> Result<WalkControl, Self::Error> {
+    ) -> Result<Control, Self::Error> {
         let raw = u32::from(index);
         if self.abort_on == Some(raw) {
             return Err(AbortCode(raw));
         }
         self.events.push(Event::Enter(raw));
         if self.skip_on_enter == Some(raw) {
-            Ok(WalkControl::SkipSubtree)
+            Ok(Control::SkipSubtree)
         } else {
-            Ok(WalkControl::Descend)
+            Ok(Control::Descend)
         }
     }
 
-    fn enter_ancestor(
-        &mut self,
-        index: NodeIndex,
-        _kind: Kind,
-    ) -> Result<WalkControl, Self::Error> {
+    fn enter_ancestor(&mut self, index: NodeIndex, _kind: Kind) -> Result<Control, Self::Error> {
         let raw = u32::from(index);
         if self.abort_on == Some(raw) {
             return Err(AbortCode(raw));
         }
         self.events.push(Event::EnterAncestor(raw));
         if self.skip_on_ancestor == Some(raw) {
-            Ok(WalkControl::SkipSubtree)
+            Ok(Control::SkipSubtree)
         } else {
-            Ok(WalkControl::Descend)
+            Ok(Control::Descend)
         }
     }
 
@@ -109,34 +110,59 @@ impl FlatVisitorServicePort<Kind, Field> for RecordingVisitor {
 }
 
 fn span(start: u32, end: u32) -> SourceSpan {
-    SourceSpan::new(SourceOffset::from(start), SourceOffset::from(end))
+    SourceSpan::range(SourceOffset::from(start), SourceOffset::from(end))
 }
 
 fn build_mixed_tree() -> Result<(FlatTreeBuilder<Kind, Field>, NodeIndex), ParseError> {
-    let mut builder = FlatTreeBuilder::empty();
-    let root = builder.open_node(Kind::Root, Field::None, SourceOffset::ZERO)?;
-    let anc = builder.open_node(Kind::Ancestor, Field::None, SourceOffset::ZERO)?;
-    let trans = builder.open_node(Kind::Transparent, Field::None, SourceOffset::ZERO)?;
-    let _first_leaf = builder.push_leaf(Kind::Leaf, Field::None, span(0_u32, 1_u32))?;
-    let _closed_trans = builder.close_node(trans, SourceOffset::from(1_u32))?;
-    let _closed_anc = builder.close_node(anc, SourceOffset::from(1_u32))?;
+    let tree_svc = tree_factory::new(Off);
+    let mut builder = tree_svc.empty_builder();
+    let root = tree_svc.open_node(&mut builder, Kind::Root, Field::None, SourceOffset::ZERO)?;
+    let anc = tree_svc.open_node(
+        &mut builder,
+        Kind::Ancestor,
+        Field::None,
+        SourceOffset::ZERO,
+    )?;
+    let trans = tree_svc.open_node(
+        &mut builder,
+        Kind::Transparent,
+        Field::None,
+        SourceOffset::ZERO,
+    )?;
+    let _first_leaf =
+        tree_svc.push_leaf(&mut builder, Kind::Leaf, Field::None, span(0_u32, 1_u32))?;
+    let _closed_trans = tree_svc.close_node(&mut builder, trans, SourceOffset::from(1_u32))?;
+    let _closed_anc = tree_svc.close_node(&mut builder, anc, SourceOffset::from(1_u32))?;
 
-    let skipped = builder.open_node(Kind::Skipped, Field::None, SourceOffset::from(1_u32))?;
-    let _skipped_leaf = builder.push_leaf(Kind::Leaf, Field::None, span(1_u32, 2_u32))?;
-    let _closed_skipped = builder.close_node(skipped, SourceOffset::from(2_u32))?;
+    let skipped = tree_svc.open_node(
+        &mut builder,
+        Kind::Skipped,
+        Field::None,
+        SourceOffset::from(1_u32),
+    )?;
+    let _skipped_leaf =
+        tree_svc.push_leaf(&mut builder, Kind::Leaf, Field::None, span(1_u32, 2_u32))?;
+    let _closed_skipped = tree_svc.close_node(&mut builder, skipped, SourceOffset::from(2_u32))?;
 
-    let keep = builder.open_node(Kind::Keep, Field::None, SourceOffset::from(2_u32))?;
-    let _kept_leaf = builder.push_leaf(Kind::Leaf, Field::None, span(2_u32, 3_u32))?;
-    let keep_idx = builder.close_node(keep, SourceOffset::from(3_u32))?;
-    let _closed_root = builder.close_node(root, SourceOffset::from(3_u32))?;
+    let keep = tree_svc.open_node(
+        &mut builder,
+        Kind::Keep,
+        Field::None,
+        SourceOffset::from(2_u32),
+    )?;
+    let _kept_leaf =
+        tree_svc.push_leaf(&mut builder, Kind::Leaf, Field::None, span(2_u32, 3_u32))?;
+    let keep_idx = tree_svc.close_node(&mut builder, keep, SourceOffset::from(3_u32))?;
+    let _closed_root = tree_svc.close_node(&mut builder, root, SourceOffset::from(3_u32))?;
     Ok((builder, keep_idx))
 }
 
 fn build_small_tree() -> Result<FlatTreeBuilder<Kind, Field>, ParseError> {
-    let mut builder = FlatTreeBuilder::empty();
-    let root = builder.open_node(Kind::Root, Field::None, SourceOffset::ZERO)?;
-    let _leaf = builder.push_leaf(Kind::Leaf, Field::None, span(0_u32, 1_u32))?;
-    let _closed_root = builder.close_node(root, SourceOffset::from(1_u32))?;
+    let tree_svc = tree_factory::new(Off);
+    let mut builder = tree_svc.empty_builder();
+    let root = tree_svc.open_node(&mut builder, Kind::Root, Field::None, SourceOffset::ZERO)?;
+    let _leaf = tree_svc.push_leaf(&mut builder, Kind::Leaf, Field::None, span(0_u32, 1_u32))?;
+    let _closed_root = tree_svc.close_node(&mut builder, root, SourceOffset::from(1_u32))?;
     Ok(builder)
 }
 
@@ -161,7 +187,7 @@ fn preorder_walk_succeeds_with_balanced_events_and_interest_filtering() {
         return;
     };
     assert_eq!(
-        FlatPreorderWalk::from_validated(validated, &mut visitor).run(),
+        factory::new(Off, &mut visitor).walk_validated(validated),
         Ok(()),
         "walk succeeds cleanly"
     );
@@ -185,7 +211,7 @@ fn preorder_walk_succeeds_with_balanced_events_and_interest_filtering() {
         skip_on_ancestor: Some(1_u32),
     };
     assert_eq!(
-        FlatPreorderWalk::from_validated(validated, &mut skip_anc_visitor).run(),
+        factory::new(Off, &mut skip_anc_visitor).walk_validated(validated),
         Ok(()),
         "AncestorsOnly SkipSubtree walk succeeds cleanly"
     );
@@ -220,7 +246,7 @@ fn preorder_walk_fails_when_visitor_fails() {
         skip_on_ancestor: None,
     };
     assert_eq!(
-        FlatPreorderWalk::new(tree, &mut visitor).run(),
+        factory::new(Off, &mut visitor).walk(tree),
         Err(FlatWalkError::Visitor(AbortCode(1_u32))),
         "visitor error aborts walk immediately"
     );
@@ -240,6 +266,21 @@ fn idx(raw: u32) -> NodeIndex {
     }
 }
 
+fn make_node(
+    kind: Kind,
+    node_span: SourceSpan,
+    subtree_end: NodeIndex,
+    sibling_position: SiblingPosition,
+) -> FlatNode<Kind, Field> {
+    FlatNode::from(FlatNodeParts {
+        kind,
+        field: Field::None,
+        span: node_span,
+        subtree_end,
+        sibling_position,
+    })
+}
+
 #[test]
 fn preorder_walk_refuses_corrupt_trees_without_clamping() {
     let mut visitor = RecordingVisitor {
@@ -251,22 +292,21 @@ fn preorder_walk_refuses_corrupt_trees_without_clamping() {
 
     let empty: [FlatNode<Kind, Field>; 0] = [];
     assert_eq!(
-        FlatPreorderWalk::new(FlatTree::from_slice(&empty), &mut visitor).run(),
-        Err(FlatWalkError::InvalidTree(TreeInvariantError::EmptyTree)),
+        factory::new(Off, &mut visitor).walk(FlatTree::from(empty.as_slice())),
+        Err(FlatWalkError::InvalidTree(InvariantError::EmptyTree)),
         "empty tree must fail loudly instead of returning Ok(())"
     );
 
-    let bad_root_end = [FlatNode::new(
+    let bad_root_end = [make_node(
         Kind::Root,
-        Field::None,
         span(0_u32, 1_u32),
         idx(5_u32),
         SiblingPosition::Only,
     )];
     assert_eq!(
-        FlatPreorderWalk::new(FlatTree::from_slice(&bad_root_end), &mut visitor).run(),
+        factory::new(Off, &mut visitor).walk(FlatTree::from(bad_root_end.as_slice())),
         Err(FlatWalkError::InvalidTree(
-            TreeInvariantError::RootSubtreeMismatch {
+            InvariantError::RootSubtreeMismatch {
                 expected_end: 1_u32,
                 actual_end: 5_u32,
             }
@@ -274,17 +314,18 @@ fn preorder_walk_refuses_corrupt_trees_without_clamping() {
         "out-of-bounds root subtree_end must fail loudly instead of clamping"
     );
 
-    let root_sibling = [FlatNode::new(
+    let root_sibling = [make_node(
         Kind::Root,
-        Field::None,
         span(0_u32, 1_u32),
         idx(1_u32),
         SiblingPosition::First,
     )];
     assert_eq!(
-        FlatPreorderWalk::new(FlatTree::from_slice(&root_sibling), &mut visitor).run(),
+        factory::new(Off, &mut visitor).walk(FlatTree::from(root_sibling.as_slice())),
         Err(FlatWalkError::InvalidTree(
-            TreeInvariantError::RootHasSiblings { position: "first" }
+            InvariantError::RootHasSiblings {
+                position: SiblingPosition::First,
+            }
         )),
         "root claiming siblings must fail loudly"
     );
@@ -300,25 +341,23 @@ fn preorder_walk_refuses_corrupt_child_subtrees_without_clamping() {
     };
 
     let self_cycle = [
-        FlatNode::new(
+        make_node(
             Kind::Root,
-            Field::None,
             span(0_u32, 2_u32),
             idx(2_u32),
             SiblingPosition::Only,
         ),
-        FlatNode::new(
+        make_node(
             Kind::Leaf,
-            Field::None,
             span(0_u32, 1_u32),
             idx(1_u32),
             SiblingPosition::Only,
         ),
     ];
     assert_eq!(
-        FlatPreorderWalk::new(FlatTree::from_slice(&self_cycle), &mut visitor).run(),
+        factory::new(Off, &mut visitor).walk(FlatTree::from(self_cycle.as_slice())),
         Err(FlatWalkError::InvalidTree(
-            TreeInvariantError::InvalidSubtreeEnd {
+            InvariantError::InvalidSubtreeEnd {
                 index: 1_u32,
                 subtree_end: 1_u32,
                 node_count: 2_usize,
@@ -328,25 +367,23 @@ fn preorder_walk_refuses_corrupt_child_subtrees_without_clamping() {
     );
 
     let child_oob_end = [
-        FlatNode::new(
+        make_node(
             Kind::Root,
-            Field::None,
             span(0_u32, 2_u32),
             idx(2_u32),
             SiblingPosition::Only,
         ),
-        FlatNode::new(
+        make_node(
             Kind::Leaf,
-            Field::None,
             span(0_u32, 1_u32),
             idx(9_u32),
             SiblingPosition::Only,
         ),
     ];
     assert_eq!(
-        FlatPreorderWalk::new(FlatTree::from_slice(&child_oob_end), &mut visitor).run(),
+        factory::new(Off, &mut visitor).walk(FlatTree::from(child_oob_end.as_slice())),
         Err(FlatWalkError::InvalidTree(
-            TreeInvariantError::InvalidSubtreeEnd {
+            InvariantError::InvalidSubtreeEnd {
                 index: 1_u32,
                 subtree_end: 9_u32,
                 node_count: 2_usize,
@@ -365,43 +402,36 @@ fn preorder_walk_refuses_child_escaping_descend_only_parent() {
         skip_on_ancestor: None,
     };
     let escapes_descend_only_parent = [
-        FlatNode::new(
+        make_node(
             Kind::Root,
-            Field::None,
             span(0_u32, 3_u32),
             idx(4_u32),
             SiblingPosition::Only,
         ),
-        FlatNode::new(
+        make_node(
             Kind::Transparent,
-            Field::None,
             span(0_u32, 2_u32),
             idx(3_u32),
             SiblingPosition::First,
         ),
-        FlatNode::new(
+        make_node(
             Kind::Leaf,
-            Field::None,
             span(0_u32, 1_u32),
             idx(4_u32),
             SiblingPosition::Only,
         ),
-        FlatNode::new(
+        make_node(
             Kind::Leaf,
-            Field::None,
             span(2_u32, 3_u32),
             idx(4_u32),
             SiblingPosition::Last,
         ),
     ];
     assert_eq!(
-        FlatPreorderWalk::new(
-            FlatTree::from_slice(&escapes_descend_only_parent),
-            &mut visitor
-        )
-        .run(),
+        factory::new(Off, &mut visitor)
+            .walk(FlatTree::from(escapes_descend_only_parent.as_slice())),
         Err(FlatWalkError::InvalidTree(
-            TreeInvariantError::ChildEscapesParentSubtree {
+            InvariantError::ChildEscapesParentSubtree {
                 parent: 1_u32,
                 child: 2_u32,
                 parent_end: 3_u32,
@@ -411,9 +441,34 @@ fn preorder_walk_refuses_child_escaping_descend_only_parent() {
         "child escaping DescendOnly parent subtree_end must fail loudly"
     );
 
-    let err_display: FlatWalkError<u32> = FlatWalkError::from(TreeInvariantError::EmptyTree);
-    assert!(
-        !err_display.to_string().is_empty(),
+    let err_display: FlatWalkError<u32> = FlatWalkError::from(InvariantError::EmptyTree);
+    assert_ne!(
+        err_display.to_string(),
+        "",
         "FlatWalkError Display formats cleanly"
     );
+}
+
+/// Shared contract check exercised against every `WalkServicePort` implementation.
+fn check(service: &mut impl WalkServicePort<Kind, Field, Error = AbortCode>) {
+    let (builder, _) = build_mixed_tree().expect("mixed tree");
+    let source = ParserSource::from("0123456");
+    let tree = builder.finish().expect("finish");
+    let validated = tree.validate(source).expect("validate");
+    service.walk(tree).expect("walk");
+    service.walk_validated(validated).expect("walk_validated");
+}
+
+#[test]
+fn walk_service_satisfies_contract() {
+    let mut visitor = RecordingVisitor {
+        events: Vec::new(),
+        abort_on: None,
+        skip_on_enter: None,
+        skip_on_ancestor: None,
+    };
+    let mut service = factory::new(Off, &mut visitor);
+    check(&mut service);
+    drop(service);
+    assert_ne!(visitor.events, []);
 }

@@ -1,4 +1,4 @@
-//! Lazy per-file Elixir lexical scope action pass over `&[FlatNode<ElixirNodeKind, ElixirField>]`.
+//! Lazy per-file Elixir lexical scope action pass over `&[FlatNode<NodeKind, Field>]`.
 
 use super::super::constants::{
     KERNEL_EXPORTS, KW_ALIAS, KW_CASE, KW_COND, KW_DEF, KW_DEFGUARD, KW_DEFGUARDP, KW_DEFIMPL,
@@ -16,13 +16,13 @@ use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_language::Flag;
 use ryo_language::walk::concepts::lexical_scope::schema::BuiltinStatus;
 use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
-use ryo_parser::FlatNode;
-use ryo_parser_elixir::{ElixirField, ElixirNodeKind, ElixirOperator};
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_elixir::{Field, NodeKind, Operator};
 
 /// Collect pure Elixir lexical-scope actions for `nodes` in single-worklist O(N) traversal.
 pub(in super::super) fn collect_scope_actions<'ast>(
-    nodes: &'ast [FlatNode<ElixirNodeKind, ElixirField>],
-    operators: &'ast [ElixirOperator],
+    nodes: &'ast [FlatNode<NodeKind, Field>],
+    operators: &'ast [Operator],
     source: ExSourceText<'ast>,
 ) -> Vec<ExScopeAction<'ast>> {
     let root = ExNode(0_u32);
@@ -46,7 +46,7 @@ pub(in super::super) fn collect_scope_actions<'ast>(
 ///
 /// Uses a single flat preorder `subtree_end` descent in O(depth + sibling-skips).
 pub(in super::super) fn push_ancestors(
-    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     target: ExNode,
     ancestors: &mut Vec<ExNode>,
 ) {
@@ -163,7 +163,7 @@ impl ExScopePass<'_> {
             return;
         };
         match flat.kind() {
-            ElixirNodeKind::Identifier => {
+            NodeKind::Identifier => {
                 let name = schemas::flat_text(flat, self.source);
                 if !name.is_empty() && name != WILDCARD_IDENT {
                     let span = schemas::flat_span(flat);
@@ -174,15 +174,15 @@ impl ExScopePass<'_> {
                     self.declare(EX_VAR_NS, ExSlice(name), span, anchor, category);
                 }
             }
-            ElixirNodeKind::UnaryOperator => {
+            NodeKind::UnaryOperator => {
                 self.step_unary_pattern(node, anchor_mode, category);
             }
-            ElixirNodeKind::BinaryOperator => {
+            NodeKind::BinaryOperator => {
                 self.step_binary_pattern(node, anchor_mode, category);
             }
-            ElixirNodeKind::Pair => {
+            NodeKind::Pair => {
                 if let NodeSlot::Present(val) =
-                    schemas::child_by_field(self.nodes, node, ElixirField::Value)
+                    schemas::child_by_field(self.nodes, node, Field::Value)
                 {
                     self.work.push(ExWorkStep::Pattern {
                         node: val,
@@ -191,46 +191,46 @@ impl ExScopePass<'_> {
                     });
                 }
             }
-            ElixirNodeKind::Struct
-            | ElixirNodeKind::Alias
-            | ElixirNodeKind::Atom
-            | ElixirNodeKind::Integer
-            | ElixirNodeKind::Float
-            | ElixirNodeKind::Char
-            | ElixirNodeKind::Boolean
-            | ElixirNodeKind::Nil
-            | ElixirNodeKind::String
-            | ElixirNodeKind::Charlist
-            | ElixirNodeKind::Sigil
-            | ElixirNodeKind::Dot
-            | ElixirNodeKind::Call => {}
-            ElixirNodeKind::Source
-            | ElixirNodeKind::AccessCall
-            | ElixirNodeKind::AfterBlock
-            | ElixirNodeKind::AnonymousFunction
-            | ElixirNodeKind::Arguments
-            | ElixirNodeKind::Bitstring
-            | ElixirNodeKind::Block
-            | ElixirNodeKind::Body
-            | ElixirNodeKind::CatchBlock
-            | ElixirNodeKind::DoBlock
-            | ElixirNodeKind::ElseBlock
-            | ElixirNodeKind::EscapeSequence
-            | ElixirNodeKind::Interpolation
-            | ElixirNodeKind::Keyword
-            | ElixirNodeKind::Keywords
-            | ElixirNodeKind::List
-            | ElixirNodeKind::Map
-            | ElixirNodeKind::MapContent
-            | ElixirNodeKind::OperatorIdentifier
-            | ElixirNodeKind::QuotedAtom
-            | ElixirNodeKind::QuotedContent
-            | ElixirNodeKind::QuotedKeyword
-            | ElixirNodeKind::RescueBlock
-            | ElixirNodeKind::SigilModifiers
-            | ElixirNodeKind::SigilName
-            | ElixirNodeKind::StabClause
-            | ElixirNodeKind::Tuple => {
+            NodeKind::Struct
+            | NodeKind::Alias
+            | NodeKind::Atom
+            | NodeKind::Integer
+            | NodeKind::Float
+            | NodeKind::Char
+            | NodeKind::Boolean
+            | NodeKind::Nil
+            | NodeKind::String
+            | NodeKind::Charlist
+            | NodeKind::Sigil
+            | NodeKind::Dot
+            | NodeKind::Call => {}
+            NodeKind::Source
+            | NodeKind::AccessCall
+            | NodeKind::AfterBlock
+            | NodeKind::AnonymousFunction
+            | NodeKind::Arguments
+            | NodeKind::Bitstring
+            | NodeKind::Block
+            | NodeKind::Body
+            | NodeKind::CatchBlock
+            | NodeKind::DoBlock
+            | NodeKind::ElseBlock
+            | NodeKind::EscapeSequence
+            | NodeKind::Interpolation
+            | NodeKind::Keyword
+            | NodeKind::Keywords
+            | NodeKind::List
+            | NodeKind::Map
+            | NodeKind::MapContent
+            | NodeKind::OperatorIdentifier
+            | NodeKind::QuotedAtom
+            | NodeKind::QuotedContent
+            | NodeKind::QuotedKeyword
+            | NodeKind::RescueBlock
+            | NodeKind::SigilModifiers
+            | NodeKind::SigilName
+            | NodeKind::StabClause
+            | NodeKind::Tuple => {
                 self.push_children(
                     node,
                     SiblingDispatch::Pattern {
@@ -250,19 +250,19 @@ impl ExScopePass<'_> {
         category: ExBindingCategory,
     ) {
         let op = schemas::node_op(self.operators, node);
-        if op == ElixirOperator::Caret {
+        if op == Operator::Caret {
             if let NodeSlot::Present(operand) =
-                schemas::child_by_field(self.nodes, node, ElixirField::Operand)
+                schemas::child_by_field(self.nodes, node, Field::Operand)
             {
                 self.work.push(ExWorkStep::Visit(operand));
             }
             return;
         }
-        if op == ElixirOperator::At {
+        if op == Operator::At {
             return;
         }
         if let NodeSlot::Present(operand) =
-            schemas::child_by_field(self.nodes, node, ElixirField::Operand)
+            schemas::child_by_field(self.nodes, node, Field::Operand)
         {
             self.work.push(ExWorkStep::Pattern {
                 node: operand,
@@ -280,9 +280,8 @@ impl ExScopePass<'_> {
         category: ExBindingCategory,
     ) {
         let op = schemas::node_op(self.operators, node);
-        if op == ElixirOperator::Default {
-            if let NodeSlot::Present(left) =
-                schemas::child_by_field(self.nodes, node, ElixirField::Left)
+        if op == Operator::Default {
+            if let NodeSlot::Present(left) = schemas::child_by_field(self.nodes, node, Field::Left)
             {
                 self.work.push(ExWorkStep::Pattern {
                     node: left,
@@ -291,15 +290,14 @@ impl ExScopePass<'_> {
                 });
             }
             if let NodeSlot::Present(right) =
-                schemas::child_by_field(self.nodes, node, ElixirField::Right)
+                schemas::child_by_field(self.nodes, node, Field::Right)
             {
                 self.work.push(ExWorkStep::Visit(right));
             }
             return;
         }
-        if matches!(op, ElixirOperator::DoubleColon | ElixirOperator::In) {
-            if let NodeSlot::Present(left) =
-                schemas::child_by_field(self.nodes, node, ElixirField::Left)
+        if matches!(op, Operator::DoubleColon | Operator::In) {
+            if let NodeSlot::Present(left) = schemas::child_by_field(self.nodes, node, Field::Left)
             {
                 self.work.push(ExWorkStep::Pattern {
                     node: left,
@@ -309,18 +307,14 @@ impl ExScopePass<'_> {
             }
             return;
         }
-        if let NodeSlot::Present(right) =
-            schemas::child_by_field(self.nodes, node, ElixirField::Right)
-        {
+        if let NodeSlot::Present(right) = schemas::child_by_field(self.nodes, node, Field::Right) {
             self.work.push(ExWorkStep::Pattern {
                 node: right,
                 anchor_mode,
                 category,
             });
         }
-        if let NodeSlot::Present(left) =
-            schemas::child_by_field(self.nodes, node, ElixirField::Left)
-        {
+        if let NodeSlot::Present(left) = schemas::child_by_field(self.nodes, node, Field::Left) {
             self.work.push(ExWorkStep::Pattern {
                 node: left,
                 anchor_mode,
@@ -335,16 +329,16 @@ impl ExScopePass<'_> {
             return;
         };
         match flat.kind() {
-            ElixirNodeKind::Call => self.step_call(node),
-            ElixirNodeKind::AnonymousFunction => {
+            NodeKind::Call => self.step_call(node),
+            NodeKind::AnonymousFunction => {
                 self.push_children(node, SiblingDispatch::AnonFn);
             }
-            ElixirNodeKind::BinaryOperator if self.step_binary_operator(node) == Flag::Raised => {}
-            ElixirNodeKind::Dot => {
+            NodeKind::BinaryOperator if self.step_binary_operator(node) == Flag::Raised => {}
+            NodeKind::Dot => {
                 self.push_children(node, SiblingDispatch::Dot);
             }
-            ElixirNodeKind::Identifier => self.record_read(node),
-            ElixirNodeKind::Alias => {
+            NodeKind::Identifier => self.record_read(node),
+            NodeKind::Alias => {
                 let span = schemas::flat_span(flat);
                 let name = schemas::flat_text(flat, self.source);
                 let first = name.split('.').next().unwrap_or(name).trim();
@@ -356,45 +350,45 @@ impl ExScopePass<'_> {
                     builtin: BuiltinStatus::User,
                 });
             }
-            ElixirNodeKind::Integer
-            | ElixirNodeKind::Float
-            | ElixirNodeKind::Char
-            | ElixirNodeKind::Boolean
-            | ElixirNodeKind::Nil
-            | ElixirNodeKind::Atom
-            | ElixirNodeKind::Keyword
-            | ElixirNodeKind::QuotedContent
-            | ElixirNodeKind::EscapeSequence
-            | ElixirNodeKind::SigilName
-            | ElixirNodeKind::SigilModifiers
-            | ElixirNodeKind::OperatorIdentifier => {}
-            ElixirNodeKind::Source
-            | ElixirNodeKind::AccessCall
-            | ElixirNodeKind::AfterBlock
-            | ElixirNodeKind::Arguments
-            | ElixirNodeKind::BinaryOperator
-            | ElixirNodeKind::Bitstring
-            | ElixirNodeKind::Block
-            | ElixirNodeKind::Body
-            | ElixirNodeKind::CatchBlock
-            | ElixirNodeKind::Charlist
-            | ElixirNodeKind::DoBlock
-            | ElixirNodeKind::ElseBlock
-            | ElixirNodeKind::Interpolation
-            | ElixirNodeKind::Keywords
-            | ElixirNodeKind::List
-            | ElixirNodeKind::Map
-            | ElixirNodeKind::MapContent
-            | ElixirNodeKind::Pair
-            | ElixirNodeKind::QuotedAtom
-            | ElixirNodeKind::QuotedKeyword
-            | ElixirNodeKind::RescueBlock
-            | ElixirNodeKind::Sigil
-            | ElixirNodeKind::StabClause
-            | ElixirNodeKind::String
-            | ElixirNodeKind::Struct
-            | ElixirNodeKind::Tuple
-            | ElixirNodeKind::UnaryOperator => {
+            NodeKind::Integer
+            | NodeKind::Float
+            | NodeKind::Char
+            | NodeKind::Boolean
+            | NodeKind::Nil
+            | NodeKind::Atom
+            | NodeKind::Keyword
+            | NodeKind::QuotedContent
+            | NodeKind::EscapeSequence
+            | NodeKind::SigilName
+            | NodeKind::SigilModifiers
+            | NodeKind::OperatorIdentifier => {}
+            NodeKind::Source
+            | NodeKind::AccessCall
+            | NodeKind::AfterBlock
+            | NodeKind::Arguments
+            | NodeKind::BinaryOperator
+            | NodeKind::Bitstring
+            | NodeKind::Block
+            | NodeKind::Body
+            | NodeKind::CatchBlock
+            | NodeKind::Charlist
+            | NodeKind::DoBlock
+            | NodeKind::ElseBlock
+            | NodeKind::Interpolation
+            | NodeKind::Keywords
+            | NodeKind::List
+            | NodeKind::Map
+            | NodeKind::MapContent
+            | NodeKind::Pair
+            | NodeKind::QuotedAtom
+            | NodeKind::QuotedKeyword
+            | NodeKind::RescueBlock
+            | NodeKind::Sigil
+            | NodeKind::StabClause
+            | NodeKind::String
+            | NodeKind::Struct
+            | NodeKind::Tuple
+            | NodeKind::UnaryOperator => {
                 self.push_children(node, SiblingDispatch::Visit);
             }
         }
@@ -402,21 +396,17 @@ impl ExScopePass<'_> {
 
     /// Handle `=` match expressions: evaluate RHS first, then declare LHS pattern bindings.
     fn step_binary_operator(&mut self, node: ExNode) -> Flag {
-        if schemas::node_op(self.operators, node) != ElixirOperator::Match {
+        if schemas::node_op(self.operators, node) != Operator::Match {
             return Flag::Lowered;
         }
-        if let NodeSlot::Present(left) =
-            schemas::child_by_field(self.nodes, node, ElixirField::Left)
-        {
+        if let NodeSlot::Present(left) = schemas::child_by_field(self.nodes, node, Field::Left) {
             self.work.push(ExWorkStep::Pattern {
                 node: left,
                 anchor_mode: ExPatternAnchor::Enclosing(node),
                 category: ExBindingCategory::Variable,
             });
         }
-        if let NodeSlot::Present(right) =
-            schemas::child_by_field(self.nodes, node, ElixirField::Right)
-        {
+        if let NodeSlot::Present(right) = schemas::child_by_field(self.nodes, node, Field::Right) {
             self.work.push(ExWorkStep::Visit(right));
         }
         Flag::Raised
@@ -424,8 +414,7 @@ impl ExScopePass<'_> {
 
     /// Enqueue an Elixir `Call` expression, delegating special forms to `bindings_forms`.
     fn step_call(&mut self, node: ExNode) {
-        let NodeSlot::Present(target) =
-            schemas::child_by_field(self.nodes, node, ElixirField::Target)
+        let NodeSlot::Present(target) = schemas::child_by_field(self.nodes, node, Field::Target)
         else {
             self.push_children(node, SiblingDispatch::Visit);
             return;
@@ -434,7 +423,7 @@ impl ExScopePass<'_> {
             self.push_children(node, SiblingDispatch::Visit);
             return;
         };
-        if tflat.kind() != ElixirNodeKind::Identifier {
+        if tflat.kind() != NodeKind::Identifier {
             self.push_children(node, SiblingDispatch::Visit);
             return;
         }

@@ -1,6 +1,0 @@
-match a: "element" {
-    attribute: href: attribute where href.static_name = "href" and href.string_decoded matches "^tel:",
-    contains t: token "characters" where t.capture = "([ -])"
-} where a.static_name = "a"
-    and a.qualified_name = "html:a";
-emit t suppress comments("tel-non-breaking") from "html/html-validate/html-validate-directives";

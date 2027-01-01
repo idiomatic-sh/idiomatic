@@ -22,8 +22,8 @@ use ryo_plan::pattern_plan::types::{
     MatchElement, MatchExtent, MatchPlan, Navigation, Seal, StructuralEdge, StructuralFactValue,
     StructuralMatch, StructuralTest,
 };
-use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
+use ryo_relations::description::types::WordText;
+use ryo_relations::table::types::Count;
 use std::cell::Cell;
 
 fn multi_parent_provider() -> FixtureProvider {

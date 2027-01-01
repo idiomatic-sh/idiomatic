@@ -19,7 +19,7 @@ use crate::direct_match::concepts::screen_ir::schema::{
 };
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::CompiledClause;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_language::{Count, Flag};
 use ryo_relations::description::types::EscapeIntroducers;
 use std::cmp::Ordering;
@@ -540,7 +540,7 @@ pub(super) fn compact_all_screened(
     }
     let mut state = CompactScreenState {
         kept_needles: Vec::with_capacity(raw_needles.len()),
-        kept_lazy: FxHashSet::default(),
+        kept_lazy: FxHashSet::with_hasher(FxBuildHasher),
         remap: vec![ScreenRemap::Unmapped; raw_needles.len()],
     };
     for (cidx, clause) in clauses.iter_mut().enumerate() {
@@ -580,7 +580,7 @@ pub(super) fn compact_unscreened(
     }
     let mut state = CompactScreenState {
         kept_needles: Vec::with_capacity(raw_needles.len()),
-        kept_lazy: FxHashSet::default(),
+        kept_lazy: FxHashSet::with_hasher(FxBuildHasher),
         remap: vec![ScreenRemap::Unmapped; raw_needles.len()],
     };
     for clause in clauses.iter_mut() {

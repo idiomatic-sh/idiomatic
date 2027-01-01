@@ -15,7 +15,7 @@ use crate::direct_match::concepts::compiler_trie::constants::{
 };
 use crate::direct_match::concepts::compiler_trie::schema::{
     BinarySplitOp, BuildCtx, Entry, EntryShapeView, ExactTextPick, SplitBranch, SplitPlan,
-    TextGroupSpan, TextKeyEntry, TextSplitPlan,
+    TextGroupSpan, TextKeyEntry, TextSplitPlan, TriePackInputs,
 };
 use crate::direct_match::concepts::compiler_trie::types::{
     AtomBitLookup, AtomQuery, EntrySpan, FactZeroPick, FactZeroSpec, FieldPick, KeyByteSlice,
@@ -26,7 +26,7 @@ use crate::direct_match::concepts::program_ir::constants::MAX_VM_REGS;
 use crate::direct_match::concepts::program_ir::schema::CompiledShape;
 use crate::direct_match::concepts::vm_ir::schema::{CompiledFactConst, TRIE_EMPTY, TrieId};
 use crate::direct_match::concepts::vm_trie::schema::TextTrie;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::walk::concepts::syntax_tree::schema::SemanticEdge;
 use ryo_language::{Count, FieldCode, Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::Comparison;
@@ -107,7 +107,7 @@ pub(super) fn push_text_key_entries<'a>(
 
 /// Group a sorted slice of `TextKeyEntry` items into contiguous spans by exact word.
 fn group_sorted_text_entries<'a>(flat: &[TextKeyEntry<'a>]) -> Vec<TextGroupSpan<'a>> {
-    let mut groups = Vec::with_capacity(flat.len());
+    let mut groups = Vec::with_capacity(flat.len().min(8));
     let mut cur_start = 0_usize;
     let Some(first) = flat.first() else {
         return groups;
@@ -143,16 +143,19 @@ pub(super) fn plan_text_split<'a>(
     kind: SplitKind,
 ) -> SplitPlan<'a> {
     let used_bit = split_used_bit(kind);
-    if (ctx.used_mask.0 & used_bit.0) != 0
-        || !entries
-            .iter()
-            .any(|entry| !matches!(extract_entry_exact_set(kind, entry), ExactTextPick::Absent))
-    {
+    if (ctx.used_mask.0 & used_bit.0) != 0 {
         return SplitPlan::Leaf;
     }
-    let mut flat = Vec::with_capacity(entries.len());
-    let mut wildcard = Vec::with_capacity(entries.len());
-    let mut branch_cids = Vec::with_capacity(entries.len());
+    let matched_count = entries
+        .iter()
+        .filter(|entry| !matches!(extract_entry_exact_set(kind, entry), ExactTextPick::Absent))
+        .count();
+    if matched_count == 0 {
+        return SplitPlan::Leaf;
+    }
+    let mut flat = Vec::with_capacity(matched_count);
+    let mut wildcard = Vec::with_capacity(entries.len() - matched_count);
+    let mut branch_cids = Vec::with_capacity(matched_count);
     for &entry in entries {
         match extract_entry_exact_set(kind, &entry) {
             ExactTextPick::Atom { bit, words } => {
@@ -228,18 +231,23 @@ pub(super) fn plan_fact_zero_split<'a>(
     ctx: OwnedBuildCtx,
     spec: FactZeroSpec,
 ) -> SplitPlan<'a> {
-    if (ctx.used_mask.0 & spec.used_bit.0) != 0
-        || !entries.iter().any(|entry| {
+    if (ctx.used_mask.0 & spec.used_bit.0) != 0 {
+        return SplitPlan::Leaf;
+    }
+    let matched_count = entries
+        .iter()
+        .filter(|entry| {
             !matches!(
                 extract_entry_fact_zero(entry, spec.property),
                 FactZeroPick::Absent
             )
         })
-    {
+        .count();
+    if matched_count == 0 {
         return SplitPlan::Leaf;
     }
-    let mut matched = Vec::with_capacity(entries.len());
-    let mut wildcard = Vec::with_capacity(entries.len());
+    let mut matched = Vec::with_capacity(matched_count);
+    let mut wildcard = Vec::with_capacity(entries.len() - matched_count);
     for &entry in entries {
         match extract_entry_fact_zero(&entry, spec.property) {
             FactZeroPick::Atom(bit) => matched.push(trie_splits_drain::consume_atom(entry, bit)),
@@ -291,15 +299,18 @@ pub(super) fn plan_has_semantic_edge_split<'a>(
     edge: SemanticEdge,
     used_bit: TrieMask,
 ) -> SplitPlan<'a> {
-    if (ctx.used_mask.0 & used_bit.0) != 0
-        || !entries
-            .iter()
-            .any(|entry| entry_has_semantic_edge(entry, edge) == Flag::Raised)
-    {
+    if (ctx.used_mask.0 & used_bit.0) != 0 {
         return SplitPlan::Leaf;
     }
-    let mut matched = Vec::with_capacity(entries.len());
-    let mut wildcard = Vec::with_capacity(entries.len());
+    let matched_count = entries
+        .iter()
+        .filter(|entry| entry_has_semantic_edge(entry, edge) == Flag::Raised)
+        .count();
+    if matched_count == 0 {
+        return SplitPlan::Leaf;
+    }
+    let mut matched = Vec::with_capacity(matched_count);
+    let mut wildcard = Vec::with_capacity(entries.len() - matched_count);
     for &entry in entries {
         if entry_has_semantic_edge(&entry, edge) == Flag::Raised {
             matched.push(entry);
@@ -358,17 +369,17 @@ pub(super) fn plan_fact_cmp_span_split<'a>(
     if ctx.depth.0 != 0 || (ctx.used_mask.0 & USED_FACT_CMP_SPAN.0) != 0 {
         return SplitPlan::Leaf;
     }
-    let mut counts: FxHashMap<FactSpanCmpKey, Count> = FxHashMap::default();
+    let mut counts: FxHashMap<FactSpanCmpKey, Count> = FxHashMap::with_hasher(FxBuildHasher);
     for entry in entries {
         if let RootFactSpanCmp::Found(key) = entry.root_fact_cmp_span {
             counts.entry(broaden_span_cmp(key)).or_insert(Count(0)).0 += 1;
         }
     }
-    let Some((best_key, _)) = counts.into_iter().max_by_key(|&(_, count)| count) else {
+    let Some((best_key, best_count)) = counts.into_iter().max_by_key(|&(_, count)| count) else {
         return SplitPlan::Leaf;
     };
-    let mut matched = Vec::with_capacity(entries.len());
-    let mut wildcard = Vec::with_capacity(entries.len());
+    let mut matched = Vec::with_capacity(best_count.0);
+    let mut wildcard = Vec::with_capacity(entries.len().saturating_sub(best_count.0));
     for &entry in entries {
         if let RootFactSpanCmp::Found(key) = entry.root_fact_cmp_span
             && broaden_span_cmp(key) == best_key
@@ -478,7 +489,7 @@ pub(super) fn plan_not_in_split<'a>(
     if (ctx.used_mask.0 & used_bit.0) != 0 {
         return SplitPlan::Leaf;
     }
-    let mut counts: FxHashMap<KeyWordSlice<'a>, Count> = FxHashMap::default();
+    let mut counts: FxHashMap<KeyWordSlice<'a>, Count> = FxHashMap::with_hasher(FxBuildHasher);
     for entry in entries {
         match extract_entry_not_in(entry, kind) {
             NotInPick::Atom { words, .. } | NotInPick::AscendedParent(words) => {
@@ -487,14 +498,14 @@ pub(super) fn plan_not_in_split<'a>(
             NotInPick::Absent => {}
         }
     }
-    let Some((best_words, _)) = counts
+    let Some((best_words, best_count)) = counts
         .into_iter()
         .max_by(|(lw, lc), (rw, rc)| lc.cmp(rc).then_with(|| rw.cmp(lw)))
     else {
         return SplitPlan::Leaf;
     };
-    let mut matched = Vec::with_capacity(entries.len());
-    let mut wildcard = Vec::with_capacity(entries.len());
+    let mut matched = Vec::with_capacity(best_count.0);
+    let mut wildcard = Vec::with_capacity(entries.len().saturating_sub(best_count.0));
     for &entry in entries {
         match extract_entry_not_in(&entry, kind) {
             NotInPick::Atom { bit, words } if words == best_words => {
@@ -533,6 +544,7 @@ pub(super) fn plan_field_split_step<'a>(
     state: &mut TrieBuildState,
     entries: &[Entry<'a>],
     ctx: OwnedBuildCtx,
+    inputs: &TriePackInputs<'_>,
     used_fields: &[FieldCode],
 ) -> SplitPlan<'a> {
     if state.arena.len() >= MAX_TRIE_ARENA_NODES || usize::from(ctx.trail_len.0) >= MAX_VM_REGS {
@@ -541,15 +553,15 @@ pub(super) fn plan_field_split_step<'a>(
     let FieldPick::Field(field) = trie_splits_field::pick_best_field_for_entries(
         entries,
         used_fields,
-        ctx.max_kind,
-        ctx.node_kinds,
+        inputs.max_kind,
+        inputs.node_kinds,
         ctx.ascent,
-        &ctx.multi_valued_fields,
+        &inputs.multi_valued_fields,
     ) else {
         return SplitPlan::Leaf;
     };
     if ctx.ascent == TrieAscent::AscendedParent
-        && ctx.multi_valued_fields[field] == FieldMultiplicity::Multiple
+        && inputs.multi_valued_fields[field] == FieldMultiplicity::Multiple
     {
         return SplitPlan::Leaf;
     }
@@ -561,9 +573,9 @@ pub(super) fn plan_field_split_step<'a>(
     let build_ctx = BuildCtx {
         depth: ctx.depth,
         trail_len: ctx.trail_len,
-        max_kind: ctx.max_kind,
-        node_kinds: ctx.node_kinds,
-        multi_valued_fields: &ctx.multi_valued_fields,
+        max_kind: inputs.max_kind,
+        node_kinds: inputs.node_kinds,
+        multi_valued_fields: &inputs.multi_valued_fields,
         in_multi_field: ctx.in_multi_field,
         after_child_kind: ctx.after_child_kind,
     };

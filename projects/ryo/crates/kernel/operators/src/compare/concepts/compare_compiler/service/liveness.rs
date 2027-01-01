@@ -9,8 +9,10 @@ use super::super::types::{
     CompiledLivenessItem, DownstreamRefs, LastUse, LivenessWorkState, PlanBindingItem,
 };
 use ryo_language::Flag;
-use ryo_plan::compare_plan::types::{CompareEmitAnchor, CompareExpr, ComparePredicate};
-use ryo_table::table::types::Count;
+use ryo_plan::compare_plan::types::{
+    CompareEmitAnchor, CompareEmitWitness, CompareExpr, ComparePredicate,
+};
+use ryo_relations::table::types::Count;
 use std::collections::BTreeSet;
 
 /// Report whether `pred` references at least one outer binding index (`< limit`).
@@ -41,6 +43,10 @@ pub(super) fn has_binding_ref(pred: &ComparePredicate, limit: CompareBindingCoun
                     from_expr, to_expr, ..
                 } => {
                     stack.push(PlanBindingItem::Expr(to_expr));
+                    stack.push(PlanBindingItem::Expr(from_expr));
+                }
+                ComparePredicate::ReachableCount { from_expr, rhs, .. } => {
+                    stack.push(PlanBindingItem::Expr(rhs));
                     stack.push(PlanBindingItem::Expr(from_expr));
                 }
             },
@@ -108,6 +114,10 @@ pub(super) fn collect_pred_bindings(
                     from_expr, to_expr, ..
                 } => {
                     stack.push(PlanBindingItem::Expr(to_expr));
+                    stack.push(PlanBindingItem::Expr(from_expr));
+                }
+                ComparePredicate::ReachableCount { from_expr, rhs, .. } => {
+                    stack.push(PlanBindingItem::Expr(rhs));
                     stack.push(PlanBindingItem::Expr(from_expr));
                 }
             },
@@ -200,8 +210,18 @@ impl<'a> LivenessWorkState<'a> {
                     }
                     CompiledComparePred::Cycle(id) => {
                         if let Some(spec) = cycles.get(id.0) {
-                            self.work.push(CompiledLivenessItem::Expr(&spec.from_expr));
-                            self.work.push(CompiledLivenessItem::Expr(&spec.to_expr));
+                            match spec {
+                                CompiledCycleSpec::Cyclic {
+                                    from_expr, to_expr, ..
+                                } => {
+                                    self.work.push(CompiledLivenessItem::Expr(from_expr));
+                                    self.work.push(CompiledLivenessItem::Expr(to_expr));
+                                }
+                                CompiledCycleSpec::ReachableCount { from_expr, rhs, .. } => {
+                                    self.work.push(CompiledLivenessItem::Expr(from_expr));
+                                    self.work.push(CompiledLivenessItem::Expr(rhs));
+                                }
+                            }
                         }
                     }
                 },
@@ -255,6 +275,11 @@ pub(super) fn assign_semi_join_modes(refs: &DownstreamRefs<'_>, steps: &mut [Com
             }
         }
     }
+    if let CompareEmitWitness::WitnessColumn(col) = refs.witness
+        && let Some(slot) = state.last_use.get_mut(usize::from(col.binding))
+    {
+        *slot = LastUse::Tail;
+    }
     state.work.extend(
         refs.fields
             .iter()
@@ -270,8 +295,18 @@ pub(super) fn assign_semi_join_modes(refs: &DownstreamRefs<'_>, steps: &mut [Com
     }
     for &cyc_id in refs.top_cycles {
         if let Some(spec) = refs.cycles.get(cyc_id.0) {
-            state.work.push(CompiledLivenessItem::Expr(&spec.from_expr));
-            state.work.push(CompiledLivenessItem::Expr(&spec.to_expr));
+            match spec {
+                CompiledCycleSpec::Cyclic {
+                    from_expr, to_expr, ..
+                } => {
+                    state.work.push(CompiledLivenessItem::Expr(from_expr));
+                    state.work.push(CompiledLivenessItem::Expr(to_expr));
+                }
+                CompiledCycleSpec::ReachableCount { from_expr, rhs, .. } => {
+                    state.work.push(CompiledLivenessItem::Expr(from_expr));
+                    state.work.push(CompiledLivenessItem::Expr(rhs));
+                }
+            }
         }
     }
     state.drain(refs.subqueries, refs.cycles, LastUse::Tail);

@@ -1,1 +1,0 @@
-pattern unaryConstant = "unary-expression" { operator: op: token keyword where op.text = "void" };

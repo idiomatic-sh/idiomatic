@@ -1,2 +1,0 @@
-match n: "unary-expression" { argument: identifier, not exists has p: token punctuator where p.text = "(" } where n.op = "delete";
-emit n suppress comments("no-delete-var") from "typescript/oxlint/eslint-directives";

@@ -40,23 +40,29 @@ pub(super) const fn merge_folds(lhs: UnicodeFoldFlags, rhs: UnicodeFoldFlags) ->
     UnicodeFoldFlags { kelvin, long_s }
 }
 
+/// Zero-allocation empty word buffer constant.
+const EMPTY_WORD_BUF: FusedWordBuf = FusedWordBuf {
+    data: ByteVec(Vec::new()),
+    ends: Vec::new(),
+};
+
+/// Zero-allocation empty word run constant.
+const EMPTY_WORD_RUN: WordRun = WordRun {
+    words: EMPTY_WORD_BUF,
+    folds: UnicodeFoldFlags {
+        kelvin: Flag::Lowered,
+        long_s: Flag::Lowered,
+    },
+};
+
 /// Creates an empty word buffer without allocating.
-pub(super) fn empty_word_buf() -> FusedWordBuf {
-    FusedWordBuf {
-        data: ByteVec(Vec::default()),
-        ends: Vec::default(),
-    }
+pub(super) const fn empty_word_buf() -> FusedWordBuf {
+    EMPTY_WORD_BUF
 }
 
 /// Creates an empty word run with lowered fold flags without allocating.
-fn empty_word_run() -> WordRun {
-    WordRun {
-        words: FusedWordBuf {
-            data: ByteVec(Vec::default()),
-            ends: Vec::default(),
-        },
-        folds: lowered_folds(),
-    }
+const fn empty_word_run() -> WordRun {
+    EMPTY_WORD_RUN
 }
 
 /// Returns [`Flag::Raised`] if at least one word is present and every word is non-empty.
@@ -117,18 +123,24 @@ fn extract_ascii_ci_byte_class(cls: &ClassBytes) -> NodeExtract {
     if count == 0 || count > 4 {
         return NodeExtract::None;
     }
-    let mut data: Vec<u8> = Vec::default();
-    let mut ends: Vec<Count> = Vec::default();
+    let mut data_buf = [0_u8; 4];
+    let mut ends_buf = [Count(0); 4];
+    let mut len = 0_usize;
     for byte in 0_u8..128_u8 {
         if (lowered & (1_u128 << u32::from(byte))) != 0 {
-            data.push(byte);
-            ends.push(Count(data.len()));
+            if let Some(slot) = data_buf.get_mut(len) {
+                *slot = byte;
+            }
+            len += 1;
+            if let Some(slot) = ends_buf.get_mut(len - 1) {
+                *slot = Count(len);
+            }
         }
     }
     NodeExtract::Exact(WordRun {
         words: FusedWordBuf {
-            data: ByteVec(data),
-            ends,
+            data: ByteVec(Vec::from(&data_buf[..len])),
+            ends: Vec::from(&ends_buf[..len]),
         },
         folds: lowered_folds(),
     })
@@ -189,12 +201,20 @@ fn extract_ascii_ci_unicode_class(cls: &ClassUnicode) -> NodeExtract {
     if total == 0 || total > 8 {
         return NodeExtract::None;
     }
-    let mut data: Vec<u8> = Vec::default();
-    let mut ends: Vec<Count> = Vec::default();
+    let mut data_buf = [0_u8; 32];
+    let mut data_len = 0_usize;
+    let mut ends_buf = [Count(0); 8];
+    let mut ends_len = 0_usize;
     for byte in 0_u8..128_u8 {
         if (lowered & (1_u128 << u32::from(byte))) != 0 {
-            data.push(byte);
-            ends.push(Count(data.len()));
+            if let Some(slot) = data_buf.get_mut(data_len) {
+                *slot = byte;
+            }
+            data_len += 1;
+            if let Some(slot) = ends_buf.get_mut(ends_len) {
+                *slot = Count(data_len);
+            }
+            ends_len += 1;
         }
     }
     let mut range_idx = 0_usize;
@@ -211,9 +231,16 @@ fn extract_ascii_ci_unicode_class(cls: &ClassUnicode) -> NodeExtract {
             return NodeExtract::None;
         };
         let mut enc_buf = [0_u8; 4];
-        let enc = ch.encode_utf8(&mut enc_buf);
-        data.extend_from_slice(enc.as_bytes());
-        ends.push(Count(data.len()));
+        let enc = ch.encode_utf8(&mut enc_buf).as_bytes();
+        let next_len = data_len + enc.len();
+        if let Some(dst) = data_buf.get_mut(data_len..next_len) {
+            dst.copy_from_slice(enc);
+        }
+        data_len = next_len;
+        if let Some(slot) = ends_buf.get_mut(ends_len) {
+            *slot = Count(data_len);
+        }
+        ends_len += 1;
         let Some(&range_end) = non_ascii_ends.get(range_idx) else {
             break;
         };
@@ -228,8 +255,8 @@ fn extract_ascii_ci_unicode_class(cls: &ClassUnicode) -> NodeExtract {
     }
     NodeExtract::Exact(WordRun {
         words: FusedWordBuf {
-            data: ByteVec(data),
-            ends,
+            data: ByteVec(Vec::from(&data_buf[..data_len])),
+            ends: Vec::from(&ends_buf[..ends_len]),
         },
         folds: local_folds,
     })

@@ -1,3 +1,0 @@
-match t: token "text-span"
-    where t.capture = "(\b[^\s-]+ly-\w+\b)";
-emit t suppress comments("Google.LyHyphens") from "markdown/vale/directives";

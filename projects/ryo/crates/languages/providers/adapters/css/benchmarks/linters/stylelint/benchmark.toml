@@ -92,25 +92,6 @@ defaults = [
   "value-no-vendor-prefix",
 ]
 
-[query-modules]
-"css/stylelint/animation-shorthand-keywords" = "fragments/animation-shorthand-keywords.ryoql"
-"css/stylelint/border-longhands" = "fragments/border-longhands.ryoql"
-"css/stylelint/font-family-keywords" = "fragments/font-family-keywords.ryoql"
-"css/stylelint/font-longhands" = "fragments/font-longhands.ryoql"
-"css/stylelint/font-shorthand-keywords" = "fragments/font-shorthand-keywords.ryoql"
-"css/stylelint/known-css-properties" = "fragments/known-css-properties.ryoql"
-"css/stylelint/known-html-mathml-tags" = "fragments/known-html-mathml-tags.ryoql"
-"css/stylelint/known-svg-tags" = "fragments/known-svg-tags.ryoql"
-"css/stylelint/length-units" = "fragments/length-units.ryoql"
-"css/stylelint/list-style-type-keywords" = "fragments/list-style-type-keywords.ryoql"
-"css/stylelint/math-functions" = "fragments/math-functions.ryoql"
-"css/stylelint/page-descriptors" = "fragments/page-descriptors.ryoql"
-"css/stylelint/page-margin-descriptors" = "fragments/page-margin-descriptors.ryoql"
-"css/stylelint/position-try-descriptors" = "fragments/position-try-descriptors.ryoql"
-"css/stylelint/prefixed-system-fonts" = "fragments/prefixed-system-fonts.ryoql"
-"css/stylelint/stylelint-directives" = "fragments/stylelint-directives.ryoql"
-"css/stylelint/system-colors" = "fragments/system-colors.ryoql"
-
 [rule-applicability]
 "alpha-value-notation" = "accepted-syntax"
 "annotation-no-unknown" = "accepted-syntax"
@@ -190,3 +171,22 @@ defaults = [
 "syntax-string-no-invalid" = "accepted-syntax"
 "value-keyword-case" = "accepted-syntax"
 "value-no-vendor-prefix" = "accepted-syntax"
+
+[query-modules]
+"css/stylelint/animation-shorthand-keywords.star" = "fragments/animation-shorthand-keywords.star"
+"css/stylelint/border-longhands.star" = "fragments/border-longhands.star"
+"css/stylelint/font-family-keywords.star" = "fragments/font-family-keywords.star"
+"css/stylelint/font-longhands.star" = "fragments/font-longhands.star"
+"css/stylelint/font-shorthand-keywords.star" = "fragments/font-shorthand-keywords.star"
+"css/stylelint/known-css-properties.star" = "fragments/known-css-properties.star"
+"css/stylelint/known-html-mathml-tags.star" = "fragments/known-html-mathml-tags.star"
+"css/stylelint/known-svg-tags.star" = "fragments/known-svg-tags.star"
+"css/stylelint/length-units.star" = "fragments/length-units.star"
+"css/stylelint/list-style-type-keywords.star" = "fragments/list-style-type-keywords.star"
+"css/stylelint/math-functions.star" = "fragments/math-functions.star"
+"css/stylelint/page-descriptors.star" = "fragments/page-descriptors.star"
+"css/stylelint/page-margin-descriptors.star" = "fragments/page-margin-descriptors.star"
+"css/stylelint/position-try-descriptors.star" = "fragments/position-try-descriptors.star"
+"css/stylelint/prefixed-system-fonts.star" = "fragments/prefixed-system-fonts.star"
+"css/stylelint/stylelint-directives.star" = "fragments/stylelint-directives.star"
+"css/stylelint/system-colors.star" = "fragments/system-colors.star"

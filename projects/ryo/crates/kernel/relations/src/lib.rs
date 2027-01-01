@@ -4,3 +4,4 @@
 pub mod cells;
 pub mod description;
 pub mod factory;
+pub mod table;

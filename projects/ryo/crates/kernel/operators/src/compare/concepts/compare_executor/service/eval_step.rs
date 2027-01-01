@@ -1,6 +1,6 @@
 //! Iterative compound Stage-2 scalar expression evaluator backed by reusable scratch buffers.
 
-use super::super::super::super::errors::CompareExecError;
+use super::super::super::super::errors::ExecError;
 use super::super::super::ir::schema::CompiledCompareExpr;
 use super::super::constants::EVAL_WORK_RETAIN_CAP;
 use super::super::types::{BoundRow, EvalExprFrame, EvalOutcome, EvalScratch, EvalValStack};
@@ -12,7 +12,7 @@ pub(super) fn eval_expr_with_scratch<'e, 'a>(
     expr: &'e CompiledCompareExpr,
     rows: &[BoundRow<'a>],
     scratch: &mut EvalScratch<'e, 'a>,
-) -> Result<EvalOutcome<'a>, CompareExecError> {
+) -> Result<EvalOutcome<'a>, ExecError> {
     if matches!(
         expr,
         CompiledCompareExpr::Column(_)
@@ -61,7 +61,7 @@ pub(super) fn eval_expr_with_scratch<'e, 'a>(
 pub(super) fn eval_expr<'a>(
     expr: &CompiledCompareExpr,
     rows: &[BoundRow<'a>],
-) -> Result<EvalOutcome<'a>, CompareExecError> {
+) -> Result<EvalOutcome<'a>, ExecError> {
     if matches!(
         expr,
         CompiledCompareExpr::Column(_)

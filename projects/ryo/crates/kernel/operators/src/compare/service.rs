@@ -2,11 +2,11 @@
 
 use super::concepts::compare_compiler::interface::CompareCompilerServicePort;
 use super::concepts::compare_executor::interface::CompareExecutorServicePort;
-use super::errors::{CompareCompileError, CompareExecError};
+use super::errors::{ExecError, PlanCompileError};
 use super::interface::CompareServicePort;
 use super::schema::{
-    CompareHitList, CompareProgram, ExtractProgram, ExtractRelationHeader, ExtractedRow,
-    RelationSet, RelationSetList,
+    EvalHitList, EvalProgram, ExtractProgram, ExtractRelationHeader, ExtractedRow, RelationSet,
+    RelationSetList,
 };
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort;
 use crate::direct_match::schema::DirectProgram;
@@ -14,7 +14,7 @@ use instrumentation::{Instruments, PointName};
 use ryo_language::ProviderCapabilities;
 use ryo_language::{Flag, GrammarClosure};
 use ryo_plan::compare_plan::types::{ComparePlan, ExtractPlan};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 impl ExtractProgram {
     /// Construct an empty extraction program backed by an empty `DirectProgram`.
@@ -70,7 +70,7 @@ where
     CE: CompareExecutorServicePort,
     I: Instruments,
 {
-    fn compile(&self, plans: &[ComparePlan]) -> Result<CompareProgram, CompareCompileError> {
+    fn compile(&self, plans: &[ComparePlan]) -> Result<EvalProgram, PlanCompileError> {
         self.instruments
             .measure(PointName::from(module_path!()), || {
                 self.compare_compiler.compile_program(plans)
@@ -82,7 +82,7 @@ where
         grammar: &[GrammarClosure],
         capabilities: ProviderCapabilities,
         plan: &ExtractPlan,
-    ) -> Result<ExtractProgram, CompareCompileError> {
+    ) -> Result<ExtractProgram, PlanCompileError> {
         self.instruments
             .measure(PointName::from(module_path!()), || {
                 let prepared = self
@@ -104,9 +104,9 @@ where
 
     fn execute(
         &self,
-        program: &CompareProgram,
+        program: &EvalProgram,
         tables: &[RelationSet],
-    ) -> Result<CompareHitList, CompareExecError> {
+    ) -> Result<EvalHitList, ExecError> {
         self.instruments
             .measure(PointName::from(module_path!()), || {
                 self.compare_executor.execute_program(program, tables)
@@ -129,13 +129,13 @@ where
         &self,
         program: &ExtractProgram,
         rows: &[ExtractedRow],
-    ) -> Result<RelationSetList, CompareExecError> {
+    ) -> Result<RelationSetList, ExecError> {
         self.instruments
             .measure(PointName::from(module_path!()), || {
                 let mut counts = vec![0_usize; program.relations.len()];
                 for extracted in rows {
                     let Some(count) = counts.get_mut(extracted.relation_index) else {
-                        return Err(CompareExecError::InvalidRelationIndex);
+                        return Err(ExecError::InvalidRelationIndex);
                     };
                     *count += 1_usize;
                 }
@@ -161,10 +161,10 @@ where
                     .collect();
                 for extracted in rows {
                     let Some(table) = tables.get_mut(extracted.relation_index) else {
-                        return Err(CompareExecError::InvalidRelationIndex);
+                        return Err(ExecError::InvalidRelationIndex);
                     };
                     if extracted.row.cells.len() != table.columns.len() {
-                        return Err(CompareExecError::ColumnOutOfBounds);
+                        return Err(ExecError::ColumnOutOfBounds);
                     }
                     table
                         .rows
@@ -174,7 +174,7 @@ where
             })
     }
 
-    fn clause_count(&self, program: &CompareProgram) -> Count {
+    fn clause_count(&self, program: &EvalProgram) -> Count {
         Count(program.clauses.len())
     }
 }

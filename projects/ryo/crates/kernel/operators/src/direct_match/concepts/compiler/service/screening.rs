@@ -84,10 +84,11 @@ pub(super) fn screen_pushed_shape(
     buf: &mut ShapeScreenBuf<'_>,
 ) {
     screen_shape_local(root, capabilities, buf);
-    let mut stack: Vec<&[CompiledEdge]> = Vec::with_capacity(8);
-    if !root.edges.is_empty() {
-        stack.push(&root.edges);
+    if root.edges.is_empty() {
+        return;
     }
+    let mut stack: Vec<&[CompiledEdge]> = Vec::with_capacity(8);
+    stack.push(&root.edges);
     while let Some(edges) = stack.pop() {
         let Some((edge, rest)) = edges.split_first() else {
             continue;

@@ -1,3 +1,0 @@
-match n: token "int-number" { not exists ancestor "macro-rules" | "macro-def" | attr }
-where n.matches = "^0[0-9_]*[1-9][0-9_]*(?:[iu](?:8|16|32|64|128|size))?$";
-emit n suppress attributes("clippy::zero_prefixed_literal,clippy::complexity,clippy::all");

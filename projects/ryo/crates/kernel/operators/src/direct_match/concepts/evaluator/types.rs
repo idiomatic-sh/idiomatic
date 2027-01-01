@@ -10,7 +10,7 @@ use super::schema::{
     SharedBytes, SliceRange, StartMinEntry, TaggedContainEntry, TaggedInterval, TargetLineKey,
     TargetOrdinal, WinKey, WindowValue,
 };
-use crate::compare::schema::{CompareCell, CompiledExtractSpec};
+use crate::compare::schema::{CompiledExtractSpec, EvalCell};
 use crate::direct_match::concepts::program_ir::schema::{
     AncCountQuery, CompiledPolicy, DirectiveGroups, PartitionKey, SlotAncCount,
 };
@@ -22,8 +22,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::syntax_stream::schema::{RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeList, ScopedDirectiveList};
 use ryo_language::{ByteSpan, Flag, KindBits, Offset, SyntaxProperty};
-use ryo_plan::pattern_plan::types::{BoundPathQuery, MatchValue, PolicyScope};
-use ryo_table::table::types::Count;
+use ryo_plan::pattern_plan::types::{BoundPathQuery, MatchValue, PolicyScope, Series};
+use ryo_relations::table::types::Count;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -677,7 +677,7 @@ pub(super) struct ExtractStreamState<'s, N> {
     /// Deferred file-stream and group-window rows accumulated across chunks.
     pub(super) deferred: DeferredQueue<N>,
     /// Reusable cell accumulator for projecting Stage-1 rows.
-    pub(super) cells: Vec<CompareCell>,
+    pub(super) cells: Vec<EvalCell>,
 }
 
 /// Scope kind of one parsed comment directive for unused-directive auditing.
@@ -773,4 +773,20 @@ pub(super) enum LazyDirectiveState<'s> {
 pub(super) struct LazyDirectiveFilter<'s> {
     /// Current lazy initialization state.
     pub(super) state: LazyDirectiveState<'s>,
+}
+
+/// Discovered window series during classic integer-window classification.
+pub(super) enum ClassicWindowSeries<'a> {
+    /// No window aggregate has been encountered yet.
+    Absent,
+    /// Exactly one window aggregate series has been encountered so far.
+    Found(&'a Series),
+}
+
+/// Running maximum scalar during group-window evaluation over arbitrary expressions.
+pub(super) enum BestWinScalar {
+    /// No row has produced a scalar yet.
+    Absent,
+    /// Greatest scalar observed across processed rows so far.
+    Found(WinScalar),
 }

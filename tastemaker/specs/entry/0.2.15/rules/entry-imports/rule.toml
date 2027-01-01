@@ -1,0 +1,94 @@
+description = "An SDK `entry.rs` imports only standard libraries, instrumentation, its own crate's `public`/`domain`/`vocabulary` modules, sibling `schemas`/`connections`/`constants` (and `composition` when present), external `interface`/`types`/`errors` contracts, or PascalCase public types from a sibling 2-zone SDK resource facade — never `internal`, `adapters`, `service`, `use_case`, `factory`, `composition`, `fixtures`, or unapproved third-party crates."
+why = "Keeps every SDK entry thin and decoupled from concrete implementations while permitting clean composition across sibling 2-zone SDK crates whose public types are exported directly at `<sdk>::<resource>::<Type>` (or `<sdk>::<resource>::<namespace>::<Type>`)."
+
+query = '''
+let entry-files = select path as file from "filesystem.file" where glob_any(path, "{entry.rs,**/entry.rs}");
+let comp-files = select path as file from "filesystem.file" where glob_any(path, "{composition.rs,**/composition.rs}");
+let entry-dirs-a = capture(from=entry-files, path="file", pattern="{*dir}/entry.rs", captures=["dir"]);
+let entry-dirs-b-raw = select file from entry-files where file = "entry.rs";
+let entry-dirs-b = extend(from=entry-dirs-b-raw, values={"dir": "."});
+let entry-dirs = union(left=entry-dirs-a, right=entry-dirs-b);
+let comp-dirs-a = capture(from=comp-files, path="file", pattern="{*dir}/composition.rs", captures=["dir"]);
+let comp-dirs-b-raw = select file from comp-files where file = "composition.rs";
+let comp-dirs-b = extend(from=comp-dirs-b-raw, values={"dir": "."});
+let comp-dirs = union(left=comp-dirs-a, right=comp-dirs-b);
+let entries-with-comp = select l.file as file from entry-dirs as l join comp-dirs as r on l.dir = r.dir;
+
+let static-imps = select file, span, target from "static-import" where glob_any(file, "{entry.rs,**/entry.rs}");
+let qual-refs = select file, span, target from "reference" where glob_any(file, "{entry.rs,**/entry.rs}") and glob_any(target, "{super::*,crate::*}");
+let all-deps = union(left=static-imps, right=qual-refs);
+
+let ok-std = select file, span, target from all-deps where glob_any(target, "{std::*,core::*,alloc::*,instrumentation::*,idiomatic_instrumentation::*}");
+let ok-crate = select file, span, target from all-deps where glob_any(target, "{crate::public::*,crate::domain::*,crate::vocabulary,crate::vocabulary::*}");
+let ok-super = select file, span, target from all-deps where glob_any(target, "{super::schemas,super::schemas::*,super::connections,super::connections::*,super::constants,super::constants::*,schemas,schemas::*,connections,connections::*,constants,constants::*}");
+let ok-super-comp-cand = select file, span, target from all-deps where glob_any(target, "{super::composition,super::composition::*,composition,composition::*}");
+let ok-super-comp = select l.file as file, l.span as span, l.target as target from ok-super-comp-cand as l join entries-with-comp as r on l.file = r.file;
+
+let non-forbidden = select file, span, target from all-deps where not glob_any(target, "{*::internal,*::internal::*,*::adapters,*::adapters::*,*::adapter,*::adapter::*,*::service,*::service::*,*::use_case,*::use_case::*,*::factory,*::factory::*,*::composition,*::composition::*,*::schemas,*::schemas::*,*::fixtures,*::fixtures::*,*::connections,*::connections::*}");
+let ok-hex-role = select file, span, target from non-forbidden where glob_any(target, "{*::interface,*::interface::*,*::types,*::types::*,*::errors,*::errors::*}");
+
+let sdk-three = capture(from=non-forbidden, path="target", pattern="{pkg}::{res}::{item}", captures=["pkg", "res", "item"]);
+let ok-sdk-three-raw = select file, span, target from sdk-three where not glob_any(pkg, "{crate,super,self,*::*}") and not glob_any(res, "{*::*,internal,adapters,adapter,service,use_case,use_cases,factory,composition,schemas,schema,fixtures,connections,outbound,inbound,domain,application,concepts,collections}") and glob_any(item, "[A-Z]*") and not glob_any(item, "*::*");
+let ok-sdk-three = project(from=ok-sdk-three-raw, columns=["file", "span", "target"]);
+
+let sdk-four = capture(from=non-forbidden, path="target", pattern="{pkg}::{res}::{ns}::{item}", captures=["pkg", "res", "ns", "item"]);
+let ok-sdk-four-raw = select file, span, target from sdk-four where not glob_any(pkg, "{crate,super,self,*::*}") and not glob_any(res, "{*::*,internal,adapters,adapter,service,use_case,use_cases,factory,composition,schemas,schema,fixtures,connections,outbound,inbound,domain,application,concepts,collections}") and not glob_any(ns, "{*::*,internal,adapters,adapter,service,use_case,use_cases,factory,composition,schemas,schema,fixtures,connections,outbound,inbound,domain,application,concepts,collections}") and glob_any(item, "[A-Z]*") and not glob_any(item, "*::*");
+let ok-sdk-four = project(from=ok-sdk-four-raw, columns=["file", "span", "target"]);
+
+let ok1 = union(left=ok-std, right=ok-crate);
+let ok2 = union(left=ok1, right=ok-super);
+let ok3 = union(left=ok2, right=ok-super-comp);
+let ok4 = union(left=ok3, right=ok-hex-role);
+let ok5 = union(left=ok4, right=ok-sdk-three);
+let ok-all = union(left=ok5, right=ok-sdk-four);
+
+let refused = antijoin(left=all-deps, right=ok-all, left-on=["file", "span", "target"], right-on=["file", "span", "target"]);
+emit refused subject "file" key("span", "target");
+'''
+
+[diagnostic]
+primary = "span"
+message = "`entry.rs` imports forbidden path `{target}`"
+help = "Import only standard libraries, instrumentation, `crate::public::*`, `crate::domain::*`, sibling `schemas`/`connections`/`constants`, external `*::{interface,types,errors}::*`, or PascalCase public types from a sibling SDK facade (`<sdk>::<resource>::<Type>`)."
+
+[given]
+include = ['entry.rs', 'composition.rs']
+
+[[scenarios]]
+id = 'sibling-sdk-public-facade-and-hex-contracts-pass'
+scenario = 'An entry importing standard libraries, sibling schemas, crate::public::*, external interface/types/errors, and PascalCase sibling SDK facade types passes.'
+given.files.'composition.rs' = ''
+given.files.'entry.rs' = '''
+use super::schemas;
+use crate::public::rules::client::Client;
+use crate::public::rules::errors::Error;
+use crate::public::rules::types::Request;
+use instrumentation::Instruments;
+use sibling_sdk::query::Rule;
+use sibling_sdk::query::select::Selector;
+use demo_bindings::binding::interface::BindingServicePort;
+use std::sync::Arc;
+'''
+
+[[scenarios]]
+id = 'internal-layers-and-unapproved-crates-fail'
+scenario = 'An entry importing internal, adapters, service, use_case, factory, composition, or unapproved third-party crates fails.'
+given.files.'composition.rs' = ''
+given.files.'entry.rs' = '''
+use serde_json::json;
+use sibling_sdk::internal::query::Rule;
+use demo_core::adapters::DiskStore;
+use demo_core::service::Helper;
+use demo_core::use_case::Run;
+use demo_core::factory::new;
+use demo_core::composition::build;
+'''
+then.findings = [
+  { path = 'entry.rs', line = 1 },
+  { path = 'entry.rs', line = 2 },
+  { path = 'entry.rs', line = 3 },
+  { path = 'entry.rs', line = 4 },
+  { path = 'entry.rs', line = 5 },
+  { path = 'entry.rs', line = 6 },
+  { path = 'entry.rs', line = 7 },
+]

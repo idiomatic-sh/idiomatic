@@ -1,2 +1,0 @@
-match "except-handler" { type: b: "bool-op" };
-emit b suppress comments("PLW0711") from "python/ruff/noqa-directives";

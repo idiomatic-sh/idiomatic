@@ -1,2 +1,0 @@
-match c: command where c.static_name = "fgrep";
-emit c suppress comments("SC2197") from "bash/shellcheck/shellcheck-directives";

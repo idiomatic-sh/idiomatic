@@ -4,7 +4,7 @@ use super::super::super::constants::KF_ACTIVE;
 use super::super::super::factory;
 use super::super::super::interface::{ScreenerServicePort, ScreenerTableSessionServicePort as _};
 use super::super::super::service as screener_service;
-use super::super::super::types::{ScreenerScratch, TokenRootPlan};
+use super::super::super::types::{ScreenScratch, TokenRootPlan};
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use crate::direct_match::concepts::evaluator;
@@ -30,7 +30,7 @@ use ryo_plan::pattern_plan::types::{
     StructuralMatch, StructuralTest,
 };
 use ryo_relations::description::types::BindingRootSupport;
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::WordText;
 use std::cell::Cell;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -255,7 +255,7 @@ impl SyntaxTreeServicePort for TokenStreamTree {
 
 fn prepare_for_tree<S>(
     screener: &S,
-    scratch: &mut ScreenerScratch,
+    scratch: &mut ScreenScratch,
     tree: &TokenStreamTree,
     program: &DirectProgram,
     source: SourceBytes<'_>,

@@ -1,3 +1,0 @@
-match img: image
-    where len(img.string_decoded) > 155;
-emit img suppress comments("Google.AltTextLength") from "markdown/vale/directives";

@@ -1,11 +1,11 @@
 //! Unit tests for `DecodedService`: decoded tokens, binary64 spellings, and exactness checks.
 use super::interface::DecodedServicePort;
-use super::types::{DecodedText, FloatBits, FloatBuffer};
+use super::types::{FloatBits, FloatBuffer, Text};
 use crate::author::concepts::element_reads::types::{DecodedProperty, Elements};
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_relations::cells::types::Flag;
 use ryo_relations::description::types::PropertyId;
-use ryo_table::table::types::{NameText, Offset, Position};
+use ryo_relations::table::types::{NameText, Offset, Position};
 use std::sync::{Arc, PoisonError, RwLock};
 
 #[derive(Clone, Default)]
@@ -111,21 +111,21 @@ fn check(service: &impl DecodedServicePort) {
 
     assert_eq!(
         service.property_at(&elements, Position::from(1_u32), PropertyId::from(0_u16)),
-        DecodedText::Text(NameText::from("A")),
+        Text::Text(NameText::from("A")),
     );
     assert_eq!(
         service.decoded_at(&elements, Position::from(1_u32)),
-        DecodedText::Text(NameText::from("A")),
+        Text::Text(NameText::from("A")),
         "decoded token preserves its decoded text"
     );
     assert_eq!(
         service.decoded_at(&elements, Position::from(2_u32)),
-        DecodedText::Unrecorded,
+        Text::Unrecorded,
         "plain token has no decoded text"
     );
     assert_eq!(
         service.decoded_at(&elements, Position::from(0_u32)),
-        DecodedText::Unrecorded,
+        Text::Unrecorded,
         "node without property has no decoded text"
     );
     if let Some(byte) = elements.decoded_text.first_mut() {
@@ -133,7 +133,7 @@ fn check(service: &impl DecodedServicePort) {
     }
     assert_eq!(
         service.decoded_at(&elements, Position::from(1_u32)),
-        DecodedText::NotUtf8,
+        Text::NotUtf8,
         "corrupted non-UTF-8 decoded bytes report NotUtf8"
     );
 }

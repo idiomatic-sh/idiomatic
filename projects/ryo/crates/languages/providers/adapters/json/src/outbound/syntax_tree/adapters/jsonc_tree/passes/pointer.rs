@@ -8,8 +8,8 @@ use super::super::schemas;
 use super::super::types::{ChildPos, JsonNode, JsonText, JsonTextBuf, SourceText};
 use super::facts;
 use core::fmt::Write as _;
-use ryo_parser::FlatNode;
-use ryo_parser_json::{JsonEscapeState, JsonField, JsonNodeKind};
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_json::{EscapeState, Field, NodeKind};
 
 /// Parent index and positional child index stored lazily only when `QualifiedName` is queried.
 #[derive(Clone, Copy)]
@@ -39,7 +39,7 @@ pub(in super::super) struct ParentTable {
 
 impl ParentTable {
     /// Build the dense parent and child-index table from flat preorder `nodes` in one linear O(N) pass.
-    pub(in super::super) fn build(nodes: &[FlatNode<JsonNodeKind, JsonField>]) -> Self {
+    pub(in super::super) fn build(nodes: &[FlatNode<NodeKind, Field>]) -> Self {
         let mut slots = Vec::with_capacity(nodes.len());
         let mut stack: Vec<OpenParent> = Vec::with_capacity(PARENT_STACK_INIT_CAP);
         let mut raw_idx = 0_usize;
@@ -169,7 +169,7 @@ impl PointerScratch {
     /// Populate `self.output` with the RFC 6901 JSON Pointer for `node`.
     pub(in super::super) fn fill_pointer(
         &mut self,
-        nodes: &[FlatNode<JsonNodeKind, JsonField>],
+        nodes: &[FlatNode<NodeKind, Field>],
         parents: &ParentTable,
         node: JsonNode,
         source: SourceText<'_>,
@@ -193,20 +193,20 @@ impl PointerScratch {
                 return PointerLookup::Absent;
             };
             match parent_flat.kind() {
-                JsonNodeKind::JsonText => break,
-                JsonNodeKind::Member => {}
-                JsonNodeKind::Object => {
+                NodeKind::JsonText => break,
+                NodeKind::Member => {}
+                NodeKind::Object => {
                     self.segments
                         .push(PointerSeg::Key(JsonNode(cur.0.saturating_add(1_u32))));
                 }
-                JsonNodeKind::Array => {
+                NodeKind::Array => {
                     self.segments.push(PointerSeg::Index(slot.child_index));
                 }
-                JsonNodeKind::String
-                | JsonNodeKind::EscapedString
-                | JsonNodeKind::Number
-                | JsonNodeKind::Boolean
-                | JsonNodeKind::Null => {
+                NodeKind::String
+                | NodeKind::EscapedString
+                | NodeKind::Number
+                | NodeKind::Boolean
+                | NodeKind::Null => {
                     return PointerLookup::Absent;
                 }
             }
@@ -226,10 +226,10 @@ impl PointerScratch {
                     };
                     let inner = facts::string_inner_slice(key_flat, source);
                     match key_flat.kind().escape_state() {
-                        JsonEscapeState::Plain => {
+                        EscapeState::Plain => {
                             Self::push_rfc6901_segment(&mut self.output, inner);
                         }
-                        JsonEscapeState::Escaped => {
+                        EscapeState::Escaped => {
                             self.key_buf.0.clear();
                             if self.key_buf.0.capacity() > SCRATCH_RETAIN_BYTES {
                                 self.key_buf.0.shrink_to(SCRATCH_RETAIN_BYTES);

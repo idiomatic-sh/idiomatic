@@ -1,5 +1,0 @@
-match fn: "function-def" | "async-function-def" {
-    name: n: element identifier,
-    count(body: _) > 1
-} where fn.file matches "\.pyi$";
-emit n suppress comments("PYI048") from "python/ruff/noqa-directives";

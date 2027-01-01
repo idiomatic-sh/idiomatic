@@ -1,14 +1,14 @@
 //! Stage-2 scalar expression, comparison, regex/glob, tuple-set, and hoist compilation passes.
 
-use super::super::super::super::errors::CompareCompileError;
+use super::super::super::super::errors::PlanCompileError;
 use super::super::super::ir::schema::{
     ArityCount, CompareTextSlice, CompiledCompareComparison, CompiledCompareExpr,
     CompiledCompareMatcher, CompiledCycleSpec, CompiledSubquery, CycleId, RelationId,
     RelationLookup, RelationName, ScalarInt, SubqueryId, TextAtom, TextKey,
 };
 use super::super::types::{
-    ClauseHoist, CompileExprFrame, CycleCompileInput, ExprBuildStack, RelationCatalog,
-    TupleEncodeBuf,
+    ClauseHoist, CompileExprFrame, CycleCompileInput, ExprBuildStack, ReachableCompileInput,
+    RelationCatalog, TupleEncodeBuf,
 };
 use super::{CompareCompilerService, tuple_key};
 use crate::direct_match::concepts::vm_search::schema::CompiledTextRegex;
@@ -18,7 +18,7 @@ use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_plan::compare_plan::concepts::compare_lowerer::interface::CompareLowererServicePort;
 use ryo_plan::compare_plan::types::{CompareComparison, CompareExpr};
 use ryo_plan::pattern_plan::types::Comparison;
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::WordText;
 use std::sync::Arc;
 
 /// Intern one relation name into `catalog` and return its dense `RelationId`.
@@ -47,14 +47,14 @@ pub(super) fn register_subquery(hoist: &mut ClauseHoist<'_>, spec: CompiledSubqu
 pub(super) fn register_cycle(
     hoist: &mut ClauseHoist<'_>,
     input: CycleCompileInput<'_>,
-) -> Result<CycleId, CompareCompileError> {
+) -> Result<CycleId, PlanCompileError> {
     if matches!(input.from_expr, CompareExpr::Tuple(_))
         || matches!(input.to_expr, CompareExpr::Tuple(_))
     {
-        return Err(CompareCompileError::UnsupportedTupleConversion);
+        return Err(PlanCompileError::UnsupportedTupleConversion);
     }
     let rel_id = intern_relation(hoist.relations, input.edge_relation);
-    let spec = CompiledCycleSpec {
+    let spec = CompiledCycleSpec::Cyclic {
         edge_relation: rel_id,
         src_column: input.src_column,
         dst_column: input.dst_column,
@@ -66,58 +66,82 @@ pub(super) fn register_cycle(
     Ok(id)
 }
 
+/// Compile and register one directed-graph reachability count check on `hoist`.
+pub(super) fn register_reachable(
+    hoist: &mut ClauseHoist<'_>,
+    input: ReachableCompileInput<'_>,
+) -> Result<CycleId, PlanCompileError> {
+    if matches!(input.from_expr, CompareExpr::Tuple(_))
+        || matches!(input.rhs, CompareExpr::Tuple(_))
+    {
+        return Err(PlanCompileError::UnsupportedTupleConversion);
+    }
+    let rel_id = intern_relation(hoist.relations, input.edge_relation);
+    let spec = CompiledCycleSpec::ReachableCount {
+        edge_relation: rel_id,
+        src_column: input.src_column,
+        dst_column: input.dst_column,
+        from_expr: compile_expr(input.from_expr)?,
+        comparison: input.comparison,
+        rhs: compile_expr(input.rhs)?,
+    };
+    let id = CycleId(hoist.cycles.len());
+    hoist.cycles.push(spec);
+    Ok(id)
+}
+
 /// Compile one UTF-8 text regex pattern string into a `CompiledTextRegex`.
 fn compile_text_regex(
     pattern: CompareTextSlice<'_>,
-) -> Result<CompiledTextRegex, CompareCompileError> {
+) -> Result<CompiledTextRegex, PlanCompileError> {
     match TextRegex::new(pattern.0) {
         Ok(compiled) => Ok(CompiledTextRegex(compiled)),
-        Err(_) => Err(CompareCompileError::InvalidRegex),
+        Err(_) => Err(PlanCompileError::InvalidRegex),
     }
 }
 
 /// Compile one capture regex pattern string into a shared `CompiledTextRegex`.
 fn compile_capture_regex(
     pattern: CompareTextSlice<'_>,
-) -> Result<Arc<CompiledTextRegex>, CompareCompileError> {
+) -> Result<Arc<CompiledTextRegex>, PlanCompileError> {
     Ok(Arc::new(compile_text_regex(pattern)?))
 }
 
 impl ExprBuildStack {
     /// Apply one post-order constructor frame to the compiled expression stack.
-    fn reduce_frame(&mut self, frame: CompileExprFrame<'_>) -> Result<(), CompareCompileError> {
+    fn reduce_frame(&mut self, frame: CompileExprFrame<'_>) -> Result<(), PlanCompileError> {
         let out = &mut self.0;
         match frame {
-            CompileExprFrame::Compile(_) => return Err(CompareCompileError::InvalidRegex),
+            CompileExprFrame::Compile(_) => return Err(PlanCompileError::InvalidRegex),
             CompileExprFrame::MakeTuple(count) => {
                 let base = out
                     .len()
                     .checked_sub(count.0)
-                    .ok_or(CompareCompileError::InvalidRegex)?;
+                    .ok_or(PlanCompileError::InvalidRegex)?;
                 let items = out.split_off(base);
                 out.push(CompiledCompareExpr::Tuple(items));
             }
             CompileExprFrame::MakeConcat => {
                 let (Some(rhs), Some(lhs)) = (out.pop(), out.pop()) else {
-                    return Err(CompareCompileError::InvalidRegex);
+                    return Err(PlanCompileError::InvalidRegex);
                 };
                 out.push(CompiledCompareExpr::Concat(Box::new(lhs), Box::new(rhs)));
             }
             CompileExprFrame::MakeCapture(regex) => {
                 let Some(inner) = out.pop() else {
-                    return Err(CompareCompileError::InvalidRegex);
+                    return Err(PlanCompileError::InvalidRegex);
                 };
                 out.push(CompiledCompareExpr::Capture(Box::new(inner), regex));
             }
             CompileExprFrame::MakeLower => {
                 let Some(inner) = out.pop() else {
-                    return Err(CompareCompileError::InvalidRegex);
+                    return Err(PlanCompileError::InvalidRegex);
                 };
                 out.push(CompiledCompareExpr::Lower(Box::new(inner)));
             }
             CompileExprFrame::MakeStripPrefix(affix) => {
                 let Some(inner) = out.pop() else {
-                    return Err(CompareCompileError::InvalidRegex);
+                    return Err(PlanCompileError::InvalidRegex);
                 };
                 out.push(CompiledCompareExpr::StripPrefix(
                     Box::new(inner),
@@ -126,7 +150,7 @@ impl ExprBuildStack {
             }
             CompileExprFrame::MakeStripSuffix(affix) => {
                 let Some(inner) = out.pop() else {
-                    return Err(CompareCompileError::InvalidRegex);
+                    return Err(PlanCompileError::InvalidRegex);
                 };
                 out.push(CompiledCompareExpr::StripSuffix(
                     Box::new(inner),
@@ -135,25 +159,25 @@ impl ExprBuildStack {
             }
             CompileExprFrame::MakeCharLen => {
                 let Some(inner) = out.pop() else {
-                    return Err(CompareCompileError::InvalidRegex);
+                    return Err(PlanCompileError::InvalidRegex);
                 };
                 out.push(CompiledCompareExpr::CharLen(Box::new(inner)));
             }
             CompileExprFrame::MakeNaturalKey => {
                 let Some(inner) = out.pop() else {
-                    return Err(CompareCompileError::InvalidRegex);
+                    return Err(PlanCompileError::InvalidRegex);
                 };
                 out.push(CompiledCompareExpr::NaturalKey(Box::new(inner)));
             }
             CompileExprFrame::MakeAdd => {
                 let (Some(rhs), Some(lhs)) = (out.pop(), out.pop()) else {
-                    return Err(CompareCompileError::InvalidRegex);
+                    return Err(PlanCompileError::InvalidRegex);
                 };
                 out.push(CompiledCompareExpr::Add(Box::new(lhs), Box::new(rhs)));
             }
             CompileExprFrame::MakeSubtract => {
                 let (Some(rhs), Some(lhs)) = (out.pop(), out.pop()) else {
-                    return Err(CompareCompileError::InvalidRegex);
+                    return Err(PlanCompileError::InvalidRegex);
                 };
                 out.push(CompiledCompareExpr::Subtract(Box::new(lhs), Box::new(rhs)));
             }
@@ -163,7 +187,7 @@ impl ExprBuildStack {
 }
 
 /// Compile a planned `CompareExpr` iteratively into a `CompiledCompareExpr`.
-pub(super) fn compile_expr(expr: &CompareExpr) -> Result<CompiledCompareExpr, CompareCompileError> {
+pub(super) fn compile_expr(expr: &CompareExpr) -> Result<CompiledCompareExpr, PlanCompileError> {
     let mut work = vec![CompileExprFrame::Compile(expr)];
     let mut out = ExprBuildStack(Vec::with_capacity(4_usize));
     while let Some(frame) = work.pop() {
@@ -231,15 +255,15 @@ pub(super) fn compile_expr(expr: &CompareExpr) -> Result<CompiledCompareExpr, Co
                 work.push(CompileExprFrame::Compile(lhs));
             }
             CompareExpr::TextSet(_) | CompareExpr::NumberSet(_) | CompareExpr::TupleSet(_) => {
-                return Err(CompareCompileError::InvalidRegex);
+                return Err(PlanCompileError::InvalidRegex);
             }
         }
     }
-    out.0.pop().ok_or(CompareCompileError::InvalidRegex)
+    out.0.pop().ok_or(PlanCompileError::InvalidRegex)
 }
 
 /// Compile a `TextSet`, `NumberSet`, or `TupleSet` into a pre-indexed membership matcher.
-fn compile_membership(rhs: &CompareExpr) -> Result<CompiledCompareMatcher, CompareCompileError> {
+fn compile_membership(rhs: &CompareExpr) -> Result<CompiledCompareMatcher, PlanCompileError> {
     match rhs {
         CompareExpr::TextSet(items) => {
             let mut set = FxHashSet::with_capacity_and_hasher(items.len(), FxBuildHasher);
@@ -275,7 +299,7 @@ fn compile_membership(rhs: &CompareExpr) -> Result<CompiledCompareMatcher, Compa
         | CompareExpr::CharLen(_)
         | CompareExpr::NaturalKey(_)
         | CompareExpr::Add(..)
-        | CompareExpr::Subtract(..) => Err(CompareCompileError::InvalidRegex),
+        | CompareExpr::Subtract(..) => Err(PlanCompileError::InvalidRegex),
     }
 }
 
@@ -284,7 +308,7 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
     fn compile_glob_set(
         &self,
         globs: &[WordText],
-    ) -> Result<CompiledCompareMatcher, CompareCompileError> {
+    ) -> Result<CompiledCompareMatcher, PlanCompileError> {
         let mut pattern_src = String::with_capacity(globs.len().saturating_mul(16_usize) + 8_usize);
         pattern_src.push('(');
         pattern_src.push('?');
@@ -305,12 +329,12 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
     pub(super) fn compile_comparison(
         &self,
         comp: &CompareComparison,
-    ) -> Result<CompiledCompareComparison, CompareCompileError> {
+    ) -> Result<CompiledCompareComparison, PlanCompileError> {
         let left = compile_expr(&comp.left_expr)?;
         let matcher = match comp.operator {
             Comparison::Matches | Comparison::Excludes => {
                 let CompareExpr::Text(pattern) = &comp.right_expr else {
-                    return Err(CompareCompileError::InvalidRegex);
+                    return Err(PlanCompileError::InvalidRegex);
                 };
                 let regex = compile_text_regex(CompareTextSlice(pattern.as_ref()))?;
                 CompiledCompareMatcher::Regex(Box::new(regex))
@@ -338,7 +362,7 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
                 | CompareExpr::CharLen(_)
                 | CompareExpr::NaturalKey(_)
                 | CompareExpr::Add(..)
-                | CompareExpr::Subtract(..) => return Err(CompareCompileError::InvalidRegex),
+                | CompareExpr::Subtract(..) => return Err(PlanCompileError::InvalidRegex),
             },
             Comparison::In | Comparison::NotIn => compile_membership(&comp.right_expr)?,
             Comparison::Equal

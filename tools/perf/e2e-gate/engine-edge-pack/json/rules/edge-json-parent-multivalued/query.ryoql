@@ -1,6 +1,0 @@
-match m: member {
-    parent object {
-        has m2: member where m2.static_name = "rare_sibling_key"
-    }
-};
-emit m;

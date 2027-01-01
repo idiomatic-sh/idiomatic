@@ -1,18 +1,18 @@
 //! Iterative stack-machine state transitions for acyclic `EdgeKey::Equal` inference.
 
 use super::keys_descendant;
+use super::keys_match;
 use super::keys_summary;
-use super::scalar_domain;
 use crate::pattern_plan::concepts::lowerer_keys::types::{
     BoundedFrameIdx, DeferredSiblingEdge, DescendantKeyCtx, DirectEdgeCtx, EdgeTargetId,
-    EnclosingSeal, FramePhase, KeyFrame, KeyInferEngine, KeyInferState, KeyedNestedScope,
-    KeyedNestedSibling, PendingPost, PushFrameCtx, RootKeyTarget, SealBinding, SeenRef, ShapeId,
-    ShapeSlot, SiblingSlotNode, SlabLink, SlotPresence,
+    EnclosingSeal, FramePhase, InlineOwnerScope, KeyFrame, KeyInferEngine, KeyInferState,
+    KeyLookupRef, KeyedNestedScope, KeyedNestedSibling, PendingPost, PushFrameCtx, RootKeyTarget,
+    SealBinding, SeenRef, ShapeId, ShapeSlot, SiblingSlotNode, SlabLink, SlotPresence,
 };
 use crate::pattern_plan::types::{CaptureMode, EdgeKey, Navigation, Seal, StructuralEdge};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_relations::description::types::FieldMultiplicity;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::BTreeSet;
 
 /// Determine whether an edge carries a `KeyedNested` sibling slot into its child frame.
@@ -283,11 +283,7 @@ pub(super) fn infer_direct_edge_key(
             frame_enclosing,
             use_restricted,
         );
-    } else if matches!(edge.navigation, Navigation::Field(_) | Navigation::Child)
-        && frame_enclosing == EnclosingSeal::ExistsOnly
-        && !engine.state.conditions.is_empty()
-        && keys_summary::summary_has_user_bound(&engine.state.summary, target_id) == SeenRef::Yes
-    {
+    } else if matches!(edge.navigation, Navigation::Field(_) | Navigation::Child) {
         if let Some(&head) = top.sibling_field_heads.get(&edge.navigation) {
             engine.state.sibling_scratch.clear();
             engine.state.sibling_scratch.shrink_to(64_usize);
@@ -299,17 +295,57 @@ pub(super) fn infer_direct_edge_key(
                 engine.state.sibling_scratch.extend([node.slot]);
                 cur = node.next;
             }
-            edge.key = scalar_domain::infer_edge_key(
+            let mut inline_ctx = DescendantKeyCtx {
+                state: &mut engine.state,
                 edge,
-                engine.state.conditions,
-                &engine.state.sibling_scratch,
+            };
+            keys_match::infer_inline_join_edge_key(
+                &mut inline_ctx,
+                target_id,
+                InlineOwnerScope::SiblingScratch,
             );
+            if edge.key == EdgeKey::Unkeyed
+                && frame_enclosing == EnclosingSeal::ExistsOnly
+                && !engine.state.conditions.is_empty()
+                && keys_summary::summary_has_user_bound(&engine.state.summary, target_id)
+                    == SeenRef::Yes
+            {
+                edge.key = keys_match::infer_edge_key(
+                    edge,
+                    target_id,
+                    KeyLookupRef {
+                        summary: &engine.state.summary,
+                        cond_index: &engine.state.cond_index,
+                    },
+                    &engine.state.sibling_scratch,
+                );
+            }
         } else if multiplicity == FieldMultiplicity::Multiple && !top.multi_field_slots.is_empty() {
-            edge.key = scalar_domain::infer_edge_key(
+            let mut inline_ctx = DescendantKeyCtx {
+                state: &mut engine.state,
                 edge,
-                engine.state.conditions,
-                &top.multi_field_slots,
+            };
+            keys_match::infer_inline_join_edge_key(
+                &mut inline_ctx,
+                target_id,
+                InlineOwnerScope::Borrowed(&top.multi_field_slots),
             );
+            if edge.key == EdgeKey::Unkeyed
+                && frame_enclosing == EnclosingSeal::ExistsOnly
+                && !engine.state.conditions.is_empty()
+                && keys_summary::summary_has_user_bound(&engine.state.summary, target_id)
+                    == SeenRef::Yes
+            {
+                edge.key = keys_match::infer_edge_key(
+                    edge,
+                    target_id,
+                    KeyLookupRef {
+                        summary: &engine.state.summary,
+                        cond_index: &engine.state.cond_index,
+                    },
+                    &top.multi_field_slots,
+                );
+            }
         } else {
             // No prior multi-valued or matching field edge to key against.
         }
@@ -451,22 +487,41 @@ pub(super) fn step_sibling_phase(engine: &mut KeyInferEngine<'_, '_>) {
     };
     let target_id = deferred.target_id;
     let next_edge = deferred.edge;
-    if next_edge.key == EdgeKey::Unkeyed
-        && frame_enclosing == EnclosingSeal::ExistsOnly
-        && !engine.state.conditions.is_empty()
-        && keys_summary::summary_has_user_bound(&engine.state.summary, target_id) == SeenRef::Yes
-    {
+    if next_edge.key == EdgeKey::Unkeyed {
         let min_watermark = min_allowed_watermark(engine, target_id, next_edge);
-        if min_watermark.0 != 0 {
-            fill_restricted_owners(engine, min_watermark);
-        }
-        let allowed_owners = if min_watermark.0 == 0 {
-            &engine.state.owner_set
+        let scope = if min_watermark.0 == 0 {
+            InlineOwnerScope::AllOwners
         } else {
-            &engine.state.restricted_owners
+            fill_restricted_owners(engine, min_watermark);
+            InlineOwnerScope::Restricted
         };
-        next_edge.key =
-            scalar_domain::infer_edge_key(next_edge, engine.state.conditions, allowed_owners);
+        let mut inline_ctx = DescendantKeyCtx {
+            state: &mut engine.state,
+            edge: next_edge,
+        };
+        keys_match::infer_inline_join_edge_key(&mut inline_ctx, target_id, scope);
+        if next_edge.key == EdgeKey::Unkeyed
+            && frame_enclosing == EnclosingSeal::ExistsOnly
+            && !engine.state.conditions.is_empty()
+            && keys_summary::summary_has_user_bound(&engine.state.summary, target_id)
+                == SeenRef::Yes
+        {
+            let allowed_owners = match scope {
+                InlineOwnerScope::Restricted => &engine.state.restricted_owners,
+                InlineOwnerScope::AllOwners
+                | InlineOwnerScope::SiblingScratch
+                | InlineOwnerScope::Borrowed(_) => &engine.state.owner_set,
+            };
+            next_edge.key = keys_match::infer_edge_key(
+                next_edge,
+                target_id,
+                KeyLookupRef {
+                    summary: &engine.state.summary,
+                    cond_index: &engine.state.cond_index,
+                },
+                allowed_owners,
+            );
+        }
     }
     let key_owner = match next_edge.key {
         EdgeKey::Equal { owner, .. } => ShapeSlot::Slot(owner),

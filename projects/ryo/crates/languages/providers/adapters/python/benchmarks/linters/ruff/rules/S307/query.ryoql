@@ -1,5 +1,0 @@
-match c: call {
-    func: f: name | attribute,
-    not exists ancestor constant
-} where f.qualified_name = "builtins.eval";
-emit c suppress comments("S307", "PGH001") from "python/ruff/noqa-directives";

@@ -1,2 +1,0 @@
-match s: token semicolon;
-emit s suppress comments("Credo.Check.Readability.Semicolons") from "elixir/credo/credo-directives";

@@ -1,7 +1,0 @@
-match n: name where n.static_name = "unused_hit_var";
-emit n suppress comments("EDGE_SUPP") from "python/ruff/noqa-directives";
-
-match c: compare {
-    comparators: rhs: constant where rhs.text = "None"
-};
-emit c suppress comments("E711") from "python/ruff/noqa-directives";

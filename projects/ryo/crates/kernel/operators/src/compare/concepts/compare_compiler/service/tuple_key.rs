@@ -3,7 +3,7 @@
 use super::super::super::ir::schema::EncodedTuple;
 use super::super::constants::TUPLE_KEY_RETAIN_CAP;
 use super::super::types::TupleEncodeBuf;
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::WordText;
 
 /// Encode one fixed-arity `WordText` tuple row into a length-prefixed `EncodedTuple` using `buf`.
 pub(super) fn encode_word_row(buf: &mut TupleEncodeBuf, row: &[WordText]) -> EncodedTuple {

@@ -12,7 +12,7 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeFacts;
 
-/// Diagnostic emission counter stored in `DecisionDagScratch`.
+/// Diagnostic emission counter stored in `DagScratch`.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EmitCount(pub u64);
@@ -47,7 +47,7 @@ pub struct DagResumeHit<Node> {
 
 /// Output sinks populated by one fused decision-DAG dispatch step.
 #[derive(Debug)]
-pub struct DecisionDagOutput<'a, Node> {
+pub struct DagOutput<'a, Node> {
     /// Tail candidate clauses still requiring full structural VM matching from `pc = 0`.
     pub candidates: &'a mut Vec<ClauseId>,
     /// Prefix-proven candidates resuming in `matcher` at `resume_pc`.
@@ -58,7 +58,7 @@ pub struct DecisionDagOutput<'a, Node> {
 
 /// Reusable per-worker deduplication scratch owned outside stateless [`DecisionDagServicePort`].
 #[derive(Debug)]
-pub struct DecisionDagScratch {
+pub struct DagScratch {
     /// Monotonic generation counter incremented when fan-out requires deduplication.
     pub(super) node_gen: DedupGen,
     /// Last generation in which each clause was emitted.
@@ -73,7 +73,7 @@ pub struct DecisionDagScratch {
 
 /// Borrowed inputs for dispatching one AST node through a compiled `DispatchTrie`.
 #[derive(Debug)]
-pub struct DecisionDagInput<'a, Node> {
+pub struct DagInput<'a, Node> {
     /// Compiled pack program.
     pub program: &'a DirectProgram,
     /// Full UTF-8 source bytes for the file.
@@ -102,8 +102,8 @@ pub trait DecisionDagSessionServicePort<Node> {
     fn dispatch(
         &mut self,
         active: ActiveScreenView<'_>,
-        input: DecisionDagInput<'_, Node>,
-        out: DecisionDagOutput<'_, Node>,
+        input: DagInput<'_, Node>,
+        out: DagOutput<'_, Node>,
     ) -> Result<(), WalkError>;
 }
 
@@ -112,17 +112,17 @@ pub trait DecisionDagServicePort {
     /// Instrumentation kit retained by this dispatcher for per-session timing and measurement.
     type Kit: Instruments;
 
-    /// Per-file session borrowing `&'a Self`, `&'a mut DecisionDagScratch`, and `&'a T`.
+    /// Per-file session borrowing `&'a Self`, `&'a mut DagScratch`, and `&'a T`.
     type Session<'a, T: SyntaxTreeServicePort + 'a>: DecisionDagSessionServicePort<T::Node>
-        + From<(&'a Self, &'a mut DecisionDagScratch, &'a T)>
+        + From<(&'a Self, &'a mut DagScratch, &'a T)>
     where
         Self: 'a;
 
     /// Allocate fresh reusable per-worker trie-dispatch scratch.
-    fn new_scratch(&self) -> DecisionDagScratch;
+    fn new_scratch(&self) -> DagScratch;
 
     /// Reset per-file deduplication state in `scratch` before starting a new file walk.
-    fn reset_file(&self, scratch: &mut DecisionDagScratch, clause_count: Count);
+    fn reset_file(&self, scratch: &mut DagScratch, clause_count: Count);
 
     /// Borrow the injected instrumentation kit for per-file session construction.
     fn dag_kit(&self) -> &Self::Kit;

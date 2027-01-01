@@ -29,7 +29,7 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
 use ryo_language::{
     ByteSpan, Instruments, MeasurementCount, NameText, OutcomeName, PointName, SyntaxAcceptance,
 };
-use ryo_parser::BufferCapacity;
+use ryo_parser::tree::types::BufferCapacity;
 use ryo_parser_elixir::MAX_RETAINED_CAPACITY;
 use std::sync::Arc;
 

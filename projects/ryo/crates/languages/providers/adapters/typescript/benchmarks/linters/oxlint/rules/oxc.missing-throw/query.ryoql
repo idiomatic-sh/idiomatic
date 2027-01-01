@@ -1,3 +1,0 @@
-step cast = "ts-as-expression".expression;
-match "expression-statement" { not exists has lp: token punctuator where lp.text = "(", expression: n: "new-expression" { callee: through(cast)* e: identifier where e.text = "Error" } };
-emit n suppress comments("missing-throw") from "typescript/oxlint/eslint-directives";

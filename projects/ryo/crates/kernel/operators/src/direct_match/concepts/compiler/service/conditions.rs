@@ -1,6 +1,6 @@
 //! Condition, disjunctive `or` group, and regex-target compilation.
 
-use super::search_build;
+use super::super::types::PackRegexCache;
 use super::{classify, regex_opt};
 use crate::direct_match::concepts::compiler_shape::constants::{
     GLOB_ALT_CLOSE, GLOB_ALT_SEP, GLOB_GROUP_OPEN, GLOB_QMARK, GLOB_STAR, GLOB_STAR_STAR,
@@ -17,58 +17,130 @@ use crate::direct_match::concepts::program_ir::schema::{
     CompiledTupleSet, ConditionMeta, ConditionRegex, FactRead,
 };
 use crate::direct_match::concepts::vm_ir::schema::{CompiledRegex, FullRegexData};
-use crate::direct_match::concepts::vm_search::schema::RegexPattern;
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::{CompiledCondition, CompiledOrGroup};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_language::{Count, Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, MatchCondition, MatchElement, MatchProperty, MatchValue, OrBranches,
     Series, StructuralMatch,
 };
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::WordText;
 use std::collections::BTreeSet;
 
-/// Validates and compiles a single condition inside a disjunctive `or` branch.
-fn compile_or_cond(
-    root: &StructuralMatch,
-    cond: &MatchCondition,
-) -> Result<CompiledOrCondOut, DirectCompileError> {
-    validate_cond_regex(root, cond)?;
-    if classify::has_group_win(&cond.left) == Flag::Raised
-        || classify::has_group_win(&cond.right) == Flag::Raised
-        || matches!(cond.right, MatchValue::Path(_))
-    {
-        return Err(DirectCompileError::InvalidRegex);
-    }
-    let compiled = compile_cond(cond)?;
-    let mut needs_cfg = Flag::Lowered;
-    for read in &compiled.reads {
-        if read.property == SyntaxProperty::FlowPath
-            || classify::is_col(read.property) == Flag::Raised
-            || matches!(
-                read.property,
-                SyntaxProperty::DecorationTarget | SyntaxProperty::DecorationArguments
-            )
+impl PackRegexCache {
+    /// Validates and compiles a single condition inside a disjunctive `or` branch.
+    fn compile_or_cond(
+        &mut self,
+        root: &StructuralMatch,
+        cond: &MatchCondition,
+    ) -> Result<CompiledOrCondOut, DirectCompileError> {
+        validate_cond_regex(root, cond)?;
+        if classify::has_group_win(&cond.left) == Flag::Raised
+            || classify::has_group_win(&cond.right) == Flag::Raised
+            || matches!(cond.right, MatchValue::Path(_))
         {
             return Err(DirectCompileError::InvalidRegex);
         }
-        if classify::is_flow(read.property) == Flag::Raised {
-            needs_cfg = Flag::Raised;
+        let compiled = compile_cond(cond, self)?;
+        let mut needs_cfg = Flag::Lowered;
+        for read in &compiled.reads {
+            if read.property == SyntaxProperty::FlowPath
+                || classify::is_col(read.property) == Flag::Raised
+                || matches!(
+                    read.property,
+                    SyntaxProperty::DecorationTarget | SyntaxProperty::DecorationArguments
+                )
+            {
+                return Err(DirectCompileError::InvalidRegex);
+            }
+            if classify::is_flow(read.property) == Flag::Raised {
+                needs_cfg = Flag::Raised;
+            }
+        }
+        let file_only = classify::is_file_only(&compiled.condition);
+        Ok(CompiledOrCondOut {
+            compiled,
+            needs_cfg,
+            file_only,
+        })
+    }
+
+    /// Compiles the regex or glob matcher for `cond`, if its comparison requires one.
+    fn compile_cond_regex(
+        &mut self,
+        cond: &MatchCondition,
+    ) -> Result<ConditionRegex, DirectCompileError> {
+        if matches!(cond.comparison, Comparison::Matches | Comparison::Excludes) {
+            let MatchValue::Bytes(pat) = &cond.right else {
+                return Err(DirectCompileError::InvalidRegex);
+            };
+            Ok(ConditionRegex::Pattern(Box::new(
+                regex_opt::compile_compiled_regex(CompilerStr(pat.as_ref()), self)?,
+            )))
+        } else if matches!(cond.comparison, Comparison::Glob | Comparison::NotGlob) {
+            let pattern = match &cond.right {
+                MatchValue::Bytes(pat) => {
+                    let mut buf = CompilerString(String::with_capacity(pat.as_ref().len() * 2 + 2));
+                    push_glob(&mut buf, CompilerStr(pat.as_ref()));
+                    buf
+                }
+                MatchValue::ByteSet(pats) => {
+                    let cap: usize = pats.iter().map(|pat| pat.as_ref().len() * 2 + 4).sum();
+                    let mut buf = CompilerString(String::with_capacity(
+                        cap + GLOB_GROUP_OPEN.len() + GLOB_ALT_CLOSE.len(),
+                    ));
+                    buf.0.push_str(GLOB_GROUP_OPEN);
+                    for (idx, pat) in pats.iter().enumerate() {
+                        if idx > 0 {
+                            buf.0.push_str(GLOB_ALT_SEP);
+                        }
+                        push_glob(&mut buf, CompilerStr(pat.as_ref()));
+                    }
+                    buf.0.push_str(GLOB_ALT_CLOSE);
+                    buf
+                }
+                MatchValue::Path(_)
+                | MatchValue::Tuple(_)
+                | MatchValue::TupleSet(_)
+                | MatchValue::Number(_)
+                | MatchValue::Read(..)
+                | MatchValue::Between(..)
+                | MatchValue::LeadingGap(_)
+                | MatchValue::TrailingGap(_)
+                | MatchValue::StripPrefix(..)
+                | MatchValue::StripSuffix(..)
+                | MatchValue::Concat(..)
+                | MatchValue::Lower(_)
+                | MatchValue::NaturalKey(_)
+                | MatchValue::CharLen(_)
+                | MatchValue::CountMatches(..)
+                | MatchValue::DistinctMatches(..)
+                | MatchValue::AncestorCount(..)
+                | MatchValue::ChildCount(..)
+                | MatchValue::Maximum(_)
+                | MatchValue::DistinctCount(_)
+                | MatchValue::FirstInFile(_)
+                | MatchValue::PrevInFile(_)
+                | MatchValue::PriorCountInFile(_)
+                | MatchValue::CountInFile(_)
+                | MatchValue::Add(..)
+                | MatchValue::Subtract(..) => return Err(DirectCompileError::InvalidRegex),
+            };
+            Ok(ConditionRegex::Pattern(Box::new(
+                regex_opt::compile_compiled_regex(CompilerStr(&pattern.0), self)?,
+            )))
+        } else {
+            Ok(ConditionRegex::None)
         }
     }
-    let file_only = classify::is_file_only(&compiled.condition);
-    Ok(CompiledOrCondOut {
-        compiled,
-        needs_cfg,
-        file_only,
-    })
 }
 
 /// Compiles disjunctive `or` groups and splits file-only groups from node-level groups.
 pub(super) fn compile_or_groups(
     root: &StructuralMatch,
     groups: &[OrBranches],
+    cache: &mut PackRegexCache,
 ) -> Result<CompiledOrGroups, DirectCompileError> {
     let mut file_groups = Vec::with_capacity(groups.len());
     let mut row_groups = Vec::with_capacity(groups.len());
@@ -85,7 +157,7 @@ pub(super) fn compile_or_groups(
                     branch
                         .iter()
                         .map(|cond| {
-                            let out = compile_or_cond(root, cond)?;
+                            let out = cache.compile_or_cond(root, cond)?;
                             if out.needs_cfg == Flag::Raised {
                                 group_needs_cfg = Flag::Raised;
                             }
@@ -319,72 +391,6 @@ pub(super) fn collect_val_reads<'a>(state: &mut ValReadState<'a>, value: &'a Mat
     }
 }
 
-/// Compiles the regex or glob matcher for `cond`, if its comparison requires one.
-fn compile_cond_regex(cond: &MatchCondition) -> Result<ConditionRegex, DirectCompileError> {
-    if matches!(cond.comparison, Comparison::Matches | Comparison::Excludes) {
-        let MatchValue::Bytes(pat) = &cond.right else {
-            return Err(DirectCompileError::InvalidRegex);
-        };
-        Ok(ConditionRegex::Pattern(Box::new(
-            regex_opt::compile_compiled_regex(CompilerStr(pat.as_ref()))?,
-        )))
-    } else if matches!(cond.comparison, Comparison::Glob | Comparison::NotGlob) {
-        let pattern = match &cond.right {
-            MatchValue::Bytes(pat) => {
-                let mut buf = CompilerString(String::with_capacity(pat.as_ref().len() * 2 + 2));
-                push_glob(&mut buf, CompilerStr(pat.as_ref()));
-                buf
-            }
-            MatchValue::ByteSet(pats) => {
-                let cap: usize = pats.iter().map(|pat| pat.as_ref().len() * 2 + 4).sum();
-                let mut buf = CompilerString(String::with_capacity(
-                    cap + GLOB_GROUP_OPEN.len() + GLOB_ALT_CLOSE.len(),
-                ));
-                buf.0.push_str(GLOB_GROUP_OPEN);
-                for (idx, pat) in pats.iter().enumerate() {
-                    if idx > 0 {
-                        buf.0.push_str(GLOB_ALT_SEP);
-                    }
-                    push_glob(&mut buf, CompilerStr(pat.as_ref()));
-                }
-                buf.0.push_str(GLOB_ALT_CLOSE);
-                buf
-            }
-            MatchValue::Path(_)
-            | MatchValue::Tuple(_)
-            | MatchValue::TupleSet(_)
-            | MatchValue::Number(_)
-            | MatchValue::Read(..)
-            | MatchValue::Between(..)
-            | MatchValue::LeadingGap(_)
-            | MatchValue::TrailingGap(_)
-            | MatchValue::StripPrefix(..)
-            | MatchValue::StripSuffix(..)
-            | MatchValue::Concat(..)
-            | MatchValue::Lower(_)
-            | MatchValue::NaturalKey(_)
-            | MatchValue::CharLen(_)
-            | MatchValue::CountMatches(..)
-            | MatchValue::DistinctMatches(..)
-            | MatchValue::AncestorCount(..)
-            | MatchValue::ChildCount(..)
-            | MatchValue::Maximum(_)
-            | MatchValue::DistinctCount(_)
-            | MatchValue::FirstInFile(_)
-            | MatchValue::PrevInFile(_)
-            | MatchValue::PriorCountInFile(_)
-            | MatchValue::CountInFile(_)
-            | MatchValue::Add(..)
-            | MatchValue::Subtract(..) => return Err(DirectCompileError::InvalidRegex),
-        };
-        Ok(ConditionRegex::Pattern(Box::new(
-            regex_opt::compile_compiled_regex(CompilerStr(&pattern.0))?,
-        )))
-    } else {
-        Ok(ConditionRegex::None)
-    }
-}
-
 /// Encodes a single tuple-set row into `buf` as length-prefixed bytes and returns the encoded slice.
 pub(super) fn encode_tuple_row<'a>(
     buf: &'a mut ByteScratchBuf,
@@ -406,9 +412,12 @@ pub(super) fn encode_tuple_row<'a>(
     Ok(CompilerBytes(&buf.0))
 }
 
-/// Compiles a single `MatchCondition`, including regexes, tuple-set indexes, and fact reads.
-pub(super) fn compile_cond(cond: &MatchCondition) -> Result<CompiledCondition, DirectCompileError> {
-    let regex = compile_cond_regex(cond)?;
+/// Compiles a single `MatchCondition`, including cached regexes, tuple-set indexes, and fact reads.
+pub(super) fn compile_cond(
+    cond: &MatchCondition,
+    cache: &mut PackRegexCache,
+) -> Result<CompiledCondition, DirectCompileError> {
+    let regex = cache.compile_cond_regex(cond)?;
     let mut state = ValReadState {
         reads: BTreeSet::new(),
         op_slots: BTreeSet::new(),
@@ -430,23 +439,21 @@ pub(super) fn compile_cond(cond: &MatchCondition) -> Result<CompiledCondition, D
     let expr_regexes = state
         .expr_patterns
         .iter()
-        .map(
-            |pat| match search_build::build_byte_regex(RegexPattern(pat.0)) {
-                Ok(compiled) => Ok(CompiledRegex::Full(Box::new(FullRegexData {
-                    regex: compiled,
-                    min_len: 0,
-                    first_byte: [u64::MAX; 2],
-                    has_first_byte: Flag::Lowered,
-                }))),
-                Err(_) => Err(DirectCompileError::InvalidRegex),
-            },
-        )
+        .map(|&pat| {
+            let compiled = regex_opt::compile_raw_regex_cached(pat, cache)?;
+            Ok(CompiledRegex::Full(Box::new(FullRegexData {
+                regex: compiled,
+                min_len: 0,
+                first_byte: [u64::MAX; 2],
+                has_first_byte: Flag::Lowered,
+            })))
+        })
         .collect::<Result<Vec<_>, _>>()?
         .into_boxed_slice();
     let tuple_set = if matches!(cond.comparison, Comparison::In | Comparison::NotIn)
         && let MatchValue::TupleSet(rows) = &cond.right
     {
-        let mut set = FxHashSet::default();
+        let mut set = FxHashSet::with_hasher(FxBuildHasher);
         let mut buf = ByteScratchBuf(Vec::with_capacity(RETAIN_CAP_MEDIUM));
         for row in rows {
             let row_bytes = encode_tuple_row(&mut buf, row)?;
@@ -473,34 +480,32 @@ pub(super) fn compile_cond(cond: &MatchCondition) -> Result<CompiledCondition, D
     })
 }
 
-/// Indexes each bound capture slot in `root` to its first encountered `MatchElement` in O(V) time.
-fn collect_slot_elements(root: &StructuralMatch) -> FxHashMap<Count, MatchElement> {
-    let mut elements = FxHashMap::default();
+/// Returns [`Flag::Raised`] if capture `target_slot` first binds a `Token`, `Line`, or `File` element.
+fn slot_allows_text_regex(root: &StructuralMatch, target_slot: Count) -> Flag {
     let mut stack = vec![root];
     while let Some(cur) = stack.pop() {
-        match cur.capture {
-            CaptureMode::Project => {
-                if !elements.contains_key(&Count(0)) {
-                    elements.extend([(Count(0), cur.element)]);
-                }
-            }
-            CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => {
-                if !elements.contains_key(&slot) {
-                    elements.extend([(slot, cur.element)]);
-                }
-            }
-            CaptureMode::Local => {}
+        let matched = match cur.capture {
+            CaptureMode::Project => target_slot == Count(0),
+            CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => slot == target_slot,
+            CaptureMode::Local => false,
+        };
+        if matched {
+            return if matches!(
+                cur.element,
+                MatchElement::Token | MatchElement::Line | MatchElement::File
+            ) {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            };
         }
         stack.extend(cur.edges.iter().rev().map(|edge| &edge.target));
     }
-    elements
+    Flag::Lowered
 }
 
 /// Returns [`Flag::Raised`] if an unwrapped `val` is a permitted regex target.
-fn is_unwrapped_regex_target_allowed(
-    val: &MatchValue,
-    slot_elements: &FxHashMap<Count, MatchElement>,
-) -> Flag {
+fn is_unwrapped_regex_target_allowed(root: &StructuralMatch, val: &MatchValue) -> Flag {
     let ok = matches!(
         val,
         MatchValue::Between(..)
@@ -526,10 +531,7 @@ fn is_unwrapped_regex_target_allowed(
     ) || matches!(
         val,
         MatchValue::Read(slot, MatchProperty::Text)
-            if matches!(
-                slot_elements.get(slot),
-                Some(MatchElement::Token | MatchElement::Line | MatchElement::File)
-            )
+            if slot_allows_text_regex(root, *slot) == Flag::Raised
     );
     if ok { Flag::Raised } else { Flag::Lowered }
 }
@@ -539,9 +541,28 @@ pub(super) fn validate_cond_regex(
     root: &StructuralMatch,
     cond: &MatchCondition,
 ) -> Result<(), DirectCompileError> {
-    let slot_elements = collect_slot_elements(root);
-    let mut stack = Vec::with_capacity(8);
-    if matches!(cond.comparison, Comparison::Matches | Comparison::Excludes) {
+    let is_regex_cmp = matches!(cond.comparison, Comparison::Matches | Comparison::Excludes);
+    if !is_regex_cmp
+        && matches!(
+            (&cond.left, &cond.right),
+            (
+                MatchValue::Read(..)
+                    | MatchValue::Bytes(_)
+                    | MatchValue::ByteSet(_)
+                    | MatchValue::Number(_)
+                    | MatchValue::Path(_),
+                MatchValue::Read(..)
+                    | MatchValue::Bytes(_)
+                    | MatchValue::ByteSet(_)
+                    | MatchValue::Number(_)
+                    | MatchValue::Path(_)
+            )
+        )
+    {
+        return Ok(());
+    }
+    let mut stack = Vec::with_capacity(4);
+    if is_regex_cmp {
         stack.push(RegexCheckItem::Target(&cond.left));
     }
     stack.push(RegexCheckItem::Expr(&cond.left));
@@ -577,7 +598,7 @@ pub(super) fn validate_cond_regex(
                 | MatchValue::CountInFile(_)
                 | MatchValue::Add(..)
                 | MatchValue::Subtract(..)) => {
-                    if is_unwrapped_regex_target_allowed(other, &slot_elements) == Flag::Lowered {
+                    if is_unwrapped_regex_target_allowed(root, other) == Flag::Lowered {
                         return Err(DirectCompileError::InvalidRegex);
                     }
                 }

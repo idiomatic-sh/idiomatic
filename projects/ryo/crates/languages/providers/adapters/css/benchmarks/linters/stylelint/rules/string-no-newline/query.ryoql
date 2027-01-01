@@ -1,4 +1,0 @@
-match bad: token "bad-string-token" {
-    not exists after token "bad-string-token"
-};
-emit bad suppress comments("string-no-newline") from "css/stylelint/stylelint-directives";

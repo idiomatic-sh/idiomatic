@@ -19,7 +19,7 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
 use ryo_language::walk::concepts::lexical_scope::schema::{
-    AnchorSpan, DeclOutcome, DeclPlacement, DeclSpec, LexicalScopeId, RefSpec, SemanticAnchorQuery,
+    AnchorSpan, DeclOutcome, DeclPlacement, DeclSpec, RefSpec, ScopeId, SemanticAnchorQuery,
     SymbolResolution,
 };
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
@@ -40,10 +40,9 @@ use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, SyntaxAcceptance,
     SyntaxProperty,
 };
-use ryo_parser::{FlatNode, ParseError, ParserSource};
-use ryo_parser_elixir::{
-    ElixirCommentSpan, ElixirField, ElixirLexToken, ElixirNodeKind, ElixirOperator,
-};
+use ryo_parser::tree::errors::ParseError;
+use ryo_parser::tree::types::{FlatNode, ParserSource};
+use ryo_parser_elixir::{CommentSpan, Field, LexToken, NodeKind, Operator};
 
 /// Local tree-reader selection wired by the adapter factory.
 pub(super) trait ExTreeSession<I, F, S> {
@@ -240,18 +239,18 @@ where
     }
 }
 
-/// Read-only pure language-fact view over one validated flat preorder `&[FlatNode<ElixirNodeKind, ElixirField>]`.
+/// Read-only pure language-fact view over one validated flat preorder `&[FlatNode<NodeKind, Field>]`.
 pub(super) struct ExTreeReader<'ast, 'a, I, F, S> {
     /// Borrowed flat preorder Elixir AST nodes (guaranteed non-empty and structurally validated).
-    nodes: &'ast [FlatNode<ElixirNodeKind, ElixirField>],
+    nodes: &'ast [FlatNode<NodeKind, Field>],
     /// Borrowed 1-to-1 operator tags aligned with `nodes`.
-    operators: &'ast [ElixirOperator],
-    /// Validated root `ElixirNodeKind::Source` at index `0`.
-    root_node: FlatNode<ElixirNodeKind, ElixirField>,
+    operators: &'ast [Operator],
+    /// Validated root `NodeKind::Source` at index `0`.
+    root_node: FlatNode<NodeKind, Field>,
     /// Borrowed pre-lexed Elixir tokens in byte order.
-    tokens: &'ast [ElixirLexToken],
+    tokens: &'ast [LexToken],
     /// Borrowed full-source `#` comment spans in byte order.
-    comment_spans: &'ast [ElixirCommentSpan],
+    comment_spans: &'ast [CommentSpan],
     /// Exact lexical token-kind bitset accumulated during lexing.
     token_kinds: KindMask,
     /// Validated full UTF-8 source text.
@@ -299,7 +298,7 @@ impl<'ast, 'a, I, F, S> From<ExTreeInput<'ast, 'a, I, F>> for ExTreeReader<'ast,
 impl<S: LexicalScopeServicePort> ExBindings<S> {
     /// Replay collected pure Elixir scope actions into `self.scope` and `self.anchors`.
     fn apply_actions(&mut self, actions: &[ExScopeAction<'_>]) {
-        let mut saved_scopes: Vec<LexicalScopeId> = Vec::with_capacity(16_usize);
+        let mut saved_scopes: Vec<ScopeId> = Vec::with_capacity(16_usize);
         for action in actions {
             match *action {
                 ExScopeAction::PushScope(span) => {
@@ -363,7 +362,7 @@ where
 {
     /// Resolve an `ExNode` handle to its validated [`FlatNode`], failing loudly if invalid.
     #[inline]
-    fn flat_node(&self, node: ExNode) -> FlatNode<ElixirNodeKind, ElixirField> {
+    fn flat_node(&self, node: ExNode) -> FlatNode<NodeKind, Field> {
         let idx = schemas::u32_to_usize(node.0);
         assert!(
             idx < self.nodes.len(),
@@ -719,15 +718,16 @@ where
                 start: Offset(0_u32),
                 end: source_len,
             });
+            self.storage.parser.reset_storage();
             schemas::reset_storage(self.storage);
             return Ok(SyntaxAcceptance::Rejected);
         };
         let kit = &self.adapter.instruments;
         let summary = kit.measure(ExTreePoint::Parse.into(), || {
-            match self.storage.parser.parse(ParserSource::from(full_text)) {
-                Ok(parsed) => Ok(parsed.extra),
-                Err(err) => Err(err),
-            }
+            self.storage
+                .parser
+                .parse(ParserSource::from(full_text))
+                .map(|parsed| parsed.extra)
         });
         let summary = match summary {
             Ok(summary) => summary,
@@ -736,20 +736,24 @@ where
                     start: Offset(start),
                     end: Offset(end),
                 });
+                self.storage.parser.reset_storage();
                 schemas::reset_storage(self.storage);
                 return Ok(SyntaxAcceptance::Rejected);
             }
             Err(_) => {
+                self.storage.parser.reset_storage();
                 schemas::reset_storage(self.storage);
                 return Err(WalkError::Library);
             }
         };
 
         let Ok(tree) = self.storage.parser.tree() else {
+            self.storage.parser.reset_storage();
             schemas::reset_storage(self.storage);
             return Err(WalkError::Library);
         };
         let Ok(&root_node) = tree.root() else {
+            self.storage.parser.reset_storage();
             schemas::reset_storage(self.storage);
             return Err(WalkError::Library);
         };
@@ -769,6 +773,7 @@ where
             });
             C::Walk::from((&mut *self.consumer, &view)).run()
         };
+        self.storage.parser.reset_storage();
         schemas::reset_storage(self.storage);
         walk_result?;
         Ok(SyntaxAcceptance::Accepted)

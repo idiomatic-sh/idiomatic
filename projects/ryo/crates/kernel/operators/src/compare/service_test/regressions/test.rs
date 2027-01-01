@@ -1,28 +1,28 @@
 //! Round-2 adversarial regression tests covering R2-P0-09 through R2-P0-16 and R2-P1-10.
 
 use super::super as support;
-use super::super::super::errors::{CompareCompileError, CompareExecError};
+use super::super::super::errors::{ExecError, PlanCompileError};
 use super::super::super::interface::CompareServicePort as _;
-use super::super::super::schema::{CompareCell, CompareRow, RelationSet};
-use instrumentation::Off;
+use super::super::super::schema::{EvalCell, EvalRow, RelationSet};
 use ryo_language::{Count, KindBits};
-use ryo_plan::compare_plan::errors::ComparePlanError;
-use ryo_plan::compare_plan::factory as plan_factory;
-use ryo_plan::compare_plan::interface::ComparePlanServicePort as _;
-use ryo_plan::compare_plan::types::ParamValue;
 use ryo_plan::compare_plan::types::{
     CompareBindingPlan, CompareCellType, CompareClause, CompareColumnRef, CompareComparison,
-    CompareEmitAnchor, CompareExpr, ComparePlan, ComparePredicate, ExtractClause,
-    ExtractColumnPlan, ExtractExpr, ExtractPlan, ParameterBindings, RelationColumnSchema,
+    CompareEmitAnchor, CompareEmitWitness, CompareExpr, ComparePlan, ComparePredicate,
+    ExtractClause, ExtractColumnPlan, ExtractExpr, ExtractPlan, RelationColumnSchema,
     RelationSchema,
 };
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EmissionPolicy, LineSpatialFilter, MatchClause, MatchElement,
     MatchExtent, MatchValue, StructuralMatch,
 };
+use ryo_plan::query_builder::errors::QueryBuildError;
+use ryo_plan::query_builder::schema::{
+    CompareBindingSpec, CompareClauseSpec, CompareDistinctSpec, ComparePredSpec, CompareValueExpr,
+};
+use ryo_plan::query_builder::types::FactComparison;
+use ryo_plan::query_builder::types::OrderComparison;
 use ryo_relations::cells::types::Integer;
-use ryo_ryoql::pattern::types::PatternLibrary;
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::WordText;
 
 fn make_two_binding_plan(predicate: ComparePredicate) -> ComparePlan {
     ComparePlan {
@@ -43,6 +43,7 @@ fn make_two_binding_plan(predicate: ComparePredicate) -> ComparePlan {
                 column: Count(0_usize),
                 cell_type: CompareCellType::File,
             }),
+            witness: CompareEmitWitness::Absent,
             fields: Vec::new(),
         }],
     }
@@ -67,41 +68,90 @@ fn rejects_unbounded_and_cancelling_cartesian_joins_at_plan_and_compile_time() {
             ],
         ),
     ];
-    let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
-    let planner = plan_factory::new(
-        parser,
-        ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(
-            ryo_plan::pattern_lower::factory::new(
-                ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-                Off,
-            ),
-            Off,
-        ),
-        Off,
-    );
-    let vocab = support::sample_vocab();
     let svc = support::make_compare_service();
-    let empty = ParameterBindings::empty();
+    let lr_bindings = || {
+        vec![
+            CompareBindingSpec::bind("left", "rel_a"),
+            CompareBindingSpec::bind("right", "rel_b"),
+        ]
+    };
 
-    for query in [
-        "compare left in rel_a, right in rel_b where left.val < right.val; emit left;",
-        "compare left in rel_a, right in rel_b; emit left;",
-        "compare left in rel_a, right in rel_b where left.val - left.val = right.val - right.val; emit left;",
-        "compare left in rel_a where not exists (right in rel_b where right.val > left.val); emit left;",
-        "compare left in rel_a where count(right in rel_b where right.val > left.val) > 0; emit left;",
+    for (label, clause) in [
+        (
+            "left.val < right.val",
+            CompareClauseSpec::clause(
+                lr_bindings(),
+                support::cmp_pred(
+                    CompareValueExpr::col("left", "val"),
+                    FactComparison::Less,
+                    CompareValueExpr::col("right", "val"),
+                ),
+                "left",
+                "file",
+            ),
+        ),
+        (
+            "unfiltered cross product",
+            CompareClauseSpec::clause(lr_bindings(), ComparePredSpec::True, "left", "file"),
+        ),
+        (
+            "left.val - left.val = right.val - right.val",
+            CompareClauseSpec::clause(
+                lr_bindings(),
+                ComparePredSpec::eq(
+                    CompareValueExpr::Subtract(
+                        Box::new(CompareValueExpr::col("left", "val")),
+                        Box::new(CompareValueExpr::col("left", "val")),
+                    ),
+                    CompareValueExpr::Subtract(
+                        Box::new(CompareValueExpr::col("right", "val")),
+                        Box::new(CompareValueExpr::col("right", "val")),
+                    ),
+                ),
+                "left",
+                "file",
+            ),
+        ),
+        (
+            "not exists (right.val > left.val)",
+            CompareClauseSpec::clause(
+                vec![CompareBindingSpec::bind("left", "rel_a")],
+                ComparePredSpec::not_exists(
+                    CompareBindingSpec::bind("right", "rel_b"),
+                    support::cmp_pred(
+                        CompareValueExpr::col("right", "val"),
+                        FactComparison::Greater,
+                        CompareValueExpr::col("left", "val"),
+                    ),
+                ),
+                "left",
+                "file",
+            ),
+        ),
+        (
+            "count(right.val > left.val) > 0",
+            CompareClauseSpec::clause(
+                vec![CompareBindingSpec::bind("left", "rel_a")],
+                ComparePredSpec::count(
+                    CompareBindingSpec::bind("right", "rel_b"),
+                    CompareDistinctSpec::AllRows,
+                    support::cmp_pred(
+                        CompareValueExpr::col("right", "val"),
+                        FactComparison::Greater,
+                        CompareValueExpr::col("left", "val"),
+                    ),
+                    OrderComparison::Greater,
+                    CompareValueExpr::int(0),
+                ),
+                "left",
+                "file",
+            ),
+        ),
     ] {
         assert_eq!(
-            planner.plan_query_with_capabilities(
-                query.into(),
-                &vocab,
-                Count(4_usize),
-                &schemas,
-                &empty,
-                support::test_caps(),
-            ),
-            Err(ComparePlanError::UnboundedJoin),
-            "planner rejects unbounded join: {query}"
+            support::try_plan_compare(clause, &schemas),
+            Err(QueryBuildError::UnboundedScanOrJoin),
+            "planner rejects unbounded join: {label}"
         );
     }
 
@@ -125,7 +175,7 @@ fn rejects_unbounded_and_cancelling_cartesian_joins_at_plan_and_compile_time() {
             }
         ))])
         .unwrap_err(),
-        CompareCompileError::UnboundedJoin,
+        PlanCompileError::UnboundedJoin,
         "compiler rejects non-equi multi-relation join"
     );
     assert_eq!(
@@ -143,7 +193,7 @@ fn rejects_unbounded_and_cancelling_cartesian_joins_at_plan_and_compile_time() {
             }
         ))])
         .unwrap_err(),
-        CompareCompileError::UnboundedJoin,
+        PlanCompileError::UnboundedJoin,
         "compiler rejects a.val - a.val = b.val - b.val"
     );
     assert_eq!(
@@ -167,7 +217,7 @@ fn rejects_unbounded_and_cancelling_cartesian_joins_at_plan_and_compile_time() {
             }
         ))])
         .unwrap_err(),
-        CompareCompileError::UnboundedJoin,
+        PlanCompileError::UnboundedJoin,
         "compiler rejects (a.val + 1) - a.val = (b.val + 1) - b.val"
     );
 }
@@ -192,35 +242,56 @@ fn hoisted_or_subqueries_build_indexes_once_and_scale_linearly() {
             ],
         ),
     ];
-    let query = r#"
-        compare lim in "host.limits"
-        where (count(peer in "host.items" where peer.group = lim.group) < lim."min-count"
-            or count(peer in "host.items" where peer.group = lim.group) > lim."max-count");
-        emit lim.group;
-    "#;
-    let plan = support::plan_compare(query, &schemas, &ParameterBindings::empty());
+    let peer_group_eq = || {
+        ComparePredSpec::eq(
+            CompareValueExpr::col("peer", "group"),
+            CompareValueExpr::col("lim", "group"),
+        )
+    };
+    let clause = CompareClauseSpec::clause(
+        vec![CompareBindingSpec::bind("lim", "host.limits")],
+        ComparePredSpec::disjunction(
+            ComparePredSpec::count(
+                CompareBindingSpec::bind("peer", "host.items"),
+                CompareDistinctSpec::AllRows,
+                peer_group_eq(),
+                OrderComparison::Less,
+                CompareValueExpr::col("lim", "min-count"),
+            ),
+            ComparePredSpec::count(
+                CompareBindingSpec::bind("peer", "host.items"),
+                CompareDistinctSpec::AllRows,
+                peer_group_eq(),
+                OrderComparison::Greater,
+                CompareValueExpr::col("lim", "max-count"),
+            ),
+        ),
+        "lim",
+        "group",
+    );
+    let plan = support::plan_compare(clause, &schemas);
     let svc = support::make_compare_service();
     let prog = svc
         .compile(&[plan])
         .expect("compile hoisted OR count query");
 
     let n = 5_000_usize;
-    let item_rows: Vec<CompareRow> = (0_usize..n)
+    let item_rows: Vec<EvalRow> = (0_usize..n)
         .map(|idx| {
             let file = format!("f{idx}");
             let grp = format!("g{idx}");
             support::row(vec![support::file_cell(&file), support::text(&grp)])
         })
         .collect();
-    let limit_rows: Vec<CompareRow> = (0_usize..n)
+    let limit_rows: Vec<EvalRow> = (0_usize..n)
         .map(|idx| {
             let grp = format!("g{idx}");
             // Group 0 violates min-count (1 < 2); all others are within [1, 1].
             let min_c = if idx == 0_usize { 2_i64 } else { 1_i64 };
             support::row(vec![
                 support::text(&grp),
-                CompareCell::Number(min_c),
-                CompareCell::Number(1_i64),
+                EvalCell::Number(min_c),
+                EvalCell::Number(1_i64),
             ])
         })
         .collect();
@@ -256,23 +327,30 @@ fn unreferenced_right_binding_executes_as_deduplicated_semi_join() {
         ),
         support::rel_schema("right_rows", &[("key", CompareCellType::Text)]),
     ];
-    let query = "
-        compare a in left_rows, b in right_rows
-        where a.key = b.key;
-        emit a.file;
-    ";
-    let plan = support::plan_compare(query, &schemas, &ParameterBindings::empty());
+    let clause = CompareClauseSpec::clause(
+        vec![
+            CompareBindingSpec::bind("a", "left_rows"),
+            CompareBindingSpec::bind("b", "right_rows"),
+        ],
+        ComparePredSpec::eq(
+            CompareValueExpr::col("a", "key"),
+            CompareValueExpr::col("b", "key"),
+        ),
+        "a",
+        "file",
+    );
+    let plan = support::plan_compare(clause, &schemas);
     let svc = support::make_compare_service();
     let prog = svc.compile(&[plan]).expect("compile semi-join query");
 
     let n = 1_500_usize;
-    let left_data: Vec<CompareRow> = (0_usize..n)
+    let left_data: Vec<EvalRow> = (0_usize..n)
         .map(|idx| {
             let fname = format!("f{idx:04}");
             support::row(vec![support::file_cell(&fname), support::text("same_key")])
         })
         .collect();
-    let right_data: Vec<CompareRow> = vec![support::row(vec![support::text("same_key")]); n];
+    let right_data: Vec<EvalRow> = vec![support::row(vec![support::text("same_key")]); n];
     let tables = [
         support::table("left_rows", &["file", "key"], left_data),
         support::table("right_rows", &["key"], right_data),
@@ -327,32 +405,59 @@ fn cyclic_subquery_fixture() -> ([RelationSchema; 2], [RelationSet; 2]) {
 #[test]
 fn nested_cyclic_in_subqueries_is_independent_of_clause_order() {
     let (schemas, tables) = cyclic_subquery_fixture();
-    let empty = ParameterBindings::empty();
-    let q_exists = "
-        compare n in nodes
-        where exists (e in edges where e.src = n.id and cyclic(edges, src, dst, e.src, e.dst));
-        emit n.file;
-    ";
-    let q_not_exists = "
-        compare n in nodes
-        where not exists (e in edges where e.src = n.id and cyclic(edges, src, dst, e.src, e.dst));
-        emit n.file;
-    ";
-    let q_count = "
-        compare n in nodes
-        where count(e in edges where e.src = n.id and cyclic(edges, src, dst, e.src, e.dst)) > 0;
-        emit n.file;
-    ";
-    let q_direct = "
-        compare e in edges
-        where cyclic(edges, src, dst, e.src, e.dst);
-        emit e.src;
-    ";
+    let cyclic_edge_pred = || ComparePredSpec::Cyclic {
+        edge_relation: "edges".into(),
+        src_column: "src".into(),
+        dst_column: "dst".into(),
+        from_expr: CompareValueExpr::col("e", "src"),
+        to_expr: CompareValueExpr::col("e", "dst"),
+    };
+    let edge_join_cyclic = || {
+        ComparePredSpec::conjunction(
+            ComparePredSpec::eq(
+                CompareValueExpr::col("e", "src"),
+                CompareValueExpr::col("n", "id"),
+            ),
+            cyclic_edge_pred(),
+        )
+    };
+    let c_exists = || {
+        CompareClauseSpec::clause(
+            vec![CompareBindingSpec::bind("n", "nodes")],
+            ComparePredSpec::exists(CompareBindingSpec::bind("e", "edges"), edge_join_cyclic()),
+            "n",
+            "file",
+        )
+    };
+    let c_not_exists = CompareClauseSpec::clause(
+        vec![CompareBindingSpec::bind("n", "nodes")],
+        ComparePredSpec::not_exists(CompareBindingSpec::bind("e", "edges"), edge_join_cyclic()),
+        "n",
+        "file",
+    );
+    let c_count = CompareClauseSpec::clause(
+        vec![CompareBindingSpec::bind("n", "nodes")],
+        ComparePredSpec::count(
+            CompareBindingSpec::bind("e", "edges"),
+            CompareDistinctSpec::AllRows,
+            edge_join_cyclic(),
+            OrderComparison::Greater,
+            CompareValueExpr::int(0),
+        ),
+        "n",
+        "file",
+    );
+    let c_direct = CompareClauseSpec::clause(
+        vec![CompareBindingSpec::bind("e", "edges")],
+        cyclic_edge_pred(),
+        "e",
+        "src",
+    );
     let svc = support::make_compare_service();
 
     // Order A: subquery clause executes FIRST (alone) — SCC must already be prepared!
     let prog_first = svc
-        .compile(&[support::plan_compare(q_exists, &schemas, &empty)])
+        .compile(&[support::plan_compare(c_exists(), &schemas)])
         .expect("compile exists-cyclic alone");
     let hits_first = svc
         .execute(&prog_first, &tables)
@@ -368,8 +473,8 @@ fn nested_cyclic_in_subqueries_is_independent_of_clause_order() {
     // Order B: preceded by an unrelated direct cyclic clause — results MUST be identical!
     let prog_second = svc
         .compile(&[
-            support::plan_compare(q_direct, &schemas, &empty),
-            support::plan_compare(q_exists, &schemas, &empty),
+            support::plan_compare(c_direct, &schemas),
+            support::plan_compare(c_exists(), &schemas),
         ])
         .expect("compile direct + exists-cyclic");
     let hits_second = svc
@@ -388,7 +493,7 @@ fn nested_cyclic_in_subqueries_is_independent_of_clause_order() {
 
     // `not exists` containing `cyclic` executing first: only DAG node survives.
     let prog_ne = svc
-        .compile(&[support::plan_compare(q_not_exists, &schemas, &empty)])
+        .compile(&[support::plan_compare(c_not_exists, &schemas)])
         .expect("compile not-exists-cyclic");
     let hits_ne = svc
         .execute(&prog_ne, &tables)
@@ -403,7 +508,7 @@ fn nested_cyclic_in_subqueries_is_independent_of_clause_order() {
 
     // `count` containing `cyclic` executing first: only self-loop node has count > 0.
     let prog_cnt = svc
-        .compile(&[support::plan_compare(q_count, &schemas, &empty)])
+        .compile(&[support::plan_compare(c_count, &schemas)])
         .expect("compile count-cyclic");
     let hits_cnt = svc
         .execute(&prog_cnt, &tables)
@@ -438,15 +543,21 @@ fn rejects_missing_duplicate_relations_and_wrong_anchor_types() {
         support::rel_schema("spans", &[("loc", CompareCellType::Span)]),
     ];
     let svc = support::make_compare_service();
-    let empty = ParameterBindings::empty();
 
-    let q_anti = "
-        compare exp in exports
-        where not exists (imp in imports where imp.sym = exp.sym);
-        emit exp.file;
-    ";
+    let c_anti = CompareClauseSpec::clause(
+        vec![CompareBindingSpec::bind("exp", "exports")],
+        ComparePredSpec::not_exists(
+            CompareBindingSpec::bind("imp", "imports"),
+            ComparePredSpec::eq(
+                CompareValueExpr::col("imp", "sym"),
+                CompareValueExpr::col("exp", "sym"),
+            ),
+        ),
+        "exp",
+        "file",
+    );
     let prog_anti = svc
-        .compile(&[support::plan_compare(q_anti, &schemas, &empty)])
+        .compile(&[support::plan_compare(c_anti, &schemas)])
         .expect("compile antijoin");
     let only_exports = [support::table(
         "exports",
@@ -458,7 +569,7 @@ fn rejects_missing_duplicate_relations_and_wrong_anchor_types() {
     )];
     assert_eq!(
         svc.execute(&prog_anti, &only_exports),
-        Err(CompareExecError::MissingRelation),
+        Err(ExecError::MissingRelation),
         "omitted relation rejected loudly"
     );
 
@@ -469,13 +580,18 @@ fn rejects_missing_duplicate_relations_and_wrong_anchor_types() {
     ];
     assert_eq!(
         svc.execute(&prog_anti, &dup_tables),
-        Err(CompareExecError::DuplicateRelation),
+        Err(ExecError::DuplicateRelation),
         "duplicate relation table rejected loudly"
     );
 
-    let q_span = "compare s in spans; emit s.loc;";
+    let c_span = CompareClauseSpec::clause(
+        vec![CompareBindingSpec::bind("s", "spans")],
+        ComparePredSpec::True,
+        "s",
+        "loc",
+    );
     let prog_span = svc
-        .compile(&[support::plan_compare(q_span, &schemas, &empty)])
+        .compile(&[support::plan_compare(c_span, &schemas)])
         .expect("compile span anchor");
     let bad_span_table = [support::table(
         "spans",
@@ -484,13 +600,18 @@ fn rejects_missing_duplicate_relations_and_wrong_anchor_types() {
     )];
     assert_eq!(
         svc.execute(&prog_span, &bad_span_table),
-        Err(CompareExecError::InvalidAnchorCell),
+        Err(ExecError::InvalidAnchorCell),
         "file cell cannot silently satisfy a SpanColumn anchor"
     );
 
-    let q_file = "compare e in exports; emit e.file;";
+    let c_file = CompareClauseSpec::clause(
+        vec![CompareBindingSpec::bind("e", "exports")],
+        ComparePredSpec::True,
+        "e",
+        "file",
+    );
     let prog_file = svc
-        .compile(&[support::plan_compare(q_file, &schemas, &empty)])
+        .compile(&[support::plan_compare(c_file, &schemas)])
         .expect("compile file anchor");
     let bad_file_table = [support::table(
         "exports",
@@ -502,7 +623,7 @@ fn rejects_missing_duplicate_relations_and_wrong_anchor_types() {
     )];
     assert_eq!(
         svc.execute(&prog_file, &bad_file_table),
-        Err(CompareExecError::InvalidAnchorCell),
+        Err(ExecError::InvalidAnchorCell),
         "span cell cannot silently satisfy a FileColumn anchor"
     );
 }
@@ -546,7 +667,7 @@ fn rejects_unknown_and_reserved_extract_relations() {
     assert_eq!(
         svc.compile_extract_with_capabilities(&[], support::test_caps(), &bad_extract)
             .unwrap_err(),
-        CompareCompileError::UnknownRelation,
+        PlanCompileError::UnknownRelation,
         "unknown extract relation rejected loudly"
     );
 
@@ -571,7 +692,7 @@ fn rejects_unknown_and_reserved_extract_relations() {
     assert_eq!(
         svc.compile_extract_with_capabilities(&[], support::test_caps(), &files_extract)
             .unwrap_err(),
-        CompareCompileError::ReservedRelation,
+        PlanCompileError::ReservedRelation,
         "reserved files relation rejected in compile_extract"
     );
 }
@@ -583,39 +704,39 @@ fn tuple_ordering_table() -> [RelationSet; 1] {
         vec![
             support::row(vec![
                 support::file_cell("0_9"),
-                CompareCell::Number(0),
-                CompareCell::Number(9),
+                EvalCell::Number(0),
+                EvalCell::Number(9),
                 support::text("a"),
             ]),
             support::row(vec![
                 support::file_cell("1_0"),
-                CompareCell::Number(1),
-                CompareCell::Number(0),
+                EvalCell::Number(1),
+                EvalCell::Number(0),
                 support::text("b"),
             ]),
             support::row(vec![
                 support::file_cell("1_1"),
-                CompareCell::Number(1),
-                CompareCell::Number(1),
+                EvalCell::Number(1),
+                EvalCell::Number(1),
                 support::text("c"),
             ]),
             support::row(vec![
                 support::file_cell("1_2"),
-                CompareCell::Number(1),
-                CompareCell::Number(2),
+                EvalCell::Number(1),
+                EvalCell::Number(2),
                 support::text("d"),
             ]),
             support::row(vec![
                 support::file_cell("2_0"),
-                CompareCell::Number(2),
-                CompareCell::Number(0),
+                EvalCell::Number(2),
+                EvalCell::Number(0),
                 support::text("e"),
             ]),
         ],
     )]
 }
 
-/// R2-P0-16: lexicographic tuple `<`/`<=`/`>`/`>=`, empty glob list, and explicit `CompareCell::Absent`.
+/// R2-P0-16: lexicographic tuple `<`/`<=`/`>`/`>=`, empty glob list, and explicit `EvalCell::Absent`.
 #[test]
 fn tuple_ordering_empty_glob_list_and_absent_values_match_semantics() {
     let schemas = [support::rel_schema(
@@ -628,19 +749,51 @@ fn tuple_ordering_empty_glob_list_and_absent_values_match_semantics() {
         ],
     )];
     let svc = support::make_compare_service();
-    let empty = ParameterBindings::empty();
+    let pairs_plan = |predicate: ComparePredicate| ComparePlan {
+        clauses: vec![CompareClause {
+            bindings: vec![CompareBindingPlan {
+                alias: WordText::from("p"),
+                relation: WordText::from("pairs"),
+            }],
+            predicate,
+            anchor: CompareEmitAnchor::FileColumn(CompareColumnRef {
+                binding: Count(0_usize),
+                column: Count(0_usize),
+                cell_type: CompareCellType::File,
+            }),
+            witness: CompareEmitWitness::Absent,
+            fields: Vec::new(),
+        }],
+    };
+    let pair_tuple_cmp = |operator: Comparison, rhs_a: i64, rhs_b: i64| {
+        pairs_plan(ComparePredicate::Compare(CompareComparison {
+            left_expr: CompareExpr::Tuple(vec![
+                CompareExpr::Column(CompareColumnRef {
+                    binding: Count(0_usize),
+                    column: Count(1_usize),
+                    cell_type: CompareCellType::Number,
+                }),
+                CompareExpr::Column(CompareColumnRef {
+                    binding: Count(0_usize),
+                    column: Count(2_usize),
+                    cell_type: CompareCellType::Number,
+                }),
+            ]),
+            operator,
+            right_expr: CompareExpr::Tuple(vec![
+                CompareExpr::Number(Integer::from(rhs_a)),
+                CompareExpr::Number(Integer::from(rhs_b)),
+            ]),
+        }))
+    };
 
     // Lexicographic tuple comparisons: `(2, 0) < (1, 0)` MUST be FALSE; `(1, 0) <= (1, 0)` MUST be TRUE!
-    let query_less = "compare p in pairs where (p.a, p.b) < (1, 1); emit p.file;";
-    let query_at_most = "compare p in pairs where (p.a, p.b) <= (1, 0); emit p.file;";
-    let query_greater = "compare p in pairs where (p.a, p.b) > (1, 1); emit p.file;";
-    let query_at_least = "compare p in pairs where (p.a, p.b) >= (1, 1); emit p.file;";
     let prog_tup = svc
         .compile(&[
-            support::plan_compare(query_less, &schemas, &empty),
-            support::plan_compare(query_at_most, &schemas, &empty),
-            support::plan_compare(query_greater, &schemas, &empty),
-            support::plan_compare(query_at_least, &schemas, &empty),
+            pair_tuple_cmp(Comparison::Less, 1, 1),
+            pair_tuple_cmp(Comparison::AtMost, 1, 0),
+            pair_tuple_cmp(Comparison::Greater, 1, 1),
+            pair_tuple_cmp(Comparison::AtLeast, 1, 1),
         ])
         .expect("compile tuple comparisons");
     let tbl = tuple_ordering_table();
@@ -676,18 +829,21 @@ fn tuple_ordering_empty_glob_list_and_absent_values_match_semantics() {
     );
 
     // Empty glob list: positive `glob` matches NOTHING; `not glob` matches ALL rows!
-    let mut empty_globs = ParameterBindings::empty();
-    empty_globs
-        .0
-        .extend([(WordText::from("globs"), ParamValue::TextList(Vec::new()))]);
-    let q_glob =
-        "param globs: list<text>; compare p in pairs where p.file glob $globs; emit p.file;";
-    let q_not_glob =
-        "param globs: list<text>; compare p in pairs where p.file not glob $globs; emit p.file;";
+    let empty_glob_plan = |operator: Comparison| {
+        pairs_plan(ComparePredicate::Compare(CompareComparison {
+            left_expr: CompareExpr::Column(CompareColumnRef {
+                binding: Count(0_usize),
+                column: Count(0_usize),
+                cell_type: CompareCellType::File,
+            }),
+            operator,
+            right_expr: CompareExpr::TextSet(Vec::new()),
+        }))
+    };
     let prog_glob = svc
         .compile(&[
-            support::plan_compare(q_glob, &schemas, &empty_globs),
-            support::plan_compare(q_not_glob, &schemas, &empty_globs),
+            empty_glob_plan(Comparison::Glob),
+            empty_glob_plan(Comparison::NotGlob),
         ])
         .expect("compile empty glob list");
     let glob_hits = svc
@@ -705,13 +861,25 @@ fn tuple_ordering_empty_glob_list_and_absent_values_match_semantics() {
         "not glob empty list matches all rows"
     );
 
-    // Absent emit value: failed `strip_prefix` emits `CompareCell::Absent` (NEVER empty string!).
-    let q_absent = "
-        compare p in pairs where p.a = 1 and p.b = 0;
-        emit p.file (stripped = strip_prefix(p.name, \"missing_\"));
-    ";
+    // Absent emit value: failed `strip_prefix` emits `EvalCell::Absent` (NEVER empty string!).
+    let mut c_absent = CompareClauseSpec::clause(
+        vec![CompareBindingSpec::bind("p", "pairs")],
+        ComparePredSpec::conjunction(
+            ComparePredSpec::eq(CompareValueExpr::col("p", "a"), CompareValueExpr::int(1)),
+            ComparePredSpec::eq(CompareValueExpr::col("p", "b"), CompareValueExpr::int(0)),
+        ),
+        "p",
+        "file",
+    );
+    c_absent.compare_fields.push(support::emit_field(
+        "stripped",
+        CompareValueExpr::StripPrefix(
+            Box::new(CompareValueExpr::col("p", "name")),
+            "missing_".into(),
+        ),
+    ));
     let prog_absent = svc
-        .compile(&[support::plan_compare(q_absent, &schemas, &empty)])
+        .compile(&[support::plan_compare(c_absent, &schemas)])
         .expect("compile absent emit");
     let absent_hits = svc
         .execute(&prog_absent, &tbl)
@@ -720,7 +888,7 @@ fn tuple_ordering_empty_glob_list_and_absent_values_match_semantics() {
     assert_eq!(absent_hits.len(), 1_usize, "one matching row");
     assert_eq!(
         absent_hits[0].cells.as_ref(),
-        &[(Box::from("stripped"), CompareCell::Absent)],
-        "missing expression emits CompareCell::Absent, never empty Text"
+        &[(Box::from("stripped"), EvalCell::Absent)],
+        "missing expression emits EvalCell::Absent, never empty Text"
     );
 }

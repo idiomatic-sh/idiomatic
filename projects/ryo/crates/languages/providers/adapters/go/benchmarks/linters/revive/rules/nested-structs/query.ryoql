@@ -1,8 +1,0 @@
-match inner: "struct-type" {
-    parent "field-declaration" {
-        parent "field-declaration-list" {
-            parent "struct-type"
-        }
-    }
-};
-emit inner suppress comments("nested-structs") from "go/revive/revive-directives";

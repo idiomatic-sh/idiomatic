@@ -12,10 +12,8 @@ use ryo_language::walk::concepts::lexical_scope::schema::BuiltinStatus;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{ByteSpan, FieldCode, KindBits, NameText, Offset, PointName};
-use ryo_parser::FlatNode;
-use ryo_parser_haskell::{
-    HaskellCommentSpan, HaskellField, HaskellLexToken, HaskellNodeKind, HaskellParserStorage,
-};
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_haskell::{CommentSpan, Field, LexToken, NodeKind, Storage};
 
 /// Exclusive measurement points owned by `ts_tree`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,7 +60,7 @@ impl From<TreePoint> for PointName {
     }
 }
 
-/// Opaque 4-byte handle indexing into a validated `&[FlatNode<HaskellNodeKind, HaskellField>]` slice.
+/// Opaque 4-byte handle indexing into a validated `&[FlatNode<NodeKind, Field>]` slice.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct HsNode(pub(crate) u32);
@@ -113,7 +111,7 @@ pub(super) enum LeafToken {
 /// Worker-local bounded parser and analysis scratch retained across Haskell files.
 pub(crate) struct TsTreeStorage {
     /// Reusable standalone `ryo_parser_haskell` flat preorder parser buffers.
-    pub(crate) parser: HaskellParserStorage,
+    pub(crate) parser: Storage,
     /// Reusable bounded raw comments buffer populated lazily on demand.
     pub(crate) comments: Vec<RawComment>,
     /// Reusable bounded syntax-error span buffer used during parse validation.
@@ -283,11 +281,11 @@ pub(super) struct HsBindings<S> {
 /// Per-file parse outputs passed to `SyntaxTreeViewServicePort::view`.
 pub(super) struct TsTreeViewSpec<'ast> {
     /// Validated flat preorder Haskell AST nodes for this file.
-    pub(super) nodes: &'ast [FlatNode<HaskellNodeKind, HaskellField>],
+    pub(super) nodes: &'ast [FlatNode<NodeKind, Field>],
     /// Pre-lexed Haskell tokens for this file.
-    pub(super) tokens: &'ast [HaskellLexToken],
+    pub(super) tokens: &'ast [LexToken],
     /// Comment, haddock, pragma, and CPP spans in byte order.
-    pub(super) comment_spans: &'ast [HaskellCommentSpan],
+    pub(super) comment_spans: &'ast [CommentSpan],
     /// Exact lexical token-kind bitset accumulated during lexing.
     pub(super) token_kinds: KindMask,
     /// Validated UTF-8 source text.
@@ -301,11 +299,11 @@ pub(super) struct TsTreeViewSpec<'ast> {
 /// Input bundle for constructing a `TsTreeService` via `From`.
 pub(super) struct TsTreeInput<'ast, I, G, F, S> {
     /// Validated flat preorder Haskell AST nodes for this file.
-    pub(super) nodes: &'ast [FlatNode<HaskellNodeKind, HaskellField>],
+    pub(super) nodes: &'ast [FlatNode<NodeKind, Field>],
     /// Pre-lexed Haskell tokens for this file.
-    pub(super) tokens: &'ast [HaskellLexToken],
+    pub(super) tokens: &'ast [LexToken],
     /// Comment, haddock, pragma, and CPP spans in byte order.
-    pub(super) comment_spans: &'ast [HaskellCommentSpan],
+    pub(super) comment_spans: &'ast [CommentSpan],
     /// Exact lexical token-kind bitset accumulated during lexing.
     pub(super) token_kinds: KindMask,
     /// Validated UTF-8 source text.

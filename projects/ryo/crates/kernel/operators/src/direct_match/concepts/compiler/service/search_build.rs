@@ -1,11 +1,15 @@
 //! Compile-time search automaton and SIMD finder constructors for `vm_search` wrappers.
 
+use super::super::types::PackRegexCache;
+use crate::direct_match::concepts::compiler_shape::types::CompilerStr;
+use crate::direct_match::concepts::program_ir::schema::RegexPatternKey;
 use crate::direct_match::concepts::vm_ir::schema::CompiledNeedle;
 use crate::direct_match::concepts::vm_search::schema::{
     BoundedRegexPattern, BoundedRegexPatterns, ByteNeedles, CompiledAsciiCiMultiNeedle,
     CompiledByteFinder, CompiledByteRegex, CompiledByteRegexSet, CompiledMultiNeedle,
-    MULTI_NEEDLE_SUB_WIDTH, RegexPattern, SearchBuildError, SingleNeedleBytes,
+    MULTI_NEEDLE_SUB_WIDTH, SearchBuildError, SingleNeedleBytes, UnboundedRegexPattern,
 };
+use crate::direct_match::errors::DirectCompileError;
 use aho_corasick::packed::{
     Config as PackedConfig, MatchKind as PackedMatchKind, Searcher as PackedSearcher,
 };
@@ -13,9 +17,27 @@ use aho_corasick::{AhoCorasick, MatchKind};
 use memchr::memmem::Finder;
 use regex::bytes::{Regex as BytesRegex, RegexBuilder as BytesRegexBuilder, RegexSetBuilder};
 
+impl PackRegexCache {
+    /// Returns a cached raw `CompiledByteRegex`, compiling once per unique pattern in the pack.
+    pub(super) fn compile_raw(
+        &mut self,
+        pat: CompilerStr<'_>,
+    ) -> Result<CompiledByteRegex, DirectCompileError> {
+        if let Some(existing) = self.raw.get(pat.0) {
+            return Ok(existing.clone());
+        }
+        let Ok(regex) = build_byte_regex(UnboundedRegexPattern(pat.0)) else {
+            return Err(DirectCompileError::InvalidRegex);
+        };
+        self.raw
+            .extend([(RegexPatternKey(Box::from(pat.0)), regex.clone())]);
+        Ok(regex)
+    }
+}
+
 /// Compile a single byte regular expression with default size limits.
 pub(super) fn build_byte_regex(
-    input: RegexPattern<'_>,
+    input: UnboundedRegexPattern<'_>,
 ) -> Result<CompiledByteRegex, SearchBuildError> {
     match BytesRegex::new(input.0) {
         Ok(compiled) => Ok(CompiledByteRegex(compiled)),

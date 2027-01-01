@@ -374,7 +374,23 @@ pub(super) fn run_high_hit_warm_cache_gate(
             let speedup = if tw > 0.0 { tc / tw } else { 0.0 };
             let parity_ok = !mc.sha256_dedup.is_empty() && mc.sha256_dedup == mw.sha256_dedup;
             let hits_ok = mc.canonical_dedup_findings >= expected_hits;
-            let replayed_ok = mw.cache_replayed == expected_files && mw.tally_evaluated == 0;
+            let ryocache_count = fs::read_dir(&cache_dir)
+                .ok()
+                .into_iter()
+                .flatten()
+                .filter_map(Result::ok)
+                .filter(|e| {
+                    e.path()
+                        .extension()
+                        .and_then(|ext| ext.to_str())
+                        .is_some_and(|ext| ext == "ryocache")
+                })
+                .count();
+            let cache_persisted = ryocache_count > 0;
+            let replayed_ok = cache_persisted
+                && ryocache_count == 1
+                && mw.cache_replayed == expected_files
+                && mw.tally_evaluated == 0;
             let speed_ok = tw <= tc / WARM_CACHE_MIN_SPEEDUP || tw < WARM_CACHE_FAST_FLOOR_MS;
             let invalid = mc.rules_loaded == 0
                 || mw.rules_loaded == 0

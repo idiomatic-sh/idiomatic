@@ -12,7 +12,7 @@ use super::super::types::{
 };
 use super::expr_key;
 use crate::domain::labels::types::Field;
-use crate::settings::HaskellEdition;
+use crate::settings::Edition;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     FloatOrderValue, IntOrderInput, OrderSign, SyntaxValue,
@@ -23,8 +23,9 @@ use ryo_language::{
     SyntaxPropertyMask,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, NameText, Offset, SyntaxProperty};
-use ryo_parser::{FlatNode, ParseError};
-use ryo_parser_haskell::{HaskellField, HaskellNodeKind};
+use ryo_parser::tree::errors::ParseError;
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_haskell::{Field as ParserField, NodeKind};
 
 /// Immutable capability contract for the pure-Rust flat-preorder Haskell adapter.
 pub(in super::super) fn capabilities() -> ProviderCapabilities {
@@ -91,12 +92,12 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
 
 /// Report the behavioral provider identity string for a configured Haskell edition.
 #[inline]
-pub(in super::super) fn edition_identity(edition: HaskellEdition) -> NameText<'static> {
+pub(in super::super) fn edition_identity(edition: Edition) -> NameText<'static> {
     NameText::from(match edition {
-        HaskellEdition::Haskell98 => PROVIDER_IDENTITY_HASKELL98,
-        HaskellEdition::Haskell2010 => PROVIDER_IDENTITY_HASKELL2010,
-        HaskellEdition::Ghc2021 => PROVIDER_IDENTITY_GHC2021,
-        HaskellEdition::Ghc2024 => PROVIDER_IDENTITY_GHC2024,
+        Edition::Haskell98 => PROVIDER_IDENTITY_HASKELL98,
+        Edition::Haskell2010 => PROVIDER_IDENTITY_HASKELL2010,
+        Edition::Ghc2021 => PROVIDER_IDENTITY_GHC2021,
+        Edition::Ghc2024 => PROVIDER_IDENTITY_GHC2024,
     })
 }
 
@@ -154,7 +155,7 @@ pub(in super::super) const fn is_supported_property(property: SyntaxProperty) ->
 
 /// Resolve a node-local pure Haskell language fact directly from flat nodes.
 pub(in super::super) fn node_fact(
-    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: HsNode,
     source: SourceText<'_>,
     property: SyntaxProperty,
@@ -226,62 +227,61 @@ fn pragma_head(raw: HsText<'_>) -> HsText<'_> {
 
 /// Static identifier name borrowed directly from Haskell source text.
 pub(in super::super) fn static_name_str<'ast>(
-    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: HsNode,
     source: SourceText<'ast>,
 ) -> Result<HsText<'ast>, FactMiss> {
     let flat = schemas::require_node(nodes, node);
     let text = if matches!(
         flat.kind(),
-        HaskellNodeKind::Variable
-            | HaskellNodeKind::Constructor
-            | HaskellNodeKind::Operator
-            | HaskellNodeKind::ConstructorOperator
-            | HaskellNodeKind::ModuleId
-            | HaskellNodeKind::Module
-            | HaskellNodeKind::Name
-            | HaskellNodeKind::Label
-            | HaskellNodeKind::ImplicitVariable
-            | HaskellNodeKind::DerivingStrategy
-            | HaskellNodeKind::Namespace
+        NodeKind::Variable
+            | NodeKind::Constructor
+            | NodeKind::Operator
+            | NodeKind::ConstructorOperator
+            | NodeKind::ModuleId
+            | NodeKind::Module
+            | NodeKind::Name
+            | NodeKind::Label
+            | NodeKind::ImplicitVariable
+            | NodeKind::DerivingStrategy
+            | NodeKind::Namespace
     ) {
         schemas::flat_text(flat, source)
-    } else if flat.kind() == HaskellNodeKind::Qualified {
-        let NodeSlot::Present(id_node) = schemas::child_by_field(nodes, node, HaskellField::Id)
+    } else if flat.kind() == NodeKind::Qualified {
+        let NodeSlot::Present(id_node) = schemas::child_by_field(nodes, node, ParserField::Id)
         else {
             return Err(FactMiss::Inapplicable);
         };
         schemas::node_text(nodes, id_node, source)
     } else if matches!(
         flat.kind(),
-        HaskellNodeKind::Function
-            | HaskellNodeKind::Bind
-            | HaskellNodeKind::Signature
-            | HaskellNodeKind::DataType
-            | HaskellNodeKind::Newtype
-            | HaskellNodeKind::TypeSynonym
-            | HaskellNodeKind::Class
-            | HaskellNodeKind::Instance
-            | HaskellNodeKind::DataConstructor
-            | HaskellNodeKind::NewtypeConstructor
-            | HaskellNodeKind::FieldDecl
+        NodeKind::Function
+            | NodeKind::Bind
+            | NodeKind::Signature
+            | NodeKind::DataType
+            | NodeKind::Newtype
+            | NodeKind::TypeSynonym
+            | NodeKind::Class
+            | NodeKind::Instance
+            | NodeKind::DataConstructor
+            | NodeKind::NewtypeConstructor
+            | NodeKind::FieldDecl
     ) {
-        let NodeSlot::Present(name_node) = schemas::child_by_field(nodes, node, HaskellField::Name)
+        let NodeSlot::Present(name_node) = schemas::child_by_field(nodes, node, ParserField::Name)
         else {
             return Err(FactMiss::Inapplicable);
         };
         schemas::node_text(nodes, name_node, source)
     } else if matches!(
         flat.kind(),
-        HaskellNodeKind::Import | HaskellNodeKind::Header | HaskellNodeKind::ModuleExport
+        NodeKind::Import | NodeKind::Header | NodeKind::ModuleExport
     ) {
-        let NodeSlot::Present(mod_node) =
-            schemas::child_by_field(nodes, node, HaskellField::Module)
+        let NodeSlot::Present(mod_node) = schemas::child_by_field(nodes, node, ParserField::Module)
         else {
             return Err(FactMiss::Inapplicable);
         };
         schemas::node_text(nodes, mod_node, source)
-    } else if flat.kind() == HaskellNodeKind::Pragma {
+    } else if flat.kind() == NodeKind::Pragma {
         pragma_head(schemas::flat_text(flat, source))
     } else {
         return Err(FactMiss::Inapplicable);
@@ -294,13 +294,13 @@ pub(in super::super) fn static_name_str<'ast>(
 
 /// Raw string or character literal slice borrowed directly from Haskell source text.
 pub(in super::super) fn string_raw_str<'ast>(
-    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: HsNode,
     source: SourceText<'ast>,
 ) -> Result<HsText<'ast>, FactMiss> {
     let inner = unwrap_literal(nodes, node);
     let flat = schemas::require_node(nodes, inner);
-    if !matches!(flat.kind(), HaskellNodeKind::String | HaskellNodeKind::Char) {
+    if !matches!(flat.kind(), NodeKind::String | NodeKind::Char) {
         return Err(FactMiss::Inapplicable);
     }
     Ok(schemas::flat_text(flat, source))
@@ -308,16 +308,13 @@ pub(in super::super) fn string_raw_str<'ast>(
 
 /// Numeric digits slice borrowed directly from Haskell source text.
 pub(in super::super) fn numeric_digits_str<'ast>(
-    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: HsNode,
     source: SourceText<'ast>,
 ) -> Result<HsText<'ast>, FactMiss> {
     let inner = unwrap_literal(nodes, node);
     let flat = schemas::require_node(nodes, inner);
-    if !matches!(
-        flat.kind(),
-        HaskellNodeKind::Integer | HaskellNodeKind::Float
-    ) {
+    if !matches!(flat.kind(), NodeKind::Integer | NodeKind::Float) {
         return Err(FactMiss::Inapplicable);
     }
     Ok(schemas::flat_text(flat, source))
@@ -325,7 +322,7 @@ pub(in super::super) fn numeric_digits_str<'ast>(
 
 /// Static identifier name carried directly by a Haskell AST production.
 fn static_name(
-    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: HsNode,
     source: SourceText<'_>,
 ) -> Result<SyntaxValue, FactMiss> {
@@ -367,9 +364,9 @@ fn decode_haskell_quoted(raw: HsText<'_>) -> HsDecodedText {
     HsDecodedText(out)
 }
 
-/// Unwrap a `HaskellNodeKind::Literal` wrapper to its inner `Integer`/`Float`/`String`/`Char` child.
-fn unwrap_literal(nodes: &[FlatNode<HaskellNodeKind, HaskellField>], node: HsNode) -> HsNode {
-    if schemas::require_node(nodes, node).kind() == HaskellNodeKind::Literal
+/// Unwrap a `NodeKind::Literal` wrapper to its inner `Integer`/`Float`/`String`/`Char` child.
+fn unwrap_literal(nodes: &[FlatNode<NodeKind, ParserField>], node: HsNode) -> HsNode {
+    if schemas::require_node(nodes, node).kind() == NodeKind::Literal
         && let NodeSlot::Present(inner) = schemas::first_child(nodes, node)
     {
         return inner;
@@ -379,14 +376,14 @@ fn unwrap_literal(nodes: &[FlatNode<HaskellNodeKind, HaskellField>], node: HsNod
 
 /// String and character literal facts for Haskell `string`, `char`, and `literal` nodes.
 fn string_fact(
-    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: HsNode,
     source: SourceText<'_>,
     property: SyntaxProperty,
 ) -> Result<SyntaxValue, FactMiss> {
     let inner = unwrap_literal(nodes, node);
     let flat = schemas::require_node(nodes, inner);
-    if !matches!(flat.kind(), HaskellNodeKind::String | HaskellNodeKind::Char) {
+    if !matches!(flat.kind(), NodeKind::String | NodeKind::Char) {
         return Err(FactMiss::Inapplicable);
     }
     let raw = schemas::flat_text(flat, source);
@@ -454,33 +451,33 @@ impl NumSign {
 
 /// Compute `SyntaxProperty::NumericOrder` on integers, floats, and unary negations.
 fn numeric_order(
-    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     mut node: HsNode,
     source: SourceText<'_>,
 ) -> Result<SyntaxValue, FactMiss> {
     let mut sign = NumSign::NonNegative;
     loop {
         let flat = schemas::require_node(nodes, node);
-        if flat.kind() == HaskellNodeKind::Negation {
+        if flat.kind() == NodeKind::Negation {
             sign = sign.toggle();
-            let next = match schemas::child_by_field(nodes, node, HaskellField::Number) {
+            let next = match schemas::child_by_field(nodes, node, ParserField::Number) {
                 NodeSlot::Present(child) => NodeSlot::Present(child),
-                NodeSlot::Absent => schemas::child_by_field(nodes, node, HaskellField::Expression),
+                NodeSlot::Absent => schemas::child_by_field(nodes, node, ParserField::Expression),
             };
             if let NodeSlot::Present(child) = next {
                 node = child;
             } else {
                 return Err(FactMiss::Inapplicable);
             }
-        } else if flat.kind() == HaskellNodeKind::Parens {
+        } else if flat.kind() == NodeKind::Parens {
             if let NodeSlot::Present(child) =
-                schemas::child_by_field(nodes, node, HaskellField::Expression)
+                schemas::child_by_field(nodes, node, ParserField::Expression)
             {
                 node = child;
             } else {
                 return Err(FactMiss::Inapplicable);
             }
-        } else if flat.kind() == HaskellNodeKind::Literal {
+        } else if flat.kind() == NodeKind::Literal {
             if let NodeSlot::Present(child) = schemas::first_child(nodes, node) {
                 node = child;
             } else {
@@ -491,7 +488,7 @@ fn numeric_order(
         }
     }
     let flat = schemas::require_node(nodes, node);
-    if flat.kind() == HaskellNodeKind::Integer {
+    if flat.kind() == NodeKind::Integer {
         let parsed = parse_haskell_int(schemas::flat_text(flat, source))?;
         let negative = if sign == NumSign::Negative {
             Flag::Raised
@@ -506,7 +503,7 @@ fn numeric_order(
             },
             magnitude: parsed.value.0,
         }))
-    } else if flat.kind() == HaskellNodeKind::Float {
+    } else if flat.kind() == NodeKind::Float {
         let clean: String = schemas::flat_text(flat, source)
             .0
             .trim_end_matches('#')
@@ -529,29 +526,26 @@ fn numeric_order(
 
 /// Numeric literal facts for Haskell `integer`, `float`, and `literal` nodes.
 fn numeric_fact(
-    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: HsNode,
     source: SourceText<'_>,
     property: SyntaxProperty,
 ) -> Result<SyntaxValue, FactMiss> {
     let inner = unwrap_literal(nodes, node);
     let flat = schemas::require_node(nodes, inner);
-    if !matches!(
-        flat.kind(),
-        HaskellNodeKind::Integer | HaskellNodeKind::Float
-    ) {
+    if !matches!(flat.kind(), NodeKind::Integer | NodeKind::Float) {
         return Err(FactMiss::Inapplicable);
     }
     let raw = schemas::flat_text(flat, source);
     if property == SyntaxProperty::NumericFloat {
         return Ok(SyntaxValue::Number(
-            i64::from(flat.kind() == HaskellNodeKind::Float).into(),
+            i64::from(flat.kind() == NodeKind::Float).into(),
         ));
     }
     if property == SyntaxProperty::NumericDigits {
         return Ok(SyntaxValue::Text(raw.0.into()));
     }
-    if flat.kind() != HaskellNodeKind::Integer {
+    if flat.kind() != NodeKind::Integer {
         return Err(FactMiss::Inapplicable);
     }
     let parsed = parse_haskell_int(raw)?;
@@ -580,7 +574,7 @@ pub(in super::super) enum FastFactText<'ast> {
 /// Dispatch zero-copy `StaticName`, `StringRaw`, and `NumericDigits` lookups for `with_fact_bytes`.
 #[inline]
 pub(in super::super) fn fast_fact_text<'ast>(
-    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: HsNode,
     source: SourceText<'ast>,
     property: SyntaxProperty,

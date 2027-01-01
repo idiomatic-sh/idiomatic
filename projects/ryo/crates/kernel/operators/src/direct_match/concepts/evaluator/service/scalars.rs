@@ -5,7 +5,7 @@ use super::super::schema::{
 };
 use super::super::types::{EvalAsciiMaskPair, EvalByteBuf};
 use crate::direct_match::concepts::vm_ir::schema::{CompiledRegex, SourceBytes};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_language::{Count, Flag, Offset};
 use ryo_plan::pattern_plan::types::{MatchValue, Series};
 use std::borrow::Cow;
@@ -395,7 +395,7 @@ pub(super) fn count_expr_regexes(expr: &MatchValue) -> Count {
 pub(super) fn regex_distinct_matches(regex: &CompiledRegex, haystack: SourceBytes<'_>) -> Count {
     let total = match regex {
         CompiledRegex::Full(data) => {
-            let mut seen: FxHashSet<MatchSlice<'_>> = FxHashSet::default();
+            let mut seen: FxHashSet<MatchSlice<'_>> = FxHashSet::with_hasher(FxBuildHasher);
             for matched in data.regex.0.find_iter(haystack.0) {
                 seen.extend([MatchSlice(matched.as_bytes())]);
             }

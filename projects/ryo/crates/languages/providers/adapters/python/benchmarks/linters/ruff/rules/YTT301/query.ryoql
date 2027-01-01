@@ -1,5 +1,0 @@
-match subscript {
-    value: v: name | attribute,
-    slice: idx: constant
-} where v.qualified_name = "sys.version" and idx.numeric_float = 0 and idx.numeric_value = 0;
-emit v suppress comments("YTT301") from "python/ruff/noqa-directives";

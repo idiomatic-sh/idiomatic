@@ -1,0 +1,48 @@
+format = 1
+corpus = "parser"
+corpus_revision = "0000000000000000000000000000000000000000"
+engine_revision = "0000000000000000000000000000000000000000"
+workload = "Flat preorder tree build and validation replay."
+
+[[files]]
+path = "input.txt"
+roles = ["input"]
+sha256 = "afe4b06533dee3fc6ce537494e16ea9e91b052ef62595add074822c4a70992e8"
+
+[[files]]
+path = "answer.txt"
+roles = ["expected"]
+sha256 = "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+
+[components]
+"parser.tree" = "src/tree/service.rs"
+
+[operations]
+"parser.tree" = 1
+
+[expected_outputs]
+"parser.tree" = ["validated-nodes"]
+
+[[points]]
+operation = "parser.tree"
+point = "ryo_parser::tree::service::TreeService.validate_flat_tree"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.tree"
+point = "ryo_parser::tree::service::TreeService.finish_builder"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.tree"
+point = "ryo_parser::tree::service::TreeService.validate_monotonic_spans"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.tree"
+point = "ryo_parser::tree::service::TreeService.validate_tree"
+calls = 1
+counts = {}

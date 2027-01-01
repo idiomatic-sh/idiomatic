@@ -20,7 +20,7 @@ use crate::direct_match::concepts::compiler_trie::constants::{
 };
 use crate::direct_match::concepts::compiler_trie::schema::{
     BinarySplitOp, Entry, EntryShapeView, FirstByteEntry, FirstByteSplitPlan, KindLutSplitPlan,
-    RestrictedFirstByte, SplitBranch, SplitPlan,
+    RestrictedFirstByte, SplitBranch, SplitPlan, TriePackInputs,
 };
 use crate::direct_match::concepts::compiler_trie::types::{
     AsciiByteIdx, ByteCountTable, ByteMaskWord, ByteScore, ChildKindPick, EntrySpan, FirstByteLut,
@@ -31,7 +31,7 @@ use crate::direct_match::concepts::compiler_trie::types::{
 use crate::direct_match::concepts::program_ir::constants::MAX_VM_REGS;
 use crate::direct_match::concepts::program_ir::schema::CompiledShape;
 use crate::direct_match::concepts::vm_ir::schema::{CompiledNeedle, RequiredNeedle};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::{Count, Flag};
 use ryo_relations::description::types::MultiValuedFields;
 
@@ -172,7 +172,8 @@ fn build_first_byte_lut_spans(
         }
     }
     let mut lut = [FIRST_BYTE_UNMAPPED; 128];
-    let mut key_to_slot: FxHashMap<KeyClauseList, FirstByteSlot> = FxHashMap::default();
+    let mut key_to_slot: FxHashMap<KeyClauseList, FirstByteSlot> =
+        FxHashMap::with_hasher(FxBuildHasher);
     let mut bucket_spans = Vec::with_capacity(usize::from(ASCII_LIMIT));
     let mut cid_buf = Vec::with_capacity(restricted_len.0);
     for (byte, &span) in byte_ranges.iter().enumerate() {
@@ -211,15 +212,18 @@ pub(super) fn plan_first_byte_split<'a>(
     entries: &[Entry<'a>],
     ctx: OwnedBuildCtx,
 ) -> SplitPlan<'a> {
-    if (ctx.used_mask.0 & USED_FIRST_BYTE.0) != 0
-        || !entries
-            .iter()
-            .any(|entry| entry_first_byte_info(entry).mask.0 != [u64::MAX; 2])
-    {
+    if (ctx.used_mask.0 & USED_FIRST_BYTE.0) != 0 {
         return SplitPlan::Leaf;
     }
-    let mut restricted = Vec::with_capacity(entries.len());
-    let mut wildcard = Vec::with_capacity(entries.len());
+    let restricted_count = entries
+        .iter()
+        .filter(|entry| entry_first_byte_info(entry).mask.0 != [u64::MAX; 2])
+        .count();
+    if restricted_count == 0 {
+        return SplitPlan::Leaf;
+    }
+    let mut restricted = Vec::with_capacity(restricted_count);
+    let mut wildcard = Vec::with_capacity(entries.len() - restricted_count);
     for (idx, &entry) in entries.iter().enumerate() {
         let info = entry_first_byte_info(&entry);
         if info.mask.0 == [u64::MAX; 2] {
@@ -391,8 +395,9 @@ pub(super) fn plan_has_byte_split<'a>(
     if best_byte.0 == 0 {
         return SplitPlan::Leaf;
     }
-    let mut with_byte = Vec::with_capacity(entries.len());
-    let mut wildcard = Vec::with_capacity(entries.len());
+    let matched_cap = usize::from(best_score.count.0);
+    let mut with_byte = Vec::with_capacity(matched_cap);
+    let mut wildcard = Vec::with_capacity(entries.len().saturating_sub(matched_cap));
     let best_word_idx = usize::from(best_byte.0 >> WORD_SHIFT);
     let best_bit_mask = 1_u64 << (best_byte.0 & WORD_MASK);
     for &entry in entries {
@@ -467,12 +472,12 @@ fn score_parent_ascend_steps(
     }
 }
 
-/// Selects the highest-value 1- to 4-step parent ascent depth, returning `ParentSteps(0)` if none applies.
+/// Selects the highest-value 1- to 4-step parent ascent depth and count (`steps == 0` if none).
 fn best_parent_ascend_steps(
     entries: &[Entry<'_>],
     max_kind: Count,
     multi_valued_fields: &MultiValuedFields,
-) -> ParentSteps {
+) -> ParentAscendScore {
     let scores = [
         score_parent_ascend_steps(entries, ParentSteps(4), max_kind, multi_valued_fields),
         score_parent_ascend_steps(entries, ParentSteps(3), max_kind, multi_valued_fields),
@@ -489,7 +494,7 @@ fn best_parent_ascend_steps(
             best = score;
         }
     }
-    best.steps
+    best
 }
 
 /// Restore an overflowed parent-ascent entry back to its root shape view.
@@ -512,6 +517,7 @@ fn reset_parent_overflow_entry(entry: Entry<'_>) -> Entry<'_> {
 pub(super) fn plan_parent_ascend_split<'a>(
     entries: &[Entry<'a>],
     ctx: OwnedBuildCtx,
+    inputs: &TriePackInputs<'_>,
     arena_len: Count,
 ) -> SplitPlan<'a> {
     if ctx.depth.0 != 0
@@ -521,21 +527,22 @@ pub(super) fn plan_parent_ascend_split<'a>(
     {
         return SplitPlan::Leaf;
     }
-    let best_steps = best_parent_ascend_steps(entries, ctx.max_kind, &ctx.multi_valued_fields);
+    let best = best_parent_ascend_steps(entries, inputs.max_kind, &inputs.multi_valued_fields);
+    let best_steps = best.steps;
     if best_steps.0 == 0 {
         return SplitPlan::Leaf;
     }
-    let mut raw = Vec::with_capacity(entries.len());
-    let mut wildcard = Vec::with_capacity(entries.len());
+    let mut raw = Vec::with_capacity(best.total.0);
+    let mut wildcard = Vec::with_capacity(entries.len().saturating_sub(best.total.0));
     for &entry in entries {
         let shape = entry_parent_source_shape(&entry);
         if let ParentTarget::Found { kinds, target } =
-            trie_select::parent_chain_target(shape, best_steps, ctx.max_kind)
+            trie_select::parent_chain_target(shape, best_steps, inputs.max_kind)
             && (best_steps.0 >= 2
                 || trie_select::shape_has_parent_discriminator(
                     target,
-                    ctx.max_kind,
-                    &ctx.multi_valued_fields,
+                    inputs.max_kind,
+                    &inputs.multi_valued_fields,
                 ) == Flag::Raised)
         {
             let next = Entry {
@@ -543,7 +550,7 @@ pub(super) fn plan_parent_ascend_split<'a>(
                 atoms_rem: AtomBitMask(0),
                 ..entry
             };
-            trie_splits_drain::push_kind_entries(&mut raw, kinds, ctx.max_kind, next);
+            trie_splits_drain::push_kind_entries(&mut raw, kinds, inputs.max_kind, next);
         } else {
             wildcard.push(entry);
         }
@@ -602,6 +609,7 @@ fn restore_child_kind_atom(entry: Entry<'_>) -> Entry<'_> {
 pub(super) fn plan_child_kind_split<'a>(
     entries: &[Entry<'a>],
     ctx: OwnedBuildCtx,
+    inputs: &TriePackInputs<'_>,
 ) -> SplitPlan<'a> {
     if ctx.ascent == TrieAscent::AscendedParent
         || (ctx.used_mask.0 & USED_CHILD_KIND.0) != 0
@@ -618,8 +626,8 @@ pub(super) fn plan_child_kind_split<'a>(
     if eligible < MIN_CHILD_KIND_ENTRIES {
         return SplitPlan::Leaf;
     }
-    let mut raw = Vec::with_capacity(entries.len());
-    let mut wildcard = Vec::with_capacity(entries.len());
+    let mut raw = Vec::with_capacity(eligible);
+    let mut wildcard = Vec::with_capacity(entries.len() - eligible);
     for &entry in entries {
         match extract_entry_child_kinds(&entry) {
             ChildKindPick::Found { kinds, atom_bit } => {
@@ -628,7 +636,7 @@ pub(super) fn plan_child_kind_split<'a>(
                 } else {
                     trie_splits_drain::consume_atom(entry, atom_bit)
                 };
-                trie_splits_drain::push_kind_entries(&mut raw, kinds, ctx.max_kind, next);
+                trie_splits_drain::push_kind_entries(&mut raw, kinds, inputs.max_kind, next);
             }
             ChildKindPick::Absent => wildcard.push(entry),
         }

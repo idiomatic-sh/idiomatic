@@ -14,10 +14,11 @@ use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
 use crate::direct_match::concepts::vm_search::schema::CompiledTextRegex;
 use ryo_language::{Flag, KindBits, SyntaxProperty};
 use ryo_plan::compare_plan::types::{
-    CompareClause, CompareDistinct, CompareEmitAnchor, CompareExpr, ComparePredicate,
+    CompareClause, CompareDistinct, CompareEmitAnchor, CompareEmitWitness, CompareExpr,
+    ComparePredicate,
 };
 use ryo_plan::pattern_plan::types::{Comparison, MatchElement, MatchPlan, MatchValue};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -59,6 +60,22 @@ pub(super) struct CycleCompileInput<'a> {
     pub(super) from_expr: &'a CompareExpr,
     /// Target vertex expression.
     pub(super) to_expr: &'a CompareExpr,
+}
+
+/// Input payload for compiling and hoisting one directed-graph reachability count check.
+pub(super) struct ReachableCompileInput<'a> {
+    /// Edge relation name.
+    pub(super) edge_relation: RelationLookup<'a>,
+    /// Source vertex column offset.
+    pub(super) src_column: Count,
+    /// Destination vertex column offset.
+    pub(super) dst_column: Count,
+    /// Starting vertex expression.
+    pub(super) from_expr: &'a CompareExpr,
+    /// Numeric comparison operator.
+    pub(super) comparison: Comparison,
+    /// Right-hand numeric threshold expression.
+    pub(super) rhs: &'a CompareExpr,
 }
 
 /// Post-order stack frame for iterative expression compilation.
@@ -124,6 +141,8 @@ pub(super) struct DownstreamRefs<'a> {
     pub(super) seed_binding: BindingIndex,
     /// Emit anchor column.
     pub(super) anchor: CompareEmitAnchor,
+    /// Optional witness identity column.
+    pub(super) witness: CompareEmitWitness,
     /// Structured emit fields.
     pub(super) fields: &'a [CompiledEmitField],
     /// Post-join residual predicates.

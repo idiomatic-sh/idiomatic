@@ -1,25 +1,26 @@
 //! Passive working state, worklist frames, and intermediate structures for `compare_lowerer`.
 
-use super::super::super::errors::ComparePlanError;
-use super::super::super::types::{
-    CompareDistinct, CompareExpr, ComparePredicate, ExtractClause, ParamValue, RelationSchema,
-};
+use super::super::super::types::{CompareExpr, ComparePredicate};
 use super::schema::{
     CanonExpr, HirBytePool, HirPoolSpan, JoinEdgeId, LinearCoeff, PlanCanonText, PlanTextBuf,
     PlanTextSlice,
 };
-use crate::pattern_plan::types::{
-    Comparison, EdgePath, MatchValue, Series, StructuralMatch, StructuralTest,
-};
+use crate::pattern_plan::types::{EdgePath, MatchValue, Series, StructuralMatch, StructuralTest};
 use regex_syntax::hir::{Hir, Repetition};
-use ryo_relations::description::types::{KindVocabulary, ProviderCapabilities, SyntaxProperty};
-use ryo_ryoql::pattern::types::{
-    ConstDefinition, ParamType, QueryProgram, WrittenCompareBinding, WrittenComparePredicate,
-    WrittenDistinctSpec, WrittenOptionalPredicate, WrittenValue,
-};
-use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
+use rustc_hash::FxHashSet;
+use ryo_relations::table::types::Count;
 use std::collections::BTreeMap;
+
+/// Pack-scoped deduplication cache of regex and glob patterns already proven valid in one compile pass.
+#[derive(Debug)]
+pub struct PatternValidationCache {
+    /// Byte regex patterns already verified by `regex::bytes::Regex::new`.
+    pub(super) verified_byte_regexes: FxHashSet<PlanCanonText>,
+    /// UTF-8 text regex patterns already verified by `regex::Regex::new`.
+    pub(super) verified_text_regexes: FxHashSet<PlanCanonText>,
+    /// Single glob patterns already verified after regex translation.
+    pub(super) verified_globs: FxHashSet<PlanCanonText>,
+}
 
 /// Worklist item for iterative `StructuralMatch` capability checking.
 pub(super) enum ShapeCapWork<'a> {
@@ -53,81 +54,6 @@ pub(super) enum CapWork<'a> {
     Value(&'a MatchValue),
     /// Inspect a `Series` expression inside an aggregate.
     Series(&'a Series),
-}
-
-/// Read-only lowering context threaded through Stage-1 extraction lowering helpers.
-#[derive(Clone, Copy)]
-pub(super) struct ExtractCtx<'a> {
-    /// Parsed and parameter-substituted query program.
-    pub(super) program: &'a QueryProgram,
-    /// Target language grammar vocabulary.
-    pub(super) vocabulary: &'a KindVocabulary,
-    /// Number of AST node kinds preceding token kinds in `vocabulary`.
-    pub(super) node_count: Count,
-    /// Target provider's compile-time capability contract.
-    pub(super) capabilities: ProviderCapabilities,
-}
-
-/// Mutable accumulators threaded through Stage-1 extraction lowering.
-pub(super) struct ExtractAccum {
-    /// Lowered Stage-1 extraction clauses.
-    pub(super) clauses: Vec<ExtractClause>,
-    /// Deduplicated relation schemas keyed by relation name.
-    pub(super) schema_by_rel: BTreeMap<WordText, RelationSchema>,
-    /// Deterministic declaration order of extracted relations.
-    pub(super) extracted_order: Vec<WordText>,
-}
-
-/// Capture slot and syntax property pair keyed in expanded-collection sets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(super) struct ExtractSlotProp {
-    /// Capture slot index.
-    pub(super) slot: Count,
-    /// Multi-item collection syntax property.
-    pub(super) property: SyntaxProperty,
-}
-
-/// Closed eligibility classification for regex-bearing extract expressions.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum ExtractRegexTarget {
-    /// Lexical token, line/file text, gap, or bounded leaf string fact.
-    Allowed,
-    /// Compound AST node text or ineligible property.
-    Refused,
-}
-
-/// Closed classification for whether a syntax property produces a multi-row collection.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum CollectionPropKind {
-    /// Single-value property.
-    Scalar,
-    /// Multi-item collection property that requires condition expansion before scalar projection.
-    Collection,
-}
-
-/// Worklist step for unified single-pass `ExtractExpr::Scalar` validation.
-pub(super) enum ScalarWalkStep<'a> {
-    /// Validate general projection support on `MatchValue`.
-    Value(&'a MatchValue),
-    /// Peel wrapper functions and verify regex target eligibility before compiling `pattern`.
-    RegexTarget {
-        /// Target expression under regex inspection.
-        target: &'a MatchValue,
-        /// Regex pattern string.
-        pattern: PlanTextSlice<'a>,
-    },
-}
-
-/// Closed validation outcome for one `ExtractExpr::Scalar` walk.
-pub(super) enum ExtractScalarFault {
-    /// Expression is valid.
-    Ok,
-    /// Expression applies regex operations to an ineligible compound AST target.
-    PatternElement,
-    /// Expression projects an unsupported or unexpanded collection value.
-    InvalidColumn,
-    /// Regex failed byte-regex compilation or safety validation.
-    InvalidRegex(ComparePlanError),
 }
 
 /// Worklist step for iterative post-order expression canonicalization.
@@ -232,155 +158,13 @@ pub(super) struct SubqueryWork<'a> {
     pub(super) outer_bindings: Count,
 }
 
-/// Static expression value domain in Stage-2 `compare` queries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ExprDomain {
-    /// Text or file path string.
-    TextLike,
-    /// Signed 64-bit integer.
-    Number,
-    /// File-qualified byte span.
-    Span,
-    /// Fixed-arity tuple of scalars.
-    Tuple(Count),
-}
-
-/// Affix side for `strip_prefix` / `strip_suffix`.
-#[derive(Clone, Copy)]
-pub(super) enum StripSide {
-    /// Strip prefix.
-    Prefix,
-    /// Strip suffix.
-    Suffix,
-}
-
-/// Closed order classification for tuple comparisons.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum TupleOrdering {
-    /// Equality / set membership comparison.
-    Unordered,
-    /// Ordering comparison (`<`, `<=`, `>`, `>=`).
-    Ordered,
-}
-
-/// One visible binding entry in `CompareEnv` pairing an alias with its relation schema.
-pub(super) struct BoundCompareAlias<'a> {
-    /// Written alias name.
-    pub(super) alias: WordText,
-    /// Referenced relation schema.
-    pub(super) schema: &'a RelationSchema,
-}
-
-/// Active binding scope during Stage-2 lowering.
-pub(super) struct CompareEnv<'a> {
-    /// All known relations (hosted + Stage-1 extracted).
-    pub(super) schemas: &'a BTreeMap<PlanTextSlice<'a>, &'a RelationSchema>,
-    /// Declared `const` aliases available in the query.
-    pub(super) consts: &'a [ConstDefinition],
-    /// Ordered visible bindings (`alias -> schema`).
-    pub(super) bindings: Vec<BoundCompareAlias<'a>>,
-}
-
-/// Unary text function kind lowered in Stage-2 scalar expressions.
-#[derive(Clone, Copy)]
-pub(super) enum UnaryTextOp {
-    /// Lowercase text.
-    Lower,
-    /// Character count.
-    Len,
-    /// Natural sort key.
-    NaturalKey,
-}
-
-/// Closed arithmetic operator kind.
-#[derive(Clone, Copy)]
-pub(super) enum ArithmeticOp {
-    /// Addition.
-    Add,
-    /// Subtraction.
-    Subtract,
-}
-
-/// Worklist step for iterative post-order Stage-2 expression lowering over owned `WrittenValue`.
-pub(super) enum LowerExprWork {
-    /// Descend into a `WrittenValue`.
-    Visit(WrittenValue),
-    /// Combine the last `Count` expressions into a `Tuple`.
-    BuildTuple(Count),
-    /// Combine the top two expressions into an `Add` or `Subtract`.
-    BuildArithmetic(ArithmeticOp),
-    /// Left-fold the last `Count` text expressions into `Concat`.
-    BuildConcat(Count),
-    /// Validate and wrap the top text expression in `Capture`.
-    BuildCapture(WordText),
-    /// Wrap the top text expression in `StripPrefix` or `StripSuffix`.
-    BuildStrip(WordText, StripSide),
-    /// Wrap the top text expression in `Lower`, `CharLen`, or `NaturalKey`.
-    BuildUnaryText(UnaryTextOp),
-}
-
-/// Cohesive work state for iterative post-order Stage-2 expression lowering.
-pub(super) struct LowerExprState {
-    /// Explicit post-order work stack.
-    pub(super) work: Vec<LowerExprWork>,
-    /// Lowered expression operand stack.
-    pub(super) values: Vec<CompareExpr>,
-}
-
-/// Pair of left/right expressions queued during join-pair flattening or tuple validation.
+/// Pair of left/right expressions queued during join-pair flattening.
 #[derive(Clone, Copy)]
 pub(super) struct TupleExprPair<'a> {
     /// Left expression.
     pub(super) left: &'a CompareExpr,
     /// Right expression.
     pub(super) right: &'a CompareExpr,
-}
-
-/// Worklist item for single-loop iterative tuple-domain validation.
-#[derive(Clone, Copy)]
-pub(super) enum TupleCheckItem<'a> {
-    /// Validate element-wise compatibility between two tuple expressions or scalar items.
-    Pair(TupleExprPair<'a>),
-    /// Validate that a single tuple element has `ExprDomain::TextLike`.
-    TextOnly(&'a CompareExpr),
-}
-
-/// Validated `count(...)` header prepared before visiting the inner subquery predicate.
-pub(super) struct PreparedCount {
-    /// Scanned relation name.
-    pub(super) relation: WordText,
-    /// Lowered distinct specification.
-    pub(super) distinct: CompareDistinct,
-    /// Comparison operator against `rhs`.
-    pub(super) comparison: Comparison,
-    /// Lowered numeric right-hand expression.
-    pub(super) rhs: CompareExpr,
-}
-
-/// Worklist step for iterative post-order Stage-2 predicate lowering over owned predicates.
-pub(super) enum LowerPredWork {
-    /// Descend into a `WrittenComparePredicate`.
-    Visit(WrittenComparePredicate),
-    /// Descend into a `WrittenOptionalPredicate`.
-    VisitOpt(WrittenOptionalPredicate),
-    /// Combine the top two lowered predicates into `And`.
-    BuildAnd,
-    /// Combine the top two lowered predicates into `Or`.
-    BuildOr,
-    /// Pop the inner binding and build a `NotExists` predicate.
-    BuildNotExists(WordText),
-    /// Pop the inner binding and build an `Exists` predicate.
-    BuildExists(WordText),
-    /// Pop the inner binding and build a `Count` predicate.
-    BuildCount(Box<PreparedCount>),
-}
-
-/// Cohesive work state for iterative post-order Stage-2 predicate lowering.
-pub(super) struct LowerPredState {
-    /// Explicit post-order work stack.
-    pub(super) work: Vec<LowerPredWork>,
-    /// Lowered predicate operand stack.
-    pub(super) results: Vec<ComparePredicate>,
 }
 
 /// Worklist item for iterative `StructuralMatch` regex validation (one test per item).
@@ -435,78 +219,10 @@ pub(super) struct HirEvalStack {
     pub(super) pool: HirBytePool,
 }
 
-/// Validated parameter binding map keyed by declared parameter name.
-pub(super) struct BoundParams<'a> {
-    /// Declared parameter types from the query header.
-    pub(super) declared: BTreeMap<PlanTextSlice<'a>, ParamType>,
-    /// Caller-supplied values verified against `declared`.
-    pub(super) values: BTreeMap<PlanTextSlice<'a>, &'a ParamValue>,
-}
-
-/// Closed validation fault recorded while checking declared parameter bindings.
-pub(super) enum ParamBindFault<'a> {
-    /// All inspected declarations matched their bindings.
-    Ok,
-    /// Two parameter declarations shared the same name.
-    Duplicate(&'a WordText),
-    /// A declared parameter had no caller-supplied binding.
-    Missing(&'a WordText),
-    /// A caller-supplied binding had the wrong `ParamType`.
-    TypeMismatch(&'a WordText),
-}
-
-/// Owned `count(...)` header preserved across iterative predicate parameter substitution.
-pub(super) struct SubCountHeader {
-    /// Correlated binding header.
-    pub(super) binding: WrittenCompareBinding,
-    /// Distinct specification.
-    pub(super) distinct: WrittenDistinctSpec,
-    /// Numeric comparison operator.
-    pub(super) operator: WordText,
-    /// Right-hand numeric expression.
-    pub(super) rhs: WrittenValue,
-}
-
-/// Worklist step for iterative post-order Stage-2 predicate substitution over owned predicates.
-pub(super) enum SubPredWork {
-    /// Descend into a `WrittenComparePredicate`.
-    Visit(WrittenComparePredicate),
-    /// Descend into a `WrittenOptionalPredicate`.
-    VisitOpt(WrittenOptionalPredicate),
-    /// Combine the top two predicates into an `And`.
-    BuildAnd,
-    /// Combine the top two predicates into an `Or`.
-    BuildOr,
-    /// Wrap the top predicate into `WrittenOptionalPredicate::Predicate`.
-    BuildOptPredicate,
-    /// Build a `NotExists` predicate from the top optional predicate.
-    BuildNotExists(WrittenCompareBinding),
-    /// Build an `Exists` predicate from the top optional predicate.
-    BuildExists(WrittenCompareBinding),
-    /// Build a `Count` predicate from the top optional predicate.
-    BuildCount(Box<SubCountHeader>),
-}
-
-/// Cohesive work state for iterative post-order Stage-2 predicate substitution.
-pub(super) struct SubPredState {
-    /// Explicit post-order work stack.
-    pub(super) work: Vec<SubPredWork>,
-    /// Substituted predicate operand stack.
-    pub(super) preds: Vec<WrittenComparePredicate>,
-    /// Substituted optional predicate operand stack.
-    pub(super) opt_preds: Vec<WrittenOptionalPredicate>,
-}
-
-/// Worklist step for iterative post-order `WrittenValue` substitution over owned values.
-pub(super) enum SubValueWork {
-    /// Descend into a `WrittenValue` node.
-    Visit(WrittenValue),
-    /// Combine the last `Count` substituted items into a `Tuple`.
-    BuildTuple(Count),
-    /// Combine the last `Count` substituted arguments into a `Call`.
-    BuildCall(WordText, Count),
-    /// Combine the top two substituted operands into an `Add`.
-    BuildAdd,
-    /// Combine the top two substituted operands into a `Subtract`.
-    BuildSubtract,
+/// Worklist item unifying Stage-2 predicate and scalar expression regex validation in one pass.
+pub(super) enum CompareRegexWork<'a> {
+    /// Validate one boolean predicate node.
+    Pred(&'a ComparePredicate),
+    /// Validate one scalar expression node.
+    Expr(&'a CompareExpr),
 }

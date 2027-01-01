@@ -2,8 +2,8 @@
 
 use super::super::super::factory;
 use super::super::super::interface::{
-    DecisionDagInput, DecisionDagOutput, DecisionDagScratch, DecisionDagServicePort,
-    DecisionDagSessionServicePort as _, ScopedGuardMask,
+    DagInput, DagOutput, DagScratch, DecisionDagServicePort, DecisionDagSessionServicePort as _,
+    ScopedGuardMask,
 };
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
@@ -34,12 +34,12 @@ use ryo_plan::pattern_plan::types::{
     MatchElement, MatchExtent, MatchPlan, Navigation, Seal, StructuralEdge, StructuralFactValue,
     StructuralMatch, StructuralTest,
 };
+use ryo_relations::description::types::WordText;
 use ryo_relations::description::types::{
     BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
-use ryo_ryoql::query_tokens::types::WordText;
 use std::cell::Cell;
 use std::sync::Arc;
 
@@ -70,7 +70,7 @@ where
     session
         .dispatch(
             req.view,
-            DecisionDagInput {
+            DagInput {
                 program: req.program,
                 source: SourceBytes(req.src),
                 ancestors: req.anc,
@@ -80,7 +80,7 @@ where
                 trie_id: req.root_trie,
                 active_guards: ScopedGuardMask(0),
             },
-            DecisionDagOutput {
+            DagOutput {
                 candidates: out,
                 resumes: &mut resumes,
                 hits: &mut hits,
@@ -628,7 +628,7 @@ fn binding_target_text_split_uses_with_fact_bytes_and_skips_fact_alloc() {
 
 fn run_target_tree_dispatch<D: DecisionDagServicePort>(
     svc: &D,
-    scratch: &mut DecisionDagScratch,
+    scratch: &mut DagScratch,
     target_tree: &TargetTree,
     program: &DirectProgram,
 ) {
@@ -641,7 +641,7 @@ fn run_target_tree_dispatch<D: DecisionDagServicePort>(
     session
         .dispatch(
             super::super::active_view(&admitted, &live),
-            DecisionDagInput {
+            DagInput {
                 program,
                 source: SourceBytes(b"eval"),
                 ancestors: &[],
@@ -651,7 +651,7 @@ fn run_target_tree_dispatch<D: DecisionDagServicePort>(
                 trie_id: TrieId(1),
                 active_guards: ScopedGuardMask(0),
             },
-            DecisionDagOutput {
+            DagOutput {
                 candidates: &mut out,
                 resumes: &mut resumes,
                 hits: &mut hits,

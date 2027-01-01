@@ -1,6 +1,6 @@
 //! Pure condition metadata queries for `evaluator`.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_language::{Count, Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{MatchProperty, MatchValue, Series};
 
@@ -175,7 +175,7 @@ pub(super) fn collect_op_slots(expr: &MatchValue, out: &mut Vec<Count>) {
     if is_non_window_leaf(expr) == Flag::Raised {
         return;
     }
-    let mut seen: FxHashSet<Count> = FxHashSet::default();
+    let mut seen: FxHashSet<Count> = FxHashSet::with_hasher(FxBuildHasher);
     seen.extend(out.iter().copied());
     let mut stack = vec![expr];
     while let Some(cur) = stack.pop() {

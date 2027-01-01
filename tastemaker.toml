@@ -28,8 +28,8 @@ templates = [
   { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/specs/{doc}.md", description = "E2E gate design specification documents." },
   { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/fixtures/{fixture}.jsonl", description = "E2E gate fixture inputs." },
   { template = "idiomatic.arch/unchecked", alias = "engine-edge-pack-readme", file = "tools/perf/e2e-gate/engine-edge-pack/README.md", description = "Engine-Edge Stress Pack documentation." },
-  { template = "idiomatic.arch/unchecked", alias = "engine-edge-pack-fragment", file = "tools/perf/e2e-gate/engine-edge-pack/{lang}/fragments/{fragment}.ryoql", description = "Shared fragments for the Engine-Edge Stress Pack." },
-  { template = "idiomatic.arch/unchecked", alias = "engine-edge-pack-rule", file = "tools/perf/e2e-gate/engine-edge-pack/{lang}/rules/{rule}/query.ryoql", description = "Synthetic Engine-Edge Stress Pack query rules." },
+  { template = "idiomatic.arch/unchecked", alias = "engine-edge-pack-fragment", file = "tools/perf/e2e-gate/engine-edge-pack/{lang}/fragments/{fragment}.star", description = "Shared fragments for the Engine-Edge Stress Pack." },
+  { template = "idiomatic.arch/unchecked", alias = "engine-edge-pack-rule", file = "tools/perf/e2e-gate/engine-edge-pack/{lang}/rules/{rule}/query.star", description = "Synthetic Engine-Edge Stress Pack query rules." },
   { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/runner/Cargo.toml", description = "E2E gate native Rust runner manifest." },
   { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/runner/src/main.rs", description = "E2E gate native Rust runner entry point." },
   { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/runner/src/all_packs.rs", description = "Multi-language benchmark pack discovery and dispatch for the E2E gate runner." },
@@ -99,11 +99,12 @@ description = "A repository-wide tool may import external packages and other glo
 [[rules]]
 rule = "idiomatic.arch/tools-depend-on-sdk-only"
 include = ["tools/**/Cargo.toml"]
-description = "Every tool and benchmark crate must go through the public SDK (`crates/edges/sdk`), caller-selected language adapters, and shared tools; never directly on internal kernel/engine/workflow crates or raw parser libraries."
+description = "Every tool and benchmark crate must go through the public SDK (`crates/sdk`), caller-selected language adapters, and shared tools; never directly on internal kernel/engine/workflow crates or raw parser libraries."
 
 [rules.params]
 allowed-local-paths = [
-  "projects/*/crates/edges/sdk/Cargo.toml",
+  "projects/*/crates/sdk/Cargo.toml",
+  "projects/*/crates/bindings/adapters/*/sdk/Cargo.toml",
   "projects/*/crates/languages/providers/adapters/*/Cargo.toml",
   "tools/**/Cargo.toml",
 ]

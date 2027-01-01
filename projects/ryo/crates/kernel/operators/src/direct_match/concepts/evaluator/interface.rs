@@ -12,7 +12,7 @@ use ryo_language::Flag;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Finalized findings and per-rule counts already flushed to the streaming sink during evaluation.
 #[derive(Debug)]
@@ -49,7 +49,7 @@ pub struct ExtractStreamInput<'s> {
 
 /// Mode-tagged per-file inputs for opening a syntax-tree evaluator stream.
 #[derive(Clone, Copy, Debug)]
-pub enum EvaluatorStreamTarget<'s> {
+pub enum StreamTarget<'s> {
     /// Phase-1 matching with optional audit-mode exclusions and chunk streaming into the bound sink.
     Evaluate(EvalStreamInput<'s>),
     /// Standalone Phase-2 exclusion pass.
@@ -161,7 +161,7 @@ pub trait EvaluatorServicePort {
         T: SyntaxTreeServicePort + 's,
         F: FnMut(&[DirectHit]) -> Result<(), WalkError> + 's,
     >: EvaluatorStreamServicePort<T::Node>
-        + From<(&'s Self, &'s T, EvaluatorStreamTarget<'s>, &'s mut F)>
+        + From<(&'s Self, &'s T, StreamTarget<'s>, &'s mut F)>
     where
         Self: 's;
 

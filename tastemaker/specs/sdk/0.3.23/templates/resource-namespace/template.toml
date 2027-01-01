@@ -1,0 +1,32 @@
+description = "One curated domain sub-namespace of a public SDK resource under `namespaces/`, exposing public re-exports only."
+why = "An SDK resource organizes curated public vocabulary, errors, and fluent builders into dedicated files under `src/public/<resource>/namespaces/<namespace>.rs`, declared `pub mod <namespace>;` in `namespaces.rs` and forwarded via `pub use namespaces::<namespace>;` in `src/public/<resource>.rs`. Re-exports stay strictly governed by `reexport-boundary`, `public-never-imports-internal`, `crate-public-surface`, and `resource-declarations`."
+content = '''
+//! `{{ resource }}::{{ namespace }}`: curated public SDK sub-namespace re-exports.
+{% if scaffold | default(false) %}
+compile_error!("TM: re-export the curated public vocabulary for {{ resource }}::{{ namespace }}");
+{% endif %}
+'''
+
+[params]
+resource = { type = "identifier", description = "The owning resource, captured from its directory." }
+namespace = { type = "identifier", description = "The sub-namespace name, captured from its filename." }
+
+[[scenarios]]
+id = "curated-reexports-pass"
+scenario = "A resource sub-namespace with curated public re-exports satisfies the template."
+given.file = "sdk/src/public/workspace/namespaces/spec.rs"
+given.params = { resource = "workspace", namespace = "spec" }
+given.files."sdk/src/public/workspace/namespaces/spec.rs" = '''
+//! `workspace::spec`: curated public SDK sub-namespace re-exports.
+
+pub use demo_plan::spec::types::{Builder, SpecFilter};
+'''
+
+[[scenarios]]
+id = "missing-fails-count"
+scenario = "The template checks presence when placed."
+given.file = "sdk/src/public/workspace/namespaces/spec.rs"
+given.params = { resource = "workspace", namespace = "spec" }
+then.findings = [
+  { rule = "resource-namespace#count", path = "." },
+]

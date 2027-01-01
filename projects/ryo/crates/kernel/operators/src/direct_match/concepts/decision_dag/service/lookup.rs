@@ -1,7 +1,7 @@
 //! Trie lookup and split-key dispatch helpers for `DecisionDagSessionService`.
 
 use super::super::constants::MAX_TRIE_BYTE_SCAN;
-use super::super::interface::{DecisionDagInput, DecisionDagServicePort};
+use super::super::interface::{DagInput, DecisionDagServicePort};
 use super::super::types::FactSpanInt;
 use super::{DecisionDagSessionService, trie_eval};
 use crate::direct_match::concepts::vm_ir::schema::{SourceBytes, TRIE_EMPTY, TrieId};
@@ -151,7 +151,7 @@ where
     #[inline]
     fn lookup_split_numeric(
         &self,
-        input: &DecisionDagInput<'_, T::Node>,
+        input: &DagInput<'_, T::Node>,
         key: &SplitKey,
         cur: T::Node,
         cur_facts: NodeFacts,
@@ -295,7 +295,7 @@ where
     #[inline]
     pub(super) fn lookup_split_node_only(
         &self,
-        input: &DecisionDagInput<'_, T::Node>,
+        input: &DagInput<'_, T::Node>,
         key: &SplitKey,
         cur: T::Node,
     ) -> Result<TrieId, WalkError> {
@@ -374,7 +374,7 @@ where
     #[inline]
     pub(super) fn lookup_split(
         &self,
-        input: &DecisionDagInput<'_, T::Node>,
+        input: &DagInput<'_, T::Node>,
         key: &SplitKey,
         cur: T::Node,
         cur_facts: NodeFacts,

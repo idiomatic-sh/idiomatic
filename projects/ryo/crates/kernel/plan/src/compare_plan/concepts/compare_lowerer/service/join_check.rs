@@ -8,7 +8,7 @@ use super::super::schema::JoinEdgeId;
 use super::super::types::{BindingReach, JoinGraph, JoinVerdict, SubqueryWork, TupleExprPair};
 use super::join_canon;
 use crate::pattern_plan::types::Comparison;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::BTreeSet;
 
 /// Collect all syntactic outer binding indices (`< limit`) referenced anywhere inside `pred`.
@@ -37,6 +37,10 @@ fn collect_outer_refs(pred: &ComparePredicate, limit: Count) -> BTreeSet<Count> 
             } => {
                 join_canon::collect_syntactic_bindings(from_expr, limit, &mut outer_refs);
                 join_canon::collect_syntactic_bindings(to_expr, limit, &mut outer_refs);
+            }
+            ComparePredicate::ReachableCount { from_expr, rhs, .. } => {
+                join_canon::collect_syntactic_bindings(from_expr, limit, &mut outer_refs);
+                join_canon::collect_syntactic_bindings(rhs, limit, &mut outer_refs);
             }
         }
     }
@@ -227,7 +231,8 @@ pub(super) fn validate_compare_joins(clause: &CompareClause) -> Result<(), Compa
         match item.predicate {
             ComparePredicate::True
             | ComparePredicate::Compare(_)
-            | ComparePredicate::Cyclic { .. } => {}
+            | ComparePredicate::Cyclic { .. }
+            | ComparePredicate::ReachableCount { .. } => {}
             ComparePredicate::And(lhs, rhs) | ComparePredicate::Or(lhs, rhs) => {
                 stack.push(SubqueryWork {
                     predicate: rhs,

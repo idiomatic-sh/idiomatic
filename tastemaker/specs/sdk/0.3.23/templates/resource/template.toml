@@ -1,0 +1,83 @@
+description = "A public SDK resource facade: declares its private client, types, errors, macros, and contract modules and exposes curated public re-exports."
+why = "Separates the consumer-facing facade (`src/public/<resource>.rs`) from private internal entry wiring (`src/internal/<resource>/`). Public vocabulary and client re-exports are governed structurally by `reexport-boundary` and `public-never-imports-internal`."
+content = '''
+//! `{{ resource }}`: curated public facade.
+{% if scaffold | default(false) %}
+compile_error!("TM: expose the public client and vocabulary of {{ resource }}");
+{%- endif %}
+{%- if present["public-client"] | default(false) %}
+
+pub(crate) mod client;
+{%- endif %}
+{%- if present["resource-types"] | default(false) %}
+
+pub(crate) mod types;
+{%- endif %}
+{%- if present["resource-errors"] | default(false) %}
+
+pub(crate) mod errors;
+{%- endif %}
+{%- if present["resource-macros"] | default(false) %}
+
+mod macros;
+{%- endif %}
+{%- if present["resource-namespaces"] | default(false) %}
+
+mod namespaces;
+{%- endif %}
+{%- if present.contract | default(false) %}
+
+#[cfg(test)]
+pub(crate) mod contract;
+{%- endif %}
+'''
+match = "declarations"
+
+[params]
+resource = { type = "identifier", description = "The resource, captured from its path." }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.file = 'sdk/src/public/greeting.rs'
+given.params = { resource = 'greeting' }
+given.files.'sdk/src/public/greeting.rs' = '''
+//! `greeting`: curated public facade.
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may not carry extra module declarations beyond its template.'
+given.file = 'sdk/src/public/greeting.rs'
+given.params = { resource = 'greeting' }
+given.files.'sdk/src/public/greeting.rs' = '''
+//! `greeting`: curated public facade.
+
+pub mod show;
+
+// More.
+'''
+then.findings = [
+  { rule = 'resource#template', path = 'sdk/src/public/greeting.rs' },
+]
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+given.file = 'sdk/src/public/greeting.rs'
+given.params = { resource = 'greeting' }
+then.findings = [
+  { rule = 'resource#count', path = '.' },
+]
+
+[[scenarios]]
+id = 'resource-with-pub-use-passes-template'
+scenario = 'A public resource facade with curated public re-exports satisfies the declaration template.'
+given.file = 'sdk/src/public/greeting.rs'
+given.params = { resource = 'greeting' }
+given.files.'sdk/src/public/greeting.rs' = '''
+//! `greeting`: curated public facade.
+
+pub use demo_core::GreetRequest;
+pub use demo_core::GreetClient as Greet;
+'''

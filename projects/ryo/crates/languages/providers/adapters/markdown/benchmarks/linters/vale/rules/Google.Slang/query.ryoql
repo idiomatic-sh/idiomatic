@@ -1,3 +1,0 @@
-match t: token "text-span"
-    where t.capture = "((?i)\b(?:tl;dr|ymmv|rtfm|imo|fwiw)\b)";
-emit t suppress comments("Google.Slang") from "markdown/vale/directives";

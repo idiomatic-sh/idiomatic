@@ -31,7 +31,7 @@ use crate::direct_match::concepts::vm_trie::schema::{
 };
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::DagCoverageSummary;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Count, Flag};
 use std::mem;
@@ -42,9 +42,9 @@ pub(super) fn new_leaf_patch_acc() -> LeafPatchAcc {
     LeafPatchAcc {
         catalog: DagTableCatalog {
             direct_plans: Vec::new(),
-            direct_map: FxHashMap::default(),
+            direct_map: FxHashMap::with_hasher(FxBuildHasher),
             resume_specs: Vec::new(),
-            resume_map: FxHashMap::default(),
+            resume_map: FxHashMap::with_hasher(FxBuildHasher),
         },
         stream_field_nodes: Vec::new(),
         leaf_overrides: Vec::new(),

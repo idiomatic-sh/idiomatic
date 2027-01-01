@@ -1,7 +1,6 @@
 //! Single-pass O(S) `PatternTreeSummary` construction and pure key-analysis queries.
 
 use super::super::types::KeyIndexability;
-use super::scalar_domain;
 use crate::pattern_plan::concepts::lowerer_keys::types::{
     ActiveBindRun, CacheScanGraph, EdgeNodeId, EdgeTargetId, InlineJoinFound, KeyableEdgeNode,
     NonBindDepth, ParentEdgeSlot, PathFanout, PatternTreeSummary, RawSlotBinding, RefNode,
@@ -9,13 +8,44 @@ use crate::pattern_plan::concepts::lowerer_keys::types::{
     SlabLink, SliceSpan, SlotPresence, SummaryStep, TaintDsu, TaintFlag, TargetCacheability,
 };
 use crate::pattern_plan::types::{
-    CaptureMode, Comparison, EdgePath, MatchProperty, Navigation, Seal, StructuralEdge,
-    StructuralMatch, StructuralTest, WrapperField,
+    BoundWrapperField, CaptureMode, Comparison, EdgePath, MatchProperty, Navigation, Seal,
+    StructuralEdge, StructuralMatch, StructuralTest,
 };
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
-use ryo_relations::description::types::{FieldMultiplicity, MultiValuedFields};
-use ryo_table::table::types::Count;
+use ryo_relations::description::types::{FieldMultiplicity, MultiValuedFields, SyntaxProperty};
+use ryo_relations::table::types::Count;
 use std::collections::BTreeSet;
+
+/// Classify whether a scalar property can index a sibling equality key.
+pub(super) fn key_indexability(property: MatchProperty) -> KeyIndexability {
+    match property {
+        MatchProperty::Text
+        | MatchProperty::Op
+        | MatchProperty::Start
+        | MatchProperty::End
+        | MatchProperty::FieldIndex
+        | MatchProperty::Fact(
+            SyntaxProperty::StaticName
+            | SyntaxProperty::QualifiedName
+            | SyntaxProperty::BindingId
+            | SyntaxProperty::ScopeId
+            | SyntaxProperty::StringDecoded
+            | SyntaxProperty::DecorationTarget
+            | SyntaxProperty::ExpressionKey
+            | SyntaxProperty::NumericOrder
+            | SyntaxProperty::ConstantKey,
+        ) => KeyIndexability::Indexable,
+        MatchProperty::File
+        | MatchProperty::FileLines
+        | MatchProperty::FileExecutable
+        | MatchProperty::FileModule
+        | MatchProperty::FileReadable
+        | MatchProperty::Line
+        | MatchProperty::EndLine
+        | MatchProperty::Column
+        | MatchProperty::Fact(_) => KeyIndexability::Unsupported,
+    }
+}
 
 /// Classify whether a quantifier seal exports bindings.
 pub(super) fn seal_binding(seal: Seal) -> SealBinding {
@@ -311,8 +341,10 @@ pub(super) fn path_fanout(
             multi_valued_fields[wrapper.field] == FieldMultiplicity::Multiple
         }
         EdgePath::ThroughAny(branches) => branches.iter().any(|branch| match branch.field {
-            WrapperField::Any => true,
-            WrapperField::Field(field) => multi_valued_fields[field] == FieldMultiplicity::Multiple,
+            BoundWrapperField::Any => true,
+            BoundWrapperField::Field(field) => {
+                multi_valued_fields[field] == FieldMultiplicity::Multiple
+            }
         }),
     };
     let is_multi_field = matches!(
@@ -360,7 +392,7 @@ pub(super) fn find_inline_join(
         };
         if self_prop != other_prop
             || *self_prop == MatchProperty::FieldIndex
-            || scalar_domain::key_indexability(*self_prop) != KeyIndexability::Indexable
+            || key_indexability(*self_prop) != KeyIndexability::Indexable
             || !owner_set.contains(other_slot)
         {
             continue;
@@ -409,7 +441,7 @@ fn shape_inline_eq_join(shape: &StructuralMatch) -> SeenRef {
                 ..
             } if self_prop == other_prop
                 && *self_prop != MatchProperty::FieldIndex
-                && scalar_domain::key_indexability(*self_prop) == KeyIndexability::Indexable =>
+                && key_indexability(*self_prop) == KeyIndexability::Indexable =>
             {
                 found = SeenRef::Yes;
             }
@@ -543,6 +575,7 @@ pub(super) fn build_pattern_tree_summary(root: &StructuralMatch) -> PatternTreeS
                     CaptureMode::Operand(slot) => ShapeSlot::Slot(slot),
                     CaptureMode::Local | CaptureMode::KeyOnly(_) => ShapeSlot::None,
                 };
+                let bind_start = Count(raw_bindings.len());
                 if let ShapeSlot::Slot(slot) = shape_slot(shape) {
                     raw_bindings.push(RawSlotBinding {
                         slot,
@@ -550,12 +583,15 @@ pub(super) fn build_pattern_tree_summary(root: &StructuralMatch) -> PatternTreeS
                         non_binding_depth,
                     });
                 }
+                let bind_end = Count(raw_bindings.len());
                 let edge_start = Count(edge_targets.len());
                 edge_targets.resize(edge_start.0 + shape.edges.len(), ShapeId(0));
                 shapes.push(ShapeSummary {
                     tout: ShapeId(shape_id.0 + 1),
                     non_binding_depth,
                     edge_start,
+                    bind_start,
+                    bind_end,
                     has_user_bound: if matches!(user_slot, ShapeSlot::Slot(_)) {
                         SeenRef::Yes
                     } else {
@@ -586,9 +622,14 @@ pub(super) fn build_pattern_tree_summary(root: &StructuralMatch) -> PatternTreeS
             }
             SummaryStep::Leave { shape_id, edges } => {
                 finalize_summary_shape(&mut shapes, edge_targets.as_slice(), shape_id, edges);
+                if let Some(entry) = shapes.get_mut(shape_id.0) {
+                    entry.bind_end = Count(raw_bindings.len());
+                }
             }
         }
     }
+    let mut preorder_bindings = Vec::with_capacity(raw_bindings.len());
+    preorder_bindings.extend_from_slice(raw_bindings.as_slice());
     raw_bindings.sort_unstable_by_key(|entry| (usize::from(entry.slot), entry.shape_id.0));
     let slot_ranges = build_slot_ranges(raw_bindings.as_slice());
     let slot_entries = raw_bindings
@@ -603,5 +644,6 @@ pub(super) fn build_pattern_tree_summary(root: &StructuralMatch) -> PatternTreeS
         edge_targets,
         slot_ranges,
         slot_entries,
+        preorder_bindings,
     }
 }

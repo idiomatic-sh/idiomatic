@@ -1,0 +1,153 @@
+description = "Any `pub struct` that owns a consuming fluent builder method (`pub fn <name>(self, ...) -> Self` or `mut self`) keeps all of its fields non-public (private, `pub(super)`, or `pub(crate)`)."
+why = "If a fluent builder exposes raw `pub` fields, callers can bypass the fluent builder chain with raw struct literals or mutate internal builder state directly. Requiring non-public fields on fluent builders ensures callers construct and refine builders strictly through their fluent methods, while leaving passive data records (structs with no consuming `self -> Self` builder methods) transparent."
+
+query = '''
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let token-edges = select l."parent" as "parent", r."text" as "text" from "syntax-child" as l join tree-tokens as r on l."child" = r."id";
+
+let cfg-tests = select l."id" as "id" from tree-nodes as l join token-edges as r on l."id" = r."parent" where l."kind" = "cfg-atom" and r."text" = "test";
+let direct-cfg = select r."parent" as "id" from cfg-tests as l join "syntax-child" as r on l."id" = r."child";
+let test-attrs = select l."id" as "id" from tree-nodes as l join direct-cfg as r on l."id" = r."id" where l."kind" = "cfg-meta";
+let attr-parents = select r."parent" as "id" from test-attrs as l join "syntax-child" as r on l."id" = r."child";
+let test-items = select r."parent" as "id" from attr-parents as l join "syntax-child" as r on l."id" = r."child";
+let test-desc = axis(from=test-items, relation="syntax-child", direction=descendant, domain=tree-nodes);
+let gated-nodes = select l."related" as "id" from test-desc as l;
+let test-node-ids = union(left=test-items, right=gated-nodes);
+let prod-nodes = antijoin(left=tree-nodes, right=test-node-ids, left-on=["id"], right-on=["id"]);
+
+let visibilities = select id from prod-nodes where kind = "visibility";
+let restrictions = select id from prod-nodes where kind = "visibility-inner";
+let restricted-vis = select l."parent" as "id" from "syntax-child" as l join restrictions as r on l."child" = r."id";
+let pub-vis = antijoin(left=visibilities, right=restricted-vis, left-on=["id"], right-on=["id"]);
+let pub-owners = select l."parent" as "id" from "syntax-child" as l join pub-vis as r on l."child" = r."id";
+
+let all-impls = select id, file from prod-nodes where kind = "impl";
+let for-kws = select id from tree-tokens where kind = "for-kw";
+let trait-impl-ids = select l."parent" as "id" from "syntax-child" as l join for-kws as r on l."child" = r."id";
+let inherent-impls = antijoin(left=all-impls, right=trait-impl-ids, left-on=["id"], right-on=["id"]);
+
+let path-types = select id from prod-nodes where kind = "path-type";
+let paths = select id from prod-nodes where kind = "path";
+let ptype-kids = select l."id" as "ptype", r."child" as "child" from path-types as l join "syntax-child" as r on l."id" = r."parent";
+let ptype-paths = select l."ptype" as "ptype", r."id" as "path" from ptype-kids as l join paths as r on l."child" = r."id";
+let ptype-refs = select l."ptype" as "ptype", r."target" as "target" from ptype-paths as l join "reference" as r on l."path" = r."occurrence";
+let ptype-leaf = replace(from=ptype-refs, text="target", pattern="^.*::", replacement="", output="leaf_name");
+
+let impl-kids = select l."id" as "impl_id", l."file" as "file", r."child" as "child" from inherent-impls as l join "syntax-child" as r on l."id" = r."parent";
+let impl-targets = select l."impl_id" as "impl_id", l."file" as "file", r."leaf_name" as "sname" from impl-kids as l join ptype-leaf as r on l."child" = r."ptype";
+let assoc-lists = select id from prod-nodes where kind = "assoc-item-list";
+let impl-list-raw = select l."impl_id" as "impl_id", r."id" as "list" from impl-kids as l join assoc-lists as r on l."child" = r."id";
+let impl-lists = select l."impl_id" as "impl_id", l."file" as "file", l."sname" as "sname", r."list" as "list" from impl-targets as l join impl-list-raw as r on l."impl_id" = r."impl_id";
+let impl-fn-kids = select l."file" as "file", l."sname" as "sname", r."child" as "child" from impl-lists as l join "syntax-child" as r on l."list" = r."parent";
+let prod-fns = select id from prod-nodes where kind = "fn";
+let pub-fns = select l."id" as "fn" from prod-fns as l join pub-owners as r on l."id" = r."id";
+let impl-pub-fns = select l."file" as "file", l."sname" as "sname", r."fn" as "fn" from impl-fn-kids as l join pub-fns as r on l."child" = r."fn";
+
+let fn-kids = select l."fn" as "fn", l."file" as "file", l."sname" as "sname", r."child" as "child" from impl-pub-fns as l join "syntax-child" as r on l."fn" = r."parent";
+let param-lists = select id from prod-nodes where kind = "param-list";
+let fn-plists = select l."fn" as "fn", r."id" as "plist" from fn-kids as l join param-lists as r on l."child" = r."id";
+let plist-kids = select l."fn" as "fn", r."child" as "child" from fn-plists as l join "syntax-child" as r on l."plist" = r."parent";
+let self-params = select id from prod-nodes where kind = "self-param";
+let fn-selfs = select l."fn" as "fn", r."id" as "sp" from plist-kids as l join self-params as r on l."child" = r."id";
+let ref-or-typed-toks = select id from tree-tokens where glob_any(kind, "{amp,colon}");
+let non-consuming-sps = select l."parent" as "sp" from "syntax-child" as l join ref-or-typed-toks as r on l."child" = r."id";
+let consuming-fns = antijoin(left=fn-selfs, right=non-consuming-sps, left-on=["sp"], right-on=["sp"]);
+
+let ret-types = select id from prod-nodes where kind = "ret-type";
+let fn-rets = select l."fn" as "fn", l."file" as "file", l."sname" as "sname", r."id" as "ret" from fn-kids as l join ret-types as r on l."child" = r."id";
+let ret-kids = select l."fn" as "fn", l."file" as "file", l."sname" as "sname", r."child" as "child" from fn-rets as l join "syntax-child" as r on l."ret" = r."parent";
+let ret-leaves = select l."fn" as "fn", l."file" as "file", l."sname" as "sname", r."leaf_name" as "ret_name" from ret-kids as l join ptype-leaf as r on l."child" = r."ptype";
+let self-ret-fns = select fn, file, sname from ret-leaves where ret_name = "Self" or ret_name = sname;
+let builder-fns = select l."file" as "file", l."sname" as "sname" from self-ret-fns as l join consuming-fns as r on l."fn" = r."fn";
+let builder-pkgs = select r."package" as "package", l."sname" as "sname" from builder-fns as l join "file-package" as r on l."file" = r."path";
+let builder-keys = project(from=builder-pkgs, columns=["package", "sname"]);
+
+let prod-structs = select id, file from prod-nodes where kind = "struct";
+let pub-structs = select l."id" as "sid", l."file" as "file" from prod-structs as l join pub-owners as r on l."id" = r."id";
+let struct-kids = select l."sid" as "sid", l."file" as "file", r."child" as "child" from pub-structs as l join "syntax-child" as r on l."sid" = r."parent";
+let name-nodes = select id from prod-nodes where kind = "name";
+let struct-nnodes = select l."sid" as "sid", l."file" as "file", r."id" as "nnode" from struct-kids as l join name-nodes as r on l."child" = r."id";
+let struct-named = select l."sid" as "sid", l."file" as "file", r."text" as "sname" from struct-nnodes as l join token-edges as r on l."nnode" = r."parent";
+let struct-pkgs = select l."sid" as "sid", l."file" as "file", l."sname" as "sname", r."package" as "package" from struct-named as l join "file-package" as r on l."file" = r."path";
+let fluent-structs = select l."sid" as "sid", l."file" as "file", l."sname" as "sname" from struct-pkgs as l join builder-keys as r on l."package" = r."package" and l."sname" = r."sname";
+
+let field-lists = select id from prod-nodes where glob_any(kind, "{record-field-list,tuple-field-list}");
+let flist-kids = select l."sid" as "sid", l."sname" as "sname", r."child" as "child" from fluent-structs as l join "syntax-child" as r on l."sid" = r."parent";
+let struct-flists = select l."sid" as "sid", l."sname" as "sname", r."id" as "flist" from flist-kids as l join field-lists as r on l."child" = r."id";
+let field-edges = select l."sname" as "sname", r."child" as "child" from struct-flists as l join "syntax-child" as r on l."flist" = r."parent";
+let field-nodes = select id, file, span from prod-nodes where glob_any(kind, "{record-field,tuple-field}");
+let struct-fields = select l."sname" as "sname", r."id" as "fid", r."file" as "file", r."span" as "span" from field-edges as l join field-nodes as r on l."child" = r."id";
+let exposed-fields = select l."file" as "file", l."span" as "span", l."sname" as "sname" from struct-fields as l join pub-owners as r on l."fid" = r."id";
+emit exposed-fields subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "fluent builder `{sname}` exposes raw `pub` field"
+help = "Make fields of fluent builder structs private, `pub(super)`, or `pub(crate)` so callers construct and refine builders strictly through their fluent methods."
+
+[given]
+include = ['**/*.rs', '**/Cargo.toml']
+files.'Cargo.toml' = '''
+[package]
+name = "fixture"
+version = "0.1.0"
+edition = "2024"
+'''
+
+[[scenarios]]
+id = 'opaque-fluent-builder-and-passive-data-pass'
+scenario = 'A fluent builder with pub(crate)/private fields and a passive data struct with pub fields both pass.'
+given.files.'src/select/types.rs' = '''
+pub struct Selector {
+    pub(crate) limit: usize,
+    tag: u8,
+}
+
+pub struct Report {
+    pub count: usize,
+}
+'''
+given.files.'src/select/service.rs' = '''
+use super::types::Selector;
+
+impl Selector {
+    pub fn with_limit(mut self, limit: usize) -> Self {
+        self.limit = limit;
+        self
+    }
+}
+'''
+
+[[scenarios]]
+id = 'fluent-builder-with-pub-record-and-tuple-fields-fails'
+scenario = 'Fluent builders exposing unrestricted pub record or tuple fields are reported.'
+given.files.'src/select/types.rs' = '''
+pub struct Selector {
+    pub stage: u8,
+    pub(crate) limit: usize,
+}
+
+pub struct Kinds(pub u32);
+'''
+given.files.'src/select/service.rs' = '''
+use super::types::{Kinds, Selector};
+
+impl Selector {
+    pub fn ast(mut self, stage: u8) -> Self {
+        self.stage = stage;
+        self
+    }
+}
+
+impl Kinds {
+    pub fn and(self, mask: u32) -> Self {
+        Self(self.0 | mask)
+    }
+}
+'''
+then.findings = [
+  { path = 'src/select/types.rs', line = 2 },
+  { path = 'src/select/types.rs', line = 6 },
+]

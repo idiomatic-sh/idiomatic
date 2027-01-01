@@ -14,7 +14,7 @@ use super::semantic::OccLookup;
 use super::semantic_types::SemanticTarget;
 use super::storage::{FileAnnotations, RuffFileContext, RuffReaderScratch};
 use super::{annotations, token_masks};
-use crate::settings::PythonTargetVersion;
+use crate::settings::TargetVersion;
 use ruff_python_ast::token::{Token as RuffToken, TokenKind};
 use ruff_python_ast::{Mod, PySourceType, PythonVersion};
 use ruff_python_parser::Parsed;
@@ -44,7 +44,7 @@ pub(in super::super) fn validate_source_len(
 }
 
 /// Format the version-tagged provider identity string for `version`.
-pub(in super::super) fn build_provider_identity(version: PythonTargetVersion) -> ProviderIdentity {
+pub(in super::super) fn build_provider_identity(version: TargetVersion) -> ProviderIdentity {
     let tag = schemas::target_version_tag(version);
     let mut identity = String::with_capacity(IDENTITY_PREFIX.len() + tag.len());
     identity.push_str(IDENTITY_PREFIX);

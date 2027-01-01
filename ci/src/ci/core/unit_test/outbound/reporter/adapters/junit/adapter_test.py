@@ -29,7 +29,7 @@ def test_dry_run_against_real_ryo_workspace_wave_b1_skips_language_adapters(monk
             "--files",
             "projects/ryo/crates/kernel/plan/src/lib.rs",
             "projects/ryo/crates/engine/src/lib.rs",
-            "projects/ryo/crates/workflows/query/src/lib.rs",
+            "projects/ryo/crates/sdk/src/lib.rs",
         ],
         cwd=REPO_ROOT / "projects/ryo",
         capture_output=True,
@@ -39,7 +39,7 @@ def test_dry_run_against_real_ryo_workspace_wave_b1_skips_language_adapters(monk
     assert done.returncode == 0, done.stderr
     assert "idiomatic-sh-ryo-plan" in done.stdout
     assert "idiomatic-sh-ryo-engine" in done.stdout
-    assert "idiomatic-sh-ryo-query" in done.stdout
+    assert "idiomatic-sh-ryo-sdk" in done.stdout
     assert "idiomatic-sh-ryo-python" not in done.stdout
     assert "idiomatic-sh-ryo-rust" not in done.stdout
     assert "idiomatic-sh-ryo-typescript" not in done.stdout

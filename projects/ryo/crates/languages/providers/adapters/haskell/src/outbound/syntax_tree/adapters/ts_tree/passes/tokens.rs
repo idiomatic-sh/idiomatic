@@ -16,10 +16,9 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     TokenSignificance,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
-use ryo_parser::FlatNode;
+use ryo_parser::tree::types::FlatNode;
 use ryo_parser_haskell::{
-    HaskellCommentKind, HaskellCommentSpan, HaskellField, HaskellLexKind, HaskellLexToken,
-    HaskellNodeKind,
+    CommentKind, CommentSpan, Field as ParserField, LexKind, LexToken, NodeKind,
 };
 
 /// Cohesive token emitter appending selected tokens, comments, and whitespace gaps into `out`.
@@ -76,8 +75,8 @@ impl TokenEmitter<'_> {
     /// (between direct AST children of a compound node).
     fn emit_gap(
         &mut self,
-        tokens: &[HaskellLexToken],
-        comments: &[HaskellCommentSpan],
+        tokens: &[LexToken],
+        comments: &[CommentSpan],
         gap_start: Offset,
         gap_end: Offset,
     ) {
@@ -92,12 +91,12 @@ impl TokenEmitter<'_> {
 
         loop {
             let next_tok = tokens.get(ti).filter(|tok| {
-                tok.kind != HaskellLexKind::Eof
+                tok.kind != LexKind::Eof
                     && u32::from(tok.start) < gap_end_u32
                     && u32::from(tok.end) <= gap_end_u32
             });
             let next_com = comments.get(ci).filter(|com| {
-                com.kind != HaskellCommentKind::Pragma
+                com.kind != CommentKind::Pragma
                     && u32::from(com.start) < gap_end_u32
                     && u32::from(com.end) <= gap_end_u32
             });
@@ -159,23 +158,23 @@ impl TokenEmitter<'_> {
     }
 }
 
-/// Map `HaskellCommentKind` to its vocabulary `KindBits`.
+/// Map `CommentKind` to its vocabulary `KindBits`.
 #[inline]
-fn comment_kind_bits(kind: HaskellCommentKind) -> KindBits {
+fn comment_kind_bits(kind: CommentKind) -> KindBits {
     let tok = match kind {
-        HaskellCommentKind::Comment => Token::Comment,
-        HaskellCommentKind::Haddock => Token::Haddock,
-        HaskellCommentKind::Cpp => Token::Cpp,
-        HaskellCommentKind::Pragma => Token::PragmaLex,
+        CommentKind::Comment => Token::Comment,
+        CommentKind::Haddock => Token::Haddock,
+        CommentKind::Cpp => Token::Cpp,
+        CommentKind::Pragma => Token::PragmaLex,
     };
     syntax_types::kind_bits(Kind::Token(tok))
 }
 
 /// Append direct lexical tokens and trivia owned by `node` matching `selection`.
 pub(in super::super) fn push_node_tokens(
-    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
-    tokens: &[HaskellLexToken],
-    comments: &[HaskellCommentSpan],
+    nodes: &[FlatNode<NodeKind, ParserField>],
+    tokens: &[LexToken],
+    comments: &[CommentSpan],
     node: HsNode,
     selection: TokenSelection,
     out: &mut Vec<SyntaxToken>,
@@ -230,17 +229,17 @@ pub(in super::super) fn push_node_tokens(
 
 /// Resolve the direct operator node or keyword token of `Infix`, `LeftSection`, `RightSection`, `Negation`, or `Fixity`.
 fn operator_child(
-    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: HsNode,
     source: SourceText<'_>,
 ) -> OperatorLookup {
     let flat = schemas::require_node(nodes, node);
     if matches!(
         flat.kind(),
-        HaskellNodeKind::Infix | HaskellNodeKind::LeftSection | HaskellNodeKind::RightSection
+        NodeKind::Infix | NodeKind::LeftSection | NodeKind::RightSection
     ) {
         if let NodeSlot::Present(op_node) =
-            schemas::child_by_field(nodes, node, HaskellField::Operator)
+            schemas::child_by_field(nodes, node, ParserField::Operator)
         {
             let op_flat = schemas::require_node(nodes, op_node);
             return OperatorLookup::Found {
@@ -253,7 +252,7 @@ fn operator_child(
     }
     let start_u32 = u32::from(flat.start());
     let end_u32 = u32::from(flat.end());
-    if flat.kind() == HaskellNodeKind::Negation {
+    if flat.kind() == NodeKind::Negation {
         let end = start_u32.saturating_add(1_u32).min(end_u32);
         return OperatorLookup::Found {
             kind: syntax_types::kind_bits(Kind::Token(Token::Minus)),
@@ -264,7 +263,7 @@ fn operator_child(
             },
         };
     }
-    if flat.kind() == HaskellNodeKind::Fixity {
+    if flat.kind() == NodeKind::Fixity {
         let text = schemas::flat_text(flat, source).0;
         let (tok, len) = if text.starts_with(KW_INFIXL) {
             (Token::KwInfixl, 6_u32)
@@ -290,7 +289,7 @@ fn operator_child(
 /// Optional operator vocabulary tag for `NodeFacts::tag`.
 #[inline]
 pub(in super::super) fn operator_tag(
-    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: HsNode,
     source: SourceText<'_>,
 ) -> OperatorTag {
@@ -303,10 +302,10 @@ pub(in super::super) fn operator_tag(
 /// Build `NodeFacts` directly from a validated flat preorder Haskell node and its index.
 #[inline]
 pub(in super::super) fn flat_node_facts(
-    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     source: SourceText<'_>,
     node: HsNode,
-    flat: FlatNode<HaskellNodeKind, HaskellField>,
+    flat: FlatNode<NodeKind, ParserField>,
 ) -> NodeFacts {
     NodeFacts {
         kind: schemas::flat_kind_bits(flat.kind()),
@@ -318,14 +317,14 @@ pub(in super::super) fn flat_node_facts(
 
 /// Whether `kind` can carry a Haskell `QualifiedName` fact.
 #[inline]
-pub(in super::super) const fn is_qualified_kind(kind: HaskellNodeKind) -> Flag {
+pub(in super::super) const fn is_qualified_kind(kind: NodeKind) -> Flag {
     if matches!(
         kind,
-        HaskellNodeKind::Variable
-            | HaskellNodeKind::Constructor
-            | HaskellNodeKind::Operator
-            | HaskellNodeKind::ConstructorOperator
-            | HaskellNodeKind::Qualified
+        NodeKind::Variable
+            | NodeKind::Constructor
+            | NodeKind::Operator
+            | NodeKind::ConstructorOperator
+            | NodeKind::Qualified
     ) {
         Flag::Raised
     } else {
@@ -336,7 +335,7 @@ pub(in super::super) const fn is_qualified_kind(kind: HaskellNodeKind) -> Flag {
 /// Direct operator token descriptor for `SyntaxTreeServicePort::operator`.
 #[inline]
 pub(in super::super) fn node_operator(
-    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: HsNode,
     source: SourceText<'_>,
 ) -> NodeOperator {
@@ -348,13 +347,13 @@ pub(in super::super) fn node_operator(
 
 /// Materialize all comments, haddock comments, and pragmas in byte order with stripped outer delimiters.
 pub(in super::super) fn collect_comments_into(
-    comment_spans: &[HaskellCommentSpan],
+    comment_spans: &[CommentSpan],
     source: SourceText<'_>,
     out: &mut Vec<RawComment>,
 ) {
     out.clear();
     for &item in comment_spans {
-        if item.kind == HaskellCommentKind::Cpp {
+        if item.kind == CommentKind::Cpp {
             continue;
         }
         let item_start = u32::from(item.start);

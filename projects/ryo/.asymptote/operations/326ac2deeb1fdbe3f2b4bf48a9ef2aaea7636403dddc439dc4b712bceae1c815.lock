@@ -1,0 +1,13 @@
+version = 1
+parents = ["805741699ad8703d9ea4ffa81330fe4688d2d4928dba49e999acfe237f9e9d9c"]
+
+[[perf]]
+reasons = ["seed initial e2e-bmf-ratchet baseline for ryo 0.5.0"]
+records = [
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/python", measure = "alloc_bytes", best = 2509489.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/python", measure = "alloc_bytes_per_source_byte", best = 132.38494408102974 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/python", measure = "alloc_count", best = 6533.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/python", measure = "allocs_per_kb", best = 352.9115847225153 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/yaml-vacuum", measure = "alloc_bytes", best = 383977.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/yaml-vacuum", measure = "alloc_bytes_per_source_byte", best = 29.835042735042737 },
+]

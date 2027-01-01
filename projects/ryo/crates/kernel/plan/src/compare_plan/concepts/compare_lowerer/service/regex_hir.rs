@@ -4,7 +4,7 @@ use super::super::constants::MAX_CONST_EXPAND_BYTES;
 use super::super::schema::{HirBytePool, HirByteSlice, HirPoolSpan, PlanCanonText, PlanTextSlice};
 use super::super::types::{CaptureConstancy, HirConstEval, HirEvalStack, HirEvalWork};
 use regex_syntax::hir::{Class, Hir, HirKind, Repetition};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Search a regex HIR for explicit capture group 1, falling back to the root HIR if absent.
 fn select_capture_target(hir: &Hir) -> &Hir {

@@ -1,2 +1,0 @@
-match n: "ts-module-declaration" { has t: token "identifier-token" | keyword where t.text = "module", id: identifier };
-emit n suppress comments("prefer-namespace-keyword") from "typescript/oxlint/eslint-directives";

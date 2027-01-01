@@ -35,7 +35,7 @@ def _ryo_like_graph(tmp_path: Path) -> Workspace:
     member("ryo-engine", engine, programs, language)
     member("ryo-query", query, engine)
     member("ryo-validate", validate, plan)
-    member("ryo-sdk", "crates/edges/sdk", query, validate, store)
+    member("ryo-sdk", "crates/sdk", query, validate, store)
     member("ryo-replay", tmp_path / "tools/perf/runners/replay", table)
     return Workspace(ws, tuple(packages))
 

@@ -1,3 +1,0 @@
-match t: token "text-span"
-    where t.capture = "(\b(?:[A-Z]\.){3,})";
-emit t suppress comments("Google.Periods") from "markdown/vale/directives";

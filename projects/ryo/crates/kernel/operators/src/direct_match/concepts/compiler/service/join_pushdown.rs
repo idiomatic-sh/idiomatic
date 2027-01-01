@@ -10,7 +10,7 @@ use crate::direct_match::concepts::vm_ir::schema::{
     CapturePattern, CompiledJoinTest, JoinAffix, JoinTarget,
 };
 use crate::direct_match::schema::CompiledCondition;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::{Count, Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, MatchProperty, MatchValue, Seal,
@@ -47,7 +47,7 @@ const fn is_joinable_prop(prop: MatchProperty, cmp: Comparison) -> Flag {
 
 /// Assigns pre-order evaluation ranks to slots uniquely bound along unkeyed `Exists` paths.
 fn collect_ranks(root: &CompiledShape) -> FxHashMap<Count, SlotBindRank> {
-    let mut ranks: FxHashMap<Count, SlotBindRank> = FxHashMap::default();
+    let mut ranks: FxHashMap<Count, SlotBindRank> = FxHashMap::with_hasher(FxBuildHasher);
     let mut next_rank = Count(0);
     let mut stack = vec![(root, ExistsPathKind::ExistsOnly)];
     while let Some((shape, path_kind)) = stack.pop() {
@@ -420,7 +420,7 @@ fn compute_transitive_joins(
     ranks: &FxHashMap<Count, SlotBindRank>,
 ) -> Vec<OrientedJoinTest> {
     let mut dsu = EqClassDsu {
-        node_ids: FxHashMap::default(),
+        node_ids: FxHashMap::with_hasher(FxBuildHasher),
         parent: Vec::new(),
         members: Vec::new(),
     };

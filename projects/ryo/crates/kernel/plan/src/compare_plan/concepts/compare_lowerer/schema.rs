@@ -1,7 +1,8 @@
 //! Primitive domain newtypes and iterative-`Drop` canonical expression schema for `compare_lowerer`.
 
 use ryo_relations::cells::types::Integer;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
+use std::borrow::Borrow;
 use std::mem;
 
 /// Borrowed UTF-8 slice wrapper used inside `compare_lowerer` maps, worklists, and helpers.
@@ -18,6 +19,12 @@ pub(super) struct PlanTextBuf(pub(super) String);
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(transparent)]
 pub(super) struct PlanCanonText(pub(super) Box<str>);
+
+impl Borrow<str> for PlanCanonText {
+    fn borrow(&self) -> &str {
+        self.0.as_ref()
+    }
+}
 
 /// Signed 128-bit coefficient or folded constant inside normalized linear combinations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -59,6 +66,8 @@ pub(super) enum CanonCellType {
     File,
     /// Span column.
     Span,
+    /// Witness identity column.
+    Witness,
 }
 
 /// One non-zero `(term, coeff)` pair inside `CanonExpr::Linear`.

@@ -15,7 +15,7 @@ use ryo_language::{Count, Flag};
 /// Private element alias matching `LiveChunkList::Precomputed(&[usize])`.
 type LiveChunkSlot = usize;
 
-/// Inclusive start offset into `TokenRootsScratch::live_chunks`.
+/// Inclusive start offset into `RootScanScratch::live_chunks`.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ChunkPoolStart(pub(super) u32);
@@ -30,7 +30,7 @@ pub(super) struct ChunkPoolLen(pub(super) u16);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct TokenKindSlot(pub(super) usize);
 
-/// Flat range inside `TokenRootsScratch::live_chunks` for one token kind bucket.
+/// Flat range inside `RootScanScratch::live_chunks` for one token kind bucket.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct FlatChunkRange {
     /// Raised once this kind's live chunks were populated for the current file.
@@ -43,7 +43,7 @@ pub(super) struct FlatChunkRange {
 
 /// Reusable per-worker scratch buffers owned outside stateless [`TokenRootsServicePort`].
 #[derive(Debug)]
-pub struct TokenRootsScratch {
+pub struct RootScanScratch {
     /// Reusable buffer for per-node or per-file syntax tokens.
     pub(super) scratch_tokens: SyntaxTokenList,
     /// Reusable flat pool of live regex chunk indices for `eval_flat`.
@@ -58,7 +58,7 @@ pub struct TokenRootsScratch {
 
 /// Borrowed inputs for evaluating active token-root clauses on one visited AST node.
 #[derive(Debug)]
-pub struct TokenRootInput<'a, Node> {
+pub struct RootScanInput<'a, Node> {
     /// Compiled pack program.
     pub program: &'a DirectProgram,
     /// Full UTF-8 source bytes for the file.
@@ -79,7 +79,7 @@ pub struct TokenRootInput<'a, Node> {
 
 /// One admitted lifetime-free token-root candidate emitted for matcher evaluation.
 #[derive(Clone, Copy, Debug)]
-pub struct TokenRootHit {
+pub struct RootScanHit {
     /// Admitted token-root clause identifier.
     pub cid: ClauseId,
     /// Matching lexical token.
@@ -90,7 +90,7 @@ pub struct TokenRootHit {
 
 /// Ordered list of admitted token-root candidates populated by `TokenRootsSessionServicePort`.
 #[derive(Clone, Debug)]
-pub struct TokenRootHitList(pub Vec<TokenRootHit>);
+pub struct RootScanHitList(pub Vec<RootScanHit>);
 
 /// Borrowed inputs for evaluating context-free flat token-root clauses across a file.
 #[derive(Debug)]
@@ -114,8 +114,8 @@ pub trait TokenRootsSessionServicePort<Node> {
     fn eval_node(
         &mut self,
         active: ActiveScreenView<'_>,
-        input: TokenRootInput<'_, Node>,
-        out: &mut TokenRootHitList,
+        input: RootScanInput<'_, Node>,
+        out: &mut RootScanHitList,
     ) -> Result<(), WalkError>;
 
     /// Scan all file-wide lexical tokens for context-free flat token-root clauses in one flat pass.
@@ -126,7 +126,7 @@ pub trait TokenRootsSessionServicePort<Node> {
         &mut self,
         active: ActiveScreenView<'_>,
         input: FlatTokenInput<'_>,
-        out: &mut TokenRootHitList,
+        out: &mut RootScanHitList,
     ) -> Result<(), WalkError>;
 }
 
@@ -140,27 +140,27 @@ pub trait TokenRootsLexicalSessionServicePort {
         &mut self,
         active: ActiveScreenView<'_>,
         input: FlatTokenInput<'_>,
-        out: &mut TokenRootHitList,
+        out: &mut RootScanHitList,
     ) -> Result<(), WalkError>;
 }
 
 /// Stateless pre-scanner and fast-gater for lexical tokens owned by an AST node or lexical file.
 pub trait TokenRootsServicePort {
-    /// Per-file session borrowing `&'a Self`, `&'a mut TokenRootsScratch`, and `&'a T`.
+    /// Per-file session borrowing `&'a Self`, `&'a mut RootScanScratch`, and `&'a T`.
     type Session<'a, T: SyntaxTreeServicePort + 'a>: TokenRootsSessionServicePort<T::Node>
-        + From<(&'a Self, &'a mut TokenRootsScratch, &'a T)>
+        + From<(&'a Self, &'a mut RootScanScratch, &'a T)>
     where
         Self: 'a;
 
-    /// Per-file lexical session borrowing `&'a Self`, `&'a mut TokenRootsScratch`, and `&'a L`.
+    /// Per-file lexical session borrowing `&'a Self`, `&'a mut RootScanScratch`, and `&'a L`.
     type LexicalSession<'a, L: LexicalFileServicePort + 'a>: TokenRootsLexicalSessionServicePort
-        + From<(&'a Self, &'a mut TokenRootsScratch, &'a L)>
+        + From<(&'a Self, &'a mut RootScanScratch, &'a L)>
     where
         Self: 'a;
 
     /// Allocate fresh reusable per-worker token-root scratch buffers.
-    fn new_scratch(&self) -> TokenRootsScratch;
+    fn new_scratch(&self) -> RootScanScratch;
 
     /// Clear and cap per-file scratch buffers in `scratch` before evaluating a new file.
-    fn reset_file(&self, scratch: &mut TokenRootsScratch);
+    fn reset_file(&self, scratch: &mut RootScanScratch);
 }

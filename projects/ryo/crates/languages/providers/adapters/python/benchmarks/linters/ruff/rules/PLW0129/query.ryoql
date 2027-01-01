@@ -1,5 +1,0 @@
-match assert { test: s: constant { has element "string-part" | "bytes-part" } };
-emit s suppress comments("PLW0129") from "python/ruff/noqa-directives";
-
-match assert { test: s: "joined-str" };
-emit s suppress comments("PLW0129") from "python/ruff/noqa-directives";

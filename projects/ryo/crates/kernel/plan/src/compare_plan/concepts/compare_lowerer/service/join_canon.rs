@@ -4,7 +4,7 @@ use super::super::super::super::types::{CompareExpr, ComparePredicate, ScalarEqu
 use super::super::schema::{CanonExpr, LinearCoeff, PlanTextSlice};
 use super::super::types::{CanonWork, CanonWorkState};
 use super::join_fold;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::BTreeSet;
 
 impl<'a> CanonWorkState<'a> {
@@ -263,7 +263,8 @@ pub(super) fn flatten_conjuncts(pred: &ComparePredicate) -> Vec<&ComparePredicat
             | ComparePredicate::NotExists { .. }
             | ComparePredicate::Exists { .. }
             | ComparePredicate::Count { .. }
-            | ComparePredicate::Cyclic { .. } => conjuncts.push(cur),
+            | ComparePredicate::Cyclic { .. }
+            | ComparePredicate::ReachableCount { .. } => conjuncts.push(cur),
         }
     }
     conjuncts

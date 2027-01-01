@@ -44,11 +44,11 @@ use ryo_language::{
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause,
     MatchCondition, MatchElement, MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation,
-    Seal, StructuralEdge, StructuralMatch,
+    Seal, StructuralEdge, StructuralMatch, StructuralTest,
 };
+use ryo_relations::description::types::WordText;
 use ryo_relations::description::types::{MultiValuedFields, SyntaxPropertyMask};
-use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::cell::Cell;
 
 #[derive(Clone)]
@@ -562,5 +562,200 @@ fn string_decoded_rare_byte_screen_skips_plain_files_and_preserves_escaped_hits(
     let entity_hits = run_plans(&entity_prov, &[plan], entity_src)?;
     assert_eq!(entity_prov.parses.get(), 1);
     assert_eq!(entity_hits.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn keyed_child_with_sibling_pos_filter_rejects_and_unkeyed_join_enforces_equality()
+-> Result<(), DirectCompileError> {
+    let make_child_plan = |child_key: EdgeKey, keep_inline_join: bool| MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                line_spatial: LineSpatialFilter::Any,
+                element: MatchElement::Node,
+                kinds: vec![KindBits(1)],
+                tests: Vec::new(),
+                edges: vec![
+                    StructuralEdge {
+                        navigation: Navigation::Field(FieldCode(1)),
+                        through: EdgePath::Direct,
+                        seal: Seal::Exists,
+                        key: EdgeKey::Unkeyed,
+                        target: StructuralMatch {
+                            line_spatial: LineSpatialFilter::Any,
+                            element: MatchElement::Node,
+                            kinds: vec![KindBits(2)],
+                            tests: Vec::new(),
+                            edges: Vec::new(),
+                            capture: CaptureMode::Operand(Count(1)),
+                        },
+                    },
+                    StructuralEdge {
+                        navigation: Navigation::Child,
+                        through: EdgePath::Direct,
+                        seal: Seal::Exists,
+                        key: child_key,
+                        target: StructuralMatch {
+                            line_spatial: LineSpatialFilter::Any,
+                            element: MatchElement::Node,
+                            kinds: vec![KindBits(3)],
+                            tests: Vec::new(),
+                            edges: vec![
+                                StructuralEdge {
+                                    navigation: Navigation::After,
+                                    through: EdgePath::Direct,
+                                    seal: Seal::First,
+                                    key: EdgeKey::Unkeyed,
+                                    target: StructuralMatch {
+                                        line_spatial: LineSpatialFilter::Any,
+                                        element: MatchElement::Node,
+                                        kinds: Vec::new(),
+                                        tests: Vec::new(),
+                                        edges: Vec::new(),
+                                        capture: CaptureMode::Local,
+                                    },
+                                },
+                                StructuralEdge {
+                                    navigation: Navigation::Field(FieldCode(2)),
+                                    through: EdgePath::Direct,
+                                    seal: Seal::Exists,
+                                    key: EdgeKey::Unkeyed,
+                                    target: StructuralMatch {
+                                        line_spatial: LineSpatialFilter::Any,
+                                        element: MatchElement::Node,
+                                        kinds: vec![KindBits(4)],
+                                        tests: if keep_inline_join {
+                                            vec![StructuralTest::Join {
+                                                other_slot: Count(1),
+                                                other_prop: MatchProperty::Fact(
+                                                    SyntaxProperty::StaticName,
+                                                ),
+                                                self_prop: MatchProperty::Fact(
+                                                    SyntaxProperty::StaticName,
+                                                ),
+                                                comparison: Comparison::Equal,
+                                            }]
+                                        } else {
+                                            Vec::new()
+                                        },
+                                        edges: Vec::new(),
+                                        capture: if keep_inline_join {
+                                            CaptureMode::Local
+                                        } else {
+                                            CaptureMode::Operand(Count(2))
+                                        },
+                                    },
+                                },
+                            ],
+                            capture: CaptureMode::Local,
+                        },
+                    },
+                ],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: Vec::new(),
+            or_groups: Vec::new(),
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: Vec::new(),
+    };
+
+    let build_provider = |lhs_name: &str, rhs_name: &str| MiniProvider {
+        nodes: vec![
+            // 0: root (kind 1) with children: [1 (field 1, kind 2), 2 (kind 3)]
+            MiniNode {
+                facts: NodeFacts {
+                    kind: KindBits(1),
+                    field: FieldCode(0),
+                    tag: OperatorTag::Absent,
+                    span: ByteSpan {
+                        start: Offset(0),
+                        end: Offset(10),
+                    },
+                },
+                children: vec![1, 2],
+                static_name: None,
+                decoded: None,
+            },
+            // 1: earlier sibling (field 1, kind 2) with static_name = lhs_name
+            MiniNode {
+                facts: NodeFacts {
+                    kind: KindBits(2),
+                    field: FieldCode(1),
+                    tag: OperatorTag::Absent,
+                    span: ByteSpan {
+                        start: Offset(0),
+                        end: Offset(3),
+                    },
+                },
+                children: Vec::new(),
+                static_name: Some(lhs_name.to_owned()),
+                decoded: None,
+            },
+            // 2: later sibling (kind 3) -> positional After(First) holds because node 1 precedes it!
+            MiniNode {
+                facts: NodeFacts {
+                    kind: KindBits(3),
+                    field: FieldCode(0),
+                    tag: OperatorTag::Absent,
+                    span: ByteSpan {
+                        start: Offset(4),
+                        end: Offset(10),
+                    },
+                },
+                children: vec![3],
+                static_name: None,
+                decoded: None,
+            },
+            // 3: nested child (field 2, kind 4) with static_name = rhs_name
+            MiniNode {
+                facts: NodeFacts {
+                    kind: KindBits(4),
+                    field: FieldCode(2),
+                    tag: OperatorTag::Absent,
+                    span: ByteSpan {
+                        start: Offset(5),
+                        end: Offset(9),
+                    },
+                },
+                children: Vec::new(),
+                static_name: Some(rhs_name.to_owned()),
+                decoded: None,
+            },
+        ],
+        escape_introducers: EscapeIntroducers::None,
+        parses: Cell::new(0),
+    };
+
+    // 1. Compiler MUST refuse a keyed Child edge when pos_filter != SibPosFilter::Any (never silently drop key).
+    let invalid_keyed = make_child_plan(
+        EdgeKey::Equal {
+            sibling: Count(2),
+            owner: Count(1),
+            property: MatchProperty::Fact(SyntaxProperty::StaticName),
+        },
+        false,
+    );
+    let reject_prov = build_provider("alpha", "alpha");
+    let err = run_plans(&reject_prov, &[invalid_keyed], b"alpha alpha");
+    assert_eq!(err.err(), Some(DirectCompileError::CyclicEdgeKey));
+
+    // 2. Unkeyed Child with pos_filter + preserved inline Join enforces equality strictly at runtime.
+    let valid_plan = make_child_plan(EdgeKey::Unkeyed, true);
+
+    // Unequal names MUST produce 0 hits even though the positional sibling check is satisfied.
+    let unequal_prov = build_provider("alpha", "beta");
+    let unequal_hits = run_plans(
+        &unequal_prov,
+        std::slice::from_ref(&valid_plan),
+        b"alpha beta",
+    )?;
+    assert_eq!(unequal_hits.len(), 0);
+
+    // Equal names with satisfied positional sibling check MUST produce 1 hit.
+    let equal_prov = build_provider("alpha", "alpha");
+    let equal_hits = run_plans(&equal_prov, &[valid_plan], b"alpha alpha")?;
+    assert_eq!(equal_hits.len(), 1);
     Ok(())
 }

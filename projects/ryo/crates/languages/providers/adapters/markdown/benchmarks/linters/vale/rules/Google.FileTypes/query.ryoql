@@ -1,3 +1,0 @@
-match f: file
-    where f.capture = "(\b[Aa]n?\s+`?\.[A-Za-z0-9]{1,5}`?\s+files?\b)";
-emit f suppress comments("Google.FileTypes") from "markdown/vale/directives";

@@ -19,7 +19,7 @@ use ryo_plan::pattern_plan::types::{
     MatchCondition, MatchElement, MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation,
     Seal, Series, StructuralEdge, StructuralMatch, Wrapper,
 };
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::cell::Cell;
 
 fn first_seal_join_fixture() -> FixtureProvider {

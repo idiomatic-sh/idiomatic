@@ -1,0 +1,221 @@
+# tastemaker-ignore[idiomatic.arch/rust-crate/cargo-manifest-shape]: starlark-0.14.3 `#[derive(ProvidesStaticType)]` and `#[starlark_value]` emit sibling `unsafe impl` blocks without an internal allow, so this crate mirrors all 30 workspace deny lints with `unsafe_code = "allow"` while `idiomatic.arch/no-unsafe-source` guarantees 0 handwritten `unsafe` tokens in all `.rs` files.
+
+[package]
+name = "idiomatic-sh-ryo-binding-starlark-runtime"
+description = "Starlark host-language binding translating .star query scripts into typed Ryo SDK specifications."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+autotests = false
+autobenches = false
+keywords = ["starlark", "bindings", "query", "sdk", "ryo"]
+categories = ["development-tools"]
+
+[lib]
+name = "ryo_binding_starlark_runtime"
+
+[dependencies]
+allocative.workspace = true
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../../../tools/perf/instrumentation/interface", version = "0.1.1" }
+ryo = { package = "idiomatic-sh-ryo-sdk", path = "../../../../sdk", version = "0.5.0" }
+ryo_bindings = { package = "idiomatic-sh-ryo-bindings", path = "../../../interface", version = "0.5.0" }
+starlark.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+cargo_metadata.workspace = true
+cucumber.workspace = true
+dhat.workspace = true
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../../../tools/perf/instrumentation/interface", version = "0.1.1", features = ["recording"] }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../../tools/perf/runners/replay" }
+tokio.workspace = true
+
+[[test]]
+name = "allocations"
+path = "tests/allocations/main.rs"
+harness = false
+
+[[test]]
+name = "bdd"
+harness = false
+
+[[bench]]
+name = "performance"
+path = "benches/performance.rs"
+harness = false
+
+[lints.rust]
+# Mirrors workspace lints exactly, except `unsafe_code = "allow"` so `#[derive(ProvidesStaticType)]`
+# from `starlark` compiles without `#[expect]` suppressions (zero handwritten `unsafe` exists in this crate).
+unsafe_code = "allow"
+unknown_lints = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(bless)"] }
+dead_code = "deny"
+private_interfaces = "deny"
+unnameable_types = "deny"
+unused = { level = "warn", priority = -1 }
+unused_must_use = "deny"
+unfulfilled_lint_expectations = "deny"
+nonstandard_style = { level = "warn", priority = -1 }
+let_underscore = { level = "warn", priority = -1 }
+rust_2018_idioms = { level = "warn", priority = -1 }
+keyword_idents = { level = "warn", priority = -1 }
+future_incompatible = { level = "warn", priority = -1 }
+refining_impl_trait = { level = "warn", priority = -1 }
+missing_docs = "warn"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+unused_results = "warn"
+unused_lifetimes = "warn"
+unused_macro_rules = "warn"
+unused_import_braces = "warn"
+redundant_imports = "warn"
+redundant_lifetimes = "warn"
+single_use_lifetimes = "warn"
+elided_lifetimes_in_paths = "warn"
+explicit_outlives_requirements = "warn"
+impl_trait_redundant_captures = "warn"
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+let_underscore_drop = "warn"
+missing_debug_implementations = "warn"
+missing_copy_implementations = "warn"
+meta_variable_misuse = "warn"
+non_ascii_idents = "warn"
+unit_bindings = "warn"
+unsafe_op_in_unsafe_fn = "warn"
+ambiguous_negative_literals = "warn"
+closure_returning_async_block = "warn"
+dead_code_pub_in_binary = "warn"
+deprecated_in_future = "warn"
+deref_into_dyn_supertrait = "warn"
+ffi_unwind_calls = "warn"
+macro_use_extern_crate = "warn"
+
+[lints.clippy]
+wildcard_enum_match_arm = "deny"
+as_conversions = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+mod_module_files = "deny"
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "warn", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+style = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+large_enum_variant = "deny"
+large_stack_arrays = "deny"
+needless_collect = "deny"
+unnecessary_to_owned = "deny"
+inefficient_to_string = "deny"
+cloned_instead_of_copied = "deny"
+rc_buffer = "warn"
+missing_errors_doc = "deny"
+missing_panics_doc = "deny"
+missing_docs_in_private_items = "warn"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+as_pointer_underscore = "warn"
+as_underscore = "warn"
+assertions_on_result_states = "warn"
+cfg_not_test = "warn"
+clone_on_ref_ptr = "warn"
+cognitive_complexity = "warn"
+create_dir = "warn"
+dbg_macro = "warn"
+default_numeric_fallback = "warn"
+default_union_representation = "warn"
+deref_by_slicing = "warn"
+disallowed_script_idents = "warn"
+doc_include_without_cfg = "warn"
+doc_paragraphs_missing_punctuation = "warn"
+else_if_without_else = "warn"
+empty_drop = "warn"
+empty_enum_variants_with_brackets = "warn"
+empty_structs_with_brackets = "warn"
+error_impl_error = "warn"
+exit = "warn"
+filetype_is_file = "warn"
+float_cmp_const = "warn"
+fn_to_numeric_cast_any = "warn"
+get_unwrap = "warn"
+host_endian_bytes = "warn"
+if_then_some_else_none = "warn"
+ignore_without_reason = "deny"
+indexing_slicing = "warn"
+infinite_loop = "warn"
+inline_asm_x86_att_syntax = "warn"
+inline_modules = "warn"
+inline_trait_bounds = "warn"
+iter_over_hash_type = "warn"
+large_include_file = "warn"
+let_underscore_must_use = "warn"
+let_underscore_untyped = "warn"
+lossy_float_literal = "warn"
+map_err_ignore = "warn"
+map_with_unused_argument_over_ranges = "warn"
+mem_forget = "warn"
+min_ident_chars = "warn"
+missing_assert_message = "warn"
+missing_asserts_for_indexing = "warn"
+mixed_read_write_in_expression = "warn"
+multiple_inherent_impl = "warn"
+multiple_unsafe_ops_per_block = "warn"
+mutex_atomic = "warn"
+mutex_integer = "warn"
+needless_raw_strings = "warn"
+non_zero_suggestions = "warn"
+panic = "warn"
+partial_pub_fields = "warn"
+pathbuf_init_then_push = "warn"
+pointer_format = "warn"
+precedence_bits = "warn"
+print_stderr = "warn"
+print_stdout = "warn"
+pub_without_shorthand = "warn"
+rc_mutex = "warn"
+redundant_test_prefix = "warn"
+redundant_type_annotations = "warn"
+ref_patterns = "warn"
+renamed_function_params = "warn"
+rest_pat_in_fully_bound_structs = "warn"
+return_and_then = "warn"
+same_name_method = "warn"
+semicolon_inside_block = "warn"
+shadow_unrelated = "warn"
+str_to_string = "warn"
+string_add = "warn"
+string_lit_chars_any = "warn"
+string_slice = "warn"
+suspicious_xor_used_as_pow = "warn"
+todo = "warn"
+try_err = "warn"
+undocumented_unsafe_blocks = "warn"
+unimplemented = "warn"
+unnecessary_safety_comment = "warn"
+unnecessary_safety_doc = "warn"
+unnecessary_self_imports = "warn"
+unneeded_field_pattern = "warn"
+unreachable = "warn"
+unseparated_literal_suffix = "warn"
+unused_result_ok = "warn"
+unused_trait_names = "warn"
+use_debug = "warn"
+verbose_file_reads = "warn"
+cargo = { level = "warn", priority = -1 }
+multiple_crate_versions = "allow"
+
+[lints.rustdoc]
+missing_crate_level_docs = "deny"
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"
+bare_urls = "deny"
+invalid_codeblock_attributes = "deny"
+invalid_rust_codeblocks = "deny"
+invalid_html_tags = "deny"
+redundant_explicit_links = "deny"
+unescaped_backticks = "deny"

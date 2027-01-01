@@ -36,8 +36,10 @@ use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, SyntaxAcceptance,
     SyntaxProperty,
 };
-use ryo_parser::{FlatNode, NodeIndex, ParseError, ParserSource};
-use ryo_parser_go::{GoField, GoLexToken, GoNodeKind, GoOperator, GoParserStorage};
+use ryo_parser::tree::errors::ParseError;
+use ryo_parser::tree::schema::NodeIndex;
+use ryo_parser::tree::types::{FlatNode, ParserSource};
+use ryo_parser_go::{Field, LexToken, NodeKind, Operator, Storage};
 
 /// Internal view-binding contract mapping `TsGoSessionService` to its borrowed `SyntaxTreeServicePort`.
 trait SyntaxTreeViewServicePort<'a> {
@@ -72,7 +74,7 @@ impl<I: Instruments> SyntaxTreeOutboundPort for SyntaxTreeTsGoAdapter<I> {
     fn storage(&self) -> Self::Storage {
         self.instruments
             .measure(TsGoPoint::Storage.into(), || TsGoStorage {
-                parser: GoParserStorage::empty(),
+                parser: Storage::empty(),
                 bindings: bindings_scope::new_bindings_buf(),
                 comments: Vec::new(),
             })
@@ -97,7 +99,7 @@ impl<I: Instruments> SyntaxTreeOutboundPort for SyntaxTreeTsGoAdapter<I> {
 
 impl TsGoStorage {
     /// Clear and cap every worker-local buffer between files so RSS stays tightly bounded.
-    fn reset(&mut self) {
+    fn reset_all(&mut self) {
         self.parser.reset_storage();
         bindings_scope::reset_bindings_buf(&mut self.bindings);
         self.comments.clear();
@@ -183,7 +185,7 @@ where
             return Err(WalkError::Rejected);
         };
 
-        self.storage.reset();
+        self.storage.reset_all();
         let parse_res = self
             .adapter
             .instruments
@@ -201,7 +203,7 @@ where
                     start: Offset::from(start),
                     end: Offset::from(end),
                 });
-                self.storage.reset();
+                self.storage.reset_all();
                 return Err(WalkError::Rejected);
             }
             Err(
@@ -212,7 +214,7 @@ where
                 | ParseError::EmptyTree
                 | ParseError::InvalidTree(_),
             ) => {
-                self.storage.reset();
+                self.storage.reset_all();
                 return Err(WalkError::Library);
             }
         };
@@ -221,7 +223,7 @@ where
         let mut local_storage = core::mem::replace(
             &mut *self.storage,
             TsGoStorage {
-                parser: GoParserStorage::empty(),
+                parser: Storage::empty(),
                 bindings: bindings_scope::new_bindings_buf(),
                 comments: Vec::new(),
             },
@@ -229,12 +231,12 @@ where
         let walk_result = {
             let Ok(tree) = local_storage.parser.tree() else {
                 *self.storage = local_storage;
-                self.storage.reset();
+                self.storage.reset_all();
                 return Err(WalkError::Library);
             };
             let Ok(&root_node) = tree.root() else {
                 *self.storage = local_storage;
-                self.storage.reset();
+                self.storage.reset_all();
                 return Err(WalkError::Library);
             };
             let view = self.view(TsGoViewSpec {
@@ -251,7 +253,7 @@ where
             C::Walk::from((&mut *self.consumer, &view)).run()
         };
         *self.storage = local_storage;
-        self.storage.reset();
+        self.storage.reset_all();
         walk_result?;
         Ok(SyntaxAcceptance::Accepted)
     }
@@ -349,15 +351,15 @@ where
 /// Read-only zero-copy `SyntaxTreeServicePort` view over one 16-byte flat preorder Go AST slice.
 pub(super) struct TsGoTreeService<'ast, I> {
     /// Borrowed 16-byte flat preorder Go AST nodes for this file (guaranteed non-empty and validated).
-    nodes: &'ast [FlatNode<GoNodeKind, GoField>],
+    nodes: &'ast [FlatNode<NodeKind, Field>],
     /// Validated root `SourceFile` node at index `0`.
-    root_node: FlatNode<GoNodeKind, GoField>,
+    root_node: FlatNode<NodeKind, Field>,
     /// Borrowed 1-to-1 preorder parent index table aligned with `nodes`.
     parents: &'ast [NodeIndex],
     /// Borrowed 1-to-1 preorder operator tag table aligned with `nodes`.
-    operators: &'ast [GoOperator],
+    operators: &'ast [Operator],
     /// Borrowed pre-lexed Go tokens for this file.
-    tokens: &'ast [GoLexToken],
+    tokens: &'ast [LexToken],
     /// Exact lexical token-kind bitset accumulated during lexing.
     token_kinds: KindMask,
     /// Borrowed full UTF-8 Go source text.

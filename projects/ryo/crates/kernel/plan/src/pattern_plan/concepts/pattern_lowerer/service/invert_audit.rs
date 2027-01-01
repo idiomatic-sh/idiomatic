@@ -2,15 +2,16 @@
 
 use super::invert_selectivity;
 use crate::pattern_plan::concepts::lowerer_invert::types::{
-    BandNodeRole, BandSlotRef, BandWork, ChainAudit, ChainSafety, ChainSearchFrame, ChainSlice,
+    BandNodeRole, BandSlotRef, BandWork, ChainAudit, ChainSafety, ChainSearchFrame,
     DirectEdgeAudit, EarliestBand, ExcludedEdge, InvertPresence, InvertRootStatus, InvertTreeFacts,
-    InvertVocabIndex, RootParentCandidates, SideEdgeSlot, SlotOrigin, UpwardStepKind,
+    InvertVocabIndex, NarrowFieldDepth, ParentChainForest, SideEdgeSlot, SlotOrigin, TraceLink,
+    TracePrev, UpwardStepKind,
 };
 use crate::pattern_plan::types::{
-    CaptureMode, EdgeKey, EdgePath, Seal, StructuralEdge, StructuralMatch,
+    CaptureMode, EdgeKey, EdgePath, Navigation, Seal, StructuralEdge, StructuralMatch,
 };
 use rustc_hash::{FxBuildHasher, FxHashMap};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::ops::ControlFlow;
 
 /// Seed the chain-audit worklist from a chain of edge indices starting at `root`.
@@ -260,32 +261,54 @@ pub(super) fn validate_chain(
     ChainSafety::Safe
 }
 
-/// Collect candidate `Parent` chains reaching a declared grammar root into flat CSR storage.
+/// Reconstruct one root-to-terminal edge index chain from O(N) parent-pointer back-links into reusable `out`.
+pub(super) fn reconstruct_chain(
+    links: &[TraceLink],
+    terminal: Count,
+    mut out: Vec<Count>,
+) -> Vec<Count> {
+    out.clear();
+    let mut cursor = TracePrev::Entry(terminal);
+    while let TracePrev::Entry(idx) = cursor {
+        let Some(&entry) = links.get(idx.0) else {
+            out.clear();
+            return out;
+        };
+        out.push(entry.edge_idx);
+        cursor = entry.prev;
+    }
+    out.reverse();
+    out
+}
+
+/// Collect candidate `Parent` chains reaching a declared grammar root into an O(N) parent-pointer forest.
 pub(super) fn collect_root_parent_candidates(
     root: &StructuralMatch,
     facts: &InvertTreeFacts,
     vocab: &InvertVocabIndex,
-) -> RootParentCandidates {
-    let mut steps = Vec::with_capacity(16);
-    let mut ranges = Vec::with_capacity(2);
+) -> ParentChainForest {
+    let mut links = Vec::with_capacity(16);
+    let mut terminals = Vec::with_capacity(2);
     if vocab.root_kinds.is_empty() {
-        return RootParentCandidates { steps, ranges };
+        return ParentChainForest { links, terminals };
     }
     let mut stack = Vec::with_capacity(8);
     stack.push(ChainSearchFrame {
         node: root,
         node_id: Count(0),
         next_edge: Count(0),
+        trace: TracePrev::Root,
+        depth: Count(0),
     });
-    let mut path = Vec::with_capacity(8);
     while let Some(frame) = stack.last_mut() {
         let Some(edge) = frame.node.edges.get(frame.next_edge.0) else {
             stack.truncate(stack.len().saturating_sub(1));
-            path.truncate(path.len().saturating_sub(1));
             continue;
         };
         let edge_idx = frame.next_edge;
         frame.next_edge.0 += 1;
+        let parent_trace = frame.trace;
+        let next_depth = Count(frame.depth.0 + 1);
         let Some(pf) = facts.nodes.get(frame.node_id.0) else {
             continue;
         };
@@ -298,22 +321,109 @@ pub(super) fn collect_root_parent_candidates(
         let Some(tf) = facts.nodes.get(ef.target_id.0) else {
             continue;
         };
-        path.push(edge_idx);
+        let link_idx = Count(links.len());
+        links.push(TraceLink {
+            prev: parent_trace,
+            edge_idx,
+            depth: next_depth,
+        });
         if tf.grammar_root == InvertRootStatus::GrammarRoot {
-            let start = Count(steps.len());
-            steps.extend_from_slice(path.as_slice());
-            ranges.push(ChainSlice {
-                start,
-                end: Count(steps.len()),
-            });
-            path.truncate(path.len().saturating_sub(1));
+            terminals.push(link_idx);
             continue;
         }
         stack.push(ChainSearchFrame {
             node: &edge.target,
             node_id: ef.target_id,
             next_edge: Count(0),
+            trace: TracePrev::Entry(link_idx),
+            depth: next_depth,
         });
     }
-    RootParentCandidates { steps, ranges }
+    ParentChainForest { links, terminals }
+}
+
+/// Collect profitable multi-hop (`len >= 2`) `Parent` chains reaching selective non-root containers,
+/// ordered deepest-first using O(N) parent-pointer back-links.
+pub(super) fn collect_non_root_parent_candidates(
+    root: &StructuralMatch,
+    facts: &InvertTreeFacts,
+) -> ParentChainForest {
+    let mut links = Vec::with_capacity(16);
+    let mut terminals = Vec::with_capacity(4);
+    let Some(root_facts) = facts.nodes.first().copied() else {
+        return ParentChainForest { links, terminals };
+    };
+    let root_narrow = root_facts.narrow_leaf == InvertPresence::Yes;
+    let range_sib_count = root
+        .edges
+        .iter()
+        .filter(|edge| matches!(edge.navigation, Navigation::After | Navigation::Before))
+        .count();
+    let mut stack = Vec::with_capacity(8);
+    stack.push(ChainSearchFrame {
+        node: root,
+        node_id: Count(0),
+        next_edge: Count(0),
+        trace: TracePrev::Root,
+        depth: Count(0),
+    });
+    while let Some(frame) = stack.last_mut() {
+        let Some(edge) = frame.node.edges.get(frame.next_edge.0) else {
+            stack.truncate(stack.len().saturating_sub(1));
+            continue;
+        };
+        let edge_idx = frame.next_edge;
+        frame.next_edge.0 += 1;
+        let parent_trace = frame.trace;
+        let next_depth = Count(frame.depth.0 + 1);
+        let Some(pf) = facts.nodes.get(frame.node_id.0) else {
+            continue;
+        };
+        let Some(ef) = facts.edges.get(pf.edge_start.0 + edge_idx.0) else {
+            continue;
+        };
+        if ef.upward_kind != UpwardStepKind::Parent {
+            continue;
+        }
+        let Some(tf) = facts.nodes.get(ef.target_id.0) else {
+            continue;
+        };
+        let link_idx = Count(links.len());
+        links.push(TraceLink {
+            prev: parent_trace,
+            edge_idx,
+            depth: next_depth,
+        });
+        if next_depth.0 >= 2 && tf.grammar_root == InvertRootStatus::NonRoot {
+            let target_direct_narrow = tf.narrow_single_field_depth != NarrowFieldDepth::None;
+            let fan_out_ok = (tf.has_fan_out == InvertPresence::Yes
+                || tf.narrow_self == InvertPresence::Yes)
+                && (!root_narrow
+                    || (target_direct_narrow && tf.has_multi_fan_out == InvertPresence::Yes));
+            let sib_ok =
+                range_sib_count > 0 && !root_narrow && edge.target.kinds.len() <= root.kinds.len();
+            if fan_out_ok || sib_ok {
+                terminals.push(link_idx);
+            }
+        }
+        stack.push(ChainSearchFrame {
+            node: &edge.target,
+            node_id: ef.target_id,
+            next_edge: Count(0),
+            trace: TracePrev::Entry(link_idx),
+            depth: next_depth,
+        });
+    }
+    terminals.sort_unstable_by(|lhs, rhs| {
+        let lhs_depth = match links.get(lhs.0) {
+            Some(link) => link.depth.0,
+            None => 0_usize,
+        };
+        let rhs_depth = match links.get(rhs.0) {
+            Some(link) => link.depth.0,
+            None => 0_usize,
+        };
+        rhs_depth.cmp(&lhs_depth).then_with(|| lhs.0.cmp(&rhs.0))
+    });
+    ParentChainForest { links, terminals }
 }

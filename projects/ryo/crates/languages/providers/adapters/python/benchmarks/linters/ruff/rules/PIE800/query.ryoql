@@ -1,4 +1,0 @@
-match dict {
-    values: d: dict { after s: token doublestar }
-} where between(s, d) matches "^[\\s(]*$";
-emit d suppress comments("PIE800") from "python/ruff/noqa-directives";

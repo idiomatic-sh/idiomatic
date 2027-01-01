@@ -1,7 +1,7 @@
 //! Profiled Stage-2 comparison and Stage-1 extraction compiler service implementation.
 
-use super::super::super::errors::CompareCompileError;
-use super::super::super::schema::CompareProgram;
+use super::super::super::errors::PlanCompileError;
+use super::super::super::schema::EvalProgram;
 use super::interface::CompareCompilerServicePort;
 use super::types::PreparedExtractPack;
 use instrumentation::{Instruments, PointName};
@@ -43,10 +43,7 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
 impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerServicePort
     for CompareCompilerService<L, I>
 {
-    fn compile_program(
-        &self,
-        plans: &[ComparePlan],
-    ) -> Result<CompareProgram, CompareCompileError> {
+    fn compile_program(&self, plans: &[ComparePlan]) -> Result<EvalProgram, PlanCompileError> {
         self.instruments
             .measure(PointName::from(module_path!()), || {
                 self.compile_program_inner(plans)
@@ -57,7 +54,7 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerServicePort
         &self,
         plan: &ExtractPlan,
         capabilities: ProviderCapabilities,
-    ) -> Result<PreparedExtractPack, CompareCompileError> {
+    ) -> Result<PreparedExtractPack, PlanCompileError> {
         self.instruments
             .measure(PointName::from(module_path!()), || {
                 extract::prepare_extract_pack(plan, capabilities)

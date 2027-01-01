@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Bind structural RyoQL rules into vocabulary-validated MatchPlans with static EXPLAIN profiles"
+description = "Bind structural queries into vocabulary-validated canonical MatchPlans"
 keywords = ["static-analysis", "query", "ryo"]
 categories = ["development-tools"]
 autotests = false
@@ -16,12 +16,9 @@ name = "ryo_plan"
 
 [dependencies]
 instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.1" }
-regex.workspace = true
 regex-syntax.workspace = true
 rustc-hash.workspace = true
-ryo_table = { package = "idiomatic-sh-ryo-table", path = "../table/interface", version = "0.5.0" }
 ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../relations", version = "0.5.0" }
-ryo_ryoql = { package = "idiomatic-sh-ryo-ryoql", path = "../ryoql", version = "0.5.0" }
 thiserror.workspace = true
 
 [dev-dependencies]

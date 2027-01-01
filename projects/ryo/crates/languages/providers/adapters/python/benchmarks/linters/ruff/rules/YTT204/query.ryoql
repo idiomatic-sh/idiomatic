@@ -1,8 +1,0 @@
-match cmp: compare {
-    left: l: name | attribute,
-    count(comparators: _) = 1,
-    comparators: r: constant
-} where cmp.op in ["less", "lessequal", "greater", "greaterequal"]
-  and l.qualified_name = "sys.version_info.minor"
-  and r.numeric_float = 0 and r.numeric_digits excludes "[jJ]$";
-emit l suppress comments("YTT204") from "python/ruff/noqa-directives";

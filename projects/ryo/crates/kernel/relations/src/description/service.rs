@@ -5,9 +5,9 @@ use super::types::{
     FieldCode, FieldMaskWord, FieldMultiplicity, KindBits, MultiValuedFields, PropertySupport,
     SyntaxProperty, SyntaxPropertyMask,
 };
+use crate::table::types::Count;
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, Index, Sub, SubAssign};
 use instrumentation::{Instruments, PointName};
-use ryo_table::table::types::Count;
 
 /// Single-bit representation for one [`SyntaxProperty`] within [`SyntaxPropertyMask`].
 type PropertyMaskBit = u64;

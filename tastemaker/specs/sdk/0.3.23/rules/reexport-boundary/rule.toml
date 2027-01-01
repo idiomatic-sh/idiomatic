@@ -1,0 +1,217 @@
+description = "SDK root and public facade modules (`src/lib.rs`, `src/public.rs`, `src/public/**/*.rs`) may only `pub use` `public::<resource>` in `src/lib.rs`, public PascalCase `types`/`errors`/crate-root items (never `*Spec`, `*Port`, or `*UseCase`), or local non-hex `client` items (`Client` / `<Verb>Client` and returned consumer handles) — never `internal`, external `interface` ports, external `schema` modules, `*Spec` items, `*Port`/`*UseCase` hex traits, `pub type` aliases, `pub extern crate`, whole-module re-exports, `adapters`, `use_case`, `fixtures`, `service`, `composition`, `schemas`, `factory`, `concepts`, `connections`, or wildcard globs."
+why = "An SDK public facade curates the public vocabulary and consumer client traits of its resource without mirroring that list in tastemaker.toml. Structural boundary enforcement across `src/lib.rs`, `src/public.rs`, and `src/public/**/*.rs` guarantees that no internal implementation layer (internal, adapters, use cases, fixtures, services, compositions, factories, schemas, connections, internal `schema` data shapes, `*Spec` types, concepts, external crate interfaces, hex `*Port`/`*UseCase` traits, whole-module re-exports, `pub type` aliases, `pub extern crate`, or wildcard globs) can leak onto the SDK's public surface."
+
+query = '''
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let visibilities = select * from tree-nodes where kind = "visibility";
+let vis-owners = select l."parent" as "id" from "syntax-child" as l join visibilities as r on l."child" = r."id";
+
+let visible-uses = select l."id" as "id", l."file" as "file", l."span" as "span" from tree-nodes as l join vis-owners as r on l."id" = r."id" where l."kind" = "use";
+let import-leaves = select l."occurrence" as "id", l."file" as "file", l."span" as "span", l."target" as "target", l."binding" as "binding" from "static-import" as l;
+let pub-use-leaves = axis(from=visible-uses, relation="syntax-child", direction=descendant, domain=import-leaves);
+let leaves = select r."id" as "id", r."file" as "file", r."span" as "span", r."target" as "target", r."binding" as "binding" from pub-use-leaves as l join import-leaves as r on l."related" = r."id";
+
+let lib-leaves = select * from leaves where glob_any(file, "{src/lib.rs,**/src/lib.rs}");
+let lib-ok-1 = capture(from=lib-leaves, path="target", pattern="public::{res}", captures=["res"]);
+let lib-ok-2 = capture(from=lib-leaves, path="target", pattern="crate::public::{res}", captures=["res"]);
+let lib-ok-raw = union(left=lib-ok-1, right=lib-ok-2);
+let lib-ok = select l."id" as "id" from lib-ok-raw as l where l."binding" != "*" and l."res" != "internal" and not glob_any(l."res", "*::*");
+
+let res-leaves = select * from leaves where matches(file, "(^|/)src/public/[^/]+[.]rs$") or matches(file, "(^|/)src/public/[^/]+/namespaces/[^/]+[.]rs$");
+let non-glob = select * from res-leaves where binding != "*" and not glob_any(target, "*::\*");
+let non-internal = select * from non-glob where not glob_any(target, "{internal,internal::*,*::internal,*::internal::*,entry,entry::*,*::entry,*::entry::*,adapters,adapters::*,*::adapters,*::adapters::*,use_case,use_case::*,*::use_case,*::use_case::*,use_cases,use_cases::*,*::use_cases,*::use_cases::*,fixtures,fixtures::*,*::fixtures,*::fixtures::*,service,service::*,*::service,*::service::*,composition,composition::*,*::composition,*::composition::*,schemas,schemas::*,*::schemas,*::schemas::*,schema,schema::*,*::schema,*::schema::*,factory,factory::*,*::factory,*::factory::*,concepts,concepts::*,*::concepts,*::concepts::*,application,application::*,*::application,*::application::*,inbound,inbound::*,*::inbound,*::inbound::*,outbound,outbound::*,*::outbound,*::outbound::*,connections,connections::*,*::connections,*::connections::*}");
+
+let crate-root-two = capture(from=non-internal, path="target", pattern="{pkg}::{item}", captures=["pkg", "item"]);
+let crate-root-ok = select l."id" as "id" from crate-root-two as l where not glob_any(l."pkg", "{crate,super,self,interface,client,types,errors,public,internal,*::*}") and glob_any(l."item", "[A-Z]*") and not glob_any(l."item", "{*::*,*Spec,*Port,*UseCase}");
+
+let facade-non-internal = select * from non-internal where matches(file, "(^|/)src/public/[^/]+[.]rs$");
+let facade-vocab-deep = capture(from=facade-non-internal, path="target", pattern="{*prefix}::{role}::{item}", captures=["prefix", "role", "item"]);
+let facade-vocab-deep-ok = select l."id" as "id" from facade-vocab-deep as l where glob_any(l."role", "{types,errors}") and glob_any(l."item", "[A-Z]*") and not glob_any(l."item", "{*::*,*Spec,*Port,*UseCase}");
+let facade-vocab-direct = capture(from=facade-non-internal, path="target", pattern="{role}::{item}", captures=["role", "item"]);
+let facade-vocab-direct-ok = select l."id" as "id" from facade-vocab-direct as l where glob_any(l."role", "{types,errors}") and glob_any(l."item", "[A-Z]*") and not glob_any(l."item", "{*::*,*Spec,*Port,*UseCase}");
+let facade-vocab-ok = union(left=facade-vocab-deep-ok, right=facade-vocab-direct-ok);
+
+let ns-non-internal = select * from non-internal where matches(file, "(^|/)src/public/[^/]+/namespaces/[^/]+[.]rs$");
+let ns-file-a = capture(from=ns-non-internal, path="file", pattern="{*dir}/src/public/{res}/namespaces/{ns}.rs", captures=["dir", "res", "ns"]);
+let ns-file-b = capture(from=ns-non-internal, path="file", pattern="src/public/{res}/namespaces/{ns}.rs", captures=["res", "ns"]);
+let ns-file-a-proj = project(from=ns-file-a, columns=["id", "target", "ns"]);
+let ns-file-b-proj = project(from=ns-file-b, columns=["id", "target", "ns"]);
+let ns-named = union(left=ns-file-a-proj, right=ns-file-b-proj);
+let ns-vocab-deep = capture(from=ns-named, path="target", pattern="{*prefix}::{role}::{item}", captures=["prefix", "role", "item"]);
+let ns-vocab-concept = replace(from=ns-vocab-deep, text="prefix", pattern="^.*::", replacement="", output="concept");
+let ns-vocab-ok = select l."id" as "id" from ns-vocab-concept as l where glob_any(l."role", "{types,errors}") and (l."concept" = l."ns" or l."concept" = "description") and glob_any(l."item", "[A-Z]*") and not glob_any(l."item", "{*::*,*Spec,*Port,*UseCase}");
+let vocab-ok = union(left=facade-vocab-ok, right=ns-vocab-ok);
+
+let local-client-direct = capture(from=facade-non-internal, path="target", pattern="client::{item}", captures=["item"]);
+let local-client-self = capture(from=facade-non-internal, path="target", pattern="self::client::{item}", captures=["item"]);
+let local-client-raw = union(left=local-client-direct, right=local-client-self);
+let local-client-ok = select l."id" as "id" from local-client-raw as l where glob_any(l."item", "[A-Z]*") and not glob_any(l."item", "{*::*,*Spec,*Port,*UseCase}");
+
+let local-ns-direct = capture(from=facade-non-internal, path="target", pattern="namespaces::{ns}", captures=["ns"]);
+let local-ns-self = capture(from=facade-non-internal, path="target", pattern="self::namespaces::{ns}", captures=["ns"]);
+let local-ns-raw = union(left=local-ns-direct, right=local-ns-self);
+let local-ns-ok = select l."id" as "id" from local-ns-raw as l where l."binding" != "*" and not glob_any(l."ns", "{*::*,client,types,errors,macros,namespaces,contract,internal}");
+
+let ok-1 = union(left=lib-ok, right=crate-root-ok);
+let ok-2 = union(left=ok-1, right=vocab-ok);
+let ok-3 = union(left=ok-2, right=local-client-ok);
+let ok-all = union(left=ok-3, right=local-ns-ok);
+
+let refused-uses = antijoin(left=leaves, right=ok-all, left-on=["id"], right-on=["id"]);
+let f-uses = project(from=refused-uses, columns=["file", "span", "target"]);
+
+let visible-aliases = select l."file" as "file", l."span" as "span" from tree-nodes as l join vis-owners as r on l."id" = r."id" where l."kind" = "type-alias";
+let f-aliases = extend(from=visible-aliases, values={"target": "pub type alias"});
+
+let visible-externs = select l."file" as "file", l."span" as "span" from tree-nodes as l join vis-owners as r on l."id" = r."id" where l."kind" = "extern-crate";
+let f-externs = extend(from=visible-externs, values={"target": "pub extern crate"});
+
+let u1 = union(left=f-uses, right=f-aliases);
+let findings = union(left=u1, right=f-externs);
+emit findings subject "file" key("span", "target");
+'''
+
+[diagnostic]
+primary = "span"
+message = "SDK surface re-exports forbidden item `{target}`"
+help = "Only re-export `public::<resource>` in `src/lib.rs`, public PascalCase crate-root or `types`/`errors` items (never `schema`, `*Spec`, `*Port`, or `*UseCase`), or local `client::<Item>` traits (`Client` / `<Verb>Client` and returned consumer handles) in `src/public/<resource>.rs` — never `internal`, external `interface` ports, `connections`, `pub type` aliases, `pub extern crate`, whole modules, `adapters`, `use_case`, `fixtures`, `service`, `composition`, `schemas`, `factory`, `concepts`, or wildcard globs."
+
+[given]
+include = ['src/lib.rs', 'src/public.rs', 'src/public/**/*.rs']
+
+[[scenarios]]
+id = 'public-surface-reexports-pass'
+scenario = 'Root public resource re-exports, PascalCase crate-root items, public types/errors items, and local client traits pass.'
+given.files.'src/lib.rs' = '''
+pub mod factory;
+mod public;
+mod internal;
+pub use public::query;
+'''
+given.files.'src/public.rs' = '''
+pub mod query;
+'''
+given.files.'src/public/query.rs' = '''
+pub(crate) mod client;
+pub(crate) mod types;
+pub(crate) mod errors;
+mod namespaces;
+pub use client::{Client, Program, ValidateClient};
+pub use types::Linter;
+pub use errors::Error;
+pub use namespaces::builders;
+pub use crate::domain::capacity::types::Workers;
+pub use crate::domain::language::errors::RegistrationError;
+pub use demo_query::RunRequest;
+pub use instrumentation::Off as InstrumentsOff;
+pub use demo_greeting::greeting::types::Name;
+'''
+given.files.'src/public/query/namespaces/builders.rs' = '''
+pub use demo_plan::builders::types::{Builder, Filter};
+'''
+
+[[scenarios]]
+id = 'forbidden-internal-reexports-refused'
+scenario = 'Re-exporting internal, adapters, use_case, fixtures, service, composition, schemas, factory, concepts, connections, or globs is refused.'
+given.files.'src/public/query.rs' = '''
+pub use crate::internal::query::run::entry::RunEntryService;
+pub use demo_query::outbound::store::adapters::DiskStore;
+pub use demo_query::inbound::use_cases::query::use_case::QueryUseCaseImpl;
+pub use demo_query::outbound::store::fixtures::FakeStore;
+pub use demo_parser::syntax::service::with_modules;
+pub use crate::internal::query::run::composition::build;
+pub use crate::internal::query::run::schemas::RequestSchema;
+pub use demo_query::outbound::store::factory::open;
+pub use demo_engine::scan::concepts::answers::types::Answer;
+pub use crate::internal::query::run::connections::DefaultScheduler;
+pub use demo_query::*;
+'''
+then.findings = [
+  { path = 'src/public/query.rs', line = 1 },
+  { path = 'src/public/query.rs', line = 2 },
+  { path = 'src/public/query.rs', line = 3 },
+  { path = 'src/public/query.rs', line = 4 },
+  { path = 'src/public/query.rs', line = 5 },
+  { path = 'src/public/query.rs', line = 6 },
+  { path = 'src/public/query.rs', line = 7 },
+  { path = 'src/public/query.rs', line = 8 },
+  { path = 'src/public/query.rs', line = 9 },
+  { path = 'src/public/query.rs', line = 10 },
+  { path = 'src/public/query.rs', line = 11 },
+]
+
+[[scenarios]]
+id = 'pub-type-alias-pub-extern-crate-whole-module-and-root-leak-refused'
+scenario = 'pub type aliases, pub extern crate, whole-module re-exports, and non-public-resource re-exports in src/lib.rs or src/public.rs are all refused.'
+given.files.'src/lib.rs' = '''
+mod public;
+pub use demo_engine::RunRequest;
+pub extern crate demo_engine;
+pub use internal::query;
+'''
+given.files.'src/public.rs' = '''
+pub mod query;
+pub use demo_query::RunRequest;
+'''
+given.files.'src/public/query.rs' = '''
+pub type Leak = demo_query::outbound::store::adapters::DiskStore;
+pub extern crate demo_query;
+pub use demo_engine::scan;
+'''
+then.findings = [
+  { path = 'src/lib.rs', line = 2 },
+  { path = 'src/lib.rs', line = 3 },
+  { path = 'src/lib.rs', line = 4 },
+  { path = 'src/public.rs', line = 2 },
+  { path = 'src/public/query.rs', line = 1 },
+  { path = 'src/public/query.rs', line = 2 },
+  { path = 'src/public/query.rs', line = 3 },
+]
+
+[[scenarios]]
+id = "one-factory-route"
+scenario = "A public factory keeps one route, including when a caller attempts to rename it or forward every member."
+given.files.'src/lib.rs' = '''
+pub mod factory;
+pub use factory as alternate;
+pub use factory::*;
+'''
+then.findings = [{ path = "src/lib.rs", line = 2 }, { path = "src/lib.rs", line = 3 }]
+
+[[scenarios]]
+id = "local-client-passes-and-external-or-hex-port-interface-refused"
+scenario = "Local client re-exports pass, while external crate interface ports, external schema modules, *Spec items, and hex *Port/*UseCase traits are refused."
+given.files.'src/public/query.rs' = '''
+pub use client::{Client, CompiledProgram, Program, RunClient};
+pub use some_plan::select::interface::SelectServicePort;
+pub use some_plan::select::interface::CompiledProgram;
+pub use client::FileLoaderServicePort;
+pub use client::QuerySinkServicePort;
+pub use client::RunEntryServicePort;
+pub use some_plan::query_builder::schema::ColumnName;
+pub use some_plan::select::types::FlowSelectorSpec;
+pub use some_plan::QuerySpec;
+'''
+then.findings = [
+  { path = 'src/public/query.rs', line = 2 },
+  { path = 'src/public/query.rs', line = 3 },
+  { path = 'src/public/query.rs', line = 4 },
+  { path = 'src/public/query.rs', line = 5 },
+  { path = 'src/public/query.rs', line = 6 },
+  { path = 'src/public/query.rs', line = 7 },
+  { path = 'src/public/query.rs', line = 8 },
+  { path = 'src/public/query.rs', line = 9 },
+]
+
+[[scenarios]]
+id = "namespace-reexports-own-concept-description-or-crate-root-only"
+scenario = "A resource sub-namespace may re-export its own matching concept types, description vocabulary, or crate-root items, while unrelated planner/IR concept types are refused."
+given.files.'src/public/query/namespaces/select.rs' = '''
+pub use demo_lang::Flag;
+pub use demo_plan::select::types::Selector;
+pub use demo_relations::description::types::SyntaxProperty;
+pub use demo_plan::query_builder::types::NodeTest;
+'''
+then.findings = [
+  { path = 'src/public/query/namespaces/select.rs', line = 4 },
+]

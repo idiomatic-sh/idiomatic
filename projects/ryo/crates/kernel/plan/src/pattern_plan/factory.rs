@@ -1,16 +1,14 @@
-//! Bind the selected grammar and lowerer to the planner.
+//! Construct the canonical structural planner from a caller-selected query builder and instruments.
 
 use super::interface::PatternPlanServicePort;
 use super::service::PatternPlanService;
-use crate::pattern_lower::interface::PatternLowerServicePort;
+use crate::query_builder::interface::QueryBuilderServicePort;
 use instrumentation::Instruments;
-use ryo_ryoql::pattern::interface::PatternServicePort;
 
-/// Construct the structural planner.
+/// Construct the canonical structural planner.
 pub(crate) fn new(
-    parser: impl PatternServicePort,
-    lowerer: impl PatternLowerServicePort,
+    builder: impl QueryBuilderServicePort,
     instruments: impl Instruments,
 ) -> impl PatternPlanServicePort {
-    PatternPlanService::new(parser, lowerer, instruments)
+    PatternPlanService::new(builder, instruments)
 }

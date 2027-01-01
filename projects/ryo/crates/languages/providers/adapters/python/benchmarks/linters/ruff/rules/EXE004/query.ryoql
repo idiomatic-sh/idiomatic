@@ -1,6 +1,0 @@
-match c: token comment {
-    parent module {
-        first has ws: token whitespace | nl where ws.matches = "^[ \t\r\n\x0c]+$"
-    }
-} where c.matches = "^#!" and ws.start = 0 and c.start > 0 and between(ws, c) matches "^[ \t\r\n\x0c]*$";
-emit until(ws, c) suppress comments("EXE004") from "python/ruff/noqa-directives";

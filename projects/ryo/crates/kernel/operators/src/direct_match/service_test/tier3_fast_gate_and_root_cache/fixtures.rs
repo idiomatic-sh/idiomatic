@@ -3,14 +3,14 @@
 #![cfg(test)]
 
 use super::super::super::concepts::decision_dag::interface::{
-    DecisionDagInput, DecisionDagOutput, DecisionDagServicePort,
-    DecisionDagSessionServicePort as _, ScopedGuardMask,
+    DagInput, DagOutput, DecisionDagServicePort, DecisionDagSessionServicePort as _,
+    ScopedGuardMask,
 };
 use super::super::super::concepts::matched_hits::schema::MatchedHits;
 use super::super::super::concepts::screener::interface::{
     ScreenerServicePort, ScreenerTableSessionServicePort as _,
 };
-use super::super::super::concepts::screener::types::ScreenerScratch;
+use super::super::super::concepts::screener::types::ScreenScratch;
 use super::super::super::concepts::vm_ir::schema::{SourceBytes, TRIE_EMPTY};
 use super::super::super::schema::DirectProgram;
 use super::super::harness::fixtures::{self as harness, TestPreorderWalk};
@@ -382,7 +382,7 @@ pub(super) fn edge(navigation: Navigation, seal: Seal, target: StructuralMatch) 
 
 pub(super) fn prepare_tables_for<S>(
     sc: &S,
-    scratch: &mut ScreenerScratch,
+    scratch: &mut ScreenScratch,
     tree: &CountingTree<'_>,
     program: &DirectProgram,
     source: SourceBytes<'_>,
@@ -395,7 +395,7 @@ pub(super) fn prepare_tables_for<S>(
 
 pub(super) fn dispatch_single_root<S, D>(
     sc: &S,
-    sc_scratch: &ScreenerScratch,
+    sc_scratch: &ScreenScratch,
     dispatcher: &D,
     tree: &CountingTree<'_>,
     program: &DirectProgram,
@@ -430,7 +430,7 @@ where
         let mut session = D::Session::from((dispatcher, &mut td_scratch, tree));
         session.dispatch(
             view,
-            DecisionDagInput {
+            DagInput {
                 program,
                 source: SourceBytes(src),
                 ancestors: &[],
@@ -440,7 +440,7 @@ where
                 trie_id,
                 active_guards: ScopedGuardMask(0),
             },
-            DecisionDagOutput {
+            DagOutput {
                 candidates: &mut cands,
                 resumes: &mut resumes,
                 hits: &mut hits,

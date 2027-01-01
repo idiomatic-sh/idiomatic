@@ -1,15 +1,14 @@
-//! Bind the selected structural grammar and pattern lowerer to the planner.
-use crate::pattern_lower::interface::PatternLowerServicePort;
-use crate::pattern_plan::interface::PatternPlanServicePort;
-use instrumentation::Instruments;
-use ryo_ryoql::pattern::interface::PatternServicePort;
+//! Construct the canonical structural planner from a caller-selected query builder and instruments.
 
-/// Construct the structural planner.
-#[must_use = "Use the planner to lower structural RyoQL rules into MatchPlans."]
+use crate::pattern_plan::interface::PatternPlanServicePort;
+use crate::query_builder::interface::QueryBuilderServicePort;
+use instrumentation::Instruments;
+
+/// Construct the canonical structural planner.
+#[must_use = "use the planner to lower typed QuerySpec inputs into canonical MatchPlans"]
 pub fn new(
-    parser: impl PatternServicePort,
-    lowerer: impl PatternLowerServicePort,
+    builder: impl QueryBuilderServicePort,
     instruments: impl Instruments,
 ) -> impl PatternPlanServicePort {
-    crate::pattern_plan::factory::new(parser, lowerer, instruments)
+    crate::pattern_plan::factory::new(builder, instruments)
 }

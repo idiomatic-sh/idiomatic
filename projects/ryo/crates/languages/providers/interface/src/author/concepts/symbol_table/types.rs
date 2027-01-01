@@ -1,6 +1,6 @@
 //! Borrowed UTF-8 symbol text outcome.
 
-use ryo_table::table::types::NameText;
+use ryo_relations::table::types::NameText;
 
 /// Outcome of borrowing the UTF-8 text of a source span or symbol.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

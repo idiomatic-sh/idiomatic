@@ -3,7 +3,7 @@
 use super::constants::{POINT_BEGIN, POINT_EXCLUSIONS};
 use super::interface::{
     EvalFinishOutcome, EvalStreamInput, EvaluatorServicePort, EvaluatorStreamServicePort,
-    EvaluatorStreamTarget, LexicalEvalStreamServicePort,
+    LexicalEvalStreamServicePort, StreamTarget,
 };
 use super::schema::{DirectFactEntry, EvalReject, HitBufferLen, PublishedHit};
 use super::types::{
@@ -20,13 +20,13 @@ use crate::direct_match::schema::{
     CompiledCondition, CompiledOrGroup, DirectHit, DirectHitList, DirectProgram, FileContext,
 };
 use instrumentation::{Instruments, PointName};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::Flag;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeList, ScopedDirectiveList};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -83,8 +83,8 @@ impl<N> OutState<N> {
             published: Vec::new(),
             governed: Vec::new(),
             audits: Vec::new(),
-            excluded: FxHashSet::default(),
-            earliest: FxHashMap::default(),
+            excluded: FxHashSet::with_hasher(FxBuildHasher),
+            earliest: FxHashMap::with_hasher(FxBuildHasher),
             scoped_directives: ScopedDirectiveList(Vec::new()),
             scoped_directives_loaded: Flag::Lowered,
         }
@@ -111,8 +111,8 @@ impl<N> StreamEvalScratch<'_, N> {
             child_counts: Vec::new(),
             children: NodeList(Vec::new()),
             expr_stack: Vec::new(),
-            kind_set: FxHashSet::default(),
-            distinct_keys: FxHashSet::default(),
+            kind_set: FxHashSet::with_hasher(FxBuildHasher),
+            distinct_keys: FxHashSet::with_hasher(FxBuildHasher),
             win_values: Vec::new(),
             cond_scratch: CondEvalScratch::empty(),
         }
@@ -155,8 +155,8 @@ impl<N> ExtractOutState<N> {
             governed_hits: Vec::new(),
             governed_rows: Vec::new(),
             audits: Vec::new(),
-            excluded: FxHashSet::default(),
-            earliest: FxHashMap::default(),
+            excluded: FxHashSet::with_hasher(FxBuildHasher),
+            earliest: FxHashMap::with_hasher(FxBuildHasher),
             scoped_directives: ScopedDirectiveList(Vec::new()),
             scoped_directives_loaded: Flag::Lowered,
         }
@@ -333,7 +333,7 @@ where
         owner: &'s Owner,
         instruments: &'s Kit,
         tree: &'s T,
-        target: EvaluatorStreamTarget<'s>,
+        target: StreamTarget<'s>,
         sink: &'s mut H,
     ) -> Self
     where
@@ -341,7 +341,7 @@ where
         Owner: EvaluatorServicePort<Kit = Kit>,
     {
         match target {
-            EvaluatorStreamTarget::Evaluate(input) => {
+            StreamTarget::Evaluate(input) => {
                 instruments.measure(EvaluatorPoint::Begin.into(), || Self {
                     owner,
                     instruments,
@@ -361,7 +361,7 @@ where
                     sink,
                 })
             }
-            EvaluatorStreamTarget::Exclude(input) => Self {
+            StreamTarget::Exclude(input) => Self {
                 owner,
                 instruments,
                 tree,
@@ -379,7 +379,7 @@ where
                 },
                 sink,
             },
-            EvaluatorStreamTarget::Extract(input) => Self {
+            StreamTarget::Extract(input) => Self {
                 owner,
                 instruments,
                 tree,
@@ -407,15 +407,13 @@ where
     }
 }
 
-impl<'s, Owner, T, H> From<(&'s Owner, &'s T, EvaluatorStreamTarget<'s>, &'s mut H)>
+impl<'s, Owner, T, H> From<(&'s Owner, &'s T, StreamTarget<'s>, &'s mut H)>
     for EvaluatorStreamService<'s, Owner, T, H>
 where
     Owner: EvaluatorServicePort,
     T: SyntaxTreeServicePort,
 {
-    fn from(
-        (owner, tree, target, sink): (&'s Owner, &'s T, EvaluatorStreamTarget<'s>, &'s mut H),
-    ) -> Self {
+    fn from((owner, tree, target, sink): (&'s Owner, &'s T, StreamTarget<'s>, &'s mut H)) -> Self {
         Self::new(owner, owner.kit(), tree, target, sink)
     }
 }

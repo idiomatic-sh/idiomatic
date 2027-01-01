@@ -20,7 +20,7 @@ use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, LineSpatialFilter, MatchElement, MatchExtent, MatchProperty,
     MatchValue, PolicyScope, Series, SpanBound,
 };
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::BTreeSet;
 use std::mem;
 
@@ -263,11 +263,12 @@ pub(super) fn compute_live_export_slots(
         | MatchExtent::ExcludeSpan(slot)
         | MatchExtent::Keyed(slot)
         | MatchExtent::Exclude(slot) => live.extend([slot]),
-        MatchExtent::Bounds(lo, hi) => {
+        MatchExtent::Bounds(lo, hi) | MatchExtent::ExcludeBounds(lo, hi) => {
             add_bound(lo, &mut live);
             add_bound(hi, &mut live);
         }
-        MatchExtent::Single | MatchExtent::First | MatchExtent::Line => {}
+        MatchExtent::Single | MatchExtent::First | MatchExtent::Line | MatchExtent::ExcludeLine => {
+        }
     }
     let mut collector = LiveSlotCollector {
         stack: Vec::with_capacity(8),

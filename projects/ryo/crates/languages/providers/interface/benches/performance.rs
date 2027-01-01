@@ -3,7 +3,7 @@
 
 use ryo_language::author::concepts::decoded;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort;
-use ryo_language::author::concepts::decoded::types::{DecodedText, FloatBits, FloatBuffer};
+use ryo_language::author::concepts::decoded::types::{FloatBits, FloatBuffer, Text};
 use ryo_language::author::concepts::element_reads::types::Elements;
 use ryo_language::author::concepts::kind_index;
 use ryo_language::author::concepts::kind_index::interface::KindIndexServicePort;
@@ -17,8 +17,8 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_scope;
 use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
 use ryo_language::walk::concepts::lexical_scope::schema::{
-    AnchorSpan, BuiltinStatus, DeclOutcome, DeclPlacement, DeclSpec, LexicalScopeId,
-    LexicalSymbolLookup, NamespaceId, RefSpec, SemanticAnchorQuery, SymbolResolution,
+    AnchorSpan, BuiltinStatus, DeclOutcome, DeclPlacement, DeclSpec, LexicalSymbolLookup,
+    NamespaceId, RefSpec, ScopeId, SemanticAnchorQuery, SymbolResolution,
 };
 use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, FlowRegion, RawComment, SyntaxValue,
@@ -238,7 +238,7 @@ impl<S: LexicalScopeServicePort + 'static> ReplayCase<RecordingKit, S> for Lexic
             || !matches!(inner_view, LexicalSymbolLookup::Found(_))
             || !matches!(resolved, SymbolResolution::Symbol(_))
             || syms.0 != 2
-            || root != LexicalScopeId(0)
+            || root != ScopeId(0)
         {
             return Err(ReplayError::new("lexical scope oracle mismatch"));
         }
@@ -307,7 +307,7 @@ impl<S: DecodedServicePort + 'static> ReplayCase<RecordingKit, S> for DecodedRep
         );
         if <&str>::from(spelled) != "1.5"
             || exact != Flag::Raised
-            || primary != DecodedText::Unrecorded
+            || primary != Text::Unrecorded
             || primary != prop
         {
             return Err(ReplayError::new("decoded oracle mismatch"));

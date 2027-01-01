@@ -1,9 +1,0 @@
-match n: node except module | attr {
-    parent "source-file"
-};
-emit n;
-
-match b: "item-list" {
-    parent module { parent "source-file" }
-};
-emit b;

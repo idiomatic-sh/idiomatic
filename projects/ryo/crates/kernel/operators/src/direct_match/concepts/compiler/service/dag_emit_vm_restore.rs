@@ -13,7 +13,9 @@ use crate::direct_match::concepts::compiler_vm::schema::{
 };
 use crate::direct_match::concepts::compiler_vm::types::{LiveRegMask, VmReg, VmRootStep};
 use crate::direct_match::concepts::program_ir::constants::MAX_VM_REGS;
-use crate::direct_match::concepts::program_ir::schema::{CompiledEdge, CompiledShape};
+use crate::direct_match::concepts::program_ir::schema::{
+    CompiledEdge, CompiledShape, SkipDescendMask,
+};
 use crate::direct_match::concepts::vm_ir::schema::{
     CapturePattern, CompiledFactConst, CompiledFactTest, CompiledRegex, EdgeId, KeyOrderGuard,
     LineExact, OpSpellingFilter, SlotTarget,
@@ -21,7 +23,6 @@ use crate::direct_match::concepts::vm_ir::schema::{
 use crate::direct_match::concepts::vm_ops::schema::VmOp;
 use crate::direct_match::concepts::vm_trie::schema::ChildScanFact;
 use crate::direct_match::errors::DirectCompileError;
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSelection};
 use ryo_language::{Count, Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, MatchElement, Navigation, Seal,
@@ -30,17 +31,9 @@ use std::mem;
 
 /// Create an empty node-only `CompiledShape` skeleton for restoring closed `DagAtom` edges.
 pub(super) fn empty_node_shape(kinds: Box<[KindBits]>) -> CompiledShape {
-    let kind_mask = if kinds.is_empty() {
-        TokenSelection::All
-    } else {
-        let mut mask = KindMask::EMPTY;
-        mask.extend(kinds.iter().copied());
-        TokenSelection::Only(mask)
-    };
     CompiledShape {
         element: MatchElement::Node,
         kinds,
-        kind_mask,
         tags: Box::new([]),
         op_spellings: OpSpellingFilter::Any,
         exclude_op_spellings: Box::new([]),
@@ -77,7 +70,7 @@ fn make_closed_edge(navigation: Navigation, seal: Seal, target: CompiledShape) -
         target,
         row_independent: Flag::Raised,
         order_guard: KeyOrderGuard::Any,
-        skip_descend_mask: KindMask::EMPTY,
+        skip_descend_mask: SkipDescendMask::Empty,
     }
 }
 
@@ -241,12 +234,12 @@ pub(super) fn flush_restore_buf(
 /// Restore all `DagAtom`s across every node whose bit is raised in `subtree_mask` in one flat pass.
 pub(super) fn restore_subtree_atoms(nodes: &mut [ShapeIr], subtree_mask: FieldNodeMask) {
     let mut buf = NodeAtomRestoreBuf {
-        fact_tests: Vec::with_capacity(8),
-        closed_edges: Vec::with_capacity(8),
-        matches: Vec::with_capacity(4),
-        excludes: Vec::with_capacity(4),
-        source_one_of: Vec::with_capacity(4),
-        exclude_source: Vec::with_capacity(4),
+        fact_tests: Vec::new(),
+        closed_edges: Vec::new(),
+        matches: Vec::new(),
+        excludes: Vec::new(),
+        source_one_of: Vec::new(),
+        exclude_source: Vec::new(),
     };
     let mut next_idx = 0_usize;
     let mut active_idx = usize::MAX;
@@ -285,7 +278,7 @@ pub(super) fn restore_subtree_atoms(nodes: &mut [ShapeIr], subtree_mask: FieldNo
 
 /// Rebuild all nested `dag_fields` edges bottom-up across `subtree_mask` in reverse topological order.
 pub(super) fn rebuild_subtree_edges(nodes: &mut [ShapeIr], subtree_mask: FieldNodeMask) {
-    let mut rebuilt_buf: Vec<CompiledEdge> = Vec::with_capacity(8);
+    let mut rebuilt_buf: Vec<CompiledEdge> = Vec::with_capacity(1);
     let mut cur_fields: Vec<DagFieldEdge> = Vec::new();
     let mut next_rev = nodes.len();
     let mut active_idx = usize::MAX;
@@ -304,7 +297,7 @@ pub(super) fn rebuild_subtree_edges(nodes: &mut [ShapeIr], subtree_mask: FieldNo
                 target,
                 row_independent: field_edge.row_independent,
                 order_guard: field_edge.order_guard,
-                skip_descend_mask: field_edge.skip_descend_mask,
+                skip_descend_mask: SkipDescendMask::Empty,
             });
             continue;
         }
@@ -323,6 +316,7 @@ pub(super) fn rebuild_subtree_edges(nodes: &mut [ShapeIr], subtree_mask: FieldNo
                 && let Some(node) = nodes.get_mut(idx)
                 && !node.dag_fields.is_empty()
             {
+                rebuilt_buf.reserve(node.dag_fields.len() + node.vm_shape.edges.len());
                 cur_fields = mem::take(&mut node.dag_fields).into_vec();
                 cur_fields.reverse();
                 active_idx = idx;
@@ -389,7 +383,7 @@ pub(super) fn collect_ordered_node_edges(
                 target,
                 row_independent: edge.row_independent,
                 order_guard: edge.order_guard,
-                skip_descend_mask: edge.skip_descend_mask,
+                skip_descend_mask: SkipDescendMask::Empty,
             };
             ordered.push(OrderedMergedEdge {
                 orig_edge_idx: edge.orig_edge_idx,

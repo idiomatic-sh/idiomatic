@@ -1,4 +1,4 @@
-//! Unit tests proving every `CompareCompileError` and `CompareExecError` variant is reachable and matched.
+//! Unit tests proving every `PlanCompileError` and `ExecError` variant is reachable and matched.
 
 use super::concepts::compare_compiler::factory as compare_compiler_factory;
 use super::concepts::compare_executor::factory as compare_executor_factory;
@@ -6,11 +6,11 @@ use super::concepts::ir::schema::{
     CompiledCompareClause, CompiledCompareExpr, CompiledEmitField, CycleId, FieldName, RelationId,
     ScalarInt,
 };
-use super::errors::{CompareCompileError, CompareExecError};
+use super::errors::{ExecError, PlanCompileError};
 use super::factory as compare_factory;
 use super::interface::CompareServicePort;
 use super::schema::{
-    CompareCell, CompareProgram, CompareRow, ExtractProgram, ExtractRelationHeader, ExtractedRow,
+    EvalCell, EvalProgram, EvalRow, ExtractProgram, ExtractRelationHeader, ExtractedRow,
     RelationSet,
 };
 use crate::direct_match::concepts::compiler::factory as direct_compiler_factory;
@@ -23,16 +23,17 @@ use ryo_language::{
 use ryo_language::{KindBits, SyntaxProperty};
 use ryo_plan::compare_plan::types::{
     CompareBindingPlan, CompareCellType, CompareClause, CompareColumnRef, CompareComparison,
-    CompareEmitAnchor, CompareEmitField, CompareExpr, ComparePlan, ComparePredicate, ExtractClause,
-    ExtractColumnPlan, ExtractExpr, ExtractPlan, RelationColumnSchema, RelationSchema,
+    CompareEmitAnchor, CompareEmitField, CompareEmitWitness, CompareExpr, ComparePlan,
+    ComparePredicate, ExtractClause, ExtractColumnPlan, ExtractExpr, ExtractPlan,
+    RelationColumnSchema, RelationSchema,
 };
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EmissionPolicy, LineSpatialFilter, MatchClause, MatchElement,
     MatchExtent, MatchProperty, MatchValue, StructuralMatch,
 };
+use ryo_relations::description::types::WordText;
 use ryo_relations::description::types::{MultiValuedFields, SyntaxPropertyMask};
-use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 fn empty_caps() -> ProviderCapabilities {
     ProviderCapabilities {
@@ -82,6 +83,7 @@ fn one_binding_clause(predicate: ComparePredicate, fields: Vec<CompareEmitField>
             }],
             predicate,
             anchor: file_anchor(0_usize, 0_usize),
+            witness: CompareEmitWitness::Absent,
             fields,
         }],
     }
@@ -91,13 +93,7 @@ fn make_compare_svc() -> impl CompareServicePort {
     compare_factory::new(
         direct_compiler_factory::new(Off),
         compare_compiler_factory::new(
-            ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(
-                ryo_plan::pattern_lower::factory::new(
-                    ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-                    Off,
-                ),
-                Off,
-            ),
+            ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(Off),
             Off,
         ),
         compare_executor_factory::new(Off),
@@ -107,10 +103,10 @@ fn make_compare_svc() -> impl CompareServicePort {
 
 #[test]
 fn compile_error_conversion_and_every_compile_variant_is_reached() {
-    let converted = CompareCompileError::from(DirectCompileError::UnsupportedProperty(
+    let converted = PlanCompileError::from(DirectCompileError::UnsupportedProperty(
         SyntaxProperty::StaticName,
     ));
-    assert!(matches!(converted, CompareCompileError::DirectCompile(_)));
+    assert!(matches!(converted, PlanCompileError::DirectCompile(_)));
 
     let svc = make_compare_svc();
 
@@ -120,12 +116,13 @@ fn compile_error_conversion_and_every_compile_variant_is_reached() {
             bindings: Vec::new(),
             predicate: ComparePredicate::True,
             anchor: file_anchor(0_usize, 0_usize),
+            witness: CompareEmitWitness::Absent,
             fields: Vec::new(),
         }],
     };
     assert!(matches!(
         svc.compile(&[empty_bindings]),
-        Err(CompareCompileError::EmptyBindings)
+        Err(PlanCompileError::EmptyBindings)
     ));
 
     // UnboundedJoin
@@ -143,12 +140,13 @@ fn compile_error_conversion_and_every_compile_variant_is_reached() {
             ],
             predicate: ComparePredicate::True,
             anchor: file_anchor(0_usize, 0_usize),
+            witness: CompareEmitWitness::Absent,
             fields: Vec::new(),
         }],
     };
     assert!(matches!(
         svc.compile(&[cartesian]),
-        Err(CompareCompileError::UnboundedJoin)
+        Err(PlanCompileError::UnboundedJoin)
     ));
 
     // InvalidRegex
@@ -166,7 +164,7 @@ fn compile_error_conversion_and_every_compile_variant_is_reached() {
     );
     assert!(matches!(
         svc.compile(&[bad_regex]),
-        Err(CompareCompileError::InvalidRegex)
+        Err(PlanCompileError::InvalidRegex)
     ));
 
     // UnsupportedTupleConversion
@@ -179,7 +177,7 @@ fn compile_error_conversion_and_every_compile_variant_is_reached() {
     );
     assert!(matches!(
         svc.compile(&[bad_tuple_emit]),
-        Err(CompareCompileError::UnsupportedTupleConversion)
+        Err(PlanCompileError::UnsupportedTupleConversion)
     ));
 
     // ReservedRelation
@@ -195,7 +193,7 @@ fn compile_error_conversion_and_every_compile_variant_is_reached() {
     };
     assert!(matches!(
         svc.compile_extract_with_capabilities(&[], empty_caps(), &reserved),
-        Err(CompareCompileError::ReservedRelation)
+        Err(PlanCompileError::ReservedRelation)
     ));
 
     // DuplicateRelation
@@ -212,7 +210,7 @@ fn compile_error_conversion_and_every_compile_variant_is_reached() {
     };
     assert!(matches!(
         svc.compile_extract_with_capabilities(&[], empty_caps(), &duplicate),
-        Err(CompareCompileError::DuplicateRelation)
+        Err(PlanCompileError::DuplicateRelation)
     ));
 
     // UnknownRelation
@@ -226,7 +224,7 @@ fn compile_error_conversion_and_every_compile_variant_is_reached() {
     };
     assert!(matches!(
         svc.compile_extract_with_capabilities(&[], empty_caps(), &unknown),
-        Err(CompareCompileError::UnknownRelation)
+        Err(PlanCompileError::UnknownRelation)
     ));
 
     // UnsupportedExtractExpr
@@ -250,7 +248,7 @@ fn compile_error_conversion_and_every_compile_variant_is_reached() {
     };
     assert!(matches!(
         svc.compile_extract_with_capabilities(&[], empty_caps(), &unsupported_expr),
-        Err(CompareCompileError::UnsupportedExtractExpr)
+        Err(PlanCompileError::UnsupportedExtractExpr)
     ));
 
     // DirectCompile via unsupported fact capability
@@ -277,7 +275,7 @@ fn compile_error_conversion_and_every_compile_variant_is_reached() {
     };
     assert!(matches!(
         svc.compile_extract_with_capabilities(&[], empty_caps(), &unsupported_prop),
-        Err(CompareCompileError::DirectCompile(_))
+        Err(PlanCompileError::DirectCompile(_))
     ));
 }
 
@@ -291,7 +289,7 @@ fn every_exec_error_variant_is_reached() {
     // MissingRelation
     assert!(matches!(
         svc.execute(&simple_prog, &[]),
-        Err(CompareExecError::MissingRelation)
+        Err(ExecError::MissingRelation)
     ));
 
     // DuplicateRelation
@@ -302,33 +300,33 @@ fn every_exec_error_variant_is_reached() {
     };
     assert!(matches!(
         svc.execute(&simple_prog, &[empty_table.clone(), empty_table]),
-        Err(CompareExecError::DuplicateRelation)
+        Err(ExecError::DuplicateRelation)
     ));
 
     // ColumnOutOfBounds
     let narrow_table = RelationSet {
         name: Box::from("items"),
         columns: Box::new([Box::from("f")]),
-        rows: vec![CompareRow {
+        rows: vec![EvalRow {
             cells: Box::new([]),
         }],
     };
     assert!(matches!(
         svc.execute(&simple_prog, &[narrow_table]),
-        Err(CompareExecError::ColumnOutOfBounds)
+        Err(ExecError::ColumnOutOfBounds)
     ));
 
     // InvalidAnchorCell
     let numeric_anchor_table = RelationSet {
         name: Box::from("items"),
         columns: Box::new([Box::from("f")]),
-        rows: vec![CompareRow {
-            cells: Box::new([CompareCell::Number(42_i64)]),
+        rows: vec![EvalRow {
+            cells: Box::new([EvalCell::Number(42_i64)]),
         }],
     };
     assert!(matches!(
         svc.execute(&simple_prog, &[numeric_anchor_table]),
-        Err(CompareExecError::InvalidAnchorCell)
+        Err(ExecError::InvalidAnchorCell)
     ));
 
     // InvalidRelationIndex via ExtractProgram::build_tables
@@ -355,23 +353,23 @@ fn every_exec_error_variant_is_reached() {
             &extract,
             &[ExtractedRow {
                 relation_index: 5_usize,
-                row: CompareRow {
-                    cells: Box::new([CompareCell::File(Box::from("item_a"))]),
+                row: EvalRow {
+                    cells: Box::new([EvalCell::File(Box::from("item_a"))]),
                 },
             }]
         ),
-        Err(CompareExecError::InvalidRelationIndex)
+        Err(ExecError::InvalidRelationIndex)
     ));
 
-    // MissingSccIndex via unindexed CycleId in internal CompareProgram
+    // MissingSccIndex via unindexed CycleId in internal EvalProgram
     let one_row_table = RelationSet {
         name: Box::from("items"),
         columns: Box::new([Box::from("f")]),
-        rows: vec![CompareRow {
-            cells: Box::new([CompareCell::File(Box::from("item_a"))]),
+        rows: vec![EvalRow {
+            cells: Box::new([EvalCell::File(Box::from("item_a"))]),
         }],
     };
-    let missing_scc_prog = CompareProgram {
+    let missing_scc_prog = EvalProgram {
         relations: Box::new([Box::from("items")]),
         clauses: Box::new([CompiledCompareClause {
             rule: Count(0_usize),
@@ -386,16 +384,17 @@ fn every_exec_error_variant_is_reached() {
             top_cycles: Box::new([CycleId(0_usize)]),
             residual_predicates: Box::new([]),
             anchor: file_anchor(0_usize, 0_usize),
+            witness: CompareEmitWitness::Absent,
             fields: Box::new([]),
         }]),
     };
     assert!(matches!(
         svc.execute(&missing_scc_prog, std::slice::from_ref(&one_row_table)),
-        Err(CompareExecError::MissingSccIndex)
+        Err(ExecError::MissingSccIndex)
     ));
 
-    // UnsupportedTupleConversion at runtime via tuple emit field in internal CompareProgram
-    let tuple_emit_prog = CompareProgram {
+    // UnsupportedTupleConversion at runtime via tuple emit field in internal EvalProgram
+    let tuple_emit_prog = EvalProgram {
         relations: Box::new([Box::from("items")]),
         clauses: Box::new([CompiledCompareClause {
             rule: Count(0_usize),
@@ -410,6 +409,7 @@ fn every_exec_error_variant_is_reached() {
             top_cycles: Box::new([]),
             residual_predicates: Box::new([]),
             anchor: file_anchor(0_usize, 0_usize),
+            witness: CompareEmitWitness::Absent,
             fields: Box::new([CompiledEmitField {
                 name: FieldName(Box::from("bad")),
                 expr: CompiledCompareExpr::Tuple(vec![CompiledCompareExpr::Number(ScalarInt(
@@ -420,7 +420,7 @@ fn every_exec_error_variant_is_reached() {
     };
     assert!(matches!(
         svc.execute(&tuple_emit_prog, &[one_row_table]),
-        Err(CompareExecError::UnsupportedTupleConversion)
+        Err(ExecError::UnsupportedTupleConversion)
     ));
 
     // JoinExplosion via degenerate many-to-many join on identical key
@@ -450,6 +450,7 @@ fn every_exec_error_variant_is_reached() {
                 }),
             }),
             anchor: file_anchor(0_usize, 1_usize),
+            witness: CompareEmitWitness::Absent,
             fields: vec![CompareEmitField {
                 name: WordText::from("rhs"),
                 expr: CompareExpr::Column(CompareColumnRef {
@@ -461,12 +462,12 @@ fn every_exec_error_variant_is_reached() {
         }],
     };
     let fanout_prog = svc.compile(&[fanout_plan]).expect("fanout plan compiles");
-    let make_rows = |count: i64| -> Vec<CompareRow> {
+    let make_rows = |count: i64| -> Vec<EvalRow> {
         (0_i64..count)
-            .map(|idx| CompareRow {
+            .map(|idx| EvalRow {
                 cells: Box::new([
-                    CompareCell::Text(Box::from("same")),
-                    CompareCell::Text(Box::from(idx.to_string())),
+                    EvalCell::Text(Box::from("same")),
+                    EvalCell::Text(Box::from(idx.to_string())),
                 ]),
             })
             .collect()
@@ -483,6 +484,6 @@ fn every_exec_error_variant_is_reached() {
     };
     assert!(matches!(
         svc.execute(&fanout_prog, &[left_table, right_table]),
-        Err(CompareExecError::JoinExplosion)
+        Err(ExecError::JoinExplosion)
     ));
 }

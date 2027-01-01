@@ -12,13 +12,13 @@ use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, MatchCondition, MatchPlan, MatchProperty, MatchValue,
     Navigation, Seal, StructuralFactValue, StructuralTest,
 };
+use ryo_relations::description::types::WordText;
 use ryo_relations::description::types::{
     BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
-use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Build a wide container `dict(kind=1)` with `count` `tuple(kind=2)` children in `field=1`.
 fn build_wide_dict(count: usize) -> (CountingProvider, Vec<u8>) {

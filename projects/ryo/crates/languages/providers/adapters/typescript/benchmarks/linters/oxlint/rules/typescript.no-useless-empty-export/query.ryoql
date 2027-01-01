@@ -1,7 +1,0 @@
-pattern empty = "export-named-declaration" { not exists specifiers: _, not exists declaration: _ };
-pattern module = "export-named-declaration" | "export-all-declaration" | "export-default-declaration" { has _ };
-match n: @empty { after @module, parent program };
-emit n suppress comments("no-useless-empty-export") from "typescript/oxlint/eslint-directives";
-
-match n: @empty { before @module, parent program };
-emit n suppress comments("no-useless-empty-export") from "typescript/oxlint/eslint-directives";

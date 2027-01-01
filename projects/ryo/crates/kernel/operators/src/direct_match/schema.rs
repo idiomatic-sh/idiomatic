@@ -17,9 +17,9 @@ use super::concepts::vm_trie::schema::{DagResumeSpec, DirectPlan, LeafOverride, 
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SemanticSummaryMask};
 use ryo_language::{ByteSpan, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
-    LineSpatialFilter, MatchCondition, MatchElement, MatchExtent, Navigation, PlanProfile, Seal,
+    LineSpatialFilter, MatchCondition, MatchElement, MatchExtent, Navigation, Seal,
 };
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::sync::Arc;
 
 /// Complete canonical per-file execution outcome preserving honest syntax acceptance,
@@ -127,6 +127,8 @@ pub struct FileScreenFlags {
     pub needs_cfg: Flag,
     /// Whether any admitted clause inspects ancestor frames.
     pub file_needs_ancestors: Flag,
+    /// Whether at least one clause passed file-level path, glob, or flag guards.
+    pub file_guards_matched: Flag,
 }
 
 /// One compiled scalar or window condition with pre-collected fact reads.
@@ -320,7 +322,7 @@ pub struct DirectProgramBody {
 pub struct DirectProgram {
     /// Opaque compiled execution tables shared by reference across clones and workers.
     pub body: Arc<DirectProgramBody>,
-    /// Static pack-wide RyoQL cost profile (`EXPLAIN`).
+    /// Static pack-wide structural cost profile.
     pub profile: ProgramProfile,
 }
 
@@ -507,7 +509,7 @@ pub const SCREEN_SUMMARY_EMPTY: ScreenSummary = ScreenSummary {
     pruned_regex_refs: Count(0),
 };
 
-/// Static pack-wide RyoQL cost profile (`EXPLAIN`).
+/// Static pack-wide structural cost profile.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProgramProfile {
     /// Total compiled rules.
@@ -554,8 +556,6 @@ pub struct ProgramProfile {
     pub descendant_rules: Arc<[RuleOrdinal]>,
     /// Rules requiring CFG analysis.
     pub cfg_rules: Arc<[RuleOrdinal]>,
-    /// Per-rule static RyoQL profiles.
-    pub rule_profiles: Arc<[PlanProfile]>,
     /// Top shared `(root_kind, first_step)` groups with `clause_count >= 2` sorted descending.
     pub shared_prefix_groups: Arc<[SharedPrefixGroup]>,
     /// Static compile-time pre-parse screening coverage, compiled lane/chunk counts, and pruning ROI.
@@ -621,7 +621,7 @@ pub const WALK_BREAKDOWN_EMPTY: WalkBreakdown = WalkBreakdown {
     matcher: MATCHER_BREAKDOWN_EMPTY,
 };
 
-/// Live RyoQL execution counters accumulated by `DirectMatchServicePort::execute_profiled`.
+/// Live execution counters accumulated by `DirectMatchServicePort::execute_profiled`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExecutionProfile {
     /// Total files seen.

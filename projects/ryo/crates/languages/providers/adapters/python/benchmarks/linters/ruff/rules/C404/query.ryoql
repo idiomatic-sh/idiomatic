@@ -1,7 +1,0 @@
-match "list-comp" {
-    not exists after _,
-    not exists before _,
-    elt: tuple { count(elts: _) = 2 },
-    parent element "call-arguments" { parent c: call { func: f: name } }
-} where f.static_name = "dict" and f.qualified_name = "builtins.dict" and f.binding_state = "builtin";
-emit c suppress comments("C404") from "python/ruff/noqa-directives";

@@ -3,9 +3,9 @@
 use super::constants::{ADDITIONAL_DECL, PRIMARY_DECL, QUERY_POINT};
 use super::interface::LexicalScopeServicePort;
 use super::schema::{
-    AnchorSpan, BuiltinStatus, DeclOutcome, DeclPlacement, DeclSpec, LexicalAccessCount,
-    LexicalScopeCount, LexicalScopeDepth, LexicalScopeId, LexicalSymbolCount, LexicalSymbolId,
-    LexicalSymbolLookup, LexicalSymbolName, NamespaceId, ParentScope, RefSpec, SemanticAnchorQuery,
+    AnchorSpan, BuiltinStatus, DeclOutcome, DeclPlacement, DeclSpec, LexScopeDepth,
+    LexicalAccessCount, LexicalSymbolCount, LexicalSymbolId, LexicalSymbolLookup,
+    LexicalSymbolName, NamespaceId, ParentScope, RefSpec, ScopeCount, ScopeId, SemanticAnchorQuery,
     SymbolResolution, SymbolView,
 };
 use crate::walk::concepts::syntax_stream::schema::{
@@ -14,8 +14,8 @@ use crate::walk::concepts::syntax_stream::schema::{
 use crate::walk::concepts::syntax_tree::schema::SemanticEdge;
 use crate::{Flag, SyntaxProperty};
 use instrumentation::{Instruments, PointName};
-use rustc_hash::FxHashMap;
-use ryo_table::table::types::{ByteSpan, NameText};
+use rustc_hash::{FxBuildHasher, FxHashMap};
+use ryo_relations::table::types::{ByteSpan, NameText};
 
 /// Composite scope lookup key `(namespace, name)`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -32,7 +32,7 @@ struct ScopeFrame {
     /// Enclosing parent scope, or root sentinel.
     parent: ParentScope,
     /// Nesting depth of this scope frame.
-    depth: LexicalScopeDepth,
+    depth: LexScopeDepth,
     /// Direct bindings declared in this scope frame.
     bindings: FxHashMap<ScopeKey, LexicalSymbolId>,
 }
@@ -43,7 +43,7 @@ struct SymbolRecord {
     /// Language-neutral binding kind label (e.g. `"variable"`, `"parameter"`).
     kind: NameText<'static>,
     /// Scope frame in which this symbol was declared.
-    scope: LexicalScopeId,
+    scope: ScopeId,
     /// Byte span of the symbol's primary declaration identifier.
     primary: ByteSpan,
     /// Byte span of the enclosing AST node for `SemanticEdge::Declaration`.
@@ -76,7 +76,7 @@ enum LookupHit {
     /// Found a matching symbol in an enclosing or current scope.
     Found {
         /// Scope id containing the binding.
-        scope: LexicalScopeId,
+        scope: ScopeId,
         /// Symbol id resolved in `scope`.
         symbol: LexicalSymbolId,
     },
@@ -93,35 +93,35 @@ pub(super) struct LexicalScopeService<I> {
     /// Map from occurrence byte span to resolution record.
     occurrences: FxHashMap<ByteSpan, OccurrenceRecord>,
     /// Map from scope-introducing AST node span to its scope id.
-    node_scopes: FxHashMap<ByteSpan, LexicalScopeId>,
+    node_scopes: FxHashMap<ByteSpan, ScopeId>,
     /// Active lexical scope id.
-    current: LexicalScopeId,
+    current: ScopeId,
 }
 
 impl<I: Instruments> LexicalScopeService<I> {
     /// Create a fresh lexical scope service initialized with root scope `0` at depth `0`.
     pub(super) fn new(instruments: I, root_span: ByteSpan) -> Self {
-        let mut node_scopes = FxHashMap::default();
-        let prev = node_scopes.insert(root_span, LexicalScopeId(0));
+        let mut node_scopes = FxHashMap::with_hasher(FxBuildHasher);
+        let prev = node_scopes.insert(root_span, ScopeId(0));
         debug_assert!(prev.is_none(), "fresh scope map has no prior root");
         Self {
             instruments,
             scopes: vec![ScopeFrame {
                 parent: ParentScope::Root,
-                depth: LexicalScopeDepth(0),
-                bindings: FxHashMap::default(),
+                depth: LexScopeDepth(0),
+                bindings: FxHashMap::with_hasher(FxBuildHasher),
             }],
             symbols: Vec::new(),
-            occurrences: FxHashMap::default(),
+            occurrences: FxHashMap::with_hasher(FxBuildHasher),
             node_scopes,
-            current: LexicalScopeId(0),
+            current: ScopeId(0),
         }
     }
 
     /// Lookup `(namespace, name)` walking outward from `start_scope`.
     fn lookup_from(
         &self,
-        start_scope: LexicalScopeId,
+        start_scope: ScopeId,
         namespace: NamespaceId,
         name: NameText<'_>,
     ) -> LookupHit {
@@ -150,7 +150,7 @@ impl<I: Instruments> LexicalScopeService<I> {
     /// Find the nearest enclosing-scope symbol strictly outside `scope`.
     fn find_shadowed(
         &self,
-        scope: LexicalScopeId,
+        scope: ScopeId,
         namespace: NamespaceId,
         name: NameText<'_>,
     ) -> AnchorSpan {
@@ -188,7 +188,7 @@ impl<I: Instruments> LexicalScopeService<I> {
             SyntaxProperty::BindingDepth => {
                 let depth = match self.scopes.get(sym.scope.0) {
                     Some(frame) => frame.depth,
-                    None => LexicalScopeDepth(0),
+                    None => LexScopeDepth(0),
                 };
                 SyntaxValue::Number(depth.0.into())
             }
@@ -246,20 +246,20 @@ impl<I: Instruments> LexicalScopeService<I> {
 }
 
 impl<I: Instruments> LexicalScopeServicePort for LexicalScopeService<I> {
-    fn current_scope(&self) -> LexicalScopeId {
+    fn current_scope(&self) -> ScopeId {
         self.current
     }
 
-    fn push_scope(&mut self, node_span: ByteSpan) -> LexicalScopeId {
+    fn push_scope(&mut self, node_span: ByteSpan) -> ScopeId {
         let parent_depth = match self.scopes.get(self.current.0) {
             Some(frame) => frame.depth,
-            None => LexicalScopeDepth(0),
+            None => LexScopeDepth(0),
         };
-        let next_id = LexicalScopeId(self.scopes.len());
+        let next_id = ScopeId(self.scopes.len());
         self.scopes.push(ScopeFrame {
             parent: ParentScope::Parent(self.current),
-            depth: LexicalScopeDepth(parent_depth.0.saturating_add(1)),
-            bindings: FxHashMap::default(),
+            depth: LexScopeDepth(parent_depth.0.saturating_add(1)),
+            bindings: FxHashMap::with_hasher(FxBuildHasher),
         });
         let prev = self.node_scopes.insert(node_span, next_id);
         debug_assert!(
@@ -270,7 +270,7 @@ impl<I: Instruments> LexicalScopeServicePort for LexicalScopeService<I> {
         next_id
     }
 
-    fn pop_scope(&mut self) -> LexicalScopeId {
+    fn pop_scope(&mut self) -> ScopeId {
         if let Some(frame) = self.scopes.get(self.current.0)
             && let ParentScope::Parent(parent) = frame.parent
         {
@@ -279,7 +279,7 @@ impl<I: Instruments> LexicalScopeServicePort for LexicalScopeService<I> {
         self.current
     }
 
-    fn set_scope(&mut self, scope: LexicalScopeId) {
+    fn set_scope(&mut self, scope: ScopeId) {
         if scope.0 < self.scopes.len() {
             self.current = scope;
         }
@@ -300,7 +300,7 @@ impl<I: Instruments> LexicalScopeServicePort for LexicalScopeService<I> {
             DeclPlacement::RootOrEnclosing => {
                 match self.lookup_from(self.current, spec.namespace, spec.name) {
                     LookupHit::Found { scope, .. } => scope,
-                    LookupHit::Absent => LexicalScopeId(0),
+                    LookupHit::Absent => ScopeId(0),
                 }
             }
         };
@@ -496,7 +496,7 @@ impl<I: Instruments> LexicalScopeServicePort for LexicalScopeService<I> {
         LexicalSymbolCount(self.symbols.len())
     }
 
-    fn scope_count(&self) -> LexicalScopeCount {
-        LexicalScopeCount(self.scopes.len())
+    fn scope_count(&self) -> ScopeCount {
+        ScopeCount(self.scopes.len())
     }
 }

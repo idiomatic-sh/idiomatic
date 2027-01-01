@@ -10,10 +10,10 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     NodeOperator, SyntaxToken, TokenProbe, TokenSelection, TokenSignificance,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
-use ryo_parser::{FlatNode, ParserSource};
+use ryo_parser::tree::types::{FlatNode, ParserSource};
 use ryo_parser_elixir::{
-    ElixirCommentSpan, ElixirField, ElixirLexKind, ElixirLexToken, ElixirNodeKind, ElixirOperator,
-    ElixirTokenKind, ElixirTokenLookup,
+    CommentSpan, Field as ParserField, LexKind, LexToken, Lookup, NodeKind, Operator,
+    Token as ParserToken,
 };
 
 /// Outcome of locating an operator token within a byte gap.
@@ -26,17 +26,17 @@ enum OpSpan {
 
 /// Binary-search `tokens` for `target_tok` strictly inside `[gap_start, gap_end)`.
 fn find_op_in_gap(
-    tokens: &[ElixirLexToken],
+    tokens: &[LexToken],
     gap_start: BytePos,
     gap_end: BytePos,
-    target_tok: ElixirTokenKind,
+    target_tok: ParserToken,
     source: ExSourceText<'_>,
 ) -> OpSpan {
     let idx = tokens.partition_point(|tok| u32::from(tok.start) < gap_start.0);
     let Some(tail) = tokens.get(idx..) else {
         return OpSpan::Absent;
     };
-    if target_tok == ElixirTokenKind::OpNotIn {
+    if target_tok == ParserToken::OpNotIn {
         for pair in tail.windows(2_usize) {
             let Some(&first) = pair.first() else {
                 break;
@@ -47,8 +47,8 @@ fn find_op_in_gap(
             if u32::from(first.start) >= gap_end.0 {
                 break;
             }
-            if first.kind == ElixirLexKind::OpKwNot
-                && second.kind == ElixirLexKind::OpIn
+            if first.kind == LexKind::OpKwNot
+                && second.kind == LexKind::OpIn
                 && u32::from(second.end) <= gap_end.0
             {
                 return OpSpan::Found(ByteSpan {
@@ -65,7 +65,7 @@ fn find_op_in_gap(
         }
         if u32::from(tok.end) <= gap_end.0
             && ryo_parser_elixir::lex_to_token(tok, ParserSource::from(source.0))
-                == ElixirTokenLookup::Present(target_tok)
+                == Lookup::Present(target_tok)
         {
             return OpSpan::Found(ByteSpan {
                 start: Offset::from(u32::from(tok.start)),
@@ -78,9 +78,9 @@ fn find_op_in_gap(
 
 /// Resolve the direct operator token and span for `BinaryOperator`, `UnaryOperator`, `Dot`, or `StabClause`.
 pub(in super::super) fn operator_of(
-    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
-    operators: &[ElixirOperator],
-    tokens: &[ElixirLexToken],
+    nodes: &[FlatNode<NodeKind, ParserField>],
+    operators: &[Operator],
+    tokens: &[LexToken],
     node: ExNode,
     source: ExSourceText<'_>,
 ) -> NodeOperator {
@@ -89,14 +89,11 @@ pub(in super::super) fn operator_of(
     };
     if !matches!(
         flat.kind(),
-        ElixirNodeKind::BinaryOperator
-            | ElixirNodeKind::UnaryOperator
-            | ElixirNodeKind::Dot
-            | ElixirNodeKind::StabClause
+        NodeKind::BinaryOperator | NodeKind::UnaryOperator | NodeKind::Dot | NodeKind::StabClause
     ) {
         return NodeOperator::Absent;
     }
-    let ElixirTokenLookup::Present(op_tok) = schemas::node_op(operators, node).token_kind() else {
+    let Lookup::Present(op_tok) = schemas::node_op(operators, node).token_kind() else {
         return NodeOperator::Absent;
     };
     let kind_bits = schemas::token_kind_bits(op_tok);
@@ -136,13 +133,13 @@ pub(in super::super) fn operator_of(
 #[derive(Clone, Copy)]
 pub(in super::super) struct DirectTokensQuery<'a> {
     /// Flat preorder Elixir AST nodes for the file.
-    pub(in super::super) nodes: &'a [FlatNode<ElixirNodeKind, ElixirField>],
+    pub(in super::super) nodes: &'a [FlatNode<NodeKind, ParserField>],
     /// Parallel 1-to-1 operator tags for `nodes`.
-    pub(in super::super) operators: &'a [ElixirOperator],
+    pub(in super::super) operators: &'a [Operator],
     /// Pre-lexed Elixir tokens in byte order.
-    pub(in super::super) tokens: &'a [ElixirLexToken],
+    pub(in super::super) tokens: &'a [LexToken],
     /// Pre-lexed full-source `#` comment spans in byte order.
-    pub(in super::super) comments: &'a [ElixirCommentSpan],
+    pub(in super::super) comments: &'a [CommentSpan],
     /// Target Elixir AST node.
     pub(in super::super) node: ExNode,
     /// Full UTF-8 Elixir source text.
@@ -154,27 +151,20 @@ pub(in super::super) struct DirectTokensQuery<'a> {
 }
 
 /// Determine incoming grammar field for a direct unnamed token inside `parent_kind`.
-fn token_field_for_parent(
-    parent_kind: ElixirNodeKind,
-    tok: ElixirLexToken,
-    parent_op: ElixirOperator,
-) -> FieldCode {
+fn token_field_for_parent(parent_kind: NodeKind, tok: LexToken, parent_op: Operator) -> FieldCode {
     if matches!(
         tok.kind,
-        ElixirLexKind::StringStart | ElixirLexKind::CharlistStart | ElixirLexKind::SigilOpen
+        LexKind::StringStart | LexKind::CharlistStart | LexKind::SigilOpen
     ) {
         return FieldCode::from(Field::QuotedStart);
     }
-    if tok.kind == ElixirLexKind::QuotedEnd {
+    if tok.kind == LexKind::QuotedEnd {
         return FieldCode::from(Field::QuotedEnd);
     }
     if matches!(
         parent_kind,
-        ElixirNodeKind::BinaryOperator
-            | ElixirNodeKind::UnaryOperator
-            | ElixirNodeKind::Dot
-            | ElixirNodeKind::StabClause
-    ) && parent_op != ElixirOperator::None
+        NodeKind::BinaryOperator | NodeKind::UnaryOperator | NodeKind::Dot | NodeKind::StabClause
+    ) && parent_op != Operator::None
     {
         return FieldCode::from(Field::Operator);
     }
@@ -184,15 +174,15 @@ fn token_field_for_parent(
 /// Monotonic gap emitter projecting direct tokens, `#` comments, and whitespace gaps for one node.
 struct GapEmitter<'a, 'out> {
     /// Pre-lexed Elixir tokens in byte order.
-    tokens: &'a [ElixirLexToken],
+    tokens: &'a [LexToken],
     /// Pre-lexed `#` comment spans in byte order.
-    comments: &'a [ElixirCommentSpan],
+    comments: &'a [CommentSpan],
     /// Full UTF-8 source text.
     source: ExSourceText<'a>,
     /// Parent AST kind.
-    parent_kind: ElixirNodeKind,
-    /// Parent operator tag (`ElixirOperator::None` when none).
-    parent_op: ElixirOperator,
+    parent_kind: NodeKind,
+    /// Parent operator tag (`Operator::None` when none).
+    parent_op: Operator,
     /// Caller selection filter.
     selection: TokenSelection,
     /// Precomputed whitespace `KindBits`.
@@ -281,7 +271,7 @@ impl GapEmitter<'_, '_> {
     }
 
     /// Emit one `#` comment trivia token plus any preceding whitespace gap.
-    fn emit_one_comment(&mut self, cmt: ElixirCommentSpan) {
+    fn emit_one_comment(&mut self, cmt: CommentSpan) {
         self.cmt_idx = CommentCursor(self.cmt_idx.0.saturating_add(1_usize));
         let cmt_start = BytePos(u32::from(cmt.start));
         let cmt_end = BytePos(u32::from(cmt.end));
@@ -308,22 +298,22 @@ impl GapEmitter<'_, '_> {
     }
 
     /// Emit one direct significant lexical token (combining `not in` when parent op is `NotIn`).
-    fn emit_one_token(&mut self, tok: ElixirLexToken, gap_end: BytePos) {
+    fn emit_one_token(&mut self, tok: LexToken, gap_end: BytePos) {
         self.tok_idx = TokenCursor(self.tok_idx.0.saturating_add(1_usize));
         let tok_start = BytePos(u32::from(tok.start));
         let tok_end = BytePos(u32::from(tok.end));
         let prev = self.prev_end;
         self.emit_ws(prev, tok_start);
 
-        if tok.kind == ElixirLexKind::OpKwNot
-            && self.parent_op == ElixirOperator::NotIn
+        if tok.kind == LexKind::OpKwNot
+            && self.parent_op == Operator::NotIn
             && let Some(&in_tok) = self.tokens.get(self.tok_idx.0)
-            && in_tok.kind == ElixirLexKind::OpIn
+            && in_tok.kind == LexKind::OpIn
             && u32::from(in_tok.end) <= gap_end.0
         {
             self.tok_idx = TokenCursor(self.tok_idx.0.saturating_add(1_usize));
             let in_end = BytePos(u32::from(in_tok.end));
-            let kind = schemas::token_kind_bits(ElixirTokenKind::OpNotIn);
+            let kind = schemas::token_kind_bits(ParserToken::OpNotIn);
             if self.selection[TokenProbe {
                 kind: kind,
                 significance: TokenSignificance::Significant,
@@ -345,7 +335,7 @@ impl GapEmitter<'_, '_> {
             return;
         }
 
-        if let ElixirTokenLookup::Present(vocab_tok) =
+        if let Lookup::Present(vocab_tok) =
             ryo_parser_elixir::lex_to_token(tok, ParserSource::from(self.source.0))
         {
             let kind = schemas::token_kind_bits(vocab_tok);
@@ -379,7 +369,7 @@ pub(in super::super) fn direct_tokens(query: DirectTokensQuery<'_>, out: &mut Ve
     };
     let node_kind = flat.kind();
     if schemas::flat_is_leaf(node_kind) == Flag::Raised {
-        if let ElixirTokenLookup::Present(tok) = ryo_parser_elixir::leaf_token_for_node(node_kind) {
+        if let Lookup::Present(tok) = ryo_parser_elixir::leaf_token_for_node(node_kind) {
             let kind = schemas::token_kind_bits(tok);
             if query.selection[TokenProbe {
                 kind: kind,
@@ -397,7 +387,7 @@ pub(in super::super) fn direct_tokens(query: DirectTokensQuery<'_>, out: &mut Ve
         return;
     }
 
-    let flat_start = BytePos(if node_kind == ElixirNodeKind::Source {
+    let flat_start = BytePos(if node_kind == NodeKind::Source {
         u32::from(flat.start()).max(query.bom_len.0)
     } else {
         u32::from(flat.start())

@@ -1,6 +1,0 @@
-match a: apply {
-    function: apply {
-        function: f: variable where f.static_name in ["elem", "notElem", "isPrefixOf", "isSuffixOf", "isInfixOf"]
-    }
-};
-emit a suppress comments("Use infix") from "haskell/hlint/hlint-directives";

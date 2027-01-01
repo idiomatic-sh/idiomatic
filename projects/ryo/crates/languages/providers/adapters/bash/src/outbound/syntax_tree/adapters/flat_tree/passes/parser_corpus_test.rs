@@ -6,7 +6,7 @@ use crate::domain::node::factory as node_factory;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use crate::outbound::syntax_tree::types::BashSessionState;
-use crate::settings::{BashVersion, Settings};
+use crate::settings::{Settings, Version};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
@@ -104,7 +104,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for FactAuditWalk<'_, T> {
 }
 
 fn parse_with_version(
-    version: BashVersion,
+    version: Version,
     src: &str,
 ) -> Result<(SyntaxAcceptance, FactAuditConsumer), WalkError> {
     let adapter = factory::new(
@@ -137,9 +137,9 @@ where
 
 fn run_np26_and_np27() -> Result<&'static str, WalkError> {
     for (ver, expected_id) in [
-        (BashVersion::Bash3, "bash:flat_tree:version=Bash3"),
-        (BashVersion::Bash4, "bash:flat_tree:version=Bash4"),
-        (BashVersion::Bash5, "bash:flat_tree:version=Bash5"),
+        (Version::Bash3, "bash:flat_tree:version=Bash3"),
+        (Version::Bash4, "bash:flat_tree:version=Bash4"),
+        (Version::Bash5, "bash:flat_tree:version=Bash5"),
     ] {
         let adapter = factory::new(
             Settings::new(ver),
@@ -160,9 +160,9 @@ fn run_np26_and_np27() -> Result<&'static str, WalkError> {
         "echo \"${x@Q}\"\n",
     ];
     for src in bash4_features {
-        let (v3, _) = parse_with_version(BashVersion::Bash3, src)?;
-        let (v4, _) = parse_with_version(BashVersion::Bash4, src)?;
-        let (v5, _) = parse_with_version(BashVersion::Bash5, src)?;
+        let (v3, _) = parse_with_version(Version::Bash3, src)?;
+        let (v4, _) = parse_with_version(Version::Bash4, src)?;
+        let (v5, _) = parse_with_version(Version::Bash5, src)?;
         assert_eq!(v3, SyntaxAcceptance::Rejected, "Bash3 must reject {src:?}");
         assert_eq!(v4, SyntaxAcceptance::Accepted, "Bash4 must accept {src:?}");
         assert_eq!(v5, SyntaxAcceptance::Accepted, "Bash5 must accept {src:?}");
@@ -174,9 +174,9 @@ fn run_np26_and_np27() -> Result<&'static str, WalkError> {
         "echo \"${x@K}\"\n",
     ];
     for src in bash5_features {
-        let (v3, _) = parse_with_version(BashVersion::Bash3, src)?;
-        let (v4, _) = parse_with_version(BashVersion::Bash4, src)?;
-        let (v5, _) = parse_with_version(BashVersion::Bash5, src)?;
+        let (v3, _) = parse_with_version(Version::Bash3, src)?;
+        let (v4, _) = parse_with_version(Version::Bash4, src)?;
+        let (v5, _) = parse_with_version(Version::Bash5, src)?;
         assert_eq!(v3, SyntaxAcceptance::Rejected, "Bash3 must reject {src:?}");
         assert_eq!(v4, SyntaxAcceptance::Rejected, "Bash4 must reject {src:?}");
         assert_eq!(v5, SyntaxAcceptance::Accepted, "Bash5 must accept {src:?}");
@@ -209,7 +209,7 @@ fn run_f10_capabilities() -> Result<&'static str, WalkError> {
         caps.token_properties
     );
 
-    let (status, snap) = parse_with_version(BashVersion::Bash5, "echo hi\n")?;
+    let (status, snap) = parse_with_version(Version::Bash5, "echo hi\n")?;
     assert_eq!(status, SyntaxAcceptance::Accepted);
     assert_eq!(snap.const_key_err, Some(WalkError::Unsupported));
     assert_ne!(snap.token_fact_checks.len(), 0_usize);
@@ -267,7 +267,7 @@ fn run_shellcheck_corpus() -> Result<&'static str, WalkError> {
                 continue;
             };
             let script = unescape_toml_basic(raw_src);
-            let (status, _) = parse_with_version(BashVersion::Bash5, &script)?;
+            let (status, _) = parse_with_version(Version::Bash5, &script)?;
             assert_eq!(
                 status,
                 SyntaxAcceptance::Accepted,

@@ -301,10 +301,21 @@ def metadata(product: str, monkeypatch: pytest.MonkeyPatch) -> dict:
 @pytest.mark.parametrize(("product", "package"), ENTRY_PACKAGES.items())
 def test_each_products_real_order_puts_every_dependency_before_its_dependent(package: str, metadata: dict) -> None:
     """Over this repository's own Cargo metadata, not a list: every crate the entry crate
-    needs is before the crate that needs it, and the entry crate is last."""
+    needs is before the crate that needs it, and the entry crate is last among roots when
+    no workspace crate depends on it."""
     order = publication_order(metadata, package)
     position = {each["name"]: index for index, each in enumerate(order)}
-    assert names(order)[-1] == package
+    assert package in position
+    dependents_of_entry = [
+        each["name"]
+        for each in order
+        if any(
+            needed["name"] == package and needed["name"] != each["name"] and needed["req"] != "*"
+            for needed in each["dependencies"]
+        )
+    ]
+    if not dependents_of_entry:
+        assert names(order)[-1] == package
     for each in order:
         for needed in each["dependencies"]:
             if needed["name"] in position and needed["name"] != each["name"] and needed["req"] != "*":

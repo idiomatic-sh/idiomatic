@@ -9,3 +9,6 @@ supporting-rules = ["F401", "F841", "F821", "F541", "E501", "W191", "SIM300", "S
 parser-configuration = "python-target=3.10"
 project-context-mode = "isolated"
 rule-context = { "tables" = { "selected" = "config.selected", "disabled" = "config.disabled", "external" = "config.external" }, "defaults" = { "external-prefixes" = [], "disabled-rules" = {  } } }
+
+[query-modules]
+"python/ruff/noqa-directives.star" = "fragments/noqa-directives.star"

@@ -664,6 +664,8 @@ pub(super) struct ScreenWorkerScratch {
     pub(super) needs_cfg: Flag,
     /// Raised when any admitted clause requires ancestor stacks during the walk.
     pub(super) file_needs_ancestors: Flag,
+    /// Raised when at least one clause survived file-level path, glob, or flag guards.
+    pub(super) file_guards_matched: Flag,
     /// Admitted AST-owned token-root clauses for the current file.
     pub(super) active_token_roots: Vec<ClauseId>,
     /// Admitted context-free flat token-root clauses for the current file.
@@ -730,4 +732,4 @@ pub(super) struct ScreenWorkerScratch {
 
 /// Reusable per-worker screening scratch owned outside stateless `ScreenerServicePort`.
 #[derive(Debug)]
-pub struct ScreenerScratch(pub(super) ScreenWorkerScratch);
+pub struct ScreenScratch(pub(super) ScreenWorkerScratch);

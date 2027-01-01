@@ -1124,17 +1124,11 @@ pub struct CallgrindMetrics {
 }
 
 /// Default curated `(package, operation, bmf_benchmark_name)` workloads for `ryo-replay callgrind`.
-pub(crate) const DEFAULT_CALLGRIND_CASES: [(&str, &str, &str); 10] = [
-    ("idiomatic-sh-ryo-ryoql", "ryoql.pattern", "ryoql/pattern"),
-    (
-        "idiomatic-sh-ryo-ryoql",
-        "ryoql.query_tokens",
-        "ryoql/query_tokens",
-    ),
+pub(crate) const DEFAULT_CALLGRIND_CASES: [(&str, &str, &str); 8] = [
     (
         "idiomatic-sh-ryo-plan",
-        "plan.pattern_plan",
-        "plan/pattern_plan",
+        "plan.query_builder",
+        "plan/query_builder",
     ),
     (
         "idiomatic-sh-ryo-operators",
@@ -1166,7 +1160,7 @@ pub(crate) const DEFAULT_CALLGRIND_CASES: [(&str, &str, &str); 10] = [
         "operators.walk_runner.walk_pass",
         "operators/walk_runner.walk_pass",
     ),
-    ("idiomatic-sh-ryo-query", "query", "query/query"),
+    ("idiomatic-sh-ryo-engine", "query", "query/query"),
 ];
 
 /// Fixed simulated cache hierarchy passed to Valgrind Callgrind for hardware-independent counts.

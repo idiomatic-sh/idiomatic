@@ -11,9 +11,9 @@ use super::super::types::{
 };
 use crate::direct_match::concepts::program_ir::schema::CompiledPolicy;
 use crate::direct_match::schema::DirectHit;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::{Flag, Offset};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::BTreeSet;
 
 /// Maximum inclusive line-span width expanded directly into `by_line` for O(1) lookup.
@@ -516,14 +516,14 @@ pub(super) fn build_audit_directive_index<'a>(
     parsed: &[AuditedDirective<'a>],
 ) -> AuditDirectiveIndex<'a> {
     let mut builder = DirectiveIndexBuilder {
-        target_ids: FxHashMap::default(),
+        target_ids: FxHashMap::with_hasher(FxBuildHasher),
         first_file: Vec::with_capacity(parsed.len()),
-        by_line: FxHashMap::default(),
+        by_line: FxHashMap::with_hasher(FxBuildHasher),
         wide_raw: Vec::new(),
         overlap_raw: Vec::new(),
         overlap_starts: Vec::new(),
         contain_raw: Vec::new(),
-        code_slots: FxHashMap::default(),
+        code_slots: FxHashMap::with_hasher(FxBuildHasher),
     };
     for (idx, dir) in parsed.iter().enumerate() {
         builder.insert_directive(Count(idx), dir);

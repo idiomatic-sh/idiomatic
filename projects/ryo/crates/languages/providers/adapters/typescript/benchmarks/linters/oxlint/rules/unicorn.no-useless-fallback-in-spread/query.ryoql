@@ -1,2 +1,0 @@
-match n: "spread-element" { argument: logi: "logical-expression" { right: "object-expression" { not exists properties: _ } } where logi.op in ["||", "??"], parent "object-expression" };
-emit n suppress comments("no-useless-fallback-in-spread") from "typescript/oxlint/eslint-directives";

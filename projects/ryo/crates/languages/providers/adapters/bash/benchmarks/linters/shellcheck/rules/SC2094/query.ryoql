@@ -1,9 +1,0 @@
-match r: "file-redirect" {
-    first destination: dst: word | string | "raw-string",
-    parent "redirected-statement" {
-        body: command {
-            argument: arg: word | string | "raw-string"
-        }
-    }
-} where r.static_name in [">", ">>", ">|"] and arg.expression_key = dst.expression_key;
-emit dst suppress comments("SC2094") from "bash/shellcheck/shellcheck-directives";

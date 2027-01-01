@@ -23,8 +23,8 @@ use ryo_language::{ByteSpan, Count, Flag, NameText, Offset};
 use ryo_operators::direct_match::concepts::compiler::interface::CompilerServicePort;
 use ryo_operators::direct_match::concepts::decision_dag::interface::DecisionDagServicePort;
 use ryo_operators::direct_match::concepts::evaluator::interface::{
-    EvalStreamInput, EvaluatorServicePort, EvaluatorStreamServicePort, EvaluatorStreamTarget,
-    ExtractStreamInput,
+    EvalStreamInput, EvaluatorServicePort, EvaluatorStreamServicePort, ExtractStreamInput,
+    StreamTarget,
 };
 use ryo_operators::direct_match::concepts::matched_hits::schema::MatchedHits;
 use ryo_operators::direct_match::concepts::matcher::interface::{
@@ -34,7 +34,7 @@ use ryo_operators::direct_match::concepts::screener::interface::{
     ScreenerServicePort, ScreenerTableSessionServicePort,
 };
 use ryo_operators::direct_match::concepts::token_roots::interface::{
-    FlatTokenInput, TokenRootHitList, TokenRootsServicePort, TokenRootsSessionServicePort,
+    FlatTokenInput, RootScanHitList, TokenRootsServicePort, TokenRootsSessionServicePort,
 };
 use ryo_operators::direct_match::concepts::vm_ir::schema::{KIND_FLAG_EMPTY, SourceBytes};
 use ryo_operators::direct_match::concepts::{
@@ -49,11 +49,11 @@ use ryo_operators::walk_runner::concepts::walk_pass::interface::{
     WalkPassServicePort, WalkPassSessionServicePort,
 };
 use ryo_operators::walk_runner::concepts::walk_pass::types::{
-    WalkPassInput, WalkPassScratch, WalkPassSessionBind,
+    PassInput, PassScratch, PassSessionBind,
 };
 use ryo_operators::walk_runner::interface::WalkRunnerServicePort;
 use ryo_operators::walk_runner::types::{
-    ActiveDispatch, ExtractTarget, WalkMatchTarget, WalkPhase, WalkRunInput, WalkRunnerScratch,
+    ActiveDispatch, ExtractTarget, RunnerScratch, WalkMatchTarget, WalkPhase, WalkRunInput,
 };
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
@@ -72,7 +72,7 @@ struct PassProbe<
     /// Walk pass service under test.
     pass: &'a P,
     /// Walk pass scratch paired with `pass`.
-    pass_scratch: &'a mut WalkPassScratch,
+    pass_scratch: &'a mut PassScratch,
     /// Matcher service paired with `pass`.
     matcher: &'a M,
     /// Trie dispatch service paired with `pass`.
@@ -219,7 +219,7 @@ where
             let mut tr_sess =
                 Tr::Session::from((self.probe.token_roots, &mut tr_scratch, self.tree));
             let mut line_starts = Vec::new();
-            let mut tok_hits = TokenRootHitList(Vec::new());
+            let mut tok_hits = RootScanHitList(Vec::new());
             TokenRootsSessionServicePort::eval_flat(
                 &mut tr_sess,
                 ScreenerServicePort::active_view(self.probe.screener, &sc_scratch),
@@ -235,13 +235,13 @@ where
         let mut observer = WalkObserver::Quiet;
         let mut hits = MatchedHits::from(Count(0));
         {
-            let mut session = P::Session::from(WalkPassSessionBind {
+            let mut session = P::Session::from(PassSessionBind {
                 owner: self.probe.pass,
                 scratch: &mut *self.probe.pass_scratch,
                 tree: self.tree,
                 matcher: &mut m_sess,
                 decision_dag: &mut td_sess,
-                input: WalkPassInput {
+                input: PassInput {
                     program: self.probe.program,
                     source: self.probe.source,
                     observer: &mut observer,
@@ -283,7 +283,7 @@ where
         let mut eval_stream = E::Stream::from((
             self.probe.evaluator,
             self.tree,
-            EvaluatorStreamTarget::Evaluate(eval_input),
+            StreamTarget::Evaluate(eval_input),
             &mut on_hits,
         ));
         EvaluatorStreamServicePort::push_eval_chunk(&mut eval_stream, &mut hits)?;
@@ -296,14 +296,14 @@ where
         let ex_stream = E::Stream::from((
             self.probe.evaluator,
             self.tree,
-            EvaluatorStreamTarget::Exclude(eval_input),
+            StreamTarget::Exclude(eval_input),
             &mut on_hits,
         ));
         EvaluatorStreamServicePort::finish_exclude(ex_stream, &hits, &mut published)?;
         let mut ext_stream = E::Stream::from((
             self.probe.evaluator,
             self.tree,
-            EvaluatorStreamTarget::Extract(ExtractStreamInput {
+            StreamTarget::Extract(ExtractStreamInput {
                 program: self.probe.program,
                 specs: &[],
                 file: FileContext::from("sample.rs"),
@@ -321,7 +321,7 @@ where
 /// Exercise `TreeConsumerServicePort::{finish_unreported, syntax_diagnostic}` on `runner`.
 fn verify_consumer_surface<R: WalkRunnerServicePort>(
     runner: &R,
-    scratch: &mut WalkRunnerScratch,
+    scratch: &mut RunnerScratch,
     source: &str,
 ) {
     let mut observer = WalkObserver::Quiet;

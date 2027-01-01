@@ -6,3 +6,6 @@ parser-configuration = "python-target=3.10"
 source-language = "python"
 project-context-mode = "listed-disk"
 rule-applicability = { "E902" = "always" }
+
+[query-modules]
+"python/ruff/noqa-directives.star" = "fragments/noqa-directives.star"

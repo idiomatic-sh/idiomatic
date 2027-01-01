@@ -1,24 +1,23 @@
-//! Admission of structural queries against one provider.
-use super::types::{MatchPlan, PatternFault, PlanProfile};
-use ryo_relations::description::types::{KindVocabulary, ProviderCapabilities};
-use ryo_ryoql::query_tokens::types::QueryView;
-use ryo_table::table::types::Count;
+//! Admission of typed structural queries against one provider.
 
-/// Compile one query to vocabulary-bound patterns.
+use super::types::MatchPlan;
+use crate::query_builder::errors::QueryBuildError;
+use crate::query_builder::schema::QuerySpec;
+use ryo_relations::description::types::{KindVocabulary, ProviderCapabilities};
+use ryo_relations::table::types::Count;
+
+/// Compile one typed structural query to vocabulary-bound canonical patterns.
 pub trait PatternPlanServicePort: Send + Sync {
-    /// Read and resolve a structural rule using provider capabilities.
+    /// Compile a typed `QuerySpec` into a vocabulary-bound `MatchPlan` using provider capabilities.
     ///
     /// # Errors
     ///
-    /// Refuses malformed patterns, unknown words, unsupported properties, Cartesian scans, and invalid captures.
+    /// Refuses unknown kinds/fields, unsupported properties, Cartesian scans, and invalid captures.
     fn lower_with_capabilities(
         &self,
-        source: QueryView<'_>,
+        spec: &QuerySpec,
         vocabulary: &KindVocabulary,
         node_count: Count,
         capabilities: ProviderCapabilities,
-    ) -> Result<MatchPlan, PatternFault>;
-
-    /// Compute the static RyoQL construct cost profile (`EXPLAIN`) for a lowered `MatchPlan`.
-    fn explain(&self, plan: &MatchPlan) -> PlanProfile;
+    ) -> Result<MatchPlan, QueryBuildError>;
 }

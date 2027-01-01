@@ -12,7 +12,7 @@ use super::super::types::{
 use super::{EvaluatorStreamService, extent, row_eval, scalars, window};
 use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
 use crate::direct_match::schema::{CompiledClause, CompiledCondition};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{Count, Flag};
@@ -264,8 +264,8 @@ where
         let mut builder = StreamSlotBuilder {
             compiled: CompiledStreamSlots {
                 slots: Vec::with_capacity(INITIAL_SLOTS_CAP),
-                prior_seen: FxHashMap::default(),
-                total_counts: FxHashMap::default(),
+                prior_seen: FxHashMap::with_hasher(FxBuildHasher),
+                total_counts: FxHashMap::with_hasher(FxBuildHasher),
                 conds: Vec::with_capacity(clause.conditions.len()),
                 top_cond_end: SegmentIndex(0),
                 branches: Vec::with_capacity(clause.or_groups.len()),

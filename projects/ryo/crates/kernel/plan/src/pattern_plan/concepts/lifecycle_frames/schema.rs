@@ -4,8 +4,8 @@ use crate::pattern_plan::types::{
     EdgeKey, EdgePath, MatchValue, Navigation, Seal, Series, StructuralMatch,
 };
 use ryo_relations::cells::types::Integer;
-use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
+use ryo_relations::description::types::WordText;
+use ryo_relations::table::types::Count;
 use std::mem;
 
 /// Non-recursive metadata of one `StructuralEdge` preserved across iterative cloning.

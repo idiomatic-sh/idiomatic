@@ -10,7 +10,7 @@ use super::schema::{
     SCREEN_SUMMARY_EMPTY, ScreenSummary, WALK_BREAKDOWN_EMPTY, WalkBreakdown, WalkObserver,
 };
 use super::types::{
-    DirectExtractPlan, DirectMatchScratch, DirectMatchStreamBind, ProfiledStreamExecutionRequest,
+    DirectExtractPlan, DirectMatchScratch, ProfiledStreamExecutionRequest, StreamBind,
     StreamExecutionRequest,
 };
 use crate::compare::schema::{ExtractProgram, ExtractedRowList};
@@ -80,7 +80,6 @@ impl ProgramProfile {
             unkeyed_sibling_rules: Arc::from([]),
             descendant_rules: Arc::from([]),
             cfg_rules: Arc::from([]),
-            rule_profiles: Arc::from([]),
             shared_prefix_groups: Arc::from([]),
             screen_summary: SCREEN_SUMMARY_EMPTY,
             dag_coverage: DagCoverageSummary::empty(),
@@ -175,6 +174,7 @@ macro_rules! run_canonical_file {
             profile.files_seen.0 += 1;
         }
         let mut extract_admitted = Flag::Lowered;
+        let mut extract_file_guarded = Flag::Lowered;
         if let DirectExtractPlan::Extract { program: ext, .. } = &extract
             && !ext.specs.is_empty()
         {
@@ -184,6 +184,10 @@ macro_rules! run_canonical_file {
                     svc.runner
                         .screen_file(&mut svc.scratch.runner, &ext.direct, file, source)
                 });
+            extract_file_guarded = svc
+                .runner
+                .file_flags(&svc.scratch.runner)
+                .file_guards_matched;
         }
         let mut match_admitted = Flag::Lowered;
         if let MatchProgramSlot::Active(program) = match_prog {
@@ -205,16 +209,10 @@ macro_rules! run_canonical_file {
                         .screen_file(&mut svc.scratch.runner, &ext.direct, file, source)
                 });
         }
-        let extract_active = match &extract {
-            DirectExtractPlan::Extract { program: ext, .. } if !ext.specs.is_empty() => {
-                Flag::Raised
-            }
-            DirectExtractPlan::None | DirectExtractPlan::Extract { .. } => Flag::Lowered,
-        };
         if $screen_skip
             && match_admitted == Flag::Lowered
             && extract_admitted == Flag::Lowered
-            && extract_active == Flag::Lowered
+            && extract_file_guarded == Flag::Lowered
         {
             if let WalkObserver::Profiled(profile) = observer {
                 profile.files_screened_out.0 += 1;
@@ -416,7 +414,7 @@ pub(super) struct DirectMatchStreamReader<'a, Owner, H> {
 impl<'a, Owner, H> DirectMatchStreamReader<'a, Owner, H> {
     /// Bind a per-worker direct-match service and caller streaming sink for one streaming session.
     #[inline]
-    pub(super) fn with(bind: DirectMatchStreamBind<'a, Owner, H>) -> Self {
+    pub(super) fn with(bind: StreamBind<'a, Owner, H>) -> Self {
         Self {
             owner: bind.service,
             hit_sink: bind.sink,
@@ -424,11 +422,9 @@ impl<'a, Owner, H> DirectMatchStreamReader<'a, Owner, H> {
     }
 }
 
-impl<'a, Owner, H> From<DirectMatchStreamBind<'a, Owner, H>>
-    for DirectMatchStreamReader<'a, Owner, H>
-{
+impl<'a, Owner, H> From<StreamBind<'a, Owner, H>> for DirectMatchStreamReader<'a, Owner, H> {
     #[inline]
-    fn from(bind: DirectMatchStreamBind<'a, Owner, H>) -> Self {
+    fn from(bind: StreamBind<'a, Owner, H>) -> Self {
         Self::with(bind)
     }
 }

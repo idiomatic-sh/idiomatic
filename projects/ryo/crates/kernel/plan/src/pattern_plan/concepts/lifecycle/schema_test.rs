@@ -4,7 +4,7 @@ use crate::pattern_plan::types::{
     CaptureMode, EdgeKey, EdgePath, LineSpatialFilter, MatchElement, MatchValue, Navigation, Seal,
     Series, StructuralEdge, StructuralMatch,
 };
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 #[test]
 fn iteratively_clones_and_drops_recursive_match_value_series_and_edges() {

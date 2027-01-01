@@ -1,4 +1,0 @@
-match s: "raw-string" {
-    has tok: token "raw-string-lex" where tok.matches = "\\'$"
-};
-emit s suppress comments("SC1003") from "bash/shellcheck/shellcheck-directives";

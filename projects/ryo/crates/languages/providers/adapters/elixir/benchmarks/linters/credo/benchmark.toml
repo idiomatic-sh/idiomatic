@@ -184,3 +184,6 @@ warning-unused-string-operation = "accepted-syntax"
 warning-unused-tuple-operation = "accepted-syntax"
 warning-wrong-test-file-extension = "accepted-syntax"
 warning-wrong-test-filename = "accepted-syntax"
+
+[query-modules]
+"elixir/credo/credo-directives.star" = "fragments/credo-directives.star"

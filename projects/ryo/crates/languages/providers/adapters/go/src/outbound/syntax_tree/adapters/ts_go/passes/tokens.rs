@@ -11,21 +11,22 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     NodeOperator, SyntaxToken, TokenProbe, TokenSelection, TokenSignificance,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
-use ryo_parser::{FlatNode, ParserSource, SourceOffset};
-use ryo_parser_go::{GoField, GoLexToken, GoNodeKind, GoOperator, GoTokenKind};
+use ryo_parser::tree::schema::SourceOffset;
+use ryo_parser::tree::types::{FlatNode, ParserSource};
+use ryo_parser_go::{Field, LexToken, NodeKind, Operator, Token as ParserToken};
 
 /// Resolve the operator token and span for binary, unary, inc/dec, assignment, or range nodes.
 pub(in super::super) fn operator_of(
-    nodes: &[FlatNode<GoNodeKind, GoField>],
-    operators: &[GoOperator],
-    tokens: &[GoLexToken],
+    nodes: &[FlatNode<NodeKind, Field>],
+    operators: &[Operator],
+    tokens: &[LexToken],
     node: GoNode,
 ) -> NodeOperator {
     let idx = schemas::u32_to_usize(node.0);
     let Some(&flat) = nodes.get(idx) else {
         return NodeOperator::Absent;
     };
-    let Some(&GoOperator::Token(op_tok)) = operators.get(idx) else {
+    let Some(&Operator::Token(op_tok)) = operators.get(idx) else {
         return NodeOperator::Absent;
     };
     let kind = flat.kind();
@@ -33,7 +34,7 @@ pub(in super::super) fn operator_of(
     let flat_start = Offset::from(u32::from(flat.start()));
     let flat_end = Offset::from(u32::from(flat.end()));
 
-    let span = if kind == GoNodeKind::UnaryExpression {
+    let span = if kind == NodeKind::UnaryExpression {
         let gap_end = match nodes.get(schemas::u32_to_usize(node.0.saturating_add(1_u32))) {
             Some(&child) => Offset::from(u32::from(child.start())),
             None => flat_end,
@@ -46,7 +47,7 @@ pub(in super::super) fn operator_of(
             },
             op_tok,
         )
-    } else if matches!(kind, GoNodeKind::IncStatement | GoNodeKind::DecStatement) {
+    } else if matches!(kind, NodeKind::IncStatement | NodeKind::DecStatement) {
         let gap_start = match nodes.get(schemas::u32_to_usize(node.0.saturating_add(1_u32))) {
             Some(&child) => Offset::from(u32::from(child.end())),
             None => flat_start,
@@ -61,12 +62,12 @@ pub(in super::super) fn operator_of(
         )
     } else if matches!(
         kind,
-        GoNodeKind::BinaryExpression
-            | GoNodeKind::AssignmentStatement
-            | GoNodeKind::ShortVarDeclaration
-            | GoNodeKind::RangeClause
-            | GoNodeKind::VarSpec
-            | GoNodeKind::ConstSpec
+        NodeKind::BinaryExpression
+            | NodeKind::AssignmentStatement
+            | NodeKind::ShortVarDeclaration
+            | NodeKind::RangeClause
+            | NodeKind::VarSpec
+            | NodeKind::ConstSpec
     ) {
         let end = u32::from(flat.subtree_end());
         let mut cursor = flat_start;
@@ -112,9 +113,7 @@ pub(in super::super) fn operator_of(
     if let OpSpan::Found(span) = span {
         let field = if matches!(
             kind,
-            GoNodeKind::BinaryExpression
-                | GoNodeKind::UnaryExpression
-                | GoNodeKind::AssignmentStatement
+            NodeKind::BinaryExpression | NodeKind::UnaryExpression | NodeKind::AssignmentStatement
         ) {
             FieldCode::from(Role::Operator)
         } else {
@@ -138,7 +137,7 @@ enum OpSpan {
 }
 
 /// Binary-search `tokens` for `target_tok` strictly inside `[gap.start, gap.end)`.
-fn find_op_in_gap(tokens: &[GoLexToken], gap: ByteSpan, target_tok: GoTokenKind) -> OpSpan {
+fn find_op_in_gap(tokens: &[LexToken], gap: ByteSpan, target_tok: ParserToken) -> OpSpan {
     let gap_start = u32::from(gap.start);
     let gap_end = u32::from(gap.end);
     let idx = tokens.partition_point(|tok| u32::from(tok.start) < gap_start);
@@ -151,7 +150,7 @@ fn find_op_in_gap(tokens: &[GoLexToken], gap: ByteSpan, target_tok: GoTokenKind)
         if t_start >= gap_end {
             break;
         }
-        if t_end <= gap_end && tok.kind.to_token_kind() == GoOperator::Token(target_tok) {
+        if t_end <= gap_end && tok.kind.to_token_kind() == Operator::Token(target_tok) {
             return OpSpan::Found(ByteSpan {
                 start: Offset::from(t_start),
                 end: Offset::from(t_end),
@@ -165,11 +164,11 @@ fn find_op_in_gap(tokens: &[GoLexToken], gap: ByteSpan, target_tok: GoTokenKind)
 #[derive(Clone, Copy)]
 pub(in super::super) struct DirectTokensQuery<'a> {
     /// Flat preorder Go AST nodes for the file.
-    pub nodes: &'a [FlatNode<GoNodeKind, GoField>],
+    pub nodes: &'a [FlatNode<NodeKind, Field>],
     /// 1-to-1 preorder operator tags aligned with `nodes`.
-    pub operators: &'a [GoOperator],
+    pub operators: &'a [Operator],
     /// Pre-lexed Go tokens in byte order.
-    pub tokens: &'a [GoLexToken],
+    pub tokens: &'a [LexToken],
     /// Lazily materialized raw comments (empty when not requested).
     pub comments: &'a [RawComment],
     /// Target Go AST node.
@@ -191,7 +190,7 @@ struct GoGapCandidates {
 /// Monotonic single-pass direct-token and trivia emitter over a flat Go node's child gaps.
 struct GapEmitter<'a, 'out> {
     /// Pre-lexed Go tokens in byte order.
-    tokens: &'a [GoLexToken],
+    tokens: &'a [LexToken],
     /// Lazily materialized raw comments.
     comments: &'a [RawComment],
     /// Full UTF-8 Go source text.
@@ -207,7 +206,7 @@ struct GapEmitter<'a, 'out> {
     /// Precomputed `KindBits` for `Token::Comment`.
     comment_bits: KindBits,
     /// Operator token that receives `Role::Operator` field code on this parent node.
-    op_field_tok: GoOperator,
+    op_field_tok: Operator,
     /// Monotonic cursor inside `tokens`.
     tok_idx: GoTokenIndex,
     /// Monotonic cursor inside `comments`.
@@ -250,7 +249,7 @@ impl GapEmitter<'_, '_> {
 
     /// Emit one significant token and advance `prev_end`.
     #[inline]
-    fn emit_token(&mut self, lt: GoLexToken, tok: GoTokenKind, prev_end: Offset) -> Offset {
+    fn emit_token(&mut self, lt: LexToken, tok: ParserToken, prev_end: Offset) -> Offset {
         let start = Offset::from(u32::from(lt.start));
         let end = Offset::from(u32::from(lt.end));
         self.push_whitespace_gap(ByteSpan {
@@ -263,7 +262,7 @@ impl GapEmitter<'_, '_> {
             significance: TokenSignificance::Significant,
         }] == Flag::Raised
         {
-            let field = if self.op_field_tok == GoOperator::Token(tok) {
+            let field = if self.op_field_tok == Operator::Token(tok) {
                 FieldCode::from(Role::Operator)
             } else {
                 FieldCode::NO_FIELD
@@ -302,8 +301,8 @@ impl GapEmitter<'_, '_> {
         let gap_end_u32 = u32::from(gap_end);
         let token = match self.tokens.get(self.tok_idx.0) {
             Some(&lt) if u32::from(lt.start) < gap_end_u32 => match lt.kind.to_token_kind() {
-                GoOperator::Token(tok) => TokenCandidate::Ready(lt, tok),
-                GoOperator::None => TokenCandidate::None,
+                Operator::Token(tok) => TokenCandidate::Ready(lt, tok),
+                Operator::None => TokenCandidate::None,
             },
             Some(_) | None => TokenCandidate::None,
         };
@@ -319,9 +318,9 @@ impl GapEmitter<'_, '_> {
     /// Stream every direct token, comment, and whitespace gap across `flat` in one flat loop.
     fn run_gaps(
         &mut self,
-        nodes: &[FlatNode<GoNodeKind, GoField>],
+        nodes: &[FlatNode<NodeKind, Field>],
         parent: GoNode,
-        flat: FlatNode<GoNodeKind, GoField>,
+        flat: FlatNode<NodeKind, Field>,
     ) {
         let flat_start = Offset::from(u32::from(flat.start()));
         let flat_end = Offset::from(u32::from(flat.end()));
@@ -368,7 +367,7 @@ impl GapEmitter<'_, '_> {
                 if lt_start < gap_end
                     && (lt_start < gap_start
                         || lt_end > gap_end
-                        || lt.kind.to_token_kind() == GoOperator::None)
+                        || lt.kind.to_token_kind() == Operator::None)
                 {
                     self.tok_idx = GoTokenIndex(self.tok_idx.0.saturating_add(1_usize));
                     continue;
@@ -418,7 +417,7 @@ impl GapEmitter<'_, '_> {
 /// Next token candidate inside the active byte gap.
 enum TokenCandidate {
     /// Significant lexical token ready to emit.
-    Ready(GoLexToken, GoTokenKind),
+    Ready(LexToken, ParserToken),
     /// No significant lexical token remains in the active gap.
     None,
 }
@@ -433,15 +432,15 @@ enum CommentCandidate {
 
 /// Build special quote/leaf tokens for string literals and single-token statements.
 fn special_leaf_tokens(
-    kind: GoNodeKind,
-    flat: FlatNode<GoNodeKind, GoField>,
+    kind: NodeKind,
+    flat: FlatNode<NodeKind, Field>,
     selection: TokenSelection,
 ) -> SpecialLeafTokens {
     let start = u32::from(flat.start());
     let end = u32::from(flat.end());
-    if kind == GoNodeKind::InterpretedStringLiteral || kind == GoNodeKind::RawStringLiteral {
+    if kind == NodeKind::InterpretedStringLiteral || kind == NodeKind::RawStringLiteral {
         if end >= start.saturating_add(2_u32) {
-            let delim = if kind == GoNodeKind::InterpretedStringLiteral {
+            let delim = if kind == NodeKind::InterpretedStringLiteral {
                 Token::DoubleQuote
             } else {
                 Token::Backtick
@@ -478,11 +477,11 @@ fn special_leaf_tokens(
     }
     if matches!(
         kind,
-        GoNodeKind::EmptyStatement | GoNodeKind::FallthroughStatement | GoNodeKind::Dot
+        NodeKind::EmptyStatement | NodeKind::FallthroughStatement | NodeKind::Dot
     ) {
-        let tok = if kind == GoNodeKind::EmptyStatement {
+        let tok = if kind == NodeKind::EmptyStatement {
             Token::Semicolon
-        } else if kind == GoNodeKind::FallthroughStatement {
+        } else if kind == NodeKind::FallthroughStatement {
             Token::Fallthrough
         } else {
             Token::Period
@@ -565,16 +564,14 @@ pub(in super::super) fn direct_tokens(query: DirectTokensQuery<'_>, out: &mut Ve
     }];
     let op_field_tok = if matches!(
         kind,
-        GoNodeKind::BinaryExpression
-            | GoNodeKind::UnaryExpression
-            | GoNodeKind::AssignmentStatement
+        NodeKind::BinaryExpression | NodeKind::UnaryExpression | NodeKind::AssignmentStatement
     ) {
         match operators.get(idx) {
             Some(&op) => op,
-            None => GoOperator::None,
+            None => Operator::None,
         }
     } else {
-        GoOperator::None
+        Operator::None
     };
     let flat_start_off: SourceOffset = flat.start();
     let tok_idx = GoTokenIndex(tokens.partition_point(|tok| tok.start < flat_start_off));

@@ -14,7 +14,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     FieldChild, NodeFacts, NodeOperator, SyntaxFactBytesView,
 };
 use ryo_language::{Count, Flag};
-use ryo_plan::pattern_plan::types::WrapperField;
+use ryo_plan::pattern_plan::types::BoundWrapperField;
 
 impl<Owner, T> MatcherSessionService<'_, Owner, T>
 where
@@ -123,7 +123,7 @@ where
     fn push_through_field_children(
         &mut self,
         item: ChildNodeItem<T::Node>,
-        field: WrapperField,
+        field: BoundWrapperField,
         anc: AncScope,
     ) {
         let start_len = Count(self.state.through_work.len());
@@ -132,37 +132,39 @@ where
         }
         let after_leave = self.state.through_work.len();
         match field {
-            WrapperField::Field(field_code) => match self.tree.field_child(item.node, field_code) {
-                FieldChild::Absent => {
-                    self.state.truncate_through_work(start_len);
-                }
-                FieldChild::Single(child) => {
-                    let child_facts = self.tree.node(child);
-                    self.state.through_work.push(ThroughWorkItem::Visit {
-                        node: child,
-                        facts: child_facts,
-                    });
-                }
-                FieldChild::Multiple => {
-                    let node_base = Count(self.state.nodes_buf.0.len());
-                    self.tree
-                        .field_children(item.node, field_code, &mut self.state.nodes_buf);
-                    for idx in (node_base.0..self.state.nodes_buf.0.len()).rev() {
-                        if let Some(&child) = self.state.nodes_buf.0.get(idx) {
-                            let child_facts = self.tree.node(child);
-                            self.state.through_work.push(ThroughWorkItem::Visit {
-                                node: child,
-                                facts: child_facts,
-                            });
-                        }
-                    }
-                    self.state.truncate_nodes_buf(node_base);
-                    if self.state.through_work.len() == after_leave {
+            BoundWrapperField::Field(field_code) => {
+                match self.tree.field_child(item.node, field_code) {
+                    FieldChild::Absent => {
                         self.state.truncate_through_work(start_len);
                     }
+                    FieldChild::Single(child) => {
+                        let child_facts = self.tree.node(child);
+                        self.state.through_work.push(ThroughWorkItem::Visit {
+                            node: child,
+                            facts: child_facts,
+                        });
+                    }
+                    FieldChild::Multiple => {
+                        let node_base = Count(self.state.nodes_buf.0.len());
+                        self.tree
+                            .field_children(item.node, field_code, &mut self.state.nodes_buf);
+                        for idx in (node_base.0..self.state.nodes_buf.0.len()).rev() {
+                            if let Some(&child) = self.state.nodes_buf.0.get(idx) {
+                                let child_facts = self.tree.node(child);
+                                self.state.through_work.push(ThroughWorkItem::Visit {
+                                    node: child,
+                                    facts: child_facts,
+                                });
+                            }
+                        }
+                        self.state.truncate_nodes_buf(node_base);
+                        if self.state.through_work.len() == after_leave {
+                            self.state.truncate_through_work(start_len);
+                        }
+                    }
                 }
-            },
-            WrapperField::Any => {
+            }
+            BoundWrapperField::Any => {
                 let node_base = Count(self.state.nodes_buf.0.len());
                 self.tree.children(item.node, &mut self.state.nodes_buf);
                 for idx in (node_base.0..self.state.nodes_buf.0.len()).rev() {
@@ -199,7 +201,11 @@ where
     ) -> Result<(), WalkError> {
         match ctx.through {
             CompiledChildThrough::Through(wrapper) if item.facts.kind == wrapper.kind => {
-                self.push_through_field_children(item, WrapperField::Field(wrapper.field), ctx.anc);
+                self.push_through_field_children(
+                    item,
+                    BoundWrapperField::Field(wrapper.field),
+                    ctx.anc,
+                );
             }
             CompiledChildThrough::Direct | CompiledChildThrough::Through(_) => {}
             CompiledChildThrough::ThroughAny(branches) => {

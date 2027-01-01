@@ -1,6 +1,0 @@
-match m: member {
-    ancestor root: object {
-        has oa: member where oa.static_name = "rare_openapi_marker"
-    }
-} where m.static_name = "type";
-emit m;

@@ -1,2 +1,0 @@
-match n: literal where n.text not starts_with "\x22" and n.text not starts_with "'" and n.text not starts_with "/" and n.text not in ["true", "false", "null", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"] and n.numeric_exact = 0;
-emit n suppress comments("no-loss-of-precision") from "typescript/oxlint/eslint-directives";

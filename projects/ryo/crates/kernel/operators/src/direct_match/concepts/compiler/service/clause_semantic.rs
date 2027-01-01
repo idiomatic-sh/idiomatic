@@ -391,7 +391,10 @@ pub(super) fn classify_binding_root(draft: &DraftClause, cid: ClauseId) -> Bindi
         || draft.root.kinds.is_empty()
         || matches!(
             draft.clause.extent,
-            MatchExtent::Exclude(_) | MatchExtent::ExcludeSpan(_)
+            MatchExtent::Exclude(_)
+                | MatchExtent::ExcludeSpan(_)
+                | MatchExtent::ExcludeLine
+                | MatchExtent::ExcludeBounds(..)
         )
         || !matches!(draft.clause.token_root, TokenRootPresence::NodeOnly)
         || draft.clause.needs_ancestors == Flag::Raised
