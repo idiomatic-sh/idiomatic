@@ -131,3 +131,21 @@ queries or providers**:
   disjoint. Never open spans per item. Use `measure_leaf` for opt-in timing.
   Verify named totals in replay and the exclusive profile. Investigate points
   above one million calls. Never build a separate counter executable.
+
+## 6. Replacement-Only & `perf`-First Optimization Gates
+
+- **Replacement-only optimization gate (zero additive pre/post-filter layers):**
+  Before writing or delegating any performance change, explicitly name the exact
+  existing step, pass, or layer being **replaced or deleted**. Never bolt a
+  `fast_gate`, `pre_check`, `side_cache`, or "fast path" in front of an existing
+  executor (`trie_dispatch`, `matcher`, `screener`, `parser`) while keeping the
+  old path behind it — additive wrapper layers add branches, state, and L1i
+  instruction-cache pressure and violate the single-canonical-path law. Always
+  extend or replace the canonical executor directly so there remains **one**
+  execution path with equal or smaller code size.
+- **`perf`-first gate:** Never optimize a hot loop from intuition or
+  instrumentation-skewed timers alone. Capture a fresh `perf record -e cpu-clock`
+  symbol profile on full repos first, attack the top measured functions directly,
+  and verify **wall time (`1w` first), Peak RSS, allocations, AND binary `.text`
+  size** after the change (reverting immediately if wall, RSS, or `.text`
+  regresses).
