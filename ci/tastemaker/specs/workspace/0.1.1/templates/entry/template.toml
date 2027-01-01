@@ -1,0 +1,24 @@
+description = "Execute the dispatcher as a module."
+why = "Keep the shared workspace entry explicit."
+content = '''
+from ci.cli.main import main
+
+raise SystemExit(main())
+'''
+
+[given]
+file = "__main__.py"
+
+[[scenarios]]
+id = "present"
+scenario = "The entry has its required declaration."
+given.files."__main__.py" = '''
+from ci.cli.main import main
+
+raise SystemExit(main())
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "The file is required."
+then.findings = [{ rule = "#count", path = "." }]

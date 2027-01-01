@@ -13,6 +13,11 @@ def verified_product(products: list[Product], ref: str) -> Product:
     return product
 
 
+def publishable_to_registry(publish: object, registry: str) -> bool:
+    """Whether a manifest's publish setting permits publishing to `registry`."""
+    return publish is None or publish is True or (isinstance(publish, list) and registry in publish)
+
+
 def version_matches(product: Product, printed: str) -> bool:
     """A version with its optional linked-provider catalog."""
     expected = f"{product.command} {product.version}"

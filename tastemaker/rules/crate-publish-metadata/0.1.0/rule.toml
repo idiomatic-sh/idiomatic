@@ -1,0 +1,701 @@
+description = "Every publishable workspace crate satisfies crates.io's server-side manifest metadata limits (`keywords` <= 5 and valid ASCII identifiers <= 20 chars, `categories` <= 5 valid slugs, non-empty NUL-free `description` <= 1000 UTF-8 bytes, valid SPDX `license` or existing `license-file`, valid lowercase HTTP(S) `repository`/`homepage`/`documentation`, NUL-free `links`, and existing `readme` file)."
+why = "crates.io enforces keyword count/syntax, category count/slugs, UTF-8 byte description length and NUL rejection, SPDX license expressions (checked up to 16 nested parenthesis levels), URL syntax (enforcing pure-ASCII non-punycode DNS hostnames matching Python preflight as a strict subset of crates.io/UTS #46), control-free links, and README/license file checks on upload. Catching any manifest metadata defect at PR time prevents a multi-crate release from failing halfway through after earlier crates have already been published."
+
+query = '''
+let fs-files-cap = capture(from="filesystem.file", path="path", pattern="{*file_text}", captures=["file_text"]);
+let fs-files = project(from=fs-files-cap, columns=["file_text"]);
+let docs = select id, file from "syntax-tree" where kind = "toml" and text = "";
+let entries = project(from="entry", columns=["file", "owner", "occurrence", "key", "decoded", "text"]);
+let elements = project(from="sequence-element", columns=["occurrence", "owner", "decoded", "ordinal"]);
+
+let cargo-docs = select id, file from docs where glob_any(file, "{Cargo.toml,**/Cargo.toml}");
+let ws-keys = select l.file as file, l.occurrence as occurrence from entries as l join cargo-docs as r on l.owner = r.id where l.key = "workspace";
+let ws-manifests = project(from=ws-keys, columns=["file"]);
+let ws-scoped = extend(from=ws-manifests, values={"scope": "root"});
+let has-ws = project(from=ws-scoped, columns=["scope"]);
+
+let ws-member-files = select l."package" as file from "workspace-member" as l join ws-manifests as r on l."workspace" = r.file;
+let ws-target-files = union(left=ws-member-files, right=ws-manifests);
+
+let pkg-keys = select l.file as file, l.occurrence as occurrence from entries as l join cargo-docs as r on l.owner = r.id where l.key = "package";
+let pkg-tables = select l.file as file, r.id as table from pkg-keys as l join "mapping" as r on l.occurrence = r.owner;
+let ws-pkg-tables = select l.file as file, l.table as table from pkg-tables as l join ws-target-files as r on l.file = r.file;
+let pkg-scoped = extend(from=pkg-tables, values={"scope": "root"});
+let standalone-pkg-raw = antijoin(left=pkg-scoped, right=has-ws, left-on=["scope"], right-on=["scope"]);
+let standalone-pkg-tables = project(from=standalone-pkg-raw, columns=["file", "table"]);
+let target-pkg-tables = union(left=ws-pkg-tables, right=standalone-pkg-tables);
+
+let ws-tables = select l.file as ws_file, r.id as ws_table from ws-keys as l join "mapping" as r on l.occurrence = r.owner;
+let ws-inheritable-keys = select l.ws_file as ws_file, r.occurrence as occ from ws-tables as l join entries as r on l.ws_table = r.owner where r.key = "package";
+let ws-inheritable-tables = select l.ws_file as ws_file, r.id as table from ws-inheritable-keys as l join "mapping" as r on l.occ = r.owner;
+
+let ws-member-link = select "package" as file, "workspace" as ws_file from "workspace-member";
+let ws-self-link = select file, file as ws_file from ws-manifests;
+let crate-ws-link = union(left=ws-member-link, right=ws-self-link);
+
+let unpub-false = select l.file as file from target-pkg-tables as l join entries as r on l.table = r.owner where r.key = "publish" and r.text = "false";
+let unpub-empty = select l.file as file from target-pkg-tables as l join entries as r on l.table = r.owner where r.key = "publish" and matches(r.text, "\A\[\s*\]\z");
+let pkg-pub-keys = select l.file as file, r.occurrence as occ from target-pkg-tables as l join entries as r on l.table = r.owner where r.key = "publish";
+let pkg-pub-maps = select l.file as file, r.id as map_id from pkg-pub-keys as l join "mapping" as r on l.occ = r.owner;
+let pkg-pub-ws = select l.file as file from pkg-pub-maps as l join entries as r on l.map_id = r.owner where r.key = "workspace" and r.text = "true";
+let pkg-pub-ws-linked = select l.file as file, r.ws_file as ws_file from pkg-pub-ws as l join crate-ws-link as r on l.file = r.file;
+let pkg-pub-ws-table = select l.file as file, r.table as ws_table from pkg-pub-ws-linked as l join ws-inheritable-tables as r on l.ws_file = r.ws_file;
+let unpub-inh-false = select l.file as file from pkg-pub-ws-table as l join entries as r on l.ws_table = r.owner where r.key = "publish" and r.text = "false";
+let unpub-inh-empty = select l.file as file from pkg-pub-ws-table as l join entries as r on l.ws_table = r.owner where r.key = "publish" and matches(r.text, "\A\[\s*\]\z");
+let direct-pub-elems = select l.file as file, r.decoded as reg from pkg-pub-keys as l join elements as r on l.occ = r.owner;
+let inh-pub-arrs = select l.file as file, r.occurrence as occ from pkg-pub-ws-table as l join entries as r on l.ws_table = r.owner where r.key = "publish";
+let inh-pub-elems = select l.file as file, r.decoded as reg from inh-pub-arrs as l join elements as r on l.occ = r.owner;
+let all-pub-elems = union(left=direct-pub-elems, right=inh-pub-elems);
+let has-pub-arr-files = project(from=all-pub-elems, columns=["file"]);
+let allows-crates-io-raw = select file from all-pub-elems where reg = "crates-io";
+let allows-crates-io = project(from=allows-crates-io-raw, columns=["file"]);
+let unpub-other-reg = antijoin(left=has-pub-arr-files, right=allows-crates-io, left-on=["file"], right-on=["file"]);
+let unpub-direct = union(left=unpub-false, right=unpub-empty);
+let unpub-inh = union(left=unpub-inh-false, right=unpub-inh-empty);
+let unpub-bool-empty = union(left=unpub-direct, right=unpub-inh);
+let unpub-all = union(left=unpub-bool-empty, right=unpub-other-reg);
+let unpublishable = project(from=unpub-all, columns=["file"]);
+
+let pub-tables = antijoin(left=target-pkg-tables, right=unpublishable, left-on=["file"], right-on=["file"]);
+let pub-files = project(from=pub-tables, columns=["file"]);
+
+let pkg-sub-keys = select l.file as file, r.occurrence as occ, r.key as key from pub-tables as l join entries as r on l.table = r.owner where glob_any(r.key, "{description,license,license-file,repository,homepage,documentation,keywords,categories,readme}");
+let pkg-sub-maps = select l.file as file, l.key as key, r.id as map_id from pkg-sub-keys as l join "mapping" as r on l.occ = r.owner;
+let pkg-map-pairs = project(from=pkg-sub-maps, columns=["file", "key"]);
+let pkg-ws-inherited = select l.file as file, l.key as key from pkg-sub-maps as l join entries as r on l.map_id = r.owner where r.key = "workspace" and r.text = "true";
+let pkg-ws-linked = select l.file as file, l.key as key, r.ws_file as ws_file from pkg-ws-inherited as l join crate-ws-link as r on l.file = r.file;
+let pkg-ws-resolved = select l.file as file, l.key as key, l.ws_file as ws_file, r.table as ws_table from pkg-ws-linked as l join ws-inheritable-tables as r on l.ws_file = r.ws_file;
+
+let direct-kw-arrs = select l.file as file, r.occurrence as arr from pub-tables as l join entries as r on l.table = r.owner where r.key = "keywords";
+let inh-kw-keys = select file, ws_table from pkg-ws-resolved where key = "keywords";
+let inh-kw-arrs = select l.file as file, r.occurrence as arr from inh-kw-keys as l join entries as r on l.ws_table = r.owner where r.key = "keywords";
+let all-kw-arrs = union(left=direct-kw-arrs, right=inh-kw-arrs);
+let kw-elems = select l.file as file, r.decoded as word, r.ordinal as ord from all-kw-arrs as l join elements as r on l.arr = r.owner;
+let too-many-kw-raw = select file from kw-elems where ord >= 5;
+let too-many-kw = project(from=too-many-kw-raw, columns=["file"]);
+let too-many-kw-f = extend(from=too-many-kw, values={"problem": "declares more than 5 crates.io `keywords`"});
+
+let good-kw = select file, word from kw-elems where matches(word, "\A[A-Za-z0-9][A-Za-z0-9_+-]{0,19}\z");
+let bad-kw-raw = antijoin(left=kw-elems, right=good-kw, left-on=["file", "word"], right-on=["file", "word"]);
+let bad-kw-proj = project(from=bad-kw-raw, columns=["file", "word"]);
+let bad-kw-f = select file, concat("has invalid crates.io keyword `", concat(word, "` (must start with ASCII alphanumeric, use `[A-Za-z0-9_+-]`, and be <= 20 chars)")) as problem from bad-kw-proj;
+
+let direct-cat-arrs = select l.file as file, r.occurrence as arr from pub-tables as l join entries as r on l.table = r.owner where r.key = "categories";
+let inh-cat-keys = select file, ws_table from pkg-ws-resolved where key = "categories";
+let inh-cat-arrs = select l.file as file, r.occurrence as arr from inh-cat-keys as l join entries as r on l.ws_table = r.owner where r.key = "categories";
+let all-cat-arrs = union(left=direct-cat-arrs, right=inh-cat-arrs);
+let cat-elems = select l.file as file, r.decoded as slug, r.ordinal as ord from all-cat-arrs as l join elements as r on l.arr = r.owner;
+let too-many-cat-raw = select file from cat-elems where ord >= 5;
+let too-many-cat = project(from=too-many-cat-raw, columns=["file"]);
+let too-many-cat-f = extend(from=too-many-cat, values={"problem": "declares more than 5 crates.io `categories`"});
+let good-cat = select file, slug from cat-elems where matches(slug, "\A(?:science::computational\-chemistry::electronic\-structure|science::computational\-chemistry::molecular\-simulation|science::computational\-biology::structural\-modeling|science::computational\-chemistry::cheminformatics|science::computational\-biology::systems\-biology|development\-tools::procedural\-macro\-helpers|science::bioinformatics::sequence\-analysis|aerospace::unmanned\-aerial\-vehicles|science::bioinformatics::proteomics|science::bioinformatics::genomics|development\-tools::cargo\-plugins|science::computational\-chemistry|cryptography::cryptocurrencies|development\-tools::build\-utils|science::computational\-biology|development\-tools::debugging|development\-tools::profiling|web\-programming::http\-client|web\-programming::http\-server|aerospace::space\-protocols|development\-tools::testing|science::quantum\-computing|web\-programming::websocket|database\-implementations|artificial\-intelligence|rendering::data\-formats|rendering::graphics\-api|science::bioinformatics|command\-line\-interface|command\-line\-utilities|development\-tools::ffi|parser\-implementations|aerospace::simulation|external\-ffi\-bindings|science::neuroscience|aerospace::protocols|internationalization|multimedia::encoding|network\-programming|multimedia::images|science::materials|aerospace::drones|development\-tools|memory\-management|multimedia::audio|multimedia::video|rendering::engine|science::robotics|game\-development|hardware\-support|no\-std::no\-alloc|os::android\-apis|os::freebsd\-apis|os::windows\-apis|value\-formatting|computer\-vision|data\-structures|template\-engine|text\-processing|web\-programming|authentication|os::linux\-apis|os::macos\-apis|virtualization|accessibility|date\-and\-time|os::unix\-apis|rust\-patterns|visualization|api\-bindings|asynchronous|cryptography|game\-engines|localization|science::geo|text\-editors|compression|concurrency|mathematics|algorithms|automotive|filesystem|multimedia|simulation|aerospace|compilers|emulators|rendering|database|embedded|encoding|graphics|security|caching|finance|parsing|science|config|no\-std|email|games|wasm|gui|os)\z");
+let bad-cat-raw = antijoin(left=cat-elems, right=good-cat, left-on=["file", "slug"], right-on=["file", "slug"]);
+let bad-cat-proj = project(from=bad-cat-raw, columns=["file", "slug"]);
+let bad-cat-f = select file, concat("has unknown crates.io category slug `", concat(slug, "`")) as problem from bad-cat-proj;
+
+let direct-desc = select l.file as file, r.decoded as val from pub-tables as l join entries as r on l.table = r.owner where r.key = "description" and matches(r.decoded, "\S");
+let inh-desc-keys = select file, ws_table from pkg-ws-resolved where key = "description";
+let inh-desc = select l.file as file, r.decoded as val from inh-desc-keys as l join entries as r on l.ws_table = r.owner where r.key = "description" and matches(r.decoded, "\S");
+let all-desc = union(left=direct-desc, right=inh-desc);
+let has-desc = project(from=all-desc, columns=["file"]);
+let missing-desc = antijoin(left=pub-files, right=has-desc, left-on=["file"], right-on=["file"]);
+let missing-desc-f = extend(from=missing-desc, values={"problem": "is missing a non-empty crates.io `description`"});
+let desc-b2 = replace(from=all-desc, text="val", pattern="[\u{80}-\u{7FF}]", replacement="xx", output="b2");
+let desc-b3 = replace(from=desc-b2, text="b2", pattern="[\u{800}-\u{FFFF}]", replacement="xxx", output="b3");
+let desc-bytes = replace(from=desc-b3, text="b3", pattern="[\u{10000}-\u{10FFFF}]", replacement="xxxx", output="byte_equiv");
+let short-desc = select file from desc-bytes where matches(byte_equiv, "\A[\s\S]{1,1000}\z");
+let long-desc-raw = antijoin(left=all-desc, right=short-desc, left-on=["file"], right-on=["file"]);
+let long-desc = project(from=long-desc-raw, columns=["file"]);
+let long-desc-f = extend(from=long-desc, values={"problem": "has a `description` exceeding crates.io's 1000-byte UTF-8 limit"});
+let nul-desc-raw = select file from all-desc where matches(val, "\x00");
+let nul-desc = project(from=nul-desc-raw, columns=["file"]);
+let nul-desc-f = extend(from=nul-desc, values={"problem": "has a `description` containing a forbidden NUL byte"});
+
+let bad-links-raw = select l.file as file from pub-tables as l join entries as r on l.table = r.owner where r.key = "links" and matches(r.decoded, "[\x00-\x1f\x7f]");
+let bad-links = project(from=bad-links-raw, columns=["file"]);
+let bad-links-f = extend(from=bad-links, values={"problem": "has a `links` value containing a forbidden control or NUL byte"});
+
+let direct-lic-expr-raw = select l.file as file, r.key as key, r.decoded as val from pub-tables as l join entries as r on l.table = r.owner where r.key = "license";
+let direct-lic-scalar = antijoin(left=direct-lic-expr-raw, right=pkg-map-pairs, left-on=["file", "key"], right-on=["file", "key"]);
+let direct-lic-expr = project(from=direct-lic-scalar, columns=["file", "val"]);
+let inh-lic-expr-keys = select file, ws_table from pkg-ws-resolved where key = "license";
+let inh-lic-expr = select l.file as file, r.decoded as val from inh-lic-expr-keys as l join entries as r on l.ws_table = r.owner where r.key = "license";
+let all-lic-expr = union(left=direct-lic-expr, right=inh-lic-expr);
+let nonempty-lic-expr = select file from all-lic-expr where matches(val, "\S");
+let has-lic-expr = project(from=nonempty-lic-expr, columns=["file"]);
+
+let direct-lic-file-raw = select l.file as file, r.key as key, r.decoded as rel from pub-tables as l join entries as r on l.table = r.owner where r.key = "license-file";
+let direct-lic-file-scalar = antijoin(left=direct-lic-file-raw, right=pkg-map-pairs, left-on=["file", "key"], right-on=["file", "key"]);
+let direct-lic-file-proj = project(from=direct-lic-file-scalar, columns=["file", "rel"]);
+let direct-lic-file = select file, rel from direct-lic-file-proj where matches(rel, "\S");
+let blank-direct-lic-file = antijoin(left=direct-lic-file-proj, right=direct-lic-file, left-on=["file", "rel"], right-on=["file", "rel"]);
+let inh-lic-file-keys = select file, ws_file, ws_table from pkg-ws-resolved where key = "license-file";
+let inh-lic-file-all = select l.file as file, l.ws_file as ws_file, r.decoded as rel from inh-lic-file-keys as l join entries as r on l.ws_table = r.owner where r.key = "license-file";
+let inh-lic-file = select file, ws_file, rel from inh-lic-file-all where matches(rel, "\S");
+let inh-lic-file-all-proj = project(from=inh-lic-file-all, columns=["file", "rel"]);
+let inh-lic-file-proj = project(from=inh-lic-file, columns=["file", "rel"]);
+let blank-inh-lic-file = antijoin(left=inh-lic-file-all-proj, right=inh-lic-file-proj, left-on=["file", "rel"], right-on=["file", "rel"]);
+let blank-lic-file-all = union(left=blank-direct-lic-file, right=blank-inh-lic-file);
+let blank-lic-file = project(from=blank-lic-file-all, columns=["file"]);
+let blank-lic-file-f = extend(from=blank-lic-file, values={"problem": "has an empty `license-file` value"});
+
+let has-direct-lic-file = project(from=direct-lic-file, columns=["file"]);
+let has-inh-lic-file = project(from=inh-lic-file, columns=["file"]);
+let has-lic-file = union(left=has-direct-lic-file, right=has-inh-lic-file);
+
+let has-lic = union(left=has-lic-expr, right=has-lic-file);
+let missing-lic = antijoin(left=pub-files, right=has-lic, left-on=["file"], right-on=["file"]);
+let missing-lic-f = extend(from=missing-lic, values={"problem": "is missing `license` or `license-file` required by crates.io"});
+
+let lic-has-sent = select file, val from all-lic-expr where matches(val, "§");
+let lic-clean = antijoin(left=all-lic-expr, right=lic-has-sent, left-on=["file", "val"], right-on=["file", "val"]);
+let lic-pad0 = replace(from=lic-clean, text="val", pattern="\(", replacement=" ( ", output="lp0");
+let lic-pad1 = replace(from=lic-pad0, text="lp0", pattern="\)", replacement=" ) ", output="lp1");
+let lic-pad2 = replace(from=lic-pad1, text="lp1", pattern="/", replacement=" / ", output="lp2");
+let lic-pad3 = select file, val, concat(" ", concat(lp2, " ")) as lp3 from lic-pad2;
+let lic-s1 = replace(from=lic-pad3, text="lp3", pattern="[ \t](?:(?:DocumentRef-[A-Za-z0-9.-]+:)?LicenseRef-[A-Za-z0-9.-]+|(?:GFDL\-1\.1\-no\-invariants\-or\-later|GFDL\-1\.2\-no\-invariants\-or\-later|GFDL\-1\.3\-no\-invariants\-or\-later|GFDL\-1\.1\-invariants\-or\-later|GFDL\-1\.2\-invariants\-or\-later|GFDL\-1\.3\-invariants\-or\-later|GFDL\-1\.1\-no\-invariants\-only|GFDL\-1\.2\-no\-invariants\-only|GFDL\-1\.3\-no\-invariants\-only|GFDL\-1\.1\-invariants\-only|GFDL\-1\.2\-invariants\-only|GFDL\-1\.3\-invariants\-only|AGPL\-1\.0\-or\-later|AGPL\-3\.0\-or\-later|GFDL\-1\.1\-or\-later|GFDL\-1\.2\-or\-later|GFDL\-1\.3\-or\-later|LGPL\-2\.0\-or\-later|LGPL\-2\.1\-or\-later|LGPL\-3\.0\-or\-later|GPL\-1\.0\-or\-later|GPL\-2\.0\-or\-later|GPL\-3\.0\-or\-later|AGPL\-1\.0\-only|AGPL\-3\.0\-only|GFDL\-1\.1\-only|GFDL\-1\.2\-only|GFDL\-1\.3\-only|LGPL\-2\.0\-only|LGPL\-2\.1\-only|LGPL\-3\.0\-only|GPL\-1\.0\-only|GPL\-2\.0\-only|GPL\-3\.0\-only)|(?:BSD\-3\-Clause\-No\-Nuclear\-License\-2014|Brian\-Gladman\-3\-Clause\-no\-conversion|HPND\-sell\-variant\-MIT\-disclaimer\-rev|X11\-distribute\-modifications\-variant|HPND\-sell\-variant\-critical\-systems|Mackerras\-3\-Clause\-acknowledgment|BSD\-3\-Clause\-No\-Military\-License|BSD\-3\-Clause\-No\-Nuclear\-Warranty|GPL\-2\.0\-with\-classpath\-exception|HPND\-sell\-MIT\-disclaimer\-xserver|HPND\-sell\-variant\-MIT\-disclaimer|BSD\-2\-Clause\-pkgconf\-disclaimer|BSD\-3\-Clause\-No\-Nuclear\-License|BSD\-Advertising\-Acknowledgement|BSD\-Attribution\-HPND\-disclaimer|CAL\-1\.0\-Combined\-Work\-Exception|GPL\-2\.0\-with\-autoconf\-exception|GPL\-3\.0\-with\-autoconf\-exception|Linux\-man\-pages\-copyleft\-2\-para|HPND\-export\-US\-acknowledgement|BSD\-Source\-Code\-no\-disclaimer|MPL\-2\.0\-no\-copyleft\-exception|PolyForm\-Small\-Business\-1\.0\.0|Advanced\-Cryptics\-Dictionary|FSFAP\-no\-warranty\-disclaimer|GPL\-2\.0\-with\-bison\-exception|HPND\-merchantability\-variant|Linux\-man\-pages\-copyleft\-var|PolyForm\-Noncommercial\-1\.0\.0|GPL\-2\.0\-with\-font\-exception|BSD\-2\-Clause\-pos\-unchanged|BSD\-3\-Clause\-pos\-unchanged|CNRI\-Python\-GPL\-Compatible|ESA\-PL\-strong\-copyleft\-2\.4|GPL\-2\.0\-with\-GCC\-exception|GPL\-3\.0\-with\-GCC\-exception|BSD\-3\-Clause\-Modification|BSD\-Source\-beginning\-file|HPND\-Fenneberg\-Livingston|Latex2e\-translated\-notice|xkeyboard\-config\-Zinoviev|Adobe\-Display\-PostScript|BSD\-2\-Clause\-first\-lines|BSD\-3\-Clause\-Attribution|ESA\-PL\-weak\-copyleft\-2\.4|IEC\-Code\-Components\-EULA|Linux\-man\-pages\-copyleft|Sendmail\-Open\-Source\-1\.1|ASWF\-Digital\-Assets\-1\.0|ASWF\-Digital\-Assets\-1\.1|BSD\-3\-Clause\-OpenWebUI|BSD\-4\-Clause\-Shortened|BSD\-Mark\-Modifications|Brian\-Gladman\-2\-Clause|Brian\-Gladman\-3\-Clause|Linux\-man\-pages\-1\-para|ParaType\-Free\-Font\-1\.3|Unlicense\-libwhirlpool|BSD\-3\-Clause\-Open\-MPI|BSD\-Systemics\-W3Works|Cornell\-Lossless\-JPEG|ESA\-PL\-permissive\-2\.4|Game\-Programming\-Gems|HPND\-export\-US\-modify|LZMA\-SDK\-9\.11\-to\-9\.20|X11\-no\-permit\-persons|bcrypt\-Solar\-Designer|ALGLIB\-Documentation|BSD\-2\-Clause\-FreeBSD|BSD\-Inferno\-Nettverk|Boehm\-GC\-without\-fee|Hippocratic\-3\.0\-core|any\-OSI\-perl\-modules|libutil\-David\-Nugent|zlib\-acknowledgement|BSD\-2\-Clause\-Darwin|BSD\-2\-Clause\-NetBSD|BSD\-2\-Clause\-Patent|BSD\-3\-Clause\-acpica|CC\-BY\-NC\-ND\-3\.0\-IGO|CC\-BY\-NC\-SA\-3\.0\-IGO|CDLA\-Permissive\-1\.0|CDLA\-Permissive\-2\.0|Caldera\-no\-preamble|HPND\-MIT\-disclaimer|Lucida\-Bitmap\-Fonts|Unlicense\-libtelnet|copyleft\-next\-0\.3\.0|copyleft\-next\-0\.3\.1|BSD\-2\-Clause\-Views|BSD\-3\-Clause\-Clear|BSD\-Source\-alt\-GPL|BSD\-ask\-to\-endorse|CC\-BY\-NC\-ND\-3\.0\-DE|CC\-BY\-NC\-SA\-2\.0\-DE|CC\-BY\-NC\-SA\-2\.0\-FR|CC\-BY\-NC\-SA\-2\.0\-UK|CC\-BY\-NC\-SA\-3\.0\-DE|Community\-Spec\-1\.0|DocBook\-Stylesheet|HPND\-Kevlin\-Henney|MIT\-Modern\-Variant|MIT\-kdevelop\-ideal|Mackerras\-3\-Clause|OpenSSL\-standalone|QPL\-1\.0\-INRIA\-2004|ANTLR\-PD\-fallback|Artistic\-1\.0\-Perl|BSD\-3\-Clause\-LBNL|BSD\-3\-Clause\-flex|Bitstream\-Charter|HPND\-UC\-export\-US|HPND\-sell\-regexpr|HPND\-sell\-variant|SSLeay\-standalone|Artistic\-1\.0\-cl8|BSD\-3\-Clause\-Sun|BSD\-3\-Clause\-Tso|CC\-BY\-NC\-3\.0\-IGO|CC\-BY\-SA\-3\.0\-IGO|CDLA\-Sharing\-1\.0|Ferguson\-Twofish|HPND\-Markus\-Kuhn|Martin\-Birgmeier|McPhee\-slideshow|NIST\-PD\-fallback|Unicode\-DFS\-2015|Unicode\-DFS\-2016|hyphen\-bulgarian|BSD\-3\-Clause\-HP|BSD\-4\-Clause\-UC|BSD\-Source\-Code|CC\-BY\-NC\-3\.0\-DE|CC\-BY\-NC\-ND\-1\.0|CC\-BY\-NC\-ND\-2\.0|CC\-BY\-NC\-ND\-2\.5|CC\-BY\-NC\-ND\-3\.0|CC\-BY\-NC\-ND\-4\.0|CC\-BY\-NC\-SA\-1\.0|CC\-BY\-NC\-SA\-2\.0|CC\-BY\-NC\-SA\-2\.5|CC\-BY\-NC\-SA\-3\.0|CC\-BY\-NC\-SA\-4\.0|CC\-BY\-ND\-3\.0\-DE|CC\-BY\-SA\-2\.0\-UK|CC\-BY\-SA\-2\.1\-JP|CC\-BY\-SA\-3\.0\-AT|CC\-BY\-SA\-3\.0\-DE|HPND\-INRIA\-IMAG|HPND\-export2\-US|Hippocratic\-2\.1|LiLiQ\-Rplus\-1\.1|MIT\-Khronos\-old|MIT\-advertising|OGDL\-Taiwan\-1\.0|Ubuntu\-font\-1\.0|Widget\-Workshop|BSD\-Protection|BitTorrent\-1\.0|BitTorrent\-1\.1|Bitstream\-Vera|CERN\-OHL\-P\-2\.0|CERN\-OHL\-S\-2\.0|CERN\-OHL\-W\-2\.0|CMU\-Mach\-nodoc|CrystalStacker|DL\-DE\-ZERO\-2\.0|DocBook\-Schema|HPND\-export\-US|ISO\-permission|MIT\-open\-group|OFL\-1\.0\-no\-RFN|OFL\-1\.1\-no\-RFN|OGL\-Canada\-2\.0|SugarCRM\-1\.1\.3|libselinux\-1\.0|mpi\-permissive|threeparttable|3D\-Slicer\-1\.0|Artistic\-dist|BSD\-Systemics|BlueOak\-1\.0\.0|CC\-BY\-3\.0\-IGO|Frameworx\-1\.0|Graphics\-Gems|HPND\-doc\-sell|HaskellReport|Inner\-Net\-2\.0|Interbase\-1\.0|LZMA\-SDK\-9\.22|MIT\-testregex|NIST\-Software|PDL\-Japan\-1\.0|Sendmail\-8\.23|StandardML\-NJ|TU\-Berlin\-1\.0|TU\-Berlin\-2\.0|libpng\-1\.6\.35|Adobe\-Utopia|Artistic\-1\.0|Artistic\-2\.0|BSD\-1\-Clause|BSD\-2\-Clause|BSD\-3\-Clause|BSD\-4\-Clause|BSD\-4\.3TAHOE|CC\-BY\-2\.5\-AU|CC\-BY\-3\.0\-AT|CC\-BY\-3\.0\-AU|CC\-BY\-3\.0\-DE|CC\-BY\-3\.0\-NL|CC\-BY\-3\.0\-US|CC\-BY\-NC\-1\.0|CC\-BY\-NC\-2\.0|CC\-BY\-NC\-2\.5|CC\-BY\-NC\-3\.0|CC\-BY\-NC\-4\.0|CC\-BY\-ND\-1\.0|CC\-BY\-ND\-2\.0|CC\-BY\-ND\-2\.5|CC\-BY\-ND\-3\.0|CC\-BY\-ND\-4\.0|CC\-BY\-SA\-1\.0|CC\-BY\-SA\-2\.0|CC\-BY\-SA\-2\.5|CC\-BY\-SA\-3\.0|CC\-BY\-SA\-4\.0|CERN\-OHL\-1\.1|CERN\-OHL\-1\.2|DEC\-3\-Clause|DL\-DE\-BY\-2\.0|FSL\-1\.1\-ALv2|HPND\-Pbmplus|ISC\-Veillard|LPD\-document|Linux\-OpenIB|MIT\-Festival|MulanPSL\-1\.0|MulanPSL\-2\.0|Parity\-6\.0\.0|Parity\-7\.0\.0|Python\-2\.0\.1|SchemeReport|Sun\-PPP\-2000|TAPR\-OHL\-1\.0|TCP\-wrappers|W3C\-19980720|W3C\-20150513|AML\-glslang|AdaCore\-doc|Adobe\-Glyph|Arphic\-1999|BSD\-4\.3RENO|CNRI\-Jython|CNRI\-Python|CUA\-OPL\-1\.0|CryptoSwift|DocBook\-DTD|DocBook\-XML|Elastic\-2\.0|FSL\-1\.1\-MIT|FreeBSD\-DOC|HPND\-Netrek|ImageMagick|Informatica|LiLiQ\-P\-1\.1|LiLiQ\-R\-1\.1|NCGL\-UK\-2\.0|NIST\-PD\-TNT|OFL\-1\.0\-RFN|OFL\-1\.1\-RFN|OLDAP\-2\.0\.1|OLDAP\-2\.2\.1|OLDAP\-2\.2\.2|OSET\-PL\-2\.1|OpenMDW\-1\.0|OpenPBS\-2\.3|SSH\-OpenSSH|TermReadKey|UMich\-Merit|Unicode\-3\.0|Unicode\-TOU|X11\-swapped|XFree86\-1\.1|Xdebug\-1\.03|bzip2\-1\.0\.5|bzip2\-1\.0\.6|generic\-xts|python\-ldap|ssh\-keyscan|AMD\-newlib|Adobe\-2006|Apache\-1\.0|Apache\-1\.1|Apache\-2\.0|CATOSL\-1\.1|CC\-PDM\-1\.0|CECILL\-1\.0|CECILL\-1\.1|CECILL\-2\.0|CECILL\-2\.1|ClArtistic|Condor\-1\.1|EUDatagrid|FDK\-MPEG\-H|HPND\-Intel|Intel\-ACPI|JasPer\-2\.0|Knuth\-CTAN|MMPL\-1\.0\.1|NAIST\-2003|ODC\-By\-1\.0|OGL\-UK\-1\.0|OGL\-UK\-2\.0|OGL\-UK\-3\.0|OPL\-UK\-3\.0|OpenVision|PostgreSQL|Python\-2\.0|RHeCos\-1\.1|SAX\-PD\-2\.0|SGI\-OpenGL|Spencer\-86|Spencer\-94|Spencer\-99|TORQUE\-1\.1|TrustedQSL|Vixie\-Cron|Watcom\-1\.0|Zimbra\-1\.3|Zimbra\-1\.4|etalab\-2\.0|gSOAP\-1\.3b|libpng\-2\.0|softSurfer|Aspell\-RU|C\-UDA\-1\.0|CAPEC\-tou|CC\-BY\-1\.0|CC\-BY\-2\.0|CC\-BY\-2\.5|CC\-BY\-3\.0|CC\-BY\-4\.0|CC\-SA\-1\.0|CPOL\-1\.02|Crossword|D\-FSL\-1\.0|ErlPL\-1\.1|FSFULLRSD|FSFULLRWD|FreeImage|IJG\-short|InnoSetup|JPL\-image|LPPL\-1\.3a|LPPL\-1\.3c|Leptonica|MIT\-Click|MakeIndex|NICTA\-1\.0|NPOSL\-3\.0|O\-UDA\-1\.0|OLDAP\-1\.1|OLDAP\-1\.2|OLDAP\-1\.3|OLDAP\-1\.4|OLDAP\-2\.0|OLDAP\-2\.1|OLDAP\-2\.2|OLDAP\-2\.3|OLDAP\-2\.4|OLDAP\-2\.5|OLDAP\-2\.6|OLDAP\-2\.7|OLDAP\-2\.8|OPUBL\-1\.0|SGI\-B\-1\.0|SGI\-B\-1\.1|SGI\-B\-2\.0|SGMLUG\-PM|SISSL\-1\.2|SMAIL\-GPL|SSH\-short|SimPL\-2\.0|Sleepycat|TGPPL\-1\.0|UnixCrypt|Unlicense|check\-cvs|pnmstitch|wxWindows|AGPL\-1\.0|AGPL\-3\.0|ANTLR\-PD|APSL\-1\.0|APSL\-1\.1|APSL\-1\.2|APSL\-2\.0|Abstyles|Afmparse|BOLA\-1\.1|BUSL\-1\.1|Beerware|Boehm\-GC|CDDL\-1\.0|CDDL\-1\.1|CECILL\-B|CECILL\-C|CMU\-Mach|COIL\-1\.0|CPAL\-1\.0|Catharon|EUPL\-1\.0|EUPL\-1\.1|EUPL\-1\.2|Furuseth|GCR\-docs|GFDL\-1\.1|GFDL\-1\.2|GFDL\-1\.3|Giftware|HPND\-DEC|HPND\-SMC|HPND\-X11|HPND\-doc|HTMLTIDY|IBM\-pibs|Info\-ZIP|LGPL\-2\.0|LGPL\-2\.1|LGPL\-3\.0|LPL\-1\.02|LPPL\-1\.0|LPPL\-1\.1|LPPL\-1\.2|MIT\-enna|MMIXware|MPEG\-SSG|Motosoto|NASA\-1\.3|NBPL\-1\.0|NLOD\-1\.0|NLOD\-2\.0|Net\-SNMP|Newsletr|OCLC\-2\.0|ODbL\-1\.0|OLFL\-1\.3|PDDL\-1\.0|PHP\-3\.01|RPSL\-1\.0|Ruby\-pty|SHL\-0\.51|SSPL\-1\.0|Sendmail|Symlinks|ThirdEye|WTFNMFPL|Zend\-2\.0|atc\-game|blessing|diffmark|eCos\-2\.0|mailprio|man2html|metamail|snprintf|AFL\-1\.1|AFL\-1\.2|AFL\-2\.0|AFL\-2\.1|AFL\-3\.0|AMDPLPA|APL\-1\.0|Aladdin|App\-s2p|BSL\-1\.0|Baekmuk|Borceux|Bugroff|CAL\-1\.0|CC\-PDDC|CC0\-1\.0|CDL\-1\.0|CFITSIO|CPL\-1\.0|Caldera|DRL\-1\.0|DRL\-1\.1|Dotseqn|ECL\-1\.0|ECL\-2\.0|EFL\-1\.0|EFL\-2\.0|EPL\-1\.0|EPL\-2\.0|Entessa|Eurosym|FDK\-AAC|FSFULLR|GPL\-1\.0|GPL\-2\.0|GPL\-3\.0|Gutmann|HP\-1986|HP\-1989|HPND\-UC|IPL\-1\.0|Kastrup|LAL\-1\.2|LAL\-1\.3|LPL\-1\.0|Latex2e|MIT\-CMU|MIT\-STK|MIT\-feh|MPL\-1\.0|MPL\-1\.1|MPL\-2\.0|MVT\-1\.1|Minpack|Multics|NCBI\-PD|NIST\-PD|NPL\-1\.0|NPL\-1\.1|NTIA\-PD|OCCT\-PL|OFL\-1\.0|OFL\-1\.1|OGC\-1\.0|OPL\-1\.0|OSC\-1\.0|OSL\-1\.0|OSL\-1\.1|OSL\-2\.0|OSL\-2\.1|OSL\-3\.0|OpenSSL|PHP\-3\.0|PSF\-2\.0|QPL\-1\.0|RPL\-1\.1|RPL\-1\.5|SHL\-0\.5|SPL\-1\.0|SUL\-1\.0|Saxpath|Soundex|Sun\-PPP|TPL\-1\.0|UCL\-1\.0|UPL\-1\.0|URT\-RLE|VOSTROM|VSL\-1\.0|WordNet|YPL\-1\.0|YPL\-1\.1|ZPL\-1\.1|ZPL\-2\.0|ZPL\-2\.1|any\-OSI|checkmk|cve\-tou|dvipdfm|gnuplot|gtkbook|libtiff|pkgconf|psutils|APAFML|BaKoMa|Bahyph|Cronyx|GLWTPL|Glulxe|HIDAPI|Imlib2|Kazlib|LGPLLR|Libpng|MIT\-Wu|MITNFA|MS\-LPL|Naumen|NetCDF|Plexus|RSA\-MD|SAX\-PD|SunPro|TekHVC|Wsuipa|eGenix|hdparm|iMatix|mpich2|psfrag|swrule|xinetd|AMPAS|Buddy|Clips|EPICS|FSFAP|FSFUL|GL2PS|Glide|Intel|JPNIC|MIT\-0|MS\-PL|MS\-RL|MirOS|NTP\-0|Nokia|Noweb|Nunit|OFFIS|OGTSL|Pixar|Qhull|RSCPL|Rdisc|SISSL|SMLNJ|SMPPL|TMate|TTYP0|UnRAR|WTFPL|XSkat|Xerox|Zeeff|magaz|mplus|ngrep|radvd|xlock|xzoom|0BSD|ADSL|Barr|Cube|DSDP|Fair|HDF5|HPND|JSON|LOOP|MIPS|MTLL|NCSA|NGPL|NLPL|NOSL|OSSP|PADL|Ruby|SCEA|SGP4|SNIA|SOFA|TOSL|TPDL|TTWL|UCAR|Xfig|Xnet|Zlib|curl|dtoa|fwlw|jove|lsof|ulem|AAL|AML|DOC|FBM|FTL|ICU|IJG|IPA|ISC|Jam|MIT|Mup|NCL|NRL|NTP|OAR|OML|PPL|SWL|TCL|Vim|W3C|X11|Zed|w3m|wwl|xpp|GD|SL)\+?)(?:[ \t]+(?:WITH|with)[ \t]+(?:Asterisk\-linking\-protocols\-exception|PS\-or\-PDF\-font\-exception\-20170817|GPL\-3\.0\-linking\-source\-exception|Spelling\-Provider\-LGPL\-exception|Autoconf\-exception\-generic\-3\.0|OpenJDK\-assembly\-exception\-1\.0|Simple\-Library\-Usage\-exception|sqlitestudio\-OpenSSL\-exception|Classpath\-exception\-2\.0\-short|GPL\-3\.0\-389\-ds\-base\-exception|Independent\-modules\-exception|OCaml\-LGPL\-linking\-exception|QPL\-1\.0\-INRIA\-2004\-exception|Universal\-FOSS\-exception\-1\.0|cryptsetup\-OpenSSL\-exception|erlang\-otp\-linking\-exception|Digia\-Qt\-LGPL\-exception\-1\.1|GPL\-3\.0\-interface\-exception|RRDtool\-FLOSS\-exception\-2\.0|Autoconf\-exception\-generic|LGPL\-3\.0\-linking\-exception|GPL\-3\.0\-linking\-exception|KiCad\-libraries\-exception|libpri\-OpenH323\-exception|openvpn\-openssl\-exception|Autoconf\-exception\-macro|Fawkes\-Runtime\-exception|GNOME\-examples\-exception|GStreamer\-exception\-2005|GStreamer\-exception\-2008|vsftpd\-openssl\-exception|x11vnc\-openssl\-exception|Classpath\-exception\-2\.0|DigiRule\-FOSS\-exception|WxWindows\-exception\-3\.1|kvirc\-openssl\-exception|rsync\-linking\-exception|Autoconf\-exception\-2\.0|Autoconf\-exception\-3\.0|CGAL\-linking\-exception|GCC\-exception\-2\.0\-note|GNU\-compiler\-exception|Nokia\-Qt\-exception\-1\.1|freertos\-exception\-2\.0|gnu\-javamail\-exception|i2p\-gpl\-java\-exception|Qt\-LGPL\-exception\-1\.1|Bison\-exception\-1\.24|Bootloader\-exception|Qt\-GPL\-exception\-1\.0|u\-boot\-exception\-2\.0|Bison\-exception\-2\.2|CLISP\-exception\-2\.0|polyparse\-exception|Asterisk\-exception|Font\-exception\-2\.0|Google\-Patent\-WebM|Linux\-syscall\-note|OCCT\-exception\-1\.0|eCos\-exception\-2\.0|GCC\-exception\-2\.0|GCC\-exception\-3\.1|Libtool\-exception|Qwt\-exception\-1\.0|Texinfo\-exception|harbour\-exception|stunnel\-exception|PCRE2\-exception|Swift\-exception|romic\-exception|FLTK\-exception|GNAT\-exception|Gmsh\-exception|LLVM\-exception|LZMA\-exception|SANE\-exception|UBDL\-exception|mxml\-exception|389\-exception|SWI\-exception|fmt\-exception|mif\-exception|GPL\-CC\-1\.0|SHL\-2\.0|SHL\-2\.1|LLGPL))?[ \t]", replacement=" § ", output="s1");
+let lic-s2 = replace(from=lic-s1, text="s1", pattern="\([ \t]*§(?:[ \t]+(?:AND|and|OR|or|/)[ \t]+§)*[ \t]*\)", replacement="§", output="s2");
+let lic-s3 = replace(from=lic-s2, text="s2", pattern="\([ \t]*§(?:[ \t]+(?:AND|and|OR|or|/)[ \t]+§)*[ \t]*\)", replacement="§", output="s3");
+let lic-s4 = replace(from=lic-s3, text="s3", pattern="\([ \t]*§(?:[ \t]+(?:AND|and|OR|or|/)[ \t]+§)*[ \t]*\)", replacement="§", output="s4");
+let lic-s5 = replace(from=lic-s4, text="s4", pattern="\([ \t]*§(?:[ \t]+(?:AND|and|OR|or|/)[ \t]+§)*[ \t]*\)", replacement="§", output="s5");
+let lic-s6 = replace(from=lic-s5, text="s5", pattern="\([ \t]*§(?:[ \t]+(?:AND|and|OR|or|/)[ \t]+§)*[ \t]*\)", replacement="§", output="s6");
+let lic-s7 = replace(from=lic-s6, text="s6", pattern="\([ \t]*§(?:[ \t]+(?:AND|and|OR|or|/)[ \t]+§)*[ \t]*\)", replacement="§", output="s7");
+let lic-s8 = replace(from=lic-s7, text="s7", pattern="\([ \t]*§(?:[ \t]+(?:AND|and|OR|or|/)[ \t]+§)*[ \t]*\)", replacement="§", output="s8");
+let lic-s9 = replace(from=lic-s8, text="s8", pattern="\([ \t]*§(?:[ \t]+(?:AND|and|OR|or|/)[ \t]+§)*[ \t]*\)", replacement="§", output="s9");
+let lic-s10 = replace(from=lic-s9, text="s9", pattern="\([ \t]*§(?:[ \t]+(?:AND|and|OR|or|/)[ \t]+§)*[ \t]*\)", replacement="§", output="s10");
+let lic-s11 = replace(from=lic-s10, text="s10", pattern="\([ \t]*§(?:[ \t]+(?:AND|and|OR|or|/)[ \t]+§)*[ \t]*\)", replacement="§", output="s11");
+let lic-s12 = replace(from=lic-s11, text="s11", pattern="\([ \t]*§(?:[ \t]+(?:AND|and|OR|or|/)[ \t]+§)*[ \t]*\)", replacement="§", output="s12");
+let lic-s13 = replace(from=lic-s12, text="s12", pattern="\([ \t]*§(?:[ \t]+(?:AND|and|OR|or|/)[ \t]+§)*[ \t]*\)", replacement="§", output="s13");
+let lic-s14 = replace(from=lic-s13, text="s13", pattern="\([ \t]*§(?:[ \t]+(?:AND|and|OR|or|/)[ \t]+§)*[ \t]*\)", replacement="§", output="s14");
+let lic-s15 = replace(from=lic-s14, text="s14", pattern="\([ \t]*§(?:[ \t]+(?:AND|and|OR|or|/)[ \t]+§)*[ \t]*\)", replacement="§", output="s15");
+let lic-s16 = replace(from=lic-s15, text="s15", pattern="\([ \t]*§(?:[ \t]+(?:AND|and|OR|or|/)[ \t]+§)*[ \t]*\)", replacement="§", output="s16");
+let lic-s17 = replace(from=lic-s16, text="s16", pattern="\([ \t]*§(?:[ \t]+(?:AND|and|OR|or|/)[ \t]+§)*[ \t]*\)", replacement="§", output="s17");
+let valid-lic-expr = select file, val from lic-s17 where matches(s17, "\A[ \t]*§(?:[ \t]+(?:AND|and|OR|or|/)[ \t]+§)*[ \t]*\z");
+let bad-lic-raw = antijoin(left=all-lic-expr, right=valid-lic-expr, left-on=["file", "val"], right-on=["file", "val"]);
+let bad-lic-proj = project(from=bad-lic-raw, columns=["file", "val"]);
+let bad-lic-f = select file, concat("has invalid SPDX `license` expression `", concat(val, "`")) as problem from bad-lic-proj;
+
+let direct-urls-raw = select l.file as file, r.key as key, r.decoded as val from pub-tables as l join entries as r on l.table = r.owner where glob_any(r.key, "{repository,homepage,documentation}");
+let direct-urls = antijoin(left=direct-urls-raw, right=pkg-map-pairs, left-on=["file", "key"], right-on=["file", "key"]);
+let inh-url-keys = select file, key, ws_table from pkg-ws-resolved where glob_any(key, "{repository,homepage,documentation}");
+let inh-urls = select l.file as file, l.key as key, r.decoded as val from inh-url-keys as l join entries as r on l.ws_table = r.owner where r.key = l.key;
+let all-urls = union(left=direct-urls, right=inh-urls);
+
+let has-repo-raw = select file from all-urls where key = "repository" and matches(val, "\S");
+let has-repo = project(from=has-repo-raw, columns=["file"]);
+let missing-repo = antijoin(left=pub-files, right=has-repo, left-on=["file"], right-on=["file"]);
+let missing-repo-f = extend(from=missing-repo, values={"problem": "is missing `repository` (required by repository release policy)"});
+
+let valid-urls-shape = select file, key, val from all-urls where matches(val, "\Ahttps?://(?:(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])|(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.?|\[(?:(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){6}(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])|::|(?:[0-9A-Fa-f]{1,4}:){1,7}:|:(?::[0-9A-Fa-f]{1,4}){1,7}|(?:[0-9A-Fa-f]{1,4}:){1,6}:[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,5}(?::[0-9A-Fa-f]{1,4}){1,2}|(?:[0-9A-Fa-f]{1,4}:){1,4}(?::[0-9A-Fa-f]{1,4}){1,3}|(?:[0-9A-Fa-f]{1,4}:){1,3}(?::[0-9A-Fa-f]{1,4}){1,4}|(?:[0-9A-Fa-f]{1,4}:){1,2}(?::[0-9A-Fa-f]{1,4}){1,5}|[0-9A-Fa-f]{1,4}:(?::[0-9A-Fa-f]{1,4}){1,6}|::(?:[0-9A-Fa-f]{1,4}:){0,5}(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])|(?:[0-9A-Fa-f]{1,4}:){1,5}:(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])|(?:[0-9A-Fa-f]{1,4}:){1,4}:(?:[0-9A-Fa-f]{1,4}:){1,1}(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])|(?:[0-9A-Fa-f]{1,4}:){1,3}:(?:[0-9A-Fa-f]{1,4}:){1,2}(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])|(?:[0-9A-Fa-f]{1,4}:){1,2}:(?:[0-9A-Fa-f]{1,4}:){1,3}(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])|[0-9A-Fa-f]{1,4}:(?::[0-9A-Fa-f]{1,4}){1,4}:(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9]))\])(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(?:[/?#][^\s\x00-\x1f\x7f]*)?\z");
+let ipv4-urls = select file, key, val from valid-urls-shape where matches(val, "\Ahttps?://(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(?:[:/?#]|\z)");
+let non-ipv4-urls = antijoin(left=valid-urls-shape, right=ipv4-urls, left-on=["file", "key", "val"], right-on=["file", "key", "val"]);
+let bad-host-urls = select file, key, val from non-ipv4-urls where matches(val, "\Ahttps?://(?:[^/?#:\[\]]*\.)?(?:[0-9]+|0[xX][0-9A-Fa-f]*)\.?(?:[:/?#]|\z)") or matches(val, "(?i)\Ahttps?://(?:[^/?#:\[\]]*\.)?xn--") or matches(val, "\Ahttps?://[^/?#:\[\]]{254,}\.(?:[:/?#]|\z)") or matches(val, "\Ahttps?://[^/?#:\[\]]{253,}[^/?#:\[\].](?:[:/?#]|\z)");
+let valid-urls = antijoin(left=valid-urls-shape, right=bad-host-urls, left-on=["file", "key", "val"], right-on=["file", "key", "val"]);
+let bad-urls-raw = antijoin(left=all-urls, right=valid-urls, left-on=["file", "key", "val"], right-on=["file", "key", "val"]);
+let bad-urls-proj = project(from=bad-urls-raw, columns=["file", "key", "val"]);
+let bad-urls-f = select file, concat("has invalid `", concat(key, concat("` URL `", concat(val, "` (must be a valid lowercase http:// or https:// URL)")))) as problem from bad-urls-proj;
+
+let direct-readme = select l.file as file, r.decoded as rel from pub-tables as l join entries as r on l.table = r.owner where r.key = "readme" and matches(r.decoded, "\S");
+let nested-readme = capture(from=direct-readme, path="file", pattern="{*dir}/Cargo.toml", captures=["dir"]);
+let nested-readme-raw = select file, rel, concat(dir, concat("/", rel)) as raw_path from nested-readme;
+let root-readme-raw = select file, rel, rel as raw_path from direct-readme where file = "Cargo.toml";
+let direct-readme-raw = union(left=nested-readme-raw, right=root-readme-raw);
+
+let inh-readme-keys = select file, ws_file, ws_table from pkg-ws-resolved where key = "readme";
+let inh-readme = select l.file as file, l.ws_file as ws_file, r.decoded as rel from inh-readme-keys as l join entries as r on l.ws_table = r.owner where r.key = "readme" and matches(r.decoded, "\S");
+let nested-inh-readme = capture(from=inh-readme, path="ws_file", pattern="{*dir}/Cargo.toml", captures=["dir"]);
+let nested-inh-raw = select file, rel, concat(dir, concat("/", rel)) as raw_path from nested-inh-readme;
+let root-inh-raw = select file, rel, rel as raw_path from inh-readme where ws_file = "Cargo.toml";
+let inh-readme-raw = union(left=nested-inh-raw, right=root-inh-raw);
+
+let all-readme-raw = union(left=direct-readme-raw, right=inh-readme-raw);
+let rm-s0 = replace(from=all-readme-raw, text="raw_path", pattern="/+", replacement="/", output="p0");
+let rm-d1 = replace(from=rm-s0, text="p0", pattern="/\./", replacement="/", output="p1");
+let rm-d2 = replace(from=rm-d1, text="p1", pattern="/\./", replacement="/", output="p2");
+let rm-d3 = replace(from=rm-d2, text="p2", pattern="\A\./", replacement="", output="p3");
+let rm-u1 = replace(from=rm-d3, text="p3", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p4");
+let rm-u2 = replace(from=rm-u1, text="p4", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p5");
+let rm-u3 = replace(from=rm-u2, text="p5", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p6");
+let rm-u4 = replace(from=rm-u3, text="p6", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p7");
+let rm-u5 = replace(from=rm-u4, text="p7", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p8");
+let rm-u6 = replace(from=rm-u5, text="p8", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p9");
+let rm-u7 = replace(from=rm-u6, text="p9", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p10");
+let rm-u8 = replace(from=rm-u7, text="p10", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p11");
+let rm-u9 = replace(from=rm-u8, text="p11", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p12");
+let rm-u10 = replace(from=rm-u9, text="p12", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p13");
+let rm-u11 = replace(from=rm-u10, text="p13", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p14");
+let rm-u12 = replace(from=rm-u11, text="p14", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p15");
+let rm-u13 = replace(from=rm-u12, text="p15", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p16");
+let rm-u14 = replace(from=rm-u13, text="p16", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p17");
+let rm-u15 = replace(from=rm-u14, text="p17", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p18");
+let rm-u16 = replace(from=rm-u15, text="p18", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p19");
+let rm-u17 = replace(from=rm-u16, text="p19", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p20");
+let rm-u18 = replace(from=rm-u17, text="p20", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p21");
+let rm-u19 = replace(from=rm-u18, text="p21", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p22");
+let rm-u20 = replace(from=rm-u19, text="p22", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p23");
+let rm-u21 = replace(from=rm-u20, text="p23", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p24");
+let rm-u22 = replace(from=rm-u21, text="p24", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p25");
+let rm-u23 = replace(from=rm-u22, text="p25", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p26");
+let rm-u24 = replace(from=rm-u23, text="p26", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p27");
+let rm-u25 = replace(from=rm-u24, text="p27", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p28");
+let rm-u26 = replace(from=rm-u25, text="p28", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p29");
+let rm-u27 = replace(from=rm-u26, text="p29", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p30");
+let rm-u28 = replace(from=rm-u27, text="p30", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p31");
+let rm-u29 = replace(from=rm-u28, text="p31", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p32");
+let rm-u30 = replace(from=rm-u29, text="p32", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p33");
+let rm-u31 = replace(from=rm-u30, text="p33", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p34");
+let rm-u32 = replace(from=rm-u31, text="p34", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="expected");
+let all-readme-paths = project(from=rm-u32, columns=["file", "rel", "expected"]);
+let missing-readme-raw = antijoin(left=all-readme-paths, right=fs-files, left-on=["expected"], right-on=["file_text"]);
+let missing-readme-proj = project(from=missing-readme-raw, columns=["file", "rel"]);
+let missing-readme-f = select file, concat("points `readme` to missing file `", concat(rel, "`")) as problem from missing-readme-proj;
+
+let nested-lic-file = capture(from=direct-lic-file, path="file", pattern="{*dir}/Cargo.toml", captures=["dir"]);
+let nested-lic-raw = select file, rel, concat(dir, concat("/", rel)) as raw_path from nested-lic-file;
+let root-lic-raw = select file, rel, rel as raw_path from direct-lic-file where file = "Cargo.toml";
+let direct-lic-raw = union(left=nested-lic-raw, right=root-lic-raw);
+
+let nested-inh-lic = capture(from=inh-lic-file, path="ws_file", pattern="{*dir}/Cargo.toml", captures=["dir"]);
+let nested-inh-lic-raw = select file, rel, concat(dir, concat("/", rel)) as raw_path from nested-inh-lic;
+let root-inh-lic-raw = select file, rel, rel as raw_path from inh-lic-file where ws_file = "Cargo.toml";
+let inh-lic-raw = union(left=nested-inh-lic-raw, right=root-inh-lic-raw);
+
+let all-lic-file-raw = union(left=direct-lic-raw, right=inh-lic-raw);
+let lf-s0 = replace(from=all-lic-file-raw, text="raw_path", pattern="/+", replacement="/", output="p0");
+let lf-d1 = replace(from=lf-s0, text="p0", pattern="/\./", replacement="/", output="p1");
+let lf-d2 = replace(from=lf-d1, text="p1", pattern="/\./", replacement="/", output="p2");
+let lf-d3 = replace(from=lf-d2, text="p2", pattern="\A\./", replacement="", output="p3");
+let lf-u1 = replace(from=lf-d3, text="p3", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p4");
+let lf-u2 = replace(from=lf-u1, text="p4", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p5");
+let lf-u3 = replace(from=lf-u2, text="p5", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p6");
+let lf-u4 = replace(from=lf-u3, text="p6", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p7");
+let lf-u5 = replace(from=lf-u4, text="p7", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p8");
+let lf-u6 = replace(from=lf-u5, text="p8", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p9");
+let lf-u7 = replace(from=lf-u6, text="p9", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p10");
+let lf-u8 = replace(from=lf-u7, text="p10", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p11");
+let lf-u9 = replace(from=lf-u8, text="p11", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p12");
+let lf-u10 = replace(from=lf-u9, text="p12", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p13");
+let lf-u11 = replace(from=lf-u10, text="p13", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p14");
+let lf-u12 = replace(from=lf-u11, text="p14", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p15");
+let lf-u13 = replace(from=lf-u12, text="p15", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p16");
+let lf-u14 = replace(from=lf-u13, text="p16", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p17");
+let lf-u15 = replace(from=lf-u14, text="p17", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p18");
+let lf-u16 = replace(from=lf-u15, text="p18", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p19");
+let lf-u17 = replace(from=lf-u16, text="p19", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p20");
+let lf-u18 = replace(from=lf-u17, text="p20", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p21");
+let lf-u19 = replace(from=lf-u18, text="p21", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p22");
+let lf-u20 = replace(from=lf-u19, text="p22", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p23");
+let lf-u21 = replace(from=lf-u20, text="p23", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p24");
+let lf-u22 = replace(from=lf-u21, text="p24", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p25");
+let lf-u23 = replace(from=lf-u22, text="p25", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p26");
+let lf-u24 = replace(from=lf-u23, text="p26", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p27");
+let lf-u25 = replace(from=lf-u24, text="p27", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p28");
+let lf-u26 = replace(from=lf-u25, text="p28", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p29");
+let lf-u27 = replace(from=lf-u26, text="p29", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p30");
+let lf-u28 = replace(from=lf-u27, text="p30", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p31");
+let lf-u29 = replace(from=lf-u28, text="p31", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p32");
+let lf-u30 = replace(from=lf-u29, text="p32", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="p33");
+let lf-u31 = replace(from=lf-u30, text="p33", pattern="/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="/", output="p34");
+let lf-u32 = replace(from=lf-u31, text="p34", pattern="\A(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/\.\./", replacement="", output="expected");
+let all-lic-file-paths = project(from=lf-u32, columns=["file", "rel", "expected"]);
+let missing-lic-file-raw = antijoin(left=all-lic-file-paths, right=fs-files, left-on=["expected"], right-on=["file_text"]);
+let missing-lic-file-proj = project(from=missing-lic-file-raw, columns=["file", "rel"]);
+let missing-lic-file-f = select file, concat("points `license-file` to missing file `", concat(rel, "`")) as problem from missing-lic-file-proj;
+
+let f1 = union(left=too-many-kw-f, right=bad-kw-f);
+let f2 = union(left=f1, right=too-many-cat-f);
+let f3 = union(left=f2, right=bad-cat-f);
+let f4 = union(left=f3, right=missing-desc-f);
+let f5 = union(left=f4, right=long-desc-f);
+let f6 = union(left=f5, right=nul-desc-f);
+let f7 = union(left=f6, right=bad-links-f);
+let f8 = union(left=f7, right=missing-lic-f);
+let f9 = union(left=f8, right=bad-lic-f);
+let f10 = union(left=f9, right=blank-lic-file-f);
+let f11 = union(left=f10, right=missing-repo-f);
+let f12 = union(left=f11, right=bad-urls-f);
+let f13 = union(left=f12, right=missing-readme-f);
+let findings = union(left=f13, right=missing-lic-file-f);
+emit findings subject "file" key("file", "problem");
+'''
+
+[diagnostic]
+primary = "file"
+message = "`{file}` {problem}"
+help = "Ensure every publishable crate (not `publish = false`) obeys crates.io's manifest rules: at most 5 valid ASCII keywords (`[A-Za-z0-9][A-Za-z0-9_+-]{0,19}`), at most 5 official category slugs, a non-empty NUL-free description (<= 1000 UTF-8 bytes), a valid SPDX `license` expression or existing `license-file`, valid lowercase HTTP(S) `repository`/`homepage`/`documentation` URLs, control-free `links`, and an existing `readme` file when specified."
+
+[given]
+include = ["**"]
+exclude = ["**/tests/fixtures/**", "examples/**"]
+
+[[scenarios]]
+id = "valid-workspace-crates-and-unpublishable-crate-pass"
+scenario = "Publishable crates with valid direct/workspace metadata, Cargo keywords (`3d`, `c++`), official categories, IPv4-embedded IPv6 URLs, legacy `/` and deep nested SPDX, duplicate `//` and 9-level `../` paths, custom README filenames, and inherited `publish = false` pass."
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/alpha", "crates/beta", "crates/a/b/c/d/e/f/g/h/i", "crates/private", "crates/inh-private", "crates/alt-reg"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT/Apache-2.0"
+repository = "https://example.invalid/demo"
+homepage = "https://[2001:db8::1]:443/home"
+documentation = "https://[::ffff:192.0.2.1]/docs"
+publish = false
+'''
+given.files.'README.md' = '''
+# root readme
+'''
+given.files.'LICENSE' = '''
+MIT
+'''
+given.files.'crates/alpha/Cargo.toml' = '''
+[package]
+name = "demo-alpha"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+description = "Compact alpha library."
+keywords = ["3d", "c++", "a_b-1", "x", "twenty-char-keyword1"]
+categories = ["security", "os::android-apis", "science::quantum-computing", "development-tools", "parsing"]
+readme = "..//../README.md"
+'''
+given.files.'crates/beta/Cargo.toml' = '''
+[package]
+name = "demo-beta"
+version = "0.1.0"
+edition = "2024"
+license = "(((((((((AFL-2.1)))))))))and(AGPL-1.0-only or(Apache-2.0 with LLVM-exception)OR ZPL-2.0)"
+license-file = "../../LICENSE"
+repository = "http://127.0.0.1:8080/demo"
+homepage = "https://a.1-2"
+description = "Standalone beta crate."
+readme = "CRATE_NOTES"
+'''
+given.files.'crates/beta/CRATE_NOTES' = '''
+Custom extensionless README file.
+'''
+given.files.'crates/a/b/c/d/e/f/g/h/i/Cargo.toml' = '''
+[package]
+name = "demo-deep"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0+"
+license-file = "../../../../../../../../../../LICENSE"
+repository = "https://example.invalid/demo"
+description = "9-level nested crate referencing root LICENSE and README."
+readme = "../../../../../../../../../../README.md"
+'''
+given.files.'crates/private/Cargo.toml' = '''
+[package]
+name = "demo-private"
+version = "0.1.0"
+edition = "2024"
+publish = false
+keywords = ["one", "two", "three", "four", "five", "six", "bad keyword!"]
+categories = ["a", "b", "c", "d", "e", "f"]
+readme = "DOES_NOT_EXIST.md"
+'''
+given.files.'crates/inh-private/Cargo.toml' = '''
+[package]
+name = "demo-inh-private"
+version = "0.1.0"
+edition = "2024"
+publish.workspace = true
+keywords = ["one", "two", "three", "four", "five", "six"]
+'''
+given.files.'crates/alt-reg/Cargo.toml' = '''
+[package]
+name = "demo-alt-reg"
+version = "0.1.0"
+edition = "2024"
+publish = ["private"]
+keywords = ["one", "two", "three", "four", "five", "six"]
+'''
+
+[[scenarios]]
+id = "too-many-keywords-and-invalid-keywords-rejected"
+scenario = "A 6th keyword, a 21-character keyword, leading punctuation, trailing newline, and non-ASCII/space keywords are rejected."
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/bad-kw"]
+resolver = "3"
+
+[workspace.package]
+license = "MIT"
+repository = "https://example.invalid/demo"
+'''
+given.files.'crates/bad-kw/Cargo.toml' = '''
+[package]
+name = "demo-bad-kw"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+repository.workspace = true
+description = "Crate with bad keywords."
+keywords = ["ok", "-lead", "has space", "twenty-one-chars-long", "non_ascii_é", "valid\n"]
+'''
+then.findings = [
+  { path = "crates/bad-kw/Cargo.toml" },
+  { path = "crates/bad-kw/Cargo.toml" },
+  { path = "crates/bad-kw/Cargo.toml" },
+  { path = "crates/bad-kw/Cargo.toml" },
+  { path = "crates/bad-kw/Cargo.toml" },
+  { path = "crates/bad-kw/Cargo.toml" },
+]
+
+[[scenarios]]
+id = "description-utf8-byte-boundary-and-nul-enforced"
+scenario = "500 two-byte characters (1000 UTF-8 bytes) pass, while 501 two-byte characters (1002 UTF-8 bytes), NUL bytes in description, NUL bytes in URLs, and NUL bytes in links are rejected."
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/ok-desc", "crates/long-desc", "crates/nul-desc"]
+resolver = "3"
+
+[workspace.package]
+license = "MIT"
+repository = "https://example.invalid/demo"
+'''
+given.files.'crates/ok-desc/Cargo.toml' = '''
+[package]
+name = "demo-ok-desc"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+repository.workspace = true
+description = "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+'''
+given.files.'crates/long-desc/Cargo.toml' = '''
+[package]
+name = "demo-long-desc"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+repository.workspace = true
+description = "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+'''
+given.files.'crates/nul-desc/Cargo.toml' = '''
+[package]
+name = "demo-nul-desc"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+repository = "https://example.com/a\u0000b"
+links = "bad\u0000link"
+description = "bad\u0000desc"
+'''
+then.findings = [
+  { path = "crates/long-desc/Cargo.toml" },
+  { path = "crates/nul-desc/Cargo.toml" },
+  { path = "crates/nul-desc/Cargo.toml" },
+  { path = "crates/nul-desc/Cargo.toml" },
+]
+
+[[scenarios]]
+id = "invalid-urls-spdx-blank-license-and-unknown-category-rejected"
+scenario = "Blank/uppercase/bare-0x/malformed-IPv6/zone-ID URLs, blank `license` alongside `license-file`, invalid SPDX (`GPL-3.0++`, `GPL-3.0-only+`, `Rust-exception`, `L`), and unknown category slugs are rejected."
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/bad-url-1", "crates/bad-url-2", "crates/bad-url-3", "crates/bad-url-4", "crates/bad-url-5", "crates/bad-url-6", "crates/bad-spdx-1", "crates/bad-spdx-2", "crates/bad-spdx-3", "crates/bad-spdx-4", "crates/bad-spdx-5", "crates/blank-lic"]
+resolver = "3"
+'''
+given.files.'crates/blank-lic/LICENSE' = '''
+MIT
+'''
+given.files.'crates/bad-url-1/Cargo.toml' = '''
+[package]
+name = "demo-bad-url-1"
+version = "0.1.0"
+edition = "2024"
+description = "Bad IPv4, ftp scheme, and bare doc URL."
+repository = "https://999.999.999.999/repo"
+homepage = "ftp://example.com"
+documentation = "invalid-url"
+license = "MIT"
+'''
+given.files.'crates/bad-url-2/Cargo.toml' = '''
+[package]
+name = "demo-bad-url-2"
+version = "0.1.0"
+edition = "2024"
+description = "Blank homepage/documentation and uppercase scheme."
+repository = "HTTPS://example.com/repo"
+homepage = " "
+documentation = ""
+license = "MIT"
+'''
+given.files.'crates/bad-url-3/Cargo.toml' = '''
+[package]
+name = "demo-bad-url-3"
+version = "0.1.0"
+edition = "2024"
+description = "Hex final label, invalid IPv6 brackets, and unknown category slug."
+repository = "https://example.0xff/repo"
+homepage = "https://[abc]/"
+categories = ["bar"]
+license = "MIT"
+'''
+given.files.'crates/bad-url-4/Cargo.toml' = '''
+[package]
+name = "demo-bad-url-4"
+version = "0.1.0"
+edition = "2024"
+description = "Bare 0x TLD, malformed 3-group IPv6, and IPv6 zone ID."
+repository = "https://example.0x/"
+homepage = "https://[1:2:3]/"
+documentation = "https://[fe80::1%25eth0]/"
+license = "MIT"
+'''
+given.files.'crates/bad-url-5/Cargo.toml' = '''
+[package]
+name = "demo-bad-url-5"
+version = "0.1.0"
+edition = "2024"
+description = "Punycode and non-ASCII hostnames rejected consistently across both gates."
+repository = "http://a.b.c.xn--pokxncvks"
+homepage = "http://xn--lsa.example"
+documentation = "https://foo。999/"
+license = "MIT"
+'''
+given.files.'crates/bad-url-6/Cargo.toml' = '''
+[package]
+name = "demo-bad-url-6"
+version = "0.1.0"
+edition = "2024"
+description = "Kelvin sign, 64-char label, and 255-char aggregate hostname rejected across both gates."
+repository = "https://K.example"
+homepage = "https://a.1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+documentation = "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+license = "MIT"
+'''
+given.files.'crates/bad-spdx-1/Cargo.toml' = '''
+[package]
+name = "demo-bad-spdx-1"
+version = "0.1.0"
+edition = "2024"
+description = "Sentinel spoof L and missing license file."
+repository = "https://example.invalid/demo"
+license = "MIT OR L"
+license-file = "NO_SUCH_LICENSE"
+'''
+given.files.'crates/bad-spdx-2/Cargo.toml' = '''
+[package]
+name = "demo-bad-spdx-2"
+version = "0.1.0"
+edition = "2024"
+description = "Double plus suffix."
+repository = "https://example.invalid/demo"
+license = "GPL-3.0++"
+'''
+given.files.'crates/bad-spdx-3/Cargo.toml' = '''
+[package]
+name = "demo-bad-spdx-3"
+version = "0.1.0"
+edition = "2024"
+description = "Nonexistent exception ID."
+repository = "https://example.invalid/demo"
+license = "MIT WITH Rust-exception"
+'''
+given.files.'crates/bad-spdx-4/Cargo.toml' = '''
+[package]
+name = "demo-bad-spdx-4"
+version = "0.1.0"
+edition = "2024"
+description = "Mixed-case SPDX operator and punycode homepage."
+repository = "https://example.invalid/demo"
+homepage = "https://xn--bcher-kva.example/repo"
+license = "MIT Or Apache-2.0"
+'''
+given.files.'crates/bad-spdx-5/Cargo.toml' = '''
+[package]
+name = "demo-bad-spdx-5"
+version = "0.1.0"
+edition = "2024"
+description = "Glued SPDX tokens without boundary."
+repository = "https://example.invalid/demo"
+license = "MITorApache-2.0"
+'''
+given.files.'crates/blank-lic/Cargo.toml' = '''
+[package]
+name = "demo-blank-lic"
+version = "0.1.0"
+edition = "2024"
+description = "Blank license alongside existing license-file must still fail."
+repository = "https://example.invalid/demo"
+license = " "
+license-file = "LICENSE"
+'''
+then.findings = [
+  { path = "crates/bad-url-1/Cargo.toml" },
+  { path = "crates/bad-url-1/Cargo.toml" },
+  { path = "crates/bad-url-1/Cargo.toml" },
+  { path = "crates/bad-url-2/Cargo.toml" },
+  { path = "crates/bad-url-2/Cargo.toml" },
+  { path = "crates/bad-url-2/Cargo.toml" },
+  { path = "crates/bad-url-3/Cargo.toml" },
+  { path = "crates/bad-url-3/Cargo.toml" },
+  { path = "crates/bad-url-3/Cargo.toml" },
+  { path = "crates/bad-url-4/Cargo.toml" },
+  { path = "crates/bad-url-4/Cargo.toml" },
+  { path = "crates/bad-url-4/Cargo.toml" },
+  { path = "crates/bad-url-5/Cargo.toml" },
+  { path = "crates/bad-url-5/Cargo.toml" },
+  { path = "crates/bad-url-5/Cargo.toml" },
+  { path = "crates/bad-url-6/Cargo.toml" },
+  { path = "crates/bad-url-6/Cargo.toml" },
+  { path = "crates/bad-url-6/Cargo.toml" },
+  { path = "crates/bad-spdx-1/Cargo.toml" },
+  { path = "crates/bad-spdx-1/Cargo.toml" },
+  { path = "crates/bad-spdx-2/Cargo.toml" },
+  { path = "crates/bad-spdx-3/Cargo.toml" },
+  { path = "crates/bad-spdx-4/Cargo.toml" },
+  { path = "crates/bad-spdx-4/Cargo.toml" },
+  { path = "crates/bad-spdx-5/Cargo.toml" },
+  { path = "crates/blank-lic/Cargo.toml" },
+]
+
+[[scenarios]]
+id = "too-many-categories-missing-fields-and-missing-readme-rejected"
+scenario = "A 6th category, missing description/license/repository, and a missing readme file are all rejected."
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/broken"]
+resolver = "3"
+'''
+given.files.'crates/broken/Cargo.toml' = '''
+[package]
+name = "demo-broken"
+version = "0.1.0"
+edition = "2024"
+categories = ["parsing", "development-tools", "compilers", "algorithms", "text-processing", "wasm"]
+readme = "MISSING.md"
+'''
+then.findings = [
+  { path = "crates/broken/Cargo.toml" },
+  { path = "crates/broken/Cargo.toml" },
+  { path = "crates/broken/Cargo.toml" },
+  { path = "crates/broken/Cargo.toml" },
+  { path = "crates/broken/Cargo.toml" },
+]
+
+[[scenarios]]
+id = "publish-empty-array-skipped-and-standalone-checked"
+scenario = "A crate with `publish = []` is skipped, while a standalone root crate without `[workspace]` is checked."
+given.files.'Cargo.toml' = '''
+[package]
+name = "demo-standalone"
+version = "0.1.0"
+edition = "2024"
+description = "Standalone root crate."
+license = "MIT"
+repository = "https://example.invalid/demo"
+keywords = ["one", "two", "three", "four", "five", "six"]
+'''
+then.findings = [
+  { path = "Cargo.toml" },
+]

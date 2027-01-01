@@ -9,6 +9,7 @@ path = "tastemaker"
 [packages."idiomatic.arch".rules]
 bounded-buffer-clear = "0.1.0"
 bounded-buffer-truncate-or-retain = "0.1.0"
+crate-publish-metadata = "0.1.0"
 global-tool-dependencies = "0.1.1"
 max-private-call-depth = "0.1.0"
 no-allocating-case-fold = "0.1.0"
@@ -52,7 +53,7 @@ no-worklist-calling-worklist = "0.1.0"
 tools-depend-on-sdk-only = "0.1.0"
 
 [packages."idiomatic.arch".specs]
-global-instrumentation = "0.1.1"
+global-instrumentation = "0.1.2"
 module-simplicity = "0.1.0"
 profiler-tool = "0.1.0"
 replay-runner = "0.2.6"

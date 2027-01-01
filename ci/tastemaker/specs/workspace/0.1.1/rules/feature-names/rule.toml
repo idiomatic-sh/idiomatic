@@ -1,0 +1,49 @@
+description = "Name each feature for the capability it provides."
+why = "Schedules select features and main dispatches them."
+
+query = '''
+let roles = capture(from="filesystem.file", path="path", pattern="src/ci/{layer}/{feature}/{*rest}", captures=["layer", "feature", "rest"]);
+let reserved = select path, feature from roles where
+    matches(feature, "(?i)(^|_)(check|nightly|main|asymptote|kani|betterleaks|cargo|nextest|dylint|hack|tastemaker|github|pytest|clippy|commitizen|dhat|git|tm|uv|ruff|pypi|npm|rustup|sccache|zizmor)(_|$)") and feature != "model_check"
+    or matches(rest, "(?i)^(outbound|application|inbound/use_cases|domain)/([^/]*_)?(check|nightly|asymptote|kani|betterleaks|cargo|nextest|dylint|hack|tastemaker|github|pytest|clippy|commitizen|dhat|git|tm|uv|ruff|pypi|npm|rustup|sccache|zizmor)(_|/|[.])");
+emit reserved subject "path" key("path");
+'''
+
+[diagnostic]
+primary = "path"
+message = "`{feature}` contains a role named after a schedule, dispatcher or tool."
+help = "Rename the feature after its capability, such as unit_test."
+
+[given]
+include = ["src/ci/core/**/*.py", "src/ci/cli/**/*.py"]
+
+[[scenarios]]
+id = "reserved"
+scenario = "Schedule and dispatcher names cannot identify features."
+given.files."src/ci/core/check/__init__.py" = ""
+given.files."src/ci/cli/nightly/__init__.py" = ""
+given.files."src/ci/core/cargo_tests/__init__.py" = ""
+given.files."src/ci/cli/main/__init__.py" = ""
+then.findings = [
+  { path = "src/ci/core/check/__init__.py" },
+  { path = "src/ci/cli/nightly/__init__.py" },
+  { path = "src/ci/core/cargo_tests/__init__.py" },
+  { path = "src/ci/cli/main/__init__.py" },
+]
+
+[[scenarios]]
+id = "capability"
+scenario = "The core and command can share a capability name."
+given.files."src/ci/core/release/__init__.py" = ""
+given.files."src/ci/cli/unit_test/__init__.py" = ""
+
+[[scenarios]]
+id = "roles"
+scenario = "Tool names belong only below adapters."
+given.files."src/ci/core/lint_code/outbound/cargo/interface.py" = ""
+given.files."src/ci/core/lint_code/application/nightly/service.py" = ""
+given.files."src/ci/core/model_check/outbound/proofs/adapters/kani/adapter.py" = ""
+then.findings = [
+  { path = "src/ci/core/lint_code/outbound/cargo/interface.py" },
+  { path = "src/ci/core/lint_code/application/nightly/service.py" },
+]

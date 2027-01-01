@@ -1,0 +1,47 @@
+description = "Construct feature adapters only in the implementing adapter factory."
+why = "Use cases and services receive selected capabilities from the caller."
+
+query = '''
+let named = select occurrence as id, file, span from "static-call" where ends_with(target, "Adapter");
+let aliases = select id from "qualified-name" where ends_with(path, "Adapter");
+let callees = select e.parent as id from "semantic-child" as e join aliases as a on e.child = a.id where e.field = "func";
+let imported = select c.occurrence as id, c.file as file, c.span as span from "static-call" as c join callees as a on c.occurrence = a.id;
+let constructors = union(left=named, right=imported);
+let roots = select * from constructors where matches(file, "^src/ci/(kernel|core/[^/]+/outbound)/[^/]+/adapters/[^/]+/factory[.]py$");
+let forbidden = antijoin(left=constructors, right=roots, left-on=["id"], right-on=["id"]);
+emit forbidden subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "Adapter constructed outside the adapter factory."
+help = "Inject the outbound port and build the adapter in adapters/<tool>/factory.py."
+
+[given]
+include = ["src/ci/**/*.py"]
+
+[[scenarios]]
+id = "roots"
+scenario = "Only the implementing factories construct adapters."
+given.files."src/ci/kernel/repository/adapters/local/factory.py" = "adapter.LocalAdapter()"
+given.files."src/ci/core/unit_test/outbound/unit_test/adapters/local/factory.py" = "return_value = LocalAdapter()"
+
+[[scenarios]]
+id = "construction"
+scenario = "Neither a renamed constructor nor a local factory name grants permission to choose a tool."
+given.files."src/ci/core/unit_test/application/unit_test/service.py" = "from ci.core.unit_test.outbound.secrets.adapters.local.adapter import LocalAdapter as Tool\nTool()"
+given.files."src/ci/core/unit_test/inbound/use_cases/factory/use_case.py" = "adapter.LocalAdapter()"
+given.files."src/ci/core/unit_test/outbound/secrets/adapters/local/adapter.py" = "LocalAdapter()"
+given.files."src/ci/cli/unit_test/command.py" = "LocalAdapter()"
+given.files."src/ci/core/unit_test/application/unit_test/service_test.py" = "LocalAdapter()"
+given.files."src/ci/cli/unit_test/composition.py" = "LocalAdapter()"
+given.files."src/ci/kernel/diff/factory.py" = "GitAdapter()"
+then.findings = [
+  { path = "src/ci/cli/unit_test/composition.py", line = 1 },
+  { path = "src/ci/kernel/diff/factory.py", line = 1 },
+  { path = "src/ci/cli/unit_test/command.py", line = 1 },
+  { path = "src/ci/core/unit_test/application/unit_test/service_test.py", line = 1 },
+  { path = "src/ci/core/unit_test/application/unit_test/service.py", line = 2 },
+  { path = "src/ci/core/unit_test/inbound/use_cases/factory/use_case.py", line = 1 },
+  { path = "src/ci/core/unit_test/outbound/secrets/adapters/local/adapter.py", line = 1 },
+]

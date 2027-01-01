@@ -86,6 +86,18 @@ def test_sdk_ships_without_a_binary_or_platforms(tmp_path, monkeypatch) -> None:
     assert product.package == "demo-sdk" and product.publishable
     assert product.command is None and product.targets == ()
 
+    private_only = {"packages": [dict(package("demo-sdk", [("demo", "lib")], ["private"]), manifest_path=str(sdk))]}
+    monkeypatch.setattr(
+        subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0, json.dumps(private_only), "")
+    )
+    assert not manifest.read("demo").publishable
+
+    explicit = {"packages": [dict(package("demo-sdk", [("demo", "lib")], ["crates-io"]), manifest_path=str(sdk))]}
+    monkeypatch.setattr(
+        subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0, json.dumps(explicit), "")
+    )
+    assert manifest.read("demo").publishable
+
 
 @pytest.mark.parametrize("exists", [False, True])
 def test_missing_cli_platforms_cannot_inherit_another_products_targets(tmp_path, monkeypatch, exists) -> None:

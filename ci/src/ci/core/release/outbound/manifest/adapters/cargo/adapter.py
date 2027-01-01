@@ -6,6 +6,7 @@ import json
 import subprocess
 from pathlib import Path
 
+from ci.core.release.domain.publish.service import publishable_to_registry
 from ci.core.release.domain.publish.types import Product
 from ci.core.release.outbound.manifest.interface import ManifestOutboundPort as Manifest
 from ci.kernel.products.domain.types import STANDALONE_CRATES, manifest_directory
@@ -87,8 +88,7 @@ class CargoAdapter(Manifest):
             version=package["version"],
             license=package["license"],
             repository=package["repository"],
-            # Cargo's metadata says `publish: []` for `publish = false`.
-            publishable=package["publish"] != [],
+            publishable=publishable_to_registry(package.get("publish"), "crates-io"),
             command=command,
             targets=tuple(sorted(targets)),
             reports_providers=command == "tm",

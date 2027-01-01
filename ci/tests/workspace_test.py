@@ -168,5 +168,5 @@ def test_shipped_ci_lock_upgrades_to_the_current_workflow_contract(tmp_path: Pat
     for definition in ("specs/ci", "templates/tastemaker-lock"):
         shutil.copytree(shared / definition, tmp_path / "tastemaker" / definition)
     shutil.copy(shared / "package.toml", tmp_path / "tastemaker")
-    subprocess.run(["tm", "update", "ci"], cwd=workspace, check=True)
+    subprocess.run(["tm", "update"], cwd=workspace, check=True)
     assert (workspace / "tastemaker.lock").read_bytes() == (ci / "tastemaker.lock").read_bytes()

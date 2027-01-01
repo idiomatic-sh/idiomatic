@@ -1,0 +1,284 @@
+description = "Keep feature jobs, reusable services, domain rules and outbound contracts independent of concrete tools."
+why = "Use cases consume interfaces. Only the edge selects concrete implementations for a feature."
+
+query = '''
+let imports = select file, span, target from "static-import" where not glob_any(file, "**/*_test.py");
+let inner = select * from imports where matches(file, "/(domain|application|inbound)/|/(outbound/([^/]+/)?|kernel/[^/]+/)(interface|types|errors)[.]py$");
+let pure = select * from inner where matches(target, "^(__future__|abc|collections|dataclasses|datetime|decimal|enum|functools|itertools|math|operator|re|typing|types)([.]|$)")
+    or matches(target, "^([.]+|ci[.](core|kernel)[.][^.]+[.])domain([.]|$)")
+    or (matches(file, "/(domain|application|inbound)/") and matches(target, "^[.][^.]"))
+    or (matches(file, "/(application|inbound)/") and matches(target, "^(ci[.]core[.][^.]+[.]|[.]+)application([.]|$)"))
+    or (matches(file, "^src/ci/core/[^/]+/(application|inbound)/[^/]+/") and matches(target, "^[.][.][^.]"))
+    or (matches(file, "/inbound/") and matches(target, "^(ci[.]core[.][^.]+[.]|[.]+)inbound([.]|$)"))
+    or matches(target, "^ci[.]kernel[.]products[.]domain[.]types([.]|$)")
+    or matches(target, "^pathlib[.]Path$")
+    or matches(target, "^[.](interface|types|errors)([.]|$)");
+let contracts = select * from inner where
+    (matches(file, "/(application|inbound|outbound)/") and matches(target, "^(ci[.]|[.]+)kernel[.][^.]+[.](interface|types|errors)([.]|$)"))
+    or (matches(file, "/(application|inbound)/") and matches(target, "^(ci[.]core[.][^.]+[.]|[.]+)outbound[.][^.]+[.](interface|types|errors)([.]|$)"))
+    or (matches(file, "/kernel/[^/]+/(interface|types|errors)[.]py$") and matches(target, "^ci[.]kernel[.][^.]+[.](interface|types|errors)([.]|$)"));
+let allowed = union(left=pure, right=contracts);
+let violations = antijoin(left=inner, right=allowed, left-on=["file", "span"], right-on=["file", "span"]);
+
+let commands = select * from imports where ends_with(file, "/command.py")
+    and matches(target, "^([.]|ci[.]|src[.]ci[.])");
+let edges = select * from commands where matches(target, "^([.]|ci[.]cli[.][^.]+[.])composition([.]|$)|^ci[.]core[.][^.]+[.](inbound|domain)([.]|$)");
+let bypasses = antijoin(left=commands, right=edges, left-on=["file", "span"], right-on=["file", "span"]);
+let protected = select * from imports where matches(file, "/(domain|application|inbound)/|/(command|interface|types|errors)[.]py$|^src/ci/core/([^/]+/)?(outbound/([^/]+/)?)?__init__[.]py$");
+let wiring = select * from protected where matches(target, "(^|[.])(factory|adapters?|fixtures|[A-Za-z0-9_]*Adapter)([.]|$)")
+    or (matches(file, "/domain/") and matches(target, "(^|[.])(inbound|application|outbound)([.]|$)"))
+    or (matches(file, "/application/") and matches(target, "(^|[.])inbound([.]|$)"))
+    or (starts_with(file, "src/ci/core/") and matches(target, "(^|[.])(composition|command)([.]|$)"));
+let candidates = select * from imports where
+    (matches(file, "^src/ci/core/[^/]+/outbound/") and matches(target, "(^|[.])(application|inbound)([.]|$)"))
+    or (matches(file, "^src/ci/cli/([^/]+/)?__init__[.]py$") and matches(target, "^([.]|ci[.])"))
+    or (matches(file, "^src/ci/kernel/[^/]+/__init__[.]py$") and matches(target, "(^|[.])(adapters?|fixtures|[A-Za-z0-9_]*Adapter)([.]|$)"))
+    or (matches(file, "/composition[.]py$") and matches(target, "(^|[.])(adapters|fixtures|[A-Za-z0-9_]*Adapter)([.]|$)"));
+let factories = select * from candidates where matches(file, "/composition[.]py$") and matches(target, "[.]adapters[.][^.]+[.]factory([.]new)?$");
+let exports = antijoin(left=candidates, right=factories, left-on=["file", "span"], right-on=["file", "span"]);
+let hidden = union(left=exports, right=wiring);
+let other = union(left=bypasses, right=hidden);
+let forbidden = union(left=violations, right=other);
+emit forbidden subject "file" key("span", "target");
+'''
+
+[diagnostic]
+primary = "span"
+message = "Import of `{target}` bypasses the hexagonal boundary."
+help = "Keep domain pure. Let inbound call application services, use outbound contracts in both, and select adapters in composition or a port factory."
+
+[given]
+include = ["src/ci/**/*.py"]
+
+[[scenarios]]
+id = "ports"
+scenario = "Inbound consumes domain and ports. Composition selects the feature adapter and kernel factory."
+given.files."src/ci/core/unit_test/domain/__init__.py" = "from dataclasses import dataclass"
+given.files."src/ci/core/unit_test/inbound/__init__.py" = """
+from ..domain import Request
+from ci.core.unit_test.outbound.repo.interface import RepoOutboundPort
+from ci.kernel.diff.interface import DiffOutboundPort
+"""
+given.files."src/ci/core/unit_test/outbound/repo/interface.py" = """
+from typing import Protocol
+from ci.core.unit_test.domain import Request
+from ci.kernel.diff.domain.types import ChangedPath
+"""
+given.files."src/ci/cli/unit_test/command.py" = """
+from . import composition
+from ci.core.unit_test.inbound import RunUseCase
+"""
+given.files."src/ci/cli/unit_test/composition.py" = """
+from ci.kernel.diff.adapters.git import factory
+from ci.core.unit_test.outbound.repo.adapters.local import factory
+"""
+given.files."src/ci/kernel/diff/__init__.py" = "from .interface import DiffOutboundPort"
+
+[[scenarios]]
+id = "kernel-reexports"
+scenario = "Kernel packages cannot expose concrete providers to composition."
+given.files."src/ci/kernel/diff/__init__.py" = """
+from .adapter import GitAdapter
+from .fixtures import fake
+from .factory import GitAdapter as Provider
+"""
+given.files."src/ci/cli/unit_test/composition.py" = "from ci.kernel.diff import GitAdapter"
+then.findings = [
+  { path = "src/ci/kernel/diff/__init__.py", line = 1 },
+  { path = "src/ci/kernel/diff/__init__.py", line = 2 },
+  { path = "src/ci/kernel/diff/__init__.py", line = 3 },
+  { path = "src/ci/cli/unit_test/composition.py", line = 1 },
+]
+
+[[scenarios]]
+id = "pure-domain"
+scenario = "Domain cannot call a use case, a driven port, the command line or a process."
+given.files."src/ci/core/publish/domain/__init__.py" = """
+from .. import inbound
+from ci.core.publish import outbound
+from ci.cli.publish import command
+import subprocess as process
+"""
+given.files."src/ci/kernel/diff/domain/types.py" = "from ..adapters.git import adapter"
+then.findings = [
+  { path = "src/ci/core/publish/domain/__init__.py", line = 1 },
+  { path = "src/ci/core/publish/domain/__init__.py", line = 2 },
+  { path = "src/ci/core/publish/domain/__init__.py", line = 3 },
+  { path = "src/ci/core/publish/domain/__init__.py", line = 4 },
+  { path = "src/ci/kernel/diff/domain/types.py", line = 1 },
+]
+
+[[scenarios]]
+id = "no-concrete-ports"
+scenario = "Both kinds of port stay independent of the implementations and the CLI."
+given.files."src/ci/core/unit_test/inbound/__init__.py" = """
+import ci.core.unit_test.outbound.repo.adapters.git.adapter as git
+from ci.cli.unit_test import composition
+from ..outbound.repo import factory
+"""
+given.files."src/ci/core/unit_test/outbound/repo/interface.py" = """
+from ...inbound import run
+from .adapters import git
+from ci.cli.unit_test import command
+"""
+given.files."src/ci/kernel/diff/interface.py" = "from .adapters import git"
+then.findings = [
+  { path = "src/ci/core/unit_test/inbound/__init__.py", line = 1 },
+  { path = "src/ci/core/unit_test/inbound/__init__.py", line = 2 },
+  { path = "src/ci/core/unit_test/inbound/__init__.py", line = 3 },
+  { path = "src/ci/core/unit_test/outbound/repo/interface.py", line = 1 },
+  { path = "src/ci/core/unit_test/outbound/repo/interface.py", line = 2 },
+  { path = "src/ci/core/unit_test/outbound/repo/interface.py", line = 3 },
+  { path = "src/ci/kernel/diff/interface.py", line = 1 },
+]
+
+[[scenarios]]
+id = "edge-wiring"
+scenario = "The command cannot wire adapters or factories. Composition uses the library factory."
+given.files."src/ci/cli/fuzz/command.py" = """
+from ci.kernel.diff.adapters.git import adapter
+from ci.core.fuzz.outbound.repo import adapters
+from ci.kernel.diff.adapters.git import factory
+"""
+given.files."src/ci/core/fuzz/outbound/__init__.py" = "from .repo.adapters import git"
+given.files."src/ci/cli/fuzz/composition.py" = "from ci.kernel.diff.adapters.git.adapter import GitAdapter"
+then.findings = [
+  { path = "src/ci/cli/fuzz/command.py", line = 1 },
+  { path = "src/ci/cli/fuzz/command.py", line = 2 },
+  { path = "src/ci/cli/fuzz/command.py", line = 3 },
+  { path = "src/ci/cli/fuzz/composition.py", line = 1 },
+  { path = "src/ci/core/fuzz/outbound/__init__.py", line = 1 },
+]
+
+[[scenarios]]
+id = "local-roles"
+scenario = "Policies and runners can use siblings. Inbound consumes the full port vocabulary."
+given.files."src/ci/core/unit_test/domain/__init__.py" = "from .planning.types import Rule"
+given.files."src/ci/core/unit_test/inbound/__init__.py" = """
+from .fuzz.use_case import RunUseCase
+from ..outbound.repo.types import Result
+from ci.core.unit_test.outbound.repo.errors import RepoError
+"""
+given.files."src/ci/core/unit_test/outbound/repo/adapters/git/factory.py" = "from .adapter import GitAdapter"
+given.files."src/ci/core/unit_test/outbound/repo/adapters/git/adapter_test.py" = """
+from ... import factory
+from ...fixtures.contract import assert_contract
+"""
+given.files."src/ci/core/unit_test/inbound/use_cases/fuzz/use_case_test.py" = "from ..outbound.repo.fixtures import fake"
+
+[[scenarios]]
+id = "passive-contracts"
+scenario = "Data and errors cannot select implementations or depend on I/O."
+given.files."src/ci/kernel/diff/types.py" = """
+import subprocess
+from .adapters.git import adapter
+"""
+given.files."src/ci/kernel/diff/errors.py" = "from . import factory"
+given.files."src/ci/core/unit_test/outbound/repo/errors.py" = "import os"
+then.findings = [
+  { path = "src/ci/kernel/diff/types.py", line = 1 },
+  { path = "src/ci/kernel/diff/types.py", line = 2 },
+  { path = "src/ci/kernel/diff/errors.py", line = 1 },
+  { path = "src/ci/core/unit_test/outbound/repo/errors.py", line = 1 },
+]
+
+[[scenarios]]
+id = "indirect-wiring"
+scenario = "Local imports and re-exports cannot make the command or inner layers composition roots."
+given.files."src/ci/cli/unit_test/command.py" = """
+import factory
+from .composition import GitAdapter
+from ci.core.unit_test.inbound import factory
+from ci.core.unit_test.domain import adapters
+"""
+given.files."src/ci/core/unit_test/domain/policy.py" = "from .factory import new"
+given.files."src/ci/core/unit_test/inbound/fuzz/use_case.py" = "from .fixtures import fake"
+then.findings = [
+  { path = "src/ci/cli/unit_test/command.py", line = 1 },
+  { path = "src/ci/cli/unit_test/command.py", line = 2 },
+  { path = "src/ci/cli/unit_test/command.py", line = 3 },
+  { path = "src/ci/cli/unit_test/command.py", line = 4 },
+  { path = "src/ci/core/unit_test/domain/policy.py", line = 1 },
+  { path = "src/ci/core/unit_test/inbound/fuzz/use_case.py", line = 1 },
+]
+
+[[scenarios]]
+id = "application-services"
+scenario = "Jobs share services. Services combine domain values, sibling operations and the full outbound vocabulary."
+given.files."src/ci/core/unit_test/application/lint_architecture/service.py" = """
+from ...domain import Plan
+from ci.core.unit_test.domain.verdict import Verdict
+from ...outbound.lint_architecture.interface import LintArchitectureOutboundPort
+from ci.core.unit_test.outbound.secrets import types
+from ...outbound.secrets.errors import SecretsError
+from ..report import service
+from ci.core.unit_test.application.unit_test import service
+"""
+given.files."src/ci/core/unit_test/inbound/use_cases/unit_test/use_case.py" = """
+from ...application.lint_architecture import service
+from ci.core.unit_test.application.unit_test import service
+from ci.core.unit_test.inbound import changes
+"""
+
+[[scenarios]]
+id = "application-boundary"
+scenario = "Services cannot call jobs, use private port modules or select tools even through aliases and re-exports."
+given.files."src/ci/core/unit_test/application/unit_test/service.py" = """
+from ci.core.unit_test.inbound import crate
+from ... import inbound
+from ...outbound.unit_test.adapters.local.adapter import LocalAdapter as Tool
+from ci.core.unit_test.outbound.unit_test import factory
+from ...outbound.unit_test.fixtures import fake
+from ...outbound.unit_test.interface import LocalAdapter as Provider
+from . import composition
+from .command import run
+from .factory import new
+from .fixtures import sample
+from .adapters import local
+from ...outbound.unit_test import private
+"""
+then.findings = [
+  { path = "src/ci/core/unit_test/application/unit_test/service.py", line = 1 },
+  { path = "src/ci/core/unit_test/application/unit_test/service.py", line = 2 },
+  { path = "src/ci/core/unit_test/application/unit_test/service.py", line = 3 },
+  { path = "src/ci/core/unit_test/application/unit_test/service.py", line = 4 },
+  { path = "src/ci/core/unit_test/application/unit_test/service.py", line = 5 },
+  { path = "src/ci/core/unit_test/application/unit_test/service.py", line = 6 },
+  { path = "src/ci/core/unit_test/application/unit_test/service.py", line = 7 },
+  { path = "src/ci/core/unit_test/application/unit_test/service.py", line = 8 },
+  { path = "src/ci/core/unit_test/application/unit_test/service.py", line = 9 },
+  { path = "src/ci/core/unit_test/application/unit_test/service.py", line = 10 },
+  { path = "src/ci/core/unit_test/application/unit_test/service.py", line = 11 },
+  { path = "src/ci/core/unit_test/application/unit_test/service.py", line = 12 },
+]
+
+[[scenarios]]
+id = "application-direction"
+scenario = "Domain and outbound contracts stay independent of services. Jobs cannot obtain adapters through a service."
+given.files."src/ci/core/unit_test/domain/plan/service.py" = """
+from ..application.lint_architecture import service
+import ci.core.unit_test.application.unit_test.service as run
+from . import application
+"""
+given.files."src/ci/core/unit_test/outbound/unit_test/interface.py" = "from ...application.unit_test import service"
+given.files."src/ci/core/unit_test/inbound/use_cases/unit_test/use_case.py" = "from ...application.unit_test.service import LocalAdapter"
+then.findings = [
+  { path = "src/ci/core/unit_test/domain/plan/service.py", line = 1 },
+  { path = "src/ci/core/unit_test/domain/plan/service.py", line = 2 },
+  { path = "src/ci/core/unit_test/domain/plan/service.py", line = 3 },
+  { path = "src/ci/core/unit_test/outbound/unit_test/interface.py", line = 1 },
+  { path = "src/ci/core/unit_test/inbound/use_cases/unit_test/use_case.py", line = 1 },
+]
+
+[[scenarios]]
+id = "driven-port"
+scenario = "The port package cannot re-export tools and a tool cannot invoke the service that drives it."
+given.files."src/ci/core/unit_test/outbound/secrets/__init__.py" = "from .adapters.local.adapter import LocalAdapter as Provider"
+given.files."src/ci/core/unit_test/outbound/secrets/adapters/local/adapter.py" = """
+from ...interface import SecretsOutboundPort
+from .....application.lint_architecture import service
+"""
+then.findings = [
+  { path = "src/ci/core/unit_test/outbound/secrets/__init__.py", line = 1 },
+  { path = "src/ci/core/unit_test/outbound/secrets/adapters/local/adapter.py", line = 2 },
+]

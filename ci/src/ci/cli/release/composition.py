@@ -30,6 +30,9 @@ from ci.core.release.outbound.publish.adapters.pypi import factory as PypiPublis
 from ci.core.release.outbound.references.adapters.github import (
     factory as DispatchGithubTags,
 )
+from ci.core.release.outbound.registry.adapters.crates_io import (
+    factory as CratesIoRegistry,
+)
 from ci.core.release.outbound.smoke.adapters.npm import factory as NpmSmoke
 from ci.core.release.outbound.smoke.adapters.pypi import factory as PypiSmoke
 from ci.core.release.outbound.tags.adapters.github import factory as TagGithubTags
@@ -52,6 +55,9 @@ if typing.TYPE_CHECKING:
     from ci.core.release.outbound.references.interface import (
         ReferencesOutboundPort as DispatchTags,
     )
+    from ci.core.release.outbound.registry.interface import (
+        RegistryOutboundPort as TagRegistry,
+    )
     from ci.core.release.outbound.tags.interface import TagsOutboundPort as TagTags
     from ci.core.release.outbound.verification.interface import (
         VerificationOutboundPort as Verification,
@@ -68,25 +74,29 @@ ROOT = Path(__file__).resolve().parents[5]
 
 @dataclasses.dataclass(frozen=True)
 class TagParts:
-    """The ports the job is composed from: the products' manifests at a commit, and the repository's tags."""
+    """The ports the job is composed from: manifests, verification, repository tags, and package registry."""
 
     manifest: TagManifest
     verification: Verification
     tags: TagTags
+    registry: TagRegistry
 
 
 def build_tag() -> TagUseCase:
     """The job with its real adapters."""
     return compose_tag(
         TagParts(
-            manifest=GitManifest.new(ROOT), tags=TagGithubTags.new(ROOT), verification=GithubVerification.new(ROOT)
+            manifest=GitManifest.new(ROOT),
+            tags=TagGithubTags.new(ROOT),
+            verification=GithubVerification.new(ROOT),
+            registry=CratesIoRegistry.new(ROOT),
         )
     )
 
 
 def compose_tag(parts: TagParts) -> TagUseCase:
     """The job wired from supplied parts: the seam its intent test fakes every port through."""
-    return tag_case.new(tag_service.new(parts.verification, parts.manifest, parts.tags))
+    return tag_case.new(tag_service.new(parts.verification, parts.manifest, parts.tags, parts.registry))
 
 
 @dataclasses.dataclass(frozen=True)
@@ -125,7 +135,7 @@ def build_publish(dist: Path) -> PublishUseCase:
             manifest=CargoManifest.new(ROOT),
             verification=GithubVerification.new(ROOT),
             registries={
-                "source": Registry(CargoBuild.new(ROOT), None, CargoPublish.new()),
+                "source": Registry(CargoBuild.new(ROOT), None, CargoPublish.new(CratesIoRegistry.new(ROOT))),
                 "launcher": Registry(NpmBuild.new(ROOT, dist), NpmSmoke.new(ROOT), NpmPublish.new()),
                 "wheels": Registry(PypiBuild.new(ROOT, dist), PypiSmoke.new(ROOT), PypiPublish.new()),
                 # The GitHub Release: SHA256SUMS + draft release + upload + publish via `gh`.
