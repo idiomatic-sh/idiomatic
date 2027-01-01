@@ -1,3 +1,9 @@
+# rust-perf 0.1.2
+
+Add `idiomatic.arch/exhaustive-buffer-reset@0.1.0`:
+
+- Require inherent `reset`, `clear`, `reset_all`, `clear_all`, `reset_bounded`, and `clear_bounded` methods on structs that clear reusable buffers to exhaustively clear or reset every direct heap-collection field (`Vec`, `VecDeque`, `String`, `HashMap`, `HashSet`, `FxHashMap`, `FxHashSet`, `BTreeMap`, `BTreeSet`, `BinaryHeap`, `IndexMap`, `IndexSet`, `SmallVec`, `ThinVec`), preventing silent cross-file state leakage when new scratch fields are added.
+
 # rust-perf 0.1.1
 
 Tighten loop and heavy-helper allocation gates:

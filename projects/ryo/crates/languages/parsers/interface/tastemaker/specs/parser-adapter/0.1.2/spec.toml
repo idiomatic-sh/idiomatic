@@ -3,7 +3,7 @@ why = "Every standalone parser crate must obey Ryo's zero-recursion, zero-alloca
 closed = false
 
 specs = [
-  { spec = "idiomatic.arch/rust-perf@0.1.1", include = ["."], description = "Forbid quadratic loops, self-recursion, dynamic dispatch, unbounded clears, and lossy try_from fallbacks in parser production code." },
+  { spec = "idiomatic.arch/rust-perf@0.1.2", include = ["."], description = "Forbid quadratic loops, self-recursion, dynamic dispatch, unbounded clears, incomplete scratch-buffer resets, and lossy try_from fallbacks in parser production code." },
   { spec = "idiomatic.arch/module-simplicity@0.1.0", include = ["."], description = "Enforce flat cohesive parser modules with zero trampoline chains and clean ownership." },
 ]
 
