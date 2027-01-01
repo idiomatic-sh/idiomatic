@@ -125,7 +125,7 @@ pub(super) fn index_or_branch<'b>(
         if let ConstByteConstraint::Found { target, payload } = extract_const_byte_constraint(cond)
         {
             let key = BranchSlotPropKey { branch_idx, target };
-            if scratch.seen_candidates.contains(&target)
+            if FxHashSet::contains(&scratch.seen_candidates, &target)
                 && !scratch.branch_constraints.contains_key(&key)
             {
                 scratch.branch_constraints.extend([(key, payload)]);

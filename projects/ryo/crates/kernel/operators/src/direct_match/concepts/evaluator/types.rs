@@ -2,29 +2,28 @@
 
 use super::constants::INLINE_VALUES_CAP;
 use super::schema::{
-    AuditRequest, AuditSpanHit, BindingSlotPos, CompiledStreamBranch, CompiledStreamCond,
+    AuditRequest, AuditSpanHit, BindingsView, CompiledStreamBranch, CompiledStreamCond,
     ContainEntry, DirCodeKey, DirectFactEntry, DirectiveCommentCursor, DirectiveMarks, EvalFrame,
     EvalInt, EvalReject, EvalSpanKey, ExcludedKey, GovernedHit, GroupSeq, GroupWinTask,
     HitBufferLen, HitKey, InlineStackLen, LineCursor, MarkedRange, MinSegment, OpEntry,
-    PendingStreamSlot, PublishedHit, RuleDirectiveTarget, Scalar, SegmentIndex, SeriesOrderKey,
-    SharedBytes, SliceRange, StartMinEntry, TaggedContainEntry, TaggedInterval, TargetLineKey,
-    TargetOrdinal, WinKey, WindowValue,
+    PendingStreamSlot, PublishedHit, RuleDirectiveTarget, Scalar, SegmentIndex, SharedBytes,
+    SliceRange, StartMinEntry, TaggedContainEntry, TaggedInterval, TargetLineKey, TargetOrdinal,
+    WinKey, WindowValue,
 };
 use crate::compare::schema::{CompiledExtractSpec, EvalCell};
 use crate::direct_match::concepts::program_ir::schema::{
-    AncCountQuery, CompiledPolicy, DirectiveGroups, PartitionKey, SlotAncCount,
+    AncCountQuery, DirectiveGroups, PartitionKey, SlotAncCount,
 };
 use crate::direct_match::concepts::vm_ir::schema::{ClauseId, CompiledRegex, SourceBytes};
 use crate::direct_match::concepts::vm_search::schema::CompiledByteRegex;
 use crate::direct_match::schema::{BoundSlot, CompiledCondition, DirectHit, FileContext};
-use compact_str::CompactString;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::syntax_stream::schema::{RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeList, ScopedDirectiveList};
 use ryo_language::{ByteSpan, Flag, KindBits, Offset, SyntaxProperty};
-use ryo_plan::pattern_plan::types::{BoundPathQuery, MatchValue, PolicyScope, Series};
+use ryo_plan::pattern_plan::types::{BoundPathQuery, MatchValue};
 use ryo_relations::table::types::Count;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 /// Typed reusable owned byte scratch buffer for scalar transforms.
@@ -64,13 +63,33 @@ pub(super) enum WinScalar {
     Bytes(SharedBytes),
 }
 
-/// Borrowed view over either zero-`Rc` inline simple-clause facts or `Rc`-shared expanded-row facts.
+/// Borrowed view over inline simple-clause facts, owned facts, or an `Rc`-shared prefix plus inline tail.
 #[derive(Clone, Copy)]
 pub(super) enum FactView<'a> {
     /// Inline per-hit facts owned by `RowWorkBufs::direct_facts` (zero heap allocation per fact).
     Direct(&'a [DirectFactEntry]),
-    /// Shared facts owned by expanded `FactRow::facts`.
+    /// Contiguous shared facts slice owned by `RowFacts::Owned`.
     Shared(&'a [FactEntry]),
+    /// Shared prefix facts plus one inline appended fact entry (zero heap alloc per witness).
+    Appended {
+        /// Shared prefix facts slice.
+        prefix: &'a [FactEntry],
+        /// Single inline appended fact entry.
+        tail: &'a FactEntry,
+    },
+}
+
+/// Owned or `Rc`-shared fact storage eliminating per-witness `Vec` copies during 1-to-K row expansion.
+pub(super) enum RowFacts {
+    /// Unshared owned facts vector.
+    Owned(Vec<FactEntry>),
+    /// Shared prefix facts (`Rc<[FactEntry]>`) plus one inline appended `FactEntry`.
+    Appended {
+        /// Shared prefix facts slice across sibling expanded rows.
+        prefix: Rc<[FactEntry]>,
+        /// Single inline appended fact entry.
+        tail: FactEntry,
+    },
 }
 
 /// Materialized semantic fact for one `(slot, property)` pair.
@@ -86,9 +105,9 @@ pub(super) struct FactEntry {
 /// One surviving structural hit together with its materialized facts.
 pub(super) struct FactRow<N> {
     /// Captured slot bindings for the hit.
-    pub(super) bindings: Vec<BoundSlot<N>>,
+    pub(super) bindings: RowBindings<N>,
     /// Lazy syntax facts materialized for this row.
-    pub(super) facts: Vec<FactEntry>,
+    pub(super) facts: RowFacts,
     /// Shared precomputed `ancestor_count` results per slot (O(1) per query and row expansion).
     pub(super) anc_counts: Rc<[SlotAncCount]>,
 }
@@ -96,7 +115,7 @@ pub(super) struct FactRow<N> {
 /// Borrowed context for evaluating a scalar `where` condition.
 pub(super) struct EvalCtx<'a, N> {
     /// Bound capture slots for the candidate row.
-    pub(super) bindings: &'a [BoundSlot<N>],
+    pub(super) bindings: BindingsView<'a, N>,
     /// Raw file source bytes.
     pub(super) source: SourceBytes<'a>,
     /// File path and attribute metadata.
@@ -141,8 +160,7 @@ pub(super) struct RepeatedEntry<N> {
     pub(super) occurrence: Occurrence<N>,
 }
 
-/// A sole prior-count test partitions on its fact and discards just the
-/// first occurrence in file order. Other windows require the ordered rows.
+/// Single-prior-count partition discarding only the first occurrence in file order.
 pub(super) enum FilePartition<N> {
     /// Expressions consuming complete rows.
     Ordered(Vec<FactRow<N>>),
@@ -158,8 +176,7 @@ pub(super) struct Occurrence<N> {
     pub(super) seq: Count,
 }
 
-/// The earliest anchor is withheld even when a later chunk reaches an
-/// earlier source location. Repeats retain no facts, strings, or row vectors.
+/// Tracks earliest anchor per key across chunks while keeping repeats minimal.
 pub(super) struct RepeatedFacts<N> {
     /// One outstanding minimum per distinct value.
     pub(super) first: FxHashMap<PartitionKey, Occurrence<N>>,
@@ -373,7 +390,7 @@ pub(super) struct BracketScanner<'a> {
 /// Borrowed projection context pairing bound slots with the precomputed physical line index.
 pub(super) struct ExtentProjector<'a, N> {
     /// Bound capture slots for the candidate row.
-    pub(super) bindings: &'a [BoundSlot<N>],
+    pub(super) bindings: BindingsView<'a, N>,
     /// Raw file source bytes.
     pub(super) src: SourceBytes<'a>,
     /// Precomputed physical line-start byte offsets (populated when `extent_needs_lines` is raised).
@@ -410,19 +427,13 @@ pub(super) struct ExtractOutState<N> {
     pub(super) scoped_directives_loaded: Flag,
 }
 
-/// Decision returned when scoped attribute suppression must be checked for an extraction row.
-pub(super) enum ExtractRecordAction<'a, N> {
-    /// Row was already recorded, deferred to comment directives, excluded, or skipped.
-    Done,
-    /// Row requires scoped attribute directive evaluation before acceptance.
-    CheckSuppress {
-        /// Policy carrying pre-split target diagnostic names.
-        policy: &'a CompiledPolicy,
-        /// Scope anchor (`Finding` or enclosing `Binding(slot)`).
-        owner: PolicyScope,
-        /// Candidate accepted row awaiting approval.
-        cand: AcceptedExtractRow<N>,
-    },
+/// Decision returned after checking extent, exclusion, and earliest-span tracking for an extraction row.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ExtractExtentOutcome {
+    /// Row was consumed by an exclusion clause and must not be published.
+    Excluded,
+    /// Row survived extent/exclusion checks and may proceed to policy recording.
+    Continue,
 }
 
 /// Outcome of advancing one condition row before flow-path queries.
@@ -465,29 +476,13 @@ pub(super) struct RowWorkBufs<'a, N> {
     /// Stack of rows expanded by collection properties during one condition step.
     pub(super) work: Vec<FactRow<N>>,
     /// Reusable per-row materialized facts buffer for expanded `or`-group evaluation.
-    pub(super) facts: Vec<FactEntry>,
+    pub(super) facts: RowFacts,
     /// Reusable zero-`Rc` inline facts buffer for simple clauses (zero heap `Rc` allocations per hit).
     pub(super) direct_facts: Vec<DirectFactEntry>,
     /// Shared empty `anc_counts` slice eliminating per-hit `Rc::from(vec![])` allocations.
     pub(super) empty_anc_counts: Rc<[SlotAncCount]>,
     /// Reusable operator-span and child-count evaluation scratch buffers.
     pub(super) eval: StreamEvalScratch<'a, N>,
-}
-
-/// Reusable item-text renderer and row expander sharing immutable `Rc` buffers across expanded rows.
-pub(super) struct CollectionExpander<'a, N> {
-    /// Source row being expanded.
-    pub(super) row: &'a FactRow<N>,
-    /// Precomputed slot index in `row.bindings`.
-    pub(super) slot_pos: BindingSlotPos,
-    /// Target capture slot receiving the expanded item.
-    pub(super) slot: Count,
-    /// Collection syntax property being expanded.
-    pub(super) property: SyntaxProperty,
-    /// Parent binding providing base span for relative collection items.
-    pub(super) parent_binding: BoundSlot<N>,
-    /// Reusable formatting buffer for `PatternCharacter` keys.
-    pub(super) text_buf: CompactString,
 }
 
 /// Precomputed group-window values for one condition in a window group.
@@ -545,8 +540,6 @@ pub(super) enum StreamSlotState<'a> {
 pub(super) struct SeriesEvalStack {
     /// Concatenated stack of `row_len`-sized value slices.
     pub(super) buf: Vec<EvalInt>,
-    /// Reusable ordered `(key, idx)` tree for `PriorMax` sweeps without per-step sorting.
-    pub(super) ordered: BTreeSet<SeriesOrderKey>,
 }
 
 /// Reusable scratch buffers shared across row-level stream and group-window evaluations.
@@ -775,12 +768,21 @@ pub(super) struct LazyDirectiveFilter<'s> {
     pub(super) state: LazyDirectiveState<'s>,
 }
 
-/// Discovered window series during classic integer-window classification.
-pub(super) enum ClassicWindowSeries<'a> {
-    /// No window aggregate has been encountered yet.
-    Absent,
-    /// Exactly one window aggregate series has been encountered so far.
-    Found(&'a Series),
+/// Owned or `Rc`-shared bindings storage eliminating per-witness `Vec` copies during 1-to-K row expansion.
+pub(super) enum RowBindings<N> {
+    /// Unshared owned bindings vector.
+    Owned(Vec<BoundSlot<N>>),
+    /// Unmodified `Rc`-shared base bindings slice across sibling expanded rows.
+    Shared(Rc<[BoundSlot<N>]>),
+    /// Shared base bindings (`Rc<[BoundSlot<N>]>`) with a single inline overridden slot.
+    Overlay {
+        /// Shared base bindings slice across sibling expanded rows.
+        base: Rc<[BoundSlot<N>]>,
+        /// Overridden index inside `base`.
+        patch_idx: Count,
+        /// Replacement binding at `patch_idx`.
+        patch: BoundSlot<N>,
+    },
 }
 
 /// Running maximum scalar during group-window evaluation over arbitrary expressions.

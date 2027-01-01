@@ -22,7 +22,7 @@ use crate::direct_match::concepts::compiler_screening::types::{
 use crate::direct_match::concepts::compiler_shape::types::ByteBox;
 use crate::direct_match::concepts::compiler_trie::schema::{BuiltTries, TriePackInputs};
 use crate::direct_match::concepts::compiler_vm::schema::{
-    EmittedPackIr, LeafOverrideEntry, VmCompileConfig,
+    EmittedPackIr, LeafOverrideEntry, LiveSlots, TupleCheckBatch, VmCompileConfig,
 };
 use crate::direct_match::concepts::program_ir::schema::{TokenRootPresence, TokenRootVm};
 use crate::direct_match::concepts::screen_ir::schema::{RegexScreenEntry, ScreenId};
@@ -295,9 +295,9 @@ impl PackCompiler {
                         track_anc_all,
                         owner_dep_slots,
                         node_kinds: node_kind_mask,
-                        live_slots,
+                        live_slots: LiveSlots::Active(live_slots),
                     },
-                    tuple_checks,
+                    TupleCheckBatch::Checks(tuple_checks),
                 )?;
                 meta.vm = TokenRootVm::Dedicated(Box::new(token_vm));
             }

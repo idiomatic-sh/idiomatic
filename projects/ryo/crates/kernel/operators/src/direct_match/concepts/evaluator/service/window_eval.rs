@@ -2,15 +2,16 @@
 
 use super::super::interface::EvaluatorServicePort;
 use super::super::schema::{
-    BoundLookup, EvalInt, EvalReject, GroupWinTask, OpEntry, StreamEnv, WindowValue,
+    BindingsView, BoundLookup, EvalInt, EvalReject, GroupWinTask, OpEntry, StreamEnv, WindowValue,
 };
 use super::super::types::{
-    BestWinScalar, EvalCtx, FactRow, FactView, GroupWinResult, GroupWinTaskCollector, WinScalar,
+    BestWinScalar, EvalCtx, FactRow, GroupWinResult, GroupWinTaskCollector, WinScalar,
 };
 use super::{EvaluatorStreamService, condition, extent, policy, scalars, window};
 use crate::direct_match::concepts::program_ir::schema::DirectBoundNode;
 use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
-use crate::direct_match::schema::{BoundSlot, CompiledClause, CompiledCondition};
+use crate::direct_match::schema::{CompiledClause, CompiledCondition};
+use rustc_hash::FxHashSet;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeOperator;
 use ryo_language::{Count, Flag, KindBits};
@@ -98,7 +99,7 @@ where
     pub(super) fn collect_ops_for_slots(
         &mut self,
         op_slots: &[Count],
-        bindings: &[BoundSlot<T::Node>],
+        bindings: BindingsView<'_, T::Node>,
     ) {
         if !self.bufs.eval.ops.is_empty() {
             self.bufs.eval.ops.clear();
@@ -123,7 +124,7 @@ where
     pub(super) fn collect_ops_for(
         &mut self,
         exprs: &[&MatchValue],
-        bindings: &[BoundSlot<T::Node>],
+        bindings: BindingsView<'_, T::Node>,
     ) {
         self.bufs.eval.ops.clear();
         if self.bufs.eval.ops.capacity() > SCRATCH_RETAIN_CAP {
@@ -160,12 +161,7 @@ where
         self.tree.children(node, &mut self.bufs.eval.children);
         let mut matched = 0_usize;
         for &child in &self.bufs.eval.children.0 {
-            if self
-                .bufs
-                .eval
-                .kind_set
-                .contains(&self.tree.node(child).kind)
-            {
+            if FxHashSet::contains(&self.bufs.eval.kind_set, &self.tree.node(child).kind) {
                 matched += 1;
             }
         }
@@ -173,7 +169,11 @@ where
     }
 
     /// Iteratively collect `ChildCount` values for one `expr` in expression traversal order.
-    fn collect_child_counts_expr(&mut self, expr: &'s MatchValue, bindings: &[BoundSlot<T::Node>]) {
+    fn collect_child_counts_expr(
+        &mut self,
+        expr: &'s MatchValue,
+        bindings: BindingsView<'_, T::Node>,
+    ) {
         self.bufs.eval.expr_stack.clear();
         if self.bufs.eval.expr_stack.capacity() > SCRATCH_RETAIN_CAP {
             self.bufs.eval.expr_stack.shrink_to(SCRATCH_RETAIN_CAP);
@@ -248,7 +248,7 @@ where
     pub(super) fn collect_child_counts_for_cond(
         &mut self,
         cond: &'s CompiledCondition,
-        bindings: &[BoundSlot<T::Node>],
+        bindings: BindingsView<'_, T::Node>,
     ) {
         if !self.bufs.eval.child_counts.is_empty() {
             self.bufs.eval.child_counts.clear();
@@ -267,7 +267,7 @@ where
     pub(super) fn collect_child_counts_for(
         &mut self,
         exprs: &[&'s MatchValue],
-        bindings: &[BoundSlot<T::Node>],
+        bindings: BindingsView<'_, T::Node>,
     ) {
         if !self.bufs.eval.child_counts.is_empty() {
             self.bufs.eval.child_counts.clear();
@@ -289,14 +289,15 @@ where
         expr_regexes: &[CompiledRegex],
         rx_offset: Count,
     ) -> Result<WinScalar, EvalReject> {
-        self.collect_ops_for(&[expr], &row.bindings);
-        self.collect_child_counts_for(&[expr], &row.bindings);
+        let view = row.bindings.view();
+        self.collect_ops_for(&[expr], view);
+        self.collect_child_counts_for(&[expr], view);
         let ctx = EvalCtx {
-            bindings: &row.bindings,
+            bindings: view,
             source: self.bufs.source,
             file: self.bufs.file,
             line_starts: &self.bufs.line_starts,
-            facts: FactView::Shared(&row.facts),
+            facts: row.facts.view(),
             ops: &self.bufs.eval.ops,
             anc_counts: &row.anc_counts,
             anc_count_queries: env.anc_count_queries,

@@ -5,52 +5,142 @@ use super::super::super::super::types::{
     CompareClause, CompareExpr, ComparePredicate, ScalarEquiDir,
 };
 use super::super::schema::JoinEdgeId;
-use super::super::types::{BindingReach, JoinGraph, JoinVerdict, SubqueryWork, TupleExprPair};
+use super::super::types::{
+    BindingReach, JoinGraph, JoinVerdict, SubqueryScratch, SubqueryWork, TupleExprPair,
+};
 use super::join_canon;
 use crate::pattern_plan::types::Comparison;
+use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_relations::table::types::Count;
-use std::collections::BTreeSet;
 
-/// Collect all syntactic outer binding indices (`< limit`) referenced anywhere inside `pred`.
-fn collect_outer_refs(pred: &ComparePredicate, limit: Count) -> BTreeSet<Count> {
-    let mut outer_refs = BTreeSet::new();
-    let mut pred_stack = vec![pred];
-    while let Some(cur) = pred_stack.pop() {
-        match cur {
-            ComparePredicate::True => {}
-            ComparePredicate::And(lhs, rhs) | ComparePredicate::Or(lhs, rhs) => {
-                pred_stack.push(rhs);
-                pred_stack.push(lhs);
+/// Retained buffer capacity cap for reusable [`SubqueryScratch`] stacks.
+const SUBQUERY_SCRATCH_RETAIN_CAP: usize = 64;
+
+impl<'a> SubqueryScratch<'a> {
+    /// Collect all syntactic outer binding indices (`< limit`) referenced anywhere inside `pred` into `self.outer_refs`.
+    fn collect_outer_refs(&mut self, pred: &'a ComparePredicate, limit: Count) -> JoinVerdict {
+        self.outer_refs.clear();
+        if self.outer_refs.capacity() > SUBQUERY_SCRATCH_RETAIN_CAP {
+            self.outer_refs.shrink_to(SUBQUERY_SCRATCH_RETAIN_CAP);
+        }
+        self.pred_stack.clear();
+        if self.pred_stack.capacity() > SUBQUERY_SCRATCH_RETAIN_CAP {
+            self.pred_stack.shrink_to(SUBQUERY_SCRATCH_RETAIN_CAP);
+        }
+        self.pred_stack.push(pred);
+        while let Some(cur) = self.pred_stack.pop() {
+            match cur {
+                ComparePredicate::True => {}
+                ComparePredicate::And(lhs, rhs) | ComparePredicate::Or(lhs, rhs) => {
+                    self.pred_stack.push(rhs);
+                    self.pred_stack.push(lhs);
+                }
+                ComparePredicate::Compare(comp) => {
+                    join_canon::collect_syntactic_bindings(
+                        &comp.left_expr,
+                        limit,
+                        &mut self.outer_refs,
+                    );
+                    join_canon::collect_syntactic_bindings(
+                        &comp.right_expr,
+                        limit,
+                        &mut self.outer_refs,
+                    );
+                }
+                ComparePredicate::NotExists { predicate, .. }
+                | ComparePredicate::Exists { predicate, .. } => self.pred_stack.push(predicate),
+                ComparePredicate::Count { predicate, rhs, .. } => {
+                    self.pred_stack.push(predicate);
+                    join_canon::collect_syntactic_bindings(rhs, limit, &mut self.outer_refs);
+                }
+                ComparePredicate::Cyclic {
+                    from_expr, to_expr, ..
+                } => {
+                    join_canon::collect_syntactic_bindings(from_expr, limit, &mut self.outer_refs);
+                    join_canon::collect_syntactic_bindings(to_expr, limit, &mut self.outer_refs);
+                }
+                ComparePredicate::ReachableCount { from_expr, rhs, .. } => {
+                    join_canon::collect_syntactic_bindings(from_expr, limit, &mut self.outer_refs);
+                    join_canon::collect_syntactic_bindings(rhs, limit, &mut self.outer_refs);
+                }
             }
-            ComparePredicate::Compare(comp) => {
-                join_canon::collect_syntactic_bindings(&comp.left_expr, limit, &mut outer_refs);
-                join_canon::collect_syntactic_bindings(&comp.right_expr, limit, &mut outer_refs);
-            }
-            ComparePredicate::NotExists { predicate, .. }
-            | ComparePredicate::Exists { predicate, .. } => pred_stack.push(predicate),
-            ComparePredicate::Count { predicate, rhs, .. } => {
-                pred_stack.push(predicate);
-                join_canon::collect_syntactic_bindings(rhs, limit, &mut outer_refs);
-            }
-            ComparePredicate::Cyclic {
-                from_expr, to_expr, ..
-            } => {
-                join_canon::collect_syntactic_bindings(from_expr, limit, &mut outer_refs);
-                join_canon::collect_syntactic_bindings(to_expr, limit, &mut outer_refs);
-            }
-            ComparePredicate::ReachableCount { from_expr, rhs, .. } => {
-                join_canon::collect_syntactic_bindings(from_expr, limit, &mut outer_refs);
-                join_canon::collect_syntactic_bindings(rhs, limit, &mut outer_refs);
+        }
+        if self.outer_refs.is_empty() {
+            JoinVerdict::No
+        } else {
+            JoinVerdict::Yes
+        }
+    }
+
+    /// Flatten top-level `And` conjuncts of `pred` into `self.conjuncts` without allocating.
+    fn flatten_conjuncts(&mut self, pred: &'a ComparePredicate) {
+        self.conjuncts.clear();
+        if self.conjuncts.capacity() > SUBQUERY_SCRATCH_RETAIN_CAP {
+            self.conjuncts.shrink_to(SUBQUERY_SCRATCH_RETAIN_CAP);
+        }
+        self.conj_stack.clear();
+        if self.conj_stack.capacity() > SUBQUERY_SCRATCH_RETAIN_CAP {
+            self.conj_stack.shrink_to(SUBQUERY_SCRATCH_RETAIN_CAP);
+        }
+        self.conj_stack.push(pred);
+        while let Some(cur) = self.conj_stack.pop() {
+            match cur {
+                ComparePredicate::True => {}
+                ComparePredicate::And(lhs, rhs) => {
+                    self.conj_stack.push(rhs);
+                    self.conj_stack.push(lhs);
+                }
+                ComparePredicate::Or(..)
+                | ComparePredicate::Compare(_)
+                | ComparePredicate::NotExists { .. }
+                | ComparePredicate::Exists { .. }
+                | ComparePredicate::Count { .. }
+                | ComparePredicate::Cyclic { .. }
+                | ComparePredicate::ReachableCount { .. } => self.conjuncts.push(cur),
             }
         }
     }
-    outer_refs
+
+    /// Validate that one correlated subquery predicate has an equi-join key whenever it references outer bindings.
+    fn validate_subquery(
+        &mut self,
+        sub_pred: &'a ComparePredicate,
+        outer_bindings: Count,
+    ) -> Result<(), ComparePlanError> {
+        self.flatten_conjuncts(sub_pred);
+        self.outer_set.clear();
+        if self.outer_set.capacity() > SUBQUERY_SCRATCH_RETAIN_CAP {
+            self.outer_set.shrink_to(SUBQUERY_SCRATCH_RETAIN_CAP);
+        }
+        self.outer_set
+            .extend((0_usize..outer_bindings.0).map(Count));
+        let inner_binding = outer_bindings;
+        let mut references_outer = JoinVerdict::No;
+        let mut has_equi_key = JoinVerdict::No;
+        let count = self.conjuncts.len();
+        for idx in 0_usize..count {
+            let Some(&conj) = self.conjuncts.get(idx) else {
+                continue;
+            };
+            if self.collect_outer_refs(conj, outer_bindings) == JoinVerdict::No {
+                continue;
+            }
+            references_outer = JoinVerdict::Yes;
+            if conjunct_connects(conj, &self.outer_set, inner_binding) == JoinVerdict::Yes {
+                has_equi_key = JoinVerdict::Yes;
+            }
+        }
+        if references_outer == JoinVerdict::Yes && has_equi_key == JoinVerdict::No {
+            return Err(ComparePlanError::UnboundedJoin);
+        }
+        Ok(())
+    }
 }
 
 /// Test whether one top-level conjunct connects `joined` to `next_binding`.
 fn conjunct_connects(
     pred: &ComparePredicate,
-    joined: &BTreeSet<Count>,
+    joined: &FxHashSet<Count>,
     next_binding: Count,
 ) -> JoinVerdict {
     let ComparePredicate::Compare(comp) = pred else {
@@ -102,6 +192,9 @@ fn init_join_graph(binding_count: Count) -> JoinGraph {
         reached,
         joined_count: Count(1_usize),
         ready,
+        prereqs_scratch: FxHashSet::with_hasher(FxBuildHasher),
+        left_syn_scratch: FxHashSet::with_hasher(FxBuildHasher),
+        right_syn_scratch: FxHashSet::with_hasher(FxBuildHasher),
     }
 }
 
@@ -109,10 +202,10 @@ impl JoinGraph {
     /// Register one directed hyperedge `probe -> build` if valid.
     fn add_hyperedge(
         &mut self,
-        probe_syn: &BTreeSet<Count>,
-        build_syn: &BTreeSet<Count>,
-        probe_eff: &BTreeSet<Count>,
-        build_eff: &BTreeSet<Count>,
+        probe_syn: &FxHashSet<Count>,
+        build_syn: &FxHashSet<Count>,
+        probe_eff: &FxHashSet<Count>,
+        build_eff: &FxHashSet<Count>,
     ) {
         if build_syn.len() != 1_usize || build_eff.len() != 1_usize {
             return;
@@ -126,19 +219,23 @@ impl JoinGraph {
         if probe_syn.is_empty() || probe_eff.is_empty() {
             return;
         }
-        let mut prereqs = BTreeSet::new();
-        prereqs.extend(probe_syn.iter().copied());
-        prereqs.extend(probe_eff.iter().copied());
-        if prereqs.contains(&target)
-            || prereqs
-                .last()
-                .is_none_or(|max_binding| max_binding.0 >= self.dependents.len())
-        {
+        self.prereqs_scratch.clear();
+        if self.prereqs_scratch.capacity() > SUBQUERY_SCRATCH_RETAIN_CAP {
+            self.prereqs_scratch.shrink_to(SUBQUERY_SCRATCH_RETAIN_CAP);
+        }
+        self.prereqs_scratch.extend(probe_syn.iter().copied());
+        self.prereqs_scratch.extend(probe_eff.iter().copied());
+        if self.prereqs_scratch.contains(&target) {
             return;
         }
+        for &binding in &self.prereqs_scratch {
+            if binding.0 >= self.dependents.len() {
+                return;
+            }
+        }
         let edge_id = JoinEdgeId(self.targets.len());
-        let prereq_count = Count(prereqs.len());
-        for binding in prereqs {
+        let prereq_count = Count(self.prereqs_scratch.len());
+        for &binding in &self.prereqs_scratch {
             if let Some(dep_list) = self.dependents.get_mut(binding.0) {
                 dep_list.push(edge_id);
             }
@@ -152,14 +249,29 @@ impl JoinGraph {
         if matches!(left, CompareExpr::Tuple(_)) || matches!(right, CompareExpr::Tuple(_)) {
             return;
         }
-        let mut left_syn = BTreeSet::new();
-        let mut right_syn = BTreeSet::new();
-        join_canon::collect_syntactic_bindings(left, Count(usize::MAX), &mut left_syn);
-        join_canon::collect_syntactic_bindings(right, Count(usize::MAX), &mut right_syn);
+        self.left_syn_scratch.clear();
+        if self.left_syn_scratch.capacity() > SUBQUERY_SCRATCH_RETAIN_CAP {
+            self.left_syn_scratch.shrink_to(SUBQUERY_SCRATCH_RETAIN_CAP);
+        }
+        self.right_syn_scratch.clear();
+        if self.right_syn_scratch.capacity() > SUBQUERY_SCRATCH_RETAIN_CAP {
+            self.right_syn_scratch
+                .shrink_to(SUBQUERY_SCRATCH_RETAIN_CAP);
+        }
+        join_canon::collect_syntactic_bindings(left, Count(usize::MAX), &mut self.left_syn_scratch);
+        join_canon::collect_syntactic_bindings(
+            right,
+            Count(usize::MAX),
+            &mut self.right_syn_scratch,
+        );
         let left_eff = join_canon::effective_expr_bindings(left);
         let right_eff = join_canon::effective_expr_bindings(right);
+        let left_syn = std::mem::take(&mut self.left_syn_scratch);
+        let right_syn = std::mem::take(&mut self.right_syn_scratch);
         self.add_hyperedge(&left_syn, &right_syn, &left_eff, &right_eff);
         self.add_hyperedge(&right_syn, &left_syn, &right_eff, &left_eff);
+        self.left_syn_scratch = left_syn;
+        self.right_syn_scratch = right_syn;
     }
 
     /// Propagate reachability along all outgoing hyperedges of `binding`.
@@ -187,32 +299,6 @@ impl JoinGraph {
             }
         }
     }
-}
-
-/// Validate that one correlated subquery predicate has an equi-join key whenever it references outer bindings.
-fn validate_subquery(
-    sub_pred: &ComparePredicate,
-    outer_bindings: Count,
-) -> Result<(), ComparePlanError> {
-    let conjuncts = join_canon::flatten_conjuncts(sub_pred);
-    let outer_set: BTreeSet<Count> = (0_usize..outer_bindings.0).map(Count).collect();
-    let inner_binding = outer_bindings;
-    let mut references_outer = JoinVerdict::No;
-    let mut has_equi_key = JoinVerdict::No;
-    for &conj in &conjuncts {
-        let outer_refs = collect_outer_refs(conj, outer_bindings);
-        if outer_refs.is_empty() {
-            continue;
-        }
-        references_outer = JoinVerdict::Yes;
-        if conjunct_connects(conj, &outer_set, inner_binding) == JoinVerdict::Yes {
-            has_equi_key = JoinVerdict::Yes;
-        }
-    }
-    if references_outer == JoinVerdict::Yes && has_equi_key == JoinVerdict::No {
-        return Err(ComparePlanError::UnboundedJoin);
-    }
-    Ok(())
 }
 
 /// Verify that one Stage-2 `CompareClause` has a connected non-constant equi-join plan and valid subqueries.
@@ -257,8 +343,17 @@ pub(super) fn validate_compare_joins(clause: &CompareClause) -> Result<(), Compa
             }
         }
     }
-    for sub in subqueries {
-        validate_subquery(sub.predicate, sub.outer_bindings)?;
+    if !subqueries.is_empty() {
+        let mut scratch = SubqueryScratch {
+            conj_stack: Vec::with_capacity(8_usize),
+            conjuncts: Vec::with_capacity(8_usize),
+            pred_stack: Vec::with_capacity(8_usize),
+            outer_refs: FxHashSet::with_hasher(FxBuildHasher),
+            outer_set: FxHashSet::with_hasher(FxBuildHasher),
+        };
+        for sub in subqueries {
+            scratch.validate_subquery(sub.predicate, sub.outer_bindings)?;
+        }
     }
     if binding_count.0 <= 1_usize {
         return Ok(());

@@ -20,8 +20,8 @@ name = "ryo_binding_starlark_runtime"
 [dependencies]
 allocative.workspace = true
 instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../../../tools/perf/instrumentation/interface", version = "0.1.1" }
-ryo = { package = "idiomatic-sh-ryo-sdk", path = "../../../../sdk", version = "0.5.1" }
-ryo_bindings = { package = "idiomatic-sh-ryo-bindings", path = "../../../interface", version = "0.5.1" }
+ryo = { package = "idiomatic-sh-ryo-sdk", path = "../../../../sdk", version = "0.6.0" }
+ryo_bindings = { package = "idiomatic-sh-ryo-bindings", path = "../../../interface", version = "0.6.0" }
 starlark.workspace = true
 thiserror.workspace = true
 

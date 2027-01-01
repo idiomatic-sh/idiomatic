@@ -335,23 +335,29 @@ pub(super) fn emit_closing_fence_if_present(
         return trim_end;
     };
     let trimmed = line.trim();
-    let is_close = trimmed.len() >= 3_usize
-        && (trimmed.bytes().all(|byte| byte == b'`') || trimmed.bytes().all(|byte| byte == b'~'));
-    if is_close {
-        let lead = line.len().saturating_sub(line.trim_start().len());
-        let f_start = line_start.saturating_add(lead);
-        let f_end = f_start.saturating_add(trimmed.len());
-        collector.push(
-            owner,
-            Kind::Token(Token::CodeFence),
-            FieldCode::NO_FIELD,
-            schemas::file_span(collector.bom, SourcePos(f_start), SourcePos(f_end)),
-            TokenSignificance::Significant,
-        );
-        SourcePos(line_start)
-    } else {
-        trim_end
+    let trimmed_bytes = trimmed.as_bytes();
+    let Some((&fence, rest)) = trimmed_bytes.split_first() else {
+        return trim_end;
+    };
+    if trimmed_bytes.len() < 3_usize || !matches!(fence, b'`' | b'~') {
+        return trim_end;
     }
+    for &byte in rest {
+        if byte != fence {
+            return trim_end;
+        }
+    }
+    let lead = line.len().saturating_sub(line.trim_start().len());
+    let f_start = line_start.saturating_add(lead);
+    let f_end = f_start.saturating_add(trimmed.len());
+    collector.push(
+        owner,
+        Kind::Token(Token::CodeFence),
+        FieldCode::NO_FIELD,
+        schemas::file_span(collector.bom, SourcePos(f_start), SourcePos(f_end)),
+        TokenSignificance::Significant,
+    );
+    SourcePos(line_start)
 }
 
 /// Emit bullet/ordered list marker and following horizontal whitespace for one `ListItem`.
@@ -476,12 +482,18 @@ pub(super) fn emit_link_tokens(
     let Some(raw) = collector.source.0.get(start.0..end.0) else {
         return;
     };
-    if let Some(rel_open) = raw.find('[') {
-        let bytes = raw.as_bytes();
-        let mut depth = 0_usize;
-        let mut cursor = rel_open;
-        let mut close_rel = 0_usize;
-        while let Some(&byte) = bytes.get(cursor) {
+    let bytes = raw.as_bytes();
+    let mut rel_open = bytes.len();
+    let mut depth = 0_usize;
+    let mut close_rel = 0_usize;
+    let mut cursor = 0_usize;
+    while let Some(&byte) = bytes.get(cursor) {
+        if depth == 0_usize {
+            if byte == b'[' {
+                rel_open = cursor;
+                depth = 1_usize;
+            }
+        } else {
             match byte {
                 b'\\' => cursor = cursor.saturating_add(1_usize),
                 b'[' => depth = depth.saturating_add(1_usize),
@@ -494,19 +506,19 @@ pub(super) fn emit_link_tokens(
                 }
                 _ => {}
             }
-            cursor = cursor.saturating_add(1_usize);
         }
-        if close_rel > rel_open {
-            let lbl_start = start.0.saturating_add(rel_open);
-            let lbl_end = start.0.saturating_add(close_rel).saturating_add(1_usize);
-            collector.push(
-                owner,
-                Kind::Token(Token::LinkLabel),
-                FieldCode::NO_FIELD,
-                schemas::file_span(collector.bom, SourcePos(lbl_start), SourcePos(lbl_end)),
-                TokenSignificance::Significant,
-            );
-        }
+        cursor = cursor.saturating_add(1_usize);
+    }
+    if rel_open < bytes.len() && close_rel > rel_open {
+        let lbl_start = start.0.saturating_add(rel_open);
+        let lbl_end = start.0.saturating_add(close_rel).saturating_add(1_usize);
+        collector.push(
+            owner,
+            Kind::Token(Token::LinkLabel),
+            FieldCode::NO_FIELD,
+            schemas::file_span(collector.bom, SourcePos(lbl_start), SourcePos(lbl_end)),
+            TokenSignificance::Significant,
+        );
     }
 }
 

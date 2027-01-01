@@ -4,7 +4,8 @@ use super::{classify, vm_analysis, vm_edge};
 use crate::direct_match::concepts::compiler_shape::types::ExportCaps;
 use crate::direct_match::concepts::compiler_vm::constants::VM_INIT_CAP;
 use crate::direct_match::concepts::compiler_vm::schema::{
-    EmitEdgeCtx, EmitEdgeOut, EmitShapeCtx, OpenedEdgeSlot, VmBuilder, VmCompileConfig, VmEmitFrame,
+    EmitEdgeCtx, EmitEdgeOut, EmitShapeCtx, OpenedEdgeSlot, TupleCheckBatch, VmBuilder,
+    VmCompileConfig, VmEmitFrame,
 };
 use crate::direct_match::concepts::compiler_vm::types::{VmReg, VmRootStep};
 use crate::direct_match::concepts::program_ir::constants::MAX_VM_REGS;
@@ -12,7 +13,7 @@ use crate::direct_match::concepts::program_ir::schema::{CompiledEdge, CompiledSh
 use crate::direct_match::concepts::vm_ir::schema::{
     CapturePattern, LineExact, OpSpellingFilter, SlotTarget,
 };
-use crate::direct_match::concepts::vm_ops::schema::{VmOp, VmProgram, VmTupleSetCheck};
+use crate::direct_match::concepts::vm_ops::schema::{VmOp, VmProgram};
 use crate::direct_match::errors::DirectCompileError;
 use ryo_language::{Count, Flag};
 use ryo_plan::pattern_plan::types::{CaptureMode, EdgeKey, MatchElement};
@@ -248,10 +249,12 @@ pub(super) fn new_vm_builder(config: VmCompileConfig) -> VmBuilder {
 /// Append trailing tuple-set checks and terminal `VmOp::Emit`, finalizing a [`VmProgram`].
 pub(super) fn finish_vm_builder(
     mut builder: VmBuilder,
-    tuple_checks: Vec<VmTupleSetCheck>,
+    tuple_checks: TupleCheckBatch,
 ) -> Result<VmProgram, DirectCompileError> {
-    for tc in tuple_checks {
-        builder.ops.push(VmOp::CheckTupleSet(Box::new(tc)));
+    if let TupleCheckBatch::Checks(checks) = tuple_checks {
+        for tc in checks {
+            builder.ops.push(VmOp::CheckTupleSet(Box::new(tc)));
+        }
     }
     builder.ops.push(VmOp::Emit);
     if builder.ops.len() > usize::from(u16::MAX) {
@@ -268,7 +271,7 @@ pub(super) fn finish_vm_builder(
 pub(super) fn compile_vm(
     root: &mut CompiledShape,
     config: VmCompileConfig,
-    tuple_checks: Vec<VmTupleSetCheck>,
+    tuple_checks: TupleCheckBatch,
 ) -> Result<VmProgram, DirectCompileError> {
     let mut builder = new_vm_builder(config);
     let root_ctx = EmitShapeCtx {

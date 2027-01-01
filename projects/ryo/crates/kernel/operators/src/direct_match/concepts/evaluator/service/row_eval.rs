@@ -1,9 +1,10 @@
 //! Tree-backed per-row fact materialization and condition stepping helpers.
 
 use super::super::interface::EvaluatorServicePort;
-use super::super::schema::{BoundLookup, DirectFactEntry, EvalReject};
+use super::super::schema::{BindingsView, BoundLookup, DirectFactEntry, EvalReject};
 use super::super::types::{
-    EvalCtx, FactEntry, FactRow, FactView, GroupWinResult, RowStep, RowWorkBufs,
+    EvalCtx, FactEntry, FactRow, FactView, GroupWinResult, RowBindings, RowFacts, RowStep,
+    RowWorkBufs,
 };
 use super::{EvaluatorStreamService, condition, extent, policy, window};
 use crate::direct_match::concepts::flow_reachability::interface::FlowReachabilityServicePort as _;
@@ -25,10 +26,31 @@ const ROW_SCRATCH_RETAIN_CAP: usize = 64;
 
 /// Return whether `(slot, prop)` has already been materialized in `facts`.
 #[inline]
-pub(super) fn has_fact(facts: &[FactEntry], slot: Count, prop: SyntaxProperty) -> Flag {
-    for fact in facts {
-        if fact.slot == slot && fact.prop == prop {
-            return Flag::Raised;
+pub(super) fn has_fact(facts: FactView<'_>, slot: Count, prop: SyntaxProperty) -> Flag {
+    match facts {
+        FactView::Direct(direct) => {
+            for fact in direct {
+                if fact.direct_slot == slot && fact.direct_prop == prop {
+                    return Flag::Raised;
+                }
+            }
+        }
+        FactView::Shared(shared) => {
+            for fact in shared {
+                if fact.slot == slot && fact.prop == prop {
+                    return Flag::Raised;
+                }
+            }
+        }
+        FactView::Appended { prefix, tail } => {
+            if tail.slot == slot && tail.prop == prop {
+                return Flag::Raised;
+            }
+            for fact in prefix {
+                if fact.slot == slot && fact.prop == prop {
+                    return Flag::Raised;
+                }
+            }
         }
     }
     Flag::Lowered
@@ -101,8 +123,8 @@ where
             })
             .collect();
         FactRow {
-            bindings: owned_bindings,
-            facts,
+            bindings: RowBindings::Owned(owned_bindings),
+            facts: RowFacts::Owned(facts),
             anc_counts: self.wrap_anc_counts(anc_counts),
         }
     }
@@ -139,8 +161,8 @@ where
         owned_bindings.extend_from_slice(bindings);
         let shared_anc = self.wrap_anc_counts(anc_counts);
         self.rows.push(FactRow {
-            bindings: owned_bindings,
-            facts: Vec::new(),
+            bindings: RowBindings::Owned(owned_bindings),
+            facts: RowFacts::Owned(Vec::new()),
             anc_counts: shared_anc,
         });
     }
@@ -189,7 +211,9 @@ where
         if has_direct_fact(&self.bufs.direct_facts, slot, prop) == Flag::Raised {
             return Ok(Flag::Raised);
         }
-        let BoundLookup::Found(bound) = policy::find_bound_slot(bindings, slot) else {
+        let BoundLookup::Found(bound) =
+            policy::find_bound_slot(BindingsView::Slice(bindings), slot)
+        else {
             return Ok(Flag::Lowered);
         };
         let val = self.read_bound_fact(bound, prop)?;
@@ -208,11 +232,11 @@ where
     #[inline]
     fn load_shared_fact(
         &mut self,
-        bindings: &[BoundSlot<T::Node>],
+        bindings: BindingsView<'_, T::Node>,
         slot: Count,
         prop: SyntaxProperty,
     ) -> Result<Flag, WalkError> {
-        if has_fact(&self.bufs.facts, slot, prop) == Flag::Raised {
+        if has_fact(self.bufs.facts.view(), slot, prop) == Flag::Raised {
             return Ok(Flag::Raised);
         }
         let BoundLookup::Found(bound) = policy::find_bound_slot(bindings, slot) else {
@@ -222,7 +246,7 @@ where
         if matches!(val, SyntaxValue::Absent) {
             return Ok(Flag::Lowered);
         }
-        self.bufs.facts.push(FactEntry {
+        self.bufs.facts.push_entry(FactEntry {
             slot,
             prop,
             val: Rc::new(val),
@@ -243,8 +267,9 @@ where
                 return Ok(Flag::Lowered);
             }
         }
-        self.collect_ops_for_slots(&cond.meta.op_slots, bindings);
-        self.collect_child_counts_for_cond(cond, bindings);
+        let view = BindingsView::Slice(bindings);
+        self.collect_ops_for_slots(&cond.meta.op_slots, view);
+        self.collect_child_counts_for_cond(cond, view);
         let line_count = if cond.meta.needs_lines == Flag::Raised {
             extent::ensure_lines(self.bufs.source, &mut self.bufs.line_starts).len()
         } else {
@@ -256,7 +281,7 @@ where
             &[][..]
         };
         let ctx = EvalCtx {
-            bindings,
+            bindings: view,
             source: self.bufs.source,
             file: self.bufs.file,
             line_starts: starts,
@@ -274,7 +299,7 @@ where
     pub(super) fn eval_simple_shared(
         &mut self,
         cond: &'s CompiledCondition,
-        bindings: &[BoundSlot<T::Node>],
+        bindings: BindingsView<'_, T::Node>,
         anc_counts: &[SlotAncCount],
         anc_count_queries: &[AncCountQuery],
     ) -> Result<Flag, WalkError> {
@@ -300,7 +325,7 @@ where
             source: self.bufs.source,
             file: self.bufs.file,
             line_starts: starts,
-            facts: FactView::Shared(&self.bufs.facts),
+            facts: self.bufs.facts.view(),
             ops: &self.bufs.eval.ops,
             anc_counts,
             anc_count_queries,
@@ -354,7 +379,7 @@ where
     fn eval_or_group_shared(
         &mut self,
         or_group: &'s CompiledOrGroup,
-        bindings: &[BoundSlot<T::Node>],
+        bindings: BindingsView<'_, T::Node>,
         anc_counts: &[SlotAncCount],
         anc_count_queries: &[AncCountQuery],
     ) -> Result<Flag, WalkError> {
@@ -432,10 +457,10 @@ where
         mut row: FactRow<T::Node>,
     ) -> Result<RowStep<'s, T::Node>, WalkError> {
         for read in &cond.reads {
-            if has_fact(&row.facts, read.slot, read.property) == Flag::Raised {
+            if has_fact(row.facts.view(), read.slot, read.property) == Flag::Raised {
                 continue;
             }
-            let BoundLookup::Found(bound) = policy::find_bound_slot(&row.bindings, read.slot)
+            let BoundLookup::Found(bound) = policy::find_bound_slot(row.bindings.view(), read.slot)
             else {
                 return Ok(RowStep::Done);
             };
@@ -472,7 +497,7 @@ where
                 )?;
                 return Ok(RowStep::Done);
             }
-            row.facts.push(FactEntry {
+            row.facts.push_entry(FactEntry {
                 slot: read.slot,
                 prop: read.property,
                 val: Rc::new(val),
@@ -483,8 +508,9 @@ where
         {
             return Ok(RowStep::Keep(row));
         }
-        self.collect_ops_for_slots(&cond.meta.op_slots, &row.bindings);
-        self.collect_child_counts_for_cond(cond, &row.bindings);
+        let view = row.bindings.view();
+        self.collect_ops_for_slots(&cond.meta.op_slots, view);
+        self.collect_child_counts_for_cond(cond, view);
         let line_count = if cond.meta.needs_lines == Flag::Raised {
             extent::ensure_lines(self.bufs.source, &mut self.bufs.line_starts).len()
         } else {
@@ -496,11 +522,11 @@ where
             &[][..]
         };
         let ctx = EvalCtx {
-            bindings: &row.bindings,
+            bindings: view,
             source: self.bufs.source,
             file: self.bufs.file,
             line_starts: starts,
-            facts: FactView::Shared(&row.facts),
+            facts: row.facts.view(),
             ops: &self.bufs.eval.ops,
             anc_counts: &row.anc_counts,
             anc_count_queries,
@@ -558,12 +584,14 @@ where
             .flat_map(|branch| branch.iter())
             .flat_map(|cond| cond.reads.iter())
         {
-            if has_fact(&row.facts, read.slot, read.property) == Flag::Raised {
+            if has_fact(row.facts.view(), read.slot, read.property) == Flag::Raised {
                 continue;
             }
-            if let BoundLookup::Found(bound) = policy::find_bound_slot(&row.bindings, read.slot) {
+            if let BoundLookup::Found(bound) =
+                policy::find_bound_slot(row.bindings.view(), read.slot)
+            {
                 let val = self.read_bound_fact(bound, read.property)?;
-                row.facts.push(FactEntry {
+                row.facts.push_entry(FactEntry {
                     slot: read.slot,
                     prop: read.property,
                     val: Rc::new(val),
@@ -596,7 +624,7 @@ where
             mem::swap(&mut self.bufs.facts, &mut row.facts);
             let keep = self.eval_or_group_shared(
                 or_group,
-                &row.bindings,
+                row.bindings.view(),
                 &row.anc_counts,
                 anc_count_queries,
             );
@@ -641,16 +669,17 @@ where
         row: &FactRow<T::Node>,
     ) -> Result<Flag, WalkError> {
         for win in wins {
+            let view = row.bindings.view();
             let matched = match win {
                 GroupWinResult::Int(win_val) => {
-                    self.collect_ops_for_slots(&win_val.cond.meta.op_slots, &row.bindings);
-                    self.collect_child_counts_for_cond(win_val.cond, &row.bindings);
+                    self.collect_ops_for_slots(&win_val.cond.meta.op_slots, view);
+                    self.collect_child_counts_for_cond(win_val.cond, view);
                     let ctx = EvalCtx {
-                        bindings: &row.bindings,
+                        bindings: view,
                         source: self.bufs.source,
                         file: self.bufs.file,
                         line_starts: &self.bufs.line_starts,
-                        facts: FactView::Shared(&row.facts),
+                        facts: row.facts.view(),
                         ops: &self.bufs.eval.ops,
                         anc_counts: &row.anc_counts,
                         anc_count_queries,
@@ -660,14 +689,14 @@ where
                     eval_result_to_flag(self.bufs.eval.cond_scratch.eval_cond(win_val.cond, &ctx))?
                 }
                 GroupWinResult::Scalars { cond, values } => {
-                    self.collect_ops_for_slots(&cond.meta.op_slots, &row.bindings);
-                    self.collect_child_counts_for_cond(cond, &row.bindings);
+                    self.collect_ops_for_slots(&cond.meta.op_slots, view);
+                    self.collect_child_counts_for_cond(cond, view);
                     let ctx = EvalCtx {
-                        bindings: &row.bindings,
+                        bindings: view,
                         source: self.bufs.source,
                         file: self.bufs.file,
                         line_starts: &self.bufs.line_starts,
-                        facts: FactView::Shared(&row.facts),
+                        facts: row.facts.view(),
                         ops: &self.bufs.eval.ops,
                         anc_counts: &row.anc_counts,
                         anc_count_queries,

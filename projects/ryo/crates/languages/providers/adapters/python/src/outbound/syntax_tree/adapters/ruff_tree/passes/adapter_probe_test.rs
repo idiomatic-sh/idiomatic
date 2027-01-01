@@ -10,7 +10,7 @@ use super::super::constants::{
 use super::super::types::{AccessCount, CsrOffset, MaskedTokenSpan, ScopeDepth};
 use super::binding_target_storage::{
     BindingLink, CachedInitQual, MemoSlot, ResolvedBindingTarget, SlotInit, SymbolPos,
-    TargetTextEntry, TargetTextId, VisitEpoch,
+    TargetChainNext, TargetEntryHash, TargetTextEntry, TargetTextId, VisitEpoch,
 };
 use super::locate::LocateScratch;
 use super::semantic::PySemantic;
@@ -232,10 +232,11 @@ fn measure_storage_bytes(storage: &RuffTreeStorage) -> usize {
         .saturating_add(vec_bytes(&bts.attr_scratch))
         .saturating_add(vec_bytes(&bts.slot_inits))
         .saturating_add(
-            bts.text_intern
+            bts.text_intern_heads
                 .capacity()
-                .saturating_mul(size_of::<(TargetTextEntry, TargetTextId)>()),
+                .saturating_mul(size_of::<(TargetEntryHash, TargetTextId)>()),
         )
+        .saturating_add(vec_bytes(&bts.text_intern_next))
         .saturating_add(vec_bytes(&bts.init_qual_cache))
         .saturating_add(vec_bytes(&bts.memo))
         .saturating_add(vec_bytes(&bts.visit_mark))
@@ -260,7 +261,8 @@ const fn storage_cap_bytes() -> usize {
         .saturating_add(SEMANTIC_AUX_SOFT_CAP.saturating_mul(size_of::<CompactString>()))
         .saturating_add(SEMANTIC_SYMBOLS_SOFT_CAP.saturating_mul(
             size_of::<SlotInit>()
-                + 2 * size_of::<(TargetTextEntry, TargetTextId)>()
+                + 2 * size_of::<(TargetEntryHash, TargetTextId)>()
+                + size_of::<TargetChainNext>()
                 + size_of::<CachedInitQual>()
                 + size_of::<MemoSlot>()
                 + size_of::<VisitEpoch>()

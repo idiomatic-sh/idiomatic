@@ -10,3 +10,6 @@ pub(super) const POINT_BEGIN: &str =
 
 /// Inline stack capacity for compound `Scalar` operand reduction (zero heap alloc for depth <= 8).
 pub(super) const INLINE_VALUES_CAP: usize = 8;
+
+/// Empty UTF-8 string slice used for inline `CompactString` initialization.
+pub(super) const EMPTY_STR: &str = "";

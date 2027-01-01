@@ -11,6 +11,9 @@ pub(super) const EVAL_WORK_RETAIN_CAP: usize = 64_usize;
 /// High-water capacity cap for reusable join probe-slot scratch buffers.
 pub(super) const PROBE_SLOTS_RETAIN_CAP: usize = 256_usize;
 
+/// Upper bound on initial cell capacity reserved for a `TupleBatch` prior to filtering.
+pub(super) const INITIAL_TUPLE_BATCH_CELL_CAP: usize = 4_096_usize;
+
 /// Default maximum multi-row bucket candidate probe evaluations allowed per clause execution.
 pub(super) const DEFAULT_MAX_BUCKET_PROBES: usize = 65_536_usize;
 

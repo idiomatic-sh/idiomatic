@@ -9,7 +9,6 @@ use instrumentation::{Instruments, PointName};
 use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_relations::description::types::{ProviderCapabilities, WordText};
 use ryo_relations::table::types::Count;
-use std::collections::BTreeSet;
 
 mod admit;
 mod join_canon;
@@ -72,7 +71,9 @@ where
     ) -> ScalarEquiDir {
         self.instruments
             .measure(PointName::from(module_path!()), || {
-                let joined_set: BTreeSet<Count> = joined.iter().copied().collect();
+                let mut joined_set =
+                    FxHashSet::with_capacity_and_hasher(joined.len(), FxBuildHasher);
+                joined_set.extend(joined.iter().copied());
                 join_canon::classify_scalar_equi_pair(left, right, &joined_set, next_binding)
             })
     }

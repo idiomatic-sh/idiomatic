@@ -154,9 +154,12 @@ impl PatternValidationCache {
             },
             StructuralTest::Fact { .. }
             | StructuralTest::Tag(_)
+            | StructuralTest::Op(_)
+            | StructuralTest::ExcludeOp(_)
             | StructuralTest::OpSpelling(_)
             | StructuralTest::ExcludeOpSpelling(_)
             | StructuralTest::Source(_)
+            | StructuralTest::ExcludeSource(_)
             | StructuralTest::SourceOneOf(_)
             | StructuralTest::ExcludeSourceOneOf(_)
             | StructuralTest::StartsWith(_)

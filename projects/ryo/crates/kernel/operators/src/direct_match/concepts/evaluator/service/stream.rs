@@ -3,8 +3,8 @@
 
 use super::super::interface::{EvalFinishOutcome, EvaluatorServicePort};
 use super::super::schema::{
-    AttributeDecision, BoundLookup, HitBufferLen, LineCursor, PublishedHit, RecordAction,
-    SimpleCapEstimate,
+    AttributeDecision, BindingsView, BoundLookup, HitBufferLen, LineCursor, PublishedHit,
+    RecordAction, SimpleCapEstimate,
 };
 use super::super::types::{DeferredOutput, DeferredQueue, LazyDirectiveState};
 use super::{EvaluatorStreamService, directives, directives_parse, extent, policy, window};
@@ -110,7 +110,7 @@ where
         &mut self,
         clause: &'s CompiledClause,
         clause_id: ClauseId,
-        bindings: &[BoundSlot<T::Node>],
+        bindings: BindingsView<'_, T::Node>,
     ) -> Result<(), WalkError> {
         let action = self.eval.out.record_projected(
             clause,
@@ -388,10 +388,12 @@ where
         read: FactRead,
         bindings: &[BoundSlot<T::Node>],
     ) -> Result<(), WalkError> {
-        let BoundLookup::Found(bound) = policy::find_bound_slot(bindings, read.slot) else {
+        let BoundLookup::Found(bound) =
+            policy::find_bound_slot(BindingsView::Slice(bindings), read.slot)
+        else {
             return Ok(());
         };
-        let anchor = policy::find_bound_slot(bindings, Count(0));
+        let anchor = policy::find_bound_slot(BindingsView::Slice(bindings), Count(0));
         match bound.node {
             DirectBoundNode::Node(node) => {
                 let fact = self.tree.fact_bytes(node, read.property)?;
@@ -425,9 +427,9 @@ where
         clause_id: ClauseId,
     ) -> Result<(), WalkError> {
         let mut rows = mem::take(&mut self.bufs.rows);
-        let res = rows
-            .drain(..)
-            .try_for_each(|row| self.record_eval_with_policy(clause, clause_id, &row.bindings));
+        let res = rows.drain(..).try_for_each(|row| {
+            self.record_eval_with_policy(clause, clause_id, row.bindings.view())
+        });
         if rows.capacity() > DIRECT_HIT_RETAIN_CAP {
             rows.shrink_to(DIRECT_HIT_RETAIN_CAP);
         }
@@ -476,7 +478,7 @@ where
             if clause.rows == RowStrategy::Scalar {
                 if self.eval_simple_clause(clause, bindings, anc_counts)? == Flag::Raised {
                     self.bufs.populate_lines_for_extent(clause.extent);
-                    self.record_eval_with_policy(clause, clause_id, bindings)?;
+                    self.record_eval_with_policy(clause, clause_id, BindingsView::Slice(bindings))?;
                 }
                 continue;
             }
@@ -500,7 +502,7 @@ where
         for row in self.bufs.rows.drain(..) {
             self.eval.out.record_excluded(
                 clause,
-                &row.bindings,
+                row.bindings.view(),
                 self.source,
                 &self.bufs.line_starts,
             );
@@ -524,9 +526,12 @@ where
             if clause.rows == RowStrategy::Scalar {
                 if self.eval_simple_clause(clause, bindings, anc_counts)? == Flag::Raised {
                     let starts = self.bufs.ensure_lines_for_extent(clause.extent);
-                    self.eval
-                        .out
-                        .record_excluded(clause, bindings, self.source, starts);
+                    self.eval.out.record_excluded(
+                        clause,
+                        BindingsView::Slice(bindings),
+                        self.source,
+                        starts,
+                    );
                 }
                 continue;
             }
@@ -592,8 +597,8 @@ where
                 .ok_or(WalkError::Library)?;
             self.bufs.populate_lines_for_extent(clause.extent);
             let bindings = match &ready.output {
-                DeferredOutput::Row(full) => full.bindings.as_slice(),
-                DeferredOutput::Anchor(anchor) => slice::from_ref(anchor),
+                DeferredOutput::Row(full) => full.bindings.view(),
+                DeferredOutput::Anchor(anchor) => BindingsView::Slice(slice::from_ref(anchor)),
             };
             self.record_eval_with_policy(clause, ready.clause, bindings)?;
         }

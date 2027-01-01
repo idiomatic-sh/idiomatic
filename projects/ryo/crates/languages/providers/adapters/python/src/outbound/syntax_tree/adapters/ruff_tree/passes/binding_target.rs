@@ -6,15 +6,17 @@ use super::binding_target_collect;
 use super::binding_target_storage::{
     BindingInit, BindingInitTable, BindingStability, BindingTargetBuild, BindingTargetTable,
     CachedInitQual, DirectName, InitChain, InitId, InitLookup, MemoSlot, QualChain,
-    ResolvedBindingTarget, SymbolPos, TargetTextEntry, TargetTextId, VisitEpoch,
+    ResolvedBindingTarget, SymbolPos, TargetChainNext, TargetEntryHash, TargetTextEntry,
+    TargetTextId, VisitEpoch,
 };
 use super::dismantle::StringAnnotations;
 use super::semantic::{OccLookup, PySemantic};
 use super::semantic_qual;
 use super::semantic_types::{FinalResKind, QualPrefix, QualPrefixKind, SemanticTarget, TailText};
 use compact_str::CompactString;
+use core::hash::{BuildHasher as _, Hash as _, Hasher as _};
 use ruff_python_ast::{Mod, NodeKind as RuffNodeKind};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::Flag;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{SyntaxItem, SyntaxItemKey, SyntaxValue};
@@ -111,8 +113,10 @@ struct ResolveState<'a> {
     init_table: &'a BindingInitTable,
     /// Finalized Python semantic tables for qualified-name, symbol, and occurrence resolution.
     semantic: &'a PySemantic,
-    /// Reusable interner map from `TargetTextEntry` to `TargetTextId`.
-    text_intern: &'a mut FxHashMap<TargetTextEntry, TargetTextId>,
+    /// Reusable zero-clone hash-bucket heads indexing into `out_texts`.
+    text_intern_heads: &'a mut FxHashMap<TargetEntryHash, TargetTextId>,
+    /// Reusable collision-chain links parallel to `out_texts`.
+    text_intern_next: &'a mut Vec<TargetChainNext>,
     /// Reusable output table receiving interned `TargetTextEntry` values in deterministic ID order.
     out_texts: &'a mut Vec<TargetTextEntry>,
     /// Reusable per-`InitId` cached qualified-name resolution.
@@ -152,17 +156,43 @@ impl<'a> ResolveState<'a> {
         }
     }
 
-    /// Intern structured `entry` into `self.text_intern` and `self.out_texts`, returning its shared handle.
+    /// Compute the deterministic 64-bit hash bucket key for `entry`.
+    #[inline]
+    fn hash_entry(entry: &TargetTextEntry) -> TargetEntryHash {
+        let mut hasher = FxBuildHasher.build_hasher();
+        entry.hash(&mut hasher);
+        TargetEntryHash(hasher.finish())
+    }
+
+    /// Intern structured `entry` into `self.out_texts` without cloning `entry`.
     fn intern_entry(&mut self, entry: TargetTextEntry) -> InternedTarget {
-        if let Some(&id) = self.text_intern.get(&entry) {
-            return InternedTarget::Stored(id);
-        }
+        let hash = Self::hash_entry(&entry);
+        let prev_head = match self.text_intern_heads.get(&hash).copied() {
+            Some(head) => {
+                let mut cursor = TargetChainNext::Entry(head);
+                while let TargetChainNext::Entry(id) = cursor {
+                    let Ok(pos) = usize::try_from(id.0) else {
+                        break;
+                    };
+                    if self.out_texts.get(pos) == Some(&entry) {
+                        return InternedTarget::Stored(id);
+                    }
+                    cursor = match self.text_intern_next.get(pos).copied() {
+                        Some(next) => next,
+                        None => TargetChainNext::End,
+                    };
+                }
+                TargetChainNext::Entry(head)
+            }
+            None => TargetChainNext::End,
+        };
         let Ok(raw) = u32::try_from(self.out_texts.len()) else {
             return InternedTarget::Overflow;
         };
         let id = TargetTextId(raw);
-        self.out_texts.push(entry.clone());
-        self.text_intern.extend([(entry, id)]);
+        self.out_texts.push(entry);
+        self.text_intern_next.push(prev_head);
+        self.text_intern_heads.extend([(hash, id)]);
         InternedTarget::Stored(id)
     }
 
@@ -479,7 +509,8 @@ pub(in super::super) fn build_lazy_targets_into(
     let mut state = ResolveState {
         init_table: &scratch.init_table,
         semantic,
-        text_intern: &mut scratch.text_intern,
+        text_intern_heads: &mut scratch.text_intern_heads,
+        text_intern_next: &mut scratch.text_intern_next,
         out_texts: &mut targets.texts,
         init_qual_cache: &mut scratch.init_qual_cache,
         memo: &mut scratch.memo,

@@ -112,80 +112,64 @@ pub(crate) enum ChildOutcome {
     TimedOut,
 }
 
-/// Spawn `binary` with `args`, drain stdout/stderr concurrently, and kill it if `timeout` elapses.
-pub(crate) fn run_child_with_timeout(
-    binary: &Path,
-    args: &[String],
-    timeout: Duration,
-) -> Result<ChildOutcome, String> {
-    let mut child = Command::new(binary)
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| {
-            let mut msg = "failed to spawn ".to_owned();
-            write!(&mut msg, "{}: {err}", binary.display()).unwrap_or(());
-            msg
-        })?;
+enum ChildRunError {
+    Spawn(std::io::Error),
+    MissingStdout,
+    MissingStderr,
+    Wait(std::io::Error),
+}
 
-    let mut stdout_pipe = child
-        .stdout
-        .take()
-        .ok_or_else(|| "missing piped child stdout".to_owned())?;
-    let mut stderr_pipe = child
-        .stderr
-        .take()
-        .ok_or_else(|| "missing piped child stderr".to_owned())?;
-
-    let stdout_handle = thread::spawn(move || {
-        let mut buf: Vec<u8> = Vec::default();
-        drop(stdout_pipe.read_to_end(&mut buf));
-        String::from_utf8_lossy(&buf).into_owned()
-    });
-    let stderr_handle = thread::spawn(move || {
-        let mut buf: Vec<u8> = Vec::default();
-        drop(stderr_pipe.read_to_end(&mut buf));
-        String::from_utf8_lossy(&buf).into_owned()
-    });
-
-    let start = Instant::now();
-    let mut wait_err = "wait failed for ".to_owned();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) => {
-                if start.elapsed() >= timeout {
-                    drop(child.kill());
-                    drop(child.wait());
-                    break None;
-                }
-                thread::sleep(Duration::from_millis(10));
-            }
-            Err(err) => {
-                drop(child.kill());
-                drop(child.wait());
-                write!(&mut wait_err, "{}: {err}", binary.display()).unwrap_or(());
-                return Err(wait_err);
-            }
+fn format_child_run_error(binary: &Path, err: ChildRunError) -> String {
+    let mut msg = String::with_capacity(96);
+    let _ = match err {
+        ChildRunError::Spawn(io_err) => {
+            write!(&mut msg, "failed to spawn {}: {io_err}", binary.display())
+        }
+        ChildRunError::MissingStdout => msg.write_str("missing piped child stdout"),
+        ChildRunError::MissingStderr => msg.write_str("missing piped child stderr"),
+        ChildRunError::Wait(io_err) => {
+            write!(&mut msg, "wait failed for {}: {io_err}", binary.display())
         }
     };
+    msg
+}
 
-    let stdout = stdout_handle.join().unwrap_or_default();
-    let stderr = stderr_handle.join().unwrap_or_default();
+enum SingleRunError {
+    WriteList(PathBuf, std::io::Error),
+    Child(ChildRunError),
+    OpenDump(std::io::Error),
+}
 
-    match status {
-        Some(st) => Ok(ChildOutcome::Finished {
-            rc: st.code().unwrap_or(1),
-            stdout,
-            stderr,
-        }),
-        None => Ok(ChildOutcome::TimedOut),
+fn format_single_run_error(binary: &Path, err: SingleRunError) -> String {
+    match err {
+        SingleRunError::WriteList(path, io_err) => {
+            let mut msg = String::with_capacity(96);
+            let _ = write!(&mut msg, "failed to write {}: {io_err}", path.display());
+            msg
+        }
+        SingleRunError::Child(child_err) => format_child_run_error(binary, child_err),
+        SingleRunError::OpenDump(io_err) => io_err.to_string(),
     }
 }
 
-/// Extract the final JSON summary object line from child stdout.
-pub(crate) fn parse_child_metrics(stdout: &str) -> Result<TortureChildMetrics, String> {
+enum ParseMetricsError {
+    NoJson,
+    BadJson(serde_json::Error),
+    NonFiniteOrNegative,
+}
+
+impl fmt::Display for ParseMetricsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoJson => f.write_str("no_json"),
+            Self::BadJson(err) => write!(f, "bad_json:{err}"),
+            Self::NonFiniteOrNegative => f.write_str("bad_json:non_finite_or_negative_metrics"),
+        }
+    }
+}
+
+/// Extract the final JSON summary object line from child stdout without extra I/O buffers.
+fn parse_child_metrics_typed(stdout: &str) -> Result<TortureChildMetrics, ParseMetricsError> {
     let mut json_line = None;
     for line in stdout.lines().rev() {
         if line.trim_start().starts_with('{') {
@@ -193,12 +177,11 @@ pub(crate) fn parse_child_metrics(stdout: &str) -> Result<TortureChildMetrics, S
             break;
         }
     }
-    let line = json_line.ok_or_else(|| "no_json".to_owned())?;
-    let metrics = serde_json::from_str::<TortureChildMetrics>(line).map_err(|err| {
-        let mut msg = "bad_json:".to_owned();
-        write!(&mut msg, "{err}").unwrap_or(());
-        msg
-    })?;
+    let Some(line) = json_line else {
+        return Err(ParseMetricsError::NoJson);
+    };
+    let metrics =
+        serde_json::from_str::<TortureChildMetrics>(line).map_err(ParseMetricsError::BadJson)?;
     if !metrics.wall_ms.is_finite()
         || metrics.wall_ms < 0.0
         || !metrics.proc_wall_s.is_finite()
@@ -206,9 +189,117 @@ pub(crate) fn parse_child_metrics(stdout: &str) -> Result<TortureChildMetrics, S
         || !metrics.peak_rss_mb.is_finite()
         || metrics.peak_rss_mb < 0.0
     {
-        return Err("bad_json:non_finite_or_negative_metrics".to_owned());
+        return Err(ParseMetricsError::NonFiniteOrNegative);
     }
     Ok(metrics)
+}
+
+/// Reusable child-process stdout and stderr scratch buffers.
+struct ChildIoScratch {
+    stdout_buf: Vec<u8>,
+    stderr_buf: Vec<u8>,
+}
+
+impl ChildIoScratch {
+    fn new() -> Self {
+        Self {
+            stdout_buf: Vec::with_capacity(8 * 1024),
+            stderr_buf: Vec::with_capacity(4 * 1024),
+        }
+    }
+
+    /// Spawn `binary` with `args`, draining stdout/stderr into reusable `self` buffers.
+    fn run_child_with_timeout(
+        &mut self,
+        binary: &Path,
+        args: &[String],
+        timeout: Duration,
+    ) -> Result<ChildOutcome, ChildRunError> {
+        let mut child = Command::new(binary)
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(ChildRunError::Spawn)?;
+
+        let Some(mut stdout_pipe) = child.stdout.take() else {
+            return Err(ChildRunError::MissingStdout);
+        };
+        let Some(mut stderr_pipe) = child.stderr.take() else {
+            return Err(ChildRunError::MissingStderr);
+        };
+
+        self.stdout_buf.clear();
+        if self.stdout_buf.capacity() > 64 * 1024 {
+            self.stdout_buf.shrink_to(64 * 1024);
+        }
+        self.stderr_buf.clear();
+        if self.stderr_buf.capacity() > 64 * 1024 {
+            self.stderr_buf.shrink_to(64 * 1024);
+        }
+
+        let stdout_buf = &mut self.stdout_buf;
+        let stderr_buf = &mut self.stderr_buf;
+        let status = thread::scope(
+            |scope| -> Result<Option<std::process::ExitStatus>, ChildRunError> {
+                let stdout_handle = scope.spawn(|| {
+                    drop(stdout_pipe.read_to_end(stdout_buf));
+                });
+                let stderr_handle = scope.spawn(|| {
+                    drop(stderr_pipe.read_to_end(stderr_buf));
+                });
+
+                let start = Instant::now();
+                let wait_res = loop {
+                    match child.try_wait() {
+                        Ok(Some(status)) => break Ok(Some(status)),
+                        Ok(None) => {
+                            if start.elapsed() >= timeout {
+                                drop(child.kill());
+                                drop(child.wait());
+                                break Ok(None);
+                            }
+                            thread::sleep(Duration::from_millis(10));
+                        }
+                        Err(err) => {
+                            drop(child.kill());
+                            drop(child.wait());
+                            break Err(ChildRunError::Wait(err));
+                        }
+                    }
+                };
+
+                drop(stdout_handle.join());
+                drop(stderr_handle.join());
+                wait_res
+            },
+        )?;
+
+        match status {
+            Some(st) => Ok(ChildOutcome::Finished {
+                rc: st.code().unwrap_or(1),
+                stdout: String::from_utf8_lossy(&self.stdout_buf).into_owned(),
+                stderr: String::from_utf8_lossy(&self.stderr_buf).into_owned(),
+            }),
+            None => Ok(ChildOutcome::TimedOut),
+        }
+    }
+}
+
+/// Spawn `binary` with `args`, drain stdout/stderr concurrently, and kill it if `timeout` elapses.
+pub(crate) fn run_child_with_timeout(
+    binary: &Path,
+    args: &[String],
+    timeout: Duration,
+) -> Result<ChildOutcome, String> {
+    ChildIoScratch::new()
+        .run_child_with_timeout(binary, args, timeout)
+        .map_err(|err| format_child_run_error(binary, err))
+}
+
+/// Extract the final JSON summary object line from child stdout.
+pub(crate) fn parse_child_metrics(stdout: &str) -> Result<TortureChildMetrics, String> {
+    parse_child_metrics_typed(stdout).map_err(|err| err.to_string())
 }
 
 /// Scale a fixture item count while clamping to at least 1.
@@ -314,7 +405,7 @@ enum SingleFileOutcome {
     TimedOut,
     ExitCode(i32),
     VerifyFailed(String),
-    BadMetrics(String),
+    BadMetrics(ParseMetricsError),
 }
 
 impl fmt::Display for SingleFileOutcome {
@@ -442,7 +533,10 @@ impl fmt::Display for SuiteFlag {
                 SingleFileOutcome::ExitCode(rc) => {
                     write!(f, "ERR: {label} ({mode}) exited rc={rc}")
                 }
-                SingleFileOutcome::BadMetrics(err) | SingleFileOutcome::VerifyFailed(err) => {
+                SingleFileOutcome::BadMetrics(err) => {
+                    write!(f, "ERR: {label} ({mode}) exited rc={err}")
+                }
+                SingleFileOutcome::VerifyFailed(err) => {
                     write!(f, "ERR: {label} ({mode}) exited rc={err}")
                 }
                 other => write!(f, "ERR: {label} ({mode}) exited rc={other}"),
@@ -556,6 +650,7 @@ struct SingleFileRunner {
     list_buf: String,
     list_name_buf: String,
     mbps_buf: String,
+    io_scratch: ChildIoScratch,
     flags: Vec<SuiteFlag>,
 }
 
@@ -583,6 +678,7 @@ impl SingleFileRunner {
             list_buf: String::with_capacity(256),
             list_name_buf: String::with_capacity(64),
             mbps_buf: String::with_capacity(32),
+            io_scratch: ChildIoScratch::new(),
             flags: Vec::with_capacity(64),
         }
     }
@@ -594,18 +690,16 @@ impl SingleFileRunner {
         rel_file: &str,
         list_file: &Path,
         expected_references: Option<(&fixtures::LinearitySpec, usize)>,
-    ) -> Result<SingleFileOutcome, String> {
+    ) -> Result<SingleFileOutcome, SingleRunError> {
         self.list_buf.clear();
         if self.list_buf.capacity() > SCRATCH_RETAIN_CAP {
             self.list_buf.shrink_to(SCRATCH_RETAIN_CAP);
         }
         self.list_buf.push_str(rel_file);
         self.list_buf.push('\n');
-        fs::write(list_file, &self.list_buf).map_err(|err| {
-            let mut msg = "failed to write ".to_owned();
-            write!(&mut msg, "{}: {err}", list_file.display()).unwrap_or(());
-            msg
-        })?;
+        if let Err(err) = fs::write(list_file, &self.list_buf) {
+            return Err(SingleRunError::WriteList(list_file.to_path_buf(), err));
+        }
 
         let mode_slot = &mut self.args[1];
         mode_slot.clear();
@@ -641,7 +735,11 @@ impl SingleFileRunner {
             9
         };
 
-        match run_child_with_timeout(&self.binary, &self.args[..argc], self.timeout)? {
+        match self
+            .io_scratch
+            .run_child_with_timeout(&self.binary, &self.args[..argc], self.timeout)
+            .map_err(SingleRunError::Child)?
+        {
             ChildOutcome::TimedOut => Ok(SingleFileOutcome::TimedOut),
             ChildOutcome::Finished { rc, stdout, .. } => {
                 if rc != 0 {
@@ -649,7 +747,7 @@ impl SingleFileRunner {
                 }
                 if let Some((spec, n)) = expected_references {
                     let input = (spec.generator)(n);
-                    let output = fs::File::open(dump).map_err(|e| e.to_string())?;
+                    let output = fs::File::open(dump).map_err(SingleRunError::OpenDump)?;
                     if let Err(error) = fixtures::verify_references(
                         &input,
                         std::io::BufReader::new(output),
@@ -659,7 +757,7 @@ impl SingleFileRunner {
                         return Ok(SingleFileOutcome::VerifyFailed(error));
                     }
                 }
-                match parse_child_metrics(&stdout) {
+                match parse_child_metrics_typed(&stdout) {
                     Ok(metrics) => Ok(SingleFileOutcome::Metrics(metrics)),
                     Err(err) => Ok(SingleFileOutcome::BadMetrics(err)),
                 }
@@ -675,7 +773,7 @@ impl SingleFileRunner {
         repo: &Path,
         rel: &str,
         tmp_root: &Path,
-    ) -> Result<(), String> {
+    ) -> Result<(), SingleRunError> {
         let full = repo.join(rel);
         let Ok(meta) = fs::metadata(&full) else {
             println!(
@@ -909,16 +1007,33 @@ pub(crate) fn run_torture_suite(args: &[String]) -> Result<(), String> {
 
     let mut case_idx = 0_usize;
     let corpora_root: &Path = cli.corpora.as_path();
+    let mut run_err = None;
     if !cli.skip_real {
         for c in &REAL_CASES {
             let repo: PathBuf = corpora_root.join(c.repo_sub);
-            runner.run_case(case_idx, c.label, c.mode, &repo, c.rel_file, tmp_root)?;
+            if let Err(err) =
+                runner.run_case(case_idx, c.label, c.mode, &repo, c.rel_file, tmp_root)
+            {
+                run_err = Some(err);
+                break;
+            }
             case_idx += 1;
         }
     }
+    if let Some(err) = run_err {
+        return Err(format_single_run_error(&runner.binary, err));
+    }
     for c in &SYNTH_CASES {
-        runner.run_case(case_idx, c.label, c.mode, &synth_dir, c.rel_file, tmp_root)?;
+        if let Err(err) =
+            runner.run_case(case_idx, c.label, c.mode, &synth_dir, c.rel_file, tmp_root)
+        {
+            run_err = Some(err);
+            break;
+        }
         case_idx += 1;
+    }
+    if let Some(err) = run_err {
+        return Err(format_single_run_error(&runner.binary, err));
     }
 
     // Part 2: Empirical N vs 4N Linearity Gate
@@ -941,26 +1056,38 @@ pub(crate) fn run_torture_suite(args: &[String]) -> Result<(), String> {
             list_name_buf.clear();
             write!(&mut list_name_buf, "lin_{}_1x.list", spec.shape).unwrap_or(());
             let list_1x: PathBuf = tmp_root.join(&list_name_buf);
-            let r1 = runner.run_single(
+            let r1 = match runner.run_single(
                 spec.mode,
                 &synth_dir,
                 &rel_buf,
                 &list_1x,
                 spec.expected_references(n_small),
-            )?;
+            ) {
+                Ok(out) => out,
+                Err(err) => {
+                    run_err = Some(err);
+                    break;
+                }
+            };
 
             rel_buf.clear();
             write!(&mut rel_buf, "linearity/{}_4x.{}", spec.shape, spec.ext).unwrap_or(());
             list_name_buf.clear();
             write!(&mut list_name_buf, "lin_{}_4x.list", spec.shape).unwrap_or(());
             let list_4x: PathBuf = tmp_root.join(&list_name_buf);
-            let r4 = runner.run_single(
+            let r4 = match runner.run_single(
                 spec.mode,
                 &synth_dir,
                 &rel_buf,
                 &list_4x,
                 spec.expected_references(n_large),
-            )?;
+            ) {
+                Ok(out) => out,
+                Err(err) => {
+                    run_err = Some(err);
+                    break;
+                }
+            };
 
             match (r1, r4) {
                 (SingleFileOutcome::Metrics(m1), SingleFileOutcome::Metrics(m4)) => {
@@ -1030,6 +1157,9 @@ pub(crate) fn run_torture_suite(args: &[String]) -> Result<(), String> {
                     });
                 }
             }
+        }
+        if let Some(err) = run_err {
+            return Err(format_single_run_error(&runner.binary, err));
         }
     }
 

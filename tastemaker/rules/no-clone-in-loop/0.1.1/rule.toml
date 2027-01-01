@@ -1,0 +1,188 @@
+description = "Forbid `.clone()`, `Clone::clone(..)`, `ToOwned::to_owned(..)`, and `Cow::Owned(..)` inside `for`, `while`, or `loop` bodies in production Rust."
+why = "Calling `.clone()`, `Clone::clone(..)`, `ToOwned::to_owned(..)`, or constructing `Cow::Owned(..)` inside a loop duplicates or allocates heap-owned payloads on every iteration, inflating CPU time and peak RSS. Borrow `&T`/`&[u8]`/`&str` (or `Cow::Borrowed`), pass compact `Copy` indices or interned `u32` handles, or hoist invariant owned values outside the loop. Method-form `.to_owned()` and `.to_vec()` are separately enforced by `no-string-alloc-in-loop` and `no-prefix-slice-copy-in-loop` to avoid duplicate diagnostics. Skips `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let bodies = select child as id from "syntax-child" where field = "loop-body";
+let whiles = select id from "syntax-tree" where kind = "while-expr";
+let repeated = union(left=bodies, right=whiles);
+let functions = select id from "syntax-tree" where kind = "fn";
+let boundaries = union(left=repeated, right=functions);
+
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+let norm-idents = replace(from=idents, text="text", pattern="^r#", replacement="", output="spelling");
+let name-edges = select parent, child from "syntax-child" where field = "name-ref";
+let ref-tokens = select e.parent as owner, e.child as name-ref, r.child as token from name-edges as e join "syntax-child" as r on e.child = r.parent;
+let named = select r.owner as owner, t.file as file, t.span as span from ref-tokens as r join norm-idents as t on r.token = t.id where t.spelling = "clone";
+let method-calls = select id from tree where kind = "method-call-expr";
+let clone-methods = select n.owner as id, n.file as file, n.span as span from named as n join method-calls as m on n.owner = m.id;
+let arg-lists = select parent as id, child as list from "syntax-child" where field = "arg-list";
+let with-args = select l.id as id from arg-lists as l join "syntax-child" as a on l.list = a.parent where a.field = "args";
+let bare-clones = antijoin(left=clone-methods, right=with-args, left-on=["id"], right-on=["id"]);
+
+let refs = replace(from="reference", text="target", pattern="r#", replacement="", output="path");
+let refs-proj = select occurrence, path, file, span from refs;
+let type-anchors = select id from tree where kind = "type-anchor";
+let anchor-segs = select e.parent as seg, a.id as anchor from type-anchors as a join "syntax-child" as e on a.id = e.child;
+let anchor-quals = select e.parent as qual, s.anchor as anchor from anchor-segs as s join "syntax-child" as e on s.seg = e.child where e.field = "segment";
+let anchor-paths = select e.parent as outer, q.anchor as anchor from anchor-quals as q join "syntax-child" as e on q.qual = e.child where e.field = "qualifier";
+let outer-segs = select p.outer as outer, p.anchor as anchor, e.child as seg from anchor-paths as p join "syntax-child" as e on p.outer = e.parent where e.field = "segment";
+let outer-nrs = select s.outer as outer, s.anchor as anchor, e.child as nr from outer-segs as s join "syntax-child" as e on s.seg = e.parent where e.field = "name-ref";
+let outer-toks = select n.outer as outer, n.anchor as anchor, e.child as tok from outer-nrs as n join "syntax-child" as e on n.nr = e.parent;
+let outer-methods = select o.outer as outer, o.anchor as anchor, i.spelling as method, i.file as file, i.span as span from outer-toks as o join norm-idents as i on o.tok = i.id;
+let anchor-children = select m.outer as outer, m.method as method, m.file as file, m.span as span, e.child as ty from outer-methods as m join "syntax-child" as e on m.anchor = e.parent;
+let path-types = select id from tree where kind = "path-type";
+let anchor-ptys = select c.outer as outer, c.method as method, c.file as file, c.span as span, p.id as pty from anchor-children as c join path-types as p on c.ty = p.id;
+let anchor-pty-paths = select p.outer as outer, p.method as method, p.file as file, p.span as span, e.child as occ from anchor-ptys as p join "syntax-child" as e on p.pty = e.parent where e.field = "path";
+let anchor-direct-paths = select c.outer as outer, c.method as method, c.file as file, c.span as span, c.ty as occ from anchor-children as c join tree as t on c.ty = t.id where t.kind = "path";
+let anchor-ty-paths = union(left=anchor-pty-paths, right=anchor-direct-paths);
+let anchor-outer-ids = project(from=anchor-paths, columns=["outer"]);
+let non-anchor-refs = antijoin(left=refs-proj, right=anchor-outer-ids, left-on=["occurrence"], right-on=["outer"]);
+let anchor-refs = select t.outer as occurrence, concat(r.path, concat("::", t.method)) as path, t.file as file, t.span as span from anchor-ty-paths as t join refs-proj as r on t.occ = r.occurrence;
+let all-refs = union(left=non-anchor-refs, right=anchor-refs);
+
+let clone-refs = select occurrence as id, file, span from all-refs where glob_any(path, "{Clone::clone,*::Clone::clone,Cow::Owned,*::Cow::Owned,ToOwned::to_owned,*::ToOwned::to_owned}");
+let clone-exprs = select e.parent as id, r.file as file, r.span as span from clone-refs as r join "syntax-child" as e on r.id = e.child where e.field = "path";
+let containers = select id from tree where text = "" and kind != "paren-expr";
+let clone-parents = axis(from=clone-exprs, relation="syntax-child", direction=nearest-ancestor, domain=containers);
+let assoc-clones = select p.related as id, p.file as file, p.span as span from clone-parents as p join tree as t on p.related = t.id where t.kind = "call-expr";
+
+let candidates = union(left=bare-clones, right=assoc-clones);
+let enclosing = axis(from=candidates, relation="syntax-child", direction=nearest-ancestor, domain=boundaries);
+let in-loop = select c.id as id, c.file as file, c.span as span from enclosing as c join repeated as r on c.related = r.id;
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test-anc = axis(from=in-loop, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let in-test-anc-ids = select id from in-test-anc;
+let in-test-self = select c.id as id from in-loop as c join tests as t on c.id = t.id;
+let in-test = union(left=in-test-anc-ids, right=in-test-self);
+let found = antijoin(left=in-loop, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Repeated `.clone()` / `Cow::Owned(..)` inside a loop causes per-iteration allocation or copying"
+help = "Borrow `&T` / `&[u8]` / `&str` (or `Cow::Borrowed`), pass compact `Copy` indices or interned `u32` handles, or hoist invariant clones outside the loop."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "clone-in-loop-rejected"
+scenario = "Calling `.clone()`, `Clone::clone`, `ToOwned::to_owned`, or constructing `Cow::Owned(..)` inside a loop is flagged."
+given.files.'src/lib.rs' = '''
+use std::borrow::Cow;
+
+pub fn duplicate(names: &[String], out: &mut Vec<String>, cows: &mut Vec<Cow<'static, str>>) {
+    for name in names {
+        out.push(name.clone());
+        out.push(Clone::clone(name));
+        out.push(ToOwned::to_owned(name.as_str()));
+        cows.push(Cow::Owned(String::new()));
+        cows.push(std::borrow::Cow::Owned(String::new()));
+    }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 5 },
+  { path = "src/lib.rs", line = 6 },
+  { path = "src/lib.rs", line = 7 },
+  { path = "src/lib.rs", line = 8 },
+  { path = "src/lib.rs", line = 9 },
+]
+
+[[scenarios]]
+id = "raw-ident-and-ufcs-clone-in-loop-rejected"
+scenario = "Calling `.r#clone()`, `<String as Clone>::clone(&s)`, or `<str as ToOwned>::to_owned(s)` inside a loop is flagged."
+given.files.'src/lib.rs' = '''
+pub fn duplicate(names: &[String], out: &mut Vec<String>) {
+    for name in names {
+        out.push(name.r#clone());
+        out.push(<String as Clone>::clone(name));
+        out.push(<str as std::borrow::ToOwned>::to_owned(name.as_str()));
+    }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 3 },
+  { path = "src/lib.rs", line = 4 },
+  { path = "src/lib.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "directly-cfg-test-tagged-clone-passes"
+scenario = "A clone expression or statement directly annotated with `#[cfg(test)]` inside a production loop passes."
+given.files.'src/lib.rs' = '''
+pub fn process(names: &[String]) -> usize {
+    let mut total = 0;
+    for name in names {
+        #[cfg(test)]
+        let _ = name.clone();
+        #[cfg(test)]
+        drop(name.clone());
+        #[cfg(test)]
+        name.clone();
+        total += name.len();
+    }
+    total
+}
+'''
+
+[[scenarios]]
+id = "borrowed-and-hoisted-clone-passes"
+scenario = "Borrowing `&str` / `Cow::Borrowed`, pattern-matching `Cow::Owned(..)`, indexing by `u32` inside a loop, and cloning only outside the loop pass."
+given.files.'src/lib.rs' = '''
+use std::borrow::Cow;
+
+pub fn index_matches<'a>(
+    names: &'a [Cow<'a, str>],
+    prefix: &String,
+) -> (Cow<'static, str>, Vec<Cow<'a, str>>, Vec<u32>) {
+    let owned_prefix: Cow<'static, str> = Cow::Owned(prefix.clone());
+    let mut borrowed = Vec::new();
+    let mut hits = Vec::new();
+    for (idx, name) in names.iter().enumerate() {
+        let slice = match name {
+            Cow::Borrowed(s) => *s,
+            Cow::Owned(s) => s.as_str(),
+        };
+        if slice.starts_with(owned_prefix.as_ref()) {
+            borrowed.push(Cow::Borrowed(slice));
+            hits.push(idx as u32);
+        }
+    }
+    (owned_prefix, borrowed, hits)
+}
+'''

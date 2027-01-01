@@ -211,8 +211,9 @@ impl Builder<'_> {
             return;
         }
         let span = schemas::flat_span(flat, self.source_len);
+        let scope_spans: &FxHashSet<_> = &self.scope_spans;
         if schemas::has_same_span_child(self.nodes, node, flat) == Flag::Lowered
-            && !self.scope_spans.contains(&span)
+            && !scope_spans.contains(&span)
         {
             self.actions.push(ScopeAction::RecordNodeScope(span));
         }
@@ -385,7 +386,8 @@ impl Builder<'_> {
             let wflat = schemas::require_node(self.nodes, BashNode(word_idx.0));
             if wflat.kind == Node::Word {
                 let name = SymbolName(schemas::flat_text(wflat, self.source).0);
-                if self.known_funcs.contains(&name) {
+                let known_funcs: &FxHashSet<_> = &self.known_funcs;
+                if known_funcs.contains(&name) {
                     let wspan = schemas::flat_span(wflat, self.source_len);
                     self.actions.push(ScopeAction::RecordRef {
                         namespace: NAMESPACE_FUNC,

@@ -1,9 +1,12 @@
 //! Scoped attribute directive resolution, dense slot lookup, file-guard checks, and value sharing.
 
 use super::super::schema::{
-    AttributeDecision, BoundLookup, NearestDirective, SharedBytes, SpanWidth,
+    AttributeDecision, BindingSlotPos, BindingsView, BoundLookup, NearestDirective, SharedBytes,
+    SpanWidth,
 };
-use super::super::types::{CondEvalScratch, EvalCtx, FactEntry, WinScalar};
+use super::super::types::{
+    CondEvalScratch, EvalCtx, FactEntry, FactView, RowBindings, RowFacts, WinScalar,
+};
 use crate::direct_match::concepts::matched_hits::schema::{HitHeader, MatchedHits};
 use crate::direct_match::concepts::program_ir::schema::{CompiledPolicy, SlotAncCount};
 use crate::direct_match::concepts::vm_ir::schema::SourceBytes;
@@ -38,6 +41,198 @@ impl FactEntry {
             slot: self.slot,
             prop: self.prop,
             val: Rc::clone(&self.val),
+        }
+    }
+}
+
+impl<N> RowBindings<N>
+where
+    N: Copy,
+{
+    /// Borrow a lightweight `Copy` view over these bindings without allocating.
+    #[inline]
+    pub(super) fn view(&self) -> BindingsView<'_, N> {
+        match self {
+            Self::Owned(vec) => BindingsView::Slice(vec.as_slice()),
+            Self::Shared(base) => BindingsView::Slice(base.as_ref()),
+            Self::Overlay {
+                base,
+                patch_idx,
+                patch,
+            } => BindingsView::Overlay {
+                base: base.as_ref(),
+                patch_idx: *patch_idx,
+                patch: *patch,
+            },
+        }
+    }
+
+    /// Locate the position of `slot` inside `self` for targeted witness-span patching.
+    #[inline]
+    pub(super) fn slot_pos(&self, slot: Count) -> BindingSlotPos {
+        let slice = match self {
+            Self::Owned(vec) => vec.as_slice(),
+            Self::Shared(base) => base.as_ref(),
+            Self::Overlay {
+                base,
+                patch_idx,
+                patch,
+            } => {
+                if patch.slot == slot {
+                    return BindingSlotPos::At(*patch_idx);
+                }
+                base.as_ref()
+            }
+        };
+        if let Some(entry) = slice.get(slot.0)
+            && entry.slot == slot
+        {
+            return BindingSlotPos::At(slot);
+        }
+        for (idx, entry) in slice.iter().enumerate() {
+            if entry.slot == slot {
+                return BindingSlotPos::At(Count(idx));
+            }
+        }
+        BindingSlotPos::Absent
+    }
+
+    /// Read the entry at `pos` without mutating or allocating.
+    #[inline]
+    pub(super) fn get_at(&self, pos: Count) -> BoundLookup<N> {
+        match self {
+            Self::Owned(vec) => match vec.get(pos.0) {
+                Some(&entry) => BoundLookup::Found(entry),
+                None => BoundLookup::Absent,
+            },
+            Self::Shared(base) => match base.get(pos.0) {
+                Some(&entry) => BoundLookup::Found(entry),
+                None => BoundLookup::Absent,
+            },
+            Self::Overlay {
+                base,
+                patch_idx,
+                patch,
+            } => {
+                if pos == *patch_idx {
+                    BoundLookup::Found(*patch)
+                } else {
+                    match base.get(pos.0) {
+                        Some(&entry) => BoundLookup::Found(entry),
+                        None => BoundLookup::Absent,
+                    }
+                }
+            }
+        }
+    }
+
+    /// Update the binding at `pos` in place (materializing an overlay into `Owned` only if needed).
+    pub(super) fn set_at(&mut self, pos: Count, updated: BoundSlot<N>) {
+        match self {
+            Self::Owned(vec) => {
+                if let Some(target) = vec.get_mut(pos.0) {
+                    *target = updated;
+                }
+            }
+            Self::Shared(base) => {
+                let mut owned = Vec::with_capacity(base.len());
+                owned.extend_from_slice(base);
+                if let Some(slot) = owned.get_mut(pos.0) {
+                    *slot = updated;
+                }
+                *self = Self::Owned(owned);
+            }
+            Self::Overlay {
+                base,
+                patch_idx,
+                patch,
+            } => {
+                if pos == *patch_idx {
+                    *patch = updated;
+                } else {
+                    let mut owned = Vec::with_capacity(base.len());
+                    owned.extend_from_slice(base);
+                    if let Some(slot) = owned.get_mut(patch_idx.0) {
+                        *slot = *patch;
+                    }
+                    if let Some(slot) = owned.get_mut(pos.0) {
+                        *slot = updated;
+                    }
+                    *self = Self::Owned(owned);
+                }
+            }
+        }
+    }
+
+    /// Freeze `self` once into an `Rc<[BoundSlot<N>]>` shared across all sibling expanded rows.
+    pub(super) fn into_shared(self) -> Rc<[BoundSlot<N>]> {
+        match self {
+            Self::Owned(vec) => Rc::from(vec),
+            Self::Shared(base) => base,
+            Self::Overlay {
+                base,
+                patch_idx,
+                patch,
+            } => {
+                let mut owned = Vec::with_capacity(base.len());
+                owned.extend_from_slice(&base);
+                if let Some(slot) = owned.get_mut(patch_idx.0) {
+                    *slot = patch;
+                }
+                Rc::from(owned)
+            }
+        }
+    }
+}
+
+impl RowFacts {
+    /// Borrow a lightweight `Copy` view over these facts without allocating.
+    #[inline]
+    pub(super) fn view(&self) -> FactView<'_> {
+        match self {
+            Self::Owned(vec) => FactView::Shared(vec.as_slice()),
+            Self::Appended { prefix, tail } => FactView::Appended {
+                prefix: prefix.as_ref(),
+                tail,
+            },
+        }
+    }
+
+    /// Append one scalar fact entry onto `self`.
+    pub(super) fn push_entry(&mut self, entry: FactEntry) {
+        match self {
+            Self::Owned(vec) => vec.push(entry),
+            Self::Appended { prefix, tail } => {
+                let mut owned = Vec::with_capacity(prefix.len().saturating_add(2));
+                owned.extend(prefix.iter().map(FactEntry::share));
+                owned.push(tail.share());
+                owned.push(entry);
+                *self = Self::Owned(owned);
+            }
+        }
+    }
+
+    /// Freeze `self` once into an `Rc<[FactEntry]>` shared across all sibling expanded rows.
+    pub(super) fn into_shared(self) -> Rc<[FactEntry]> {
+        match self {
+            Self::Owned(vec) => Rc::from(vec),
+            Self::Appended { prefix, tail } => {
+                let mut owned = Vec::with_capacity(prefix.len().saturating_add(1));
+                owned.extend(prefix.iter().map(FactEntry::share));
+                owned.push(tail);
+                Rc::from(owned)
+            }
+        }
+    }
+
+    /// Share these facts into a freshly owned `RowFacts` in O(1) when already shared.
+    pub(super) fn share_into_owned(&self) -> Self {
+        match self {
+            Self::Owned(vec) => Self::Owned(vec.iter().map(FactEntry::share).collect()),
+            Self::Appended { prefix, tail } => Self::Appended {
+                prefix: Rc::clone(prefix),
+                tail: tail.share(),
+            },
         }
     }
 }
@@ -131,7 +326,7 @@ pub(super) fn decide_scoped_directives(
 /// Resolve the scope byte span for a scoped attribute suppression check.
 pub(super) fn resolve_attribute_span<N>(
     owner: PolicyScope,
-    bindings: &[BoundSlot<N>],
+    bindings: BindingsView<'_, N>,
     cand: DirectHit,
 ) -> Result<ByteSpan, WalkError>
 where
@@ -156,16 +351,40 @@ where
 
 /// Look up `slot` inside `bindings` in O(1) when slots are dense-indexed, scanning remaining slots otherwise.
 #[inline]
-pub(super) fn find_bound_slot<N>(bindings: &[BoundSlot<N>], slot: Count) -> BoundLookup<N>
+pub(super) fn find_bound_slot<N>(bindings: BindingsView<'_, N>, slot: Count) -> BoundLookup<N>
 where
     N: Copy,
 {
-    if let Some(&bound) = bindings.get(slot.0)
+    let slice = match bindings {
+        BindingsView::Slice(slice) => slice,
+        BindingsView::Overlay {
+            base,
+            patch_idx,
+            patch,
+        } => {
+            if patch.slot == slot {
+                return BoundLookup::Found(patch);
+            }
+            if let Some(&bound) = base.get(slot.0)
+                && slot != patch_idx
+                && bound.slot == slot
+            {
+                return BoundLookup::Found(bound);
+            }
+            for (idx, &bound) in base.iter().enumerate() {
+                if idx != patch_idx.0 && bound.slot == slot {
+                    return BoundLookup::Found(bound);
+                }
+            }
+            return BoundLookup::Absent;
+        }
+    };
+    if let Some(&bound) = slice.get(slot.0)
         && bound.slot == slot
     {
         return BoundLookup::Found(bound);
     }
-    for &bound in bindings {
+    for &bound in slice {
         if bound.slot == slot {
             return BoundLookup::Found(bound);
         }

@@ -139,7 +139,7 @@ fn const_truthy(val: &ConstVal<'_>) -> Flag {
         ConstVal::Int(int_val) => int_val.is_zero() == Flag::Lowered,
         ConstVal::Float(flt) => flt.0 != 0.0_f64,
         ConstVal::Complex(complex) => complex.re.0 != 0.0_f64 || complex.im.0 != 0.0_f64,
-        ConstVal::Tuple(elts) => !elts.is_empty(),
+        ConstVal::Tuple(span) => span.len.0 > 0_usize,
     };
     if truthy { Flag::Raised } else { Flag::Lowered }
 }

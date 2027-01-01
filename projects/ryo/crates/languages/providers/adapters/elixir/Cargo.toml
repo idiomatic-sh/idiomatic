@@ -17,13 +17,13 @@ name = "ryo_elixir"
 
 [dependencies]
 rustc-hash.workspace = true
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.5.1" }
-ryo_parser = { package = "idiomatic-sh-ryo-parser", path = "../../../parsers/interface", version = "0.5.1" }
-ryo_parser_elixir = { package = "idiomatic-sh-ryo-parser-elixir", path = "../../../parsers/adapters/elixir", version = "0.5.1" }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.6.0" }
+ryo_parser = { package = "idiomatic-sh-ryo-parser", path = "../../../parsers/interface", version = "0.6.0" }
+ryo_parser_elixir = { package = "idiomatic-sh-ryo-parser-elixir", path = "../../../parsers/adapters/elixir", version = "0.6.0" }
 strum.workspace = true
 
 [dev-dependencies]
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.5.1", features = ["testing"] }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.6.0", features = ["testing"] }
 
 [lints]
 workspace = true

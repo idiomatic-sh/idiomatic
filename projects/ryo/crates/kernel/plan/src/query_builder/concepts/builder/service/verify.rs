@@ -388,10 +388,13 @@ pub(super) fn lower_path_query(
 const fn test_cost_tier(test: &StructuralTest) -> TestCostTier {
     match test {
         StructuralTest::Tag(_)
+        | StructuralTest::Op(_)
+        | StructuralTest::ExcludeOp(_)
         | StructuralTest::OpSpelling(_)
         | StructuralTest::ExcludeOpSpelling(_) => TestCostTier::TagAndOp,
         StructuralTest::Line(_) | StructuralTest::LineHead => TestCostTier::Coordinate,
         StructuralTest::Source(_)
+        | StructuralTest::ExcludeSource(_)
         | StructuralTest::SourceOneOf(_)
         | StructuralTest::ExcludeSourceOneOf(_)
         | StructuralTest::StartsWith(_)

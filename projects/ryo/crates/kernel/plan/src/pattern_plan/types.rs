@@ -196,12 +196,18 @@ pub enum StructuralTest {
     Capture(WordText),
     /// Operator or modifier known at entry.
     Tag(Vec<KindBits>),
-    /// Exact operator spelling read from `tree.operator(node)` (`n.op = "&&"` / `n.op in [...]`).
+    /// Exact operator spelling read from `tree.operator(node)` (`n.op = "&&"`).
+    Op(WordText),
+    /// Negated exact operator spelling (`n.op != "&&"`).
+    ExcludeOp(WordText),
+    /// Exact operator spelling read from `tree.operator(node)` (`n.op in [...]`).
     OpSpelling(Vec<WordText>),
     /// Negated exact operator spelling (`n.op not in [...]`).
     ExcludeOpSpelling(Vec<WordText>),
     /// Original source bytes.
     Source(WordText),
+    /// Negated original source bytes (`n.text != "..."`).
+    ExcludeSource(WordText),
     /// Exact byte-set match (`n.text in [...]`).
     SourceOneOf(Vec<WordText>),
     /// Negated exact byte-set match (`n.text not in [...]`).

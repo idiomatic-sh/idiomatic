@@ -3,7 +3,8 @@
 use super::super::constants::EMPTY_WORD;
 use super::super::types::{
     DirectSlot, FactPromoteClass, HasCaptureRegex, IndexWork, OrderCmpKind, PathSeal,
-    PromoteOutcome, RefWork, ScalarFactRegex, SlotBindMeta, SlotWalkItem,
+    PendingSlotTest, PromoteOutcome, PromotedSlotTest, ReadySlotBatch, RefWork, ScalarFactRegex,
+    SlotBindMeta, SlotWalkItem,
 };
 use super::invert_selectivity;
 use crate::pattern_plan::types::{
@@ -401,51 +402,16 @@ fn try_promote_text(
                 element,
                 MatchElement::Token | MatchElement::Line | MatchElement::File
             );
-            match cmp {
-                Comparison::Equal => PromoteOutcome::Promoted {
-                    slot: slot_val,
-                    test: StructuralTest::Source(mem::replace(word, WordText::from(EMPTY_WORD))),
-                },
-                Comparison::Unequal => PromoteOutcome::Promoted {
-                    slot: slot_val,
-                    test: StructuralTest::ExcludeSourceOneOf(vec![mem::replace(
-                        word,
-                        WordText::from(EMPTY_WORD),
-                    )]),
-                },
-                Comparison::StartsWith => PromoteOutcome::Promoted {
-                    slot: slot_val,
-                    test: StructuralTest::StartsWith(mem::replace(
-                        word,
-                        WordText::from(EMPTY_WORD),
-                    )),
-                },
-                Comparison::NotStartsWith => PromoteOutcome::Promoted {
-                    slot: slot_val,
-                    test: StructuralTest::NotStartsWith(mem::replace(
-                        word,
-                        WordText::from(EMPTY_WORD),
-                    )),
-                },
-                Comparison::EndsWith => PromoteOutcome::Promoted {
-                    slot: slot_val,
-                    test: StructuralTest::EndsWith(mem::replace(word, WordText::from(EMPTY_WORD))),
-                },
-                Comparison::NotEndsWith => PromoteOutcome::Promoted {
-                    slot: slot_val,
-                    test: StructuralTest::NotEndsWith(mem::replace(
-                        word,
-                        WordText::from(EMPTY_WORD),
-                    )),
-                },
-                Comparison::Matches if is_lexical => PromoteOutcome::Promoted {
-                    slot: slot_val,
-                    test: StructuralTest::Matches(mem::replace(word, WordText::from(EMPTY_WORD))),
-                },
-                Comparison::Excludes if is_lexical => PromoteOutcome::Promoted {
-                    slot: slot_val,
-                    test: StructuralTest::Excludes(mem::replace(word, WordText::from(EMPTY_WORD))),
-                },
+            let taken = mem::replace(word, WordText::from(EMPTY_WORD));
+            let promoted = match cmp {
+                Comparison::Equal => StructuralTest::Source(taken),
+                Comparison::Unequal => StructuralTest::ExcludeSource(taken),
+                Comparison::StartsWith => StructuralTest::StartsWith(taken),
+                Comparison::NotStartsWith => StructuralTest::NotStartsWith(taken),
+                Comparison::EndsWith => StructuralTest::EndsWith(taken),
+                Comparison::NotEndsWith => StructuralTest::NotEndsWith(taken),
+                Comparison::Matches if is_lexical => StructuralTest::Matches(taken),
+                Comparison::Excludes if is_lexical => StructuralTest::Excludes(taken),
                 Comparison::Less
                 | Comparison::AtMost
                 | Comparison::Greater
@@ -455,7 +421,14 @@ fn try_promote_text(
                 | Comparison::In
                 | Comparison::NotIn
                 | Comparison::Glob
-                | Comparison::NotGlob => PromoteOutcome::Keep(cond),
+                | Comparison::NotGlob => {
+                    *word = taken;
+                    return PromoteOutcome::Keep(cond);
+                }
+            };
+            PromoteOutcome::Promoted {
+                slot: slot_val,
+                test: promoted,
             }
         }
         (MatchValue::Bytes(word), MatchValue::Read(slot, MatchProperty::Text))
@@ -466,7 +439,7 @@ fn try_promote_text(
             let test = if cmp == Comparison::Equal {
                 StructuralTest::Source(taken)
             } else {
-                StructuralTest::ExcludeSourceOneOf(vec![taken])
+                StructuralTest::ExcludeSource(taken)
             };
             PromoteOutcome::Promoted { slot: *slot, test }
         }
@@ -487,7 +460,7 @@ fn try_promote_text(
     }
 }
 
-/// Promote a single-slot `Op` comparison into `StructuralTest::OpSpelling` / `ExcludeOpSpelling`.
+/// Promote a single-slot `Op` comparison into `StructuralTest::{Op, ExcludeOp, OpSpelling, ExcludeOpSpelling}` with zero allocation.
 fn try_promote_op(
     mut cond: MatchCondition,
     promotable: &FxHashMap<Count, MatchElement>,
@@ -503,9 +476,9 @@ fn try_promote_op(
         {
             let taken = mem::replace(word, WordText::from(EMPTY_WORD));
             let test = if cmp == Comparison::Equal {
-                StructuralTest::OpSpelling(vec![taken])
+                StructuralTest::Op(taken)
             } else {
-                StructuralTest::ExcludeOpSpelling(vec![taken])
+                StructuralTest::ExcludeOp(taken)
             };
             PromoteOutcome::Promoted { slot: *slot, test }
         }
@@ -658,49 +631,81 @@ fn collect_external_slot_refs(clause: &MatchClause, pinned_slots: &[Count]) -> F
     referenced
 }
 
+impl ReadySlotBatch {
+    /// Move all promoted tests targeting `slot` onto `shape.tests`, returning the count attached.
+    fn attach_for_slot(&mut self, shape: &mut StructuralMatch, slot: Count) -> Count {
+        let start = self.items.partition_point(|entry| entry.slot < slot);
+        let Some(tail) = self.items.get_mut(start..) else {
+            return Count(0_usize);
+        };
+        let mut attached = 0_usize;
+        for entry in tail {
+            if entry.slot != slot {
+                break;
+            }
+            let PendingSlotTest::Pending(ready) =
+                mem::replace(&mut entry.test, PendingSlotTest::Attached)
+            else {
+                continue;
+            };
+            shape.tests.push(ready);
+            attached += 1_usize;
+        }
+        Count(attached)
+    }
+}
+
 /// Promote eligible `Exists`-only single-slot predicates onto their target shapes and demote
 /// any non-root `CaptureMode::Operand(s)` with zero remaining external references to `CaptureMode::Local`.
 pub(super) fn promote_exists_predicates_and_demote_dead_operands(
     clause: &mut MatchClause,
     pinned_slots: &[Count],
 ) {
-    let mut promoted: FxHashMap<Count, Vec<StructuralTest>> = FxHashMap::with_hasher(FxBuildHasher);
+    let mut ready = ReadySlotBatch { items: Vec::new() };
     if !clause.conditions.is_empty() {
         let col_slots = collect_collection_slots(clause);
         let promotable = index_promotable_slots(&clause.root, &col_slots);
         if !promotable.is_empty() {
             let old_conditions = mem::take(&mut clause.conditions);
+            ready.items.reserve(old_conditions.len());
             let mut kept = Vec::with_capacity(old_conditions.len());
             for cond in old_conditions {
                 let outcome = match try_promote_fact(cond, &promotable) {
-                    promoted @ PromoteOutcome::Promoted { .. } => promoted,
-                    PromoteOutcome::Keep(cond) => match try_promote_text(cond, &promotable) {
-                        promoted @ PromoteOutcome::Promoted { .. } => promoted,
-                        PromoteOutcome::Keep(cond) => try_promote_op(cond, &promotable),
-                    },
+                    found @ PromoteOutcome::Promoted { .. } => found,
+                    PromoteOutcome::Keep(unmatched) => {
+                        match try_promote_text(unmatched, &promotable) {
+                            found @ PromoteOutcome::Promoted { .. } => found,
+                            PromoteOutcome::Keep(remaining_cond) => {
+                                try_promote_op(remaining_cond, &promotable)
+                            }
+                        }
+                    }
                 };
                 match outcome {
-                    PromoteOutcome::Keep(cond) => kept.push(cond),
+                    PromoteOutcome::Keep(kept_cond) => kept.push(kept_cond),
                     PromoteOutcome::Promoted { slot, test } => {
-                        if let Some(list) = promoted.get_mut(&slot) {
-                            list.push(test);
-                        } else {
-                            promoted.extend([(slot, vec![test])]);
-                        }
+                        let order = Count(ready.items.len());
+                        ready.items.push(PromotedSlotTest {
+                            slot,
+                            order,
+                            test: PendingSlotTest::Pending(test),
+                        });
                     }
                 }
             }
             clause.conditions = kept;
         }
     }
-    if !promoted.is_empty() {
+    if !ready.items.is_empty() {
+        ready
+            .items
+            .sort_unstable_by_key(|entry| (entry.slot, entry.order));
+        let mut remaining = ready.items.len();
         let mut attach_stack = vec![&mut clause.root];
         while let Some(shape) = attach_stack.pop() {
-            if let DirectSlot::Slot(slot) = direct_slot(shape)
-                && let Some(tests) = promoted.remove(&slot)
-            {
-                shape.tests.extend(tests);
-                if promoted.is_empty() {
+            if let DirectSlot::Slot(slot) = direct_slot(shape) {
+                remaining = remaining.saturating_sub(ready.attach_for_slot(shape, slot).0);
+                if remaining == 0_usize {
                     break;
                 }
             }

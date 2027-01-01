@@ -30,10 +30,10 @@ ruff_text_size = "=0.0.18"
 rustc-hash.workspace = true
 compact_str.workspace = true
 unicode-normalization = "=0.1.26"
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.5.1" }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.6.0" }
 
 [dev-dependencies]
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.5.1", features = ["testing"] }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.6.0", features = ["testing"] }
 
 [lints]
 workspace = true

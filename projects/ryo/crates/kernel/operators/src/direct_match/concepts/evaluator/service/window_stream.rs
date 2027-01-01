@@ -6,7 +6,7 @@ use super::super::schema::{
     PendingStreamSlot, SegmentIndex, SliceRange, StreamEnv, StreamGroupOrdinal,
 };
 use super::super::types::{
-    CompiledStreamSlots, EvalCtx, FactRow, FactView, IndexedFactRow, StreamSlotBuilder,
+    CompiledStreamSlots, EvalCtx, FactRow, IndexedFactRow, StreamSlotBuilder,
     StreamSlotCompileScratch, StreamSlotKey, StreamSlotState, WinScalar,
 };
 use super::{EvaluatorStreamService, extent, row_eval, scalars, window};
@@ -419,14 +419,15 @@ where
             let Some(&entry) = compiled.conds.get(idx) else {
                 continue;
             };
-            self.collect_ops_for_slots(&entry.cond.meta.op_slots, &row.bindings);
-            self.collect_child_counts_for_cond(entry.cond, &row.bindings);
+            let view = row.bindings.view();
+            self.collect_ops_for_slots(&entry.cond.meta.op_slots, view);
+            self.collect_child_counts_for_cond(entry.cond, view);
             let ctx = EvalCtx {
-                bindings: &row.bindings,
+                bindings: view,
                 source: self.bufs.source,
                 file: self.bufs.file,
                 line_starts: &self.bufs.line_starts,
-                facts: FactView::Shared(&row.facts),
+                facts: row.facts.view(),
                 ops: &self.bufs.eval.ops,
                 anc_counts: &row.anc_counts,
                 anc_count_queries: env.anc_count_queries,

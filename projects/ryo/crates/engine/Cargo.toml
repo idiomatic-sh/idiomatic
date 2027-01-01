@@ -16,10 +16,10 @@ name = "ryo_engine"
 
 [dependencies]
 instrumentation = { package = "idiomatic-instrumentation", path = "../../../../tools/perf/instrumentation/interface", version = "0.1.1" }
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../languages/providers/interface", version = "0.5.1" }
-ryo_operators = { package = "idiomatic-sh-ryo-operators", path = "../kernel/operators", version = "0.5.1" }
-ryo_plan = { package = "idiomatic-sh-ryo-plan", path = "../kernel/plan", version = "0.5.1" }
-ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../kernel/relations", version = "0.5.1" }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../languages/providers/interface", version = "0.6.0" }
+ryo_operators = { package = "idiomatic-sh-ryo-operators", path = "../kernel/operators", version = "0.6.0" }
+ryo_plan = { package = "idiomatic-sh-ryo-plan", path = "../kernel/plan", version = "0.6.0" }
+ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../kernel/relations", version = "0.6.0" }
 sha2.workspace = true
 thiserror.workspace = true
 

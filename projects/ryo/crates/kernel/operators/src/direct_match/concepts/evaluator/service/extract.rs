@@ -7,8 +7,8 @@ use super::super::schema::{
     PublishedHit,
 };
 use super::super::types::{
-    AcceptedExtractRow, EvalCtx, ExtractOutState, ExtractRecordAction, FactEntry, FactRow,
-    FactView, WinScalar,
+    AcceptedExtractRow, EvalCtx, ExtractExtentOutcome, ExtractOutState, FactEntry, FactRow,
+    RowBindings, WinScalar,
 };
 use super::{EvaluatorStreamService, condition, extent, policy, row_eval};
 use crate::compare::schema::{
@@ -17,7 +17,7 @@ use crate::compare::schema::{
 use crate::direct_match::concepts::program_ir::schema::{
     AncCountQuery, CompiledPolicy, DirectBoundNode,
 };
-use crate::direct_match::concepts::vm_ir::schema::{ClauseId, SourceBytes};
+use crate::direct_match::concepts::vm_ir::schema::ClauseId;
 use crate::direct_match::schema::{BoundSlot, CompiledClause, DirectHit, NodeIdentity};
 use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_language::connection::errors::WalkError;
@@ -46,27 +46,78 @@ where
         end: span.end,
         kind: KindBits(0_u16),
     };
-    let bindings: Vec<BoundSlot<N>> = template
-        .row
-        .bindings
-        .iter()
-        .map(|&entry| {
-            if entry.slot == Count(0_usize) {
-                BoundSlot {
-                    slot: entry.slot,
-                    id: dir_id,
-                    start: span.start,
-                    end: span.end,
-                    field_index: entry.field_index,
-                    node: DirectBoundNode::Leaf,
-                    anc_ref: entry.anc_ref,
-                }
-            } else {
-                entry
-            }
-        })
-        .collect();
-    let facts: Vec<FactEntry> = template.row.facts.iter().map(FactEntry::share).collect();
+    let bindings = match &template.row.bindings {
+        RowBindings::Owned(vec) => {
+            let copied: Vec<BoundSlot<N>> = vec
+                .iter()
+                .map(|&entry| {
+                    if entry.slot == Count(0_usize) {
+                        BoundSlot {
+                            slot: entry.slot,
+                            id: dir_id,
+                            start: span.start,
+                            end: span.end,
+                            field_index: entry.field_index,
+                            node: DirectBoundNode::Leaf,
+                            anc_ref: entry.anc_ref,
+                        }
+                    } else {
+                        entry
+                    }
+                })
+                .collect();
+            RowBindings::Owned(copied)
+        }
+        RowBindings::Shared(base) => {
+            let copied: Vec<BoundSlot<N>> = base
+                .iter()
+                .map(|&entry| {
+                    if entry.slot == Count(0_usize) {
+                        BoundSlot {
+                            slot: entry.slot,
+                            id: dir_id,
+                            start: span.start,
+                            end: span.end,
+                            field_index: entry.field_index,
+                            node: DirectBoundNode::Leaf,
+                            anc_ref: entry.anc_ref,
+                        }
+                    } else {
+                        entry
+                    }
+                })
+                .collect();
+            RowBindings::Owned(copied)
+        }
+        RowBindings::Overlay {
+            base,
+            patch_idx,
+            patch,
+        } => {
+            let copied: Vec<BoundSlot<N>> = base
+                .iter()
+                .enumerate()
+                .map(|(idx, &raw)| {
+                    let entry = if idx == patch_idx.0 { *patch } else { raw };
+                    if entry.slot == Count(0_usize) {
+                        BoundSlot {
+                            slot: entry.slot,
+                            id: dir_id,
+                            start: span.start,
+                            end: span.end,
+                            field_index: entry.field_index,
+                            node: DirectBoundNode::Leaf,
+                            anc_ref: entry.anc_ref,
+                        }
+                    } else {
+                        entry
+                    }
+                })
+                .collect();
+            RowBindings::Owned(copied)
+        }
+    };
+    let facts = template.row.facts.share_into_owned();
     let audit_row = FactRow {
         bindings,
         facts,
@@ -91,20 +142,12 @@ impl<N> ExtractOutState<N>
 where
     N: Copy,
 {
-    /// Classify one surviving `FactRow` against extent, exclusion, earliest, and policy state.
-    pub(super) fn record_extract_candidate<'a>(
+    /// Record exclusion or earliest-span tracking for `published` without heap allocation.
+    pub(super) fn record_extract_extent(
         &mut self,
-        clause: &'a CompiledClause,
-        cid: ClauseId,
-        row: FactRow<N>,
-        src: SourceBytes<'_>,
-        line_starts: &[Count],
-    ) -> ExtractRecordAction<'a, N> {
-        let EvalProjectedHit::Hit(published) =
-            extent::project(clause, &row.bindings, src, line_starts)
-        else {
-            return ExtractRecordAction::Done;
-        };
+        clause: &CompiledClause,
+        published: &PublishedHit<N>,
+    ) -> ExtractExtentOutcome {
         let hit = published.hit;
         let hk = HitKey {
             rule: hit.rule,
@@ -122,7 +165,7 @@ where
                 | MatchExtent::ExcludeBounds(..)
         ) {
             self.excluded.extend([ExcludedKey { hit: hk, span: sk }]);
-            return ExtractRecordAction::Done;
+            return ExtractExtentOutcome::Excluded;
         }
         if clause.extent == MatchExtent::First {
             let entry = self.earliest.entry(hk).or_insert(sk);
@@ -130,43 +173,7 @@ where
                 *entry = sk;
             }
         }
-        match &clause.policy {
-            CompiledPolicy::Unconditional => {
-                self.accepted.push(AcceptedExtractRow {
-                    clause: cid,
-                    published,
-                    row,
-                });
-                ExtractRecordAction::Done
-            }
-            CompiledPolicy::Comments(_) => {
-                self.governed_hits.push(GovernedHit {
-                    published,
-                    clause: cid,
-                });
-                self.governed_rows.push(row);
-                ExtractRecordAction::Done
-            }
-            CompiledPolicy::AuditComments(_) => {
-                self.audits.push(AcceptedExtractRow {
-                    clause: cid,
-                    published,
-                    row,
-                });
-                ExtractRecordAction::Done
-            }
-            CompiledPolicy::SuppressAttributes { owner, .. } => {
-                ExtractRecordAction::CheckSuppress {
-                    policy: &clause.policy,
-                    owner: *owner,
-                    cand: AcceptedExtractRow {
-                        clause: cid,
-                        published,
-                        row,
-                    },
-                }
-            }
-        }
+        ExtractExtentOutcome::Continue
     }
 
     /// Filter `governed_hits` and `governed_rows` in place against `excluded` and `earliest`.
@@ -243,27 +250,55 @@ where
         clause_id: ClauseId,
         row: FactRow<T::Node>,
     ) -> Result<(), WalkError> {
-        let action = self.extract.out.record_extract_candidate(
+        let EvalProjectedHit::Hit(published) = extent::project(
             clause,
-            clause_id,
-            row,
+            row.bindings.view(),
             self.source,
             &self.bufs.line_starts,
-        );
-        if let ExtractRecordAction::CheckSuppress {
-            policy,
-            owner,
-            cand,
-        } = action
+        ) else {
+            return Ok(());
+        };
+        if self.extract.out.record_extract_extent(clause, &published)
+            == ExtractExtentOutcome::Excluded
         {
-            let span =
-                policy::resolve_attribute_span(owner, &cand.row.bindings, cand.published.hit)?;
-            let decision = {
-                let dirs = self.load_extract_scoped_directives();
-                policy::decide_scoped_directives(dirs, policy, span)
-            };
-            if decision == AttributeDecision::Publish {
-                self.extract.out.accepted.push(cand);
+            return Ok(());
+        }
+        match &clause.policy {
+            CompiledPolicy::Unconditional => {
+                self.extract.out.accepted.push(AcceptedExtractRow {
+                    clause: clause_id,
+                    published,
+                    row,
+                });
+            }
+            CompiledPolicy::Comments(_) => {
+                self.extract.out.governed_hits.push(GovernedHit {
+                    published,
+                    clause: clause_id,
+                });
+                self.extract.out.governed_rows.push(row);
+            }
+            CompiledPolicy::AuditComments(_) => {
+                self.extract.out.audits.push(AcceptedExtractRow {
+                    clause: clause_id,
+                    published,
+                    row,
+                });
+            }
+            CompiledPolicy::SuppressAttributes { owner, .. } => {
+                let span =
+                    policy::resolve_attribute_span(*owner, row.bindings.view(), published.hit)?;
+                let decision = {
+                    let dirs = self.load_extract_scoped_directives();
+                    policy::decide_scoped_directives(dirs, &clause.policy, span)
+                };
+                if decision == AttributeDecision::Publish {
+                    self.extract.out.accepted.push(AcceptedExtractRow {
+                        clause: clause_id,
+                        published,
+                        row,
+                    });
+                }
             }
         }
         Ok(())
@@ -319,10 +354,10 @@ where
         anc_count_queries: &[AncCountQuery],
     ) -> Result<ExtractCellOutcome, WalkError> {
         for read in &col.reads {
-            if row_eval::has_fact(&row.facts, read.slot, read.property) == Flag::Raised {
+            if row_eval::has_fact(row.facts.view(), read.slot, read.property) == Flag::Raised {
                 continue;
             }
-            let BoundLookup::Found(bound) = policy::find_bound_slot(&row.bindings, read.slot)
+            let BoundLookup::Found(bound) = policy::find_bound_slot(row.bindings.view(), read.slot)
             else {
                 return Ok(ExtractCellOutcome::Absent);
             };
@@ -330,14 +365,15 @@ where
             if matches!(val, SyntaxValue::Absent) {
                 return Ok(ExtractCellOutcome::Absent);
             }
-            row.facts.push(FactEntry {
+            row.facts.push_entry(FactEntry {
                 slot: read.slot,
                 prop: read.property,
                 val: Rc::new(val),
             });
         }
-        self.collect_ops_for(&[expr], &row.bindings);
-        self.collect_child_counts_for(&[expr], &row.bindings);
+        let view = row.bindings.view();
+        self.collect_ops_for(&[expr], view);
+        self.collect_child_counts_for(&[expr], view);
         let needs_lines = condition::needs_line_index(expr) == Flag::Raised;
         if needs_lines {
             extent::populate_lines(self.source, &mut self.bufs.line_starts);
@@ -348,11 +384,11 @@ where
             &[][..]
         };
         let ctx = EvalCtx {
-            bindings: &row.bindings,
+            bindings: view,
             source: self.source,
             file: self.extract.file,
             line_starts: starts,
-            facts: FactView::Shared(&row.facts),
+            facts: row.facts.view(),
             ops: &self.bufs.eval.ops,
             anc_counts: &row.anc_counts,
             anc_count_queries,
@@ -410,7 +446,7 @@ where
                     ExtractCellOutcome::Cell(EvalCell::Witness(published_hit.id))
                 }
                 ExtractExpr::SlotSpan(slot) => {
-                    match policy::find_bound_slot(&row.bindings, *slot) {
+                    match policy::find_bound_slot(row.bindings.view(), *slot) {
                         BoundLookup::Found(bound) => ExtractCellOutcome::Cell(EvalCell::Span {
                             file: Box::from(self.extract.file.path.0),
                             start: bound.start,
@@ -420,8 +456,8 @@ where
                     }
                 }
                 ExtractExpr::HullSpan(start_slot, end_slot) => match (
-                    policy::find_bound_slot(&row.bindings, *start_slot),
-                    policy::find_bound_slot(&row.bindings, *end_slot),
+                    policy::find_bound_slot(row.bindings.view(), *start_slot),
+                    policy::find_bound_slot(row.bindings.view(), *end_slot),
                 ) {
                     (BoundLookup::Found(first), BoundLookup::Found(second)) => {
                         ExtractCellOutcome::Cell(EvalCell::Span {

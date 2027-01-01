@@ -75,7 +75,7 @@ fn collect_shape_local(
 ) -> NeedleLifter {
     lifter.active_local.clear();
     lifter.active_local.shrink_to(MAX_LOCAL_POOL);
-    for needle in Vec::from(existing) {
+    for needle in existing {
         classify::add_needle(&mut lifter.active_local, needle);
     }
     for re in &shape.matches {

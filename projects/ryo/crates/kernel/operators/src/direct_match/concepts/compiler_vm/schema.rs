@@ -21,7 +21,7 @@ use crate::direct_match::concepts::vm_ir::schema::{
     EdgeId, KeyOrigin, KindFilter, RequiredNeedle, SibPosFilter, SlotTarget, TokScope,
 };
 use crate::direct_match::concepts::vm_ops::schema::{
-    DescLowerBound, DescUpperBound, VmOp, VmProgram,
+    DescLowerBound, DescUpperBound, VmOp, VmProgram, VmTupleSetCheck,
 };
 use crate::direct_match::concepts::vm_trie::schema::{
     DagRegBind, DagResumeSpec, DagSlotBind, DirectPlan, DirectSlotBind, LeafOverride,
@@ -49,8 +49,24 @@ pub(crate) struct VmBuilder {
     pub(crate) owner_dep_slots: OwnerSlotMask,
     /// Mask of node-only grammar kinds.
     pub(crate) node_kinds: KindMask,
-    /// Capture slots read outside their binding edge (project anchor, conditions, joins, extract columns).
-    pub(crate) live_slots: BTreeSet<Count>,
+    /// Capture slots read outside their binding edge (`Empty` for closed guards with zero set allocation).
+    pub(crate) live_slots: LiveSlots,
+}
+
+/// Capture-slot liveness set threaded into VM emission (`Empty` for closed guards with zero set allocation).
+pub(crate) enum LiveSlots {
+    /// Closed shape with zero exported captures (allocates no set).
+    Empty,
+    /// Active set of capture slots read outside their binding edge.
+    Active(BTreeSet<Count>),
+}
+
+/// Trailing tuple-set check batch passed to VM finalization (`Empty` avoids empty `Vec` construction).
+pub(crate) enum TupleCheckBatch {
+    /// No trailing tuple-set checks to append.
+    Empty,
+    /// Owned tuple-set checks appended before terminal `VmOp::Emit`.
+    Checks(Vec<VmTupleSetCheck>),
 }
 
 /// Compilation inputs shared across the root shape lowering pass.
@@ -62,7 +78,7 @@ pub(crate) struct VmCompileConfig {
     /// Language node-kind mask used to identify node-only targets.
     pub(crate) node_kinds: KindMask,
     /// Capture slots read outside their binding edge.
-    pub(crate) live_slots: BTreeSet<Count>,
+    pub(crate) live_slots: LiveSlots,
 }
 
 /// Context for emitting a single shape into a `VmBuilder`.

@@ -86,10 +86,18 @@ pub(super) enum BoundRow<'a> {
     Row(&'a EvalRow),
 }
 
-/// Owned deduplication key for a cleared bound-row tuple slice.
+/// Number of binding slots per tuple in a flattened [`TupleBatch`].
 #[repr(transparent)]
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub(super) struct BoundTupleKey<'a>(pub(super) Box<[BoundRow<'a>]>);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct TupleWidth(pub(super) usize);
+
+/// Flat row-major batch of bound-row tuples (`width` slots per tuple, zero per-row allocations).
+pub(super) struct TupleBatch<'a> {
+    /// Number of binding slots per tuple.
+    pub(super) width: TupleWidth,
+    /// Contiguous row-major cells (`cells.len() == row_count * width.0`).
+    pub(super) cells: Vec<BoundRow<'a>>,
+}
 
 /// Active digit-run scanner state for single-pass natural-key encoding.
 #[derive(Clone, Copy)]
@@ -536,6 +544,8 @@ pub(super) struct JoinHashBuckets<'a> {
     pub(super) key_to_bucket: FxHashMap<JoinKey, BucketId>,
     /// Deduplicated matching right-hand rows per bucket ID.
     pub(super) buckets: Vec<Vec<&'a EvalRow>>,
+    /// Raised when every bucket contains at most one deduplicated row (eligible for in-place 1-to-1 join).
+    pub(super) all_singleton: Flag,
 }
 
 /// Mutable scratch buffers and budget counters threaded across join-bucket probes.
@@ -548,8 +558,8 @@ pub(super) struct JoinProbeBuffers<'a, 'b> {
     pub(super) probe_slots: Vec<BoundRow<'a>>,
     /// Accumulated per-key fanout probe counts for multi-row buckets.
     pub(super) per_key_probes: FxHashMap<JoinKey, ProbeCount>,
-    /// Output surviving tuples for the current join step.
-    pub(super) next_rows: Vec<Vec<BoundRow<'a>>>,
+    /// Output surviving flattened tuple cells (`width` slots per row) for the current join step.
+    pub(super) next_cells: Vec<BoundRow<'a>>,
 }
 
 /// Deduplication key pairing a subquery hash bucket ID with an inner row reference.

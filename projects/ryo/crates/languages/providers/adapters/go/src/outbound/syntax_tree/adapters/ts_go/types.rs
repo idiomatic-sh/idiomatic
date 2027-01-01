@@ -347,13 +347,22 @@ pub(super) struct QualifiedQuery<'a> {
     pub source: SourceText<'a>,
 }
 
-/// Cached earliest visibility byte offset per import-shadowing identifier inside one lexical scope node.
-#[derive(Debug)]
-pub(super) enum ScopeShadows<'a> {
+/// Whether an indexed Go lexical scope declares any local binding shadowing a file import.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ScopeShadowKind {
     /// No declaration in this scope shadows any imported package name.
     Clean,
-    /// Map from shadowed local identifier -> earliest byte offset at which the binding becomes visible.
-    EarliestByName(FxHashMap<IdentSlice<'a>, Offset>),
+    /// At least one earliest-visibility offset is recorded in [`QualifiedState::shadow_offsets`].
+    HasShadows,
+}
+
+/// Composite lookup key indexing earliest visibility byte offsets per `(scope, identifier)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct ScopeShadowKey<'a> {
+    /// Enclosing lexical scope AST node handle.
+    pub scope: GoNode,
+    /// Shadowed imported package identifier spelling.
+    pub name: IdentSlice<'a>,
 }
 
 /// Lazily computed file-level imports paired with per-scope O(1) declaration visibility caches.
@@ -361,8 +370,10 @@ pub(super) enum ScopeShadows<'a> {
 pub(super) struct QualifiedState<'a> {
     /// File-level imported package local name -> canonical import path (excluding shadowed file decls).
     pub imports: FxHashMap<GoLocalName<'a>, ImportPath<'a>>,
-    /// Per-scope visibility cache keyed by scope AST node handle.
-    pub scope_shadows: RefCell<FxHashMap<GoNode, ScopeShadows<'a>>>,
+    /// Per-scope indexing status cache keyed by scope AST node handle.
+    pub scope_shadows: RefCell<FxHashMap<GoNode, ScopeShadowKind>>,
+    /// Flat per-`(scope, identifier)` earliest visibility byte offset table (zero per-scope maps).
+    pub shadow_offsets: RefCell<FxHashMap<ScopeShadowKey<'a>, Offset>>,
     /// Test-only counter of scanned scope declaration items proving O(N) single-pass indexing.
     #[cfg(test)]
     pub scanned_items: Cell<GoScanCount>,

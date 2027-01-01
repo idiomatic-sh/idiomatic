@@ -11,7 +11,7 @@
 
 use super::super::types::TextScratch;
 use super::facts_constant_arith;
-use super::facts_constant_encode::{self, ConstVal, EvalFailure, TupleCount};
+use super::facts_constant_encode::{self, ConstVal, EvalFailure, TupleCount, TuplePos, TupleSpan};
 use compact_str::CompactString;
 use ruff_python_ast::{AnyNodeRef, Expr, ExprRef, Operator, UnaryOp};
 
@@ -118,6 +118,16 @@ struct ConstValStack<'a> {
     inline_len: EvalDepth,
     /// Spillover vector used only when active values exceed [`INLINE_EVAL_CAP`].
     spill: Vec<ConstVal<'a>>,
+    /// Flat arena holding all evaluated tuple element ranges without per-tuple `Vec` allocations.
+    tuple_arena: Vec<ConstVal<'a>>,
+}
+
+/// Finalized evaluated constant paired with its flat tuple element arena.
+struct EvaluatedConst<'a> {
+    /// Root evaluated constant value.
+    root: ConstVal<'a>,
+    /// Flat arena backing any [`ConstVal::Tuple`] spans in `root`.
+    tuple_arena: Vec<ConstVal<'a>>,
 }
 
 impl<'a> ConstValStack<'a> {
@@ -128,6 +138,7 @@ impl<'a> ConstValStack<'a> {
             inline: [const { ConstVal::None }; INLINE_EVAL_CAP],
             inline_len: EvalDepth(0_usize),
             spill: Vec::new(),
+            tuple_arena: Vec::new(),
         }
     }
 
@@ -166,32 +177,34 @@ impl<'a> ConstValStack<'a> {
             .ok_or(EvalFailure::NotConstant)
     }
 
-    /// Drain the top `count` values in FIFO order into a tuple element vector.
-    fn drain_tuple(&mut self, count: TupleCount) -> Result<Vec<ConstVal<'a>>, EvalFailure> {
+    /// Drain the top `count` values in FIFO order into `self.tuple_arena` without per-tuple allocation.
+    fn drain_tuple(&mut self, count: TupleCount) -> Result<TupleSpan, EvalFailure> {
         let split = self
             .len()
             .0
             .checked_sub(count.0)
             .ok_or(EvalFailure::NotConstant)?;
-        let mut elts = Vec::with_capacity(count.0);
+        let start = TuplePos(self.tuple_arena.len());
+        self.tuple_arena.reserve(count.0);
         if split < self.inline_len.0 {
             if let Some(slice) = self.inline.get_mut(split..self.inline_len.0) {
                 for slot in slice {
-                    elts.push(core::mem::replace(slot, ConstVal::None));
+                    self.tuple_arena
+                        .push(core::mem::replace(slot, ConstVal::None));
                 }
             }
             self.inline_len = EvalDepth(split);
-            elts.append(&mut self.spill);
+            self.tuple_arena.append(&mut self.spill);
         } else {
             let spill_split = split.saturating_sub(self.inline_len.0);
-            elts.extend(self.spill.drain(spill_split..));
+            self.tuple_arena.extend(self.spill.drain(spill_split..));
         }
-        Ok(elts)
+        Ok(TupleSpan { start, len: count })
     }
 }
 
-/// Iteratively evaluate `root` into a pure compile-time [`ConstVal`] with O(1) native stack.
-fn eval_expr(root: ExprRef<'_>) -> Result<ConstVal<'_>, EvalFailure> {
+/// Iteratively evaluate `root` into a pure compile-time [`EvaluatedConst`] with O(1) native stack.
+fn eval_expr(root: ExprRef<'_>) -> Result<EvaluatedConst<'_>, EvalFailure> {
     let mut work = EvalWorkStack::new(root);
     let mut values = ConstValStack::new();
     while let NextEvalWork::Step(step) = work.pop() {
@@ -219,8 +232,8 @@ fn eval_expr(root: ExprRef<'_>) -> Result<ConstVal<'_>, EvalFailure> {
                 values.push(facts_constant_arith::apply_bin(op, lhs, &rhs)?);
             }
             EvalWork::BuildTuple(count) => {
-                let elts = values.drain_tuple(count)?;
-                values.push(ConstVal::Tuple(elts));
+                let span = values.drain_tuple(count)?;
+                values.push(ConstVal::Tuple(span));
             }
         }
     }
@@ -228,7 +241,10 @@ fn eval_expr(root: ExprRef<'_>) -> Result<ConstVal<'_>, EvalFailure> {
     if values.len().0 != 0_usize {
         return Err(EvalFailure::NotConstant);
     }
-    Ok(result)
+    Ok(EvaluatedConst {
+        root: result,
+        tuple_arena: values.tuple_arena,
+    })
 }
 
 /// Outcome of writing `SyntaxProperty::ConstantKey` directly into a reusable UTF-8 buffer.
@@ -262,11 +278,11 @@ pub(super) fn write_constant_key(
             Err(reason) => ConstantWriteOutcome::NoKey(reason),
         };
     }
-    let val = match eval_expr(expr) {
-        Ok(val) => val,
+    let eval = match eval_expr(expr) {
+        Ok(eval) => eval,
         Err(reason) => return ConstantWriteOutcome::NoKey(reason),
     };
-    match facts_constant_encode::encode_constant_key_into(&val, out) {
+    match facts_constant_encode::encode_constant_key_into(&eval.root, &eval.tuple_arena, out) {
         Ok(()) => ConstantWriteOutcome::Written,
         Err(reason) => ConstantWriteOutcome::NoKey(reason),
     }

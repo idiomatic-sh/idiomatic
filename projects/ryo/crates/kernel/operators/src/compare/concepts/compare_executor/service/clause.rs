@@ -2,11 +2,15 @@
 
 use super::super::super::super::errors::ExecError;
 use super::super::super::super::schema::EvalRow;
+#[cfg(test)]
+use super::super::super::super::schema::{EvalProgram, RelationSet};
 use super::super::super::ir::schema::{
     BindingIndex, ColumnIndex, CompiledCompareClause, CompiledCycleSpec, ProbeCount,
 };
+use super::super::constants::INITIAL_TUPLE_BATCH_CELL_CAP;
 use super::super::types::{
-    BoundRow, BuiltSubquery, ClauseIndexes, JoinBudget, ProgramExecState, SccCacheKey,
+    BoundRow, BuiltSubquery, ClauseIndexes, JoinBudget, ProgramExecState, SccCacheKey, TupleBatch,
+    TupleWidth,
 };
 use super::{ctx, cycle, join, pred, subquery, tail};
 use rustc_hash::{FxBuildHasher, FxHashSet};
@@ -18,12 +22,17 @@ impl JoinBudget {
         &mut self,
         clause: &'p CompiledCompareClause,
         indexes: &'p ClauseIndexes<'a, 'p>,
-    ) -> Result<Vec<Vec<BoundRow<'a>>>, ExecError> {
+    ) -> Result<TupleBatch<'a>, ExecError> {
         let binding_count = usize::from(clause.binding_count);
         let seed_idx = BindingIndex(usize::from(clause.seed_binding));
         let seed_table = ctx::lookup_table(indexes.ctx, clause.seed_relation)?;
         let mut seen_seeds: FxHashSet<&EvalRow> = FxHashSet::with_hasher(FxBuildHasher);
-        let mut surviving: Vec<Vec<BoundRow<'a>>> = Vec::with_capacity(seed_table.rows.len());
+        let init_cells = seed_table
+            .rows
+            .len()
+            .saturating_mul(binding_count)
+            .min(INITIAL_TUPLE_BATCH_CELL_CAP);
+        let mut cells: Vec<BoundRow<'a>> = Vec::with_capacity(init_cells);
         for row in &seed_table.rows {
             if !seen_seeds.insert(row) {
                 continue;
@@ -38,14 +47,35 @@ impl JoinBudget {
             {
                 continue;
             }
-            let mut tuple = vec![BoundRow::Empty; binding_count];
-            if let Some(slot) = tuple.get_mut(seed_idx.0) {
+            let base = cells.len();
+            cells.resize(base.saturating_add(binding_count), BoundRow::Empty);
+            if let Some(slot) = cells.get_mut(base.saturating_add(seed_idx.0)) {
                 *slot = BoundRow::Row(row);
             }
-            surviving.push(tuple);
         }
-        Ok(surviving)
+        Ok(TupleBatch {
+            width: TupleWidth(binding_count),
+            cells,
+        })
     }
+}
+
+/// Execute seed-row scanning in isolation for allocation-bound regression tests.
+#[cfg(test)]
+pub(super) fn scan_seed_rows_for_test<'a>(
+    program: &EvalProgram,
+    clause: &CompiledCompareClause,
+    tables: &'a [RelationSet],
+) -> Result<TupleBatch<'a>, ExecError> {
+    let exec_ctx = ctx::build_exec_ctx(program, tables)?;
+    let mut budget = ctx::fresh_join_budget();
+    let indexes = ClauseIndexes {
+        ctx: &exec_ctx,
+        subquery_specs: &clause.subqueries,
+        subqueries: &[],
+        cycles: &clause.cycles,
+    };
+    budget.scan_seed_rows(clause, &indexes)
 }
 
 /// Execute one compiled Stage-2 clause and append projected hits to `state.hits`.
@@ -110,17 +140,16 @@ pub(super) fn execute_clause(
     let mut surviving = clause_budget.scan_seed_rows(clause, &indexes)?;
     for step in &clause.join_steps {
         surviving = join::execute_join_step(step, surviving, &indexes, &mut clause_budget)?;
-        if surviving.is_empty() {
+        if surviving.cells.is_empty() {
             break;
         }
     }
-    for tuple in &surviving {
-        if tail::check_tuple_tail(clause, tuple.as_slice(), &indexes, &mut clause_budget)?
-            == Flag::Raised
-        {
-            state
-                .hits
-                .push(cycle::project_compare_hit(clause, tuple.as_slice())?);
+    if surviving.width.0 > 0_usize {
+        for tuple in surviving.cells.chunks_exact(surviving.width.0) {
+            if tail::check_tuple_tail(clause, tuple, &indexes, &mut clause_budget)? == Flag::Raised
+            {
+                state.hits.push(cycle::project_compare_hit(clause, tuple)?);
+            }
         }
     }
     #[cfg(test)]

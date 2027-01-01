@@ -147,6 +147,12 @@ pub(super) struct JoinGraph {
     pub(super) joined_count: Count,
     /// Worklist of newly reached bindings whose outgoing edges await propagation.
     pub(super) ready: Vec<Count>,
+    /// Reusable prerequisite set for hyperedge registration.
+    pub(super) prereqs_scratch: FxHashSet<Count>,
+    /// Reusable left-hand syntactic binding set for scalar equality registration.
+    pub(super) left_syn_scratch: FxHashSet<Count>,
+    /// Reusable right-hand syntactic binding set for scalar equality registration.
+    pub(super) right_syn_scratch: FxHashSet<Count>,
 }
 
 /// One queued correlated subquery predicate together with its outer binding count.
@@ -156,6 +162,20 @@ pub(super) struct SubqueryWork<'a> {
     pub(super) predicate: &'a ComparePredicate,
     /// Number of visible outer bindings.
     pub(super) outer_bindings: Count,
+}
+
+/// Reusable scratch buffers threaded across correlated subquery validation iterations.
+pub(super) struct SubqueryScratch<'a> {
+    /// Reusable worklist for flattening top-level `And` conjuncts.
+    pub(super) conj_stack: Vec<&'a ComparePredicate>,
+    /// Reusable list of flattened top-level conjuncts.
+    pub(super) conjuncts: Vec<&'a ComparePredicate>,
+    /// Reusable predicate traversal worklist for outer-binding collection.
+    pub(super) pred_stack: Vec<&'a ComparePredicate>,
+    /// Reusable outer binding reference set populated per conjunct.
+    pub(super) outer_refs: FxHashSet<Count>,
+    /// Reusable set of visible outer binding indices (`0..outer_bindings`).
+    pub(super) outer_set: FxHashSet<Count>,
 }
 
 /// Pair of left/right expressions queued during join-pair flattening.

@@ -96,7 +96,8 @@ impl<'a> ExtractAnalyzeState<'a> {
                 | SyntaxProperty::BindingTarget
                 | SyntaxProperty::BindingDeclaration
         );
-        if is_coll && !self.expanded_collections.contains(&key) {
+        let expanded: &BTreeSet<_> = &self.expanded_collections;
+        if is_coll && !expanded.contains(&key) {
             return Err(PlanCompileError::UnsupportedExtractExpr);
         }
         if matches!(

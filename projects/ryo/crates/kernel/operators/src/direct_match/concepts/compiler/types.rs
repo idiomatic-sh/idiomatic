@@ -6,7 +6,7 @@ use crate::direct_match::concepts::compiler_screening::schema::{
     HoistOutcome, NeedleCatalog, ScopedGuardCatalog,
 };
 use crate::direct_match::concepts::compiler_screening::types::{
-    CommentSpec, PruneStats, RegexScreenSpec, ScreenRemap,
+    CommentSpec, FusedWordBuf, NodeExtract, PruneStats, RegexScreenSpec, ScreenRemap, WordRun,
 };
 use crate::direct_match::concepts::compiler_shape::types::{
     ByteBox, KindCodeKey, PrimaryTier, RootFactSpanCmp, SlotBitMask, SlotCapabilityDomain,
@@ -20,7 +20,8 @@ use crate::direct_match::concepts::program_ir::schema::{
 use crate::direct_match::concepts::screen_ir::schema::{RegexScreenEntry, ScreenId};
 use crate::direct_match::concepts::vm_fused::schema::{ExcludeGroupSlot, PrefixByte, TrieNodeIdx};
 use crate::direct_match::concepts::vm_ir::schema::{
-    ClauseFastGate, ClauseId, CompiledNeedle, CompiledRegex, EdgeId, RequiredAdjacentToken, TrieId,
+    ClauseFastGate, ClauseId, CompiledJoinTest, CompiledNeedle, CompiledRegex, EdgeId,
+    RequiredAdjacentToken, TrieId,
 };
 use crate::direct_match::concepts::vm_ops::schema::VmTupleCol;
 use crate::direct_match::concepts::vm_search::schema::CompiledByteRegex;
@@ -28,6 +29,7 @@ use crate::direct_match::concepts::vm_trie::schema::{ClauseSet, TrieNode};
 use crate::direct_match::schema::{
     ClauseOwner, CompiledClause, CompiledCondition, CompiledOrGroup, ProgramProfile, RuleOrdinal,
 };
+use regex_syntax::hir::Hir;
 use regex_syntax::hir::literal::Seq;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
@@ -545,10 +547,40 @@ pub(super) struct ExactMapAcc {
     pub(super) map: FxHashMap<ByteBox, Box<[ClauseId]>>,
 }
 
+/// Closed lookup result for an outgoing prefix-trie edge.
+#[derive(Clone, Copy)]
+pub(super) enum EdgeLookup {
+    /// Matching edge found targeting this node index.
+    Found(TrieNodeIdx),
+    /// No outgoing edge exists for the byte.
+    Missing,
+}
+
+/// Intrusive edge link inside [`PrefixTrieBuilder::edges`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PrefixEdgeLink {
+    /// End of a node's outgoing edge list.
+    End,
+    /// Index of the next [`PrefixBuildEdge`] in `PrefixTrieBuilder::edges`.
+    Edge(Count),
+}
+
+/// One flat outgoing byte transition stored in [`PrefixTrieBuilder::edges`].
+#[derive(Clone, Copy)]
+pub(super) struct PrefixBuildEdge {
+    /// Transition byte.
+    pub(super) byte: PrefixByte,
+    /// Target trie node index.
+    pub(super) target: TrieNodeIdx,
+    /// Next sibling edge belonging to the same parent node.
+    pub(super) next: PrefixEdgeLink,
+}
+
 /// Mutable builder node used only during `build_exclude_prefix_index`.
+#[derive(Clone, Copy)]
 pub(super) struct PrefixBuildNode {
-    /// Outgoing byte transitions in sorted key order.
-    pub(super) edges: BTreeMap<PrefixByte, TrieNodeIdx>,
+    /// Head of the intrusive outgoing-edge list in `PrefixTrieBuilder::edges`.
+    pub(super) first_edge: PrefixEdgeLink,
     /// Terminal excluded group slot.
     pub(super) group: ExcludeGroupSlot,
 }
@@ -557,6 +589,8 @@ pub(super) struct PrefixBuildNode {
 pub(super) struct PrefixTrieBuilder {
     /// Builder nodes allocated sequentially starting from root `0`.
     pub(super) nodes: Vec<PrefixBuildNode>,
+    /// Flat arena of outgoing byte transitions avoiding per-node map allocations.
+    pub(super) edges: Vec<PrefixBuildEdge>,
 }
 
 /// Selected non-empty required needle group candidate during fused dispatch synthesis.
@@ -573,4 +607,176 @@ pub(super) enum ActiveHirSeq {
     Idle,
     /// Draining extracted literals from an active `Seq`.
     Active(Seq),
+}
+
+/// Ownership slot for a pending oriented join test awaiting single-pass attachment.
+pub(super) enum PendingJoinSlot {
+    /// Live join test awaiting attachment onto its target shape.
+    Pending(CompiledJoinTest),
+    /// Already attached onto its target shape.
+    Attached,
+}
+
+/// Provenance of a pending join test (original condition index vs transitive closure).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PendingJoinOrigin {
+    /// Derived from `conditions[idx]` (which is dropped only if attachment succeeds).
+    Condition(Count),
+    /// Derived from equality transitivity closure.
+    Transitive,
+}
+
+/// Flattened join test entry scheduled for a single-pass `CompiledShape` attachment walk.
+pub(super) struct PendingJoinAttach {
+    /// Target capture slot receiving `test`.
+    pub(super) target_slot: Count,
+    /// Stable tie-breaking insertion ordinal.
+    pub(super) order: Count,
+    /// Provenance of this join test.
+    pub(super) origin: PendingJoinOrigin,
+    /// Pending or already-attached compiled join test.
+    pub(super) slot: PendingJoinSlot,
+}
+
+/// Attachment outcome for one condition slot in `push_join_tests`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum JoinAttachOutcome {
+    /// Condition remained unattached and must stay in `conditions`.
+    Keep,
+    /// Condition was attached onto its target `CompiledShape`.
+    Attached,
+}
+
+/// Cohesive batch of pending oriented join tests and per-condition attachment outcomes.
+pub(super) struct PendingJoinBatch {
+    /// Pending join tests awaiting single-pass attachment onto `CompiledShape`.
+    pub(super) pending: Vec<PendingJoinAttach>,
+    /// Per-condition attachment outcomes indexed by original condition ordinal.
+    pub(super) outcomes: Vec<JoinAttachOutcome>,
+}
+
+/// Reusable iterative traversal stacks for sibling-edge dependency discovery.
+pub(super) struct EdgeTopoWalkScratch<'a> {
+    /// Reusable shape worklist stack for bound-slot discovery.
+    pub(super) shape_stack: Vec<&'a CompiledShape>,
+    /// Reusable edge worklist stack for external owner-key discovery.
+    pub(super) edge_stack: Vec<&'a CompiledEdge>,
+}
+
+/// Typed 64-bit FNV-1a bucket hash key for deduplicating words inside `ReqState::work_buf`.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct WordHash(pub(super) u64);
+
+/// Next-entry link in the flat collision chain used for alternation union deduplication.
+#[derive(Clone, Copy)]
+pub(super) enum SeenChainNext {
+    /// End of collision chain.
+    End,
+    /// Index of next entry in `ReqState::seen_entries`.
+    Entry(Count),
+}
+
+/// One deduplicated word byte range inside `ReqState::work_buf.data`.
+#[derive(Clone, Copy)]
+pub(super) struct SeenWordEntry {
+    /// Inclusive start byte offset in `ReqState::work_buf.data`.
+    pub(super) start: Count,
+    /// Exclusive end byte offset in `ReqState::work_buf.data`.
+    pub(super) end: Count,
+    /// Next entry sharing the same hash bucket.
+    pub(super) next: SeenChainNext,
+}
+
+/// Best candidate literal run accumulated while scanning a `Concat` sequence.
+pub(super) enum BestExtract {
+    /// No non-empty candidate extracted so far.
+    None,
+    /// Longest-minimum-length candidate extracted so far.
+    Found {
+        /// Extracted required word run.
+        run: WordRun,
+        /// Minimum word byte length in `run.words`.
+        min_len: Count,
+    },
+}
+
+/// Accumulated union state across completed alternation branches.
+pub(super) enum AltAcc {
+    /// No branch has been merged yet.
+    Empty,
+    /// Union of completed branches and whether every branch so far was exact.
+    Merged {
+        /// Unioned required words and fold flags.
+        run: WordRun,
+        /// Raised only when every merged branch so far was `NodeExtract::Exact`.
+        all_exact: Flag,
+    },
+}
+
+/// Running exactness state across children of a concatenation sequence.
+pub(super) struct ConcatProgress<'a> {
+    /// Concatenation child nodes.
+    pub(super) subs: &'a [Hir],
+    /// Index of the current or next child to process.
+    pub(super) idx: Count,
+    /// Best required literal run observed so far in this concatenation.
+    pub(super) best: BestExtract,
+    /// Active contiguous exact-atom run.
+    pub(super) cur: WordRun,
+    /// Raised only while every visited child was exact and no Cartesian overflow occurred.
+    pub(super) all_exact: Flag,
+}
+
+/// Explicit stack frame for single-pass iterative required-literal extraction over HIR trees.
+pub(super) enum ReqFrame<'a> {
+    /// Begin extracting required literals from `hir`.
+    Enter(&'a Hir),
+    /// Downgrade an `Exact` child result into `Required` (used by `Repetition { min >= 1 }`).
+    DowngradeExact,
+    /// Merge the latest alternation child result and advance to `next_idx`.
+    AltMerge {
+        /// Alternation branches being unioned.
+        subs: &'a [Hir],
+        /// Index of the next branch to visit.
+        next_idx: Count,
+        /// Accumulated union of previous branches.
+        acc: AltAcc,
+    },
+    /// Process element `idx` of a concatenation sequence.
+    ConcatStep(ConcatProgress<'a>),
+    /// Consume a concatenation child's bottom-up result and resume at `idx`.
+    ConcatConsume(ConcatProgress<'a>),
+}
+
+/// Single-pass iterative required-literal extraction state with bounded recyclable word buffers.
+pub(super) struct ReqState<'a> {
+    /// Maximum number of candidate words permitted per node.
+    pub(super) limit: Count,
+    /// Explicit work stack of pending HIR extraction frames.
+    pub(super) stack: Vec<ReqFrame<'a>>,
+    /// Value stack holding completed child results.
+    pub(super) results: Vec<NodeExtract>,
+    /// Bounded LIFO pool of recycled `FusedWordBuf`s avoiding per-node allocations while reclaiming dead spans.
+    pub(super) pool: Vec<FusedWordBuf>,
+    /// Reusable scratch output buffer swapped with live runs during Cartesian joins and alternation unions.
+    pub(super) work_buf: FusedWordBuf,
+    /// Raised when an alternation union exceeds `limit`.
+    pub(super) merge_overflow: Flag,
+    /// Reusable hash-bucket heads for exact byte deduplication during alternation union.
+    pub(super) seen_heads: FxHashMap<WordHash, Count>,
+    /// Reusable collision-chain entries paired with `seen_heads`.
+    pub(super) seen_entries: Vec<SeenWordEntry>,
+    /// Peak total byte capacity observed across all live and pooled word buffers (test instrumentation).
+    #[cfg(test)]
+    pub(super) peak_buf_bytes: Count,
+}
+
+/// Test-only extraction result pairing extracted required literals with peak word-buffer bytes.
+#[cfg(test)]
+pub(super) struct RequiredLiteralsPeak {
+    /// Extracted required literal run or absence verdict.
+    pub(super) extract: NodeExtract,
+    /// Peak live + pooled word-buffer byte capacity observed during extraction.
+    pub(super) peak_buf_bytes: Count,
 }

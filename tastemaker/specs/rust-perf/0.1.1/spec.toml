@@ -1,5 +1,5 @@
 description = "General Rust performance, static-dispatch, and memory safety rules forbidding quadratic loops/combinators, cross-function worklist/heavy-helper loops, per-iteration allocations/joins/slice copies, unreserved loop-grown buffers, double-buffered transforms, nested map-of-collection structs, silent `.get().unwrap_or*()` sentinels, recursive types with implicit `Clone`/`Drop`, whole-collection clones, intermediate collects, std SipHash maps/sets, stable allocating sorts, in-loop locks, unbounded batch retention, allocating case folding, O(N) `.chars()` rescans, `format!` outside diagnostics, unbounded reusable buffers, runtime automaton compiles, duplicate parser passes, uncapped file reads, stack-overflowing self-recursion, and dynamic dispatch (`dyn`) in production code."
-why = "Every major latency cliff, stack-overflow risk, and RSS spike in Rust data/analysis engines stems from the same compact set of statically recognizable patterns: O(N²) nested loops, worklist-calling-worklist traversals, loop-calling-heavy-helper bypasses, or closure-hidden/in-loop linear scans, shifts, sorts, child-indexing, tree-walks, and O(N) `.chars()` rescans; per-iteration heap allocations (`format!`, `serde_json::to_*`, `String`/collection construction, `.join(...)`, `.clone()`, `.to_vec()`/`.into_boxed_slice()`), unreserved loop-grown `Vec`/`String` buffers, double-buffered `Vec` transforms, nested `Map<K, Collection>` struct fields, silent `.get().unwrap_or*()` sentinels, whole-collection clones, intermediate `.collect()` chains, allocating `.sort*()` and case-folding, SipHash-1-3 `std::collections::{HashMap, HashSet}`, in-loop lock acquisitions, unbounded batch retention, runtime regex/Aho-Corasick recompilation, duplicate lexer/parser passes, uncapped `fs::read`, reusable `self` buffers cleared/truncated/retained without a capacity cap, direct self-recursion, recursive types with implicit `Clone`/`Drop`, and `dyn Trait` dynamic dispatch. Bundling all 36 pure perf & memory rules into one default-on production spec lets any Rust workspace enforce them uniformly without crate- or directory-specific paths."
+why = "Every major latency cliff, stack-overflow risk, and RSS spike in Rust data/analysis engines stems from the same compact set of statically recognizable patterns: O(N²) nested loops, worklist-calling-worklist traversals, loop-calling-heavy-helper bypasses, or closure-hidden/in-loop linear scans, shifts, sorts, child-indexing, tree-walks, and O(N) `.chars()` rescans; per-iteration heap allocations (`format!`, `serde_json::to_*`, `String`/collection construction, `.join(...)`, `.clone()`, `.to_vec()`/`.into_boxed_slice()`), unreserved loop-grown `Vec`/`String` buffers, double-buffered `Vec` transforms, nested `Map<K, Collection>` struct fields, silent `.get().unwrap_or*()` sentinels, whole-collection clones, intermediate `.collect()` chains, allocating `.sort*()` and case-folding, SipHash-1-3 `std::collections::{HashMap, HashSet}`, in-loop lock acquisitions, unbounded batch retention, runtime regex/Aho-Corasick recompilation, duplicate lexer/parser passes, uncapped `fs::read`, reusable `self` buffers cleared/truncated/retained without a capacity cap, direct self-recursion, recursive types with implicit `Clone`/`Drop`, and `dyn Trait` dynamic dispatch. Bundling all 37 pure perf & memory rules into one default-on production spec lets any Rust workspace enforce them uniformly without crate- or directory-specific paths."
 closed = false
 
 variables.non-production = [
@@ -25,10 +25,10 @@ rules = [
   { rule = "idiomatic.arch/no-runtime-automaton-compile@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid compiling `Regex`/`RegexSet`/`RegexBuilder`/`AhoCorasick`/`AhoCorasickBuilder` inside loops or `self` methods." },
   { rule = "idiomatic.arch/no-loop-heap-serialization@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid per-iteration `format!` and `serde_json::to_vec`/`to_string` inside loops." },
   { rule = "idiomatic.arch/no-string-alloc-in-loop@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid per-iteration heap string allocations (`.to_string()`, `.to_owned()`, `String::from`/`new`/`with_capacity`) inside loops." },
-  { rule = "idiomatic.arch/no-collection-alloc-in-loop@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid constructing fresh `Vec`/`HashMap`/`HashSet`/`BTreeMap`/`BTreeSet`/`FxHashMap`/`FxHashSet` inside loops." },
+  { rule = "idiomatic.arch/no-collection-alloc-in-loop@0.1.1", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid constructing fresh `Vec`/`vec!`/`HashMap`/`HashSet`/`BTreeMap`/`BTreeSet`/`FxHashMap`/`FxHashSet` inside loops." },
   { rule = "idiomatic.arch/bounded-buffer-clear@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Require a companion `.shrink_to(..)` or `.shrink_to_fit()` in the same function whenever calling `.clear()` on a `self.<field>` buffer." },
   { rule = "idiomatic.arch/no-duplicate-lexer-parser-pass@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid constructing `Lexer::new` or `Parser::new` more than once in the same function." },
-  { rule = "idiomatic.arch/no-clone-in-loop@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid `.clone()` and `Clone::clone(..)` inside loops." },
+  { rule = "idiomatic.arch/no-clone-in-loop@0.1.1", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid `.clone()`, `Clone::clone(..)`, `ToOwned::to_owned(..)`, and `Cow::Owned(..)` inside loops." },
   { rule = "idiomatic.arch/no-uncapped-file-read@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid `fs::read` / `fs::read_to_string` without a size check (`metadata`/`.len()`/`.take(..)`) in the same function." },
   { rule = "idiomatic.arch/no-self-recursion@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid direct self-recursive function and method calls in production Rust." },
   { rule = "idiomatic.arch/no-dynamic-dispatch@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid dynamic dispatch (`dyn Trait`) in production Rust." },
@@ -45,7 +45,7 @@ rules = [
   { rule = "idiomatic.arch/no-format-outside-diagnostics@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid `format!(...)` outside `Display`/`Debug`/`Error` implementations and diagnostic formatting helpers in production Rust." },
   { rule = "idiomatic.arch/no-collect-to-count-or-check@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid materializing `.collect()` only to call `.len()`, `.is_empty()`, `.first()`, `.last()`, or `.get(...)` in production Rust." },
   { rule = "idiomatic.arch/no-worklist-calling-worklist@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid `while`/`loop` expressions from calling (directly or transitively within the same file) a function/method containing a `while`/`loop` traversal." },
-  { rule = "idiomatic.arch/no-loop-calling-heavy-helper@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid loops from calling (directly or transitively within the same file) helpers that sort, linearly scan, allocate `Vec`/`String`/`format!`, `.to_vec()`, or `.clone()`." },
+  { rule = "idiomatic.arch/no-loop-calling-heavy-helper@0.1.1", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid loops from calling (directly or transitively within the same module) helpers that sort, linearly scan, allocate `Vec`/`vec!`/hash maps/`String`/`format!`, `.to_vec()`, `.to_owned()`, `.clone()`, or `Cow::Owned(..)`." },
   { rule = "idiomatic.arch/no-recursive-type-implicit-clone-or-drop@0.1.0", include = ["**/*.rs", "**/Cargo.toml"], exclude = [{ variable = "non-production" }], description = "Forbid recursive `struct`/`enum` types from deriving `Clone` or lacking an explicit iterative `impl Drop` in their defining crate." },
   { rule = "idiomatic.arch/no-string-join-in-loop@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid `.join(...)` string concatenation calls inside loops or iterator combinator closures in production Rust." },
   { rule = "idiomatic.arch/no-unwrap-or-on-get@0.1.0", include = ["**/*.rs"], exclude = [{ variable = "non-production" }], description = "Forbid `.get(...).unwrap_or(...)`, `.get(...).unwrap_or_else(...)`, and `.get(...).unwrap_or_default()` chains in production Rust." },
@@ -95,7 +95,7 @@ impl Worker {
         for &item in items {
             if self.seen.contains(&item) {
                 self.buf.clear();
-                drop(write!(&mut self.buf, "{item}"));
+                let _ = write!(&mut self.buf, "{item}");
                 hits += self.buf.len();
             }
         }
@@ -303,4 +303,50 @@ then.findings = [
   { rule = "idiomatic.arch/no-loop-calling-heavy-helper", path = "src/deep.rs", line = 33 },
   { rule = "idiomatic.arch/no-unwrap-or-on-get", path = "src/deep.rs", line = 36 },
   { rule = "idiomatic.arch/no-lossy-try-from-fallback", path = "src/deep.rs", line = 37 },
+]
+
+[[scenarios]]
+id = "loop-and-helper-hasher-vec-cow-violations-flagged-without-duplicates"
+scenario = "Per-iteration `vec!`, `FxHashMap::with_hasher`, `Cow::Owned`, `.to_owned()`, `.to_vec()`, and helpers allocating them are each flagged once by their owning rule with zero duplicate diagnostics."
+given.files.'src/stream.rs' = '''
+use std::borrow::Cow;
+use std::collections::hash_map::RandomState;
+
+pub struct FxHashMap;
+impl FxHashMap {
+    pub fn with_hasher(_h: RandomState) -> Self { Self }
+}
+
+pub fn run(items: &[&str], bytes: &[u8], pool: &mut Vec<String>) -> usize {
+    let mut total = 0;
+    for &item in items {
+        let _map = FxHashMap::with_hasher(RandomState::new());
+        let _v = vec![item.len()];
+        let _owned = item.to_owned();
+        let _slice = bytes.to_vec();
+        if let Some(s) = pool.pop() {
+            let _cow: Cow<'static, str> = Cow::Owned(s);
+            total += _cow.len();
+        }
+        total += helper_vec(item.len()).len() + helper_owned(item).len();
+    }
+    total
+}
+
+fn helper_vec(n: usize) -> Vec<usize> {
+    vec![n]
+}
+
+fn helper_owned(s: &str) -> String {
+    s.to_owned()
+}
+'''
+then.findings = [
+  { rule = "idiomatic.arch/no-collection-alloc-in-loop", path = "src/stream.rs", line = 12 },
+  { rule = "idiomatic.arch/no-collection-alloc-in-loop", path = "src/stream.rs", line = 13 },
+  { rule = "idiomatic.arch/no-string-alloc-in-loop", path = "src/stream.rs", line = 14 },
+  { rule = "idiomatic.arch/no-prefix-slice-copy-in-loop", path = "src/stream.rs", line = 15 },
+  { rule = "idiomatic.arch/no-clone-in-loop", path = "src/stream.rs", line = 17 },
+  { rule = "idiomatic.arch/no-loop-calling-heavy-helper", path = "src/stream.rs", line = 20 },
+  { rule = "idiomatic.arch/no-loop-calling-heavy-helper", path = "src/stream.rs", line = 20 },
 ]

@@ -17,7 +17,7 @@ name = "ryo_bindings"
 
 [dependencies]
 instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.1" }
-ryo = { package = "idiomatic-sh-ryo-sdk", path = "../../sdk", version = "0.5.1" }
+ryo = { package = "idiomatic-sh-ryo-sdk", path = "../../sdk", version = "0.6.0" }
 thiserror.workspace = true
 
 [dev-dependencies]

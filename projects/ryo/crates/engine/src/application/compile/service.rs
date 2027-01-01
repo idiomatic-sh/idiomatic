@@ -55,20 +55,14 @@ impl CanonicalEncoder {
         self.0.update(CanonicalU64::from(c).0.to_le_bytes());
     }
     fn write_bytes(&mut self, b: CanonicalBytes<'_>) {
-        self.0.update(
-            CanonicalU64::from(CanonicalCount(b.0.len()))
-                .0
-                .to_le_bytes(),
-        );
+        let len = CanonicalU64::from(CanonicalCount(b.0.len())).0;
+        self.0.update(len.to_le_bytes());
         self.0.update(b.0);
     }
     fn write_str(&mut self, t: CanonicalText<'_>) {
         let raw = t.0.as_bytes();
-        self.0.update(
-            CanonicalU64::from(CanonicalCount(raw.len()))
-                .0
-                .to_le_bytes(),
-        );
+        let len = CanonicalU64::from(CanonicalCount(raw.len())).0;
+        self.0.update(len.to_le_bytes());
         self.0.update(raw);
     }
     fn write_atoms(&mut self, atoms: &[CanonicalAtom<'_>]) {
@@ -190,25 +184,23 @@ struct RulePartitioner<'a> {
     partitions: Vec<LangPartition>,
     arms_by_lang: Vec<Vec<RuleArm>>,
     has_emit_by_lang: Vec<Flag>,
+    default_emits: Vec<RuleArm>,
+    default_excludes: Vec<RuleArm>,
+    exclude_targets: Vec<CompileLanguageIndex>,
 }
 
 impl<'a> RulePartitioner<'a> {
     fn open(languages: &'a [PreparedLanguage]) -> Self {
-        let index: BTreeMap<LanguageKey<'a>, CompileLanguageIndex> = languages
-            .iter()
-            .enumerate()
-            .map(|(i, l)| {
-                (
-                    LanguageKey(&l.meta.language_name.0),
-                    CompileLanguageIndex(i),
-                )
-            })
-            .collect();
+        let pairs = languages.iter().enumerate().map(|(i, l)| {
+            (
+                LanguageKey(&l.meta.language_name.0),
+                CompileLanguageIndex(i),
+            )
+        });
+        let index: BTreeMap<LanguageKey<'a>, CompileLanguageIndex> = pairs.collect();
         let canonical_default = index
-            .values()
-            .next()
-            .copied()
-            .unwrap_or(CompileLanguageIndex(0_usize));
+            .first_key_value()
+            .map_or(CompileLanguageIndex(0_usize), |(_, &idx)| idx);
         let n = languages.len();
         Self {
             index,
@@ -219,6 +211,9 @@ impl<'a> RulePartitioner<'a> {
                 .collect(),
             arms_by_lang: vec![Vec::new(); n],
             has_emit_by_lang: vec![Flag::Lowered; n],
+            default_emits: Vec::new(),
+            default_excludes: Vec::new(),
+            exclude_targets: Vec::with_capacity(n),
         }
     }
 
@@ -228,8 +223,14 @@ impl<'a> RulePartitioner<'a> {
         ordinal: CompileRuleOrdinal,
         compare_count: CompiledClauseCount,
     ) -> Result<(), RouteError> {
+        const SCRATCH_RETAIN_CAP: usize = 64_usize;
         self.has_emit_by_lang.fill(Flag::Lowered);
-        let (mut default_emits, mut default_excludes) = (Vec::new(), Vec::new());
+        self.default_emits.clear();
+        self.default_emits.shrink_to(SCRATCH_RETAIN_CAP);
+        self.default_excludes.clear();
+        self.default_excludes.shrink_to(SCRATCH_RETAIN_CAP);
+        self.exclude_targets.clear();
+        self.exclude_targets.shrink_to(SCRATCH_RETAIN_CAP);
         let (mut has_any_emit, mut named_excl) = (Flag::Lowered, NamedExcludeTarget::None);
         for arm in qspec.arms {
             let (clause, is_emit) = match &arm {
@@ -244,9 +245,9 @@ impl<'a> RulePartitioner<'a> {
                 resolve_clause_idx(&self.index, self.lang_count, self.canonical_default, clause)?;
             if matches!(clause.language, SelectorLanguage::Default) {
                 if is_emit == Flag::Raised {
-                    default_emits.push(arm);
+                    self.default_emits.push(arm);
                 } else {
-                    default_excludes.push(arm);
+                    self.default_excludes.push(arm);
                 }
                 continue;
             }
@@ -268,38 +269,39 @@ impl<'a> RulePartitioner<'a> {
                 };
             }
         }
-        if !default_emits.is_empty() {
+        if !self.default_emits.is_empty() {
             let target = match named_excl {
                 NamedExcludeTarget::None => self.canonical_default,
                 NamedExcludeTarget::Sole(sole) => sole,
                 NamedExcludeTarget::Multiple => return Err(RouteError::Ambiguous),
             };
             if let Some(bucket) = self.arms_by_lang.get_mut(target.0) {
-                default_emits.extend(std::mem::take(bucket));
-                *bucket = default_emits;
+                self.default_emits.extend(bucket.drain(..));
+                std::mem::swap(bucket, &mut self.default_emits);
             }
             has_any_emit = Flag::Raised;
             if let Some(slot) = self.has_emit_by_lang.get_mut(target.0) {
                 *slot = Flag::Raised;
             }
         }
-        if !default_excludes.is_empty() {
-            let mut targets: Vec<CompileLanguageIndex> = self
-                .has_emit_by_lang
-                .iter()
-                .enumerate()
-                .filter_map(|(i, f)| (*f == Flag::Raised).then_some(CompileLanguageIndex(i)))
-                .collect();
-            if targets.is_empty() {
-                targets.push(self.canonical_default);
+        if !self.default_excludes.is_empty() {
+            self.exclude_targets.extend(
+                self.has_emit_by_lang
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, f)| (*f == Flag::Raised).then_some(CompileLanguageIndex(i))),
+            );
+            if self.exclude_targets.is_empty() {
+                self.exclude_targets.push(self.canonical_default);
             }
-            for (idx, cloned) in targets
+            let excludes = std::mem::take(&mut self.default_excludes);
+            for (&idx, batch) in self
+                .exclude_targets
                 .iter()
-                .copied()
-                .zip(std::iter::repeat_n(default_excludes, targets.len()))
+                .zip(std::iter::repeat_n(excludes, self.exclude_targets.len()))
             {
                 if let Some(bucket) = self.arms_by_lang.get_mut(idx.0) {
-                    bucket.extend(cloned);
+                    bucket.extend(batch);
                 }
             }
         }
