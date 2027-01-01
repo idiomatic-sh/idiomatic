@@ -17,13 +17,13 @@ name = "ryo_markdown"
 
 [dependencies]
 rustc-hash.workspace = true
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.5.0" }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.5.1" }
 strum.workspace = true
 # CommonMark + GFM pull parser giving every event with its exact UTF-8 byte range.
 pulldown-cmark = { version = "=0.13.4", default-features = false }
 
 [dev-dependencies]
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.5.0", features = ["testing"] }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.5.1", features = ["testing"] }
 
 [lints]
 workspace = true
