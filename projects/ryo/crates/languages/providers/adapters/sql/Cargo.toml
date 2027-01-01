@@ -17,13 +17,13 @@ name = "ryo_sql"
 
 [dependencies]
 rustc-hash.workspace = true
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.5.0" }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.5.1" }
 strum.workspace = true
 # Apache DataFusion's pure-Rust ANSI/PostgreSQL/Generic SQL tokenizer and AST parser.
 sqlparser = "=0.64.0"
 
 [dev-dependencies]
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.5.0", features = ["testing"] }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.5.1", features = ["testing"] }
 
 [lints]
 workspace = true

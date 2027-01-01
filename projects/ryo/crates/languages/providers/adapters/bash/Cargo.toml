@@ -17,11 +17,11 @@ name = "ryo_bash"
 
 [dependencies]
 rustc-hash.workspace = true
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.5.0" }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.5.1" }
 strum.workspace = true
 
 [dev-dependencies]
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.5.0", features = ["testing"] }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.5.1", features = ["testing"] }
 
 [lints]
 workspace = true

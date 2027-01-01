@@ -17,7 +17,7 @@ name = "ryo_rust"
 
 [dependencies]
 rustc-hash.workspace = true
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.5.0" }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.5.1" }
 strum.workspace = true
 ra_ap_syntax = "=0.0.347"
 ra_ap_parser = "=0.0.347"
@@ -29,7 +29,7 @@ unicode-ident = "=1.0.24"
 unicode-properties = "=0.1.4"
 
 [dev-dependencies]
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.5.0", features = ["testing"] }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.5.1", features = ["testing"] }
 
 [lints]
 workspace = true
