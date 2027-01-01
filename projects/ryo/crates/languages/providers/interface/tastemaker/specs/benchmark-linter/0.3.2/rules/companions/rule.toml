@@ -1,9 +1,9 @@
 description = "Canonical benchmark assets are paired and linter composition delegates execution policy."
-why = "Active rules have one query.ryoql and independent cases.toml; historical profiles preserve evidence and are not active inputs. Cargo entry/composition roles may wire the shared inbound runner and local linter adapter, but explicit Rust loops, external execution/timing/filesystem capabilities and trait implementations do not belong there. This AST/import boundary does not resolve aliases through arbitrary reexports, macro expansion, closures hiding iteration, or runtime behavior; two independent provider registrations must exercise the same shared execution/status loop in its semantic contract."
+why = "Active rules have one query.star and independent cases.toml; historical profiles preserve evidence and are not active inputs. Cargo entry/composition roles may wire the shared inbound runner and local linter adapter, but explicit Rust loops, external execution/timing/filesystem capabilities and trait implementations do not belong there. This AST/import boundary does not resolve aliases through arbitrary reexports, macro expansion, closures hiding iteration, or runtime behavior; two independent provider registrations must exercise the same shared execution/status loop in its semantic contract."
 query = '''
 let files = project(from="filesystem.file", columns=["path"]);
 let active-files = select * from files where not glob_any(path, "{profiles/**,**/profiles/**}");
-let queries = capture(from=active-files, path="path", pattern="{*dir}/query.ryoql", captures=["dir"]);
+let queries = capture(from=active-files, path="path", pattern="{*dir}/query.star", captures=["dir"]);
 let cases = capture(from=active-files, path="path", pattern="{*dir}/cases.toml", captures=["dir"]);
 let untested = antijoin(left=queries, right=cases, left-on=["dir"], right-on=["dir"]);
 let unimplemented = antijoin(left=cases, right=queries, left-on=["dir"], right-on=["dir"]);
@@ -30,19 +30,19 @@ emit findings subject "path" key("path");
 [diagnostic]
 primary = "path"
 message = "benchmark ownership contract is violated in `{path}`"
-help = "Pair active query.ryoql and cases.toml and supply the local adapter roles. Entry/composition only wires and delegates: execution/status loops belong to the shared benchmark application, external effects to its injected adapters. Archived profiles are evidence. The shared runtime contract separately proves two-provider behavior and exact default-rule accounting."
+help = "Pair active query.star and cases.toml and supply the local adapter roles. Entry/composition only wires and delegates: execution/status loops belong to the shared benchmark application, external effects to its injected adapters. Archived profiles are evidence. The shared runtime contract separately proves two-provider behavior and exact default-rule accounting."
 [given]
 include = ['linters/**']
 [[scenarios]]
 id = 'paired-rule'
 scenario = 'A rule and its cases are colocated.'
-given.files.'linters/tool/rules/F001/query.ryoql' = ''
+given.files.'linters/tool/rules/F001/query.star' = ''
 given.files.'linters/tool/rules/F001/cases.toml' = ''
 [[scenarios]]
 id = 'query-without-cases'
 scenario = 'A candidate rule lacks its correctness cases.'
-given.files.'linters/tool/rules/F001/query.ryoql' = ''
-then.findings = [{ path = 'linters/tool/rules/F001/query.ryoql' }]
+given.files.'linters/tool/rules/F001/query.star' = ''
+then.findings = [{ path = 'linters/tool/rules/F001/query.star' }]
 [[scenarios]]
 id = 'cases-without-query'
 scenario = 'Active cases cannot hide a missing canonical query.'
@@ -53,7 +53,7 @@ then.findings = [{ path = 'linters/tool/rules/F001/cases.toml' }]
 id = 'data-only-pack-passes'
 scenario = 'A pure data linter pack with benchmark.toml and paired rule query/cases passes without legacy Rust harness files.'
 given.files.'linters/first/benchmark.toml' = ''
-given.files.'linters/first/rules/F001/query.ryoql' = ''
+given.files.'linters/first/rules/F001/query.star' = ''
 given.files.'linters/first/rules/F001/cases.toml' = ''
 
 [[scenarios]]

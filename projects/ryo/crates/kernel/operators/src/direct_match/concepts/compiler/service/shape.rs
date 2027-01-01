@@ -2,9 +2,7 @@
 
 use super::super::types::{PackIdAllocator, ShapeCtx};
 use super::{classify, regex_opt, screening_policy, shape_validate, shape_wrapper};
-use crate::direct_match::concepts::compiler_screening::schema::{
-    CompiledPosRegex, LiteralScreenBuf,
-};
+use crate::direct_match::concepts::compiler_screening::schema::LiteralScreenBuf;
 use crate::direct_match::concepts::compiler_shape::constants::{KIND_MASK_BITS, RETAIN_CAP_SMALL};
 use crate::direct_match::concepts::compiler_shape::schema::{
     CompileShapeFrame, CompileShapeStep, JoinTestSpec, ScreenTier, ShapeLowerWork, ShapeTestAccum,
@@ -12,13 +10,14 @@ use crate::direct_match::concepts::compiler_shape::schema::{
 use crate::direct_match::concepts::compiler_shape::types::{
     ByteBox, CompilerStr, SlotCapabilityDomain, WordList, WordSlice,
 };
-use crate::direct_match::concepts::program_ir::schema::{CompiledEdge, CompiledShape};
+use crate::direct_match::concepts::program_ir::schema::{
+    CompiledEdge, CompiledShape, SkipDescendMask,
+};
 use crate::direct_match::concepts::vm_ir::schema::{
     CapturePattern, CompiledFactTest, CompiledJoinTest, CompiledRegex, EdgeId, JoinAffix,
-    JoinTarget, KeyOrderGuard, LineExact, OpSpellingFilter,
+    JoinTarget, KeyOrderGuard, LineExact, OpSpellingFilter, RequiredNeedle,
 };
 use crate::direct_match::errors::DirectCompileError;
-use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     Comparison, EdgeKey, EdgePath, MatchElement, MatchProperty, Navigation, Seal, StructuralEdge,
@@ -45,17 +44,17 @@ pub(super) fn screen_words_for_tier(
     }
 }
 
-/// Compiles a positive regex pattern and applies the screening rules for `tier`.
-pub(super) fn compile_pos_regex_for_tier(
+/// Extracts required needles and applies positive-regex screening rules for `tier`.
+pub(super) fn screen_pos_regex_for_tier(
     tier: ScreenTier,
     pat: CompilerStr<'_>,
     element: MatchElement,
     ctx: &mut ShapeCtx<'_>,
-) -> Result<CompiledPosRegex, DirectCompileError> {
+) -> Vec<RequiredNeedle> {
     match tier {
-        ScreenTier::Root => screening_policy::compile_pos_regex_root(pat, element, ctx),
-        ScreenTier::PositiveChild => screening_policy::compile_pos_regex_positive(pat, ctx),
-        ScreenTier::Unscreened => screening_policy::compile_pos_regex_unscreened(pat),
+        ScreenTier::Root => screening_policy::screen_pos_regex_root(pat, element, ctx),
+        ScreenTier::PositiveChild => screening_policy::screen_pos_regex_positive(pat, ctx),
+        ScreenTier::Unscreened => screening_policy::screen_pos_regex_unscreened(pat),
     }
 }
 
@@ -123,7 +122,7 @@ pub(super) fn apply_fact_test(
     if classify::is_flow(property) == Flag::Raised {
         ctx.needs_cfg = Flag::Raised;
     }
-    let expected = shape_wrapper::compile_fact_const(comparison, value)?;
+    let expected = shape_wrapper::compile_fact_const(comparison, value, &mut ctx.ids.regex_cache)?;
     acc.fact_tests.push(CompiledFactTest {
         property,
         operator: comparison,
@@ -195,24 +194,37 @@ pub(super) fn apply_regex_test(
         return Err(DirectCompileError::InvalidRegex);
     }
     match test {
-        StructuralTest::Matches(pat) | StructuralTest::Capture(pat) => {
-            let compiled =
-                compile_pos_regex_for_tier(tier, CompilerStr(pat.as_ref()), element, ctx)?;
-            acc.needles.extend(compiled.needles);
-            if matches!(test, StructuralTest::Capture(_)) {
-                acc.capture_pattern = CapturePattern::Group(Box::new(compiled.regex));
-            } else {
-                acc.matches
-                    .push(regex_opt::compile_compiled_regex(CompilerStr(
-                        pat.as_ref(),
-                    ))?);
-            }
+        StructuralTest::Capture(pat) => {
+            let compiled_raw = regex_opt::compile_raw_regex_cached(
+                CompilerStr(pat.as_ref()),
+                &mut ctx.ids.regex_cache,
+            )?;
+            acc.needles.extend(screen_pos_regex_for_tier(
+                tier,
+                CompilerStr(pat.as_ref()),
+                element,
+                ctx,
+            ));
+            acc.capture_pattern = CapturePattern::Group(Box::new(compiled_raw));
+        }
+        StructuralTest::Matches(pat) => {
+            let compiled_re = regex_opt::compile_compiled_regex(
+                CompilerStr(pat.as_ref()),
+                &mut ctx.ids.regex_cache,
+            )?;
+            acc.needles.extend(screen_pos_regex_for_tier(
+                tier,
+                CompilerStr(pat.as_ref()),
+                element,
+                ctx,
+            ));
+            acc.matches.push(compiled_re);
         }
         StructuralTest::Excludes(pat) => {
-            acc.excludes
-                .push(regex_opt::compile_compiled_regex(CompilerStr(
-                    pat.as_ref(),
-                ))?);
+            acc.excludes.push(regex_opt::compile_compiled_regex(
+                CompilerStr(pat.as_ref()),
+                &mut ctx.ids.regex_cache,
+            )?);
         }
         StructuralTest::Tag(_)
         | StructuralTest::OpSpelling(_)
@@ -492,7 +504,6 @@ pub(super) fn enter_shape<'s>(
     {
         ctx.needs_tokens = Flag::Raised;
     }
-    let kind_mask = shape_wrapper::build_kind_selection(&shape.kinds)?;
     reset_shape_test_accum(&mut work.acc);
     for test in &shape.tests {
         work.acc = apply_structural_test(work.acc, shape.element, &shape.kinds, tier, test, ctx)?;
@@ -503,7 +514,6 @@ pub(super) fn enter_shape<'s>(
     let partial = CompiledShape {
         element: shape.element,
         kinds: Box::from(shape.kinds.as_slice()),
-        kind_mask,
         tags: Box::from_iter(work.acc.tags.drain(..)),
         op_spellings: std::mem::replace(&mut work.acc.op_spellings, OpSpellingFilter::Any),
         exclude_op_spellings: Box::from_iter(
@@ -531,6 +541,17 @@ pub(super) fn enter_shape<'s>(
         requires_before: Flag::Lowered,
         needs_parent: Flag::Lowered,
     };
+    if shape.edges.is_empty() {
+        let flags = shape_wrapper::compute_shape_edge_flags(shape, &[], ctx);
+        let mut leaf = partial;
+        leaf.has_captures = flags.has_captures;
+        leaf.uses_index = ctx.uses_index;
+        leaf.requires_after = flags.requires_after;
+        leaf.requires_before = flags.requires_before;
+        leaf.needs_parent = flags.needs_parent;
+        work.results.push(leaf);
+        return Ok(work);
+    }
     work.work
         .push(CompileShapeStep::Finish(Box::new(CompileShapeFrame {
             shape,
@@ -583,7 +604,7 @@ pub(super) fn finish_shape<'s>(
                 seal: edge.seal,
                 key: edge.key,
                 order_guard: KeyOrderGuard::Any,
-                skip_descend_mask: KindMask::EMPTY,
+                skip_descend_mask: SkipDescendMask::Empty,
                 row_independent: Flag::Lowered,
                 target,
             });
@@ -615,8 +636,8 @@ pub(super) fn compile_root_shape(
             shape,
             tier: ScreenTier::Root,
         }],
-        results: Vec::with_capacity(8),
-        edges_scratch: Vec::with_capacity(8),
+        results: Vec::new(),
+        edges_scratch: Vec::new(),
         acc: ShapeTestAccum {
             tags: Vec::new(),
             op_spellings: OpSpellingFilter::Any,

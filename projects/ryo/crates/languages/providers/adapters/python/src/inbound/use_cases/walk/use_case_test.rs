@@ -3,7 +3,7 @@
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::fixtures::fake::SyntaxTreeFake;
-use crate::settings::{PythonTargetVersion, Settings};
+use crate::settings::{Settings, TargetVersion};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
@@ -149,9 +149,9 @@ fn subject(given: Input) -> Result<Value, Failure> {
         }
         Given::Vocabulary => Ok(provider.grammar().roots.len()),
         Given::Identity => {
-            let py38_a = crate::factory::new(QuietKit, Settings::new(PythonTargetVersion::Py38));
-            let py38_b = crate::factory::new(QuietKit, Settings::new(PythonTargetVersion::Py38));
-            let py312 = crate::factory::new(QuietKit, Settings::new(PythonTargetVersion::Py312));
+            let py38_a = crate::factory::new(QuietKit, Settings::new(TargetVersion::Py38));
+            let py38_b = crate::factory::new(QuietKit, Settings::new(TargetVersion::Py38));
+            let py312 = crate::factory::new(QuietKit, Settings::new(TargetVersion::Py312));
             let latest = crate::factory::new(QuietKit, Settings::latest());
 
             let id_38_a = py38_a.provider_identity();

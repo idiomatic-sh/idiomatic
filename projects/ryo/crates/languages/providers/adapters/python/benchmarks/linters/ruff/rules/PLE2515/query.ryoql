@@ -1,2 +1,0 @@
-match t: token string | "fstring-middle" | "tstring-middle" { not exists ancestor constant { ancestor constant } } where t.capture = "(\x{200B})";
-emit t suppress comments("PLE2515") from "python/ruff/noqa-directives";

@@ -3,13 +3,15 @@
 use crate::direct_match::concepts::vm_search::schema::CompiledTextRegex;
 use rustc_hash::FxHashSet;
 use ryo_language::Flag;
-use ryo_plan::compare_plan::types::{CompareColumnRef, CompareDistinct, CompareEmitAnchor};
+use ryo_plan::compare_plan::types::{
+    CompareColumnRef, CompareDistinct, CompareEmitAnchor, CompareEmitWitness,
+};
 use ryo_plan::pattern_plan::types::Comparison;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::borrow::Cow;
 use std::sync::Arc;
 
-/// Dense validated relation identifier indexing `CompareProgram::relations`.
+/// Dense validated relation identifier indexing `EvalProgram::relations`.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct RelationId(pub(crate) usize);
@@ -119,7 +121,7 @@ pub(crate) struct RelationName(pub(crate) Box<str>);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct RelationLookup<'a>(pub(crate) &'a str);
 
-/// Owned output field name emitted on each `CompareHit`.
+/// Owned output field name emitted on each `EvalHit`.
 #[repr(transparent)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct FieldName(pub(crate) Box<str>);
@@ -327,22 +329,40 @@ pub(crate) enum CompiledSubquery {
     GroupCount(CompiledGroupCount),
 }
 
-/// Precompiled Tarjan SCC directed-graph cycle check (`cyclic(...)`).
+/// Precompiled directed-graph predicate (`cyclic(...)` or `reachable_count(...)`).
 #[derive(Clone, Debug)]
-pub(crate) struct CompiledCycleSpec {
-    /// Edge relation validated ID.
-    pub(crate) edge_relation: RelationId,
-    /// Source vertex column index.
-    pub(crate) src_column: Count,
-    /// Destination vertex column index.
-    pub(crate) dst_column: Count,
-    /// Starting vertex expression evaluated on outer bindings.
-    pub(crate) from_expr: CompiledCompareExpr,
-    /// Target vertex expression evaluated on outer bindings.
-    pub(crate) to_expr: CompiledCompareExpr,
+pub(crate) enum CompiledCycleSpec {
+    /// Tarjan SCC directed-graph cycle check (`cyclic(from, to)`).
+    Cyclic {
+        /// Edge relation validated ID.
+        edge_relation: RelationId,
+        /// Source vertex column index.
+        src_column: Count,
+        /// Destination vertex column index.
+        dst_column: Count,
+        /// Starting vertex expression evaluated on outer bindings.
+        from_expr: CompiledCompareExpr,
+        /// Target vertex expression evaluated on outer bindings.
+        to_expr: CompiledCompareExpr,
+    },
+    /// Cached BFS distinct reachable destination vertex count check.
+    ReachableCount {
+        /// Edge relation validated ID.
+        edge_relation: RelationId,
+        /// Source vertex column index.
+        src_column: Count,
+        /// Destination vertex column index.
+        dst_column: Count,
+        /// Starting vertex expression evaluated on outer bindings.
+        from_expr: CompiledCompareExpr,
+        /// Numeric comparison operator applied to the distinct reachable count.
+        comparison: Comparison,
+        /// Right-hand numeric threshold expression evaluated on outer bindings.
+        rhs: CompiledCompareExpr,
+    },
 }
 
-/// One precompiled output field attached to each `CompareHit`.
+/// One precompiled output field attached to each `EvalHit`.
 #[derive(Clone, Debug)]
 pub(crate) struct CompiledEmitField {
     /// Output field key.
@@ -351,7 +371,7 @@ pub(crate) struct CompiledEmitField {
     pub(crate) expr: CompiledCompareExpr,
 }
 
-/// One compiled Stage-2 comparison clause inside a `CompareProgram`.
+/// One compiled Stage-2 comparison clause inside a `EvalProgram`.
 #[derive(Clone, Debug)]
 pub(crate) struct CompiledCompareClause {
     /// Zero-based rule ordinal owning this clause.
@@ -376,8 +396,10 @@ pub(crate) struct CompiledCompareClause {
     pub(crate) top_cycles: Box<[CycleId]>,
     /// Remaining top-level predicates evaluated after join steps.
     pub(crate) residual_predicates: Box<[CompiledComparePred]>,
-    /// Anchor column supplying `(file, span)` for emitted `CompareHit`s.
+    /// Anchor column supplying `(file, span)` for emitted `EvalHit`s.
     pub(crate) anchor: CompareEmitAnchor,
-    /// Structured payload fields attached to each `CompareHit`.
+    /// Optional witness identity column preserving Stage-1 cardinality through deduplication.
+    pub(crate) witness: CompareEmitWitness,
+    /// Structured payload fields attached to each `EvalHit`.
     pub(crate) fields: Box<[CompiledEmitField]>,
 }

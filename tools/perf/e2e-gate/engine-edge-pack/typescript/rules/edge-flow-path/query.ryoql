@@ -1,2 +1,0 @@
-match fn: "function-declaration" where fn.flow_path = void();
-emit fn;

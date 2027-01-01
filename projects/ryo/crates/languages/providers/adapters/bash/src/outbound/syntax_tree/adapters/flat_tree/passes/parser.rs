@@ -10,14 +10,14 @@ use super::parser_core::BashParser;
 use super::parser_frames::{CmdFrame, ParseFrame, StmtListReq, StmtStop};
 use crate::domain::labels::types::Field;
 use crate::domain::nodes::types::Node;
-use crate::settings::BashVersion;
+use crate::settings::Version;
 use ryo_language::Flag;
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 
 /// Parse `source` directly into `storage.nodes`, `storage.tokens`, and `storage.comment_spans`.
 pub(in super::super) fn parse_into(
     source: SourceText<'_>,
-    version: BashVersion,
+    version: Version,
     storage: &mut FlatTreeStorage<ParseFrame>,
 ) -> Result<KindMask, ParseFailure> {
     if u32::try_from(source.0.len()).is_err() {

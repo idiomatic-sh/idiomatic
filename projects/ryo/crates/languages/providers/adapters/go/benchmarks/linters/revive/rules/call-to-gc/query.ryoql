@@ -1,6 +1,0 @@
-match call: "call-expression" {
-    function: fn: "selector-expression" {
-        field: fld: "field-identifier" where fld.text = "GC"
-    }
-} where fn.qualified_name = "runtime.GC";
-emit call suppress comments("call-to-gc") from "go/revive/revive-directives";

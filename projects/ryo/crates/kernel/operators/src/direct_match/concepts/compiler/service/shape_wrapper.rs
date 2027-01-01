@@ -1,8 +1,7 @@
 //! Wrapper-branch lowering and tag-set intersection helpers for structural shapes.
 
-use super::super::types::ShapeCtx;
+use super::super::types::{PackRegexCache, ShapeCtx};
 use super::{classify, regex_opt, shape_validate};
-use crate::direct_match::concepts::compiler_shape::constants::KIND_MASK_BITS;
 use crate::direct_match::concepts::compiler_shape::schema::ShapeEdgeFlags;
 use crate::direct_match::concepts::compiler_shape::types::{CompilerStr, WordList};
 use crate::direct_match::concepts::program_ir::schema::CompiledEdge;
@@ -12,11 +11,10 @@ use crate::direct_match::concepts::vm_ir::schema::{
 use crate::direct_match::concepts::vm_ops::schema::{CompiledChildThrough, CompiledWrapperBranch};
 use crate::direct_match::errors::DirectCompileError;
 use rustc_hash::FxHashSet;
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSelection};
 use ryo_language::{Flag, KindBits};
 use ryo_plan::pattern_plan::types::{
-    CaptureMode, Comparison, EdgeKey, EdgePath, MatchElement, Navigation, StructuralFactValue,
-    StructuralMatch, StructuralTest, WrapperBranch,
+    BoundWrapperBranch, CaptureMode, Comparison, EdgeKey, EdgePath, MatchElement, Navigation,
+    StructuralFactValue, StructuralMatch, StructuralTest,
 };
 
 /// Intersects `tags` in place with `tag_set` using an O(N) hash set lookup.
@@ -76,15 +74,16 @@ pub(super) fn validate_wrapper_branch_tests(
     Ok(())
 }
 
-/// Compiles a structural fact test's right-hand constant or regex value.
+/// Compiles a structural fact test's right-hand constant or cached regex value.
 pub(super) fn compile_fact_const(
     comparison: Comparison,
     value: &StructuralFactValue,
+    cache: &mut PackRegexCache,
 ) -> Result<CompiledFactConst, DirectCompileError> {
     match (comparison, value) {
         (Comparison::Matches | Comparison::Excludes, StructuralFactValue::Bytes(word)) => {
             Ok(CompiledFactConst::Regex(Box::new(
-                regex_opt::compile_compiled_regex(CompilerStr(word.as_ref()))?,
+                regex_opt::compile_compiled_regex(CompilerStr(word.as_ref()), cache)?,
             )))
         }
         (_, StructuralFactValue::Number(num)) => Ok(CompiledFactConst::Number(i64::from(*num))),
@@ -102,7 +101,7 @@ pub(super) fn compile_fact_const(
 
 /// Lowers one wrapper branch of a `ThroughAny` child path into `CompiledWrapperBranch`.
 fn compile_wrapper_branch(
-    branch: &WrapperBranch,
+    branch: &BoundWrapperBranch,
 ) -> Result<CompiledWrapperBranch, DirectCompileError> {
     let cap = branch.tests.len();
     let mut tags = Vec::new();
@@ -113,6 +112,7 @@ fn compile_wrapper_branch(
     let mut fact_tests = Vec::with_capacity(cap);
     let mut matches = Vec::with_capacity(cap);
     let mut excludes = Vec::with_capacity(cap);
+    let mut local_cache = regex_opt::empty_regex_cache();
     for test in &branch.tests {
         match test {
             StructuralTest::Tag(tag_set) => {
@@ -170,7 +170,7 @@ fn compile_wrapper_branch(
                 comparison,
                 value,
             } => {
-                let expected = compile_fact_const(*comparison, value)?;
+                let expected = compile_fact_const(*comparison, value, &mut local_cache)?;
                 fact_tests.push(CompiledFactTest {
                     property: *property,
                     operator: *comparison,
@@ -224,23 +224,6 @@ pub(super) fn compile_child_through(
             Ok(CompiledChildThrough::ThroughAny(compiled))
         }
     }
-}
-
-/// Builds a `TokenSelection` mask from validated in-vocabulary `kinds`.
-pub(super) fn build_kind_selection(
-    kinds: &[KindBits],
-) -> Result<TokenSelection, DirectCompileError> {
-    if kinds.is_empty() {
-        return Ok(TokenSelection::All);
-    }
-    let mut mask = KindMask::EMPTY;
-    for &kind in kinds {
-        if usize::from(u16::from(kind)) >= KIND_MASK_BITS {
-            return Err(DirectCompileError::InvalidCapture);
-        }
-        mask.extend([kind]);
-    }
-    Ok(TokenSelection::Only(mask))
 }
 
 /// Derives capture, sibling-direction, and parent-tracking flags for a compiled shape.

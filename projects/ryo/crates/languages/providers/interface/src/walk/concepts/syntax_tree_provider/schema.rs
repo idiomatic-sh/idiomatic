@@ -39,7 +39,7 @@ pub(super) struct MinByteTarget(pub(super) usize);
 /// Number of repeated `unit` entries in a synthesized document.
 #[cfg(any(test, feature = "testing"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct RepeatCount(pub(super) usize);
+pub(super) struct DocRepeatCount(pub(super) usize);
 
 /// Synthesized UTF-8 source document owned by the harness.
 #[cfg(any(test, feature = "testing"))]

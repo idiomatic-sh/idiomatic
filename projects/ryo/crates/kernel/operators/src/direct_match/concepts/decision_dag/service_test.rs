@@ -2,8 +2,8 @@
 
 use super::factory;
 use super::interface::{
-    DecisionDagInput, DecisionDagOutput, DecisionDagServicePort,
-    DecisionDagSessionServicePort as _, ScopedGuardMask,
+    DagInput, DagOutput, DecisionDagServicePort, DecisionDagSessionServicePort as _,
+    ScopedGuardMask,
 };
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
@@ -360,7 +360,7 @@ where
     session
         .dispatch(
             fixture.active,
-            DecisionDagInput {
+            DagInput {
                 program: fixture.program,
                 source: SourceBytes(fixture.source),
                 ancestors: fixture.ancestors,
@@ -370,7 +370,7 @@ where
                 trie_id,
                 active_guards: ScopedGuardMask(0),
             },
-            DecisionDagOutput {
+            DagOutput {
                 candidates: out,
                 resumes: &mut resumes,
                 hits: &mut hits,
@@ -537,7 +537,7 @@ where
     let mut hits = empty_hits();
     session.dispatch(
         fixture.active,
-        DecisionDagInput {
+        DagInput {
             program: fixture.program,
             source: SourceBytes(fixture.source),
             ancestors: fixture.ancestors,
@@ -547,7 +547,7 @@ where
             trie_id,
             active_guards: ScopedGuardMask(0),
         },
-        DecisionDagOutput {
+        DagOutput {
             candidates: out,
             resumes: &mut resumes,
             hits: &mut hits,

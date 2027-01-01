@@ -10,9 +10,9 @@ use rustc_hash::FxHashSet;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SemanticEdge};
 use ryo_language::{FieldCode, Flag, KindBits};
 use ryo_plan::pattern_plan::types::{
-    Comparison, MatchElement, MatchProperty, Navigation, Wrapper, WrapperField,
+    BoundWrapperField, Comparison, MatchElement, MatchProperty, Navigation, Wrapper,
 };
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::cmp::Ordering;
 
 /// Boxed payload for `VmOp::CheckOp`.
@@ -93,7 +93,7 @@ pub(crate) struct CompiledWrapperBranch {
     /// Wrapper node kind that activates this peeling branch.
     pub(crate) kind: KindBits,
     /// Inner field to descend through, or any child when unfielded.
-    pub(crate) field: WrapperField,
+    pub(crate) field: BoundWrapperField,
     /// Required operator tag kinds on the wrapper node.
     pub(crate) tags: Box<[KindBits]>,
     /// Allowed operator spellings on the wrapper node.

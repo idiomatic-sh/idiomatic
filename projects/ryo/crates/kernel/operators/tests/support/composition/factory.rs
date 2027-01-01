@@ -35,14 +35,12 @@ use ryo_language::{
     ByteSpan, Count, FieldCode, Flag, GrammarClosure, KindBits, NameText, Offset, SyntaxAcceptance,
     SyntaxProperty,
 };
-use ryo_plan::pattern_plan::types::{BoundInstructionSelector, BoundPathQuery};
 use ryo_plan::pattern_plan::types::{
-    CaptureMode, EmissionPolicy, LineSpatialFilter, MatchClause, MatchElement, MatchExtent,
-    MatchPlan, StructuralMatch, StructuralTest,
+    BoundInstructionSelector, BoundPathQuery, CaptureMode, EmissionPolicy, LineSpatialFilter,
+    MatchClause, MatchElement, MatchExtent, MatchPlan, OccurrenceTest, StructuralMatch,
+    StructuralTest, WitnessSelection,
 };
-use ryo_relations::description::types::{MultiValuedFields, SyntaxPropertyMask};
-use ryo_ryoql::pattern::types::{OccurrenceTest, WitnessSelection};
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::{MultiValuedFields, SyntaxPropertyMask, WordText};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 

@@ -4,8 +4,7 @@ use super::schema::{
     DirectHit, DirectProgram, ExecutionProfile, FileContext, FileExecutionOutcome,
 };
 use super::types::{
-    DirectExtractPlan, DirectMatchStreamBind, ProfiledStreamExecutionRequest,
-    StreamExecutionRequest,
+    DirectExtractPlan, ProfiledStreamExecutionRequest, StreamBind, StreamExecutionRequest,
 };
 use crate::compare::schema::{ExtractProgram, ExtractedRowList};
 use crate::direct_walk::schema::WalkAction;
@@ -70,7 +69,7 @@ pub trait DirectMatchStreamServicePort {
 pub trait DirectMatchServicePort {
     /// Per-call streaming session binding `&'a mut Self` with a caller-supplied `DirectHitSinkServicePort`.
     type StreamSession<'a, H: DirectHitSinkServicePort + 'a>: DirectMatchStreamServicePort
-        + From<DirectMatchStreamBind<'a, Self, H>>
+        + From<StreamBind<'a, Self, H>>
     where
         Self: 'a + Sized;
 
@@ -108,7 +107,7 @@ pub trait DirectMatchServicePort {
         source: ByteSlice<'_>,
     ) -> Result<FileExecutionOutcome, WalkError>;
 
-    /// Execute `program` against one file and accumulate pure RyoQL execution counters into `profile`.
+    /// Execute `program` against one file and accumulate execution counters into `profile`.
     ///
     /// # Errors
     /// Propagates encoding, parser, tree, or evaluator failures; syntax rejection is preserved

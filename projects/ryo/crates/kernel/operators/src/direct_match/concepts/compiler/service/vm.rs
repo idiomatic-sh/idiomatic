@@ -14,7 +14,6 @@ use crate::direct_match::concepts::vm_ir::schema::{
 };
 use crate::direct_match::concepts::vm_ops::schema::{VmOp, VmProgram, VmTupleSetCheck};
 use crate::direct_match::errors::DirectCompileError;
-use ryo_language::walk::concepts::syntax_tree::schema::TokenSelection;
 use ryo_language::{Count, Flag};
 use ryo_plan::pattern_plan::types::{CaptureMode, EdgeKey, MatchElement};
 use std::mem;
@@ -39,7 +38,6 @@ fn empty_placeholder_shape() -> CompiledShape {
     CompiledShape {
         element: MatchElement::Node,
         kinds: Box::new([]),
-        kind_mask: TokenSelection::All,
         tags: Box::new([]),
         op_spellings: OpSpellingFilter::Any,
         exclude_op_spellings: Box::new([]),

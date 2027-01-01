@@ -1,6 +1,6 @@
 //! Single-clause Stage-1 `ExtractClause` lowering and matcher demand augmentation.
 
-use super::super::super::super::errors::CompareCompileError;
+use super::super::super::super::errors::PlanCompileError;
 use super::super::super::super::schema::CompiledExtractColumn;
 use super::super::super::ir::schema::BindingIndex;
 use super::super::types::{
@@ -110,7 +110,7 @@ fn collect_expanded_collections(matcher: &MatchClause) -> BTreeSet<SlotPropertyK
 pub(super) fn compile_extract_clause(
     clause: &ExtractClause,
     capabilities: ProviderCapabilities,
-) -> Result<CompiledExtractClause, CompareCompileError> {
+) -> Result<CompiledExtractClause, PlanCompileError> {
     let owned_clause = clause.clone();
     let mut state = ExtractAnalyzeState {
         expanded_collections: collect_expanded_collections(&clause.matcher),
@@ -130,6 +130,7 @@ pub(super) fn compile_extract_clause(
         state.regexes.clear();
         state.reads.clear();
         match &col_ref.expr {
+            ExtractExpr::EmittedSpan | ExtractExpr::WitnessIdentity => {}
             ExtractExpr::SlotSpan(slot) => state.exported_slots.extend([*slot]),
             ExtractExpr::HullSpan(start_slot, end_slot) => {
                 state.exported_slots.extend([*start_slot, *end_slot]);

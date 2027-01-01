@@ -3,14 +3,14 @@
 use super::invert_audit;
 use super::invert_facts;
 use crate::pattern_plan::concepts::lowerer_invert::types::{
-    ChainSafety, InversionPlan, InvertNodeShape, InvertPresence, InvertRootStatus, InvertTreeFacts,
-    InvertVocabIndex, NarrowFieldDepth, UpwardStepKind,
+    ChainSafety, GrammarIndexNeed, InversionPlan, InvertNodeShape, InvertPresence,
+    InvertRootStatus, InvertTreeFacts, InvertVocabIndex, NarrowFieldDepth, UpwardStepKind,
 };
 use crate::pattern_plan::types::{
     EdgeKey, EdgePath, MatchCondition, Navigation, Seal, StructuralMatch,
 };
 use ryo_relations::description::types::{KindVocabulary, MultiValuedFields};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Select a sound single-step `Parent` inversion candidate if profitable.
 fn select_single_parent_step(root: &StructuralMatch, facts: &InvertTreeFacts) -> InversionPlan {
@@ -101,17 +101,25 @@ pub(super) fn select_inversion_plan(
     facts: &InvertTreeFacts,
     vocab: &InvertVocabIndex,
 ) -> InversionPlan {
+    let mut scratch = Vec::with_capacity(8);
     let candidates = invert_audit::collect_root_parent_candidates(root, facts, vocab);
-    if let Some(slice) = candidates.ranges.iter().copied().find(|range| {
-        candidates
-            .steps
-            .get(range.start.0..range.end.0)
-            .is_some_and(|path| {
-                invert_audit::validate_chain(root, path, facts) == ChainSafety::Safe
-            })
-    }) && let Some(chosen) = candidates.steps.get(slice.start.0..slice.end.0)
-    {
-        return InversionPlan::ParentChain(chosen.to_vec());
+    for &terminal in &candidates.terminals {
+        scratch = invert_audit::reconstruct_chain(candidates.links.as_slice(), terminal, scratch);
+        if !scratch.is_empty()
+            && invert_audit::validate_chain(root, scratch.as_slice(), facts) == ChainSafety::Safe
+        {
+            return InversionPlan::ParentChain(scratch);
+        }
+    }
+    let multi_non_root = invert_audit::collect_non_root_parent_candidates(root, facts);
+    for &terminal in &multi_non_root.terminals {
+        scratch =
+            invert_audit::reconstruct_chain(multi_non_root.links.as_slice(), terminal, scratch);
+        if !scratch.is_empty()
+            && invert_audit::validate_chain(root, scratch.as_slice(), facts) == ChainSafety::Safe
+        {
+            return InversionPlan::ParentChain(scratch);
+        }
     }
     let parent_step = select_single_parent_step(root, facts);
     if !matches!(parent_step, InversionPlan::None) {
@@ -128,17 +136,28 @@ pub(super) fn invert_root(
     node_count: Count,
     multi_valued_fields: MultiValuedFields,
 ) {
-    if !root
-        .edges
-        .iter()
-        .any(|edge| matches!(edge.navigation, Navigation::Parent | Navigation::Ancestor))
-    {
+    let mut has_eligible_upward = InvertPresence::No;
+    let mut grammar_need = GrammarIndexNeed::None;
+    for edge in &root.edges {
+        if matches!(edge.navigation, Navigation::Parent | Navigation::Ancestor)
+            && edge.through == EdgePath::Direct
+            && edge.seal == Seal::Exists
+            && edge.key == EdgeKey::Unkeyed
+            && invert_facts::check_pure_node(&edge.target, node_count) == InvertNodeShape::PureNode
+        {
+            has_eligible_upward = InvertPresence::Yes;
+            if edge.navigation == Navigation::Ancestor {
+                grammar_need = GrammarIndexNeed::AncestorAcyclicity;
+            }
+        }
+    }
+    if has_eligible_upward == InvertPresence::No {
         return;
     }
     if invert_facts::check_pure_node(root, node_count) != InvertNodeShape::PureNode {
         return;
     }
-    let vocab = invert_facts::build_vocab_index(vocabulary, node_count);
+    let vocab = invert_facts::build_vocab_index(vocabulary, node_count, grammar_need);
     if invert_facts::check_grammar_root(root.kinds.as_slice(), &vocab)
         == InvertRootStatus::GrammarRoot
     {

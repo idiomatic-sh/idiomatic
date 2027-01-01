@@ -1,4 +1,0 @@
-match o: name | attribute {
-    parent element "call-arguments" { parent "class-def" }
-} where o.qualified_name = "builtins.object";
-emit o suppress comments("UP004") from "python/ruff/noqa-directives";

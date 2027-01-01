@@ -5,7 +5,7 @@ use thiserror::Error;
 
 /// Compile-time failure when lowering Stage-2 `ComparePlan`s or Stage-1 `ExtractPlan`s.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
-pub enum CompareCompileError {
+pub enum PlanCompileError {
     /// Multi-relation join or correlated subquery has no non-constant equi-join key (Cartesian scan forbidden).
     #[error("unbounded non-equi or constant-key Cartesian join is forbidden")]
     UnboundedJoin,
@@ -35,15 +35,15 @@ pub enum CompareCompileError {
     UnsupportedTupleConversion,
 }
 
-impl From<DirectCompileError> for CompareCompileError {
+impl From<DirectCompileError> for PlanCompileError {
     fn from(err: DirectCompileError) -> Self {
         Self::DirectCompile(err)
     }
 }
 
-/// Runtime failure during Stage-2 `CompareProgram` execution.
+/// Runtime failure during Stage-2 `EvalProgram` execution.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
-pub enum CompareExecError {
+pub enum ExecError {
     /// Column index exceeded the row width of a supplied `RelationSet`.
     #[error("column index out of bounds in relation table")]
     ColumnOutOfBounds,
@@ -53,7 +53,7 @@ pub enum CompareExecError {
     /// Caller supplied two `RelationSet`s with the same relation name.
     #[error("duplicate relation table supplied to compare executor")]
     DuplicateRelation,
-    /// Caller omitted a relation table required by the compiled `CompareProgram`.
+    /// Caller omitted a relation table required by the compiled `EvalProgram`.
     #[error("missing required relation table in compare executor")]
     MissingRelation,
     /// Required prebuilt SCC index was missing at cycle probe time (internal invariant failure).

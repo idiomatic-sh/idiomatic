@@ -2,7 +2,7 @@
 
 use crate::compare_plan::types::{CompareDistinct, CompareExpr, ComparePredicate};
 use crate::pattern_plan::types::Comparison;
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::WordText;
 
 /// Unary string/integer transformation kind on `CompareExpr`.
 #[derive(Clone, Copy)]
@@ -131,6 +131,21 @@ impl<'a> From<&'a ComparePredicate> for PlanComparePredStep<'a> {
                 dst_column: *dst_column,
                 from_expr: from_expr.clone(),
                 to_expr: to_expr.clone(),
+            }),
+            ComparePredicate::ReachableCount {
+                edge_relation,
+                src_column,
+                dst_column,
+                from_expr,
+                comparison,
+                rhs,
+            } => Self::Leaf(ComparePredicate::ReachableCount {
+                edge_relation: edge_relation.clone(),
+                src_column: *src_column,
+                dst_column: *dst_column,
+                from_expr: from_expr.clone(),
+                comparison: *comparison,
+                rhs: rhs.clone(),
             }),
             ComparePredicate::And(lhs, rhs) => Self::And(lhs, rhs),
             ComparePredicate::Or(lhs, rhs) => Self::Or(lhs, rhs),

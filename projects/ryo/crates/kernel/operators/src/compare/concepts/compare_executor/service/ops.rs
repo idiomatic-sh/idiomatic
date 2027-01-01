@@ -1,6 +1,6 @@
 //! Pure scalar text transforms, length-prefixed tuple encoding, and hashable cell normalization.
 
-use super::super::super::super::schema::CompareCell;
+use super::super::super::super::schema::EvalCell;
 use super::super::super::ir::schema::{
     CharCount, CompareTextSlice, EncodedTuple, NaturalKeyPos, ScalarInt, TextCow, TextKey,
     TextOwned,
@@ -8,19 +8,20 @@ use super::super::super::ir::schema::{
 use super::super::constants::HEX_CHARS;
 use super::super::types::{DigitRun, KeyCell, KeyCellOutcome, NaturalKeyBuf};
 
-/// Normalize a `CompareCell` into a hashable `KeyCell` (`Text` and `File` share `KeyCell::Str`).
-pub(super) fn cell_to_key_cell(cell: &CompareCell) -> KeyCellOutcome {
+/// Normalize a `EvalCell` into a hashable `KeyCell` (`Text` and `File` share `KeyCell::Str`).
+pub(super) fn cell_to_key_cell(cell: &EvalCell) -> KeyCellOutcome {
     match cell {
-        CompareCell::Absent => KeyCellOutcome::Absent,
-        CompareCell::Text(text) | CompareCell::File(text) => {
+        EvalCell::Absent => KeyCellOutcome::Absent,
+        EvalCell::Text(text) | EvalCell::File(text) => {
             KeyCellOutcome::Cell(KeyCell::Str(TextKey(text.clone())))
         }
-        CompareCell::Number(num) => KeyCellOutcome::Cell(KeyCell::Num(ScalarInt(*num))),
-        CompareCell::Span { file, start, end } => KeyCellOutcome::Cell(KeyCell::Span {
+        EvalCell::Number(num) => KeyCellOutcome::Cell(KeyCell::Num(ScalarInt(*num))),
+        EvalCell::Span { file, start, end } => KeyCellOutcome::Cell(KeyCell::Span {
             file: TextKey(file.clone()),
             start: *start,
             end: *end,
         }),
+        EvalCell::Witness(id) => KeyCellOutcome::Cell(KeyCell::Witness(*id)),
     }
 }
 

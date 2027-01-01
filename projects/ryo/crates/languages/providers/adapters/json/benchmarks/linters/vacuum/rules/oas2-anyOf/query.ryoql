@@ -1,9 +1,0 @@
-match "json-text" {
-    has object {
-        exists has sw: member where sw.static_name = "swagger",
-        contains m: member {
-            name: k: string
-        } where m.static_name = "anyOf"
-    }
-};
-emit k;

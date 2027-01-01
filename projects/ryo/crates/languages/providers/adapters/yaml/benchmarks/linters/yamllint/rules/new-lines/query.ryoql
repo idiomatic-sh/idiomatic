@@ -1,2 +1,0 @@
-match f: file where f.capture = "^[^\r\n]*(\r\n)";
-emit f suppress comments("new-lines") from "yaml/yamllint/yamllint-directives";

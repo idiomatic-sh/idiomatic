@@ -22,6 +22,7 @@ pub(super) fn canonicalize_leaf(expr: &CompareExpr) -> CanonExpr {
                 CompareCellType::Number => CanonCellType::Number,
                 CompareCellType::File => CanonCellType::File,
                 CompareCellType::Span => CanonCellType::Span,
+                CompareCellType::Witness => CanonCellType::Witness,
             };
             CanonExpr::Column(*binding, *column, cell)
         }

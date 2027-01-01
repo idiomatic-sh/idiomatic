@@ -9,7 +9,7 @@ use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::fixtures::contract::NoopLexicalWalk as NoopLex;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use crate::outbound::syntax_tree::types::SessionState;
-use crate::settings::{PythonTargetVersion, Settings};
+use crate::settings::{Settings, TargetVersion};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
@@ -253,7 +253,7 @@ fn run_qualified_shadowed_attr_nfkc_and_expr_key() {
 
     let py310_adapter = {
         let nodes = crate::domain::node::factory::new(QuietKit);
-        factory::new(Settings::new(PythonTargetVersion::Py310), QuietKit, nodes)
+        factory::new(Settings::new(TargetVersion::Py310), QuietKit, nodes)
     };
     let mut py310_storage = py310_adapter.storage();
     let mut collector = SemanticFactCollector {
@@ -436,7 +436,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DiagWalk<'_, T> {
 
 fn collect_semantic_diags(file: &str, source: &[u8]) -> Vec<(u32, u32)> {
     let adapter = factory::new(
-        Settings::new(PythonTargetVersion::Py312),
+        Settings::new(TargetVersion::Py312),
         QuietKit,
         crate::domain::node::factory::new(QuietKit),
     );

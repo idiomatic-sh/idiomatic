@@ -1,9 +1,0 @@
-match import {
-    names: al: alias {
-        name: m: element identifier,
-        asname: a: element identifier,
-        exists contains token dot,
-        contains t: token "name-token"
-    }
-} where t.end = m.end and t.text = a.text;
-emit al suppress comments("PLR0402") from "python/ruff/noqa-directives";

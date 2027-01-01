@@ -1,6 +1,6 @@
 //! Per-column Stage-1 extract expression analysis and provider-capability validation.
 
-use super::super::super::super::errors::CompareCompileError;
+use super::super::super::super::errors::PlanCompileError;
 use super::super::super::ir::schema::{BindingIndex, CompareTextSlice};
 use super::super::constants::EXTRACT_WORK_RETAIN_CAP;
 use super::super::types::{AncCountDemand, ExtractAnalyzeState, ExtractMetaItem, SlotPropertyKey};
@@ -11,12 +11,12 @@ use ryo_language::ProviderCapabilities;
 use ryo_language::SyntaxProperty;
 use ryo_plan::pattern_plan::types::{MatchElement, MatchProperty, MatchValue};
 use ryo_relations::description::types::PropertySupport;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::{BTreeMap, BTreeSet};
 
 impl<'a> ExtractAnalyzeState<'a> {
     /// Validate one regex target leaf or enqueue its unwrapped inner expression onto `self.work`.
-    fn validate_regex_target(&mut self, target: &'a MatchValue) -> Result<(), CompareCompileError> {
+    fn validate_regex_target(&mut self, target: &'a MatchValue) -> Result<(), PlanCompileError> {
         match target {
             MatchValue::Lower(inner)
             | MatchValue::NaturalKey(inner)
@@ -73,7 +73,7 @@ impl<'a> ExtractAnalyzeState<'a> {
             | MatchValue::PriorCountInFile(_)
             | MatchValue::CountInFile(_)
             | MatchValue::Maximum(_)
-            | MatchValue::DistinctCount(_) => Err(CompareCompileError::InvalidRegex),
+            | MatchValue::DistinctCount(_) => Err(PlanCompileError::InvalidRegex),
         }
     }
 
@@ -82,7 +82,7 @@ impl<'a> ExtractAnalyzeState<'a> {
         &mut self,
         slot: Count,
         property: SyntaxProperty,
-    ) -> Result<(), CompareCompileError> {
+    ) -> Result<(), PlanCompileError> {
         let key = SlotPropertyKey { slot, property };
         self.exported_slots.extend([slot]);
         let is_coll = matches!(
@@ -97,7 +97,7 @@ impl<'a> ExtractAnalyzeState<'a> {
                 | SyntaxProperty::BindingDeclaration
         );
         if is_coll && !self.expanded_collections.contains(&key) {
-            return Err(CompareCompileError::UnsupportedExtractExpr);
+            return Err(PlanCompileError::UnsupportedExtractExpr);
         }
         if matches!(
             property,
@@ -116,7 +116,7 @@ impl<'a> ExtractAnalyzeState<'a> {
 pub(super) fn analyze_scalar_column<'a>(
     val: &'a MatchValue,
     state: &mut ExtractAnalyzeState<'a>,
-) -> Result<(), CompareCompileError> {
+) -> Result<(), PlanCompileError> {
     state.work.clear();
     if state.work.capacity() > EXTRACT_WORK_RETAIN_CAP {
         state.work.shrink_to(EXTRACT_WORK_RETAIN_CAP);
@@ -169,7 +169,7 @@ pub(super) fn analyze_scalar_column<'a>(
                 | MatchValue::Tuple(_)
                 | MatchValue::ByteSet(_)
                 | MatchValue::TupleSet(_) => {
-                    return Err(CompareCompileError::UnsupportedExtractExpr);
+                    return Err(PlanCompileError::UnsupportedExtractExpr);
                 }
                 MatchValue::StripPrefix(inner, _)
                 | MatchValue::StripSuffix(inner, _)
@@ -196,17 +196,17 @@ pub(super) fn validate_column_reads(
     reads: &BTreeSet<FactRead>,
     slot_elements: &BTreeMap<BindingIndex, MatchElement>,
     capabilities: ProviderCapabilities,
-) -> Result<(), CompareCompileError> {
+) -> Result<(), PlanCompileError> {
     for read in reads {
         if capabilities.supported_properties[read.property] == PropertySupport::Unsupported {
-            return Err(CompareCompileError::DirectCompile(
+            return Err(PlanCompileError::DirectCompile(
                 DirectCompileError::UnsupportedProperty(read.property),
             ));
         }
         if slot_elements.get(&BindingIndex(usize::from(read.slot))) == Some(&MatchElement::Token)
             && capabilities.token_properties[read.property] == PropertySupport::Unsupported
         {
-            return Err(CompareCompileError::DirectCompile(
+            return Err(PlanCompileError::DirectCompile(
                 DirectCompileError::UnsupportedProperty(read.property),
             ));
         }

@@ -1,0 +1,701 @@
+pub mod ryo
+pub mod ryo::factory
+pub fn ryo::factory::new<'a, LS>(ryo::query::Settings, LS) -> impl ryo::query::Client + 'a where LS: ryo::query::LanguageSet + 'a
+pub mod ryo::query
+pub mod ryo::query::select
+pub use ryo::query::select::Arm
+pub use ryo::query::select::BoundBranch
+pub use ryo::query::select::BoundSelector
+pub use ryo::query::select::Branch
+pub use ryo::query::select::Cond
+pub use ryo::query::select::CondGroup
+pub use ryo::query::select::CountBound
+pub use ryo::query::select::CountInput
+pub use ryo::query::select::CountPred
+pub use ryo::query::select::CountSelector
+pub use ryo::query::select::CrossSelector
+pub use ryo::query::select::DistinctBy
+pub use ryo::query::select::EmitValue
+pub use ryo::query::select::Expr
+pub use ryo::query::select::Flow
+pub use ryo::query::select::FlowOperator
+pub use ryo::query::select::FlowStep
+pub use ryo::query::select::GlobScope
+pub use ryo::query::select::IntInput
+pub use ryo::query::select::KeyPair
+pub use ryo::query::select::Kinds
+pub use ryo::query::select::LanguageScope
+pub use ryo::query::select::MatchKey
+pub use ryo::query::select::MatchKeySide
+pub use ryo::query::select::NodeVar
+pub use ryo::query::select::PropRef
+pub use ryo::query::select::Property
+pub use ryo::query::select::Query
+pub use ryo::query::select::Selector
+pub use ryo::query::select::SpanPoint
+pub use ryo::query::select::SyntaxProperty
+pub use ryo::query::select::TextInput
+pub use ryo::query::select::ValueMod
+pub use ryo::query::select::WindowSeries
+pub use ryo::query::select::WrapperStep
+pub enum ryo::query::Cache
+pub ryo::query::Cache::Directory(std::path::PathBuf)
+pub ryo::query::Cache::Off
+impl core::clone::Clone for ryo::query::Cache
+pub fn ryo::query::Cache::clone(&self) -> ryo::query::Cache
+impl core::cmp::Eq for ryo::query::Cache
+impl core::cmp::PartialEq for ryo::query::Cache
+pub fn ryo::query::Cache::eq(&self, &ryo::query::Cache) -> bool
+impl core::fmt::Debug for ryo::query::Cache
+pub fn ryo::query::Cache::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ryo::query::Cache
+pub enum ryo::query::CacheOutcome
+pub ryo::query::CacheOutcome::Created
+pub ryo::query::CacheOutcome::Disabled
+pub ryo::query::CacheOutcome::Loaded
+impl core::clone::Clone for ryo::query::CacheOutcome
+pub fn ryo::query::CacheOutcome::clone(&self) -> ryo::query::CacheOutcome
+impl core::cmp::Eq for ryo::query::CacheOutcome
+impl core::cmp::Ord for ryo::query::CacheOutcome
+pub fn ryo::query::CacheOutcome::cmp(&self, &ryo::query::CacheOutcome) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo::query::CacheOutcome
+pub fn ryo::query::CacheOutcome::eq(&self, &ryo::query::CacheOutcome) -> bool
+impl core::cmp::PartialOrd for ryo::query::CacheOutcome
+pub fn ryo::query::CacheOutcome::partial_cmp(&self, &ryo::query::CacheOutcome) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for ryo::query::CacheOutcome
+pub fn ryo::query::CacheOutcome::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::CacheOutcome
+pub fn ryo::query::CacheOutcome::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for ryo::query::CacheOutcome
+impl core::marker::StructuralPartialEq for ryo::query::CacheOutcome
+pub enum ryo::query::Error
+pub ryo::query::Error::BlankPath
+pub ryo::query::Error::Cache
+pub ryo::query::Error::Compile(ryo::query::CompileErrorDetail)
+pub ryo::query::Error::DuplicateFilePath
+pub ryo::query::Error::EmptyFiles
+pub ryo::query::Error::Evaluation
+pub ryo::query::Error::InvalidPath
+pub ryo::query::Error::InvalidSpec
+pub ryo::query::Error::Io
+impl core::clone::Clone for ryo::query::Error
+pub fn ryo::query::Error::clone(&self) -> ryo::query::Error
+impl core::cmp::Eq for ryo::query::Error
+impl core::cmp::PartialEq for ryo::query::Error
+pub fn ryo::query::Error::eq(&self, &ryo::query::Error) -> bool
+impl core::error::Error for ryo::query::Error
+impl core::fmt::Debug for ryo::query::Error
+pub fn ryo::query::Error::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for ryo::query::Error
+pub fn ryo::query::Error::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ryo::query::Error
+pub enum ryo::query::FieldValue
+pub ryo::query::FieldValue::Absent
+pub ryo::query::FieldValue::File(ryo::query::FilePath)
+pub ryo::query::FieldValue::Number(ryo::query::FieldNumber)
+pub ryo::query::FieldValue::Span
+pub ryo::query::FieldValue::Span::file: ryo::query::FilePath
+pub ryo::query::FieldValue::Span::span: ryo::query::ByteSpan
+pub ryo::query::FieldValue::Text(ryo::query::FieldText)
+impl core::clone::Clone for ryo::query::FieldValue
+pub fn ryo::query::FieldValue::clone(&self) -> ryo::query::FieldValue
+impl core::cmp::Eq for ryo::query::FieldValue
+impl core::cmp::Ord for ryo::query::FieldValue
+pub fn ryo::query::FieldValue::cmp(&self, &ryo::query::FieldValue) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo::query::FieldValue
+pub fn ryo::query::FieldValue::eq(&self, &ryo::query::FieldValue) -> bool
+impl core::cmp::PartialOrd for ryo::query::FieldValue
+pub fn ryo::query::FieldValue::partial_cmp(&self, &ryo::query::FieldValue) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for ryo::query::FieldValue
+pub fn ryo::query::FieldValue::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::FieldValue
+pub fn ryo::query::FieldValue::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for ryo::query::FieldValue
+pub enum ryo::query::FileExecutable
+pub ryo::query::FileExecutable::Executable
+pub ryo::query::FileExecutable::Standard
+impl core::clone::Clone for ryo::query::FileExecutable
+pub fn ryo::query::FileExecutable::clone(&self) -> ryo::query::FileExecutable
+impl core::cmp::Eq for ryo::query::FileExecutable
+impl core::cmp::Ord for ryo::query::FileExecutable
+pub fn ryo::query::FileExecutable::cmp(&self, &ryo::query::FileExecutable) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo::query::FileExecutable
+pub fn ryo::query::FileExecutable::eq(&self, &ryo::query::FileExecutable) -> bool
+impl core::cmp::PartialOrd for ryo::query::FileExecutable
+pub fn ryo::query::FileExecutable::partial_cmp(&self, &ryo::query::FileExecutable) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<ryo::query::FileExecutable> for ryo::query::FileMeta
+pub fn ryo::query::FileMeta::from(ryo::query::FileExecutable) -> Self
+impl core::fmt::Debug for ryo::query::FileExecutable
+pub fn ryo::query::FileExecutable::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::FileExecutable
+pub fn ryo::query::FileExecutable::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for ryo::query::FileExecutable
+impl core::marker::StructuralPartialEq for ryo::query::FileExecutable
+pub enum ryo::query::FileReadability
+pub ryo::query::FileReadability::Readable
+pub ryo::query::FileReadability::Unreadable
+impl core::clone::Clone for ryo::query::FileReadability
+pub fn ryo::query::FileReadability::clone(&self) -> ryo::query::FileReadability
+impl core::cmp::Eq for ryo::query::FileReadability
+impl core::cmp::Ord for ryo::query::FileReadability
+pub fn ryo::query::FileReadability::cmp(&self, &ryo::query::FileReadability) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo::query::FileReadability
+pub fn ryo::query::FileReadability::eq(&self, &ryo::query::FileReadability) -> bool
+impl core::cmp::PartialOrd for ryo::query::FileReadability
+pub fn ryo::query::FileReadability::partial_cmp(&self, &ryo::query::FileReadability) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<ryo::query::FileReadability> for ryo::query::FileMeta
+pub fn ryo::query::FileMeta::from(ryo::query::FileReadability) -> Self
+impl core::fmt::Debug for ryo::query::FileReadability
+pub fn ryo::query::FileReadability::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::FileReadability
+pub fn ryo::query::FileReadability::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for ryo::query::FileReadability
+impl core::marker::StructuralPartialEq for ryo::query::FileReadability
+pub enum ryo::query::Files
+pub ryo::query::Files::Disk
+pub ryo::query::Files::Disk::files: alloc::vec::Vec<ryo::query::DiskFile>
+pub ryo::query::Files::Disk::overrides: alloc::vec::Vec<ryo::query::SourceFile>
+pub ryo::query::Files::Disk::root: std::path::PathBuf
+pub ryo::query::Files::Memory(alloc::vec::Vec<ryo::query::SourceFile>)
+impl core::clone::Clone for ryo::query::Files
+pub fn ryo::query::Files::clone(&self) -> ryo::query::Files
+impl core::cmp::Eq for ryo::query::Files
+impl core::cmp::PartialEq for ryo::query::Files
+pub fn ryo::query::Files::eq(&self, &ryo::query::Files) -> bool
+impl core::fmt::Debug for ryo::query::Files
+pub fn ryo::query::Files::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ryo::query::Files
+pub enum ryo::query::Span
+pub ryo::query::Span::File
+pub ryo::query::Span::Range(ryo::query::ByteSpan)
+impl core::clone::Clone for ryo::query::Span
+pub fn ryo::query::Span::clone(&self) -> ryo::query::Span
+impl core::cmp::Eq for ryo::query::Span
+impl core::cmp::Ord for ryo::query::Span
+pub fn ryo::query::Span::cmp(&self, &ryo::query::Span) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo::query::Span
+pub fn ryo::query::Span::eq(&self, &ryo::query::Span) -> bool
+impl core::cmp::PartialOrd for ryo::query::Span
+pub fn ryo::query::Span::partial_cmp(&self, &ryo::query::Span) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for ryo::query::Span
+pub fn ryo::query::Span::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::Span
+pub fn ryo::query::Span::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for ryo::query::Span
+impl core::marker::StructuralPartialEq for ryo::query::Span
+pub enum ryo::query::StreamItem
+pub ryo::query::StreamItem::Done(ryo::query::StreamReport)
+pub ryo::query::StreamItem::Result(ryo::query::QueryResult)
+impl core::clone::Clone for ryo::query::StreamItem
+pub fn ryo::query::StreamItem::clone(&self) -> ryo::query::StreamItem
+impl core::cmp::Eq for ryo::query::StreamItem
+impl core::cmp::PartialEq for ryo::query::StreamItem
+pub fn ryo::query::StreamItem::eq(&self, &ryo::query::StreamItem) -> bool
+impl core::fmt::Debug for ryo::query::StreamItem
+pub fn ryo::query::StreamItem::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ryo::query::StreamItem
+pub struct ryo::query::ByteOffset(pub u32)
+impl core::clone::Clone for ryo::query::ByteOffset
+pub fn ryo::query::ByteOffset::clone(&self) -> ryo::query::ByteOffset
+impl core::cmp::Eq for ryo::query::ByteOffset
+impl core::cmp::Ord for ryo::query::ByteOffset
+pub fn ryo::query::ByteOffset::cmp(&self, &ryo::query::ByteOffset) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo::query::ByteOffset
+pub fn ryo::query::ByteOffset::eq(&self, &ryo::query::ByteOffset) -> bool
+impl core::cmp::PartialOrd for ryo::query::ByteOffset
+pub fn ryo::query::ByteOffset::partial_cmp(&self, &ryo::query::ByteOffset) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<u32> for ryo::query::ByteOffset
+pub fn ryo::query::ByteOffset::from(u32) -> Self
+impl core::fmt::Debug for ryo::query::ByteOffset
+pub fn ryo::query::ByteOffset::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::ByteOffset
+pub fn ryo::query::ByteOffset::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for ryo::query::ByteOffset
+impl core::marker::StructuralPartialEq for ryo::query::ByteOffset
+pub struct ryo::query::ByteSpan
+pub ryo::query::ByteSpan::end: ryo::query::ByteOffset
+pub ryo::query::ByteSpan::start: ryo::query::ByteOffset
+impl core::clone::Clone for ryo::query::ByteSpan
+pub fn ryo::query::ByteSpan::clone(&self) -> ryo::query::ByteSpan
+impl core::cmp::Eq for ryo::query::ByteSpan
+impl core::cmp::Ord for ryo::query::ByteSpan
+pub fn ryo::query::ByteSpan::cmp(&self, &ryo::query::ByteSpan) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo::query::ByteSpan
+pub fn ryo::query::ByteSpan::eq(&self, &ryo::query::ByteSpan) -> bool
+impl core::cmp::PartialOrd for ryo::query::ByteSpan
+pub fn ryo::query::ByteSpan::partial_cmp(&self, &ryo::query::ByteSpan) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for ryo::query::ByteSpan
+pub fn ryo::query::ByteSpan::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::ByteSpan
+pub fn ryo::query::ByteSpan::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for ryo::query::ByteSpan
+impl core::marker::StructuralPartialEq for ryo::query::ByteSpan
+pub struct ryo::query::CompileErrorDetail(_)
+impl core::clone::Clone for ryo::query::CompileErrorDetail
+pub fn ryo::query::CompileErrorDetail::clone(&self) -> ryo::query::CompileErrorDetail
+impl core::cmp::Eq for ryo::query::CompileErrorDetail
+impl core::cmp::PartialEq for ryo::query::CompileErrorDetail
+pub fn ryo::query::CompileErrorDetail::eq(&self, &ryo::query::CompileErrorDetail) -> bool
+impl core::fmt::Debug for ryo::query::CompileErrorDetail
+pub fn ryo::query::CompileErrorDetail::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for ryo::query::CompileErrorDetail
+pub fn ryo::query::CompileErrorDetail::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ryo::query::CompileErrorDetail
+pub struct ryo::query::Diagnostic
+pub ryo::query::Diagnostic::file: ryo::query::FilePath
+pub ryo::query::Diagnostic::span: ryo::query::ByteSpan
+impl core::clone::Clone for ryo::query::Diagnostic
+pub fn ryo::query::Diagnostic::clone(&self) -> ryo::query::Diagnostic
+impl core::cmp::Eq for ryo::query::Diagnostic
+impl core::cmp::Ord for ryo::query::Diagnostic
+pub fn ryo::query::Diagnostic::cmp(&self, &ryo::query::Diagnostic) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo::query::Diagnostic
+pub fn ryo::query::Diagnostic::eq(&self, &ryo::query::Diagnostic) -> bool
+impl core::cmp::PartialOrd for ryo::query::Diagnostic
+pub fn ryo::query::Diagnostic::partial_cmp(&self, &ryo::query::Diagnostic) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for ryo::query::Diagnostic
+pub fn ryo::query::Diagnostic::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::Diagnostic
+pub fn ryo::query::Diagnostic::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for ryo::query::Diagnostic
+pub struct ryo::query::DiskFile
+pub ryo::query::DiskFile::module: ryo::query::ModulePath
+pub ryo::query::DiskFile::path: ryo::query::FilePath
+impl core::clone::Clone for ryo::query::DiskFile
+pub fn ryo::query::DiskFile::clone(&self) -> ryo::query::DiskFile
+impl core::cmp::Eq for ryo::query::DiskFile
+impl core::cmp::Ord for ryo::query::DiskFile
+pub fn ryo::query::DiskFile::cmp(&self, &ryo::query::DiskFile) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo::query::DiskFile
+pub fn ryo::query::DiskFile::eq(&self, &ryo::query::DiskFile) -> bool
+impl core::cmp::PartialOrd for ryo::query::DiskFile
+pub fn ryo::query::DiskFile::partial_cmp(&self, &ryo::query::DiskFile) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<&str> for ryo::query::DiskFile
+pub fn ryo::query::DiskFile::from(&str) -> Self
+impl core::convert::From<(ryo::query::FilePath, ryo::query::ModulePath)> for ryo::query::DiskFile
+pub fn ryo::query::DiskFile::from((ryo::query::FilePath, ryo::query::ModulePath)) -> Self
+impl core::convert::From<alloc::string::String> for ryo::query::DiskFile
+pub fn ryo::query::DiskFile::from(alloc::string::String) -> Self
+impl core::convert::From<ryo::query::FilePath> for ryo::query::DiskFile
+pub fn ryo::query::DiskFile::from(ryo::query::FilePath) -> Self
+impl core::fmt::Debug for ryo::query::DiskFile
+pub fn ryo::query::DiskFile::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::DiskFile
+pub fn ryo::query::DiskFile::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for ryo::query::DiskFile
+pub struct ryo::query::DispatchCount(pub usize)
+impl core::clone::Clone for ryo::query::DispatchCount
+pub fn ryo::query::DispatchCount::clone(&self) -> ryo::query::DispatchCount
+impl core::cmp::Eq for ryo::query::DispatchCount
+impl core::cmp::Ord for ryo::query::DispatchCount
+pub fn ryo::query::DispatchCount::cmp(&self, &ryo::query::DispatchCount) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo::query::DispatchCount
+pub fn ryo::query::DispatchCount::eq(&self, &ryo::query::DispatchCount) -> bool
+impl core::cmp::PartialOrd for ryo::query::DispatchCount
+pub fn ryo::query::DispatchCount::partial_cmp(&self, &ryo::query::DispatchCount) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<usize> for ryo::query::DispatchCount
+pub fn ryo::query::DispatchCount::from(usize) -> Self
+impl core::fmt::Debug for ryo::query::DispatchCount
+pub fn ryo::query::DispatchCount::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::DispatchCount
+pub fn ryo::query::DispatchCount::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for ryo::query::DispatchCount
+impl core::marker::StructuralPartialEq for ryo::query::DispatchCount
+pub struct ryo::query::Field
+pub ryo::query::Field::name: ryo::query::FieldName
+pub ryo::query::Field::value: ryo::query::FieldValue
+impl core::clone::Clone for ryo::query::Field
+pub fn ryo::query::Field::clone(&self) -> ryo::query::Field
+impl core::cmp::Eq for ryo::query::Field
+impl core::cmp::Ord for ryo::query::Field
+pub fn ryo::query::Field::cmp(&self, &ryo::query::Field) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo::query::Field
+pub fn ryo::query::Field::eq(&self, &ryo::query::Field) -> bool
+impl core::cmp::PartialOrd for ryo::query::Field
+pub fn ryo::query::Field::partial_cmp(&self, &ryo::query::Field) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for ryo::query::Field
+pub fn ryo::query::Field::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::Field
+pub fn ryo::query::Field::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for ryo::query::Field
+pub struct ryo::query::FieldName(pub alloc::string::String)
+impl core::clone::Clone for ryo::query::FieldName
+pub fn ryo::query::FieldName::clone(&self) -> ryo::query::FieldName
+impl core::cmp::Eq for ryo::query::FieldName
+impl core::cmp::Ord for ryo::query::FieldName
+pub fn ryo::query::FieldName::cmp(&self, &ryo::query::FieldName) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo::query::FieldName
+pub fn ryo::query::FieldName::eq(&self, &ryo::query::FieldName) -> bool
+impl core::cmp::PartialOrd for ryo::query::FieldName
+pub fn ryo::query::FieldName::partial_cmp(&self, &ryo::query::FieldName) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<&str> for ryo::query::FieldName
+pub fn ryo::query::FieldName::from(&str) -> Self
+impl core::convert::From<alloc::string::String> for ryo::query::FieldName
+pub fn ryo::query::FieldName::from(alloc::string::String) -> Self
+impl core::fmt::Debug for ryo::query::FieldName
+pub fn ryo::query::FieldName::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::FieldName
+pub fn ryo::query::FieldName::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for ryo::query::FieldName
+pub struct ryo::query::FieldNumber(pub i64)
+impl core::clone::Clone for ryo::query::FieldNumber
+pub fn ryo::query::FieldNumber::clone(&self) -> ryo::query::FieldNumber
+impl core::cmp::Eq for ryo::query::FieldNumber
+impl core::cmp::Ord for ryo::query::FieldNumber
+pub fn ryo::query::FieldNumber::cmp(&self, &ryo::query::FieldNumber) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo::query::FieldNumber
+pub fn ryo::query::FieldNumber::eq(&self, &ryo::query::FieldNumber) -> bool
+impl core::cmp::PartialOrd for ryo::query::FieldNumber
+pub fn ryo::query::FieldNumber::partial_cmp(&self, &ryo::query::FieldNumber) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<i64> for ryo::query::FieldNumber
+pub fn ryo::query::FieldNumber::from(i64) -> Self
+impl core::fmt::Debug for ryo::query::FieldNumber
+pub fn ryo::query::FieldNumber::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::FieldNumber
+pub fn ryo::query::FieldNumber::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for ryo::query::FieldNumber
+impl core::marker::StructuralPartialEq for ryo::query::FieldNumber
+pub struct ryo::query::FieldText(pub alloc::string::String)
+impl core::clone::Clone for ryo::query::FieldText
+pub fn ryo::query::FieldText::clone(&self) -> ryo::query::FieldText
+impl core::cmp::Eq for ryo::query::FieldText
+impl core::cmp::Ord for ryo::query::FieldText
+pub fn ryo::query::FieldText::cmp(&self, &ryo::query::FieldText) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo::query::FieldText
+pub fn ryo::query::FieldText::eq(&self, &ryo::query::FieldText) -> bool
+impl core::cmp::PartialOrd for ryo::query::FieldText
+pub fn ryo::query::FieldText::partial_cmp(&self, &ryo::query::FieldText) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<&str> for ryo::query::FieldText
+pub fn ryo::query::FieldText::from(&str) -> Self
+impl core::convert::From<alloc::string::String> for ryo::query::FieldText
+pub fn ryo::query::FieldText::from(alloc::string::String) -> Self
+impl core::fmt::Debug for ryo::query::FieldText
+pub fn ryo::query::FieldText::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::FieldText
+pub fn ryo::query::FieldText::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for ryo::query::FieldText
+pub struct ryo::query::FileBytes(pub alloc::vec::Vec<u8>)
+impl core::clone::Clone for ryo::query::FileBytes
+pub fn ryo::query::FileBytes::clone(&self) -> ryo::query::FileBytes
+impl core::cmp::Eq for ryo::query::FileBytes
+impl core::cmp::PartialEq for ryo::query::FileBytes
+pub fn ryo::query::FileBytes::eq(&self, &ryo::query::FileBytes) -> bool
+impl core::convert::From<&[u8]> for ryo::query::FileBytes
+pub fn ryo::query::FileBytes::from(&[u8]) -> Self
+impl core::convert::From<alloc::vec::Vec<u8>> for ryo::query::FileBytes
+pub fn ryo::query::FileBytes::from(alloc::vec::Vec<u8>) -> Self
+impl core::fmt::Debug for ryo::query::FileBytes
+pub fn ryo::query::FileBytes::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ryo::query::FileBytes
+pub struct ryo::query::FileCount(pub usize)
+impl core::clone::Clone for ryo::query::FileCount
+pub fn ryo::query::FileCount::clone(&self) -> ryo::query::FileCount
+impl core::cmp::Eq for ryo::query::FileCount
+impl core::cmp::Ord for ryo::query::FileCount
+pub fn ryo::query::FileCount::cmp(&self, &ryo::query::FileCount) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo::query::FileCount
+pub fn ryo::query::FileCount::eq(&self, &ryo::query::FileCount) -> bool
+impl core::cmp::PartialOrd for ryo::query::FileCount
+pub fn ryo::query::FileCount::partial_cmp(&self, &ryo::query::FileCount) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<usize> for ryo::query::FileCount
+pub fn ryo::query::FileCount::from(usize) -> Self
+impl core::fmt::Debug for ryo::query::FileCount
+pub fn ryo::query::FileCount::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::FileCount
+pub fn ryo::query::FileCount::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for ryo::query::FileCount
+impl core::marker::StructuralPartialEq for ryo::query::FileCount
+pub struct ryo::query::FileMeta
+pub ryo::query::FileMeta::executable: ryo::query::FileExecutable
+pub ryo::query::FileMeta::module: ryo::query::ModulePath
+pub ryo::query::FileMeta::readable: ryo::query::FileReadability
+impl core::clone::Clone for ryo::query::FileMeta
+pub fn ryo::query::FileMeta::clone(&self) -> ryo::query::FileMeta
+impl core::cmp::Eq for ryo::query::FileMeta
+impl core::cmp::Ord for ryo::query::FileMeta
+pub fn ryo::query::FileMeta::cmp(&self, &ryo::query::FileMeta) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo::query::FileMeta
+pub fn ryo::query::FileMeta::eq(&self, &ryo::query::FileMeta) -> bool
+impl core::cmp::PartialOrd for ryo::query::FileMeta
+pub fn ryo::query::FileMeta::partial_cmp(&self, &ryo::query::FileMeta) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<ryo::query::FileExecutable> for ryo::query::FileMeta
+pub fn ryo::query::FileMeta::from(ryo::query::FileExecutable) -> Self
+impl core::convert::From<ryo::query::FileReadability> for ryo::query::FileMeta
+pub fn ryo::query::FileMeta::from(ryo::query::FileReadability) -> Self
+impl core::convert::From<ryo::query::ModulePath> for ryo::query::FileMeta
+pub fn ryo::query::FileMeta::from(ryo::query::ModulePath) -> Self
+impl core::fmt::Debug for ryo::query::FileMeta
+pub fn ryo::query::FileMeta::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::FileMeta
+pub fn ryo::query::FileMeta::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for ryo::query::FileMeta
+pub struct ryo::query::FilePath(pub alloc::sync::Arc<str>)
+impl core::clone::Clone for ryo::query::FilePath
+pub fn ryo::query::FilePath::clone(&self) -> ryo::query::FilePath
+impl core::cmp::Eq for ryo::query::FilePath
+impl core::cmp::Ord for ryo::query::FilePath
+pub fn ryo::query::FilePath::cmp(&self, &ryo::query::FilePath) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo::query::FilePath
+pub fn ryo::query::FilePath::eq(&self, &ryo::query::FilePath) -> bool
+impl core::cmp::PartialOrd for ryo::query::FilePath
+pub fn ryo::query::FilePath::partial_cmp(&self, &ryo::query::FilePath) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<&str> for ryo::query::FilePath
+pub fn ryo::query::FilePath::from(&str) -> Self
+impl core::convert::From<alloc::string::String> for ryo::query::FilePath
+pub fn ryo::query::FilePath::from(alloc::string::String) -> Self
+impl core::convert::From<alloc::sync::Arc<str>> for ryo::query::FilePath
+pub fn ryo::query::FilePath::from(alloc::sync::Arc<str>) -> Self
+impl core::convert::From<ryo::query::FilePath> for ryo::query::DiskFile
+pub fn ryo::query::DiskFile::from(ryo::query::FilePath) -> Self
+impl core::fmt::Debug for ryo::query::FilePath
+pub fn ryo::query::FilePath::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::FilePath
+pub fn ryo::query::FilePath::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for ryo::query::FilePath
+pub struct ryo::query::Instrumented<L, I>
+pub ryo::query::Instrumented::instruments: I
+pub ryo::query::Instrumented::languages: L
+impl<L: ProviderInput, I: instrumentation::interface::Instruments + core::marker::Send + core::marker::Sync> ryo::query::LanguageSet for ryo::query::Instrumented<L, I>
+pub fn ryo::query::Instrumented<L, I>::build_client<'a>(self, ryo::query::Settings) -> impl ryo::query::Client + 'a where Self: 'a
+impl<L: core::clone::Clone, I: core::clone::Clone> core::clone::Clone for ryo::query::Instrumented<L, I>
+pub fn ryo::query::Instrumented<L, I>::clone(&self) -> ryo::query::Instrumented<L, I>
+impl<L: core::fmt::Debug, I: core::fmt::Debug> core::fmt::Debug for ryo::query::Instrumented<L, I>
+pub fn ryo::query::Instrumented<L, I>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<L: core::marker::Copy, I: core::marker::Copy> core::marker::Copy for ryo::query::Instrumented<L, I>
+pub struct ryo::query::ModulePath(pub alloc::sync::Arc<str>)
+impl core::clone::Clone for ryo::query::ModulePath
+pub fn ryo::query::ModulePath::clone(&self) -> ryo::query::ModulePath
+impl core::cmp::Eq for ryo::query::ModulePath
+impl core::cmp::Ord for ryo::query::ModulePath
+pub fn ryo::query::ModulePath::cmp(&self, &ryo::query::ModulePath) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo::query::ModulePath
+pub fn ryo::query::ModulePath::eq(&self, &ryo::query::ModulePath) -> bool
+impl core::cmp::PartialOrd for ryo::query::ModulePath
+pub fn ryo::query::ModulePath::partial_cmp(&self, &ryo::query::ModulePath) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<&str> for ryo::query::ModulePath
+pub fn ryo::query::ModulePath::from(&str) -> Self
+impl core::convert::From<alloc::string::String> for ryo::query::ModulePath
+pub fn ryo::query::ModulePath::from(alloc::string::String) -> Self
+impl core::convert::From<alloc::sync::Arc<str>> for ryo::query::ModulePath
+pub fn ryo::query::ModulePath::from(alloc::sync::Arc<str>) -> Self
+impl core::convert::From<ryo::query::ModulePath> for ryo::query::FileMeta
+pub fn ryo::query::FileMeta::from(ryo::query::ModulePath) -> Self
+impl core::fmt::Debug for ryo::query::ModulePath
+pub fn ryo::query::ModulePath::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::ModulePath
+pub fn ryo::query::ModulePath::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for ryo::query::ModulePath
+pub struct ryo::query::NodeCount(pub usize)
+impl core::clone::Clone for ryo::query::NodeCount
+pub fn ryo::query::NodeCount::clone(&self) -> ryo::query::NodeCount
+impl core::cmp::Eq for ryo::query::NodeCount
+impl core::cmp::Ord for ryo::query::NodeCount
+pub fn ryo::query::NodeCount::cmp(&self, &ryo::query::NodeCount) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo::query::NodeCount
+pub fn ryo::query::NodeCount::eq(&self, &ryo::query::NodeCount) -> bool
+impl core::cmp::PartialOrd for ryo::query::NodeCount
+pub fn ryo::query::NodeCount::partial_cmp(&self, &ryo::query::NodeCount) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<usize> for ryo::query::NodeCount
+pub fn ryo::query::NodeCount::from(usize) -> Self
+impl core::fmt::Debug for ryo::query::NodeCount
+pub fn ryo::query::NodeCount::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::NodeCount
+pub fn ryo::query::NodeCount::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for ryo::query::NodeCount
+impl core::marker::StructuralPartialEq for ryo::query::NodeCount
+pub struct ryo::query::QueryResult
+pub ryo::query::QueryResult::fields: alloc::vec::Vec<ryo::query::Field>
+pub ryo::query::QueryResult::file: ryo::query::FilePath
+pub ryo::query::QueryResult::rule: ryo::query::RuleId
+pub ryo::query::QueryResult::span: ryo::query::Span
+impl core::clone::Clone for ryo::query::QueryResult
+pub fn ryo::query::QueryResult::clone(&self) -> ryo::query::QueryResult
+impl core::cmp::Eq for ryo::query::QueryResult
+impl core::cmp::Ord for ryo::query::QueryResult
+pub fn ryo::query::QueryResult::cmp(&self, &ryo::query::QueryResult) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo::query::QueryResult
+pub fn ryo::query::QueryResult::eq(&self, &ryo::query::QueryResult) -> bool
+impl core::cmp::PartialOrd for ryo::query::QueryResult
+pub fn ryo::query::QueryResult::partial_cmp(&self, &ryo::query::QueryResult) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for ryo::query::QueryResult
+pub fn ryo::query::QueryResult::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::QueryResult
+pub fn ryo::query::QueryResult::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for ryo::query::QueryResult
+pub struct ryo::query::RejectedFile
+pub ryo::query::RejectedFile::path: ryo::query::FilePath
+pub ryo::query::RejectedFile::spans: alloc::vec::Vec<ryo::query::ByteSpan>
+impl core::clone::Clone for ryo::query::RejectedFile
+pub fn ryo::query::RejectedFile::clone(&self) -> ryo::query::RejectedFile
+impl core::cmp::Eq for ryo::query::RejectedFile
+impl core::cmp::PartialEq for ryo::query::RejectedFile
+pub fn ryo::query::RejectedFile::eq(&self, &ryo::query::RejectedFile) -> bool
+impl core::fmt::Debug for ryo::query::RejectedFile
+pub fn ryo::query::RejectedFile::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ryo::query::RejectedFile
+pub struct ryo::query::Report
+pub ryo::query::Report::diagnostics: alloc::vec::Vec<ryo::query::Diagnostic>
+pub ryo::query::Report::rejected_files: alloc::vec::Vec<ryo::query::RejectedFile>
+pub ryo::query::Report::results: alloc::vec::Vec<ryo::query::QueryResult>
+pub ryo::query::Report::stats: ryo::query::Stats
+impl core::clone::Clone for ryo::query::Report
+pub fn ryo::query::Report::clone(&self) -> ryo::query::Report
+impl core::cmp::Eq for ryo::query::Report
+impl core::cmp::PartialEq for ryo::query::Report
+pub fn ryo::query::Report::eq(&self, &ryo::query::Report) -> bool
+impl core::fmt::Debug for ryo::query::Report
+pub fn ryo::query::Report::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ryo::query::Report
+pub struct ryo::query::Rule
+pub ryo::query::Rule::id: ryo::query::RuleId
+pub ryo::query::Rule::query: ryo_plan::select::types::Query
+impl core::clone::Clone for ryo::query::Rule
+pub fn ryo::query::Rule::clone(&self) -> ryo::query::Rule
+impl core::cmp::Eq for ryo::query::Rule
+impl core::cmp::PartialEq for ryo::query::Rule
+pub fn ryo::query::Rule::eq(&self, &ryo::query::Rule) -> bool
+impl core::fmt::Debug for ryo::query::Rule
+pub fn ryo::query::Rule::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::Rule
+pub fn ryo::query::Rule::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for ryo::query::Rule
+pub struct ryo::query::RuleCount(pub usize)
+impl core::clone::Clone for ryo::query::RuleCount
+pub fn ryo::query::RuleCount::clone(&self) -> ryo::query::RuleCount
+impl core::cmp::Eq for ryo::query::RuleCount
+impl core::cmp::Ord for ryo::query::RuleCount
+pub fn ryo::query::RuleCount::cmp(&self, &ryo::query::RuleCount) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo::query::RuleCount
+pub fn ryo::query::RuleCount::eq(&self, &ryo::query::RuleCount) -> bool
+impl core::cmp::PartialOrd for ryo::query::RuleCount
+pub fn ryo::query::RuleCount::partial_cmp(&self, &ryo::query::RuleCount) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<usize> for ryo::query::RuleCount
+pub fn ryo::query::RuleCount::from(usize) -> Self
+impl core::fmt::Debug for ryo::query::RuleCount
+pub fn ryo::query::RuleCount::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::RuleCount
+pub fn ryo::query::RuleCount::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for ryo::query::RuleCount
+impl core::marker::StructuralPartialEq for ryo::query::RuleCount
+pub struct ryo::query::RuleId(pub alloc::sync::Arc<str>)
+impl core::clone::Clone for ryo::query::RuleId
+pub fn ryo::query::RuleId::clone(&self) -> ryo::query::RuleId
+impl core::cmp::Eq for ryo::query::RuleId
+impl core::cmp::Ord for ryo::query::RuleId
+pub fn ryo::query::RuleId::cmp(&self, &ryo::query::RuleId) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo::query::RuleId
+pub fn ryo::query::RuleId::eq(&self, &ryo::query::RuleId) -> bool
+impl core::cmp::PartialOrd for ryo::query::RuleId
+pub fn ryo::query::RuleId::partial_cmp(&self, &ryo::query::RuleId) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<&str> for ryo::query::RuleId
+pub fn ryo::query::RuleId::from(&str) -> Self
+impl core::convert::From<alloc::string::String> for ryo::query::RuleId
+pub fn ryo::query::RuleId::from(alloc::string::String) -> Self
+impl core::fmt::Debug for ryo::query::RuleId
+pub fn ryo::query::RuleId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::RuleId
+pub fn ryo::query::RuleId::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for ryo::query::RuleId
+pub struct ryo::query::Settings
+pub ryo::query::Settings::cache: ryo::query::Cache
+pub ryo::query::Settings::workers: ryo::query::Workers
+impl core::clone::Clone for ryo::query::Settings
+pub fn ryo::query::Settings::clone(&self) -> ryo::query::Settings
+impl core::cmp::Eq for ryo::query::Settings
+impl core::cmp::PartialEq for ryo::query::Settings
+pub fn ryo::query::Settings::eq(&self, &ryo::query::Settings) -> bool
+impl core::fmt::Debug for ryo::query::Settings
+pub fn ryo::query::Settings::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ryo::query::Settings
+pub struct ryo::query::SourceFile
+pub ryo::query::SourceFile::bytes: ryo::query::FileBytes
+pub ryo::query::SourceFile::meta: ryo::query::FileMeta
+pub ryo::query::SourceFile::path: ryo::query::FilePath
+impl core::clone::Clone for ryo::query::SourceFile
+pub fn ryo::query::SourceFile::clone(&self) -> ryo::query::SourceFile
+impl core::cmp::Eq for ryo::query::SourceFile
+impl core::cmp::PartialEq for ryo::query::SourceFile
+pub fn ryo::query::SourceFile::eq(&self, &ryo::query::SourceFile) -> bool
+impl core::convert::From<(&str, &[u8])> for ryo::query::SourceFile
+pub fn ryo::query::SourceFile::from((&str, &[u8])) -> Self
+impl core::convert::From<(&str, alloc::vec::Vec<u8>)> for ryo::query::SourceFile
+pub fn ryo::query::SourceFile::from((&str, alloc::vec::Vec<u8>)) -> Self
+impl core::convert::From<(alloc::string::String, alloc::vec::Vec<u8>)> for ryo::query::SourceFile
+pub fn ryo::query::SourceFile::from((alloc::string::String, alloc::vec::Vec<u8>)) -> Self
+impl core::convert::From<(ryo::query::FilePath, ryo::query::FileBytes)> for ryo::query::SourceFile
+pub fn ryo::query::SourceFile::from((ryo::query::FilePath, ryo::query::FileBytes)) -> Self
+impl core::fmt::Debug for ryo::query::SourceFile
+pub fn ryo::query::SourceFile::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ryo::query::SourceFile
+pub struct ryo::query::Stats
+pub ryo::query::Stats::anchor_dispatches: ryo::query::DispatchCount
+pub ryo::query::Stats::cache: ryo::query::CacheOutcome
+pub ryo::query::Stats::evaluated_files: alloc::vec::Vec<ryo::query::FilePath>
+pub ryo::query::Stats::files_evaluated: ryo::query::FileCount
+pub ryo::query::Stats::files_replayed: ryo::query::FileCount
+pub ryo::query::Stats::nodes_visited: ryo::query::NodeCount
+pub ryo::query::Stats::replayed_files: alloc::vec::Vec<ryo::query::FilePath>
+pub ryo::query::Stats::rules_compiled: ryo::query::RuleCount
+pub ryo::query::Stats::unreadable_files: alloc::vec::Vec<ryo::query::FilePath>
+impl core::clone::Clone for ryo::query::Stats
+pub fn ryo::query::Stats::clone(&self) -> ryo::query::Stats
+impl core::cmp::Eq for ryo::query::Stats
+impl core::cmp::Ord for ryo::query::Stats
+pub fn ryo::query::Stats::cmp(&self, &ryo::query::Stats) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo::query::Stats
+pub fn ryo::query::Stats::eq(&self, &ryo::query::Stats) -> bool
+impl core::cmp::PartialOrd for ryo::query::Stats
+pub fn ryo::query::Stats::partial_cmp(&self, &ryo::query::Stats) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for ryo::query::Stats
+pub fn ryo::query::Stats::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::Stats
+pub fn ryo::query::Stats::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for ryo::query::Stats
+pub struct ryo::query::StreamReport
+pub ryo::query::StreamReport::diagnostics: alloc::vec::Vec<ryo::query::Diagnostic>
+pub ryo::query::StreamReport::rejected_files: alloc::vec::Vec<ryo::query::RejectedFile>
+pub ryo::query::StreamReport::stats: ryo::query::Stats
+impl core::clone::Clone for ryo::query::StreamReport
+pub fn ryo::query::StreamReport::clone(&self) -> ryo::query::StreamReport
+impl core::cmp::Eq for ryo::query::StreamReport
+impl core::cmp::PartialEq for ryo::query::StreamReport
+pub fn ryo::query::StreamReport::eq(&self, &ryo::query::StreamReport) -> bool
+impl core::fmt::Debug for ryo::query::StreamReport
+pub fn ryo::query::StreamReport::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ryo::query::StreamReport
+pub struct ryo::query::Workers(pub core::num::nonzero::NonZeroUsize)
+impl core::clone::Clone for ryo::query::Workers
+pub fn ryo::query::Workers::clone(&self) -> ryo::query::Workers
+impl core::cmp::Eq for ryo::query::Workers
+impl core::cmp::Ord for ryo::query::Workers
+pub fn ryo::query::Workers::cmp(&self, &ryo::query::Workers) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo::query::Workers
+pub fn ryo::query::Workers::eq(&self, &ryo::query::Workers) -> bool
+impl core::cmp::PartialOrd for ryo::query::Workers
+pub fn ryo::query::Workers::partial_cmp(&self, &ryo::query::Workers) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for ryo::query::Workers
+pub fn ryo::query::Workers::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo::query::Workers
+pub fn ryo::query::Workers::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for ryo::query::Workers
+impl core::marker::StructuralPartialEq for ryo::query::Workers
+pub trait ryo::query::Client
+pub fn ryo::query::Client::compile(&self, alloc::vec::Vec<ryo::query::Rule>) -> core::result::Result<impl ryo::query::Program + '_, ryo::query::Error>
+pub trait ryo::query::LanguageSet: core::marker::Send + core::marker::Sync
+pub fn ryo::query::LanguageSet::build_client<'a>(self, ryo::query::Settings) -> impl ryo::query::Client + 'a where Self: 'a
+impl<L: ProviderInput, I: instrumentation::interface::Instruments + core::marker::Send + core::marker::Sync> ryo::query::LanguageSet for ryo::query::Instrumented<L, I>
+pub fn ryo::query::Instrumented<L, I>::build_client<'a>(self, ryo::query::Settings) -> impl ryo::query::Client + 'a where Self: 'a
+impl<P: ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort + core::marker::Send + core::marker::Sync, R: ProviderInput> ryo::query::LanguageSet for (&P, R)
+pub fn (&P, R)::build_client<'a>(self, ryo::query::Settings) -> impl ryo::query::Client + 'a where Self: 'a
+impl<P: ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort + core::marker::Send + core::marker::Sync> ryo::query::LanguageSet for &P
+pub fn &P::build_client<'a>(self, ryo::query::Settings) -> impl ryo::query::Client + 'a where Self: 'a
+impl<P: ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort + core::marker::Send + core::marker::Sync> ryo::query::LanguageSet for &[P]
+pub fn &[P]::build_client<'a>(self, ryo::query::Settings) -> impl ryo::query::Client + 'a where Self: 'a
+impl<P: ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort + core::marker::Send + core::marker::Sync> ryo::query::LanguageSet for alloc::vec::Vec<&P>
+pub fn alloc::vec::Vec<&P>::build_client<'a>(self, ryo::query::Settings) -> impl ryo::query::Client + 'a where Self: 'a
+pub trait ryo::query::Program
+pub fn ryo::query::Program::query(&self, ryo::query::Files) -> core::result::Result<ryo::query::Report, ryo::query::Error>
+pub fn ryo::query::Program::query_profiled(&self, ryo::query::Files) -> core::result::Result<ryo::query::Report, ryo::query::Error>
+pub fn ryo::query::Program::query_stream(&self, ryo::query::Files) -> core::result::Result<impl core::iter::traits::iterator::Iterator<Item = core::result::Result<ryo::query::StreamItem, ryo::query::Error>> + '_, ryo::query::Error>
+pub fn ryo::query::Program::query_stream_profiled(&self, ryo::query::Files) -> core::result::Result<impl core::iter::traits::iterator::Iterator<Item = core::result::Result<ryo::query::StreamItem, ryo::query::Error>> + '_, ryo::query::Error>
+pub macro ryo::languages!

@@ -2,7 +2,7 @@
 
 use super::super::super::factory as ts_yaml_factory;
 use super::super::super::schemas;
-use super::super::super::types::{FlagBits, ScalarText, SourceText, YamlNode, YamlSlice};
+use super::super::super::types::{NodeFlagBits, ScalarText, SourceText, YamlNode, YamlSlice};
 use super::super::scalar;
 use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
@@ -21,7 +21,7 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{ByteSpan, FieldCode, NameText, SyntaxAcceptance, SyntaxProperty};
-use ryo_parser::ParserSource;
+use ryo_parser::tree::types::ParserSource;
 
 fn open_with_storage<P, C>(
     adapter: &P,
@@ -62,7 +62,7 @@ fn single_line_plain_scalar_borrows_without_allocating() {
         .expect("plain scalar node");
     let decoded = scalar::decode_scalar(
         parsed.tree.as_slice(),
-        FlagBits(parsed.node_flag_bits),
+        NodeFlagBits(parsed.node_flag_bits),
         parsed.block_scalars,
         YamlNode(idx),
         SourceText(yaml),

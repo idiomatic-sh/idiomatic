@@ -1,5 +1,0 @@
-match d: dict {
-    has tuple,
-    has constant
-};
-emit d;

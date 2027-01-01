@@ -12,13 +12,15 @@ use jsonc_parser::common::Range;
 use jsonc_parser::{CollectOptions, CommentCollectionStrategy, ParseOptions};
 use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
-use ryo_parser::{FlatNode, LeafClass, ParseError, SiblingPosition, SourceOffset};
-use ryo_parser_json::{JsonField, JsonNodeKind};
+use ryo_parser::tree::errors::{ParseError, SiblingPosition};
+use ryo_parser::tree::schema::{NodeIndex, SourceOffset};
+use ryo_parser::tree::types::{FlatNode, LeafClass};
+use ryo_parser_json::{Field as ParserField, NodeKind};
 
 /// Convert a `usize` byte offset into an `Offset` shifted by `bom`.
 #[inline]
 pub(super) fn to_offset(byte_pos: usize, bom: Offset) -> Offset {
-    let local = match ryo_parser::checked_offset(byte_pos) {
+    let local = match SourceOffset::try_from(byte_pos) {
         Ok(offset) => u32::from(offset),
         Err(error) => {
             debug_assert_eq!(
@@ -41,8 +43,8 @@ pub(super) const fn u32_to_offset(byte_pos: u32, bom: Offset) -> Offset {
 /// Convert a `u32` node index or byte offset into `usize`.
 #[inline]
 pub(super) fn u32_to_usize(value: u32) -> usize {
-    match ryo_parser::offset_to_usize(SourceOffset::from(value)) {
-        Ok(wide) => wide,
+    match SourceOffset::from(value).to_byte_offset() {
+        Ok(wide) => usize::from(wide),
         Err(error) => {
             debug_assert_eq!(
                 error,
@@ -57,7 +59,7 @@ pub(super) fn u32_to_usize(value: u32) -> usize {
 /// Convert a `usize` preorder node index into `u32`.
 #[inline]
 pub(super) fn usize_to_u32(value: usize) -> u32 {
-    match ryo_parser::checked_node_index(value) {
+    match NodeIndex::try_from(value) {
         Ok(index) => u32::from(index),
         Err(error) => {
             debug_assert_eq!(
@@ -138,40 +140,40 @@ pub(super) const fn sibling_edges_at(index: usize, len: usize) -> SiblingEdges {
     }
 }
 
-/// Convert compact [`JsonNodeKind`] to domain [`Node`].
+/// Convert compact [`NodeKind`] to domain [`Node`].
 #[inline]
-pub(super) const fn flat_to_node(kind: JsonNodeKind) -> Node {
+pub(super) const fn flat_to_node(kind: NodeKind) -> Node {
     match kind {
-        JsonNodeKind::JsonText => Node::JsonText,
-        JsonNodeKind::Object => Node::Object,
-        JsonNodeKind::Member => Node::Member,
-        JsonNodeKind::Array => Node::Array,
-        JsonNodeKind::String | JsonNodeKind::EscapedString => Node::String,
-        JsonNodeKind::Number => Node::Number,
-        JsonNodeKind::Boolean => Node::Boolean,
-        JsonNodeKind::Null => Node::Null,
+        NodeKind::JsonText => Node::JsonText,
+        NodeKind::Object => Node::Object,
+        NodeKind::Member => Node::Member,
+        NodeKind::Array => Node::Array,
+        NodeKind::String | NodeKind::EscapedString => Node::String,
+        NodeKind::Number => Node::Number,
+        NodeKind::Boolean => Node::Boolean,
+        NodeKind::Null => Node::Null,
     }
 }
 
-/// Convert compact [`JsonNodeKind`] directly to vocabulary [`KindBits`].
+/// Convert compact [`NodeKind`] directly to vocabulary [`KindBits`].
 #[inline]
-pub(super) fn flat_kind_bits(kind: JsonNodeKind) -> KindBits {
+pub(super) fn flat_kind_bits(kind: NodeKind) -> KindBits {
     syntax_types::kind_bits(Kind::Node(flat_to_node(kind)))
 }
 
-/// Convert compact [`JsonField`] to vocabulary [`FieldCode`].
+/// Convert compact [`ParserField`] to vocabulary [`FieldCode`].
 #[inline]
-pub(super) fn flat_field_code(field: JsonField) -> FieldCode {
+pub(super) fn flat_field_code(field: ParserField) -> FieldCode {
     match field {
-        JsonField::None => FieldCode::NO_FIELD,
-        JsonField::Name => FieldCode::from(Field::Name),
-        JsonField::Value => FieldCode::from(Field::Value),
+        ParserField::None => FieldCode::NO_FIELD,
+        ParserField::Name => FieldCode::from(Field::Name),
+        ParserField::Value => FieldCode::from(Field::Value),
     }
 }
 
 /// Whether `kind` is guaranteed to have zero direct child AST productions.
 #[inline]
-pub(super) const fn flat_is_leaf(kind: JsonNodeKind) -> Flag {
+pub(super) const fn flat_is_leaf(kind: NodeKind) -> Flag {
     match kind.leaf_class() {
         LeafClass::Leaf => Flag::Raised,
         LeafClass::Branch => Flag::Lowered,
@@ -181,11 +183,11 @@ pub(super) const fn flat_is_leaf(kind: JsonNodeKind) -> Flag {
 /// Half-open UTF-8 byte span of `flat` in original file coordinates.
 #[inline]
 pub(super) fn flat_node_span(
-    flat: FlatNode<JsonNodeKind, JsonField>,
+    flat: FlatNode<NodeKind, ParserField>,
     bom: Offset,
     source_len: Offset,
 ) -> ByteSpan {
-    if matches!(flat.kind(), JsonNodeKind::JsonText) {
+    if matches!(flat.kind(), NodeKind::JsonText) {
         return ByteSpan {
             start: Offset(0_u32),
             end: source_len,
@@ -200,7 +202,7 @@ pub(super) fn flat_node_span(
 /// Half-open UTF-8 byte span of `node` in original file coordinates.
 #[inline]
 pub(super) fn node_span(
-    nodes: &[FlatNode<JsonNodeKind, JsonField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: JsonNode,
     bom: Offset,
     source_len: Offset,

@@ -1,6 +1,0 @@
-match b: "bin-op" {
-    left: s: constant { contains t: token string where t.excludes = "^(?i)(?:b|rb|br)" },
-    right: dict | "dict-comp"
-} where b.op = "percent"
-  and s.string_decoded matches "^(?:[^%]|%%)*(?:%(?:\([^)]*\))?[#0 +\x2d]*(?:\*|[0-9]+)?(?:\.(?:\*|[0-9]+))?[hlL]?[diouxXeEfFgGcrsa](?:[^%]|%%)*)*%(?:\([^)]*\))?[#0 +\x2d]*(?:\*(?:\.(?:\*|[0-9]+))?|[0-9]*\.\*)[hlL]?[diouxXeEfFgGcrsa]";
-emit b suppress comments("F508") from "python/ruff/noqa-directives";

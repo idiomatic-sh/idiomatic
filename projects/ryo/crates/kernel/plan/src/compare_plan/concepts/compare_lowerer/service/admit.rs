@@ -7,7 +7,7 @@ use crate::pattern_plan::types::{
     MatchValue, Navigation, Seal, Series, StructuralMatch, StructuralTest,
 };
 use ryo_relations::description::types::{PropertySupport, ProviderCapabilities, SyntaxProperty};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::BTreeMap;
 
 /// Extract the capture slot of a clause root if captured.

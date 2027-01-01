@@ -1,6 +1,6 @@
 //! Explicit-stack register-carrying cursor traversal for fused `DispatchTrie` execution.
 
-use super::super::interface::{DecisionDagInput, DecisionDagOutput, DecisionDagServicePort};
+use super::super::interface::{DagInput, DagOutput, DecisionDagServicePort};
 use super::super::types::{
     BranchTarget, ClauseWordIndex, FieldBranch, LeafClauseOrdinal, LeafEmitReq, ParentHops,
     PlanTableIndex, PoppedFrame, SingleLeafSpec, TrailIndex, TrieFrame,
@@ -76,8 +76,8 @@ where
     fn emit_leaf_word(
         &mut self,
         active: ActiveScreenView<'_>,
-        input: &DecisionDagInput<'_, T::Node>,
-        out: &mut DecisionDagOutput<'_, T::Node>,
+        input: &DagInput<'_, T::Node>,
+        out: &mut DagOutput<'_, T::Node>,
         leaf: &MultiLeafData,
         word_idx: ClauseWordIndex,
         mask: BitWord,
@@ -129,8 +129,8 @@ where
     fn step_single_leaf(
         &mut self,
         active: ActiveScreenView<'_>,
-        input: &DecisionDagInput<'_, T::Node>,
-        out: &mut DecisionDagOutput<'_, T::Node>,
+        input: &DagInput<'_, T::Node>,
+        out: &mut DagOutput<'_, T::Node>,
         spec: &SingleLeafSpec,
     ) {
         if active
@@ -157,8 +157,8 @@ where
     fn step_direct_leaf(
         &mut self,
         active: ActiveScreenView<'_>,
-        input: &DecisionDagInput<'_, T::Node>,
-        out: &mut DecisionDagOutput<'_, T::Node>,
+        input: &DagInput<'_, T::Node>,
+        out: &mut DagOutput<'_, T::Node>,
         data: &DirectLeafData,
     ) -> Result<(), WalkError> {
         if active
@@ -188,8 +188,8 @@ where
     fn step_resume_leaf(
         &mut self,
         active: ActiveScreenView<'_>,
-        input: &DecisionDagInput<'_, T::Node>,
-        out: &mut DecisionDagOutput<'_, T::Node>,
+        input: &DagInput<'_, T::Node>,
+        out: &mut DagOutput<'_, T::Node>,
         data: &ResumeLeafData,
     ) -> Result<(), WalkError> {
         if active
@@ -219,8 +219,8 @@ where
     fn step_leaf(
         &mut self,
         active: ActiveScreenView<'_>,
-        input: &DecisionDagInput<'_, T::Node>,
-        out: &mut DecisionDagOutput<'_, T::Node>,
+        input: &DagInput<'_, T::Node>,
+        out: &mut DagOutput<'_, T::Node>,
         leaf: &MultiLeafData,
     ) -> Result<(), WalkError> {
         self.emit_leaf_word(
@@ -250,7 +250,7 @@ where
     fn step_split_node(
         &mut self,
         active: ActiveScreenView<'_>,
-        input: &DecisionDagInput<'_, T::Node>,
+        input: &DagInput<'_, T::Node>,
         key: &SplitKey,
         wildcard: TrieId,
     ) -> Result<(), WalkError> {
@@ -285,7 +285,7 @@ where
     fn step_parent_node(
         &mut self,
         active: ActiveScreenView<'_>,
-        input: &DecisionDagInput<'_, T::Node>,
+        input: &DagInput<'_, T::Node>,
         steps: ParentHops,
         by_kind: &KindLut,
         wildcard: TrieId,
@@ -430,8 +430,8 @@ where
     pub(super) fn run_cursor(
         &mut self,
         active: ActiveScreenView<'_>,
-        input: &DecisionDagInput<'_, T::Node>,
-        out: &mut DecisionDagOutput<'_, T::Node>,
+        input: &DagInput<'_, T::Node>,
+        out: &mut DagOutput<'_, T::Node>,
         first_node: &TrieNode,
     ) -> Result<(), WalkError> {
         let arena = &input.program.body.trie_arena;

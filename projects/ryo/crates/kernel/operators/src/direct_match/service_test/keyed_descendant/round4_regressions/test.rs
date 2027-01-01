@@ -16,17 +16,23 @@ use super::super::fixtures::{
     K_IMPORT, K_MODULE, K_NAME,
 };
 use super::super::round2_regressions::fixtures as r2_fixtures;
-use instrumentation::Off;
 use ryo_language::ProviderCapabilities;
-use ryo_language::{Count, FieldCode};
-use ryo_plan::pattern_plan::interface::PatternPlanServicePort as _;
+use ryo_language::{Count, FieldCode, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
-    CaptureMode, Comparison, EdgeKey, MatchPlan, MatchProperty, PatternFault, StructuralTest,
+    CaptureMode, Comparison, EdgeKey, MatchPlan, MatchProperty, StructuralTest,
 };
+use ryo_plan::query_builder::errors::QueryBuildError;
+use ryo_plan::query_builder::interface::QueryBuilderServicePort as _;
+use ryo_plan::query_builder::schema::{
+    AutoAnchor, ContextEdge, EmitExtent, QueryClause, QuerySpec, RuleArm,
+};
+use ryo_plan::query_builder::types::{
+    BranchCount, ContextAxis, FactCondition, FactExpr, FactProperty, NodeTest,
+};
+use ryo_plan::query_builder::types::{OrderComparison, SuppressionPolicy};
 use ryo_relations::description::types::{
     FieldWord, KindVocabulary, KindWord, LanguageName, MultiValuedFields,
 };
-use ryo_ryoql::pattern::types::PatternLibrary;
 
 fn r4_vocab() -> KindVocabulary {
     KindVocabulary {
@@ -52,27 +58,49 @@ fn r4_vocab() -> KindVocabulary {
     }
 }
 
-fn try_lower_r4_query(query: &str) -> Result<MatchPlan, PatternFault> {
+fn try_lower_r4_spec(spec: &QuerySpec) -> Result<MatchPlan, QueryBuildError> {
     let vocab = r4_vocab();
-    let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
-    let planner = ryo_plan::factory::new(
-        parser,
-        ryo_plan::pattern_lower::factory::new(
-            ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-            Off,
-        ),
-        Off,
-    );
+    let builder = r2_fixtures::make_query_builder();
     let caps = ProviderCapabilities {
         multi_valued_fields: MultiValuedFields::EMPTY | FieldCode(F_NAMES) | FieldCode(F_TARGETS),
         ..harness::test_caps()
     };
-    planner.lower_with_capabilities(query.into(), &vocab, Count(8), caps)
+    builder.build_match(spec, &vocab, Count(8), caps)
 }
 
-fn lower_r4_query(query: &str) -> MatchPlan {
-    try_lower_r4_query(query).expect("R4 query lowers cleanly")
+fn lower_r4_spec(spec: &QuerySpec) -> MatchPlan {
+    try_lower_r4_spec(spec).expect("R4 query lowers cleanly")
+}
+
+fn r4_01_first_block_anchor() -> AutoAnchor {
+    let mut del = r2_fixtures::named_node("delete", "b");
+    del.auto_tests.push(NodeTest::Join {
+        other: "a".into(),
+        other_prop: FactProperty::Fact(SyntaxProperty::StaticName),
+        self_prop: FactProperty::Fact(SyntaxProperty::StaticName),
+        comparison: OrderComparison::Equal,
+    });
+    let mut expr = r2_fixtures::named_node("expr", "e");
+    expr.auto_tests.push(NodeTest::Join {
+        other: "b".into(),
+        other_prop: FactProperty::Start,
+        self_prop: FactProperty::Start,
+        comparison: OrderComparison::Greater,
+    });
+    let mut block = AutoAnchor::kind("block");
+    block
+        .auto_edges
+        .push(ContextEdge::direct(ContextAxis::Contains, del));
+    block.auto_edges.push(r2_fixtures::sealed_edge(
+        ContextAxis::Child,
+        BranchCount::First,
+        expr,
+    ));
+    block.auto_edges.push(ContextEdge::direct(
+        ContextAxis::Contains,
+        r2_fixtures::named_node("name", "n"),
+    ));
+    block
 }
 
 fn r4_01_first_fixture_provider() -> DescTestProvider {
@@ -111,46 +139,64 @@ fn capture_slot_ordinal(mode: CaptureMode) -> usize {
 #[test]
 fn r4_01_transitive_skipped_producer_under_first_preserves_exact_parity()
 -> Result<(), DirectTestError> {
-    let codex_two_contains = "
-        match s: module {
-            contains imp: import {
-                names: a: alias
-            },
-            contains block {
-                contains b: delete
-                    where b.static_name = a.static_name,
-                first contains e: expr
-                    where e.start > b.start,
-                contains n: name
-            }
-        } where a.static_name = n.static_name;
-        emit e;
-    ";
+    let mut imp = r2_fixtures::named_node("import", "imp");
+    imp.auto_edges.push(ContextEdge::direct(
+        ContextAxis::Field("names".into()),
+        r2_fixtures::named_node("alias", "a"),
+    ));
+    let mut two_root = r2_fixtures::named_node("module", "s");
+    two_root
+        .auto_edges
+        .push(ContextEdge::direct(ContextAxis::Contains, imp));
+    two_root.auto_edges.push(ContextEdge::direct(
+        ContextAxis::Contains,
+        r4_01_first_block_anchor(),
+    ));
+    let mut two_clause = QueryClause::matching(two_root);
+    two_clause.conditions.push(FactCondition::eq(
+        FactExpr::fact("a", SyntaxProperty::StaticName),
+        FactExpr::fact("n", SyntaxProperty::StaticName),
+    ));
+    let codex_two_contains = QuerySpec::of(RuleArm::Emit {
+        clause: two_clause,
+        primary: "e".into(),
+        extent: EmitExtent::Primary,
+        suppression: SuppressionPolicy::None,
+    });
     assert!(
         matches!(
-            try_lower_r4_query(codex_two_contains),
-            Err(PatternFault::Element)
+            try_lower_r4_spec(&codex_two_contains),
+            Err(QueryBuildError::UnboundedMultiDescendantForbidden)
         ),
         "R4.01: two-contains form must refuse unsound KeyedNested inference on `contains block`"
     );
 
-    let query = "
-        match a: alias {
-            parent import {
-                parent module {
-                    contains block {
-                        contains b: delete
-                            where b.static_name = a.static_name,
-                        first contains e: expr
-                            where e.start > b.start,
-                        contains n: name
-                    }
-                }
-            }
-        } where a.static_name = n.static_name;
-        emit e;
-    ";
-    let planned = lower_r4_query(query);
+    let mut module = AutoAnchor::kind("module");
+    module.auto_edges.push(ContextEdge::direct(
+        ContextAxis::Contains,
+        r4_01_first_block_anchor(),
+    ));
+    let mut import = AutoAnchor::kind("import");
+    import
+        .auto_edges
+        .push(ContextEdge::direct(ContextAxis::Parent, module));
+    let mut alias = r2_fixtures::named_node("alias", "a");
+    alias.auto_tests.push(NodeTest::Text("x".into()));
+    alias
+        .auto_edges
+        .push(ContextEdge::direct(ContextAxis::Parent, import));
+    let mut clause = QueryClause::matching(alias);
+    clause.conditions.push(FactCondition::eq(
+        FactExpr::fact("a", SyntaxProperty::StaticName),
+        FactExpr::fact("n", SyntaxProperty::StaticName),
+    ));
+    let spec = QuerySpec::of(RuleArm::Emit {
+        clause,
+        primary: "e".into(),
+        extent: EmitExtent::Primary,
+        suppression: SuppressionPolicy::None,
+    });
+    let planned = lower_r4_spec(&spec);
     let block_edge = &planned.first.root.edges[0].target.edges[0].target.edges[0];
     assert_eq!(
         block_edge.key,
@@ -202,23 +248,55 @@ fn r4_01_transitive_skipped_producer_chain_binding_sibling_is_rejected_by_vm_ana
     // `e` (which binds the KeyedNested sibling `n`) is keyed on `b`, `e` would ALSO be skipped
     // during CollectKeys and lose `n`!
     // Planner MUST NOT key `e` on skipped `b`, and vm_analysis MUST reject forced `CyclicEdgeKey`.
-    let query = "
-        match a: alias {
-            parent import {
-                parent module {
-                    contains block {
-                        contains b: delete
-                            where b.static_name = a.static_name,
-                        contains e: expr {
-                            contains n: name
-                        } where e.static_name = b.static_name
-                    }
-                }
-            }
-        } where a.static_name = n.static_name;
-        emit e;
-    ";
-    let planned = lower_r4_query(query);
+    let mut del = r2_fixtures::named_node("delete", "b");
+    del.auto_tests.push(NodeTest::Join {
+        other: "a".into(),
+        other_prop: FactProperty::Fact(SyntaxProperty::StaticName),
+        self_prop: FactProperty::Fact(SyntaxProperty::StaticName),
+        comparison: OrderComparison::Equal,
+    });
+    let mut expr = r2_fixtures::named_node("expr", "e");
+    expr.auto_tests.push(NodeTest::Join {
+        other: "b".into(),
+        other_prop: FactProperty::Fact(SyntaxProperty::StaticName),
+        self_prop: FactProperty::Fact(SyntaxProperty::StaticName),
+        comparison: OrderComparison::Equal,
+    });
+    expr.auto_edges.push(ContextEdge::direct(
+        ContextAxis::Child,
+        r2_fixtures::named_node("name", "n"),
+    ));
+    let mut block = AutoAnchor::kind("block");
+    block
+        .auto_edges
+        .push(ContextEdge::direct(ContextAxis::Contains, del));
+    block
+        .auto_edges
+        .push(ContextEdge::direct(ContextAxis::Contains, expr));
+    let mut module = AutoAnchor::kind("module");
+    module
+        .auto_edges
+        .push(ContextEdge::direct(ContextAxis::Contains, block));
+    let mut import = AutoAnchor::kind("import");
+    import
+        .auto_edges
+        .push(ContextEdge::direct(ContextAxis::Parent, module));
+    let mut alias = r2_fixtures::named_node("alias", "a");
+    alias
+        .auto_edges
+        .push(ContextEdge::direct(ContextAxis::Parent, import));
+    let mut clause = QueryClause::matching(alias);
+    clause.conditions.push(FactCondition::eq(
+        FactExpr::fact("a", SyntaxProperty::StaticName),
+        FactExpr::fact("n", SyntaxProperty::StaticName),
+    ));
+    let spec = QuerySpec::of(RuleArm::Emit {
+        clause,
+        primary: "e".into(),
+        extent: EmitExtent::Primary,
+        suppression: SuppressionPolicy::None,
+    });
+    let planned = lower_r4_spec(&spec);
     let block_edge = &planned.first.root.edges[0].target.edges[0].target.edges[0];
     assert!(
         matches!(block_edge.key, EdgeKey::Equal { .. }),
@@ -277,19 +355,54 @@ fn r4_01_parent_before_start_with_nested_text_needle_after_anchor_matches()
     // Parent `e.start < a.start` combined with nested `n.text = a.text` occurring AFTER `a.start`
     // inside `e`! The dynamic needle pre-filter MUST classify this as `DynNeedleTarget::Nested`
     // and NOT clamp the search upper bound to `a.start + needle_len`!
-    let query = "
-        match a: alias {
-            parent import {
-                parent module {
-                    contains e: block {
-                        contains n: name where n.text = a.text
-                    } where e.start < a.start
-                }
-            }
-        };
-        emit e;
-    ";
-    let mut plan = lower_r4_query(query);
+    let build_before_start_spec = |inline_text_join: bool| {
+        let mut name = r2_fixtures::named_node("name", "n");
+        if inline_text_join {
+            name.auto_tests.push(NodeTest::Join {
+                other: "a".into(),
+                other_prop: FactProperty::Text,
+                self_prop: FactProperty::Text,
+                comparison: OrderComparison::Equal,
+            });
+        }
+        let mut block = r2_fixtures::named_node("block", "e");
+        block.auto_tests.push(NodeTest::Join {
+            other: "a".into(),
+            other_prop: FactProperty::Start,
+            self_prop: FactProperty::Start,
+            comparison: OrderComparison::Less,
+        });
+        block
+            .auto_edges
+            .push(ContextEdge::direct(ContextAxis::Contains, name));
+        let mut module = AutoAnchor::kind("module");
+        module
+            .auto_edges
+            .push(ContextEdge::direct(ContextAxis::Contains, block));
+        let mut import = AutoAnchor::kind("import");
+        import
+            .auto_edges
+            .push(ContextEdge::direct(ContextAxis::Parent, module));
+        let mut alias = r2_fixtures::named_node("alias", "a");
+        alias.auto_tests.push(NodeTest::Text("foo".into()));
+        alias
+            .auto_edges
+            .push(ContextEdge::direct(ContextAxis::Parent, import));
+        let mut clause = QueryClause::matching(alias);
+        if !inline_text_join {
+            clause.conditions.push(FactCondition::eq(
+                FactExpr::text_of("n"),
+                FactExpr::text_of("a"),
+            ));
+        }
+        QuerySpec::of(RuleArm::Emit {
+            clause,
+            primary: "e".into(),
+            extent: EmitExtent::Primary,
+            suppression: SuppressionPolicy::None,
+        })
+    };
+    let mut plan = lower_r4_spec(&build_before_start_spec(true));
     // Keep `contains e: block` unkeyed with inline `n.text = a.text` so `DescAxisData::dyn_needle`
     // is actively compiled and exercised on the unkeyed descendant fast path!
     let e_edge = &mut plan.first.root.edges[0].target.edges[0].target.edges[0];
@@ -347,19 +460,7 @@ fn r4_01_parent_before_start_with_nested_text_needle_after_anchor_matches()
         static_names: vec![None, None, Some("foo"), None, Some("foo")],
     };
 
-    let oracle_query = "
-        match a: alias {
-            parent import {
-                parent module {
-                    contains e: block {
-                        contains n: name
-                    } where e.start < a.start
-                }
-            }
-        } where n.text = a.text;
-        emit e;
-    ";
-    let oracle_plan = lower_r4_query(oracle_query);
+    let oracle_plan = lower_r4_spec(&build_before_start_spec(false));
 
     let hits = kd_fixtures::run_plan(&provider, src, plan)?;
     let oracle_hits = kd_fixtures::run_plan(&provider, src, oracle_plan)?;
@@ -374,16 +475,39 @@ fn r4_01_parent_before_start_with_nested_text_needle_after_anchor_matches()
 
 #[test]
 fn r3_01_outer_dynamic_text_needle_does_not_prune_collect_keys() -> Result<(), DirectTestError> {
-    let dyn_needle_query = "
-        match s: module {
-            contains imp: import { names: a: alias },
-            contains block {
-                contains n: name where n.text = a.text
-            }
-        } where a.static_name = n.static_name;
-        emit a;
-    ";
-    let keyed_needle = r2_fixtures::lower_r3_query(dyn_needle_query);
+    let mut imp = r2_fixtures::named_node("import", "imp");
+    imp.auto_edges.push(ContextEdge::direct(
+        ContextAxis::Field("names".into()),
+        r2_fixtures::named_node("alias", "a"),
+    ));
+    let mut name = r2_fixtures::named_node("name", "n");
+    name.auto_tests.push(NodeTest::Join {
+        other: "a".into(),
+        other_prop: FactProperty::Text,
+        self_prop: FactProperty::Text,
+        comparison: OrderComparison::Equal,
+    });
+    let mut block = AutoAnchor::kind("block");
+    block
+        .auto_edges
+        .push(ContextEdge::direct(ContextAxis::Contains, name));
+    let mut root = r2_fixtures::named_node("module", "s");
+    root.auto_edges
+        .push(ContextEdge::direct(ContextAxis::Contains, imp));
+    root.auto_edges
+        .push(ContextEdge::direct(ContextAxis::Contains, block));
+    let mut clause = QueryClause::matching(root);
+    clause.conditions.push(FactCondition::eq(
+        FactExpr::fact("a", SyntaxProperty::StaticName),
+        FactExpr::fact("n", SyntaxProperty::StaticName),
+    ));
+    let dyn_needle_spec = QuerySpec::of(RuleArm::Emit {
+        clause,
+        primary: "a".into(),
+        extent: EmitExtent::Primary,
+        suppression: SuppressionPolicy::None,
+    });
+    let keyed_needle = r2_fixtures::lower_r3_spec(&dyn_needle_spec);
     assert!(
         matches!(keyed_needle.first.root.edges[1].key, EdgeKey::Equal { .. }),
         "outer dynamic text needle under `exists` remains cacheable once ignored during CollectKeys"

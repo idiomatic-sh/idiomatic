@@ -5,9 +5,7 @@ use crate::direct_match::concepts::compiler_shape::types::{
     ClauseU16, CompilerByte, CostBucket, KindCodeKey, RarityScore, WordSlice,
 };
 use crate::direct_match::concepts::program_ir::schema::{ClauseScopedGuards, CompiledShape};
-use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Count, FieldCode, Flag, KindBits, SyntaxProperty};
-use ryo_relations::description::types::{BindingTargetSource, MultiValuedFields};
 
 /// Bitmask tracking which dispatch-trie split dimensions have been used.
 #[repr(transparent)]
@@ -639,14 +637,6 @@ pub(crate) struct OwnedBuildCtx {
     pub(crate) root_used_fields_len: SmallListLen,
     /// Bytes already split via `HasByte` along this path.
     pub(crate) used_bytes: UsedByteList,
-    /// Exclusive upper bound on grammar kind codes.
-    pub(crate) max_kind: Count,
-    /// Mask of node-only grammar kinds.
-    pub(crate) node_kinds: KindMask,
-    /// Provider multi-valued field contract.
-    pub(crate) multi_valued_fields: MultiValuedFields,
-    /// Provider binding-target source representation.
-    pub(crate) binding_target_source: BindingTargetSource,
     /// Raised while inside any repeated/multi-valued field descent path from root.
     pub(crate) in_multi_field: Flag,
     /// Raised once traversal passed a multi-branch `ChildKind` split.

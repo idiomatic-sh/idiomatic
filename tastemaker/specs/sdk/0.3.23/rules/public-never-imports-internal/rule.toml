@@ -1,0 +1,89 @@
+description = "The SDK's public zone (`src/public.rs`, `src/public/**`) must never import, reference, or declare `internal`, and `src/lib.rs` must never publicly expose `internal`."
+why = "A 2-zone SDK keeps a strict one-way dependency boundary: `src/internal/**` implements the consumer traits declared in `src/public/**`, while `src/public/**` remains pure consumer-facing contracts, vocabulary, and errors with zero compile-time knowledge of `src/internal/**`. Only `src/factory.rs` bridges the two zones, and `src/lib.rs` keeps `mod internal;` private."
+
+query = '''
+let nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let pub-zone-imports = select file, span, target from "static-import" where glob_any(file, "{src/public.rs,**/src/public.rs,src/public/**/*.rs,**/src/public/**/*.rs}") and glob_any(target, "{internal,internal::*,*::internal,*::internal::*}");
+let pub-zone-refs = select file, span, target from "reference" where glob_any(file, "{src/public.rs,**/src/public.rs,src/public/**/*.rs,**/src/public/**/*.rs}") and glob_any(target, "{internal,internal::*,*::internal,*::internal::*}");
+let pub-zone-mods-raw = select l.file as file, l.span as span, r.name as target from nodes as l join "defines" as r on l.id = r.id where l.kind = "module" and r.name = "internal" and glob_any(l.file, "{src/public.rs,**/src/public.rs,src/public/**/*.rs,**/src/public/**/*.rs}");
+
+let vis = select id from nodes where kind = "visibility";
+let inner = select id from nodes where kind = "visibility-inner";
+let restricted = select l.parent as id from "syntax-child" as l join inner as r on l.child = r.id;
+let unrestricted = antijoin(left=vis, right=restricted, left-on=["id"], right-on=["id"]);
+let pub-items = select l.parent as id from "syntax-child" as l join unrestricted as r on l.child = r.id;
+
+let lib-nodes = select id, kind, file, span from nodes where glob_any(file, "{src/lib.rs,**/src/lib.rs}");
+let lib-pub-mods-a = select l.id as id, l.file as file, l.span as span from lib-nodes as l join pub-items as r on l.id = r.id where l.kind = "module";
+let lib-pub-internal-mod = select l.file as file, l.span as span, r.name as target from lib-pub-mods-a as l join "defines" as r on l.id = r.id where r.name = "internal";
+
+let lib-pub-uses = select l.id as id from lib-nodes as l join pub-items as r on l.id = r.id where l.kind = "use";
+let import-leaves = select occurrence as id, file, span, target from "static-import";
+let lib-pub-use-leaves = axis(from=lib-pub-uses, relation="syntax-child", direction=descendant, domain=import-leaves);
+let lib-pub-internal-use = select r.file as file, r.span as span, r.target as target from lib-pub-use-leaves as l join import-leaves as r on l.related = r.id where glob_any(r.target, "{internal,internal::*,*::internal,*::internal::*}");
+
+let u1 = union(left=pub-zone-imports, right=pub-zone-refs);
+let u2 = union(left=u1, right=pub-zone-mods-raw);
+let u3 = union(left=u2, right=lib-pub-internal-mod);
+let findings = union(left=u3, right=lib-pub-internal-use);
+emit findings subject "file" key("span", "target");
+'''
+
+[diagnostic]
+primary = "span"
+message = "Public SDK zone references forbidden internal path `{target}`"
+help = "Keep `src/public/**` strictly independent of `src/internal/**` and keep `mod internal;` private in `src/lib.rs`. Only `src/factory.rs` bridges `public` and `internal`."
+
+[given]
+include = ["src/lib.rs", "src/public.rs", "src/public/**/*.rs"]
+
+[[scenarios]]
+id = "clean-two-zone-boundary-passes"
+scenario = "A private `mod internal;` in `src/lib.rs` and an independent `src/public/**` pass cleanly."
+given.files."src/lib.rs" = '''
+pub mod factory;
+mod internal;
+mod public;
+pub use public::query;
+'''
+given.files."src/public.rs" = '''
+pub mod query;
+'''
+given.files."src/public/query.rs" = '''
+pub(crate) mod client;
+pub use client::Client;
+'''
+given.files."src/public/query/client.rs" = '''
+pub trait Client {
+    fn run(&self);
+}
+'''
+
+[[scenarios]]
+id = "public-importing-or-referencing-internal-fails"
+scenario = "Importing, referencing, or declaring `internal` from `src/public/**` or publicly exposing `internal` from `src/lib.rs` fails."
+given.files."src/lib.rs" = '''
+pub mod factory;
+pub mod internal;
+pub use internal::query;
+'''
+given.files."src/public.rs" = '''
+pub mod internal;
+'''
+given.files."src/public/query.rs" = '''
+pub use crate::internal::query::run::entry::RunEntryService;
+'''
+given.files."src/public/query/client.rs" = '''
+use crate::internal::query::run::schemas::RequestSchema;
+pub trait Client {
+    fn run(&self, req: crate::internal::query::run::schemas::RequestSchema);
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 2 },
+  { path = "src/lib.rs", line = 3 },
+  { path = "src/public.rs", line = 1 },
+  { path = "src/public/query.rs", line = 1 },
+  { path = "src/public/query/client.rs", line = 1 },
+  { path = "src/public/query/client.rs", line = 3 },
+]

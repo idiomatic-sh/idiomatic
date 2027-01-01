@@ -1,10 +1,10 @@
 //! Contract for decoded token properties and canonical binary64 formatting and exactness.
 
-use super::types::{DecodedText, FloatBits, FloatBuffer};
+use super::types::{FloatBits, FloatBuffer, Text};
 use crate::author::concepts::element_reads::types::Elements;
 use ryo_relations::cells::types::Flag;
 use ryo_relations::description::types::PropertyId;
-use ryo_table::table::types::{NameText, Position};
+use ryo_relations::table::types::{NameText, Position};
 
 /// Reads parser-decoded token values and scalar properties, and spells/checks binary64 values.
 pub trait DecodedServicePort {
@@ -12,7 +12,7 @@ pub trait DecodedServicePort {
     fn binary64_text<'b>(&self, bits: FloatBits, buffer: &'b mut FloatBuffer) -> NameText<'b>;
 
     /// Reads the primary decoded text recorded for the element at `at`.
-    fn decoded_at<'e>(&self, elements: &'e Elements, at: Position) -> DecodedText<'e>;
+    fn decoded_at<'e>(&self, elements: &'e Elements, at: Position) -> Text<'e>;
 
     /// Reports whether `bits` preserves every significant digit written in `written`.
     /// Providers strip separators, leading zeros and decimal exponents. A zero may
@@ -25,5 +25,5 @@ pub trait DecodedServicePort {
         elements: &'e Elements,
         at: Position,
         property: PropertyId,
-    ) -> DecodedText<'e>;
+    ) -> Text<'e>;
 }

@@ -45,12 +45,12 @@ use ryo_plan::pattern_plan::types::{
     MatchExtent, MatchPlan, MatchProperty, Navigation, Seal, StructuralEdge, StructuralMatch,
     StructuralTest,
 };
+use ryo_relations::description::types::WordText;
 use ryo_relations::description::types::{
     BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
-use ryo_ryoql::query_tokens::types::WordText;
 use std::cell::Cell;
 
 /// Custom test provider supporting traversal counting (R4-P0-03) and `FloatOrder` facts (R4-P0-05).

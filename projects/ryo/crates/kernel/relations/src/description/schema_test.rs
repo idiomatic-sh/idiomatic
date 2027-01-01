@@ -86,4 +86,5 @@ fn flow_operator_spellings_round_trip_and_reject_unknown() {
         FlowOperator::try_from(OptionalFlowOperatorSpelling::from("bogus")),
         Err(UnknownFlowOperator)
     );
+    assert_eq!(super::types::LanguageName::from("alpha").as_ref(), "alpha");
 }

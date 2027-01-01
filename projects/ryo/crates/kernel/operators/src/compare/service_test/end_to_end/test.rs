@@ -2,7 +2,7 @@
 
 use super::super as support;
 use super::super::super::interface::CompareServicePort as _;
-use super::super::super::schema::{CompareCell, CompareRow, ExtractedRowList, RelationSet};
+use super::super::super::schema::{EvalCell, EvalRow, ExtractedRowList, RelationSet};
 use super::super::MiniProvider;
 use crate::direct_match::concepts::{
     decision_dag, evaluator, flow_reachability, matcher, screener, token_roots,
@@ -15,12 +15,17 @@ use instrumentation::Off;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, OperatorTag};
 use ryo_language::{ByteSpan, Count, FieldCode, KindBits, Offset};
-use ryo_plan::compare_plan::factory as plan_factory;
-use ryo_plan::compare_plan::interface::ComparePlanServicePort as _;
-use ryo_plan::compare_plan::types::ParamValue;
-use ryo_plan::compare_plan::types::{CompareCellType, ParameterBindings};
-use ryo_ryoql::pattern::types::PatternLibrary;
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_plan::compare_plan::types::CompareCellType;
+use ryo_plan::query_builder::schema::{
+    AutoAnchor, CaptureBinding, ContextEdge, EmitExtent, MatchQueryStage, MultiQuerySpec,
+    QueryClause,
+};
+use ryo_plan::query_builder::schema::{
+    CompareBindingSpec, CompareClauseSpec, CompareDistinctSpec, ComparePredSpec, CompareValueExpr,
+    ExtractClauseSpec, ExtractColumnSpec,
+};
+use ryo_plan::query_builder::types::{ContextAxis, FactComparison, FactExpr, FactProperty};
+use ryo_plan::query_builder::types::{LiteralText, OrderComparison, SuppressionPolicy};
 
 fn hosted_items_and_limits_tables() -> [RelationSet; 2] {
     [
@@ -56,18 +61,18 @@ fn hosted_items_and_limits_tables() -> [RelationSet; 2] {
             vec![
                 support::row(vec![
                     support::text("too_few"),
-                    CompareCell::Number(2_i64),
-                    CompareCell::Number(5_i64),
+                    EvalCell::Number(2_i64),
+                    EvalCell::Number(5_i64),
                 ]),
                 support::row(vec![
                     support::text("ok_group"),
-                    CompareCell::Number(2_i64),
-                    CompareCell::Number(3_i64),
+                    EvalCell::Number(2_i64),
+                    EvalCell::Number(3_i64),
                 ]),
                 support::row(vec![
                     support::text("ignored"),
-                    CompareCell::Number(9_i64),
-                    CompareCell::Number(10_i64),
+                    EvalCell::Number(9_i64),
+                    EvalCell::Number(10_i64),
                 ]),
             ],
         ),
@@ -94,24 +99,75 @@ fn hosted_relation_multi_branch_bounds_and_text_transforms() {
             ],
         ),
     ];
-    let query = r#"
-        param excluded_groups: list<text>;
-        compare item in "host.items", lim in "host.limits"
-        where item.group = lim.group
-          and item.group not in $excluded_groups
-          and (count(peer in "host.items" where peer.group = lim.group) < lim."min-count"
-            or count(peer in "host.items" where peer.group = lim.group) > lim."max-count");
-        emit item.file (
-            norm = lower(strip_suffix(strip_prefix(item.key, "pre_"), "_suf")),
-            tag = concat(item.group, ":", capture(lower(item.key), "^pre_([a-z]+)"))
-        );
-    "#;
-    let mut params = ParameterBindings::empty();
-    params.0.extend([(
-        WordText::from("excluded_groups"),
-        ParamValue::TextList(vec![WordText::from("ignored")]),
-    )]);
-    let plan = support::plan_compare(query, &schemas, &params);
+    let peer_group_eq = || {
+        ComparePredSpec::eq(
+            CompareValueExpr::col("peer", "group"),
+            CompareValueExpr::col("lim", "group"),
+        )
+    };
+    let mut clause = CompareClauseSpec::clause(
+        vec![
+            CompareBindingSpec::bind("item", "host.items"),
+            CompareBindingSpec::bind("lim", "host.limits"),
+        ],
+        ComparePredSpec::conjunction(
+            ComparePredSpec::conjunction(
+                ComparePredSpec::eq(
+                    CompareValueExpr::col("item", "group"),
+                    CompareValueExpr::col("lim", "group"),
+                ),
+                support::cmp_pred(
+                    CompareValueExpr::col("item", "group"),
+                    FactComparison::NotIn,
+                    CompareValueExpr::TextSet(vec![LiteralText::from("ignored")]),
+                ),
+            ),
+            ComparePredSpec::disjunction(
+                ComparePredSpec::count(
+                    CompareBindingSpec::bind("peer", "host.items"),
+                    CompareDistinctSpec::AllRows,
+                    peer_group_eq(),
+                    OrderComparison::Less,
+                    CompareValueExpr::col("lim", "min-count"),
+                ),
+                ComparePredSpec::count(
+                    CompareBindingSpec::bind("peer", "host.items"),
+                    CompareDistinctSpec::AllRows,
+                    peer_group_eq(),
+                    OrderComparison::Greater,
+                    CompareValueExpr::col("lim", "max-count"),
+                ),
+            ),
+        ),
+        "item",
+        "file",
+    );
+    clause.compare_fields.push(support::emit_field(
+        "norm",
+        CompareValueExpr::Lower(Box::new(CompareValueExpr::StripSuffix(
+            Box::new(CompareValueExpr::StripPrefix(
+                Box::new(CompareValueExpr::col("item", "key")),
+                "pre_".into(),
+            )),
+            "_suf".into(),
+        ))),
+    ));
+    clause.compare_fields.push(support::emit_field(
+        "tag",
+        CompareValueExpr::Concat(
+            Box::new(CompareValueExpr::Concat(
+                Box::new(CompareValueExpr::col("item", "group")),
+                Box::new(CompareValueExpr::text(":")),
+            )),
+            Box::new(CompareValueExpr::Capture(
+                Box::new(CompareValueExpr::Lower(Box::new(CompareValueExpr::col(
+                    "item", "key",
+                )))),
+                "^pre_([a-z]+)".into(),
+            )),
+        ),
+    ));
+    let plan = support::plan_compare(clause, &schemas);
     let svc = support::make_compare_service();
     let prog = svc
         .compile(&[plan])
@@ -200,37 +256,66 @@ fn fn_provider(src: &str) -> MiniProvider {
 
 #[test]
 fn end_to_end_stage_one_extract_rows_feeds_stage_two_compare() {
-    let query = "
-        match fn_node: fn_def { name: nm: ident, body: bd: block };
-        extract funcs (file = fn_node.file, name = nm.text, body = bd.text, loc = fn_node.span);
-        compare left in funcs, right in funcs
-        where left.body = right.body and left.file < right.file;
-        emit left.loc (dup_in = right.file, dup_fn = right.name);
-    ";
-    let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
-    let planner = plan_factory::new(
-        parser,
-        ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(
-            ryo_plan::pattern_lower::factory::new(
-                ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-                Off,
+    let mut nm = AutoAnchor::kind("ident");
+    nm.auto_bind = CaptureBinding::Named("nm".into());
+    let mut bd = AutoAnchor::kind("block");
+    bd.auto_bind = CaptureBinding::Named("bd".into());
+    let mut fn_node = AutoAnchor::kind("fn_def");
+    fn_node.auto_bind = CaptureBinding::Named("fn_node".into());
+    fn_node
+        .auto_edges
+        .push(ContextEdge::direct(ContextAxis::Field("name".into()), nm));
+    fn_node
+        .auto_edges
+        .push(ContextEdge::direct(ContextAxis::Field("body".into()), bd));
+    let extract = ExtractClauseSpec {
+        clause: QueryClause::matching(fn_node),
+        primary: CaptureBinding::Anonymous,
+        extent: EmitExtent::Primary,
+        relation: "funcs".into(),
+        columns: vec![
+            ExtractColumnSpec::scalar("file", FactExpr::read("fn_node", FactProperty::File)),
+            ExtractColumnSpec::scalar("name", FactExpr::text_of("nm")),
+            ExtractColumnSpec::scalar("body", FactExpr::text_of("bd")),
+            ExtractColumnSpec::span("loc", "fn_node"),
+        ],
+        suppression: SuppressionPolicy::None,
+    };
+    let mut compare = CompareClauseSpec::clause(
+        vec![
+            CompareBindingSpec::bind("left", "funcs"),
+            CompareBindingSpec::bind("right", "funcs"),
+        ],
+        ComparePredSpec::conjunction(
+            ComparePredSpec::eq(
+                CompareValueExpr::col("left", "body"),
+                CompareValueExpr::col("right", "body"),
             ),
-            Off,
+            support::cmp_pred(
+                CompareValueExpr::col("left", "file"),
+                FactComparison::Less,
+                CompareValueExpr::col("right", "file"),
+            ),
         ),
-        Off,
+        "left",
+        "loc",
     );
-    let vocab = support::sample_vocab();
-    let qplan = planner
-        .plan_query_with_capabilities(
-            query.into(),
-            &vocab,
-            Count(4_usize),
-            &[],
-            &ParameterBindings::empty(),
-            support::test_caps(),
-        )
-        .expect("plan end-to-end query");
+    compare.compare_fields.push(support::emit_field(
+        "dup_in",
+        CompareValueExpr::col("right", "file"),
+    ));
+    compare.compare_fields.push(support::emit_field(
+        "dup_fn",
+        CompareValueExpr::col("right", "name"),
+    ));
+    let qplan = support::plan_query(
+        &MultiQuerySpec {
+            match_query: MatchQueryStage::Absent,
+            extracts: vec![extract],
+            compares: vec![compare],
+        },
+        &[],
+    );
 
     let cmp_svc = support::make_compare_service();
     let extract_prog = cmp_svc
@@ -307,12 +392,27 @@ fn directed_cycles_handle_small_cycles_dags_and_thousand_node_chains() {
             ("dst", CompareCellType::Text),
         ],
     )];
-    let query = "
-        compare edge in edges
-        where cyclic(edges, src, dst, edge.src, edge.dst);
-        emit edge.file (from = edge.src, to = edge.dst);
-    ";
-    let plan = support::plan_compare(query, &schemas, &ParameterBindings::empty());
+    let mut clause = CompareClauseSpec::clause(
+        vec![CompareBindingSpec::bind("edge", "edges")],
+        ComparePredSpec::Cyclic {
+            edge_relation: "edges".into(),
+            src_column: "src".into(),
+            dst_column: "dst".into(),
+            from_expr: CompareValueExpr::col("edge", "src"),
+            to_expr: CompareValueExpr::col("edge", "dst"),
+        },
+        "edge",
+        "file",
+    );
+    clause.compare_fields.push(support::emit_field(
+        "from",
+        CompareValueExpr::col("edge", "src"),
+    ));
+    clause.compare_fields.push(support::emit_field(
+        "to",
+        CompareValueExpr::col("edge", "dst"),
+    ));
+    let plan = support::plan_compare(clause, &schemas);
     let svc = support::make_compare_service();
     let prog = svc.compile(&[plan]).expect("compile cyclic rule");
 
@@ -372,7 +472,7 @@ fn directed_cycles_handle_small_cycles_dags_and_thousand_node_chains() {
         vec!["src/a", "src/b", "src/c", "src/d", "src/e", "src/s"]
     );
 
-    let chain_rows: Vec<CompareRow> = (0_usize..1000_usize)
+    let chain_rows: Vec<EvalRow> = (0_usize..1000_usize)
         .map(|idx| {
             let from = format!("n{idx}");
             let to = format!("n{}", idx + 1_usize);
@@ -411,4 +511,143 @@ fn directed_cycles_handle_small_cycles_dags_and_thousand_node_chains() {
         .expect("execute 1001-node ring")
         .0;
     assert_eq!(ring_hits.len(), 1001_usize);
+}
+
+#[test]
+fn directed_reachable_count_handles_chains_diamonds_cycles_self_loops_and_thresholds() {
+    let schemas = [support::rel_schema(
+        "edges",
+        &[
+            ("file", CompareCellType::File),
+            ("src", CompareCellType::Text),
+            ("dst", CompareCellType::Text),
+        ],
+    )];
+    let build_prog = |comparison: OrderComparison, threshold: i64| {
+        let mut clause = CompareClauseSpec::clause(
+            vec![CompareBindingSpec::bind("edge", "edges")],
+            ComparePredSpec::ReachableCount {
+                edge_relation: "edges".into(),
+                src_column: "src".into(),
+                dst_column: "dst".into(),
+                from_expr: CompareValueExpr::col("edge", "src"),
+                comparison,
+                rhs: CompareValueExpr::Number(threshold.into()),
+            },
+            "edge",
+            "file",
+        );
+        clause.compare_fields.push(support::emit_field(
+            "from",
+            CompareValueExpr::col("edge", "src"),
+        ));
+        let plan = support::plan_compare(clause, &schemas);
+        support::make_compare_service()
+            .compile(&[plan])
+            .expect("compile reachable_count rule")
+    };
+    let svc = support::make_compare_service();
+
+    // Diamond: d0 -> d1, d0 -> d2, d1 -> d3, d2 -> d3 (d0 reaches {d1, d2, d3} = 3; d1, d2 reach 1)
+    // Cycle:   c0 -> c1 -> c0                         (c0, c1 reach {c0, c1} = 2)
+    // Self:    s0 -> s0                               (s0 reaches {s0} = 1)
+    // Chain:   a0 -> a1 -> a2 -> a3 -> a4             (a0=4, a1=3, a2=2, a3=1)
+    let graph_table = support::table(
+        "edges",
+        &["file", "src", "dst"],
+        vec![
+            support::row(vec![
+                support::file_cell("f/d0a"),
+                support::text("d0"),
+                support::text("d1"),
+            ]),
+            support::row(vec![
+                support::file_cell("f/d0b"),
+                support::text("d0"),
+                support::text("d2"),
+            ]),
+            support::row(vec![
+                support::file_cell("f/d1"),
+                support::text("d1"),
+                support::text("d3"),
+            ]),
+            support::row(vec![
+                support::file_cell("f/d2"),
+                support::text("d2"),
+                support::text("d3"),
+            ]),
+            support::row(vec![
+                support::file_cell("f/c0"),
+                support::text("c0"),
+                support::text("c1"),
+            ]),
+            support::row(vec![
+                support::file_cell("f/c1"),
+                support::text("c1"),
+                support::text("c0"),
+            ]),
+            support::row(vec![
+                support::file_cell("f/s0"),
+                support::text("s0"),
+                support::text("s0"),
+            ]),
+            support::row(vec![
+                support::file_cell("f/a0"),
+                support::text("a0"),
+                support::text("a1"),
+            ]),
+            support::row(vec![
+                support::file_cell("f/a1"),
+                support::text("a1"),
+                support::text("a2"),
+            ]),
+            support::row(vec![
+                support::file_cell("f/a2"),
+                support::text("a2"),
+                support::text("a3"),
+            ]),
+            support::row(vec![
+                support::file_cell("f/a3"),
+                support::text("a3"),
+                support::text("a4"),
+            ]),
+        ],
+    );
+
+    let gt2 = svc
+        .execute(
+            &build_prog(OrderComparison::Greater, 2_i64),
+            std::slice::from_ref(&graph_table),
+        )
+        .expect("execute reachable > 2")
+        .0;
+    let gt2_files: Vec<&str> = gt2.iter().map(|hit| hit.file.as_ref()).collect();
+    assert_eq!(gt2_files, vec!["f/a0", "f/a1", "f/d0a", "f/d0b"]);
+
+    let eq2 = svc
+        .execute(
+            &build_prog(OrderComparison::Equal, 2_i64),
+            std::slice::from_ref(&graph_table),
+        )
+        .expect("execute reachable == 2")
+        .0;
+    let eq2_files: Vec<&str> = eq2.iter().map(|hit| hit.file.as_ref()).collect();
+    assert_eq!(eq2_files, vec!["f/a2", "f/c0", "f/c1"]);
+
+    let eq1 = svc
+        .execute(
+            &build_prog(OrderComparison::Equal, 1_i64),
+            std::slice::from_ref(&graph_table),
+        )
+        .expect("execute reachable == 1")
+        .0;
+    let eq1_files: Vec<&str> = eq1.iter().map(|hit| hit.file.as_ref()).collect();
+    assert_eq!(eq1_files, vec!["f/a3", "f/d1", "f/d2", "f/s0"]);
+
+    let ge4 = svc
+        .execute(&build_prog(OrderComparison::AtLeast, 4_i64), &[graph_table])
+        .expect("execute reachable >= 4")
+        .0;
+    let ge4_files: Vec<&str> = ge4.iter().map(|hit| hit.file.as_ref()).collect();
+    assert_eq!(ge4_files, vec!["f/a0"]);
 }

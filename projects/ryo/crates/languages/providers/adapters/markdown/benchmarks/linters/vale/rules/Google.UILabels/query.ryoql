@@ -1,3 +1,0 @@
-match f: file
-    where f.capture = "(\b(?:[Cc]lick|[Tt]ap|[Pp]ress|[Ss]elect) the (?:\*\*[^*\n]+\*\*|\x22[^\x22\n]+\x22) button|\*\*[^*\n]+?\s?(?:\.\.\.|…)\*\*)";
-emit f suppress comments("Google.UILabels") from "markdown/vale/directives";

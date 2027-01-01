@@ -1,0 +1,38 @@
+description = "Discover domain crates under the kernel."
+why = "Kernel packages inherit the same service and replay obligations."
+
+specs = [
+  { spec = "idiomatic.arch/domain-crate@0.4.54", params = { surface = "domain" }, include = ["{package}"], exclude = ["relations"], description = "Every direct kernel package owns its domain." },
+  { spec = "idiomatic.ryo.kernel/relations-crate@0.1.1", include = ["relations"], description = "The relations catalog crate owns typed relation declarations, primitive spans, and vocabularies." },
+]
+
+[given]
+at = "kernel"
+files."kernel/first/src/lib.rs" = "pub mod factory;"
+files."kernel/relations/src/lib.rs" = "pub mod factory;"
+
+[[scenarios]]
+id = "new-siblings"
+scenario = "A second domain crate inherits the same crate checks without a new manifest entry."
+given.files."kernel/second/src/lib.rs" = "pub mod factory;"
+then.only = ["idiomatic.arch/rust-crate/cargo-package#count"]
+then.findings = [
+  { rule = "idiomatic.arch/rust-crate/cargo-package#count", path = "kernel/first" },
+  { rule = "idiomatic.arch/rust-crate/cargo-package#count", path = "kernel/relations" },
+  { rule = "idiomatic.arch/rust-crate/cargo-package#count", path = "kernel/second" },
+]
+
+[[scenarios]]
+id = "group-has-no-source"
+scenario = "A kernel directory cannot hide implementation code outside the registered crates."
+given.files."kernel/other.rs" = 'pub fn stray() {}'
+then.only = ["idiomatic.ryo.kernel/kernel#closed"]
+then.findings = [
+  { rule = "idiomatic.ryo.kernel/kernel#closed", path = "kernel/other.rs" },
+]
+
+[[scenarios]]
+id = "only-role-directories"
+scenario = "Domain siblings all have owners."
+then.only = ["idiomatic.ryo.kernel/kernel#closed"]
+then.findings = []

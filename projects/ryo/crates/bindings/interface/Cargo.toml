@@ -1,0 +1,42 @@
+[package]
+name = "idiomatic-sh-ryo-bindings"
+description = "Host-language binding interface and request validation contract for Ryo query scripts."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+autotests = false
+autobenches = false
+keywords = ["bindings", "query", "sdk", "ryo"]
+categories = ["development-tools"]
+
+[lib]
+name = "ryo_bindings"
+
+[dependencies]
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.1" }
+ryo = { package = "idiomatic-sh-ryo-sdk", path = "../../sdk", version = "0.5.0" }
+thiserror.workspace = true
+
+[dev-dependencies]
+dhat.workspace = true
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../tools/perf/runners/replay" }
+
+[[test]]
+name = "contracts"
+path = "tests/contracts.rs"
+
+[[test]]
+name = "allocations"
+path = "tests/allocations.rs"
+harness = false
+
+[[bench]]
+name = "performance"
+path = "benches/performance.rs"
+harness = false
+
+[lints]
+workspace = true

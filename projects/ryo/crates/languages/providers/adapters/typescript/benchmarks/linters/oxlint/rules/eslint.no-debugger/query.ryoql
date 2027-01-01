@@ -1,2 +1,0 @@
-match n: "debugger-statement";
-emit n suppress comments("no-debugger") from "typescript/oxlint/eslint-directives";

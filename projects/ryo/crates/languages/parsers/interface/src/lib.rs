@@ -1,38 +1,17 @@
-//! Standalone, zero-dependency flat preorder parser contract, structural validator,
-//! strictly iterative O(1)-stack walker, and reusable invariant harness for Ryo parsers.
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+#![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
 
-pub use crate::contract::connections::check_parser_invariants;
-pub use crate::contract::constants::{
-    DEEP_NESTING_DEPTH, SHALLOW_NESTING_DEPTH, STACK_PROBE_BYTES,
-};
-pub use crate::contract::errors::ContractError;
-pub use crate::contract::types::{
-    ContractVerifier, ParserContractSamples, ProbeNestingDepth, StackByteBudget,
-};
-pub use crate::draft::types::{
-    ArenaDraftNode, DraftAttachState, DraftEmitted, DraftFlattenStep, DraftTreeArena,
-};
-pub use crate::parser::interface::{ParserServicePort, ParserSessionServicePort};
-pub use crate::tree::constants::{
-    checked_node_index, checked_offset, node_index_to_usize, offset_to_usize,
-};
-pub use crate::tree::errors::{ParseError, TreeInvariantError};
-pub use crate::tree::schema::{
-    DEFAULT_WALK_STACK_CAPACITY, GENTLE_GROWTH_DIVISOR, GENTLE_GROWTH_THRESHOLD, NO_NODE,
-    NodeIndex, SourceOffset,
-};
-pub use crate::tree::types::{
-    BufferCapacity, FlatNode, FlatTree, FlatTreeBuilder, LeafClass, NodeCount, OpenNodeHandle,
-    ParsedTree, ParserSource, SiblingLink, SiblingPosition, SiblingPresence, SourceSpan,
-    ValidatedFlatTree,
-};
-pub use crate::tree::validation::{validate_flat_tree, validate_monotonic_spans};
-pub use crate::walk::errors::FlatWalkError;
-pub use crate::walk::interface::FlatVisitorServicePort;
-pub use crate::walk::types::{FlatPreorderWalk, WalkControl, WalkInterest};
+pub use instrumentation::Instruments;
 
-pub mod contract;
+/// Reusable O(1)-stack linked draft AST arena and iterative preorder flattener.
 pub mod draft;
+/// Public crate factory constructing the top-level parser contract verification service.
+pub mod factory;
+/// Standalone flat-preorder parser service and session port contracts.
 pub mod parser;
+/// Compact flat preorder AST representation, read views, checked builder, and structural validation.
 pub mod tree;
+/// Reusable parser contract verification harness and measured invariant service.
+pub mod verification;
+/// Strictly iterative O(1)-call-stack preorder traversal over flat preorder trees.
 pub mod walk;

@@ -1,2 +1,0 @@
-match f: file where f.text starts_with "﻿";
-emit f;

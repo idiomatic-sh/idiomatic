@@ -1,14 +1,21 @@
-//! Compact flat preorder AST node representation, checked builder, and structural validation.
+//! Compact flat preorder AST node representation, read views, checked builder, and structural validation.
 
-pub mod builder;
-pub mod constants;
+mod constants;
 pub mod errors;
+pub mod factory;
+pub mod interface;
 pub mod schema;
-pub mod service;
+mod service;
 pub mod types;
-pub mod validation;
+pub mod view;
 
+#[cfg(test)]
+mod errors_test;
+#[cfg(test)]
+mod schema_test;
+#[cfg(test)]
+mod service_test;
 #[cfg(test)]
 mod types_test;
 #[cfg(test)]
-mod validation_test;
+mod view_test;

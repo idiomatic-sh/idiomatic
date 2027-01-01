@@ -30,10 +30,8 @@ use crate::direct_match::concepts::vm_ir::schema::{
 use crate::direct_match::concepts::vm_ops::schema::VmProgram;
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::{CompiledClause, RuleOrdinal, ScopedAncestorGuard};
-use rustc_hash::FxHashMap;
-use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, SEMANTIC_SUMMARY_EMPTY, TokenSelection,
-};
+use rustc_hash::{FxBuildHasher, FxHashMap};
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SEMANTIC_SUMMARY_EMPTY};
 use ryo_language::{Count, Flag, KindBits};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, EdgeKey, EdgePath, LineSpatialFilter, MatchElement, MatchExtent, Navigation, Seal,
@@ -46,7 +44,7 @@ use std::{iter, mem};
 pub(super) fn new_catalog() -> ScopedGuardCatalog {
     ScopedGuardCatalog {
         guards: Vec::new(),
-        dedup: FxHashMap::default(),
+        dedup: FxHashMap::with_hasher(FxBuildHasher),
     }
 }
 
@@ -209,8 +207,11 @@ const fn is_positive_direct_child(edge: &CompiledEdge) -> Flag {
 
 /// Single-pass read-only DFS worklist computing closed-guard verdicts for every candidate `Ancestor` edge.
 fn scan_closed_ancestor_candidates(root: &CompiledShape) -> Vec<Flag> {
-    let mut closed_candidates: Vec<Flag> = Vec::with_capacity(8);
-    let mut stack: Vec<GuardScanStep<'_>> = Vec::with_capacity(16);
+    if root.edges.is_empty() {
+        return Vec::new();
+    }
+    let mut closed_candidates: Vec<Flag> = Vec::with_capacity(root.edges.len().min(4));
+    let mut stack: Vec<GuardScanStep<'_>> = Vec::with_capacity(8);
     stack.push(GuardScanStep::Shape {
         shape: root,
         depth: Count(0),
@@ -380,6 +381,9 @@ pub(super) fn hoist_shape_edges(
     chain_mask: KindMask,
     state: &mut GuardHoistState<'_>,
 ) -> Result<Box<[CompiledEdge]>, DirectCompileError> {
+    if old_edges.is_empty() || state.next_cand.0 >= state.closed_candidates.len() {
+        return Ok(old_edges);
+    }
     const RETAIN_EDGES_CAP: usize = 32;
     state.kept_edges.clear();
     if state.kept_edges.capacity() > RETAIN_EDGES_CAP {
@@ -398,7 +402,6 @@ pub(super) fn hoist_shape_edges(
             let empty_shape = CompiledShape {
                 element: MatchElement::Node,
                 kinds: Box::new([]),
-                kind_mask: TokenSelection::All,
                 tags: Box::new([]),
                 op_spellings: OpSpellingFilter::Any,
                 exclude_op_spellings: Box::new([]),
@@ -463,13 +466,19 @@ pub(super) fn hoist_closed_ancestor_guards(
         needs_ancestors: Flag::Lowered,
         hoisted_positive_targets: Vec::new(),
     };
-    if root.element != MatchElement::Node {
+    if root.element != MatchElement::Node || root.edges.is_empty() {
         return Ok(HoistedShape {
             root,
             outcome: empty_outcome,
         });
     }
     let closed_candidates = scan_closed_ancestor_candidates(&root);
+    if !closed_candidates.contains(&Flag::Raised) {
+        return Ok(HoistedShape {
+            root,
+            outcome: empty_outcome,
+        });
+    }
     let mut state = GuardHoistState {
         catalog,
         node_kinds,

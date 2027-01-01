@@ -18,8 +18,8 @@ use crate::direct_match::concepts::vm_ir::schema::{ClauseFastGate, ClauseId, Com
 #[cfg(test)]
 use crate::direct_match::concepts::vm_search::schema::{
     BoundedRegexPattern, BoundedRegexPatterns, ByteNeedles, CompiledAsciiCiMultiNeedle,
-    CompiledByteFinder, CompiledByteRegex, CompiledByteRegexSet, CompiledMultiNeedle, RegexPattern,
-    SearchBuildError, SingleNeedleBytes,
+    CompiledByteFinder, CompiledByteRegex, CompiledByteRegexSet, CompiledMultiNeedle,
+    SearchBuildError, SingleNeedleBytes, UnboundedRegexPattern,
 };
 #[cfg(test)]
 use crate::direct_match::concepts::vm_trie::schema::{ClauseSet, TrieNode};
@@ -31,7 +31,7 @@ use instrumentation::{Instruments, PointName};
 use ryo_language::GrammarClosure;
 use ryo_plan::pattern_plan::types::MatchPlan;
 use ryo_relations::description::types::ProviderCapabilities;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 mod classify;
 mod clause;
@@ -135,7 +135,7 @@ impl<I: Instruments> CompilerServicePort for CompilerService<I> {
 
 #[cfg(test)]
 pub(super) fn build_byte_regex_for_test(
-    input: RegexPattern<'_>,
+    input: UnboundedRegexPattern<'_>,
 ) -> Result<CompiledByteRegex, SearchBuildError> {
     search_build::build_byte_regex(input)
 }

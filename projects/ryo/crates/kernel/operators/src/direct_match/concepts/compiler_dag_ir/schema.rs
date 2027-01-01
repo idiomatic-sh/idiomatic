@@ -115,8 +115,6 @@ pub(crate) struct DagFieldEdge {
     pub(crate) row_independent: Flag,
     /// Original `order_guard` flag.
     pub(crate) order_guard: KeyOrderGuard,
-    /// Original `skip_descend_mask`.
-    pub(crate) skip_descend_mask: KindMask,
 }
 
 /// Pre-strip screen-pruning hints preserved across `DagAtom` extraction for unscreened pack pruning.
@@ -253,14 +251,6 @@ pub(crate) struct LowerCtx<'a> {
     pub(crate) track_anc_all: Flag,
 }
 
-/// Slot state while populating the flat [`NodeClauseIr::nodes`] arena during iterative lowering.
-pub(crate) enum IrNodeSlot {
-    /// Reserved child slot not yet lowered.
-    Pending,
-    /// Lowered [`ShapeIr`] ready for final collection.
-    Ready(Box<ShapeIr>),
-}
-
 /// Per-node lowering parameters bundled to keep function signatures compact.
 #[derive(Clone, Copy)]
 pub(crate) struct LowerNodeSpec {
@@ -301,30 +291,17 @@ pub(crate) struct ActiveLowerNode {
 /// Iterative worklist step for stack-safe, single-loop `ShapeIr` lowering.
 pub(crate) enum LowerWorkStep {
     /// Enter a queued shape: compute hints, extract local atoms, and begin edge classification.
-    Enter(Box<LowerWorkItem>),
+    Enter(LowerWorkItem),
     /// Classify the next outgoing edge (or finalize the node when `remaining_edges` is empty).
-    DrainEdges(Box<ActiveLowerNode>),
-}
-
-/// Outcome of classifying one edge during [`ShapeIr`] lowering.
-pub(crate) enum LoweredEdge {
-    /// Consumed as a closed `DagAtom`, optionally discharging `child_kind_hint` at `child_kind_atom_idx`.
-    Atom {
-        /// Extracted DAG atom.
-        atom: DagAtom,
-        /// Updated `child_kind_atom_idx` for the parent node's hints.
-        child_kind_atom_idx: AtomSlotIdx,
-    },
-    /// Consumed as a recursively lowered `DagFieldEdge`.
-    Field(DagFieldEdge),
-    /// Retained on `vm_shape.edges`.
-    VmOnly(Box<CompiledEdge>),
+    DrainEdges(ActiveLowerNode),
 }
 
 /// Mutable arena, work queue, and reusable scratch buffers for iterative `ShapeIr` lowering.
 pub(crate) struct LowerWork {
     /// Reserved and lowered node slots.
-    pub(crate) nodes: Vec<IrNodeSlot>,
+    pub(crate) nodes: Vec<ShapeIr>,
+    /// Count of reserved slots in `nodes` not yet finalized.
+    pub(crate) pending_nodes: Count,
     /// Iterative pending shape work stack.
     pub(crate) queue: Vec<LowerWorkItem>,
     /// Saved root required needles extracted after computing root filter hints.

@@ -1,7 +1,7 @@
 //! Unit proofs for `direct_match::schema` defaults and profiles.
 
 use super::schema::{ExecutionProfile, WalkBreakdown};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 #[test]
 fn schema_profiles_preserve_defaults_and_accumulation() {

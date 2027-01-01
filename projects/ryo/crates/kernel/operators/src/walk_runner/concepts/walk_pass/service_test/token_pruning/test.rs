@@ -3,7 +3,7 @@
 
 use super::super::super::factory;
 use super::super::super::interface::{WalkPassServicePort, WalkPassSessionServicePort as _};
-use super::super::super::types::{WalkPassInput, WalkPassScratch, WalkPassSessionBind};
+use super::super::super::types::{PassInput, PassScratch, PassSessionBind};
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use crate::direct_match::concepts::decision_dag::interface::DecisionDagServicePort;
 use crate::direct_match::concepts::matched_hits::schema::MatchedHits;
@@ -36,7 +36,7 @@ use ryo_plan::pattern_plan::types::{
     CaptureMode, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause, MatchElement,
     MatchExtent, MatchPlan, Navigation, Seal, StructuralEdge, StructuralMatch, StructuralTest,
 };
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::WordText;
 use std::cell::RefCell;
 
 struct SiblingNode {
@@ -321,7 +321,7 @@ const IGNORED_KIND: KindBits = KindBits(3);
 
 fn drive_token_prune<P, M, Td>(
     pass_svc: &P,
-    pass_scratch: &mut WalkPassScratch,
+    pass_scratch: &mut PassScratch,
     matcher_svc: &M,
     trie_svc: &Td,
     program: &DirectProgram,
@@ -338,13 +338,13 @@ where
     let mut trie_scratch = trie_svc.new_scratch();
     let mut trie_sess = Td::Session::from((trie_svc, &mut trie_scratch, tree));
     let mut observer = WalkObserver::Quiet;
-    let mut sess = P::Session::from(WalkPassSessionBind {
+    let mut sess = P::Session::from(PassSessionBind {
         owner: pass_svc,
         scratch: pass_scratch,
         tree,
         matcher: &mut matcher_sess,
         decision_dag: &mut trie_sess,
-        input: WalkPassInput {
+        input: PassInput {
             program,
             source,
             observer: &mut observer,

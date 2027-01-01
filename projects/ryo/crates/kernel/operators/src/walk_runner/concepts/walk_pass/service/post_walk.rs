@@ -1,8 +1,8 @@
 //! Pure passive screening, line-gating, binding-group, and pass-setup helpers for `walk_pass`.
 
 use super::super::types::{
-    AdmittedBitset, DirectTokenEntry, LineLiveChunks, LiveGuards, PassSetup, SpatialMask,
-    WalkPassScratch,
+    AdmittedBitset, DirectTokenEntry, LineLiveChunks, LiveGuards, PassScratch, PassSetup,
+    SpatialMask,
 };
 use super::{guards, lines, local_helpers};
 use crate::direct_match::concepts::binding_root::schema::{
@@ -193,7 +193,7 @@ pub(super) fn binding_group_active(
 
 /// Populate line tokens and spatial CSR cache before filling live regex chunk lists.
 pub(super) fn prepare_line_tokens_and_spatial(
-    scratch: &mut WalkPassScratch,
+    scratch: &mut PassScratch,
     program: &DirectProgram,
     source: SourceBytes<'_>,
 ) -> Result<(), WalkError> {

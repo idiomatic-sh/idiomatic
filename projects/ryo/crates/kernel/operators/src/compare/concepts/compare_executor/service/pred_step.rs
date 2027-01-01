@@ -1,6 +1,6 @@
 //! Loop-free single-frame transition methods for unified iterative predicate and subquery evaluation.
 
-use super::super::super::super::errors::CompareExecError;
+use super::super::super::super::errors::ExecError;
 use super::super::super::super::schema::RelationSet;
 use super::super::super::ir::schema::{
     BindingIndex, BucketId, ColumnIndex, CompiledAntijoin, CompiledComparePred, CompiledGroupCount,
@@ -50,7 +50,7 @@ impl<'a, 'p> EvalPredState<'a, '_, '_, 'p> {
         id: SubqueryId,
         spec: &'p CompiledAntijoin,
         built: &'p BuiltAntijoin<'a>,
-    ) -> Result<(), CompareExecError> {
+    ) -> Result<(), ExecError> {
         let active_rows = match self.slot_stack.last() {
             Some(top) => top.as_slice(),
             None => self.base_rows,
@@ -159,7 +159,7 @@ impl<'a, 'p> EvalPredState<'a, '_, '_, 'p> {
         id: SubqueryId,
         spec: &'p CompiledGroupCount,
         built: &'p BuiltGroupCount<'a>,
-    ) -> Result<(), CompareExecError> {
+    ) -> Result<(), ExecError> {
         let active_rows = match self.slot_stack.last() {
             Some(top) => top.as_slice(),
             None => self.base_rows,
@@ -232,7 +232,7 @@ impl<'a, 'p> EvalPredState<'a, '_, '_, 'p> {
     fn step_antijoin_bucket(
         &mut self,
         mut frame: AntijoinBucketFrame<'a, 'p>,
-    ) -> Result<(), CompareExecError> {
+    ) -> Result<(), ExecError> {
         if frame.phase == AntijoinCheckPhase::AwaitingResidual
             && self.verdict == PredVerdict::Matched
         {
@@ -278,7 +278,7 @@ impl<'a, 'p> EvalPredState<'a, '_, '_, 'p> {
     fn step_group_count_all(
         &mut self,
         mut frame: GroupCountAllFrame<'a, 'p>,
-    ) -> Result<(), CompareExecError> {
+    ) -> Result<(), ExecError> {
         if let PendingMultiplicity::Ready(mult) = frame.pending_mult
             && self.verdict == PredVerdict::Matched
         {
@@ -328,12 +328,12 @@ impl<'a, 'p> EvalPredState<'a, '_, '_, 'p> {
     fn step_group_count_distinct(
         &mut self,
         mut frame: GroupCountDistinctFrame<'a, 'p>,
-    ) -> Result<(), CompareExecError> {
+    ) -> Result<(), ExecError> {
         if let PendingCandidateRow::Ready(prev_row) = frame.pending_row
             && self.verdict == PredVerdict::Matched
         {
             let Some(cell) = prev_row.cells.get(frame.col_idx.0) else {
-                return Err(CompareExecError::ColumnOutOfBounds);
+                return Err(ExecError::ColumnOutOfBounds);
             };
             if let KeyCellOutcome::Cell(key_cell) = ops::cell_to_key_cell(cell) {
                 frame.seen.extend([key_cell]);
@@ -343,7 +343,7 @@ impl<'a, 'p> EvalPredState<'a, '_, '_, 'p> {
             drop(self.slot_stack.pop());
             let count = match i64::try_from(frame.seen.len()) {
                 Ok(num) => ScalarInt(num),
-                Err(_) => return Err(CompareExecError::JoinExplosion),
+                Err(_) => return Err(ExecError::JoinExplosion),
             };
             self.verdict =
                 match eval::apply_ordering(frame.spec.comparison, count.cmp(&frame.rhs_num)) {
@@ -388,7 +388,7 @@ impl<'a, 'p> EvalPredState<'a, '_, '_, 'p> {
 pub(super) fn step_pred_frame<'a, 'p>(
     frame: EvalPredFrame<'a, 'p>,
     state: &mut EvalPredState<'a, '_, '_, 'p>,
-) -> Result<(), CompareExecError> {
+) -> Result<(), ExecError> {
     match frame {
         EvalPredFrame::Eval(node) => {
             let active_rows = match state.slot_stack.last() {
@@ -449,7 +449,7 @@ pub(super) fn step_pred_frame<'a, 'p>(
                 indexes.subquery_specs.get(id.0),
                 indexes.subqueries.get(id.0),
             ) else {
-                return Err(CompareExecError::MissingSccIndex);
+                return Err(ExecError::MissingSccIndex);
             };
             match (spec, built) {
                 (CompiledSubquery::Antijoin(anti), BuiltSubquery::Antijoin(idx)) => {
@@ -458,7 +458,7 @@ pub(super) fn step_pred_frame<'a, 'p>(
                 (CompiledSubquery::GroupCount(gc), BuiltSubquery::GroupCount(idx)) => {
                     state.probe_group_count(id, gc, idx)?;
                 }
-                _ => return Err(CompareExecError::MissingSccIndex),
+                _ => return Err(ExecError::MissingSccIndex),
             }
         }
         EvalPredFrame::AntijoinBuckets(bucket) => state.step_antijoin_bucket(bucket)?,

@@ -1,0 +1,196 @@
+pub mod ryo_binding_starlark
+pub mod ryo_binding_starlark::factory
+pub fn ryo_binding_starlark::factory::new() -> impl ryo_binding_starlark::rules::Client
+pub mod ryo_binding_starlark::rules
+pub enum ryo_binding_starlark::rules::Error
+pub ryo_binding_starlark::rules::Error::BlankParamKey
+pub ryo_binding_starlark::rules::Error::BlankPath
+pub ryo_binding_starlark::rules::Error::BlankRuleId
+pub ryo_binding_starlark::rules::Error::CyclicImport
+pub ryo_binding_starlark::rules::Error::DuplicateRuleId
+pub ryo_binding_starlark::rules::Error::EmptyEntries
+pub ryo_binding_starlark::rules::Error::Evaluation(ryo_binding_starlark::rules::ErrorDetail)
+pub ryo_binding_starlark::rules::Error::InvalidExport(ryo_binding_starlark::rules::ErrorDetail)
+pub ryo_binding_starlark::rules::Error::ParamBudgetExceeded
+pub ryo_binding_starlark::rules::Error::UnknownImport(ryo_binding_starlark::rules::ErrorDetail)
+impl core::clone::Clone for ryo_binding_starlark::rules::Error
+pub fn ryo_binding_starlark::rules::Error::clone(&self) -> ryo_binding_starlark::rules::Error
+impl core::cmp::Eq for ryo_binding_starlark::rules::Error
+impl core::cmp::PartialEq for ryo_binding_starlark::rules::Error
+pub fn ryo_binding_starlark::rules::Error::eq(&self, &ryo_binding_starlark::rules::Error) -> bool
+impl core::error::Error for ryo_binding_starlark::rules::Error
+impl core::fmt::Debug for ryo_binding_starlark::rules::Error
+pub fn ryo_binding_starlark::rules::Error::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for ryo_binding_starlark::rules::Error
+pub fn ryo_binding_starlark::rules::Error::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ryo_binding_starlark::rules::Error
+pub enum ryo_binding_starlark::rules::ParamValue
+pub ryo_binding_starlark::rules::ParamValue::False
+pub ryo_binding_starlark::rules::ParamValue::List(alloc::vec::Vec<ryo_binding_starlark::rules::ParamValue>)
+pub ryo_binding_starlark::rules::ParamValue::Map(alloc::collections::btree::map::BTreeMap<ryo_binding_starlark::rules::ParamKey, ryo_binding_starlark::rules::ParamValue>)
+pub ryo_binding_starlark::rules::ParamValue::Number(ryo_binding_starlark::rules::ParamNumber)
+pub ryo_binding_starlark::rules::ParamValue::Text(ryo_binding_starlark::rules::ParamText)
+pub ryo_binding_starlark::rules::ParamValue::True
+impl core::clone::Clone for ryo_binding_starlark::rules::ParamValue
+pub fn ryo_binding_starlark::rules::ParamValue::clone(&self) -> Self
+impl core::cmp::Eq for ryo_binding_starlark::rules::ParamValue
+impl core::cmp::PartialEq for ryo_binding_starlark::rules::ParamValue
+pub fn ryo_binding_starlark::rules::ParamValue::eq(&self, &ryo_binding_starlark::rules::ParamValue) -> bool
+impl core::convert::From<&str> for ryo_binding_starlark::rules::ParamValue
+pub fn ryo_binding_starlark::rules::ParamValue::from(&str) -> Self
+impl core::convert::From<alloc::string::String> for ryo_binding_starlark::rules::ParamValue
+pub fn ryo_binding_starlark::rules::ParamValue::from(alloc::string::String) -> Self
+impl core::convert::From<i64> for ryo_binding_starlark::rules::ParamValue
+pub fn ryo_binding_starlark::rules::ParamValue::from(i64) -> Self
+impl core::fmt::Debug for ryo_binding_starlark::rules::ParamValue
+pub fn ryo_binding_starlark::rules::ParamValue::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo_binding_starlark::rules::ParamValue
+pub fn ryo_binding_starlark::rules::ParamValue::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for ryo_binding_starlark::rules::ParamValue
+impl core::ops::drop::Drop for ryo_binding_starlark::rules::ParamValue
+pub fn ryo_binding_starlark::rules::ParamValue::drop(&mut self)
+pub struct ryo_binding_starlark::rules::Entry
+pub ryo_binding_starlark::rules::Entry::id: ryo::public::query::types::RuleId
+pub ryo_binding_starlark::rules::Entry::params: alloc::collections::btree::map::BTreeMap<ryo_binding_starlark::rules::ParamKey, ryo_binding_starlark::rules::ParamValue>
+pub ryo_binding_starlark::rules::Entry::path: ryo_binding_starlark::rules::ModulePath
+pub ryo_binding_starlark::rules::Entry::source: ryo_binding_starlark::rules::Source
+impl core::clone::Clone for ryo_binding_starlark::rules::Entry
+pub fn ryo_binding_starlark::rules::Entry::clone(&self) -> ryo_binding_starlark::rules::Entry
+impl core::cmp::Eq for ryo_binding_starlark::rules::Entry
+impl core::cmp::PartialEq for ryo_binding_starlark::rules::Entry
+pub fn ryo_binding_starlark::rules::Entry::eq(&self, &ryo_binding_starlark::rules::Entry) -> bool
+impl core::fmt::Debug for ryo_binding_starlark::rules::Entry
+pub fn ryo_binding_starlark::rules::Entry::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo_binding_starlark::rules::Entry
+pub fn ryo_binding_starlark::rules::Entry::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for ryo_binding_starlark::rules::Entry
+pub struct ryo_binding_starlark::rules::ErrorDetail(_)
+impl core::clone::Clone for ryo_binding_starlark::rules::ErrorDetail
+pub fn ryo_binding_starlark::rules::ErrorDetail::clone(&self) -> ryo_binding_starlark::rules::ErrorDetail
+impl core::cmp::Eq for ryo_binding_starlark::rules::ErrorDetail
+impl core::cmp::Ord for ryo_binding_starlark::rules::ErrorDetail
+pub fn ryo_binding_starlark::rules::ErrorDetail::cmp(&self, &ryo_binding_starlark::rules::ErrorDetail) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo_binding_starlark::rules::ErrorDetail
+pub fn ryo_binding_starlark::rules::ErrorDetail::eq(&self, &ryo_binding_starlark::rules::ErrorDetail) -> bool
+impl core::cmp::PartialOrd for ryo_binding_starlark::rules::ErrorDetail
+pub fn ryo_binding_starlark::rules::ErrorDetail::partial_cmp(&self, &ryo_binding_starlark::rules::ErrorDetail) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for ryo_binding_starlark::rules::ErrorDetail
+pub fn ryo_binding_starlark::rules::ErrorDetail::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for ryo_binding_starlark::rules::ErrorDetail
+pub fn ryo_binding_starlark::rules::ErrorDetail::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo_binding_starlark::rules::ErrorDetail
+pub fn ryo_binding_starlark::rules::ErrorDetail::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for ryo_binding_starlark::rules::ErrorDetail
+pub struct ryo_binding_starlark::rules::ModulePath(pub alloc::string::String)
+impl core::clone::Clone for ryo_binding_starlark::rules::ModulePath
+pub fn ryo_binding_starlark::rules::ModulePath::clone(&self) -> ryo_binding_starlark::rules::ModulePath
+impl core::cmp::Eq for ryo_binding_starlark::rules::ModulePath
+impl core::cmp::Ord for ryo_binding_starlark::rules::ModulePath
+pub fn ryo_binding_starlark::rules::ModulePath::cmp(&self, &ryo_binding_starlark::rules::ModulePath) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo_binding_starlark::rules::ModulePath
+pub fn ryo_binding_starlark::rules::ModulePath::eq(&self, &ryo_binding_starlark::rules::ModulePath) -> bool
+impl core::cmp::PartialOrd for ryo_binding_starlark::rules::ModulePath
+pub fn ryo_binding_starlark::rules::ModulePath::partial_cmp(&self, &ryo_binding_starlark::rules::ModulePath) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<&str> for ryo_binding_starlark::rules::ModulePath
+pub fn ryo_binding_starlark::rules::ModulePath::from(&str) -> Self
+impl core::convert::From<alloc::string::String> for ryo_binding_starlark::rules::ModulePath
+pub fn ryo_binding_starlark::rules::ModulePath::from(alloc::string::String) -> Self
+impl core::fmt::Debug for ryo_binding_starlark::rules::ModulePath
+pub fn ryo_binding_starlark::rules::ModulePath::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo_binding_starlark::rules::ModulePath
+pub fn ryo_binding_starlark::rules::ModulePath::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for ryo_binding_starlark::rules::ModulePath
+pub struct ryo_binding_starlark::rules::ParamKey(pub alloc::string::String)
+impl core::clone::Clone for ryo_binding_starlark::rules::ParamKey
+pub fn ryo_binding_starlark::rules::ParamKey::clone(&self) -> ryo_binding_starlark::rules::ParamKey
+impl core::cmp::Eq for ryo_binding_starlark::rules::ParamKey
+impl core::cmp::Ord for ryo_binding_starlark::rules::ParamKey
+pub fn ryo_binding_starlark::rules::ParamKey::cmp(&self, &ryo_binding_starlark::rules::ParamKey) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo_binding_starlark::rules::ParamKey
+pub fn ryo_binding_starlark::rules::ParamKey::eq(&self, &ryo_binding_starlark::rules::ParamKey) -> bool
+impl core::cmp::PartialOrd for ryo_binding_starlark::rules::ParamKey
+pub fn ryo_binding_starlark::rules::ParamKey::partial_cmp(&self, &ryo_binding_starlark::rules::ParamKey) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<&str> for ryo_binding_starlark::rules::ParamKey
+pub fn ryo_binding_starlark::rules::ParamKey::from(&str) -> Self
+impl core::convert::From<alloc::string::String> for ryo_binding_starlark::rules::ParamKey
+pub fn ryo_binding_starlark::rules::ParamKey::from(alloc::string::String) -> Self
+impl core::fmt::Debug for ryo_binding_starlark::rules::ParamKey
+pub fn ryo_binding_starlark::rules::ParamKey::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo_binding_starlark::rules::ParamKey
+pub fn ryo_binding_starlark::rules::ParamKey::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for ryo_binding_starlark::rules::ParamKey
+pub struct ryo_binding_starlark::rules::ParamNumber(pub i64)
+impl core::clone::Clone for ryo_binding_starlark::rules::ParamNumber
+pub fn ryo_binding_starlark::rules::ParamNumber::clone(&self) -> ryo_binding_starlark::rules::ParamNumber
+impl core::cmp::Eq for ryo_binding_starlark::rules::ParamNumber
+impl core::cmp::Ord for ryo_binding_starlark::rules::ParamNumber
+pub fn ryo_binding_starlark::rules::ParamNumber::cmp(&self, &ryo_binding_starlark::rules::ParamNumber) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo_binding_starlark::rules::ParamNumber
+pub fn ryo_binding_starlark::rules::ParamNumber::eq(&self, &ryo_binding_starlark::rules::ParamNumber) -> bool
+impl core::cmp::PartialOrd for ryo_binding_starlark::rules::ParamNumber
+pub fn ryo_binding_starlark::rules::ParamNumber::partial_cmp(&self, &ryo_binding_starlark::rules::ParamNumber) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<i64> for ryo_binding_starlark::rules::ParamNumber
+pub fn ryo_binding_starlark::rules::ParamNumber::from(i64) -> Self
+impl core::fmt::Debug for ryo_binding_starlark::rules::ParamNumber
+pub fn ryo_binding_starlark::rules::ParamNumber::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo_binding_starlark::rules::ParamNumber
+pub fn ryo_binding_starlark::rules::ParamNumber::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for ryo_binding_starlark::rules::ParamNumber
+impl core::marker::StructuralPartialEq for ryo_binding_starlark::rules::ParamNumber
+pub struct ryo_binding_starlark::rules::ParamText(pub alloc::string::String)
+impl core::clone::Clone for ryo_binding_starlark::rules::ParamText
+pub fn ryo_binding_starlark::rules::ParamText::clone(&self) -> ryo_binding_starlark::rules::ParamText
+impl core::cmp::Eq for ryo_binding_starlark::rules::ParamText
+impl core::cmp::Ord for ryo_binding_starlark::rules::ParamText
+pub fn ryo_binding_starlark::rules::ParamText::cmp(&self, &ryo_binding_starlark::rules::ParamText) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo_binding_starlark::rules::ParamText
+pub fn ryo_binding_starlark::rules::ParamText::eq(&self, &ryo_binding_starlark::rules::ParamText) -> bool
+impl core::cmp::PartialOrd for ryo_binding_starlark::rules::ParamText
+pub fn ryo_binding_starlark::rules::ParamText::partial_cmp(&self, &ryo_binding_starlark::rules::ParamText) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<&str> for ryo_binding_starlark::rules::ParamText
+pub fn ryo_binding_starlark::rules::ParamText::from(&str) -> Self
+impl core::convert::From<alloc::string::String> for ryo_binding_starlark::rules::ParamText
+pub fn ryo_binding_starlark::rules::ParamText::from(alloc::string::String) -> Self
+impl core::fmt::Debug for ryo_binding_starlark::rules::ParamText
+pub fn ryo_binding_starlark::rules::ParamText::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo_binding_starlark::rules::ParamText
+pub fn ryo_binding_starlark::rules::ParamText::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for ryo_binding_starlark::rules::ParamText
+pub struct ryo_binding_starlark::rules::Request
+pub ryo_binding_starlark::rules::Request::entries: alloc::vec::Vec<ryo_binding_starlark::rules::Entry>
+pub ryo_binding_starlark::rules::Request::libraries: alloc::collections::btree::map::BTreeMap<ryo_binding_starlark::rules::ModulePath, ryo_binding_starlark::rules::Source>
+impl core::clone::Clone for ryo_binding_starlark::rules::Request
+pub fn ryo_binding_starlark::rules::Request::clone(&self) -> ryo_binding_starlark::rules::Request
+impl core::cmp::Eq for ryo_binding_starlark::rules::Request
+impl core::cmp::PartialEq for ryo_binding_starlark::rules::Request
+pub fn ryo_binding_starlark::rules::Request::eq(&self, &ryo_binding_starlark::rules::Request) -> bool
+impl core::fmt::Debug for ryo_binding_starlark::rules::Request
+pub fn ryo_binding_starlark::rules::Request::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo_binding_starlark::rules::Request
+pub fn ryo_binding_starlark::rules::Request::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for ryo_binding_starlark::rules::Request
+pub struct ryo_binding_starlark::rules::Source(pub alloc::string::String)
+impl core::clone::Clone for ryo_binding_starlark::rules::Source
+pub fn ryo_binding_starlark::rules::Source::clone(&self) -> ryo_binding_starlark::rules::Source
+impl core::cmp::Eq for ryo_binding_starlark::rules::Source
+impl core::cmp::Ord for ryo_binding_starlark::rules::Source
+pub fn ryo_binding_starlark::rules::Source::cmp(&self, &ryo_binding_starlark::rules::Source) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ryo_binding_starlark::rules::Source
+pub fn ryo_binding_starlark::rules::Source::eq(&self, &ryo_binding_starlark::rules::Source) -> bool
+impl core::cmp::PartialOrd for ryo_binding_starlark::rules::Source
+pub fn ryo_binding_starlark::rules::Source::partial_cmp(&self, &ryo_binding_starlark::rules::Source) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<&str> for ryo_binding_starlark::rules::Source
+pub fn ryo_binding_starlark::rules::Source::from(&str) -> Self
+impl core::convert::From<alloc::string::String> for ryo_binding_starlark::rules::Source
+pub fn ryo_binding_starlark::rules::Source::from(alloc::string::String) -> Self
+impl core::fmt::Debug for ryo_binding_starlark::rules::Source
+pub fn ryo_binding_starlark::rules::Source::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ryo_binding_starlark::rules::Source
+pub fn ryo_binding_starlark::rules::Source::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for ryo_binding_starlark::rules::Source
+pub trait ryo_binding_starlark::rules::Client: core::marker::Send + core::marker::Sync
+pub fn ryo_binding_starlark::rules::Client::load(&self, ryo_binding_starlark::rules::Request) -> core::result::Result<alloc::vec::Vec<ryo::public::query::types::Rule>, ryo_binding_starlark::rules::Error>
+pub trait ryo_binding_starlark::rules::Recorder
+pub fn ryo_binding_starlark::rules::Recorder::build_client(self) -> impl ryo_binding_starlark::rules::Client
+impl<I: instrumentation::interface::Instruments + core::fmt::Debug + core::marker::Send + core::marker::Sync + 'static> ryo_binding_starlark::rules::Recorder for I
+pub fn I::build_client(self) -> impl ryo_binding_starlark::rules::Client

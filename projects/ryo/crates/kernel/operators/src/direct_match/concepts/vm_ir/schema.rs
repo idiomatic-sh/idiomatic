@@ -4,7 +4,7 @@ use crate::direct_match::concepts::vm_search::schema::{CompiledByteFinder, Compi
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSelection};
 use ryo_language::{FieldCode, Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{Comparison, MatchProperty};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::slice;
 

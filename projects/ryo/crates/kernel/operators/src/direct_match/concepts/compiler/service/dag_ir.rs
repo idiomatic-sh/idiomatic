@@ -17,14 +17,16 @@ use crate::direct_match::concepts::compiler_dag_ir::constants::{
     LOWER_SCRATCH_RETAIN_CAP, MAX_IR_NODES, MAX_SHAPE_ATOMS, NO_CHILD_KIND_ATOM,
 };
 use crate::direct_match::concepts::compiler_dag_ir::schema::{
-    ActiveLowerNode, ClauseIr, DagAtom, DagFieldEdge, DagLowerInputs, IrNodeSlot, LowerCtx,
-    LowerNodeSpec, LowerWork, LowerWorkItem, LowerWorkStep, LoweredEdge, LoweredNodeClause,
-    NodeClauseIr, ShapeFilterHints, ShapeIr,
+    ActiveLowerNode, ClauseIr, DagAtom, DagFieldEdge, DagLowerInputs, LowerCtx, LowerNodeSpec,
+    LowerWork, LowerWorkItem, LowerWorkStep, LoweredNodeClause, NodeClauseIr, ShapeFilterHints,
+    ShapeIr,
 };
 use crate::direct_match::concepts::compiler_dag_ir::types::{
-    AtomBitMask, AtomSlotIdx, EdgeOrderIdx, IrNodeIdx,
+    AtomBitMask, AtomSlotIdx, EdgeOrderIdx, IrNodeIdx, RequiredByteMask,
 };
-use crate::direct_match::concepts::compiler_shape::types::ExportCaps;
+use crate::direct_match::concepts::compiler_shape::types::{
+    ExportCaps, FirstByteInfo, FirstByteMask,
+};
 use crate::direct_match::concepts::program_ir::schema::{
     CLAUSE_SCOPED_GUARDS_EMPTY, ClauseScopedGuards, CompiledEdge, CompiledShape,
 };
@@ -33,7 +35,6 @@ use crate::direct_match::concepts::vm_ir::schema::{
 };
 use crate::direct_match::concepts::vm_trie::schema::ChildScanFact;
 use crate::direct_match::errors::DirectCompileError;
-use ryo_language::walk::concepts::syntax_tree::schema::TokenSelection;
 use ryo_language::{Count, FieldCode, Flag, KindBits};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, EdgeKey, EdgePath, MatchElement, Navigation, Seal,
@@ -41,8 +42,34 @@ use ryo_plan::pattern_plan::types::{
 use ryo_relations::description::types::FieldMultiplicity;
 use std::mem;
 
+/// Build an empty placeholder [`ShapeIr`] for reserving a pending slot in `LowerWork::nodes`.
+fn placeholder_shape_ir() -> ShapeIr {
+    ShapeIr {
+        atoms: Box::new([]),
+        all_atoms_mask: AtomBitMask(0),
+        dag_fields: Box::new([]),
+        whole_capture: SlotTarget::Absent,
+        vm_shape: placeholder_root(MatchElement::Node, Box::new([])),
+        orig_vm_edge_indices: Box::new([]),
+        has_local_vm_work: Flag::Lowered,
+        hints: ShapeFilterHints {
+            first_byte: FirstByteInfo {
+                mask: FirstByteMask([u64::MAX; 2]),
+                allows_non_ascii_or_empty: Flag::Raised,
+            },
+            required_byte_mask: RequiredByteMask([0; 4]),
+            has_shadowed: Flag::Lowered,
+            multi_fields: Box::new([]),
+            through_fields: Box::new([]),
+            child_kind_hint: Box::new([]),
+            child_kind_atom_idx: NO_CHILD_KIND_ATOM,
+            parent_hint_kinds: Box::new([]),
+        },
+    }
+}
+
 /// Attempt to lower a positive direct node-only `Navigation::Field` edge into `DagFieldEdge`,
-/// pushing its target onto `work.queue` for iterative lowering.
+/// pushing its target onto `work.queue` for iterative lowering, or retaining it as VM-only.
 pub(super) fn try_lower_dag_field_edge(
     edge: CompiledEdge,
     orig_edge_idx: EdgeOrderIdx,
@@ -50,7 +77,7 @@ pub(super) fn try_lower_dag_field_edge(
     spec: LowerNodeSpec,
     ctx: &LowerCtx<'_>,
     work: &mut LowerWork,
-) -> Result<LoweredEdge, DirectCompileError> {
+) -> Result<(), DirectCompileError> {
     let sub_export = if spec.export_caps == ExportCaps::Export
         && classify::bind_seal(edge.seal) == Flag::Raised
         && edge.target.has_captures == Flag::Raised
@@ -65,15 +92,23 @@ pub(super) fn try_lower_dag_field_edge(
         && exec == AxisExec::ProbeExists
         && ctx.multi_valued_fields[field] == FieldMultiplicity::Multiple;
     if !matches!(exec, AxisExec::StreamExists | AxisExec::ProbeExists) || probe_under_stream_multi {
-        return Ok(LoweredEdge::VmOnly(Box::new(edge)));
+        work.kept_edges_buf.push(edge);
+        work.vm_edge_indices_buf.push(orig_edge_idx);
+        return Ok(());
     }
     let child_idx = match u16::try_from(work.nodes.len()) {
         Ok(val) => IrNodeIdx(val),
-        Err(..) => return Ok(LoweredEdge::VmOnly(Box::new(edge))),
+        Err(..) => {
+            work.kept_edges_buf.push(edge);
+            work.vm_edge_indices_buf.push(orig_edge_idx);
+            return Ok(());
+        }
     };
     let narrow_kind = trie_select::is_narrow_kind_set(&edge.target, ctx.max_kind);
     if narrow_kind == Flag::Lowered && !edge.target.kinds.is_empty() {
-        return Ok(LoweredEdge::VmOnly(Box::new(edge)));
+        work.kept_edges_buf.push(edge);
+        work.vm_edge_indices_buf.push(orig_edge_idx);
+        return Ok(());
     }
     let track_anc = if ctx.track_anc_all == Flag::Raised || edge.target.needs_parent == Flag::Raised
     {
@@ -88,11 +123,12 @@ pub(super) fn try_lower_dag_field_edge(
     } else {
         Flag::Lowered
     };
-    work.nodes.push(IrNodeSlot::Pending);
+    work.nodes.push(placeholder_shape_ir());
+    work.pending_nodes.0 += 1;
     let mut edge = edge;
     let target_shape = mem::replace(
         &mut edge.target,
-        placeholder_root(MatchElement::Node, Box::new([]), TokenSelection::All),
+        placeholder_root(MatchElement::Node, Box::new([])),
     );
     work.queue.push(LowerWorkItem {
         shape: target_shape,
@@ -104,7 +140,7 @@ pub(super) fn try_lower_dag_field_edge(
             inside_stream_exists: next_stream,
         },
     });
-    Ok(LoweredEdge::Field(DagFieldEdge {
+    work.fields_buf.push(DagFieldEdge {
         orig_edge_idx,
         child_idx,
         field,
@@ -116,11 +152,11 @@ pub(super) fn try_lower_dag_field_edge(
         seal: edge.seal,
         row_independent: edge.row_independent,
         order_guard: edge.order_guard,
-        skip_descend_mask: edge.skip_descend_mask,
-    }))
+    });
+    Ok(())
 }
 
-/// Classify and lower one outgoing `CompiledEdge` of `shape`.
+/// Classify and lower one outgoing `CompiledEdge` of `shape` into `work`, returning the updated `child_kind_atom_idx`.
 pub(super) fn lower_single_edge(
     mut edge: CompiledEdge,
     orig_edge_idx: EdgeOrderIdx,
@@ -129,7 +165,7 @@ pub(super) fn lower_single_edge(
     hints: &ShapeFilterHints,
     next_atom_idx: Count,
     work: &mut LowerWork,
-) -> Result<LoweredEdge, DirectCompileError> {
+) -> Result<AtomSlotIdx, DirectCompileError> {
     if spec.is_root == Flag::Raised
         && edge.navigation == Navigation::Parent
         && edge.seal == Seal::Exists
@@ -142,10 +178,9 @@ pub(super) fn lower_single_edge(
         && classify::shape_has_no_local_tests(&edge.target) == Flag::Raised
         && trie_select::is_narrow_kind_set(&edge.target, ctx.max_kind) == Flag::Raised
     {
-        return Ok(LoweredEdge::Atom {
-            atom: DagAtom::ParentKindOnly(mem::take(&mut edge.target.kinds)),
-            child_kind_atom_idx: hints.child_kind_atom_idx,
-        });
+        work.atoms_buf
+            .push(DagAtom::ParentKindOnly(mem::take(&mut edge.target.kinds)));
+        return Ok(hints.child_kind_atom_idx);
     }
     if let Navigation::Field(field) = edge.navigation
         && matches!(edge.seal, Seal::Absent | Seal::Count(Count(0)))
@@ -158,10 +193,8 @@ pub(super) fn lower_single_edge(
         && edge.target.edges.is_empty()
         && classify::shape_has_no_local_tests(&edge.target) == Flag::Raised
     {
-        return Ok(LoweredEdge::Atom {
-            atom: DagAtom::AbsentField(field),
-            child_kind_atom_idx: hints.child_kind_atom_idx,
-        });
+        work.atoms_buf.push(DagAtom::AbsentField(field));
+        return Ok(hints.child_kind_atom_idx);
     }
     if edge.navigation == Navigation::Child
         && matches!(
@@ -177,7 +210,7 @@ pub(super) fn lower_single_edge(
         } else {
             Flag::Lowered
         };
-        let kinds = vm_edge::build_kind_filter(edge.target.kinds.as_ref(), edge.target.kind_mask);
+        let kinds = vm_edge::build_kind_filter(edge.target.kinds.as_ref());
         let fact = match mem::take(&mut edge.target.fact_tests).into_vec().pop() {
             Some(ft) => ChildScanFact::Borrowed(Box::new(ft)),
             None => ChildScanFact::Any,
@@ -191,15 +224,13 @@ pub(super) fn lower_single_edge(
         {
             next_child_kind_atom_idx = AtomSlotIdx(atom_u8);
         }
-        return Ok(LoweredEdge::Atom {
-            atom: DagAtom::ClosedChildScan {
-                kinds,
-                fact,
-                expect_exists,
-                raw_kinds: mem::take(&mut edge.target.kinds),
-            },
-            child_kind_atom_idx: next_child_kind_atom_idx,
+        work.atoms_buf.push(DagAtom::ClosedChildScan {
+            kinds,
+            fact,
+            expect_exists,
+            raw_kinds: mem::take(&mut edge.target.kinds),
         });
+        return Ok(next_child_kind_atom_idx);
     }
     if let Navigation::Field(field) = edge.navigation
         && matches!(edge.through, EdgePath::Direct)
@@ -209,9 +240,12 @@ pub(super) fn lower_single_edge(
         && trie_select::is_node_only_target(&edge.target, ctx.node_kinds) == Flag::Raised
         && work.nodes.len() < MAX_IR_NODES
     {
-        return try_lower_dag_field_edge(edge, orig_edge_idx, field, spec, ctx, work);
+        try_lower_dag_field_edge(edge, orig_edge_idx, field, spec, ctx, work)?;
+        return Ok(hints.child_kind_atom_idx);
     }
-    Ok(LoweredEdge::VmOnly(Box::new(edge)))
+    work.kept_edges_buf.push(edge);
+    work.vm_edge_indices_buf.push(orig_edge_idx);
+    Ok(hints.child_kind_atom_idx)
 }
 
 /// Compute `all_atoms_mask` with bits `0..atom_count` set (`0` when empty).
@@ -250,8 +284,9 @@ pub(super) fn finalize_active_lower_node(
     let atoms: Box<[DagAtom]> = work.atoms_buf.drain(..).collect();
     let dag_fields: Box<[DagFieldEdge]> = work.fields_buf.drain(..).collect();
     let orig_vm_edge_indices: Box<[EdgeOrderIdx]> = work.vm_edge_indices_buf.drain(..).collect();
-    if let Some(slot) = work.nodes.get_mut(usize::from(active.spec.slot_idx.0)) {
-        *slot = IrNodeSlot::Ready(Box::new(ShapeIr {
+    let slot_idx = usize::from(active.spec.slot_idx.0);
+    if let Some(slot) = work.nodes.get_mut(slot_idx) {
+        *slot = ShapeIr {
             atoms,
             all_atoms_mask,
             dag_fields,
@@ -260,7 +295,8 @@ pub(super) fn finalize_active_lower_node(
             orig_vm_edge_indices,
             has_local_vm_work,
             hints: active.hints,
-        }));
+        };
+        work.pending_nodes.0 = work.pending_nodes.0.saturating_sub(1);
     }
     if work.atoms_buf.capacity() > LOWER_SCRATCH_RETAIN_CAP {
         work.atoms_buf.shrink_to(LOWER_SCRATCH_RETAIN_CAP);
@@ -325,9 +361,10 @@ pub(super) fn lower_node_clause(
     if work.queue.capacity() > LOWER_SCRATCH_RETAIN_CAP {
         work.queue.shrink_to(LOWER_SCRATCH_RETAIN_CAP);
     }
-    work.nodes.push(IrNodeSlot::Pending);
+    work.nodes.push(placeholder_shape_ir());
+    work.pending_nodes = Count(1);
     work.root_needles = Box::new([]);
-    let mut step = LowerWorkStep::Enter(Box::new(LowerWorkItem {
+    let mut step = LowerWorkStep::Enter(LowerWorkItem {
         shape: root_shape,
         spec: LowerNodeSpec {
             slot_idx: IrNodeIdx(0),
@@ -336,11 +373,11 @@ pub(super) fn lower_node_clause(
             export_caps: ExportCaps::Export,
             inside_stream_exists: Flag::Lowered,
         },
-    }));
+    });
     loop {
         match step {
             LowerWorkStep::Enter(item) => {
-                step = LowerWorkStep::DrainEdges(Box::new(enter_lower_node(*item, ctx, work)));
+                step = LowerWorkStep::DrainEdges(enter_lower_node(item, ctx, work));
             }
             LowerWorkStep::DrainEdges(mut active) => {
                 if let Some(edge) = active.remaining_edges.pop() {
@@ -349,7 +386,7 @@ pub(super) fn lower_node_clause(
                         Err(..) => return Err(DirectCompileError::VmCapacityExceeded),
                     };
                     active.next_orig_idx.0 += 1;
-                    match lower_single_edge(
+                    active.hints.child_kind_atom_idx = lower_single_edge(
                         edge,
                         orig_edge_idx,
                         active.spec,
@@ -357,55 +394,33 @@ pub(super) fn lower_node_clause(
                         &active.hints,
                         Count(work.atoms_buf.len()),
                         work,
-                    )? {
-                        LoweredEdge::Atom {
-                            atom,
-                            child_kind_atom_idx,
-                        } => {
-                            active.hints.child_kind_atom_idx = child_kind_atom_idx;
-                            work.atoms_buf.push(atom);
-                        }
-                        LoweredEdge::Field(field_edge) => work.fields_buf.push(field_edge),
-                        LoweredEdge::VmOnly(rem) => {
-                            work.kept_edges_buf.push(*rem);
-                            work.vm_edge_indices_buf.push(orig_edge_idx);
-                        }
-                    }
+                    )?;
                     step = LowerWorkStep::DrainEdges(active);
                 } else {
-                    finalize_active_lower_node(*active, ctx, work)?;
+                    finalize_active_lower_node(active, ctx, work)?;
                     match work.queue.pop() {
-                        Some(next_item) => step = LowerWorkStep::Enter(Box::new(next_item)),
+                        Some(next_item) => step = LowerWorkStep::Enter(next_item),
                         None => break,
                     }
                 }
             }
         }
     }
-    let nodes: Box<[ShapeIr]> = work
-        .nodes
-        .drain(..)
-        .map(|slot| match slot {
-            IrNodeSlot::Ready(node_ir) => Ok(*node_ir),
-            IrNodeSlot::Pending => Err(DirectCompileError::InvalidCapture),
-        })
-        .collect::<Result<Box<[_]>, _>>()?;
+    if work.pending_nodes.0 != 0 {
+        return Err(DirectCompileError::InvalidCapture);
+    }
+    let nodes: Box<[ShapeIr]> = work.nodes.drain(..).collect();
     Ok(LoweredNodeClause {
         nodes,
         root_needles: mem::take(&mut work.root_needles),
     })
 }
 
-/// Build an empty placeholder root preserving `element`, `kinds`, and `kind_mask` for post-lowering metadata.
-fn placeholder_root(
-    element: MatchElement,
-    kinds: Box<[KindBits]>,
-    kind_mask: TokenSelection,
-) -> CompiledShape {
+/// Build an empty placeholder root preserving `element` and `kinds` for post-lowering metadata.
+fn placeholder_root(element: MatchElement, kinds: Box<[KindBits]>) -> CompiledShape {
     CompiledShape {
         element,
         kinds,
-        kind_mask,
         tags: Box::new([]),
         op_spellings: OpSpellingFilter::Any,
         exclude_op_spellings: Box::new([]),
@@ -439,6 +454,7 @@ pub(super) fn lower_drafts_to_ir(
     let mut out = Vec::with_capacity(drafts.len());
     let mut work = LowerWork {
         nodes: Vec::with_capacity(8),
+        pending_nodes: Count(0),
         queue: Vec::with_capacity(8),
         root_needles: Box::new([]),
         atoms_buf: Vec::with_capacity(8),
@@ -491,8 +507,7 @@ pub(super) fn lower_drafts_to_ir(
             track_anc_all,
         };
         let preserved_kinds: Box<[KindBits]> = draft.root.kinds.iter().copied().collect();
-        let placeholder =
-            placeholder_root(draft.root.element, preserved_kinds, draft.root.kind_mask);
+        let placeholder = placeholder_root(draft.root.element, preserved_kinds);
         let root_owned = mem::replace(&mut draft.root, placeholder);
         let LoweredNodeClause {
             nodes,

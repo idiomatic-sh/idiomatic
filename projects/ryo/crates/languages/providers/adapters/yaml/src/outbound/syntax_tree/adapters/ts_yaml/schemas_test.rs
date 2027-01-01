@@ -5,8 +5,8 @@ use crate::cases::{self, Case, CaseName, Expect, Word};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::schema::SiblingEdges;
 use ryo_language::{FieldCode, Flag, Offset};
-use ryo_parser::SiblingPosition;
-use ryo_parser_yaml::{YamlField, YamlNodeKind};
+use ryo_parser::tree::errors::SiblingPosition;
+use ryo_parser_yaml::{Field, NodeKind};
 
 #[derive(Clone, Copy, Debug)]
 enum Given {
@@ -64,17 +64,16 @@ fn subject(input: Given) -> Seen {
                     == SiblingEdges::NoNext,
         ),
         Given::FieldCodesMapped => Seen::Mapped(
-            schemas::flat_field_code(YamlField::None) == FieldCode::NO_FIELD
-                && schemas::flat_field_code(YamlField::Key) != FieldCode::NO_FIELD
-                && schemas::flat_field_code(YamlField::Value) != FieldCode::NO_FIELD
-                && schemas::flat_field_code(YamlField::Key)
-                    != schemas::flat_field_code(YamlField::Value),
+            schemas::flat_field_code(Field::None) == FieldCode::NO_FIELD
+                && schemas::flat_field_code(Field::Key) != FieldCode::NO_FIELD
+                && schemas::flat_field_code(Field::Value) != FieldCode::NO_FIELD
+                && schemas::flat_field_code(Field::Key) != schemas::flat_field_code(Field::Value),
         ),
         Given::LeafClassification => Seen::Mapped(
-            schemas::flat_is_leaf(YamlNodeKind::StringScalar) == Flag::Raised
-                && schemas::flat_is_leaf(YamlNodeKind::BlockScalar) == Flag::Raised
-                && schemas::flat_is_leaf(YamlNodeKind::BlockMapping) == Flag::Lowered
-                && schemas::flat_is_leaf(YamlNodeKind::DoubleQuoteScalar) == Flag::Lowered,
+            schemas::flat_is_leaf(NodeKind::StringScalar) == Flag::Raised
+                && schemas::flat_is_leaf(NodeKind::BlockScalar) == Flag::Raised
+                && schemas::flat_is_leaf(NodeKind::BlockMapping) == Flag::Lowered
+                && schemas::flat_is_leaf(NodeKind::DoubleQuoteScalar) == Flag::Lowered,
         ),
         Given::SourceLenBounds => {
             let max_u32 = usize::try_from(u32::MAX).expect("64-bit usize holds u32::MAX");

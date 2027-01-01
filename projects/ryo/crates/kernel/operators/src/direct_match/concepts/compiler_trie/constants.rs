@@ -90,7 +90,7 @@ pub(crate) const FIRST_BYTE_UNMAPPED: u8 = u8::MAX;
 /// Retained capacity cap for reusable small scratch sets/buffers.
 pub(crate) const SCRATCH_RETAIN_CAP: usize = 64;
 /// Retained capacity cap for the iterative trie entry arena.
-pub(crate) const ENTRY_BUF_RETAIN_CAP: usize = 4096;
+pub(crate) const ENTRY_BUF_RETAIN_CAP: usize = 65_536;
 /// Minimum eligible entries required to emit a `ChildKind` split.
 pub(crate) const MIN_CHILD_KIND_ENTRIES: usize = 3;
 /// Minimum shared entries required to emit a `HasByte` split.

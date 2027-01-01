@@ -1,7 +1,7 @@
 //! Types for binary64 bit patterns, stack formatting buffers, and decoded text lookups.
 
 use super::constants::FLOAT_TEXT_CAPACITY;
-use ryo_table::table::types::NameText;
+use ryo_relations::table::types::NameText;
 
 /// Stack byte array backing `FloatBuffer`.
 type FloatTextStorage = [u8; FLOAT_TEXT_CAPACITY];
@@ -26,7 +26,7 @@ impl From<FloatBits> for u64 {
 
 /// Outcome of reading a decoded token value or scalar node property from `Elements`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DecodedText<'e> {
+pub enum Text<'e> {
     /// Recorded valid UTF-8 text borrowed from `Elements`.
     Text(NameText<'e>),
     /// No value was recorded for this element and property.

@@ -8,7 +8,7 @@ use super::super::constants::{
 };
 use super::super::schemas;
 use super::super::types::{
-    CompactParent, CompactPointerEntry, FactMiss, FlagBits, FrozenText, PointerError,
+    CompactParent, CompactPointerEntry, FactMiss, FrozenText, NodeFlagBits, PointerError,
     PointerLookup, PointerNode, PointerNodeIdx, PointerScratch, PointerTable, SegmentHash,
     SegmentRange, SeqIndex, SourceText, YamlBytePos, YamlNode, YamlSlice, YamlTextBuffer,
 };
@@ -17,8 +17,8 @@ use core::fmt::Write as _;
 use core::hash::{BuildHasher as _, Hasher as _};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::walk::concepts::syntax_tree::schema::FieldChild;
-use ryo_parser::FlatNode;
-use ryo_parser_yaml::{YamlBlockScalarInfo, YamlField, YamlNodeKind};
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_yaml::{BlockScalarInfo, Field, NodeKind};
 
 /// Parent link in the O(N) parent-linked RFC 6901 pointer tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,7 +57,7 @@ struct AncestorFrame {
     /// Exclusive preorder end node handle of this ancestor's subtree.
     subtree_end: YamlNode,
     /// Kind of this ancestor node.
-    kind: YamlNodeKind,
+    kind: NodeKind,
     /// Pointer entry assigned to this ancestor node.
     entry: PointerEntry,
     /// Zero-based sequence element counter when `kind` is `BlockSequence` or `FlowSequence`.
@@ -80,42 +80,42 @@ struct PointerBuilder {
 
 /// Classify whether `kind` participates in the RFC 6901 JSON Pointer projection.
 #[inline]
-const fn pointer_projection(kind: YamlNodeKind) -> PointerProjection {
+const fn pointer_projection(kind: NodeKind) -> PointerProjection {
     match kind {
-        YamlNodeKind::Anchor
-        | YamlNodeKind::AnchorName
-        | YamlNodeKind::Tag
-        | YamlNodeKind::YamlDirective
-        | YamlNodeKind::YamlVersion
-        | YamlNodeKind::TagDirective
-        | YamlNodeKind::TagHandle
-        | YamlNodeKind::TagPrefix
-        | YamlNodeKind::ReservedDirective
-        | YamlNodeKind::DirectiveName
-        | YamlNodeKind::DirectiveParameter
-        | YamlNodeKind::EscapeSequence
-        | YamlNodeKind::AliasName => PointerProjection::Excluded,
-        YamlNodeKind::Stream
-        | YamlNodeKind::Document
-        | YamlNodeKind::BlockValue
-        | YamlNodeKind::FlowValue
-        | YamlNodeKind::PlainScalar
-        | YamlNodeKind::BlockSequenceItem
-        | YamlNodeKind::BlockMapping
-        | YamlNodeKind::FlowMapping
-        | YamlNodeKind::BlockMappingPair
-        | YamlNodeKind::FlowPair
-        | YamlNodeKind::BlockSequence
-        | YamlNodeKind::FlowSequence
-        | YamlNodeKind::BlockScalar
-        | YamlNodeKind::SingleQuoteScalar
-        | YamlNodeKind::DoubleQuoteScalar
-        | YamlNodeKind::BooleanScalar
-        | YamlNodeKind::FloatScalar
-        | YamlNodeKind::IntegerScalar
-        | YamlNodeKind::NullScalar
-        | YamlNodeKind::StringScalar
-        | YamlNodeKind::Alias => PointerProjection::Included,
+        NodeKind::Anchor
+        | NodeKind::AnchorName
+        | NodeKind::Tag
+        | NodeKind::YamlDirective
+        | NodeKind::YamlVersion
+        | NodeKind::TagDirective
+        | NodeKind::TagHandle
+        | NodeKind::TagPrefix
+        | NodeKind::ReservedDirective
+        | NodeKind::DirectiveName
+        | NodeKind::DirectiveParameter
+        | NodeKind::EscapeSequence
+        | NodeKind::AliasName => PointerProjection::Excluded,
+        NodeKind::Stream
+        | NodeKind::Document
+        | NodeKind::BlockValue
+        | NodeKind::FlowValue
+        | NodeKind::PlainScalar
+        | NodeKind::BlockSequenceItem
+        | NodeKind::BlockMapping
+        | NodeKind::FlowMapping
+        | NodeKind::BlockMappingPair
+        | NodeKind::FlowPair
+        | NodeKind::BlockSequence
+        | NodeKind::FlowSequence
+        | NodeKind::BlockScalar
+        | NodeKind::SingleQuoteScalar
+        | NodeKind::DoubleQuoteScalar
+        | NodeKind::BooleanScalar
+        | NodeKind::FloatScalar
+        | NodeKind::IntegerScalar
+        | NodeKind::NullScalar
+        | NodeKind::StringScalar
+        | NodeKind::Alias => PointerProjection::Included,
     }
 }
 
@@ -226,10 +226,10 @@ impl PointerBuilder {
     fn resolve_node_entry(
         &mut self,
         node: YamlNode,
-        flat: FlatNode<YamlNodeKind, YamlField>,
-        nodes: &[FlatNode<YamlNodeKind, YamlField>],
-        node_flag_bits: FlagBits<'_>,
-        block_scalars: &[YamlBlockScalarInfo],
+        flat: FlatNode<NodeKind, Field>,
+        nodes: &[FlatNode<NodeKind, Field>],
+        node_flag_bits: NodeFlagBits<'_>,
+        block_scalars: &[BlockScalarInfo],
         source: SourceText<'_>,
     ) -> Result<PointerEntry, PointerError> {
         if pointer_projection(flat.kind()) == PointerProjection::Excluded {
@@ -243,7 +243,7 @@ impl PointerBuilder {
         }
         let inherited = if matches!(
             parent.kind,
-            YamlNodeKind::BlockSequence | YamlNodeKind::FlowSequence
+            NodeKind::BlockSequence | NodeKind::FlowSequence
         ) {
             let elem_idx = parent.seq_index;
             let Some(next_idx) = elem_idx.0.checked_add(1_usize) else {
@@ -267,13 +267,10 @@ impl PointerBuilder {
         if inherited == PointerEntry::Unrepresentable {
             return Ok(PointerEntry::Unrepresentable);
         }
-        if !matches!(
-            flat.kind(),
-            YamlNodeKind::BlockMappingPair | YamlNodeKind::FlowPair
-        ) {
+        if !matches!(flat.kind(), NodeKind::BlockMappingPair | NodeKind::FlowPair) {
             return Ok(inherited);
         }
-        let FieldChild::Single(key_node) = schemas::pair_field_child(nodes, node, YamlField::Key)
+        let FieldChild::Single(key_node) = schemas::pair_field_child(nodes, node, Field::Key)
         else {
             return Ok(PointerEntry::Unrepresentable);
         };
@@ -298,9 +295,9 @@ impl PointerBuilder {
 
 /// Build the complete parent-linked RFC 6901 JSON Pointer table for `nodes` in one linear O(N) pass.
 pub(in super::super) fn build_pointer_table(
-    nodes: &[FlatNode<YamlNodeKind, YamlField>],
-    node_flag_bits: FlagBits<'_>,
-    block_scalars: &[YamlBlockScalarInfo],
+    nodes: &[FlatNode<NodeKind, Field>],
+    node_flag_bits: NodeFlagBits<'_>,
+    block_scalars: &[BlockScalarInfo],
     source: SourceText<'_>,
 ) -> Result<PointerTable, PointerError> {
     let mut builder = PointerBuilder {

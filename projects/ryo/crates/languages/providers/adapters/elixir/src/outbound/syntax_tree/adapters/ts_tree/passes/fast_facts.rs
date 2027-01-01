@@ -3,8 +3,8 @@
 use super::super::types::{ExFactMiss, ExNameText, ExNode, ExSlice, ExSourceText};
 use super::facts;
 use ryo_language::SyntaxProperty;
-use ryo_parser::FlatNode;
-use ryo_parser_elixir::{ElixirField, ElixirNodeKind, ElixirOperator};
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_elixir::{Field, NodeKind, Operator};
 
 /// Fast-path result for zero-copy local text properties in `with_fact_bytes`.
 pub(in super::super) enum FastFactText<'ast> {
@@ -21,8 +21,8 @@ pub(in super::super) enum FastFactText<'ast> {
 /// Dispatch `StaticName`, `StringRaw`, and `NumericDigits` lookups for `with_fact_bytes`.
 #[inline]
 pub(in super::super) fn fast_fact_text<'ast>(
-    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
-    operators: &[ElixirOperator],
+    nodes: &[FlatNode<NodeKind, Field>],
+    operators: &[Operator],
     node: ExNode,
     source: ExSourceText<'ast>,
     property: SyntaxProperty,

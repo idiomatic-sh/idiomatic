@@ -1,5 +1,5 @@
 description = "Only the contract and construction paths of a crate's architectural role are public."
-why = "A private module can still leak through a forwarded name. Keep implementations behind their contracts, including in flat crates without an inbound directory. The factory module exposes constructors, while the consumer chooses implementations."
+why = "A private module can still leak through a forwarded name. Keep implementations behind their contracts, including in flat crates without an inbound directory. The factory module exposes constructors, while the consumer chooses implementations. In a 2-zone SDK crate, only `src/factory.rs` and `src/public/**` cross the crate boundary; `src/internal.rs` and `src/internal/**` have zero unrestricted `pub` declarations."
 params = { role = { type = "string", description = "The enclosing spec selects workflow, domain, contract, domain-adapter, provider, cli or sdk." } }
 
 query = '''
@@ -77,18 +77,20 @@ let ordinary = select id from external where
    (role = "workflow" and ((path = "lib.rs" and name = "inbound") or (path = "inbound.rs" and name = "use_cases") or path = "inbound/use_cases.rs" or (matches(path,"^inbound/use_cases/[^/]+[.]rs$") and glob_any(name,"{interface,types,errors}")))) or
    (glob_any(role,"{domain,domain-adapter,contract}") and ((path = "lib.rs" and not glob_any(name,"{composition,cases,fixtures,service,adapters,concepts,collections,application,domain,inbound,outbound}")) or (matches(path,"^[^/]+[.]rs$") and path != "lib.rs" and path != "factory.rs" and path != "composition.rs" and glob_any(name,"{interface,types,errors,schema,view,factory}")))) or
    (role = "provider" and path = "lib.rs" and name = "settings") or
-   (glob_any(role,"{sdk,cli}") and path = "lib.rs" and name = "resources") or
-   (role = "sdk" and (path = "resources.rs" or matches(path,"^resources/[^/]+[.]rs$")) and not glob_any(name,"{composition,service,adapters,concepts,application,domain,inbound,outbound,fixtures,macros,types,errors,connections}"))
+   (role = "cli" and path = "lib.rs" and name = "resources") or
+   (role = "sdk" and path = "public.rs" and not glob_any(name,"{internal,composition,service,adapters,concepts,application,domain,inbound,outbound,fixtures,macros,types,errors,connections,factory,schemas,entry}")) or
+   (role = "sdk" and matches(path,"^public/[^/]+/namespaces[.]rs$") and not glob_any(name,"{client,types,errors,macros,namespaces,contract,internal,composition,service,adapters,concepts,application,domain,inbound,outbound,fixtures,connections,factory,schemas,entry}"))
  )) or
  (role = "cli" and path = "resources.rs" and glob_any(kind,"{fn,enum,trait}")) or
  (kind = "fn" and path = "factory.rs" and name = "new");
 let ordinary-and-chosen = union(left=ordinary, right=chosen);
 let permitted = union(left=ordinary-and-chosen, right=cli-plain-structs);
 let scopes = select * from placed where path = "lib.rs" or path = "factory.rs" or
- (glob_any(role,"{sdk,cli}") and matches(path,"^resources(/[^/]+){0,2}[.]rs$")) or
+ (role = "cli" and matches(path,"^resources(/[^/]+){0,2}[.]rs$")) or
+ (role = "sdk" and (path = "public.rs" or matches(path,"^public/[^/]+[.]rs$") or matches(path,"^public/[^/]+/namespaces[.]rs$") or matches(path,"^public/[^/]+/namespaces/[^/]+[.]rs$") or path = "internal.rs" or starts_with(path,"internal/"))) or
  (role = "workflow" and matches(path,"^(composition|inbound|inbound/use_cases|inbound/use_cases/[^/]+)[.]rs$")) or
  (glob_any(role,"{domain,domain-adapter,contract}") and matches(path,"^[^/]+[.]rs$"));
-let blocked = select id from scopes where role != "sdk" or kind != "use" or path = "factory.rs";
+let blocked = select id from scopes where role != "sdk" or kind != "use" or path = "factory.rs" or path = "public.rs" or matches(path,"^public/[^/]+/namespaces[.]rs$") or path = "internal.rs" or starts_with(path,"internal/");
 let contract-uses = select id from placed where role="contract" and path="lib.rs" and kind="use";
 let names-in-use = select occurrence as id,target,binding from "static-import";
 let vocabulary = axis(from=contract-uses,relation="syntax-child",direction=descendant,domain=names-in-use);
@@ -112,6 +114,7 @@ let checked = antijoin(left=blocked,right=allowed-uses,left-on=["id"],right-on=[
 let wrong = antijoin(left=checked, right=permitted, left-on=["id"], right-on=["id"]);
 let forwards = select id from placed where glob_any(kind,"{use,extern-crate,module}") and (
  (role = "workflow" and matches(path,"^inbound/use_cases/[^/]+/(interface|types|errors)[.]rs$")) or
+ (role = "sdk" and matches(path,"^public/[^/]+/(client|types|errors)[.]rs$")) or
  (glob_any(role,"{domain,domain-adapter,contract}") and matches(path,"^[^/]+/(interface|types|errors|schema|view)[.]rs$")));
 let problems = union(left=wrong, right=forwards);
 let findings = select l.file as file, l.span as span, l.kind as kind, l.role as role from placed as l join problems as r on l.id = r.id;
@@ -202,9 +205,66 @@ then.findings = [{ path = "src/lib.rs", line = 2 }]
 
 [[scenarios]]
 id = "edges"
-scenario = "The SDK controls its own approved resource exports."
+scenario = "The SDK exposes only factory and curated public resource re-exports while keeping public and internal modules private."
 given.params = { role = "sdk" }
-given.files.'src/lib.rs' = "mod resources; pub use resources::query;"
+given.files.'src/lib.rs' = """
+pub mod factory;
+mod public;
+mod internal;
+pub use public::query;
+"""
+given.files.'src/public.rs' = "pub mod query;"
+given.files.'src/public/query.rs' = """
+pub(crate) mod client;
+pub(crate) mod types;
+mod namespaces;
+pub use client::Client;
+pub use types::Request;
+pub use namespaces::builders;
+"""
+given.files.'src/public/query/namespaces.rs' = "pub mod builders;"
+given.files.'src/public/query/namespaces/builders.rs' = "pub use demo_plan::builders::types::Builder;"
+given.files.'src/public/query/client.rs' = "pub trait Client { fn run(&self); }"
+given.files.'src/internal.rs' = "pub(crate) mod query;"
+given.files.'src/internal/query.rs' = "pub(crate) mod run;"
+given.files.'src/internal/query/run/entry.rs' = "pub(super) struct RunEntryService;"
+
+[[scenarios]]
+id = "sdk-two-zone-violations"
+scenario = "Exposing public/internal modules in lib.rs, declaring pub items in internal/**, or forwarding in public/<resource>/client.rs all fail."
+given.params = { role = "sdk" }
+given.files.'src/lib.rs' = """
+pub mod factory;
+pub mod public;
+pub mod internal;
+"""
+given.files.'src/public.rs' = """
+pub mod query;
+pub mod internal;
+"""
+given.files.'src/public/query.rs' = """
+pub mod client;
+pub struct Private;
+"""
+given.files.'src/public/query/client.rs' = "pub use crate::internal::Leak;"
+given.files.'src/public/query/namespaces.rs' = "pub fn leak() {}"
+given.files.'src/public/query/namespaces/builders.rs' = "pub fn leak() {}"
+given.files.'src/internal.rs' = "pub mod query;"
+given.files.'src/internal/query.rs' = "pub use run::entry::RunEntryService;"
+given.files.'src/internal/query/run/entry.rs' = "pub struct Leak;"
+then.findings = [
+  { path = "src/lib.rs", line = 2 },
+  { path = "src/lib.rs", line = 3 },
+  { path = "src/public.rs", line = 2 },
+  { path = "src/public/query.rs", line = 1 },
+  { path = "src/public/query.rs", line = 2 },
+  { path = "src/public/query/client.rs", line = 1 },
+  { path = "src/public/query/namespaces.rs", line = 1 },
+  { path = "src/public/query/namespaces/builders.rs", line = 1 },
+  { path = "src/internal.rs", line = 1 },
+  { path = "src/internal/query.rs", line = 1 },
+  { path = "src/internal/query/run/entry.rs", line = 1 },
+]
 
 [[scenarios]]
 id = "command"
@@ -216,13 +276,11 @@ pub mod output;
 """
 then.findings = [{ path = "src/lib.rs", line = 2 }]
 
-
 [[scenarios]]
 id = "alias-contract"
 scenario = "The owner can name a borrowed contract view. Its target is checked by contract-type-ownership."
 given.params = { role = "domain" }
 given.files.'src/view/types.rs' = "pub type Slice<'a> = &'a [u8];"
-
 
 [[scenarios]]
 id = "inline"
@@ -230,20 +288,6 @@ scenario = "An inline contract namespace cannot bypass the placed contract files
 given.params = { role = "domain" }
 given.files.'src/price.rs' = "pub mod types { pub use crate::domain::Internal; }"
 then.findings = [{ path = "src/price.rs", line = 1 }]
-
-[[scenarios]]
-id = "sdk-resource"
-scenario = "A resource places entry modules and forwards contract names, keeping service implementations private."
-given.params = { role = "sdk" }
-given.files.'src/resources.rs' = "pub mod price;"
-given.files.'src/resources/price.rs' = """
-pub mod quote;
-pub use quote::Quote;
-pub mod service;
-pub struct Private;
-"""
-given.files.'src/resources/price/quote.rs' = "pub mod composition;"
-then.findings = [{ path = "src/resources/price.rs", line = 3 }, { path = "src/resources/price.rs", line = 4 }, { path = "src/resources/price/quote.rs", line = 1 }]
 
 [[scenarios]]
 id = "cli-resource"
@@ -255,7 +299,6 @@ pub fn command() {}
 pub mod execute;
 """
 then.findings = [{ path = "src/resources.rs", line = 3 }]
-
 
 [[scenarios]]
 id = "cli-runner-contract"
@@ -300,7 +343,6 @@ then.findings = [
   { path = "src/resources/report.rs", line = 1 },
   { path = "src/resources/service.rs", line = 1 },
 ]
-
 
 [[scenarios]]
 id = "contract-local-shadow"

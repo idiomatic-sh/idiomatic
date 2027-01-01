@@ -14,7 +14,7 @@ use super::parser_frames::{
 use crate::domain::labels::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use crate::settings::BashVersion;
+use crate::settings::Version;
 use ryo_language::Flag;
 
 impl BashParser<'_, '_> {
@@ -517,7 +517,7 @@ impl BashParser<'_, '_> {
             return Ok(());
         }
         if self.starts_with(TOK_DOUBLE_SEMI_AMP) == Flag::Raised {
-            if self.version == BashVersion::Bash3 {
+            if self.version == Version::Bash3 {
                 let err_s = self.pos_byte();
                 let err_e = schemas::to_byte_pos(self.pos.0.saturating_add(3_usize));
                 return Err(Self::syntax_err_span(err_s, err_e));
@@ -534,7 +534,7 @@ impl BashParser<'_, '_> {
             self.emit_tok(Token::DoubleSemi, Field::Termination, start, end);
             self.set_end(item_node, end)?;
         } else if self.starts_with(TOK_SEMI_AMP) == Flag::Raised {
-            if self.version == BashVersion::Bash3 {
+            if self.version == Version::Bash3 {
                 let err_s = self.pos_byte();
                 let err_e = schemas::to_byte_pos(self.pos.0.saturating_add(2_usize));
                 return Err(Self::syntax_err_span(err_s, err_e));

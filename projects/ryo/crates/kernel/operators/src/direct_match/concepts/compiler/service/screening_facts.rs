@@ -17,7 +17,7 @@ use crate::direct_match::concepts::compiler_shape::types::{
 use crate::direct_match::concepts::vm_ir::schema::{
     CompiledFactConst, CompiledFactTest, CompiledNeedle, CompiledRegex, RequiredNeedle,
 };
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_language::{Count, Flag};
 use ryo_plan::pattern_plan::types::Comparison;
 use ryo_relations::description::types::EscapeIntroducers;
@@ -141,7 +141,7 @@ fn collect_safe_static_segments(byte_set: WordSlice<'_>) -> SafeStaticSegmentSet
         return SafeStaticSegmentSet::Skip;
     }
     let mut words: Vec<ByteBox> = Vec::with_capacity(byte_set.0.len());
-    let mut seen: FxHashSet<StaticSegKey<'_>> = FxHashSet::default();
+    let mut seen: FxHashSet<StaticSegKey<'_>> = FxHashSet::with_hasher(FxBuildHasher);
     for bytes in byte_set.0 {
         let StaticScreenSegment::Word(seg) = safe_static_name_segment(CompilerBytes(bytes)) else {
             return SafeStaticSegmentSet::Skip;

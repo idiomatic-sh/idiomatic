@@ -1,6 +1,6 @@
 //! Contract for the zero-alloc flat register VM structural matcher.
 
-use super::types::{MatcherScratch, RootTokenCache, TokenRootAnchor, VmMatchTarget};
+use super::types::{MatchScratch, RootTokenCache, TokenRootAnchor, VmMatchTarget};
 use crate::direct_match::concepts::decision_dag::interface::DagResumeHit;
 use crate::direct_match::concepts::vm_ir::schema::ClauseId;
 use crate::direct_match::schema::{CompiledClause, DirectProgram};
@@ -63,14 +63,14 @@ pub trait MatcherServicePort: Send + Sync {
     /// Instrumentation kit retained by this matcher for per-session timing and measurement.
     type Kit: Instruments;
 
-    /// Per-file session handle borrowing `&'a Self`, `&'a mut MatcherScratch`, and `&'a T`.
+    /// Per-file session handle borrowing `&'a Self`, `&'a mut MatchScratch`, and `&'a T`.
     type Session<'a, T: SyntaxTreeServicePort + 'a>: MatcherSessionServicePort<T::Node>
-        + From<(&'a Self, &'a mut MatcherScratch, &'a T)>
+        + From<(&'a Self, &'a mut MatchScratch, &'a T)>
     where
         Self: 'a;
 
     /// Allocate fresh reusable per-worker matcher scratch buffers.
-    fn new_scratch(&self) -> MatcherScratch;
+    fn new_scratch(&self) -> MatchScratch;
 
     /// Borrow the injected instrumentation kit for per-file session construction.
     fn matcher_kit(&self) -> &Self::Kit;

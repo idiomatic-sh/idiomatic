@@ -3,15 +3,15 @@
 use super::factory;
 use super::interface::LexicalScopeServicePort;
 use super::schema::{
-    AnchorSpan, BuiltinStatus, DeclOutcome, DeclPlacement, DeclSpec, LexicalScopeCount,
-    LexicalScopeId, LexicalSymbolCount, LexicalSymbolId, LexicalSymbolLookup, NamespaceId, RefSpec,
+    AnchorSpan, BuiltinStatus, DeclOutcome, DeclPlacement, DeclSpec, LexicalSymbolCount,
+    LexicalSymbolId, LexicalSymbolLookup, NamespaceId, RefSpec, ScopeCount, ScopeId,
     SemanticAnchorQuery, SymbolResolution,
 };
 use crate::walk::concepts::syntax_stream::schema::{BindingAccess, BindingState, SyntaxValue};
 use crate::walk::concepts::syntax_tree::schema::SemanticEdge;
 use crate::{Flag, SyntaxProperty};
 use instrumentation::Off;
-use ryo_table::table::types::{ByteSpan, NameText, Offset};
+use ryo_relations::table::types::{ByteSpan, NameText, Offset};
 
 fn span(start: u32, end: u32) -> ByteSpan {
     ByteSpan {
@@ -42,8 +42,8 @@ fn check(service: &mut impl LexicalScopeServicePort) {
         panic!("expected primary declaration");
     };
 
-    assert_eq!(service.push_scope(span(15, 80)), LexicalScopeId(1));
-    assert_eq!(service.current_scope(), LexicalScopeId(1));
+    assert_eq!(service.push_scope(span(15, 80)), ScopeId(1));
+    assert_eq!(service.current_scope(), ScopeId(1));
     service.record_node_scope(span(30, 35));
 
     let DeclOutcome::Primary(inner_id) = service.declare(DeclSpec {
@@ -99,9 +99,9 @@ fn check(service: &mut impl LexicalScopeServicePort) {
         panic!("expected root declaration");
     };
 
-    assert_eq!(service.pop_scope(), LexicalScopeId(0));
-    service.set_scope(LexicalScopeId(0));
-    assert_eq!(service.scope_count(), LexicalScopeCount(2));
+    assert_eq!(service.pop_scope(), ScopeId(0));
+    service.set_scope(ScopeId(0));
+    assert_eq!(service.scope_count(), ScopeCount(2));
     assert_eq!(service.symbol_count(), LexicalSymbolCount(3));
     assert_table_facts(service, outer_id, inner_id, shared_id);
 }
@@ -121,7 +121,7 @@ fn assert_table_facts(
     let LexicalSymbolLookup::Found(outer_view) = service.symbol(outer_id) else {
         panic!("expected outer symbol");
     };
-    assert_eq!(shared_view.scope, LexicalScopeId(0));
+    assert_eq!(shared_view.scope, ScopeId(0));
     assert_eq!(inner_view.shadows_outer, Flag::Raised);
     assert_eq!(outer_view.shadows_outer, Flag::Lowered);
     assert_eq!(inner_view.reads.0, 1);

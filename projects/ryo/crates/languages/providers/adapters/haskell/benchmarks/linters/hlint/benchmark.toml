@@ -289,3 +289,6 @@ use-unless = "accepted-syntax"
 use-void = "accepted-syntax"
 use-when = "accepted-syntax"
 use-zip-with = "accepted-syntax"
+
+[query-modules]
+"haskell/hlint/hlint-directives.star" = "fragments/hlint-directives.star"

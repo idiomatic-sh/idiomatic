@@ -1,0 +1,37 @@
+description = "A resource's own public passive types: data definitions and standard trait impls only."
+why = "A resource that exposes passive data types of its own keeps them in `src/public/<resource>/types.rs`, declared by `src/public/<resource>.rs` and governed by `types-shape` and `no-stuttering-names`."
+content = '''
+//! The types of the `{{ resource }}` resource.
+compile_error!("TM: Define the public types of {{ resource }}");
+'''
+
+[params]
+resource = { type = "identifier", description = "The resource, captured from its path." }
+
+[given]
+file = 'sdk/src/public/greeting/types.rs'
+params = { resource = 'greeting' }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'sdk/src/public/greeting/types.rs' = '''
+//! The types of the `greeting` resource.
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.files.'sdk/src/public/greeting/types.rs' = '''
+//! The types of the `greeting` resource.
+
+/// A thing the template does not ask for.
+pub struct Extra;
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'resource-types#count', path = '.' },
+]

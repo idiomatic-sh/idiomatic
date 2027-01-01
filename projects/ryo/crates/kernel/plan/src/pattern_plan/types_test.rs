@@ -1,17 +1,13 @@
-//! Unit proofs for `pattern_plan::types` iterative `Drop` and `PlanProfile::empty()`.
+//! Unit proofs for `pattern_plan::types` iterative `Drop`.
 
 use super::types::{
-    CaptureMode, EdgeKey, EdgePath, LineSpatialFilter, MatchElement, MatchValue, Navigation,
-    PlanProfile, Seal, Series, StructuralEdge, StructuralMatch,
+    CaptureMode, EdgeKey, EdgePath, LineSpatialFilter, MatchElement, MatchValue, Navigation, Seal,
+    Series, StructuralEdge, StructuralMatch,
 };
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 #[test]
-fn constructs_zeroed_plan_profile_and_drops_nested_types() {
-    let profile = PlanProfile::empty();
-    assert_eq!(profile.clauses, Count::ZERO);
-    assert_eq!(profile.descendant_edges, Count::ZERO);
-
+fn drops_nested_pattern_plan_types_iteratively() {
     let edge = StructuralEdge {
         navigation: Navigation::Child,
         through: EdgePath::Direct,

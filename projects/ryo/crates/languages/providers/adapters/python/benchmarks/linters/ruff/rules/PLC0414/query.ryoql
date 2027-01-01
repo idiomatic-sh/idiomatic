@@ -1,5 +1,0 @@
-match a: alias {
-    name: n: element identifier,
-    asname: an: element identifier
-} where n.static_name = an.static_name and a.file excludes "(?:^|/)__init__\.py$|\.pyi$";
-emit a suppress comments("PLC0414") from "python/ruff/noqa-directives";

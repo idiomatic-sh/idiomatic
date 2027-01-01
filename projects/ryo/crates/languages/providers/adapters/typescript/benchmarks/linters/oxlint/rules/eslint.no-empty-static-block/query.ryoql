@@ -1,2 +1,0 @@
-match n: "static-block" { not exists has _, not exists has token line | block };
-emit n suppress comments("no-empty-static-block") from "typescript/oxlint/eslint-directives";

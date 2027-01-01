@@ -2,7 +2,7 @@
 
 use super::passes::pointer;
 use super::schemas;
-use super::types::{FlagBits, PointerLookup, SourceText, TsYamlStorage, YamlNode};
+use super::types::{NodeFlagBits, PointerLookup, SourceText, TsYamlStorage, YamlNode};
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
@@ -29,8 +29,8 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{ByteSpan, Flag, KindBits, NameText, SyntaxAcceptance, SyntaxProperty};
-use ryo_parser::{FlatNode, ParserSource};
-use ryo_parser_yaml::{YamlField, YamlNodeKind};
+use ryo_parser::tree::types::{FlatNode, ParserSource};
+use ryo_parser_yaml::{Field, NodeKind};
 
 struct NoopLexicalWalk;
 impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
@@ -117,11 +117,7 @@ fn parse_flat_for_test(yaml: &str) -> TsYamlStorage {
     storage
 }
 
-fn find_node_for_span(
-    nodes: &[FlatNode<YamlNodeKind, YamlField>],
-    start: usize,
-    end: usize,
-) -> YamlNode {
+fn find_node_for_span(nodes: &[FlatNode<NodeKind, Field>], start: usize, end: usize) -> YamlNode {
     let start_u32 = u32::try_from(start).expect("start u32");
     let end_u32 = u32::try_from(end).expect("end u32");
     let idx = nodes
@@ -471,7 +467,7 @@ fn check_complex_yaml_keys() {
     let parsed_view = flat_storage.parser.view();
     let table = pointer::build_pointer_table(
         parsed_view.tree.as_slice(),
-        FlagBits(parsed_view.node_flag_bits),
+        NodeFlagBits(parsed_view.node_flag_bits),
         parsed_view.block_scalars,
         SourceText(yaml),
     )
@@ -518,7 +514,7 @@ fn check_pointer_table_scaling_and_reuse() {
     let deep_view = deep_storage.parser.view();
     let deep_table = pointer::build_pointer_table(
         deep_view.tree.as_slice(),
-        FlagBits(deep_view.node_flag_bits),
+        NodeFlagBits(deep_view.node_flag_bits),
         deep_view.block_scalars,
         SourceText(&deep_yaml),
     )
@@ -556,7 +552,7 @@ fn check_pointer_table_scaling_and_reuse() {
     let wide_view = wide_storage.parser.view();
     let wide_table = pointer::build_pointer_table(
         wide_view.tree.as_slice(),
-        FlagBits(wide_view.node_flag_bits),
+        NodeFlagBits(wide_view.node_flag_bits),
         wide_view.block_scalars,
         SourceText(&wide_yaml),
     )

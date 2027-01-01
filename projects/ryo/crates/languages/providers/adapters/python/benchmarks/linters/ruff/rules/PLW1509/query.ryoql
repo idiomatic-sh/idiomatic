@@ -1,6 +1,0 @@
-match kw: keyword {
-    parent element "call-arguments" { parent call { func: f: name | attribute } },
-    arg: element identifier,
-    value: v: _
-} where f.qualified_name = "subprocess.Popen" and kw.static_name = "preexec_fn" and v.text != "None";
-emit kw suppress comments("PLW1509") from "python/ruff/noqa-directives";

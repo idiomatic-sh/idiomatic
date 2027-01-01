@@ -1,8 +1,0 @@
-match call { func: f: name | attribute } where f.qualified_name = "subprocess.run";
-emit f suppress comments("PLW1510") from "python/ruff/noqa-directives";
-
-match kw: keyword {
-    parent element "call-arguments" { parent call { func: f: name | attribute } },
-    arg: element identifier
-} where f.qualified_name = "subprocess.run" and kw.static_name = "check";
-exclude f;

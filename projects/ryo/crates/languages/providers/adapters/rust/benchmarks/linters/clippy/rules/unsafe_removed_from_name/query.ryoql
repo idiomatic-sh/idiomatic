@@ -1,9 +1,0 @@
-match use {
-    first has head: element visibility | "use-kw",
-    contains "use-tree" {
-        path: path { has "path-segment" { has "name-ref" { has id: token ident where id.matches = "Unsafe|unsafe" } } },
-        has rename { has name { has new: token ident where new.excludes = "Unsafe|unsafe" } }
-    },
-    has tail: token semicolon
-};
-emit span(head,tail) suppress attributes("clippy::unsafe_removed_from_name,clippy::style,clippy::all");

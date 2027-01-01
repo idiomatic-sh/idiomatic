@@ -12,7 +12,7 @@ use super::super::harness::fixtures::{
     self as harness, DirectTestError, FixtureProvider, QuietKit,
 };
 use crate::compare::schema::{
-    CompareCell, CompiledExtractColumn, CompiledExtractSpec, ExtractProgram, ExtractRelationHeader,
+    CompiledExtractColumn, CompiledExtractSpec, EvalCell, ExtractProgram, ExtractRelationHeader,
     ExtractedRow, ExtractedRowList,
 };
 use ryo_language::author::types::ByteSlice;
@@ -22,11 +22,11 @@ use ryo_language::walk::concepts::syntax_tree::schema::{SyntaxToken, TokenSignif
 use ryo_language::{Count, FieldCode, KindBits, SyntaxAcceptance};
 use ryo_plan::compare_plan::types::{CompareCellType, ExtractExpr};
 use ryo_plan::pattern_plan::types::{
-    CaptureMode, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause, MatchElement,
-    MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation, Seal, StructuralEdge,
-    StructuralMatch, StructuralTest,
+    CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause,
+    MatchCondition, MatchElement, MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation,
+    Seal, StructuralEdge, StructuralMatch, StructuralTest,
 };
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::WordText;
 use std::cell::Cell;
 
 #[test]
@@ -292,6 +292,128 @@ fn r4_p0_08_screened_invalid_file_during_extract_never_fabricates_accepted()
     Ok(())
 }
 
+#[test]
+fn extract_file_guard_miss_skips_parse_while_matching_file_extracts() -> Result<(), DirectTestError>
+{
+    let compiler = compiler::factory::new(QuietKit);
+    let empty_prog = compiler.compile_with_capabilities(
+        &[],
+        super::super::harness::fixtures::test_caps(),
+        &[],
+    )?;
+    let guarded_plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                line_spatial: LineSpatialFilter::Any,
+                element: MatchElement::Node,
+                kinds: vec![KindBits(2)],
+                tests: Vec::new(),
+                edges: Vec::new(),
+                capture: CaptureMode::Project,
+            },
+            conditions: vec![MatchCondition {
+                left: MatchValue::Read(Count(0), MatchProperty::File),
+                comparison: Comparison::Glob,
+                right: MatchValue::Bytes(WordText::from("src/**/*.src")),
+            }],
+            or_groups: Vec::new(),
+            extent: MatchExtent::Single,
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: Vec::new(),
+    };
+    let ext_direct = compiler.compile_with_capabilities(
+        &[],
+        super::super::harness::fixtures::test_caps(),
+        &[guarded_plan],
+    )?;
+    let extract_prog = ExtractProgram {
+        direct: ext_direct,
+        relations: Box::new([ExtractRelationHeader {
+            name: Box::from("r"),
+            columns: Box::new([Box::from("c")]),
+        }]),
+        specs: Box::new([CompiledExtractSpec {
+            relation_index: 0,
+            columns: Box::new([CompiledExtractColumn {
+                cell_type: CompareCellType::Text,
+                expr: ExtractExpr::Scalar(MatchValue::Read(Count(0), MatchProperty::Text)),
+                regexes: Box::new([]),
+                reads: Box::new([]),
+            }]),
+        }]),
+    };
+
+    // Out-of-scope file fails file guards and must skip `open_tree` completely.
+    let other_src = b"[section]\nname = \"demo\"\n";
+    let rejecting_provider = FixtureProvider {
+        nodes: vec![harness::make_node(1, 0, 0, 24, Vec::new())],
+        tokens: Vec::new(),
+        comments: Vec::new(),
+        scoped_directives: Vec::new(),
+        acceptance: SyntaxAcceptance::Rejected,
+        parses: Cell::new(0),
+        fact_calls: Cell::new(0),
+        comment_calls: Cell::new(0),
+        directive_calls: Cell::new(0),
+    };
+    let mut exec_skip = harness::make_exec(&rejecting_provider);
+    let mut skipped_rows: Vec<ExtractedRow> = Vec::new();
+    let skip_outcome = exec_skip.execute_and_extract(
+        &empty_prog,
+        DirectExtractPlan::Extract {
+            program: &extract_prog,
+            rows: &mut skipped_rows,
+        },
+        FileContext::from("manifest.cfg"),
+        ByteSlice::from(&other_src[..]),
+    )?;
+    assert_eq!(rejecting_provider.parses.get(), 0);
+    assert_eq!(skip_outcome.acceptance, SyntaxAcceptance::Accepted);
+    assert_eq!(skipped_rows.len(), 0);
+
+    let mut direct_rows = ExtractedRowList(Vec::new());
+    exec_skip.extract_rows(
+        &extract_prog,
+        FileContext::from("manifest.cfg"),
+        ByteSlice::from(&other_src[..]),
+        &mut direct_rows,
+    )?;
+    assert_eq!(rejecting_provider.parses.get(), 0);
+    assert_eq!(direct_rows.0.len(), 0);
+    drop(exec_skip);
+
+    // In-scope file passes file guards, parses once, and extracts its row.
+    let matched_src = b"foo";
+    let matching_provider = FixtureProvider {
+        nodes: vec![
+            harness::make_node(1, 0, 0, 3, vec![1]),
+            harness::make_leaf_node(2, 0, 0, 3, "foo"),
+        ],
+        acceptance: SyntaxAcceptance::Accepted,
+        ..rejecting_provider
+    };
+    let mut exec_match = harness::make_exec(&matching_provider);
+    let mut matched_rows: Vec<ExtractedRow> = Vec::new();
+    let match_outcome = exec_match.execute_and_extract(
+        &empty_prog,
+        DirectExtractPlan::Extract {
+            program: &extract_prog,
+            rows: &mut matched_rows,
+        },
+        FileContext::from("src/item.src"),
+        ByteSlice::from(&matched_src[..]),
+    )?;
+    assert_eq!(matching_provider.parses.get(), 1);
+    assert_eq!(match_outcome.acceptance, SyntaxAcceptance::Accepted);
+    assert_eq!(matched_rows.len(), 1);
+    assert_eq!(
+        matched_rows[0].row.cells[0],
+        EvalCell::Text(Box::from("foo"))
+    );
+    Ok(())
+}
+
 fn build_token_stream_fixture(count: usize) -> (Vec<u8>, FixtureProvider) {
     let mut src = Vec::new();
     let mut tokens = Vec::with_capacity(count);
@@ -539,6 +661,6 @@ fn r2_p0_14_audit_comments_uses_shared_evaluator_between_execute_and_extract()
     assert_eq!(hits.len(), 1);
     assert_eq!((hits[0].start.0, hits[0].end.0), (3, 23));
     assert_eq!(rows.0.len(), 1);
-    assert_eq!(rows.0[0].row.cells.as_ref(), &[CompareCell::Number(3)]);
+    assert_eq!(rows.0[0].row.cells.as_ref(), &[EvalCell::Number(3)]);
     Ok(())
 }

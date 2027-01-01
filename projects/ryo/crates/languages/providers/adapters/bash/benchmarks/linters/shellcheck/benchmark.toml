@@ -269,3 +269,6 @@ SC3045 = "accepted-syntax"
 SC3054 = "accepted-syntax"
 SC3057 = "accepted-syntax"
 SC3060 = "accepted-syntax"
+
+[query-modules]
+"bash/shellcheck/shellcheck-directives.star" = "fragments/shellcheck-directives.star"

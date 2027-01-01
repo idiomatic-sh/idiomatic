@@ -16,7 +16,6 @@ name = "ryo_relations"
 
 [dependencies]
 instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.1" }
-ryo_table = { package = "idiomatic-sh-ryo-table", path = "../table/interface", version = "0.5.0" }
 strum.workspace = true
 thiserror.workspace = true
 

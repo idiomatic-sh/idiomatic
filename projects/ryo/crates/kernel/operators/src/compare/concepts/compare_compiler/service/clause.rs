@@ -1,13 +1,13 @@
 //! Single-clause Stage-2 `CompareClause` -> `CompiledCompareClause` lowering pass.
 
-use super::super::super::super::errors::CompareCompileError;
+use super::super::super::super::errors::PlanCompileError;
 use super::super::super::ir::schema::{
     BindingIndex, CompareBindingCount, CompiledCompareClause, CompiledComparePred,
     CompiledEmitField, FieldName, RelationLookup,
 };
 use super::super::types::{
     ClauseHoist, CycleCompileInput, DownstreamRefs, JoinPlanInput, PartitionedClause,
-    RelationCatalog,
+    ReachableCompileInput, RelationCatalog,
 };
 use super::{CompareCompilerService, expr, liveness};
 use instrumentation::Instruments;
@@ -15,7 +15,7 @@ use ryo_plan::compare_plan::concepts::compare_lowerer::interface::CompareLowerer
 use ryo_plan::compare_plan::types::{
     CompareClause, CompareEmitAnchor, CompareExpr, ComparePredicate,
 };
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::BTreeSet;
 
 /// Flatten a top-level `ComparePredicate::And` tree into a linear conjunct slice.
@@ -34,7 +34,8 @@ fn flatten_conjuncts(root: &ComparePredicate) -> Vec<&ComparePredicate> {
             | ComparePredicate::NotExists { .. }
             | ComparePredicate::Exists { .. }
             | ComparePredicate::Count { .. }
-            | ComparePredicate::Cyclic { .. } => out.push(cur),
+            | ComparePredicate::Cyclic { .. }
+            | ComparePredicate::ReachableCount { .. } => out.push(cur),
         }
     }
     out
@@ -47,7 +48,7 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
         hoist: &mut ClauseHoist<'_>,
         conjuncts: &[&'a ComparePredicate],
         binding_count: CompareBindingCount,
-    ) -> Result<PartitionedClause<'a>, CompareCompileError> {
+    ) -> Result<PartitionedClause<'a>, PlanCompileError> {
         let mut local_filters: Vec<Vec<CompiledComparePred>> = vec![Vec::new(); binding_count.0];
         let mut top_subqueries = Vec::with_capacity(conjuncts.len());
         let mut top_cycles = Vec::with_capacity(conjuncts.len());
@@ -61,7 +62,7 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
                     let CompiledComparePred::Subquery(id) =
                         self.compile_pred(conj, binding_count, hoist)?
                     else {
-                        return Err(CompareCompileError::UnboundedJoin);
+                        return Err(PlanCompileError::UnboundedJoin);
                     };
                     top_subqueries.push(id);
                 }
@@ -80,6 +81,27 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
                             dst_column: *dst_column,
                             from_expr,
                             to_expr,
+                        },
+                    )?;
+                    top_cycles.push(id);
+                }
+                ComparePredicate::ReachableCount {
+                    edge_relation,
+                    src_column,
+                    dst_column,
+                    from_expr,
+                    comparison,
+                    rhs,
+                } => {
+                    let id = expr::register_reachable(
+                        hoist,
+                        ReachableCompileInput {
+                            edge_relation: RelationLookup(edge_relation.as_ref()),
+                            src_column: *src_column,
+                            dst_column: *dst_column,
+                            from_expr,
+                            comparison: *comparison,
+                            rhs,
                         },
                     )?;
                     top_cycles.push(id);
@@ -113,10 +135,10 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
         rule: Count,
         clause: &CompareClause,
         relations: &mut RelationCatalog,
-    ) -> Result<CompiledCompareClause, CompareCompileError> {
+    ) -> Result<CompiledCompareClause, PlanCompileError> {
         let binding_count = CompareBindingCount(clause.bindings.len());
         if binding_count.0 == 0_usize {
-            return Err(CompareCompileError::EmptyBindings);
+            return Err(PlanCompileError::EmptyBindings);
         }
         let anchor_binding = match clause.anchor {
             CompareEmitAnchor::SpanColumn(col) | CompareEmitAnchor::FileColumn(col) => {
@@ -129,7 +151,7 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
             0_usize
         });
         let Some(seed_binding) = clause.bindings.get(seed_idx.0) else {
-            return Err(CompareCompileError::EmptyBindings);
+            return Err(PlanCompileError::EmptyBindings);
         };
         let seed_relation =
             expr::intern_relation(relations, RelationLookup(seed_binding.relation.as_ref()));
@@ -152,7 +174,7 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
         let mut fields = Vec::with_capacity(clause.fields.len());
         for field in &clause.fields {
             if matches!(field.expr, CompareExpr::Tuple(_)) {
-                return Err(CompareCompileError::UnsupportedTupleConversion);
+                return Err(PlanCompileError::UnsupportedTupleConversion);
             }
             fields.push(CompiledEmitField {
                 name: FieldName(Box::from(field.name.as_ref())),
@@ -163,6 +185,7 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
             binding_count,
             seed_binding: seed_idx,
             anchor: clause.anchor,
+            witness: clause.witness,
             fields: &fields,
             residuals: &built_join.residuals,
             top_subqueries: &parts.top_subqueries,
@@ -184,6 +207,7 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
             top_cycles: parts.top_cycles.into_boxed_slice(),
             residual_predicates: built_join.residuals.into_boxed_slice(),
             anchor: clause.anchor,
+            witness: clause.witness,
             fields: fields.into_boxed_slice(),
         })
     }

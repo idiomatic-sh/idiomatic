@@ -9,12 +9,12 @@ use crate::direct_match::concepts::vm_ops::schema::VmProgram;
 use crate::direct_match::concepts::vm_search::schema::CompiledByteRegex;
 use rustc_hash::FxHashSet;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SyntaxToken, TokenSelection};
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SyntaxToken};
 use ryo_language::{Flag, KindBits, NameText, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, EdgeKey, EdgePath, MatchElement, Navigation, PolicyScope, Seal,
 };
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::borrow::Borrow;
 
 /// Dense compile-time deduplicated spatial AST kind-set identifier.
@@ -94,6 +94,16 @@ pub(crate) struct PartitionKey(pub(crate) Box<[u8]>);
 
 impl Borrow<[u8]> for PartitionKey {
     fn borrow(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+/// Nominal owned regex pattern source key for pack-local deduplication caches.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct RegexPatternKey(pub(crate) Box<str>);
+
+impl Borrow<str> for RegexPatternKey {
+    fn borrow(&self) -> &str {
         &self.0
     }
 }
@@ -239,8 +249,6 @@ pub(crate) struct CompiledShape {
     pub(crate) element: MatchElement,
     /// Allowed kind codes for this shape.
     pub(crate) kinds: Box<[KindBits]>,
-    /// Precomputed token/kind mask derived from `kinds`.
-    pub(crate) kind_mask: TokenSelection,
     /// Required operator tag kind codes.
     pub(crate) tags: Box<[KindBits]>,
     /// Allowed operator spelling filter.
@@ -287,6 +295,15 @@ pub(crate) struct CompiledShape {
     pub(crate) needs_parent: Flag,
 }
 
+/// Optional boxed grammar-closure skip mask populated only on descendant edges.
+#[derive(Debug)]
+pub(crate) enum SkipDescendMask {
+    /// No skip mask (non-descendant edges or empty skip set).
+    Empty,
+    /// Non-empty boxed skip mask for subtree pruning during descendant traversal.
+    Mask(Box<KindMask>),
+}
+
 /// One compiled structural edge inside `CompiledShape::edges`.
 #[derive(Debug)]
 pub(crate) struct CompiledEdge {
@@ -303,7 +320,7 @@ pub(crate) struct CompiledEdge {
     /// Optional monotonic offset guard for self-joins.
     pub(crate) order_guard: KeyOrderGuard,
     /// Grammar closure mask for subtree skipping during descendant traversal.
-    pub(crate) skip_descend_mask: KindMask,
+    pub(crate) skip_descend_mask: SkipDescendMask,
     /// Raised when this edge does not depend on outer bound slots.
     pub(crate) row_independent: Flag,
     /// Target shape matched across this edge.

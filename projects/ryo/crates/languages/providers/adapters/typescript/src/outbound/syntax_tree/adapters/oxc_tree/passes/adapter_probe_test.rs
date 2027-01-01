@@ -18,7 +18,7 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use oxc_allocator::Address;
 use ryo_language::ProviderCapabilities;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort;
-use ryo_language::author::concepts::decoded::types::{DecodedText, FloatBits, FloatBuffer};
+use ryo_language::author::concepts::decoded::types::{FloatBits, FloatBuffer, Text};
 use ryo_language::author::concepts::element_reads::types::Elements;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
@@ -72,8 +72,8 @@ impl DecodedServicePort for UnitDecoder {
         NameText::from("0")
     }
 
-    fn decoded_at<'e>(&self, _elements: &'e Elements, _position: Position) -> DecodedText<'e> {
-        DecodedText::Unrecorded
+    fn decoded_at<'e>(&self, _elements: &'e Elements, _position: Position) -> Text<'e> {
+        Text::Unrecorded
     }
 
     fn property_at<'e>(
@@ -81,8 +81,8 @@ impl DecodedServicePort for UnitDecoder {
         _elements: &'e Elements,
         _position: Position,
         _property: PropertyId,
-    ) -> DecodedText<'e> {
-        DecodedText::Unrecorded
+    ) -> Text<'e> {
+        Text::Unrecorded
     }
 }
 

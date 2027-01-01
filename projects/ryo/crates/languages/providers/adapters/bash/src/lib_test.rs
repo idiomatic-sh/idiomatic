@@ -2,7 +2,7 @@
 
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use crate::settings::{BashVersion, Settings};
+use crate::settings::{Settings, Version};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
@@ -194,7 +194,7 @@ where
 /// Verify provider construction, grammar vocabulary, comments, and pure facts.
 fn factory_constructs_cloneable_provider_and_parses_script() -> Result<(), WalkError> {
     let sample = b"#!/usr/bin/env bash\n# greeting comment\nfoo=42\ngreet() {\n  local name=\"$1\"\n  echo \"$name\" \"$foo\"\n}\ngreet world\n";
-    for settings in [Settings::latest(), Settings::new(BashVersion::Bash4)] {
+    for settings in [Settings::latest(), Settings::new(Version::Bash4)] {
         let provider = crate::factory::new(QuietKit, settings);
         let cloned = provider.clone();
         let grammar = cloned.grammar();

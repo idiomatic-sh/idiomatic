@@ -1,0 +1,298 @@
+description = "An SDK public `client.rs` declares `Client` (or one or more `<Verb>Client` traits) plus optional returned consumer handle traits, with required methods only (no empty traits, no default bodies, no free functions), and forbids `*Port` / `*UseCase` hex jargon and unreturned auxiliary traits."
+why = "An SDK resource's `src/public/<resource>/client.rs` is a consumer-facing contract that composes I/O behind the edge (through `src/internal/<resource>/<verb>/connections.rs` and `composition.rs`), never forcing callers to implement outbound callback ports or leaking internal hexagonal naming (`*Port`, `*ServicePort`, `*OutboundPort`, `*UseCase`). A single-entry resource exposes `Client` (or `<Verb>Client`), a multi-entry resource exposes `<Verb>Client` traits without mixing bare `Client` alongside them, every client trait declares at least one required method with no default body, no free functions appear in `client.rs`, and secondary traits are permitted only as consumer output handles referenced in a method return type (or via an associated type returned by a method) of a client trait."
+
+query = '''
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let children = select l."parent" as "parent", r."id" as "id", r."kind" as "kind" from "syntax-child" as l join tree-nodes as r on l."child" = r."id";
+let source-files = select * from tree-nodes where kind = "source-file";
+let test-only = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*((?:[^()]|\([^()]*\))*,\s*)?test\s*(,.*)?\))\s*\z");
+let test-descendants-raw = axis(from=test-only, relation="syntax-child", direction=descendant, domain=tree-nodes);
+let test-descendants = select related as id from test-descendants-raw;
+let test-nodes = union(left=test-only, right=test-descendants);
+
+let top-edges = select l."child" as "child" from "syntax-child" as l join source-files as r on l."parent" = r."id";
+let top-nodes-raw = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from tree-nodes as l join top-edges as r on l."id" = r."child";
+let top-nodes = antijoin(left=top-nodes-raw, right=test-nodes, left-on=["id"], right-on=["id"]);
+let free-fns-raw = select file, span from top-nodes where kind = "fn";
+let free-fns = extend(from=free-fns-raw, values={"problem": "declares a free function in `client.rs`; logic belongs in `src/internal/`"});
+
+let all-traits = select * from tree-nodes where kind = "trait";
+let prod-traits = antijoin(left=all-traits, right=test-nodes, left-on=["id"], right-on=["id"]);
+
+let names = select * from tree-nodes where kind = "name";
+let token-edges = select l."parent" as "parent", r."text" as "text" from "syntax-child" as l join tree-tokens as r on l."child" = r."id";
+let trait-name-edges = select l."id" as "trait", l."file" as "file", l."span" as "span", r."child" as "child" from prod-traits as l join "syntax-child" as r on l."id" = r."parent";
+let trait-name-nodes = select r."id" as "name", l."trait" as "trait", l."file" as "file", l."span" as "span" from trait-name-edges as l join names as r on l."child" = r."id";
+let trait-names = select l."trait" as "id", l."file" as "file", l."span" as "span", r."text" as "name" from trait-name-nodes as l join token-edges as r on l."name" = r."parent";
+
+let all-trait-lists = select l."id" as "trait", r."id" as "list" from prod-traits as l join children as r on l."id" = r."parent" where r."kind" = "assoc-item-list";
+let all-trait-fns-raw = select l."trait" as "trait", r."id" as "fn_id" from all-trait-lists as l join children as r on l."list" = r."parent" where r."kind" = "fn";
+let all-trait-fns = antijoin(left=all-trait-fns-raw, right=test-nodes, left-on=["fn_id"], right-on=["id"]);
+let default-body-fns = select l."fn_id" as "id" from all-trait-fns as l join children as r on l."fn_id" = r."parent" where r."kind" = "block-expr";
+let default-bodies-raw = select l."file" as "file", l."span" as "span" from tree-nodes as l join default-body-fns as r on l."id" = r."id";
+let default-bodies = extend(from=default-bodies-raw, values={"problem": "declares a trait method with a default body; every method in `client.rs` must be required"});
+
+let hex-jargon-raw = select file, span from trait-names where glob_any(name, "{*Port,*UseCase}");
+let hex-jargon = extend(from=hex-jargon-raw, values={"problem": "declares a trait with internal hex suffix `*Port` or `*UseCase`; SDK public clients use `Client` / `<Verb>Client` and consumer handle names"});
+
+let client-traits = select id, file, span, name from trait-names where glob_any(name, "{Client,[A-Z]*Client}");
+let empty-clients-raw = antijoin(left=client-traits, right=all-trait-fns, left-on=["id"], right-on=["trait"]);
+let empty-clients-proj = project(from=empty-clients-raw, columns=["file", "span"]);
+let empty-clients = extend(from=empty-clients-proj, values={"problem": "declares an empty `Client` / `<Verb>Client` trait with no operation method"});
+
+let bare-clients = select file from client-traits where name = "Client";
+let named-clients = select file from client-traits where name != "Client";
+let mixed-files = select l.file as file from bare-clients as l join named-clients as r on l.file = r.file;
+let mixed-raw = select l.file as file, l.span as span from client-traits as l join mixed-files as r on l.file = r.file;
+let mixed = extend(from=mixed-raw, values={"problem": "mixes bare `Client` with `<Verb>Client` traits in the same resource client.rs"});
+
+let paths = select id from tree-nodes where kind = "path";
+let client-lists = select l."id" as "owner", l."file" as "file", r."id" as "list" from client-traits as l join children as r on l."id" = r."parent" where r."kind" = "assoc-item-list";
+let client-fns-raw = select l."owner" as "owner", l."file" as "file", r."id" as "id" from client-lists as l join children as r on l."list" = r."parent" where r."kind" = "fn";
+let client-fns = antijoin(left=client-fns-raw, right=test-nodes, left-on=["id"], right-on=["id"]);
+let client-rets = select l."owner" as "owner", l."file" as "file", r."id" as "id" from client-fns as l join children as r on l."id" = r."parent" where r."kind" = "ret-type";
+let ret-paths-raw = axis(from=client-rets, relation="syntax-child", direction=descendant, domain=paths);
+let ret-paths = antijoin(left=ret-paths-raw, right=test-nodes, left-on=["related"], right-on=["id"]);
+let ret-refs = select l."owner" as "owner", l."file" as "file", r."target" as "target" from ret-paths as l join "reference" as r on l."related" = r."occurrence";
+
+let client-assocs-raw = select l."owner" as "owner", l."file" as "file", r."id" as "id" from client-lists as l join children as r on l."list" = r."parent" where r."kind" = "type-alias";
+let client-assocs-live = antijoin(left=client-assocs-raw, right=test-nodes, left-on=["id"], right-on=["id"]);
+let client-assocs = select l."owner" as "owner", l."file" as "file", l."id" as "id", r."name" as "assoc_name" from client-assocs-live as l join "defines" as r on l."id" = r."id";
+let returned-assocs = select l."owner" as "owner", l."file" as "file", l."id" as "id" from client-assocs as l join ret-refs as r on l."owner" = r."owner" and l."file" = r."file" where r."target" = concat("Self::", l."assoc_name");
+let assoc-paths-raw = axis(from=returned-assocs, relation="syntax-child", direction=descendant, domain=paths);
+let assoc-paths = antijoin(left=assoc-paths-raw, right=test-nodes, left-on=["related"], right-on=["id"]);
+let assoc-refs = select l."owner" as "owner", l."file" as "file", r."target" as "target" from assoc-paths as l join "reference" as r on l."related" = r."occurrence";
+let returned-targets = union(left=ret-refs, right=assoc-refs);
+
+let non-client-non-hex = select id, file, span, name from trait-names where not glob_any(name, "{Client,[A-Z]*Client,*Port,*UseCase}");
+let returned-handles = select l."id" as "id", l."file" as "file" from non-client-non-hex as l join returned-targets as r on l."file" = r."file" where l."id" != r."owner" and (r."target" = l."name" or r."target" = concat("self::", l."name"));
+let impl-trait-types = select id from tree-nodes where kind = "impl-trait-type";
+let aux-lists = select l."id" as "owner", l."file" as "file", r."id" as "list" from non-client-non-hex as l join children as r on l."id" = r."parent" where r."kind" = "assoc-item-list";
+let aux-fns-raw = select l."owner" as "owner", l."file" as "file", r."id" as "id" from aux-lists as l join children as r on l."list" = r."parent" where r."kind" = "fn";
+let aux-fns = antijoin(left=aux-fns-raw, right=test-nodes, left-on=["id"], right-on=["id"]);
+let aux-rets = select l."owner" as "owner", l."file" as "file", r."id" as "id" from aux-fns as l join children as r on l."id" = r."parent" where r."kind" = "ret-type";
+let aux-impl-tys-raw = axis(from=aux-rets, relation="syntax-child", direction=descendant, domain=impl-trait-types);
+let aux-impl-tys-live = antijoin(left=aux-impl-tys-raw, right=test-nodes, left-on=["related"], right-on=["id"]);
+let aux-impl-tys = select l."owner" as "owner", l."file" as "file", l."related" as "id" from aux-impl-tys-live as l;
+let aux-impl-paths-raw = axis(from=aux-impl-tys, relation="syntax-child", direction=descendant, domain=paths);
+let aux-impl-paths = antijoin(left=aux-impl-paths-raw, right=test-nodes, left-on=["related"], right-on=["id"]);
+let aux-impl-refs = select l."owner" as "owner", l."file" as "file", r."target" as "target" from aux-impl-paths as l join "reference" as r on l."related" = r."occurrence";
+let client-builders = select l."owner" as "id", l."file" as "file" from aux-impl-refs as l join client-traits as r on l."file" = r."file" where l."target" = r."name" or l."target" = concat("self::", r."name");
+let allowed-aux = union(left=returned-handles, right=client-builders);
+let stray-traits-raw = antijoin(left=non-client-non-hex, right=allowed-aux, left-on=["id"], right-on=["id"]);
+let stray-traits-proj = project(from=stray-traits-raw, columns=["file", "span"]);
+let stray-traits = extend(from=stray-traits-proj, values={"problem": "declares a trait that is neither a `Client` / `<Verb>Client` contract, a consumer input capability returning `impl Client`, nor a consumer handle returned by it"});
+
+let files-with-any-trait = project(from=prod-traits, columns=["file"]);
+let missing-files = antijoin(left=source-files, right=files-with-any-trait, left-on=["file"], right-on=["file"]);
+let missing-raw = project(from=missing-files, columns=["file", "span"]);
+let missing = extend(from=missing-raw, values={"problem": "does not declare a `Client` or `<Verb>Client` trait"});
+
+let u1 = union(left=hex-jargon, right=mixed);
+let u2 = union(left=u1, right=stray-traits);
+let u3 = union(left=u2, right=missing);
+let u4 = union(left=u3, right=empty-clients);
+let u5 = union(left=u4, right=default-bodies);
+let findings = union(left=u5, right=free-fns);
+emit findings subject "file" key("span", "problem");
+'''
+
+[diagnostic]
+primary = "span"
+message = "`{file}` {problem}"
+help = "Declare `pub trait Client` (or `<Verb>Client` traits for multi-entry resources) in `src/public/<resource>/client.rs` with required methods only (no default bodies, no free functions), plus only consumer handle traits returned by their methods (never `*Port`, `*ServicePort`, `*OutboundPort`, `*UseCase`, or unreturned callback traits)."
+
+[given]
+include = ["src/public/*/client.rs"]
+
+[[scenarios]]
+id = "single-and-multi-verb-clients-pass"
+scenario = "A single-entry resource with Client + returned Program handle and a multi-entry resource with ListClient + ShowClient both pass."
+given.files."src/public/query/client.rs" = '''
+pub trait Program {
+    fn query(&self, request: Request) -> Result<Report, Error>;
+}
+
+pub trait Client {
+    type Program<'a>: Program
+    where
+        Self: 'a;
+
+    fn compile(&self, spec: Spec) -> Result<Self::Program<'_>, Error>;
+}
+
+#[cfg(test)]
+mod tests {
+    trait LocalFixtureHelper {}
+}
+'''
+given.files."src/public/greeting/client.rs" = '''
+pub trait ListClient {
+    fn list(&self, request: ListRequest) -> Result<ListReport, ListError>;
+}
+
+pub trait ShowClient {
+    fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError>;
+}
+'''
+
+[[scenarios]]
+id = "direct-impl-trait-returned-handle-passes"
+scenario = "A secondary consumer handle trait returned directly via `impl Handle` passes."
+given.files."src/public/query/client.rs" = '''
+pub trait CompiledProgram {
+    fn run(&self, request: Request) -> Result<Report, Error>;
+}
+
+pub trait RunClient {
+    fn compile(&self, spec: Spec) -> Result<impl CompiledProgram, Error>;
+}
+'''
+
+[[scenarios]]
+id = "empty-trait-default-body-and-free-fn-fail"
+scenario = "Empty Client traits, default method bodies, and free functions in client.rs all fail."
+given.files."src/public/empty/client.rs" = '''
+pub trait Client {}
+'''
+given.files."src/public/defaulted/client.rs" = '''
+pub trait Client {
+    fn run(&self) {}
+}
+pub fn helper() {}
+'''
+then.findings = [
+  { path = "src/public/empty/client.rs", line = 1 },
+  { path = "src/public/defaulted/client.rs", line = 2 },
+  { path = "src/public/defaulted/client.rs", line = 4 },
+]
+
+[[scenarios]]
+id = "associated-type-outbound-callback-ports-fail"
+scenario = "Outbound callback traits with *Port suffixes fail even when referenced via associated type bounds on Client."
+given.files."src/public/query/client.rs" = '''
+pub trait FileLoaderServicePort: Send + Sync {
+    fn load_file(&self, path: &str) -> Result<Vec<u8>, Error>;
+}
+
+pub trait ResultSinkServicePort: Send + Sync {
+    fn on_item(&self, item: u32) -> Result<(), Error>;
+}
+
+pub trait Client {
+    type Loader: FileLoaderServicePort;
+    type Sink: ResultSinkServicePort;
+
+    fn run(&self, request: Request) -> Result<Report, Error>;
+}
+'''
+then.findings = [
+  { path = "src/public/query/client.rs", line = 1 },
+  { path = "src/public/query/client.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "unreturned-associated-type-or-param-callback-fails"
+scenario = "A non-Port trait that is only an unreturned associated type or a method parameter fails."
+given.files."src/public/query/client.rs" = '''
+pub trait SourceLoader {
+    fn load(&self, path: &str) -> Result<Vec<u8>, Error>;
+}
+
+pub trait EventSink {
+    fn on_event(&self, event: u32);
+}
+
+pub trait RunClient {
+    type Loader: SourceLoader;
+
+    fn run(&self, request: Request, sink: &impl EventSink) -> Result<Report, Error>;
+}
+'''
+then.findings = [
+  { path = "src/public/query/client.rs", line = 1 },
+  { path = "src/public/query/client.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "returned-hex-port-suffix-fails"
+scenario = "A secondary trait ending in *ServicePort fails even when returned by a method of Client."
+given.files."src/public/query/client.rs" = '''
+pub trait HelperServicePort {
+    fn inspect(&self);
+}
+
+pub trait Client {
+    fn open(&self) -> impl HelperServicePort;
+}
+'''
+then.findings = [
+  { path = "src/public/query/client.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "hex-port-primary-trait-fails"
+scenario = "Declaring an EntryServicePort or ServicePort trait as the primary SDK client fails."
+given.files."src/public/greeting/client.rs" = '''
+pub trait ShowEntryServicePort {
+    fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError>;
+}
+'''
+then.findings = [
+  { path = "src/public/greeting/client.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "mixing-bare-client-and-verb-client-fails"
+scenario = "Mixing bare Client with a named <Verb>Client trait in the same resource client.rs fails."
+given.files."src/public/greeting/client.rs" = '''
+pub trait Client {
+    fn show(&self) -> Result<ShowReport, ShowError>;
+}
+
+pub trait ListClient {
+    fn list(&self) -> Result<ListReport, ListError>;
+}
+'''
+then.findings = [
+  { path = "src/public/greeting/client.rs", line = 1 },
+  { path = "src/public/greeting/client.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "empty-client-fails"
+scenario = "A client.rs with no trait declaration fails."
+given.files."src/public/greeting/client.rs" = '''
+pub struct Placeholder(pub u32);
+'''
+then.findings = [
+  { path = "src/public/greeting/client.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "consumer-input-capability-returning-impl-client-passes-unrelated-helper-fails"
+scenario = "A consumer input-capability trait in client.rs whose method returns `impl Client` passes, while an unrelated auxiliary trait without returning `impl Client` fails."
+given.files."src/public/query/client.rs" = '''
+pub trait ProviderSet: Send + Sync {
+    fn build_client<'a>(self, settings: Settings) -> impl Client + 'a
+    where
+        Self: 'a;
+}
+
+pub trait Client {
+    fn run(&self, request: Request) -> Result<Report, Error>;
+}
+'''
+given.files."src/public/stray/client.rs" = '''
+pub trait Helper {
+    fn run(&self);
+}
+
+pub trait Client {
+    fn query(&self, request: Request) -> Result<Report, Error>;
+}
+'''
+then.findings = [
+  { path = "src/public/stray/client.rs", line = 1 },
+]

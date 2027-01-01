@@ -1,1 +1,0 @@
-pattern paren = p: token punctuator where p.text = "(";

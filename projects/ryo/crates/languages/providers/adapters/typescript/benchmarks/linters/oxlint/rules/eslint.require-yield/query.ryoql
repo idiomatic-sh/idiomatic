@@ -1,9 +1,0 @@
-pattern generator = "function-declaration" | "function-expression" { has star: token punctuator where star.text = "*", body: "block-statement" { has _, not exists contains outside("function-declaration" | "function-expression" | "arrow-function-expression") "yield-expression" } };
-match @generator { id: n: identifier };
-emit n suppress comments("require-yield") from "typescript/oxlint/eslint-directives";
-
-match n: @generator { not exists id: _ };
-emit n suppress comments("require-yield") from "typescript/oxlint/eslint-directives";
-
-match "method-definition" | property { has star: token punctuator where star.text = "*", value: n: "function-expression" { body: "block-statement" { has _, not exists contains outside("function-declaration" | "function-expression" | "arrow-function-expression") "yield-expression" } } };
-emit n suppress comments("require-yield") from "typescript/oxlint/eslint-directives";

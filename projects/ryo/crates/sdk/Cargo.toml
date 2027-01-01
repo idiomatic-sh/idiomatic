@@ -1,0 +1,46 @@
+[package]
+name = "idiomatic-sh-ryo-sdk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Public Rust SDK composing caller-selected language providers and zero-copy structural query execution."
+keywords = ["static-analysis", "query", "sdk", "ryo"]
+categories = ["development-tools"]
+autotests = false
+autobenches = false
+
+[lib]
+name = "ryo"
+
+[features]
+instrumentation = []
+
+[dependencies]
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../tools/perf/instrumentation/interface", version = "0.1.1" }
+ryo_engine = { package = "idiomatic-sh-ryo-engine", path = "../engine", version = "0.5.0" }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../languages/providers/interface", version = "0.5.0" }
+ryo_operators = { package = "idiomatic-sh-ryo-operators", path = "../kernel/operators", version = "0.5.0" }
+ryo_plan = { package = "idiomatic-sh-ryo-plan", path = "../kernel/plan", version = "0.5.0" }
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../tools/perf/instrumentation/interface", version = "0.1.1", features = ["recording"] }
+ryo = { package = "idiomatic-sh-ryo-sdk", path = ".", features = ["instrumentation"] }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../tools/perf/runners/replay" }
+tempfile.workspace = true
+tracing-subscriber.workspace = true
+
+[[test]]
+name = "contracts"
+path = "tests/contracts/main.rs"
+
+[[bench]]
+name = "performance"
+path = "benches/performance.rs"
+harness = false
+
+[lints]
+workspace = true

@@ -33,8 +33,8 @@ use crate::direct_match::errors::DirectCompileError;
 use ryo_language::{Count, FieldCode, Flag};
 use ryo_relations::description::types::BindingTargetSource;
 
-/// Build the initial root-level `OwnedBuildCtx` from pack-wide capabilities and grammar bounds.
-pub(super) const fn root_build_ctx(inputs: &TriePackInputs<'_>) -> OwnedBuildCtx {
+/// Build the initial root-level `OwnedBuildCtx`.
+pub(super) const fn root_build_ctx() -> OwnedBuildCtx {
     OwnedBuildCtx {
         depth: TrieDepth(0),
         trail_len: TrailSlot(1),
@@ -47,10 +47,6 @@ pub(super) const fn root_build_ctx(inputs: &TriePackInputs<'_>) -> OwnedBuildCtx
             items: [CompilerByte(0), CompilerByte(0), CompilerByte(0)],
             len: SmallListLen(0),
         },
-        max_kind: inputs.max_kind,
-        node_kinds: inputs.node_kinds,
-        multi_valued_fields: inputs.multi_valued_fields,
-        binding_target_source: inputs.binding_target_source,
         in_multi_field: Flag::Lowered,
         after_child_kind: Flag::Lowered,
         ascent: TrieAscent::AtOrBelowRoot,
@@ -106,7 +102,7 @@ pub(super) fn seed_root_worklist<'a>(
     clause_irs: &'a [ClauseIr],
     inputs: &TriePackInputs<'_>,
 ) -> Result<(), DirectCompileError> {
-    let root_ctx = root_build_ctx(inputs);
+    let root_ctx = root_build_ctx();
     let emit_len = inputs.emit_by_kind.len();
     for (idx, bucket) in inputs.exclude_by_kind.iter().enumerate().rev() {
         let start = work.entry_buf.len();
@@ -164,15 +160,18 @@ fn extract_entry_tag(entry: &Entry<'_>) -> TagPick {
 
 /// Plans a tag lookup split when any entry requires a single exact tag.
 pub(super) fn plan_tag_split<'a>(entries: &[Entry<'a>], ctx: OwnedBuildCtx) -> SplitPlan<'a> {
-    if (ctx.used_mask.0 & USED_TAG.0) != 0
-        || !entries
-            .iter()
-            .any(|entry| !matches!(extract_entry_tag(entry), TagPick::Absent))
-    {
+    if (ctx.used_mask.0 & USED_TAG.0) != 0 {
         return SplitPlan::Leaf;
     }
-    let mut raw = Vec::with_capacity(entries.len());
-    let mut wildcard = Vec::with_capacity(entries.len());
+    let matched_count = entries
+        .iter()
+        .filter(|entry| !matches!(extract_entry_tag(entry), TagPick::Absent))
+        .count();
+    if matched_count == 0 {
+        return SplitPlan::Leaf;
+    }
+    let mut raw = Vec::with_capacity(matched_count);
+    let mut wildcard = Vec::with_capacity(entries.len() - matched_count);
     for &entry in entries {
         match extract_entry_tag(&entry) {
             TagPick::Atom { bit, tag } => {
@@ -263,29 +262,32 @@ fn restore_parent_kind_atom(entry: Entry<'_>) -> Entry<'_> {
 pub(super) fn plan_parent_kind_split<'a>(
     entries: &[Entry<'a>],
     ctx: OwnedBuildCtx,
+    inputs: &TriePackInputs<'_>,
 ) -> SplitPlan<'a> {
-    if ctx.depth.0 != 0
-        || (ctx.used_mask.0 & USED_PARENT.0) != 0
-        || !entries
-            .iter()
-            .any(|entry| !matches!(extract_entry_parent_kinds(entry), ParentKindPick::Absent))
-    {
+    if ctx.depth.0 != 0 || (ctx.used_mask.0 & USED_PARENT.0) != 0 {
         return SplitPlan::Leaf;
     }
-    let mut raw = Vec::with_capacity(entries.len());
-    let mut wildcard = Vec::with_capacity(entries.len());
+    let matched_count = entries
+        .iter()
+        .filter(|entry| !matches!(extract_entry_parent_kinds(entry), ParentKindPick::Absent))
+        .count();
+    if matched_count == 0 {
+        return SplitPlan::Leaf;
+    }
+    let mut raw = Vec::with_capacity(matched_count);
+    let mut wildcard = Vec::with_capacity(entries.len() - matched_count);
     for &entry in entries {
         match extract_entry_parent_kinds(&entry) {
             ParentKindPick::Atom { bit, kinds } => {
                 trie_splits_drain::push_kind_entries(
                     &mut raw,
                     kinds,
-                    ctx.max_kind,
+                    inputs.max_kind,
                     trie_splits_drain::consume_atom(entry, bit),
                 );
             }
             ParentKindPick::Hint(kinds) => {
-                trie_splits_drain::push_kind_entries(&mut raw, kinds, ctx.max_kind, entry);
+                trie_splits_drain::push_kind_entries(&mut raw, kinds, inputs.max_kind, entry);
             }
             ParentKindPick::Absent => wildcard.push(entry),
         }
@@ -331,6 +333,7 @@ fn reset_entry_to_root(entry: Entry<'_>) -> Entry<'_> {
 pub(super) fn plan_reset_to_root<'a>(
     entries: &[Entry<'a>],
     ctx: OwnedBuildCtx,
+    inputs: &TriePackInputs<'_>,
     root_used_fields: &[FieldCode],
 ) -> SplitPlan<'a> {
     if ctx.depth.0 == 0 || ctx.in_multi_field == Flag::Raised {
@@ -357,18 +360,18 @@ pub(super) fn plan_reset_to_root<'a>(
             trie_splits_field::pick_best_field_for_entries(
                 &reset_entries,
                 root_used_fields,
-                ctx.max_kind,
-                ctx.node_kinds,
+                inputs.max_kind,
+                inputs.node_kinds,
                 TrieAscent::AtOrBelowRoot,
-                &ctx.multi_valued_fields,
+                &inputs.multi_valued_fields,
             ),
             FieldPick::Field(_)
         );
     let has_root_split = trie_select::has_remaining_root_split(
         &reset_entries,
         reset_mask,
-        ctx.max_kind,
-        &ctx.multi_valued_fields,
+        inputs.max_kind,
+        &inputs.multi_valued_fields,
     ) == Flag::Raised;
     if !any_root_atoms && !has_field && !has_root_split {
         return SplitPlan::Leaf;

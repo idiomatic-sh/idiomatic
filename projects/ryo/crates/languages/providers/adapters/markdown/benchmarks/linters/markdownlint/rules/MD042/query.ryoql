@@ -1,2 +1,0 @@
-match l: link where l.static_name matches "^\s*#?\s*$";
-emit l suppress comments("MD042", "no-empty-links") from "markdown/markdownlint/directives";

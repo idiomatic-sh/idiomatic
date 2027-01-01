@@ -9,7 +9,8 @@ resolver = "3"
 
 [dependencies]
 exclusive = { package = "idiomatic-instrumentation-exclusive", path = "../../instrumentation/adapters/exclusive" }
-ryo_sdk = { package = "idiomatic-sh-ryo-sdk", path = "../../../../projects/ryo/crates/edges/sdk" }
+ryo_binding_starlark = { package = "idiomatic-sh-ryo-binding-starlark", path = "../../../../projects/ryo/crates/bindings/adapters/starlark/sdk" }
+ryo_sdk = { package = "idiomatic-sh-ryo-sdk", path = "../../../../projects/ryo/crates/sdk", features = ["instrumentation"] }
 ryo_bash = { package = "idiomatic-sh-ryo-bash", path = "../../../../projects/ryo/crates/languages/providers/adapters/bash" }
 ryo_css = { package = "idiomatic-sh-ryo-css", path = "../../../../projects/ryo/crates/languages/providers/adapters/css" }
 ryo_elixir = { package = "idiomatic-sh-ryo-elixir", path = "../../../../projects/ryo/crates/languages/providers/adapters/elixir" }

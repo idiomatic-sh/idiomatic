@@ -3,8 +3,8 @@
 use super::super as parent_test;
 use super::super::super::factory;
 use super::super::super::interface::{
-    DecisionDagInput, DecisionDagOutput, DecisionDagServicePort,
-    DecisionDagSessionServicePort as _, ScopedGuardMask,
+    DagInput, DagOutput, DecisionDagServicePort, DecisionDagSessionServicePort as _,
+    ScopedGuardMask,
 };
 use crate::direct_match::concepts::vm_ir::schema::{
     BitWord, CLAUSE_FAST_GATE_EMPTY, ClauseId, SourceBytes, TRIE_EMPTY, TrieId,
@@ -276,7 +276,7 @@ where
     session
         .dispatch(
             view,
-            DecisionDagInput {
+            DagInput {
                 program,
                 source: SourceBytes(src),
                 ancestors: &[],
@@ -286,7 +286,7 @@ where
                 trie_id: root_trie,
                 active_guards: ScopedGuardMask(0),
             },
-            DecisionDagOutput {
+            DagOutput {
                 candidates: &mut out,
                 resumes: &mut resumes,
                 hits: &mut hits,

@@ -4,14 +4,14 @@ use super::constants::{
     HEX_DIGIT_BITS, MANTISSA_BITS, MANTISSA_MASK, OCTAL_DIGIT_BITS, PRINTED_DIGITS_LIMIT,
 };
 use super::interface::DecodedServicePort;
-use super::types::{DecodedText, FloatBits, FloatBuffer};
+use super::types::{FloatBits, FloatBuffer, Text};
 use crate::author::concepts::element_reads::types::{ElementPropertyKey, Elements};
 use crate::author::types::ByteSlice;
 use crate::connection::concepts::vocabulary::constants::EMPTY_STR;
 use instrumentation::{Instruments, PointName};
 use ryo_relations::cells::types::Flag;
 use ryo_relations::description::types::PropertyId;
-use ryo_table::table::types::{NameText, Position};
+use ryo_relations::table::types::{NameText, Position};
 use std::io::Write as _;
 
 /// Bit width of one digit in a prefixed binary, octal, or hexadecimal literal.
@@ -69,7 +69,7 @@ impl<I: Instruments> DecodedServicePort for DecodedService<I> {
         )
     }
 
-    fn decoded_at<'e>(&self, elements: &'e Elements, at: Position) -> DecodedText<'e> {
+    fn decoded_at<'e>(&self, elements: &'e Elements, at: Position) -> Text<'e> {
         self.property_at(elements, at, PropertyId::from(0_u16))
     }
 
@@ -85,7 +85,7 @@ impl<I: Instruments> DecodedServicePort for DecodedService<I> {
         elements: &'e Elements,
         at: Position,
         property: PropertyId,
-    ) -> DecodedText<'e> {
+    ) -> Text<'e> {
         let properties = &elements.decoded;
         let text = elements.decoded_text.as_slice();
         let target = ElementPropertyKey {
@@ -96,23 +96,23 @@ impl<I: Instruments> DecodedServicePort for DecodedService<I> {
             element: each.element,
             property: each.property,
         }) else {
-            return DecodedText::Unrecorded;
+            return Text::Unrecorded;
         };
         let Some(entry) = properties.get(index) else {
-            return DecodedText::Unrecorded;
+            return Text::Unrecorded;
         };
         let Ok(from) = usize::try_from(u32::from(entry.from)) else {
-            return DecodedText::Unrecorded;
+            return Text::Unrecorded;
         };
         let Ok(to) = usize::try_from(u32::from(entry.to)) else {
-            return DecodedText::Unrecorded;
+            return Text::Unrecorded;
         };
         let Some(bytes) = text.get(from..to) else {
-            return DecodedText::Unrecorded;
+            return Text::Unrecorded;
         };
         match std::str::from_utf8(bytes) {
-            Ok(valid) => DecodedText::Text(NameText::from(valid)),
-            Err(_) => DecodedText::NotUtf8,
+            Ok(valid) => Text::Text(NameText::from(valid)),
+            Err(_) => Text::NotUtf8,
         }
     }
 }

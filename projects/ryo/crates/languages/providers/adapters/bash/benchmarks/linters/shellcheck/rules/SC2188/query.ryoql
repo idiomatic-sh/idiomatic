@@ -1,4 +1,0 @@
-match r: "redirected-statement" {
-    not exists body: _
-};
-emit r suppress comments("SC2188") from "bash/shellcheck/shellcheck-directives";

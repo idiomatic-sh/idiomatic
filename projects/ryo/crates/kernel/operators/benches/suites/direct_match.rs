@@ -22,8 +22,7 @@ use ryo_operators::direct_match::schema::{
     DirectHit, DirectProgram, ExecutionProfile, FileContext,
 };
 use ryo_operators::direct_match::types::{
-    DirectExtractPlan, DirectMatchStreamBind, ProfiledStreamExecutionRequest,
-    StreamExecutionRequest,
+    DirectExtractPlan, ProfiledStreamExecutionRequest, StreamBind, StreamExecutionRequest,
 };
 use ryo_operators::direct_walk::schema::WalkAction;
 use ryo_operators::walk_runner;
@@ -114,7 +113,7 @@ fn verify_streaming_surface<E: DirectMatchServicePort>(
     let mut sink = BenchHitSinkWriter { count: 0 };
     DirectHitSinkServicePort::on_hits(&mut sink, &[])
         .map_err(|error| ReplayError::new(error.to_string()))?;
-    let mut stream = E::StreamSession::from(DirectMatchStreamBind {
+    let mut stream = E::StreamSession::from(StreamBind {
         service: exec,
         sink: &mut sink,
     });

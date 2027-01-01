@@ -1,6 +1,6 @@
 //! Passive runtime values, index containers, stack frames, and execution state for Stage-2 evaluation.
 
-use super::super::super::schema::{CompareHit, CompareRow, RelationSet};
+use super::super::super::schema::{EvalHit, EvalRow, RelationSet};
 use super::super::ir::schema::{
     ArityCount, BucketId, ColumnIndex, CompareTextSlice, CompiledAntijoin, CompiledCompareExpr,
     CompiledComparePred, CompiledCycleSpec, CompiledGroupCount, CompiledSubquery, DiscoveryTime,
@@ -9,6 +9,7 @@ use super::super::ir::schema::{
 };
 use super::schema::EvalValue;
 use crate::direct_match::concepts::vm_search::schema::CompiledTextRegex;
+use crate::direct_match::schema::NodeIdentity;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{Flag, Offset};
 use std::cmp::Ordering;
@@ -30,7 +31,7 @@ pub(super) struct NaturalKeyBuf(pub(super) String);
 /// Normalized hashable key cell (`Text` and `File` share `KeyCell::Str` for cross-column joins).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum KeyCell {
-    /// UTF-8 string value (normalized from `CompareCell::Text` or `CompareCell::File`).
+    /// UTF-8 string value (normalized from `EvalCell::Text` or `EvalCell::File`).
     Str(TextKey),
     /// Signed 64-bit integer value.
     Num(ScalarInt),
@@ -43,13 +44,15 @@ pub(super) enum KeyCell {
         /// Exclusive end byte offset.
         end: Offset,
     },
+    /// Stage-1 node/token witness identity.
+    Witness(NodeIdentity),
 }
 
-/// Outcome of converting a `CompareCell` into a hashable `KeyCell`.
+/// Outcome of converting a `EvalCell` into a hashable `KeyCell`.
 pub(super) enum KeyCellOutcome {
     /// Cell had a concrete hashable value.
     Cell(KeyCell),
-    /// Cell was `CompareCell::Absent`.
+    /// Cell was `EvalCell::Absent`.
     Absent,
 }
 
@@ -79,8 +82,8 @@ pub(super) enum KeySide {
 pub(super) enum BoundRow<'a> {
     /// Unassigned binding slot.
     Empty,
-    /// Bound reference to one `CompareRow`.
-    Row(&'a CompareRow),
+    /// Bound reference to one `EvalRow`.
+    Row(&'a EvalRow),
 }
 
 /// Owned deduplication key for a cleared bound-row tuple slice.
@@ -244,12 +247,36 @@ pub(super) struct SccCacheKey {
     pub(super) dst_column: ColumnIndex,
 }
 
-/// Validated relation-ID lookup registry and upfront SCC index store for one execution run.
+/// Precomputed reachability count index supporting O(1) distinct reachable destination count probes.
+pub(super) struct ReachabilityIndex {
+    /// Interned vertex key -> dense vertex index `0..reach_counts.len()`.
+    pub(super) node_ids: FxHashMap<KeyCell, NodeId>,
+    /// Distinct reachable destination vertex count per dense vertex index.
+    pub(super) reach_counts: Box<[ScalarInt]>,
+}
+
+/// Monotonic BFS visitation epoch stamp distinguishing source sweeps without clearing the array.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct VisitStamp(pub(super) u32);
+
+/// Reusable single-loop BFS scratch buffers for precomputing distinct reachability counts.
+pub(super) struct ReachScratch {
+    /// Per-vertex visitation stamp (`stamp` marks visited in the current source sweep).
+    pub(super) visited: Vec<VisitStamp>,
+    /// Reusable BFS queue.
+    pub(super) queue: Vec<NodeId>,
+    /// Monotonic visitation stamp incremented once per source vertex.
+    pub(super) stamp: VisitStamp,
+}
+
+/// Validated relation-ID lookup registry and upfront SCC/reachability index store for one execution run.
 pub(super) struct ExecCtx<'a> {
-    /// Dense validated relation tables aligned 1:1 with `CompareProgram::relations`.
+    /// Dense validated relation tables aligned 1:1 with `EvalProgram::relations`.
     pub(super) tables: Box<[&'a RelationSet]>,
     /// Prebuilt SCC indexes keyed by `(edge_relation, src_col, dst_col)`.
     pub(super) scc_cache: BTreeMap<SccCacheKey, SccIndex>,
+    /// Prebuilt distinct reachability count indexes keyed by `(edge_relation, src_col, dst_col)`.
+    pub(super) reach_cache: BTreeMap<SccCacheKey, ReachabilityIndex>,
 }
 
 /// Explicit per-clause runtime complexity guard preventing degenerate quadratic bucket blowups.
@@ -368,7 +395,7 @@ pub(super) enum PendingCandidateRow<'a> {
     /// No residual check is currently pending.
     Empty,
     /// Residual check is pending for this candidate row.
-    Ready(&'a CompareRow),
+    Ready(&'a EvalRow),
 }
 
 /// Active candidate scan state for a bucketed antijoin/semijoin subquery frame.
@@ -491,7 +518,7 @@ pub(super) struct JoinBucketRowKey<'a> {
     /// Hash bucket identifier.
     pub(super) bucket_id: BucketId,
     /// Right-hand relation row reference.
-    pub(super) row: &'a CompareRow,
+    pub(super) row: &'a EvalRow,
 }
 
 /// Matched right-hand row awaiting flat scattering into its hash bucket.
@@ -500,7 +527,7 @@ pub(super) struct MatchedJoinRow<'a> {
     /// Target bucket identifier.
     pub(super) bucket_id: BucketId,
     /// Borrowed right-hand row.
-    pub(super) row: &'a CompareRow,
+    pub(super) row: &'a EvalRow,
 }
 
 /// Deduplicated flat hash-bucket index built over a join step's right-hand relation.
@@ -508,7 +535,7 @@ pub(super) struct JoinHashBuckets<'a> {
     /// Composite join key -> dense bucket ID indexing `buckets`.
     pub(super) key_to_bucket: FxHashMap<JoinKey, BucketId>,
     /// Deduplicated matching right-hand rows per bucket ID.
-    pub(super) buckets: Vec<Vec<&'a CompareRow>>,
+    pub(super) buckets: Vec<Vec<&'a EvalRow>>,
 }
 
 /// Mutable scratch buffers and budget counters threaded across join-bucket probes.
@@ -531,7 +558,7 @@ pub(super) struct BucketRowKey<'a> {
     /// Hash bucket identifier.
     pub(super) bucket_id: BucketId,
     /// Inner relation row reference.
-    pub(super) row: &'a CompareRow,
+    pub(super) row: &'a EvalRow,
 }
 
 /// Deduplication key pairing a hash bucket ID with a distinct cell value.
@@ -568,7 +595,7 @@ pub(super) struct ProgramExecState<'a> {
     /// Validated relation tables and upfront SCC index cache.
     pub(super) ctx: ExecCtx<'a>,
     /// Accumulated emitted hits across all clauses.
-    pub(super) hits: Vec<CompareHit>,
+    pub(super) hits: Vec<EvalHit>,
     /// Total upfront hoisted subquery index builds across all clauses.
     pub(super) subquery_builds: ProbeCount,
     /// Total O(1) key-only probes recorded across all clauses.
@@ -584,7 +611,7 @@ pub(super) struct ProgramExecState<'a> {
 #[derive(Debug)]
 pub struct ExecutedProgramWithStats {
     /// Deterministically sorted and deduplicated hits.
-    pub(crate) hits: Vec<CompareHit>,
+    pub(crate) hits: Vec<EvalHit>,
     /// Total number of hoisted subquery indexes constructed during execution.
     pub(crate) subquery_builds: ProbeCount,
     /// Total O(1) key-only probes (deduplicated semi-joins, `KeySet`, `DirectCounts`).

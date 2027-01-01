@@ -1,3 +1,0 @@
-match t: token "text-span"
-    where t.capture = "((?i)\b(?:\w+nised?|colour|labour|centre)\b)";
-emit t suppress comments("Google.Spelling") from "markdown/vale/directives";

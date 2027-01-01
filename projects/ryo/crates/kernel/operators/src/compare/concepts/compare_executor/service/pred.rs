@@ -1,7 +1,7 @@
 //! Unified single-worklist iterative predicate, subquery-probe, and local-filter evaluator.
 
-use super::super::super::super::errors::CompareExecError;
-use super::super::super::super::schema::CompareRow;
+use super::super::super::super::errors::ExecError;
+use super::super::super::super::schema::EvalRow;
 use super::super::super::ir::schema::{BindingIndex, CompiledComparePred, SubqueryId};
 use super::super::types::{
     BoundRow, ClauseIndexes, CursorPos, EvalPredFrame, EvalPredState, JoinBudget, PredVerdict,
@@ -11,7 +11,7 @@ use ryo_language::Flag;
 
 impl EvalPredState<'_, '_, '_, '_> {
     /// Drain `self.frames` in one flat iterative worklist loop and return the final `Flag`.
-    fn drain(&mut self) -> Result<Flag, CompareExecError> {
+    fn drain(&mut self) -> Result<Flag, ExecError> {
         while let Some(frame) = self.frames.pop() {
             pred_step::step_pred_frame(frame, self)?;
         }
@@ -28,7 +28,7 @@ pub(super) fn probe_subquery<'a, 'p>(
     outer_rows: &[BoundRow<'a>],
     indexes: &'p ClauseIndexes<'a, 'p>,
     budget: &mut JoinBudget,
-) -> Result<Flag, CompareExecError> {
+) -> Result<Flag, ExecError> {
     let mut state = EvalPredState {
         base_rows: outer_rows,
         indexes,
@@ -46,7 +46,7 @@ pub(super) fn eval_all_preds<'a, 'p>(
     rows: &[BoundRow<'a>],
     indexes: &'p ClauseIndexes<'a, 'p>,
     budget: &mut JoinBudget,
-) -> Result<Flag, CompareExecError> {
+) -> Result<Flag, ExecError> {
     if preds.is_empty() {
         return Ok(Flag::Raised);
     }
@@ -80,10 +80,10 @@ pub(super) fn eval_all_preds<'a, 'p>(
 pub(super) fn eval_local_filters<'a, 'p>(
     filters: &'p [CompiledComparePred],
     binding_idx: BindingIndex,
-    row: &'a CompareRow,
+    row: &'a EvalRow,
     indexes: &'p ClauseIndexes<'a, 'p>,
     budget: &mut JoinBudget,
-) -> Result<Flag, CompareExecError> {
+) -> Result<Flag, ExecError> {
     if filters.is_empty() {
         return Ok(Flag::Raised);
     }

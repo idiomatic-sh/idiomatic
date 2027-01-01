@@ -77,6 +77,7 @@ deny = [
   { crate = "oxc_cfg", wrappers = ["idiomatic-sh-ryo-typescript", "oxc_semantic"], reason = "the typescript provider's control flow graph: only the typescript provider links it" },
   { crate = "oxc_regular_expression", wrappers = ["idiomatic-sh-ryo-typescript", "oxc_ast", "oxc_parser"], reason = "the typescript provider's pattern parser: only the typescript provider links it" },
   { crate = "yaml_serde", wrappers = ["idiomatic-sh-ryo-typescript"], reason = "the typescript provider's pnpm manifest reading: only the typescript provider links it" },
+  { crate = "starlark", wrappers = ["idiomatic-sh-ryo-binding-starlark-runtime"], reason = "Starlark binding runtime: only the Starlark binding links it" },
 ]
 
 [sources]

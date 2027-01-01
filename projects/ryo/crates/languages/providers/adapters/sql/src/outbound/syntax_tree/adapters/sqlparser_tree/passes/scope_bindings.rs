@@ -3,7 +3,7 @@
 use super::super::types::{SqlBindings, SqlNode, SqlScopeAction};
 use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
 use ryo_language::walk::concepts::lexical_scope::schema::{
-    AnchorSpan, BuiltinStatus, DeclOutcome, DeclPlacement, DeclSpec, LexicalScopeId, RefSpec,
+    AnchorSpan, BuiltinStatus, DeclOutcome, DeclPlacement, DeclSpec, RefSpec, ScopeId,
     SemanticAnchorQuery, SymbolResolution,
 };
 use ryo_language::walk::concepts::syntax_stream::schema::{
@@ -28,7 +28,7 @@ where
                 let prev = self.scope.current_scope();
                 let restored = self.scope.pop_scope();
                 debug_assert!(
-                    restored != prev || prev == LexicalScopeId(0_usize),
+                    restored != prev || prev == ScopeId(0_usize),
                     "popped scope must restore parent"
                 );
             }

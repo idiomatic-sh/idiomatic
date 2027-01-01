@@ -1,4 +1,0 @@
-match c: call {
-    func: f: name | attribute where f.qualified_name = "rare_pkg.rare_fn"
-};
-emit c;

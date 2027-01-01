@@ -17,7 +17,7 @@ use crate::direct_match::concepts::vm_ir::schema::{
     SlotTarget,
 };
 use crate::direct_match::schema::{CompiledCondition, CompiledOrGroup};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::{Count, Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{Comparison, MatchProperty, MatchValue};
 use std::collections::BTreeSet;
@@ -265,11 +265,14 @@ pub(super) fn push_or_group_necessary_unions(
     or_groups: &[CompiledOrGroup],
     col_slots: &BTreeSet<Count>,
 ) {
+    if or_groups.is_empty() {
+        return;
+    }
     let mut scratch = OrUnionScratch {
-        seen_candidates: FxHashSet::default(),
+        seen_candidates: FxHashSet::with_hasher(FxBuildHasher),
         candidates: Vec::new(),
-        branch_constraints: FxHashMap::default(),
-        seen_vals: FxHashSet::default(),
+        branch_constraints: FxHashMap::with_hasher(FxBuildHasher),
+        seen_vals: FxHashSet::with_hasher(FxBuildHasher),
         union: Vec::new(),
         pending: Vec::with_capacity(or_groups.len()),
     };
@@ -373,6 +376,9 @@ pub(super) fn push_single_slot_or_groups(
     mut or_groups: Vec<CompiledOrGroup>,
     col_slots: &BTreeSet<Count>,
 ) -> Vec<CompiledOrGroup> {
+    if or_groups.is_empty() {
+        return or_groups;
+    }
     let mut tests = Vec::with_capacity(8);
     or_groups.retain(|group| {
         if group.0.is_empty() {

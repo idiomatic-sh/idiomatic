@@ -12,8 +12,8 @@ use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, MatchCondition, MatchElement, MatchProperty, MatchValue, Navigation,
     Seal, StructuralTest,
 };
-use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
+use ryo_relations::description::types::WordText;
+use ryo_relations::table::types::Count;
 
 #[test]
 fn node_prior_never_loads_intervening_trivia() -> Result<(), DirectTestError> {

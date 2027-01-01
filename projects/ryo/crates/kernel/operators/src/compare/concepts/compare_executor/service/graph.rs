@@ -1,13 +1,13 @@
 //! Iterative O(V + E) single-loop Tarjan strongly-connected-components index for `cyclic(...)`.
 
-use super::super::super::super::errors::CompareExecError;
+use super::super::super::super::errors::ExecError;
 use super::super::super::super::schema::RelationSet;
 use super::super::super::ir::schema::{
-    ColumnIndex, DiscoveryTime, EdgePos, NodeId, SccId, SccSize,
+    ColumnIndex, DiscoveryTime, EdgePos, NodeId, ScalarInt, SccId, SccSize,
 };
 use super::super::types::{
-    DirectedEdge, DirectedGraph, KeyCell, KeyCellOutcome, NextTarjanDfs, SccIndex, TarjanFrame,
-    TarjanState, TarjanStep,
+    DirectedEdge, DirectedGraph, KeyCell, KeyCellOutcome, NextTarjanDfs, ReachScratch,
+    ReachabilityIndex, SccIndex, TarjanFrame, TarjanState, TarjanStep, VisitStamp,
 };
 use super::ops;
 use rustc_hash::{FxBuildHasher, FxHashMap};
@@ -18,17 +18,17 @@ fn build_directed_graph(
     table: &RelationSet,
     src_column: ColumnIndex,
     dst_column: ColumnIndex,
-) -> Result<DirectedGraph, CompareExecError> {
+) -> Result<DirectedGraph, ExecError> {
     let mut node_ids: FxHashMap<KeyCell, NodeId> =
         FxHashMap::with_capacity_and_hasher(table.rows.len(), FxBuildHasher);
     let mut self_loops: Vec<Flag> = Vec::with_capacity(table.rows.len());
     let mut edges: Vec<DirectedEdge> = Vec::with_capacity(table.rows.len());
     for row in &table.rows {
         let Some(src_cell) = row.cells.get(src_column.0) else {
-            return Err(CompareExecError::ColumnOutOfBounds);
+            return Err(ExecError::ColumnOutOfBounds);
         };
         let Some(dst_cell) = row.cells.get(dst_column.0) else {
-            return Err(CompareExecError::ColumnOutOfBounds);
+            return Err(ExecError::ColumnOutOfBounds);
         };
         let (KeyCellOutcome::Cell(src_key), KeyCellOutcome::Cell(dst_key)) = (
             ops::cell_to_key_cell(src_cell),
@@ -97,7 +97,7 @@ impl TarjanState {
     }
 
     /// Advance one outgoing edge or finalize one completed DFS frame.
-    fn step_dfs(&mut self, adj: &[Vec<NodeId>]) -> Result<NextTarjanDfs, CompareExecError> {
+    fn step_dfs(&mut self, adj: &[Vec<NodeId>]) -> Result<NextTarjanDfs, ExecError> {
         let Some(frame) = self.frames.last_mut() else {
             if self.next_root.0 >= adj.len() {
                 return Ok(NextTarjanDfs::Done);
@@ -141,7 +141,7 @@ impl TarjanState {
         if fin_low == fin_disc {
             let curr_scc = match u32::try_from(self.scc_sizes.len()) {
                 Ok(id) => SccId(id),
-                Err(_) => return Err(CompareExecError::JoinExplosion),
+                Err(_) => return Err(ExecError::JoinExplosion),
             };
             Ok(NextTarjanDfs::Continue(TarjanStep::PopScc {
                 root: curr,
@@ -166,7 +166,7 @@ pub(super) fn build_scc_index(
     table: &RelationSet,
     src_column: ColumnIndex,
     dst_column: ColumnIndex,
-) -> Result<SccIndex, CompareExecError> {
+) -> Result<SccIndex, ExecError> {
     let graph = build_directed_graph(table, src_column, dst_column)?;
     let node_count = graph.adj.len();
     let mut state = TarjanState {
@@ -262,5 +262,85 @@ pub(super) fn query_cycle(index: &SccIndex, from: &KeyCell, to: &KeyCell) -> Fla
         Flag::Raised
     } else {
         Flag::Lowered
+    }
+}
+
+impl ReachScratch {
+    /// Count distinct destination vertices reachable from `src` in one flat iterative BFS loop.
+    fn count_from(&mut self, src: NodeId, graph: &DirectedGraph) -> ScalarInt {
+        self.stamp = VisitStamp(self.stamp.0.wrapping_add(1_u32));
+        if self.stamp.0 == 0_u32 {
+            self.visited.fill(VisitStamp(0_u32));
+            self.stamp = VisitStamp(1_u32);
+        }
+        let stamp = self.stamp;
+        self.queue.clear();
+        if self.queue.capacity() > graph.adj.len() {
+            self.queue.shrink_to(graph.adj.len());
+        }
+        let mut count = 0_i64;
+        if let Some(&Flag::Raised) = graph.self_loops.get(src.0) {
+            if let Some(slot) = self.visited.get_mut(src.0) {
+                *slot = stamp;
+            }
+            count += 1_i64;
+        }
+        self.queue.push(src);
+        let mut head = 0_usize;
+        let mut edge_pos = 0_usize;
+        while let Some(&curr) = self.queue.get(head) {
+            let next_nbr = graph
+                .adj
+                .get(curr.0)
+                .and_then(|neighbors| neighbors.get(edge_pos))
+                .copied();
+            if let Some(nbr) = next_nbr {
+                edge_pos += 1_usize;
+                if let Some(slot) = self.visited.get_mut(nbr.0)
+                    && *slot != stamp
+                {
+                    *slot = stamp;
+                    count += 1_i64;
+                    self.queue.push(nbr);
+                }
+            } else {
+                head += 1_usize;
+                edge_pos = 0_usize;
+            }
+        }
+        ScalarInt(count)
+    }
+}
+
+/// Build a `ReachabilityIndex` precomputing distinct reachable destination vertex counts per node.
+pub(super) fn build_reachability_index(
+    table: &RelationSet,
+    src_column: ColumnIndex,
+    dst_column: ColumnIndex,
+) -> Result<ReachabilityIndex, ExecError> {
+    let graph = build_directed_graph(table, src_column, dst_column)?;
+    let node_count = graph.adj.len();
+    let mut scratch = ReachScratch {
+        visited: vec![VisitStamp(0_u32); node_count],
+        queue: Vec::with_capacity(node_count),
+        stamp: VisitStamp(0_u32),
+    };
+    let reach_counts: Vec<ScalarInt> = (0_usize..node_count)
+        .map(|idx| scratch.count_from(NodeId(idx), &graph))
+        .collect();
+    Ok(ReachabilityIndex {
+        node_ids: graph.node_ids,
+        reach_counts: reach_counts.into_boxed_slice(),
+    })
+}
+
+/// Probe the precomputed distinct reachable destination vertex count from `from` in O(1).
+pub(super) fn query_reachable_count(index: &ReachabilityIndex, from: &KeyCell) -> ScalarInt {
+    let Some(&src_id) = index.node_ids.get(from) else {
+        return ScalarInt(0_i64);
+    };
+    match index.reach_counts.get(src_id.0) {
+        Some(&count) => count,
+        None => ScalarInt(0_i64),
     }
 }

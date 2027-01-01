@@ -1,7 +1,7 @@
 //! Hash-indexed equi-join and deduplicated semi-join step execution.
 
-use super::super::super::super::errors::CompareExecError;
-use super::super::super::super::schema::{CompareRow, RelationSet};
+use super::super::super::super::errors::ExecError;
+use super::super::super::super::schema::{EvalRow, RelationSet};
 use super::super::super::ir::schema::{
     BindingIndex, BucketId, CompiledJoinStep, JoinStepMode, ProbeCount,
 };
@@ -13,7 +13,7 @@ use super::super::types::{
 use super::{ctx, eval, pred};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::Flag;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Clear dead bindings listed in `clear_after` and deduplicate surviving tuples in place.
 fn clear_and_dedup_tuples<'a>(
@@ -44,7 +44,7 @@ impl JoinBudget {
         right_table: &'a RelationSet,
         mut current: Vec<Vec<BoundRow<'a>>>,
         indexes: &'p ClauseIndexes<'a, 'p>,
-    ) -> Result<Vec<Vec<BoundRow<'a>>>, CompareExecError> {
+    ) -> Result<Vec<Vec<BoundRow<'a>>>, ExecError> {
         let right_idx = usize::from(step.right_binding);
         let mut build_slots = vec![BoundRow::Empty; right_idx + 1_usize];
         let mut keys: FxHashSet<JoinKey> = FxHashSet::with_hasher(FxBuildHasher);
@@ -98,7 +98,7 @@ impl JoinBudget {
         step: &'p CompiledJoinStep,
         right_table: &'a RelationSet,
         indexes: &'p ClauseIndexes<'a, 'p>,
-    ) -> Result<JoinHashBuckets<'a>, CompareExecError> {
+    ) -> Result<JoinHashBuckets<'a>, ExecError> {
         let right_idx = usize::from(step.right_binding);
         let mut build_slots = vec![BoundRow::Empty; right_idx + 1_usize];
         let mut key_to_bucket: FxHashMap<JoinKey, BucketId> = FxHashMap::with_hasher(FxBuildHasher);
@@ -127,7 +127,7 @@ impl JoinBudget {
                 }
             }
         }
-        let mut buckets: Vec<Vec<&'a CompareRow>> = vec![Vec::new(); key_to_bucket.len()];
+        let mut buckets: Vec<Vec<&'a EvalRow>> = vec![Vec::new(); key_to_bucket.len()];
         for entry in matched {
             if let Some(rows_vec) = buckets.get_mut(entry.bucket_id.0) {
                 rows_vec.push(entry.row);
@@ -148,8 +148,8 @@ impl<'a, 'p> JoinProbeBuffers<'a, 'p> {
         right_idx: BindingIndex,
         tuple: Vec<BoundRow<'a>>,
         probe_key: JoinKey,
-        matches: &[&'a CompareRow],
-    ) -> Result<(), CompareExecError> {
+        matches: &[&'a EvalRow],
+    ) -> Result<(), ExecError> {
         let multi_row_bucket = matches.len() > 1_usize;
         let mut probed_in_bucket = 0_usize;
         self.probe_slots.clear();
@@ -211,7 +211,7 @@ pub(super) fn execute_join_step<'a, 'p>(
     current: Vec<Vec<BoundRow<'a>>>,
     indexes: &'p ClauseIndexes<'a, 'p>,
     budget: &mut JoinBudget,
-) -> Result<Vec<Vec<BoundRow<'a>>>, CompareExecError> {
+) -> Result<Vec<Vec<BoundRow<'a>>>, ExecError> {
     if current.is_empty() {
         return Ok(Vec::new());
     }

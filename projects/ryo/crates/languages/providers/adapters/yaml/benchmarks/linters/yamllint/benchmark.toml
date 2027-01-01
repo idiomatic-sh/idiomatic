@@ -6,4 +6,4 @@ ruleset = "all"
 description = "yamllint 1.37.1 canonical YAML linter ruleset"
 
 [query-modules]
-"yaml/yamllint/yamllint-directives" = "fragments/yamllint-directives.ryoql"
+"yaml/yamllint/yamllint-directives.star" = "fragments/yamllint-directives.star"

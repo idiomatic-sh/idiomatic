@@ -2,7 +2,7 @@
 use super::interface::KindIndexServicePort;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_relations::description::types::KindBits;
-use ryo_table::table::types::NameText;
+use ryo_relations::table::types::NameText;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 

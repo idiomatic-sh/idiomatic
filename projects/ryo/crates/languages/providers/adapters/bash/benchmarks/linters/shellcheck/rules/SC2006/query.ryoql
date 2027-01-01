@@ -1,4 +1,0 @@
-match cs: "command-substitution" {
-    has tok: token backtick
-};
-emit cs suppress comments("SC2006") from "bash/shellcheck/shellcheck-directives";

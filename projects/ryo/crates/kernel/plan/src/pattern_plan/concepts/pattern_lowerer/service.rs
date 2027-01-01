@@ -1,26 +1,17 @@
-//! Profiled structural pattern lowering, expansion, key inference, and static profiling service.
+//! Profiled structural pattern clause finalization, key inference, and scan-bounds service.
 
 use super::interface::PatternLowererServicePort;
-use crate::pattern_lower::types::{BoundClauses, ConditionEnv, LoweredScalar, RuleDefs};
-use crate::pattern_plan::types::{MatchPlan, PatternFault, PlanProfile, StructuralMatch};
+#[cfg(test)]
+use crate::pattern_plan::concepts::lowerer_invert::types::GrammarIndexNeed;
+use crate::pattern_plan::types::{MatchClause, PatternFault, SlotNames, StructuralMatch};
 use instrumentation::{Instruments, PointName};
 #[cfg(test)]
 use rustc_hash::FxHashSet;
 #[cfg(test)]
 use ryo_relations::description::types::KindBits;
-use ryo_relations::description::types::{KindVocabulary, MultiValuedFields, ProviderCapabilities};
-use ryo_ryoql::pattern::types::{MatchRule, WrittenClause, WrittenValue};
-use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
+use ryo_relations::description::types::{KindVocabulary, MultiValuedFields};
+use ryo_relations::table::types::Count;
 
-mod conditions;
-mod conditions_leaf;
-mod conditions_scalar;
-mod conditions_series;
-mod expand;
-mod expand_edges;
-mod expand_self;
-mod expand_steps;
 mod guards;
 mod invert;
 mod invert_audit;
@@ -30,17 +21,13 @@ mod keys;
 mod keys_cache;
 mod keys_descendant;
 mod keys_engine;
+mod keys_match;
 mod keys_summary;
-mod lower;
-mod profile;
-mod properties;
-mod property_tests;
-mod resolve;
-mod scalar_domain;
+mod op_tags;
+mod promote;
 mod scans;
 mod scans_frame;
 mod shape;
-mod shape_step;
 
 /// Measured implementation of `PatternLowererServicePort`.
 pub(super) struct PatternLowererService<I> {
@@ -56,49 +43,6 @@ impl<I: Instruments> PatternLowererService<I> {
 }
 
 impl<I: Instruments> PatternLowererServicePort for PatternLowererService<I> {
-    fn lower_rule(
-        &self,
-        rule: &MatchRule,
-        vocabulary: &KindVocabulary,
-        node_count: Count,
-        capabilities: ProviderCapabilities,
-    ) -> Result<MatchPlan, PatternFault> {
-        self.instruments
-            .measure(PointName::from(module_path!()), || {
-                lower::lower_rule(rule, vocabulary, node_count, capabilities)
-            })
-    }
-
-    fn explain_plan(&self, plan: &MatchPlan) -> PlanProfile {
-        self.instruments
-            .measure(PointName::from(module_path!()), || {
-                profile::explain_plan(plan)
-            })
-    }
-
-    fn bind_clause_set(
-        &self,
-        defs: RuleDefs<'_>,
-        clause: &WrittenClause,
-        extra_slots: &[WordText],
-        vocabulary: &KindVocabulary,
-        node_count: Count,
-        multi_valued_fields: MultiValuedFields,
-    ) -> Result<BoundClauses, PatternFault> {
-        self.instruments
-            .measure(PointName::from(module_path!()), || {
-                shape::bind_clause_set(
-                    defs,
-                    clause,
-                    extra_slots,
-                    vocabulary,
-                    node_count,
-                    multi_valued_fields,
-                )
-                .map(BoundClauses)
-            })
-    }
-
     fn check_descendant_scans(
         &self,
         root: &StructuralMatch,
@@ -111,25 +55,39 @@ impl<I: Instruments> PatternLowererServicePort for PatternLowererService<I> {
             })
     }
 
-    fn lower_extract_scalar(
+    fn finalize_clause(
         &self,
-        value: &WrittenValue,
-        env: &mut ConditionEnv<'_>,
-    ) -> Result<LoweredScalar, PatternFault> {
+        clause: MatchClause,
+        names: SlotNames,
+        vocabulary: &KindVocabulary,
+        node_count: Count,
+        multi_valued_fields: MultiValuedFields,
+    ) -> Result<MatchClause, PatternFault> {
         self.instruments
             .measure(PointName::from(module_path!()), || {
-                conditions_scalar::lower_extract_scalar(value, env)
+                shape::finalize_clause(clause, names.0, vocabulary, node_count, multi_valued_fields)
             })
     }
 
-    fn resolve_slot(
+    fn finalize_clause_with_pinned(
         &self,
-        name: &WordText,
-        env: &mut ConditionEnv<'_>,
-    ) -> Result<Count, PatternFault> {
+        clause: MatchClause,
+        names: SlotNames,
+        vocabulary: &KindVocabulary,
+        node_count: Count,
+        multi_valued_fields: MultiValuedFields,
+        pinned_slots: &[Count],
+    ) -> Result<MatchClause, PatternFault> {
         self.instruments
             .measure(PointName::from(module_path!()), || {
-                Ok(conditions_leaf::assign_slot(env.names, env.aliases, name))
+                shape::finalize_clause_with_pinned(
+                    clause,
+                    names.0,
+                    vocabulary,
+                    node_count,
+                    multi_valued_fields,
+                    pinned_slots,
+                )
             })
     }
 }
@@ -139,5 +97,5 @@ pub(super) fn invert_facts_root_kinds_for_test(
     vocabulary: &KindVocabulary,
     node_count: Count,
 ) -> FxHashSet<KindBits> {
-    invert_facts::build_vocab_index(vocabulary, node_count).root_kinds
+    invert_facts::build_vocab_index(vocabulary, node_count, GrammarIndexNeed::None).root_kinds
 }

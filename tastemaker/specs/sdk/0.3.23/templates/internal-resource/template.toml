@@ -1,0 +1,46 @@
+description = "A crate-private internal resource module: declares one `pub(crate) mod` per entry under `src/internal/<resource>/`."
+why = "Keeps internal entry modules grouped under their resource in `src/internal/` while keeping every declaration strictly crate-private."
+content = '''
+//! Crate-private entries of `{{ owner }}`.
+{% for part in instances.entry | default([]) %}
+{%- if part.resource == owner %}
+pub(crate) mod {{ part.name }};
+{%- endif %}
+{%- endfor %}
+'''
+match = "declarations"
+
+[params]
+owner = { type = "identifier", description = "The internal resource, captured from its path." }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.file = 'sdk/src/internal/greeting.rs'
+given.params = { owner = 'greeting' }
+given.files.'sdk/src/internal/greeting.rs' = '''
+//! Crate-private entries of `greeting`.
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may not carry extra module declarations beyond its template.'
+given.file = 'sdk/src/internal/greeting.rs'
+given.params = { owner = 'greeting' }
+given.files.'sdk/src/internal/greeting.rs' = '''
+//! Crate-private entries of `greeting`.
+
+pub(crate) mod show;
+'''
+then.findings = [
+  { rule = 'internal-resource#template', path = 'sdk/src/internal/greeting.rs' },
+]
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+given.file = 'sdk/src/internal/greeting.rs'
+given.params = { owner = 'greeting' }
+then.findings = [
+  { rule = 'internal-resource#count', path = '.' },
+]

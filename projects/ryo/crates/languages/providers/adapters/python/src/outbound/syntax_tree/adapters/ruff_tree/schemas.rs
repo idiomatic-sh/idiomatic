@@ -9,7 +9,7 @@ use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
-use crate::settings::{PythonTargetVersion, Settings};
+use crate::settings::{Settings, TargetVersion};
 use pyproject_toml::PyProjectToml;
 use ruff_python_ast::token::{Token as RuffToken, TokenKind};
 use ruff_python_ast::{
@@ -67,19 +67,19 @@ impl From<ParseInputSchema<'_>> for ParseOptions {
     }
 }
 
-/// Stable ASCII tag identifying a configured `PythonTargetVersion` in cache keys.
-pub(super) const fn target_version_tag(version: PythonTargetVersion) -> &'static str {
+/// Stable ASCII tag identifying a configured `TargetVersion` in cache keys.
+pub(super) const fn target_version_tag(version: TargetVersion) -> &'static str {
     match version {
-        PythonTargetVersion::Py37 => TAG_PY37,
-        PythonTargetVersion::Py38 => TAG_PY38,
-        PythonTargetVersion::Py39 => TAG_PY39,
-        PythonTargetVersion::Py310 => TAG_PY310,
-        PythonTargetVersion::Py311 => TAG_PY311,
-        PythonTargetVersion::Py312 => TAG_PY312,
-        PythonTargetVersion::Py313 => TAG_PY313,
-        PythonTargetVersion::Py314 => TAG_PY314,
-        PythonTargetVersion::Py315 => TAG_PY315,
-        PythonTargetVersion::Latest => TAG_LATEST,
+        TargetVersion::Py37 => TAG_PY37,
+        TargetVersion::Py38 => TAG_PY38,
+        TargetVersion::Py39 => TAG_PY39,
+        TargetVersion::Py310 => TAG_PY310,
+        TargetVersion::Py311 => TAG_PY311,
+        TargetVersion::Py312 => TAG_PY312,
+        TargetVersion::Py313 => TAG_PY313,
+        TargetVersion::Py314 => TAG_PY314,
+        TargetVersion::Py315 => TAG_PY315,
+        TargetVersion::Latest => TAG_LATEST,
     }
 }
 
@@ -95,16 +95,16 @@ pub(super) fn nfkc_ident(name: &str) -> Cow<'_, str> {
 /// Map provider target-version settings onto Ruff's `PythonVersion`.
 pub(super) const fn python_version(settings: Settings) -> PythonVersion {
     match settings.target_version() {
-        PythonTargetVersion::Py37 => PythonVersion::PY37,
-        PythonTargetVersion::Py38 => PythonVersion::PY38,
-        PythonTargetVersion::Py39 => PythonVersion::PY39,
-        PythonTargetVersion::Py310 => PythonVersion::PY310,
-        PythonTargetVersion::Py311 => PythonVersion::PY311,
-        PythonTargetVersion::Py312 => PythonVersion::PY312,
-        PythonTargetVersion::Py313 => PythonVersion::PY313,
-        PythonTargetVersion::Py314 => PythonVersion::PY314,
-        PythonTargetVersion::Py315 => PythonVersion::PY315,
-        PythonTargetVersion::Latest => PythonVersion::latest(),
+        TargetVersion::Py37 => PythonVersion::PY37,
+        TargetVersion::Py38 => PythonVersion::PY38,
+        TargetVersion::Py39 => PythonVersion::PY39,
+        TargetVersion::Py310 => PythonVersion::PY310,
+        TargetVersion::Py311 => PythonVersion::PY311,
+        TargetVersion::Py312 => PythonVersion::PY312,
+        TargetVersion::Py313 => PythonVersion::PY313,
+        TargetVersion::Py314 => PythonVersion::PY314,
+        TargetVersion::Py315 => PythonVersion::PY315,
+        TargetVersion::Latest => PythonVersion::latest(),
     }
 }
 

@@ -1,9 +1,0 @@
-match comp: "list-comp" | "set-comp" {
-    not exists after _,
-    not exists before keyword,
-    not exists elt: await,
-    not exists elt: _ { contains await },
-    not exists generators: comprehension { has kw: token "name-token" where kw.text = "async" },
-    parent element "call-arguments" { parent call { func: f: name | attribute } }
-} where f.qualified_name in ["builtins.any", "builtins.all"];
-emit comp suppress comments("C419", "PIE802") from "python/ruff/noqa-directives";

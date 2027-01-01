@@ -20,8 +20,8 @@ use ryo_language::{
     SyntaxPropertyMask,
 };
 use ryo_language::{FieldCode, Flag, Offset, SyntaxProperty};
-use ryo_parser::FlatNode;
-use ryo_parser_json::{JsonEscapeState, JsonField, JsonNodeKind};
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_json::{EscapeState, Field as ParserField, NodeKind};
 
 /// Immutable capability contract for the JSON/JSONC adapter.
 pub(in super::super) fn capabilities() -> ProviderCapabilities {
@@ -71,7 +71,7 @@ pub(in super::super) fn capabilities() -> ProviderCapabilities {
 /// Borrowed raw slice covering `flat`'s byte range in `source`.
 #[inline]
 pub(super) fn raw_slice<'a>(
-    flat: FlatNode<JsonNodeKind, JsonField>,
+    flat: FlatNode<NodeKind, ParserField>,
     source: SourceText<'a>,
 ) -> JsonText<'a> {
     let start = schemas::u32_to_usize(u32::from(flat.start()));
@@ -86,7 +86,7 @@ pub(super) fn raw_slice<'a>(
 /// Borrowed raw content between quotes for a string literal node.
 #[inline]
 pub(super) fn string_inner_slice<'a>(
-    flat: FlatNode<JsonNodeKind, JsonField>,
+    flat: FlatNode<NodeKind, ParserField>,
     source: SourceText<'a>,
 ) -> JsonText<'a> {
     let start = schemas::u32_to_usize(u32::from(flat.start())).saturating_add(1_usize);
@@ -214,13 +214,13 @@ impl DecodedString<'_> {
 /// Decode a string node with zero allocation when unescaped.
 #[inline]
 fn decode_string_node<'a>(
-    flat: FlatNode<JsonNodeKind, JsonField>,
+    flat: FlatNode<NodeKind, ParserField>,
     source: SourceText<'a>,
 ) -> DecodedString<'a> {
     let inner = string_inner_slice(flat, source);
     match flat.kind().escape_state() {
-        JsonEscapeState::Plain => DecodedString::Borrowed(inner),
-        JsonEscapeState::Escaped => {
+        EscapeState::Plain => DecodedString::Borrowed(inner),
+        EscapeState::Escaped => {
             let mut out = JsonTextBuf(String::with_capacity(inner.0.len()));
             decode_json_string_into(inner, &mut out);
             DecodedString::Owned(out)
@@ -241,7 +241,7 @@ pub(in super::super) enum BorrowedFact<'a> {
 /// Resolve `StaticName` for `with_fact_bytes` without touching scratch unless escaped.
 #[inline]
 pub(in super::super) fn static_name_lookup<'a>(
-    nodes: &[FlatNode<JsonNodeKind, JsonField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: JsonNode,
     source: SourceText<'a>,
 ) -> BorrowedFact<'a> {
@@ -249,16 +249,16 @@ pub(in super::super) fn static_name_lookup<'a>(
         return BorrowedFact::Absent;
     };
     match flat.kind() {
-        JsonNodeKind::Member => {
+        NodeKind::Member => {
             let key_idx = schemas::u32_to_usize(node.0.saturating_add(1_u32));
             let Some(&key_flat) = nodes.get(key_idx) else {
                 return BorrowedFact::Absent;
             };
             string_lookup_flat(key_flat, source)
         }
-        JsonNodeKind::String | JsonNodeKind::EscapedString => string_lookup_flat(flat, source),
-        JsonNodeKind::Number => BorrowedFact::Direct(raw_slice(flat, source)),
-        JsonNodeKind::Boolean => {
+        NodeKind::String | NodeKind::EscapedString => string_lookup_flat(flat, source),
+        NodeKind::Number => BorrowedFact::Direct(raw_slice(flat, source)),
+        NodeKind::Boolean => {
             let literal = if raw_slice(flat, source).0.starts_with('t') {
                 LIT_TRUE
             } else {
@@ -266,25 +266,22 @@ pub(in super::super) fn static_name_lookup<'a>(
             };
             BorrowedFact::Direct(JsonText(literal))
         }
-        JsonNodeKind::Null => BorrowedFact::Direct(JsonText(LIT_NULL)),
-        JsonNodeKind::JsonText | JsonNodeKind::Object | JsonNodeKind::Array => BorrowedFact::Absent,
+        NodeKind::Null => BorrowedFact::Direct(JsonText(LIT_NULL)),
+        NodeKind::JsonText | NodeKind::Object | NodeKind::Array => BorrowedFact::Absent,
     }
 }
 
 /// Resolve `StringDecoded` for `with_fact_bytes` without touching scratch unless escaped.
 #[inline]
 pub(in super::super) fn string_decoded_lookup<'a>(
-    nodes: &[FlatNode<JsonNodeKind, JsonField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: JsonNode,
     source: SourceText<'a>,
 ) -> BorrowedFact<'a> {
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return BorrowedFact::Absent;
     };
-    if matches!(
-        flat.kind(),
-        JsonNodeKind::String | JsonNodeKind::EscapedString
-    ) {
+    if matches!(flat.kind(), NodeKind::String | NodeKind::EscapedString) {
         string_lookup_flat(flat, source)
     } else {
         BorrowedFact::Absent
@@ -294,14 +291,14 @@ pub(in super::super) fn string_decoded_lookup<'a>(
 /// Resolve `NumericDigits` for `with_fact_bytes` directly from source text.
 #[inline]
 pub(in super::super) fn numeric_digits_lookup<'a>(
-    nodes: &[FlatNode<JsonNodeKind, JsonField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: JsonNode,
     source: SourceText<'a>,
 ) -> BorrowedFact<'a> {
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return BorrowedFact::Absent;
     };
-    if flat.kind() != JsonNodeKind::Number {
+    if flat.kind() != NodeKind::Number {
         return BorrowedFact::Absent;
     }
     BorrowedFact::Direct(raw_slice(flat, source))
@@ -310,19 +307,19 @@ pub(in super::super) fn numeric_digits_lookup<'a>(
 /// Classify a string literal node as directly borrowable or requiring escape decoding.
 #[inline]
 fn string_lookup_flat<'a>(
-    flat: FlatNode<JsonNodeKind, JsonField>,
+    flat: FlatNode<NodeKind, ParserField>,
     source: SourceText<'a>,
 ) -> BorrowedFact<'a> {
     let inner = string_inner_slice(flat, source);
     match flat.kind().escape_state() {
-        JsonEscapeState::Plain => BorrowedFact::Direct(inner),
-        JsonEscapeState::Escaped => BorrowedFact::Escaped(inner),
+        EscapeState::Plain => BorrowedFact::Direct(inner),
+        EscapeState::Escaped => BorrowedFact::Escaped(inner),
     }
 }
 
 /// Resolve node-local JSON syntax facts directly from a flat `JsonNode`.
 pub(in super::super) fn node_local_fact(
-    nodes: &[FlatNode<JsonNodeKind, JsonField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: JsonNode,
     source: SourceText<'_>,
     property: SyntaxProperty,
@@ -374,7 +371,7 @@ pub(in super::super) fn node_local_fact(
 
 /// Static spelling of a JSON member key or scalar literal.
 fn static_name(
-    nodes: &[FlatNode<JsonNodeKind, JsonField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: JsonNode,
     source: SourceText<'_>,
 ) -> Result<SyntaxValue, FactMiss> {
@@ -382,18 +379,18 @@ fn static_name(
         return Err(FactMiss::Inapplicable);
     };
     match flat.kind() {
-        JsonNodeKind::Member => {
+        NodeKind::Member => {
             let key_idx = schemas::u32_to_usize(node.0.saturating_add(1_u32));
             let Some(&key_flat) = nodes.get(key_idx) else {
                 return Err(FactMiss::Inapplicable);
             };
             Ok(decode_string_node(key_flat, source).into_syntax_value())
         }
-        JsonNodeKind::String | JsonNodeKind::EscapedString => {
+        NodeKind::String | NodeKind::EscapedString => {
             Ok(decode_string_node(flat, source).into_syntax_value())
         }
-        JsonNodeKind::Number => Ok(SyntaxValue::Text(raw_slice(flat, source).0.into())),
-        JsonNodeKind::Boolean => {
+        NodeKind::Number => Ok(SyntaxValue::Text(raw_slice(flat, source).0.into())),
+        NodeKind::Boolean => {
             let slice = raw_slice(flat, source);
             let literal = if slice.0.starts_with('t') {
                 LIT_TRUE
@@ -402,16 +399,14 @@ fn static_name(
             };
             Ok(SyntaxValue::Text(literal.into()))
         }
-        JsonNodeKind::Null => Ok(SyntaxValue::Text(LIT_NULL.into())),
-        JsonNodeKind::JsonText | JsonNodeKind::Object | JsonNodeKind::Array => {
-            Err(FactMiss::Inapplicable)
-        }
+        NodeKind::Null => Ok(SyntaxValue::Text(LIT_NULL.into())),
+        NodeKind::JsonText | NodeKind::Object | NodeKind::Array => Err(FactMiss::Inapplicable),
     }
 }
 
 /// Decoded, raw, or escaped facts for JSON string literals and member keys.
 fn string_fact(
-    nodes: &[FlatNode<JsonNodeKind, JsonField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: JsonNode,
     source: SourceText<'_>,
     property: SyntaxProperty,
@@ -419,10 +414,7 @@ fn string_fact(
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return Err(FactMiss::Inapplicable);
     };
-    if !matches!(
-        flat.kind(),
-        JsonNodeKind::String | JsonNodeKind::EscapedString
-    ) {
+    if !matches!(flat.kind(), NodeKind::String | NodeKind::EscapedString) {
         return Err(FactMiss::Inapplicable);
     }
     if property == SyntaxProperty::StringDecoded {
@@ -432,7 +424,7 @@ fn string_fact(
         return Ok(SyntaxValue::Number(0_i64.into()));
     }
     if property == SyntaxProperty::StringEscaped {
-        let is_escaped = matches!(flat.kind().escape_state(), JsonEscapeState::Escaped);
+        let is_escaped = matches!(flat.kind().escape_state(), EscapeState::Escaped);
         return Ok(SyntaxValue::Number(i64::from(is_escaped).into()));
     }
     Err(FactMiss::Inapplicable)
@@ -449,7 +441,7 @@ fn classify_number(raw: JsonText<'_>) -> JsonNumberForm {
 
 /// Numeric literal facts for JSON numbers.
 fn numeric_fact(
-    nodes: &[FlatNode<JsonNodeKind, JsonField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: JsonNode,
     source: SourceText<'_>,
     property: SyntaxProperty,
@@ -457,7 +449,7 @@ fn numeric_fact(
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return Err(FactMiss::Inapplicable);
     };
-    if flat.kind() != JsonNodeKind::Number {
+    if flat.kind() != NodeKind::Number {
         return Err(FactMiss::Inapplicable);
     }
     let raw = raw_slice(flat, source);
@@ -491,7 +483,7 @@ fn numeric_fact(
 /// Build `NodeFacts` directly from a flat JSON node, BOM shift, and total source length.
 #[inline]
 pub(in super::super) fn flat_node_facts(
-    flat: FlatNode<JsonNodeKind, JsonField>,
+    flat: FlatNode<NodeKind, ParserField>,
     bom: Offset,
     source_len: Offset,
 ) -> NodeFacts {
@@ -505,7 +497,7 @@ pub(in super::super) fn flat_node_facts(
 
 /// Resolve a token-level property owned by `owner` inside a JSON document.
 pub(in super::super) fn token_fact_value(
-    nodes: &[FlatNode<JsonNodeKind, JsonField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     owner: JsonNode,
     token: SyntaxToken,
     source: SourceText<'_>,
@@ -578,7 +570,7 @@ pub(in super::super) const fn is_supported_property(property: SyntaxProperty) ->
 
 /// Append all direct AST children of `node` into `out`.
 pub(in super::super) fn push_children(
-    nodes: &[FlatNode<JsonNodeKind, JsonField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: JsonNode,
     out: &mut Vec<JsonNode>,
 ) {
@@ -599,7 +591,7 @@ pub(in super::super) fn push_children(
 /// Resolve the unique named field child of `node` for `field`.
 #[inline]
 pub(in super::super) fn find_field_child(
-    nodes: &[FlatNode<JsonNodeKind, JsonField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: JsonNode,
     field: FieldCode,
 ) -> FieldChild<JsonNode> {
@@ -610,17 +602,17 @@ pub(in super::super) fn find_field_child(
     let value_code = FieldCode::from(Field::Value);
     let end_idx = u32::from(flat.subtree_end());
     match flat.kind() {
-        JsonNodeKind::JsonText if field == value_code => {
+        NodeKind::JsonText if field == value_code => {
             if end_idx > 1_u32 {
                 FieldChild::Single(JsonNode(1_u32))
             } else {
                 FieldChild::Absent
             }
         }
-        JsonNodeKind::Member if field == name_code => {
+        NodeKind::Member if field == name_code => {
             FieldChild::Single(JsonNode(node.0.saturating_add(1_u32)))
         }
-        JsonNodeKind::Member if field == value_code => {
+        NodeKind::Member if field == value_code => {
             let val_idx = node.0.saturating_add(2_u32);
             if val_idx < end_idx {
                 FieldChild::Single(JsonNode(val_idx))
@@ -628,14 +620,14 @@ pub(in super::super) fn find_field_child(
                 FieldChild::Absent
             }
         }
-        JsonNodeKind::JsonText
-        | JsonNodeKind::Object
-        | JsonNodeKind::Member
-        | JsonNodeKind::Array
-        | JsonNodeKind::String
-        | JsonNodeKind::EscapedString
-        | JsonNodeKind::Number
-        | JsonNodeKind::Boolean
-        | JsonNodeKind::Null => FieldChild::Absent,
+        NodeKind::JsonText
+        | NodeKind::Object
+        | NodeKind::Member
+        | NodeKind::Array
+        | NodeKind::String
+        | NodeKind::EscapedString
+        | NodeKind::Number
+        | NodeKind::Boolean
+        | NodeKind::Null => FieldChild::Absent,
     }
 }

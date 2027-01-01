@@ -10,12 +10,12 @@ use crate::direct_match::concepts::compiler_shape::types::SlotCapabilityDomain;
 use crate::direct_match::concepts::program_ir::schema::{CompiledEdge, CompiledShape};
 use crate::direct_match::concepts::vm_ir::schema::CapturePattern;
 use crate::direct_match::errors::DirectCompileError;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Count, Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
-    CaptureMode, EdgeKey, EdgePath, MatchElement, MatchProperty, Navigation, Seal, StructuralMatch,
-    WrapperField,
+    BoundWrapperField, CaptureMode, EdgeKey, EdgePath, MatchElement, MatchProperty, Navigation,
+    Seal, StructuralMatch,
 };
 use ryo_relations::description::types::{
     FieldMultiplicity, MultiValuedFields, PropertySupport, ProviderCapabilities, SyntaxPropertyMask,
@@ -205,8 +205,8 @@ fn edge_fans_out(edge: &CompiledEdge, multi_valued_fields: MultiValuedFields) ->
         EdgePath::ThroughAny(branches) => {
             for wrapper in branches {
                 let multi = match wrapper.field {
-                    WrapperField::Any => true,
-                    WrapperField::Field(field) => {
+                    BoundWrapperField::Any => true,
+                    BoundWrapperField::Field(field) => {
                         multi_valued_fields[field] == FieldMultiplicity::Multiple
                     }
                 };
@@ -392,10 +392,10 @@ pub(super) fn validate_shape(
     let mut state = ValidateState {
         seen: mem::take(seen),
         seen_log: Vec::with_capacity(8),
-        bound_at_idx: FxHashMap::default(),
+        bound_at_idx: FxHashMap::with_hasher(FxBuildHasher),
         avail: BTreeSet::new(),
         avail_log: Vec::with_capacity(8),
-        streaming_fields: FxHashSet::default(),
+        streaming_fields: FxHashSet::with_hasher(FxBuildHasher),
         multi_valued_fields,
         next_frame_id: Count(0),
         stack: Vec::with_capacity(8),
@@ -617,9 +617,9 @@ pub(super) fn prepare_edge_topo(
         owner_reqs: Vec::with_capacity(edge_count),
         dependents: vec![Vec::new(); edge_count],
         in_degree: vec![Count(0); edge_count],
-        seen_preds: FxHashSet::default(),
-        bound_scratch: FxHashSet::default(),
-        owners_scratch: FxHashSet::default(),
+        seen_preds: FxHashSet::with_hasher(FxBuildHasher),
+        bound_scratch: FxHashSet::with_hasher(FxBuildHasher),
+        owners_scratch: FxHashSet::with_hasher(FxBuildHasher),
         ready: BinaryHeap::with_capacity(edge_count),
     };
     for (idx, edge) in edges.iter().enumerate() {

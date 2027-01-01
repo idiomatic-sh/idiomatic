@@ -2,6 +2,7 @@
 
 use super::constants;
 use super::errors::UnknownFlowOperator;
+use super::types::{LanguageName, WordText};
 use core::fmt::{Display, Formatter, Result as FmtResult};
 
 /// Closed vocabulary of language operators recorded on a control-flow graph site.
@@ -334,5 +335,23 @@ impl From<FlowOperator> for FlowOperatorSpelling<'static> {
 impl Display for FlowOperator {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
         formatter.write_str(FlowOperatorSpelling::from(*self).0)
+    }
+}
+
+impl From<String> for WordText {
+    fn from(value: String) -> Self {
+        Self(value.into_boxed_str())
+    }
+}
+
+impl From<&str> for WordText {
+    fn from(value: &str) -> Self {
+        Self(Box::from(value))
+    }
+}
+
+impl From<&str> for LanguageName {
+    fn from(value: &str) -> Self {
+        Self(String::from(value))
     }
 }

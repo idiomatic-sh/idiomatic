@@ -1,1 +1,0 @@
-pattern write = "assignment-expression" | "update-expression" | "for-in-statement" | "for-of-statement";

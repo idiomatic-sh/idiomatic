@@ -1,5 +1,0 @@
-match d: "declaration" {
-    important: imp: token "ident-token",
-    ancestor a: "at-rule"
-} where a.static_name matches "(?i)^(?:-[a-z]+-)?keyframes$";
-emit imp suppress comments("keyframe-declaration-no-important") from "css/stylelint/stylelint-directives";

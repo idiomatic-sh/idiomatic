@@ -1,2 +1,0 @@
-match n: "slice-pat" { count(has _) = 1, has "ident-pat" { has token at, has "rest-pat" } };
-emit n suppress attributes("clippy::redundant_at_rest_pattern,clippy::complexity,clippy::all");

@@ -1,6 +1,6 @@
 //! Contract and unit tests for `CompareCompilerServicePort`.
 
-use super::super::super::errors::CompareCompileError;
+use super::super::super::errors::PlanCompileError;
 use super::factory;
 use super::interface::CompareCompilerServicePort;
 use instrumentation::Off;
@@ -9,12 +9,12 @@ use ryo_language::{
     ProviderCapabilities, RawNameNormalization, StringDecodedSource,
 };
 use ryo_plan::compare_plan::types::{
-    CompareCellType, CompareClause, CompareColumnRef, CompareEmitAnchor, ComparePlan,
-    ComparePredicate, ExtractPlan, RelationColumnSchema, RelationSchema,
+    CompareCellType, CompareClause, CompareColumnRef, CompareEmitAnchor, CompareEmitWitness,
+    ComparePlan, ComparePredicate, ExtractPlan, RelationColumnSchema, RelationSchema,
 };
+use ryo_relations::description::types::WordText;
 use ryo_relations::description::types::{MultiValuedFields, SyntaxPropertyMask};
-use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 fn check(service: &impl CompareCompilerServicePort) {
     let prog = service.compile_program(&[]).expect("empty plan compiles");
@@ -42,25 +42,13 @@ fn check(service: &impl CompareCompilerServicePort) {
 
 #[test]
 fn compare_compiler_contract_smoke() {
-    let lower = ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(
-        ryo_plan::pattern_lower::factory::new(
-            ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-            Off,
-        ),
-        Off,
-    );
+    let lower = ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(Off);
     check(&factory::new(lower, Off));
 }
 
 #[test]
 fn empty_bindings_and_reserved_extract_relation_are_rejected() {
-    let lower = ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(
-        ryo_plan::pattern_lower::factory::new(
-            ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-            Off,
-        ),
-        Off,
-    );
+    let lower = ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(Off);
     let svc = factory::new(lower, Off);
     let empty_clause = ComparePlan {
         clauses: vec![CompareClause {
@@ -71,12 +59,13 @@ fn empty_bindings_and_reserved_extract_relation_are_rejected() {
                 column: Count(0_usize),
                 cell_type: CompareCellType::File,
             }),
+            witness: CompareEmitWitness::Absent,
             fields: Vec::new(),
         }],
     };
     assert!(matches!(
         svc.compile_program(&[empty_clause]),
-        Err(CompareCompileError::EmptyBindings)
+        Err(PlanCompileError::EmptyBindings)
     ));
 
     let caps = ProviderCapabilities {
@@ -102,6 +91,6 @@ fn empty_bindings_and_reserved_extract_relation_are_rejected() {
     };
     assert!(matches!(
         svc.prepare_extract_pack(&reserved, caps),
-        Err(CompareCompileError::ReservedRelation)
+        Err(PlanCompileError::ReservedRelation)
     ));
 }

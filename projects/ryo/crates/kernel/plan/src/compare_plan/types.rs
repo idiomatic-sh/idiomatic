@@ -1,28 +1,9 @@
-//! Typed contracts for parameter bindings, Stage-1 `ExtractPlan`, Stage-2 `ComparePlan`, and `ValidatedQuery`.
+//! Typed contracts for Stage-1 `ExtractPlan`, Stage-2 `ComparePlan`, and `QueryPlan`.
 
 use crate::pattern_plan::types::{Comparison, MatchClause, MatchPlan, MatchValue};
 use ryo_relations::cells::types::Integer;
-use ryo_ryoql::pattern::types::ParamDefinition;
-use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
-use std::collections::BTreeMap;
-
-/// Typed static parameter value substituted at plan/bind time.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum ParamValue {
-    /// UTF-8 string value bound to a `text` parameter.
-    Text(WordText),
-    /// Signed 64-bit integer bound to a `number` parameter.
-    Number(Integer),
-    /// Non-empty or empty list of UTF-8 strings bound to a `list<text>` parameter.
-    TextList(Vec<WordText>),
-    /// List of signed 64-bit integers bound to a `list<number>` parameter.
-    NumberList(Vec<Integer>),
-}
-
-/// Caller-supplied static bindings for declared `param` entries.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ParameterBindings(pub BTreeMap<WordText, ParamValue>);
+use ryo_relations::description::types::WordText;
+use ryo_relations::table::types::Count;
 
 /// Closed cell domain for Stage-1 extracted columns and hosted relation columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -35,6 +16,8 @@ pub enum CompareCellType {
     File,
     /// File-qualified byte span (`file`, `start`, `end`).
     Span,
+    /// Stage-1 node/token witness identity preserving hit cardinality across Stage-2 deduplication.
+    Witness,
 }
 
 /// Named column entry inside a hosted or extracted `RelationSchema`.
@@ -64,6 +47,10 @@ pub enum ExtractExpr {
     SlotSpan(Count),
     /// File-qualified inclusive hull span across two bound capture slots (`span(a, b)`).
     HullSpan(Count, Count),
+    /// File-qualified byte span projected by the clause's canonical `MatchExtent` (`Primary`, `First`, `Line`, `Span`, `Bounds`, `Keyed`).
+    EmittedSpan,
+    /// Stage-1 node/token witness identity projected alongside `EmittedSpan`.
+    WitnessIdentity,
 }
 
 /// One named column inside a lowered `ExtractClause`.
@@ -227,18 +214,42 @@ pub enum ComparePredicate {
         /// Target vertex expression evaluated on outer bindings.
         to_expr: CompareExpr,
     },
+    /// Directed-graph distinct reachable destination vertex count predicate.
+    ReachableCount {
+        /// Edge relation name.
+        edge_relation: WordText,
+        /// Source vertex column index in `edge_relation`.
+        src_column: Count,
+        /// Destination vertex column index in `edge_relation`.
+        dst_column: Count,
+        /// Starting vertex expression evaluated on outer bindings.
+        from_expr: CompareExpr,
+        /// Numeric comparison operator (`=`, `!=`, `<`, `<=`, `>`, `>=`).
+        comparison: Comparison,
+        /// Right-hand numeric expression evaluated against outer bindings.
+        rhs: CompareExpr,
+    },
 }
 
-/// How a `CompareClause` resolves `(file, span)` for each emitted `CompareHit`.
+/// How a `CompareClause` resolves `(file, span)` for each emitted `EvalHit`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CompareEmitAnchor {
-    /// Column holds `CompareCell::Span` (supplies `file` and `HitSpan::Range`).
+    /// Column holds `EvalCell::Span` (supplies `file` and `HitSpan::Range`).
     SpanColumn(CompareColumnRef),
-    /// Column holds `CompareCell::File` or `CompareCell::Text` (supplies `file` and `HitSpan::FileOnly`).
+    /// Column holds `EvalCell::File` or `EvalCell::Text` (supplies `file` and `HitSpan::FileOnly`).
     FileColumn(CompareColumnRef),
 }
 
-/// One structured output field attached to each `CompareHit`.
+/// Optional witness identity column preserving Stage-1 cardinality through Stage-2 deduplication.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CompareEmitWitness {
+    /// No witness identity column (e.g. hosted or built-in `files` relations).
+    Absent,
+    /// Column holds `EvalCell::Witness(NodeIdentity)`.
+    WitnessColumn(CompareColumnRef),
+}
+
+/// One structured output field attached to each `EvalHit`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CompareEmitField {
     /// Output field key.
@@ -265,6 +276,8 @@ pub struct CompareClause {
     pub predicate: ComparePredicate,
     /// Primary finding anchor supplying `(file, span)`.
     pub anchor: CompareEmitAnchor,
+    /// Optional witness identity column preserving Stage-1 cardinality through deduplication.
+    pub witness: CompareEmitWitness,
     /// Structured key-value payload fields emitted per finding.
     pub fields: Vec<CompareEmitField>,
 }
@@ -285,7 +298,7 @@ pub enum StageOneMatch {
     Present(Box<MatchPlan>),
 }
 
-/// Unified lowered plan for any RyoQL query (Stage-1 match, Stage-1 extract, and/or Stage-2 compare).
+/// Unified lowered plan for any query (Stage-1 match, Stage-1 extract, and/or Stage-2 compare).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct QueryPlan {
     /// Optional Stage-1 direct-match plan (`match ... emit/exclude`).
@@ -296,19 +309,6 @@ pub struct QueryPlan {
     pub compare_plan: ComparePlan,
 }
 
-/// Static validation summary produced by `validate_query` without opening any source file.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ValidatedQuery {
-    /// Parameters declared in the query.
-    pub params: Vec<ParamDefinition>,
-    /// Number of Stage-1 `match ... emit/exclude` clauses.
-    pub match_clauses: Count,
-    /// Number of Stage-1 `match ... extract` clauses.
-    pub extract_clauses: Count,
-    /// Number of Stage-2 `compare ... emit` clauses.
-    pub compare_clauses: Count,
-    /// Relation names produced by Stage-1 `extract` clauses.
-    pub extracted_relations: Vec<WordText>,
-    /// Relation names referenced by Stage-2 `compare` clauses.
-    pub referenced_relations: Vec<WordText>,
-}
+/// Ordered batch of lowered unified `QueryPlan`s produced by pack lowering.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct QueryPlans(pub Vec<QueryPlan>);

@@ -1,9 +1,9 @@
-//! Pure lexical predicate checks and `WalkPassScratch` line/join/tuple-set evaluators.
+//! Pure lexical predicate checks and `PassScratch` line/join/tuple-set evaluators.
 
 use super::super::constants::{LEX_SLOT_POS_RETAIN_CAP, LEX_TUPLE_BUF_RETAIN_CAP};
 use super::super::types::{
     LexCand, LexExecState, LexFrame, LexReg, LexSlotPos, LexStackMark, LexStepVerdict, LineDelta,
-    RegId, WalkPassScratch,
+    PassScratch, RegId,
 };
 use super::{lines, local_helpers};
 use crate::direct_match::concepts::program_ir::schema::{AncKindsRef, DirectBoundNode};
@@ -144,7 +144,7 @@ impl LexCand {
     }
 }
 
-impl WalkPassScratch {
+impl PassScratch {
     /// Assign candidate `cand` into lexical register `reg`, growing `lex_vm.regs` lazily.
     #[inline]
     pub(super) fn lex_set_reg(&mut self, reg: RegId, cand: LexCand) {

@@ -1,6 +1,0 @@
-match n: name {
-    ancestor guard: if {
-        test: t: name where t.static_name = "RARE_GUARD_FLAG"
-    }
-};
-emit n;

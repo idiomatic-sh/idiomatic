@@ -36,8 +36,8 @@ use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, MeasurementCount, NameText, Offset,
     OutcomeName, PointName, SyntaxAcceptance, SyntaxProperty,
 };
-use ryo_parser::ParserSource;
-use ryo_parser_go::GoParserStorage;
+use ryo_parser::tree::types::ParserSource;
+use ryo_parser_go::Storage;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Mutex};
 
@@ -579,7 +579,7 @@ fn run_capabilities_static_names() -> Result<&'static str, WalkError> {
 
 fn run_invalid_node_lookup_panics() -> Result<&'static str, WalkError> {
     let src = "package p\n";
-    let mut parser_storage = GoParserStorage::empty();
+    let mut parser_storage = Storage::empty();
     let summary = {
         parser_storage
             .parse(ParserSource::from(src))

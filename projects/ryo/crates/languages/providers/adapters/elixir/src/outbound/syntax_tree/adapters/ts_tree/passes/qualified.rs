@@ -12,8 +12,8 @@ use super::super::types::{
 };
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::Flag;
-use ryo_parser::FlatNode;
-use ryo_parser_elixir::{ElixirField, ElixirNodeKind};
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_elixir::{Field, NodeKind};
 
 /// Lexical alias resolution environment stacked per Elixir scope.
 struct AliasEnv {
@@ -178,7 +178,7 @@ enum ExAsOption<'ast> {
 
 /// Extract the `as:` alias override from a `Keywords` node, if present.
 fn extract_as_option<'ast>(
-    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     keywords_node: ExNode,
     source: ExSourceText<'ast>,
 ) -> ExAsOption<'ast> {
@@ -191,9 +191,9 @@ fn extract_as_option<'ast>(
         let Some(&pflat) = nodes.get(schemas::u32_to_usize(pair_idx)) else {
             break;
         };
-        if pflat.kind() == ElixirNodeKind::Pair
+        if pflat.kind() == NodeKind::Pair
             && let NodeSlot::Present(key_node) =
-                schemas::child_by_field(nodes, ExNode(pair_idx), ElixirField::Key)
+                schemas::child_by_field(nodes, ExNode(pair_idx), Field::Key)
         {
             let key_text = schemas::node_text(nodes, key_node, source)
                 .trim_end()
@@ -201,9 +201,9 @@ fn extract_as_option<'ast>(
                 .unwrap_or_default();
             if key_text == AS_OPTION_KEY
                 && let NodeSlot::Present(val_node) =
-                    schemas::child_by_field(nodes, ExNode(pair_idx), ElixirField::Value)
+                    schemas::child_by_field(nodes, ExNode(pair_idx), Field::Value)
                 && let Some(&vflat) = nodes.get(schemas::u32_to_usize(val_node.0))
-                && vflat.kind() == ElixirNodeKind::Alias
+                && vflat.kind() == NodeKind::Alias
             {
                 return ExAsOption::Alias(ExSlice(schemas::node_text(nodes, val_node, source)));
             }
@@ -233,7 +233,7 @@ enum CallStepOutcome {
 
 /// Resolve scope-aware `SyntaxProperty::QualifiedName` for Elixir `Alias`, `Dot`, `Call`, and `Identifier` nodes.
 pub(in super::super) fn collect_qualified_names(
-    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     source: ExSourceText<'_>,
 ) -> FxHashMap<ExSpanKey, ExQualifiedText> {
     let mut walker = QualifyWalker {
@@ -253,22 +253,22 @@ pub(in super::super) fn collect_qualified_names(
                 let Some(&flat) = walker.nodes.get(schemas::u32_to_usize(node.0)) else {
                     continue;
                 };
-                if flat.kind() == ElixirNodeKind::Alias {
+                if flat.kind() == NodeKind::Alias {
                     walker.visit_alias(node);
-                } else if flat.kind() == ElixirNodeKind::Dot {
+                } else if flat.kind() == NodeKind::Dot {
                     walker.visit_dot(node);
-                } else if flat.kind() == ElixirNodeKind::Call {
+                } else if flat.kind() == NodeKind::Call {
                     if matches!(walker.visit_call(node), CallStepOutcome::EnterModule) {
                         walker.enter_module_call(node);
                     }
-                } else if flat.kind() == ElixirNodeKind::Identifier {
+                } else if flat.kind() == NodeKind::Identifier {
                     walker.visit_identifier(node);
                 } else if matches!(
                     flat.kind(),
-                    ElixirNodeKind::DoBlock
-                        | ElixirNodeKind::StabClause
-                        | ElixirNodeKind::ElseBlock
-                        | ElixirNodeKind::RescueBlock
+                    NodeKind::DoBlock
+                        | NodeKind::StabClause
+                        | NodeKind::ElseBlock
+                        | NodeKind::RescueBlock
                 ) {
                     walker.env.push_frame();
                     walker.stack.push(QualifyStep::PopFrame);
@@ -295,7 +295,7 @@ enum QualifyStep {
 /// Iterative walker state for scope-aware Elixir qualified-name resolution.
 struct QualifyWalker<'ast> {
     /// Flat preorder Elixir AST nodes.
-    nodes: &'ast [FlatNode<ElixirNodeKind, ElixirField>],
+    nodes: &'ast [FlatNode<NodeKind, Field>],
     /// Source text.
     source: ExSourceText<'ast>,
     /// Active lexical alias and local-shadowing environment.
@@ -323,23 +323,21 @@ impl QualifyWalker<'_> {
             let Some(&flat) = self.nodes.get(schemas::u32_to_usize(cur.0)) else {
                 return Flag::Lowered;
             };
-            if flat.kind() != ElixirNodeKind::Dot {
+            if flat.kind() != NodeKind::Dot {
                 break;
             }
-            let NodeSlot::Present(left) =
-                schemas::child_by_field(self.nodes, cur, ElixirField::Left)
+            let NodeSlot::Present(left) = schemas::child_by_field(self.nodes, cur, Field::Left)
             else {
                 return Flag::Lowered;
             };
-            let NodeSlot::Present(right) =
-                schemas::child_by_field(self.nodes, cur, ElixirField::Right)
+            let NodeSlot::Present(right) = schemas::child_by_field(self.nodes, cur, Field::Right)
             else {
                 return Flag::Lowered;
             };
             let Some(&rflat) = self.nodes.get(schemas::u32_to_usize(right.0)) else {
                 return Flag::Lowered;
             };
-            if rflat.kind() != ElixirNodeKind::Alias {
+            if rflat.kind() != NodeKind::Alias {
                 return Flag::Lowered;
             }
             self.segments.push(right);
@@ -349,12 +347,12 @@ impl QualifyWalker<'_> {
         let Some(&base_flat) = self.nodes.get(schemas::u32_to_usize(cur.0)) else {
             return Flag::Lowered;
         };
-        if base_flat.kind() == ElixirNodeKind::Alias {
+        if base_flat.kind() == NodeKind::Alias {
             self.env.resolve_alias_into(
                 ExSlice(schemas::flat_text(base_flat, self.source)),
                 &mut self.buf,
             );
-        } else if base_flat.kind() == ElixirNodeKind::Identifier
+        } else if base_flat.kind() == NodeKind::Identifier
             && schemas::flat_text(base_flat, self.source) == CURRENT_MODULE_MACRO
             && let ModuleName::Present(cur_mod) = self.env.current_module()
         {
@@ -379,8 +377,8 @@ impl QualifyWalker<'_> {
     /// Resolve a `Dot` node (`Mod.fun` or `:erlang.fun`) into `self.buf`, returning `Raised` when static.
     fn resolve_dot_into(&mut self, dot_node: ExNode) -> Flag {
         let (NodeSlot::Present(left), NodeSlot::Present(right)) = (
-            schemas::child_by_field(self.nodes, dot_node, ElixirField::Left),
-            schemas::child_by_field(self.nodes, dot_node, ElixirField::Right),
+            schemas::child_by_field(self.nodes, dot_node, Field::Left),
+            schemas::child_by_field(self.nodes, dot_node, Field::Right),
         ) else {
             return Flag::Lowered;
         };
@@ -392,14 +390,14 @@ impl QualifyWalker<'_> {
         };
         if !matches!(
             rflat.kind(),
-            ElixirNodeKind::Identifier | ElixirNodeKind::OperatorIdentifier | ElixirNodeKind::Alias
+            NodeKind::Identifier | NodeKind::OperatorIdentifier | NodeKind::Alias
         ) {
             return Flag::Lowered;
         }
         let right_text = schemas::flat_text(rflat, self.source);
         if matches!(
             lflat.kind(),
-            ElixirNodeKind::Alias | ElixirNodeKind::Dot | ElixirNodeKind::Identifier
+            NodeKind::Alias | NodeKind::Dot | NodeKind::Identifier
         ) {
             if self.resolve_module_expr_into(left) == Flag::Lowered {
                 Flag::Lowered
@@ -408,7 +406,7 @@ impl QualifyWalker<'_> {
                 self.buf.0.push_str(right_text);
                 Flag::Raised
             }
-        } else if lflat.kind() == ElixirNodeKind::Atom {
+        } else if lflat.kind() == NodeKind::Atom {
             schemas::reset_key_buffer(&mut self.buf, ScratchCap(QUALIFY_SCRATCH_CAP));
             self.buf.0.push_str(schemas::flat_text(lflat, self.source));
             self.buf.0.push('.');
@@ -422,7 +420,7 @@ impl QualifyWalker<'_> {
     /// Process an `alias ...` directive call and update `self.env`.
     fn apply_alias_call(&mut self, call_node: ExNode) {
         let NodeSlot::Present(args_node) =
-            schemas::child_by_kind(self.nodes, call_node, ElixirNodeKind::Arguments)
+            schemas::child_by_kind(self.nodes, call_node, NodeKind::Arguments)
         else {
             return;
         };
@@ -451,7 +449,7 @@ impl QualifyWalker<'_> {
             FirstTwoArgs::One(first) => (first, ExAsOption::Absent),
             FirstTwoArgs::Two(first, second) => {
                 let opt = if let Some(&sflat) = self.nodes.get(schemas::u32_to_usize(second.0))
-                    && sflat.kind() == ElixirNodeKind::Keywords
+                    && sflat.kind() == NodeKind::Keywords
                 {
                     extract_as_option(self.nodes, second, self.source)
                 } else {
@@ -462,13 +460,13 @@ impl QualifyWalker<'_> {
         };
 
         if let Some(&fflat) = self.nodes.get(schemas::u32_to_usize(first.0))
-            && fflat.kind() == ElixirNodeKind::Dot
+            && fflat.kind() == NodeKind::Dot
             && let (NodeSlot::Present(left), NodeSlot::Present(right)) = (
-                schemas::child_by_field(self.nodes, first, ElixirField::Left),
-                schemas::child_by_field(self.nodes, first, ElixirField::Right),
+                schemas::child_by_field(self.nodes, first, Field::Left),
+                schemas::child_by_field(self.nodes, first, Field::Right),
             )
             && let Some(&rflat) = self.nodes.get(schemas::u32_to_usize(right.0))
-            && rflat.kind() == ElixirNodeKind::Tuple
+            && rflat.kind() == NodeKind::Tuple
         {
             if self.resolve_module_expr_into(left) == Flag::Raised {
                 let prefix_len = self.buf.0.len();
@@ -478,7 +476,7 @@ impl QualifyWalker<'_> {
                     let Some(&eflat) = self.nodes.get(schemas::u32_to_usize(elem_idx)) else {
                         break;
                     };
-                    if eflat.kind() == ElixirNodeKind::Alias {
+                    if eflat.kind() == NodeKind::Alias {
                         self.buf.0.truncate(prefix_len);
                         if self.buf.0.capacity() > QUALIFY_SCRATCH_CAP {
                             self.buf.0.shrink_to(QUALIFY_SCRATCH_CAP);
@@ -539,18 +537,17 @@ impl QualifyWalker<'_> {
     /// Resolve and record a `Call` node, signaling module entry when `callee` opens a module scope.
     fn visit_call(&mut self, node: ExNode) -> CallStepOutcome {
         let span = ExSpanKey::from(schemas::node_span(self.nodes, node));
-        if let NodeSlot::Present(target) =
-            schemas::child_by_field(self.nodes, node, ElixirField::Target)
+        if let NodeSlot::Present(target) = schemas::child_by_field(self.nodes, node, Field::Target)
             && let Some(&tflat) = self.nodes.get(schemas::u32_to_usize(target.0))
         {
-            if tflat.kind() == ElixirNodeKind::Dot {
+            if tflat.kind() == NodeKind::Dot {
                 if self.resolve_dot_into(target) == Flag::Raised {
                     drop(
                         self.out
                             .insert(span, ExQualifiedText(Box::from(self.buf.0.as_str()))),
                     );
                 }
-            } else if tflat.kind() == ElixirNodeKind::Identifier {
+            } else if tflat.kind() == NodeKind::Identifier {
                 let callee = schemas::flat_text(tflat, self.source);
                 if callee == KW_ALIAS {
                     self.apply_alias_call(node);
@@ -609,18 +606,18 @@ impl QualifyWalker<'_> {
             };
             let stmt = ExNode(stmt_idx);
             stmt_idx = u32::from(sflat.subtree_end());
-            if sflat.kind() != ElixirNodeKind::Call {
+            if sflat.kind() != NodeKind::Call {
                 continue;
             }
             let NodeSlot::Present(target) =
-                schemas::child_by_field(self.nodes, stmt, ElixirField::Target)
+                schemas::child_by_field(self.nodes, stmt, Field::Target)
             else {
                 continue;
             };
             let Some(&tflat) = self.nodes.get(schemas::u32_to_usize(target.0)) else {
                 continue;
             };
-            if tflat.kind() != ElixirNodeKind::Identifier
+            if tflat.kind() != NodeKind::Identifier
                 || !matches!(
                     schemas::flat_text(tflat, self.source),
                     KW_DEF | KW_DEFP | KW_DEFMACRO | KW_DEFMACROP | KW_DEFGUARD | KW_DEFGUARDP
@@ -629,12 +626,12 @@ impl QualifyWalker<'_> {
                 continue;
             }
             if let NodeSlot::Present(args) =
-                schemas::child_by_kind(self.nodes, stmt, ElixirNodeKind::Arguments)
+                schemas::child_by_kind(self.nodes, stmt, NodeKind::Arguments)
                 && let NodeSlot::Present(first) = schemas::first_child(self.nodes, args)
                 && let Some(&fflat) = self.nodes.get(schemas::u32_to_usize(first.0))
             {
-                let head = if fflat.kind() == ElixirNodeKind::BinaryOperator {
-                    match schemas::child_by_field(self.nodes, first, ElixirField::Left) {
+                let head = if fflat.kind() == NodeKind::BinaryOperator {
+                    match schemas::child_by_field(self.nodes, first, Field::Left) {
                         NodeSlot::Present(left) => left,
                         NodeSlot::Absent => first,
                     }
@@ -642,14 +639,14 @@ impl QualifyWalker<'_> {
                     first
                 };
                 if let Some(&hflat) = self.nodes.get(schemas::u32_to_usize(head.0)) {
-                    if hflat.kind() == ElixirNodeKind::Identifier {
+                    if hflat.kind() == NodeKind::Identifier {
                         self.env
                             .add_local(ExSlice(schemas::flat_text(hflat, self.source)));
-                    } else if hflat.kind() == ElixirNodeKind::Call
+                    } else if hflat.kind() == NodeKind::Call
                         && let NodeSlot::Present(fn_name) =
-                            schemas::child_by_field(self.nodes, head, ElixirField::Target)
+                            schemas::child_by_field(self.nodes, head, Field::Target)
                         && let Some(&nflat) = self.nodes.get(schemas::u32_to_usize(fn_name.0))
-                        && nflat.kind() == ElixirNodeKind::Identifier
+                        && nflat.kind() == NodeKind::Identifier
                     {
                         self.env
                             .add_local(ExSlice(schemas::flat_text(nflat, self.source)));
@@ -664,10 +661,10 @@ impl QualifyWalker<'_> {
     /// Enter a `defmodule` / `defprotocol` / `defimpl` call with module-name tracking and scoped aliases.
     fn enter_module_call(&mut self, node: ExNode) {
         if let NodeSlot::Present(args) =
-            schemas::child_by_kind(self.nodes, node, ElixirNodeKind::Arguments)
+            schemas::child_by_kind(self.nodes, node, NodeKind::Arguments)
             && let NodeSlot::Present(first) = schemas::first_child(self.nodes, args)
             && let Some(&fflat) = self.nodes.get(schemas::u32_to_usize(first.0))
-            && fflat.kind() == ElixirNodeKind::Alias
+            && fflat.kind() == NodeKind::Alias
         {
             schemas::reset_key_buffer(&mut self.buf, ScratchCap(QUALIFY_SCRATCH_CAP));
             if let ModuleName::Present(parent) = self.env.current_module() {
@@ -687,7 +684,7 @@ impl QualifyWalker<'_> {
         self.env.push_frame();
         self.stack.push(QualifyStep::PopFrame);
         if let NodeSlot::Present(do_block) =
-            schemas::child_by_kind(self.nodes, node, ElixirNodeKind::DoBlock)
+            schemas::child_by_kind(self.nodes, node, NodeKind::DoBlock)
         {
             self.hoist_module_defs(do_block);
         }
@@ -706,8 +703,7 @@ impl QualifyWalker<'_> {
             let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(child)) else {
                 break;
             };
-            if !(cflat.kind() == ElixirNodeKind::Identifier && cflat.field() == ElixirField::Right)
-            {
+            if !(cflat.kind() == NodeKind::Identifier && cflat.field() == Field::Right) {
                 self.stack.push(QualifyStep::Visit(ExNode(child)));
             }
             child = u32::from(cflat.subtree_end());

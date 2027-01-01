@@ -4,7 +4,7 @@ use super::super::schema::{
     CfgRank, CfgRankedHeader, ClassicWinWalk, EvalInt, EvalReject, PreorderKey, PriorBest,
     SeriesOrderKey, SeriesStep,
 };
-use super::super::types::{FactEntry, FactRow, SeriesEvalStack};
+use super::super::types::{ClassicWindowSeries, FactEntry, FactRow, SeriesEvalStack};
 use super::condition;
 use crate::direct_match::concepts::matched_hits::schema::HitHeader;
 use crate::direct_match::schema::{BoundSlot, CompiledClause, CompiledCondition, CompiledOrGroup};
@@ -414,15 +414,15 @@ fn series_uses_value(series: &Series) -> Flag {
 /// Return whether `expr` can be evaluated by the classic integer window fast path in one O(N) walk.
 pub(super) fn is_classic_int_window(expr: &MatchValue) -> Flag {
     let mut stack = vec![ClassicWinWalk::OnSpine(expr)];
-    let mut found: Option<&Series> = None;
+    let mut found = ClassicWindowSeries::Absent;
     while let Some(item) = stack.pop() {
         match item {
             ClassicWinWalk::OnSpine(cur) => match cur {
                 MatchValue::Maximum(series) | MatchValue::DistinctCount(series) => {
-                    if found.is_some() {
+                    if matches!(found, ClassicWindowSeries::Found(_)) {
                         return Flag::Lowered;
                     }
-                    found = Some(series);
+                    found = ClassicWindowSeries::Found(series);
                 }
                 MatchValue::Add(lhs, rhs) | MatchValue::Subtract(lhs, rhs) => {
                     stack.push(ClassicWinWalk::OnSpine(rhs));
@@ -495,8 +495,10 @@ pub(super) fn is_classic_int_window(expr: &MatchValue) -> Flag {
         }
     }
     match found {
-        Some(series) if series_uses_value(series) == Flag::Lowered => Flag::Raised,
-        _ => Flag::Lowered,
+        ClassicWindowSeries::Found(series) if series_uses_value(series) == Flag::Lowered => {
+            Flag::Raised
+        }
+        ClassicWindowSeries::Absent | ClassicWindowSeries::Found(_) => Flag::Lowered,
     }
 }
 

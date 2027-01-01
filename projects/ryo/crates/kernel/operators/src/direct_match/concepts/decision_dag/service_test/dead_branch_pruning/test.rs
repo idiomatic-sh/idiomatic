@@ -2,8 +2,8 @@
 
 use super::super as parent_test;
 use super::super::super::interface::{
-    DecisionDagInput, DecisionDagOutput, DecisionDagScratch, DecisionDagServicePort,
-    DecisionDagSessionServicePort as _, ScopedGuardMask,
+    DagInput, DagOutput, DagScratch, DecisionDagServicePort, DecisionDagSessionServicePort as _,
+    ScopedGuardMask,
 };
 use super::super::super::service::DecisionDagService;
 use crate::direct_match::concepts::vm_ir::schema::{
@@ -211,7 +211,7 @@ fn dead_fact_zero_and_has_semantic_edge_splits_never_query_tree() {
     let dead_view = parent_test::active_view(&admitted_clause1, &live_without_zero);
 
     let run = |disp: &DecisionDagService<Off>,
-               sc: &mut DecisionDagScratch,
+               sc: &mut DagScratch,
                view,
                trie_id,
                hits_out: &mut Vec<ClauseId>| {
@@ -219,7 +219,7 @@ fn dead_fact_zero_and_has_semantic_edge_splits_never_query_tree() {
         let mut session =
             <DecisionDagService<Off> as DecisionDagServicePort>::Session::from((disp, sc, &tree));
         let (mut resumes, mut hits) = (Vec::new(), parent_test::empty_hits());
-        let input = DecisionDagInput {
+        let input = DagInput {
             program: &program,
             source: SourceBytes(b"ping"),
             ancestors: &[],
@@ -229,7 +229,7 @@ fn dead_fact_zero_and_has_semantic_edge_splits_never_query_tree() {
             trie_id,
             active_guards: ScopedGuardMask(0),
         };
-        let out_sinks = DecisionDagOutput {
+        let out_sinks = DagOutput {
             candidates: hits_out,
             resumes: &mut resumes,
             hits: &mut hits,
@@ -329,7 +329,7 @@ fn dead_binding_target_hash_split_skips_fact_query() {
     session
         .dispatch(
             dead_view,
-            DecisionDagInput {
+            DagInput {
                 program: &program,
                 source: SourceBytes(b"alpha"),
                 ancestors: &[],
@@ -339,7 +339,7 @@ fn dead_binding_target_hash_split_skips_fact_query() {
                 trie_id: TrieId(2),
                 active_guards: ScopedGuardMask(0),
             },
-            DecisionDagOutput {
+            DagOutput {
                 candidates: &mut out,
                 resumes: &mut resumes,
                 hits: &mut hits,

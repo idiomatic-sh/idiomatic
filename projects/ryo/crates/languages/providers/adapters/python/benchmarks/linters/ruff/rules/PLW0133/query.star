@@ -1,0 +1,10 @@
+load("python/ruff/noqa-directives.star", "suppress")
+
+def arm0():
+    f = field("func", ["name", "attribute"])
+    return select.ast("expr").has(field("value", "call").has(f)).has(f.qualified_name.is_(["builtins.BaseException", "builtins.GeneratorExit", "builtins.KeyboardInterrupt", "builtins.SystemExit", "builtins.Exception", "builtins.ArithmeticError", "builtins.FloatingPointError", "builtins.OverflowError", "builtins.ZeroDivisionError", "builtins.AssertionError", "builtins.AttributeError", "builtins.BufferError", "builtins.EOFError", "builtins.ImportError", "builtins.ModuleNotFoundError", "builtins.LookupError", "builtins.IndexError", "builtins.KeyError", "builtins.MemoryError", "builtins.NameError", "builtins.UnboundLocalError", "builtins.OSError", "builtins.BlockingIOError", "builtins.ChildProcessError", "builtins.ConnectionError", "builtins.BrokenPipeError", "builtins.ConnectionAbortedError", "builtins.ConnectionRefusedError", "builtins.ConnectionResetError", "builtins.FileExistsError", "builtins.FileNotFoundError", "builtins.InterruptedError", "builtins.IsADirectoryError", "builtins.NotADirectoryError", "builtins.PermissionError", "builtins.ProcessLookupError", "builtins.TimeoutError", "builtins.ReferenceError", "builtins.RuntimeError", "builtins.NotImplementedError", "builtins.RecursionError", "builtins.StopAsyncIteration", "builtins.StopIteration", "builtins.SyntaxError", "builtins.IndentationError", "builtins.TabError", "builtins.SystemError", "builtins.TypeError", "builtins.ValueError", "builtins.UnicodeError", "builtins.UnicodeDecodeError", "builtins.UnicodeEncodeError", "builtins.UnicodeTranslateError", "builtins.Warning", "builtins.BytesWarning", "builtins.DeprecationWarning", "builtins.FutureWarning", "builtins.ImportWarning", "builtins.PendingDeprecationWarning", "builtins.ResourceWarning", "builtins.SyntaxWarning", "builtins.UnicodeWarning", "builtins.UserWarning", "builtins.EncodingWarning"]))
+
+QUERY = query(
+    arm0(),
+    suppress = suppress(["PLW0133"]),
+)

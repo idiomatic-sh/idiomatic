@@ -22,7 +22,7 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{RawComment, SyntaxValue};
 use ryo_language::{Flag, Offset, SyntaxProperty};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::mem;
 
 /// Finalized lexical hit count threshold triggering a bounded deduplicated flush to the bound sink.

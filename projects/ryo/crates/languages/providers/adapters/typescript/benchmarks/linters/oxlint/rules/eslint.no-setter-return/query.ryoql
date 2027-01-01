@@ -1,2 +1,0 @@
-match "method-definition" | property { has set: token "identifier-token" | keyword where set.text = "set", value: "function-expression" { body: "block-statement" { contains outside("function-declaration" | "function-expression" | "arrow-function-expression") n: "return-statement" { argument: _ } } } };
-emit n suppress comments("no-setter-return") from "typescript/oxlint/eslint-directives";

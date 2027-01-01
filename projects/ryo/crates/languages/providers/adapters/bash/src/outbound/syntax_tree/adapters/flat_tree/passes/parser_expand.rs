@@ -14,7 +14,7 @@ use super::parser_frames::{
 use crate::domain::labels::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use crate::settings::BashVersion;
+use crate::settings::Version;
 use ryo_language::Flag;
 
 /// Active quote state for single-loop `${...}` pattern scanning.
@@ -305,7 +305,7 @@ impl BashParser<'_, '_> {
         let ch = self.peek().0;
         let doubled = self.peek_at(ByteLen(1_usize)).0 == ch;
         let op_len = if doubled { 2_usize } else { 1_usize };
-        if matches!(ch, b'^' | b',') && self.version == BashVersion::Bash3 {
+        if matches!(ch, b'^' | b',') && self.version == Version::Bash3 {
             let err_e = schemas::to_byte_pos(self.pos.0.saturating_add(op_len));
             return Err(Self::syntax_err_span(op_s, err_e));
         }
@@ -375,14 +375,14 @@ impl BashParser<'_, '_> {
             self.emit_tok(Token::At, Field::Operator, op_s, self.pos_byte());
             return self.close_expansion(exp_node);
         }
-        if self.version == BashVersion::Bash3 {
+        if self.version == Version::Bash3 {
             let err_e =
                 schemas::to_byte_pos(self.pos.0.saturating_add(2_usize).min(self.bytes.0.len()));
             return Err(Self::syntax_err_span(op_s, err_e));
         }
         let valid_for_version = match next {
             b'Q' | b'E' | b'P' | b'A' | b'a' => Flag::Raised,
-            b'U' | b'u' | b'L' | b'K' | b'k' if self.version == BashVersion::Bash5 => Flag::Raised,
+            b'U' | b'u' | b'L' | b'K' | b'k' if self.version == Version::Bash5 => Flag::Raised,
             _ => Flag::Lowered,
         };
         if valid_for_version == Flag::Lowered {

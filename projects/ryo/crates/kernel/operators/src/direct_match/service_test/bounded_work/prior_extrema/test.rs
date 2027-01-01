@@ -10,7 +10,7 @@ use ryo_language::{FieldCode, KindBits, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, MatchProperty, Navigation, Seal,
 };
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 #[test]
 fn prior_extrema_do_not_displace_eight_equal_key_probes() -> Result<(), DirectTestError> {

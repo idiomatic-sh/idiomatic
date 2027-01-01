@@ -1,6 +1,0 @@
-match w: word {
-    parent concatenation,
-    prev "raw-string",
-    next "raw-string"
-};
-emit w suppress comments("SC2026") from "bash/shellcheck/shellcheck-directives";

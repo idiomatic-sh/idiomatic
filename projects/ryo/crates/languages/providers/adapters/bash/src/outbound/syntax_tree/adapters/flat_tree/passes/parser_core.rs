@@ -12,7 +12,7 @@ use crate::domain::labels::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
-use crate::settings::BashVersion;
+use crate::settings::Version;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSignificance};
 use ryo_language::{ByteSpan, Flag, Offset};
 
@@ -40,7 +40,7 @@ pub(super) struct BashParser<'src, 'buf> {
     /// Current byte offset inside `bytes`.
     pub(super) pos: SourcePos,
     /// Target GNU Bash grammar version controlling version-gated syntax acceptance.
-    pub(super) version: BashVersion,
+    pub(super) version: Version,
     /// Reusable linked draft AST node arena.
     pub(super) draft: &'buf mut Vec<DraftNode>,
     /// Reusable direct lexical token buffer in source byte order.

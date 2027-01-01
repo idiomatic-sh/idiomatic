@@ -15,7 +15,7 @@ use ryo_language::Flag;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_plan::pattern_plan::types::MatchExtent;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::cmp::{Ordering, Reverse};
 use std::mem;
 
@@ -39,6 +39,8 @@ where
     let slot = match extent {
         MatchExtent::Keyed(slot) | MatchExtent::Exclude(slot) => slot,
         MatchExtent::ExcludeSpan(_)
+        | MatchExtent::ExcludeLine
+        | MatchExtent::ExcludeBounds(..)
         | MatchExtent::First
         | MatchExtent::Single
         | MatchExtent::Line

@@ -3,12 +3,13 @@ why = "A product reads these as one policy, not as a list it copies from another
 closed = false
 rules = [
   { rule = "idiomatic.arch/distribution-tools@0.4.0", params = { delivery = { param = "delivery" } }, include = ["asymptote.toml", "distribution/npm/package.json", "distribution/pypi/pyproject.toml", "{cli}/benches/memory/main.rs"], description = "One `smoke` tool runs the crates.io smoke test and each shipped registry's; the memory bench runs as the `memory` tool; no tool names a removed bench, test or filter." },
+  { rule = "idiomatic.arch/crate-ci-tools@0.1.0", include = ["asymptote.toml", "**/Cargo.toml", "Cargo.toml", "**/src/lib.rs", "src/lib.rs", "**/benches/performance.rs", "benches/performance.rs"], exclude = ["**/tests/fixtures/**", "examples/**", "distribution/**"], description = "Every workspace crate has `clippy`, `test`, `doc` (for library crates), and `replay` (for crates with `benches/performance.rs`) tools wired in `asymptote.toml`." },
   { rule = "idiomatic.arch/distribution-wiring@0.2.0", include = ["Cargo.toml", "{cli}/Cargo.toml", "distribution/Cargo.toml"], description = "The distribution crate is a workspace member and says `publish = false`." },
   { rule = "idiomatic.arch/target-paths-inside@0.1.0", include = ["**/Cargo.toml"], exclude = ["**/tests/fixtures/**"], description = "No Cargo target path (`[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]`, `[[example]]`) leaves its own package's directory." },
   { rule = "idiomatic.arch/dependency-feature-sprawl@0.1.0", include = ["**/Cargo.toml"], exclude = ["**/tests/fixtures/**"], params = { max-features = 4 }, description = "A dependency enables at most four features and never a `*` version." },
   { rule = "idiomatic.arch/crate-dependency-cycles@0.1.1", include = ["**/Cargo.toml"], exclude = ["**/tests/fixtures/**"], params = { kinds = ["normal", "dev", "build"] }, description = "No local package is on a cycle of path dependencies, dev-dependencies included: a test through the cycle links a second copy." },
   { rule = "idiomatic.arch/crate-dependency-depth@0.1.0", include = ["**/Cargo.toml"], exclude = ["**/tests/fixtures/**", "{cli}/Cargo.toml"], params = { max-reach = 14, kinds = ["normal", "build"], optional = false }, description = "A package reaches at most fourteen local packages through its dependencies that a build naming no feature links. The command line links its languages and kernel/workflow crates at the binary edge and is left out." },
-  { rule = "idiomatic.arch/file-length@0.4.1", alias = "file-length-source", include = ["**"], exclude = ["**/*_test.rs", "**/test.rs", "**/*_test/**", "**/tests/**", "**/acceptance.rs", "**/Cargo.lock", "**/tastemaker.lock", "**/.asymptote/**", "**/tests/fixtures/**", "**/api.txt", "**/benchmarks/linters/*/**/*.json", "**/benchmarks/linters/*/**/*.jsonl", "**/benchmarks/linters/*/**/*.toml", "**/benchmarks/linters/*/**/*.ryoql", "**/benchmarks/linters/*/**/*.txt", "**/benchmarks/linters/*/**/*.md", "**/benchmarks/linters/*/profiles/*/evidence/oracle.json", "**/benchmarks/linters/*/results/*/oracle.json", "**/benchmarks/linters/*/results/*/*/oracle.json", "**/benchmarks/linters/*/results/*/tool-contract-proof/*/source-manifest.json"], params = { max-lines = 800 }, description = "Soft 800-line guideline for production and general source (cohesive Rust/Python/TypeScript modules; cohesive hot kernels may stay whole with a documented `// tastemaker-ignore[idiomatic.arch/file-length]: <reason>`); test files (`*_test.rs`, `test.rs`, `*_test/**`, `tests/**`, `acceptance.rs`) are exempt so test suites are never artificially shredded, and captured benchmark data beneath benchmarks/linters is hash-bound evidence and excluded." },
+  { rule = "idiomatic.arch/file-length@0.4.1", alias = "file-length-source", include = ["**"], exclude = ["**/*_test.rs", "**/test.rs", "**/*_test/**", "**/tests/**", "**/acceptance.rs", "**/Cargo.lock", "**/tastemaker.lock", "**/.asymptote/**", "**/tests/fixtures/**", "**/api.txt", "**/benchmarks/linters/*/**/*.json", "**/benchmarks/linters/*/**/*.jsonl", "**/benchmarks/linters/*/**/*.toml", "**/benchmarks/linters/*/**/*.ryoql", "**/benchmarks/linters/*/**/*.star", "**/benchmarks/linters/*/**/*.txt", "**/benchmarks/linters/*/**/*.md", "**/benchmarks/linters/*/profiles/*/evidence/oracle.json", "**/benchmarks/linters/*/results/*/oracle.json", "**/benchmarks/linters/*/results/*/*/oracle.json", "**/benchmarks/linters/*/results/*/tool-contract-proof/*/source-manifest.json"], params = { max-lines = 800 }, description = "Soft 800-line guideline for production and general source (cohesive Rust/Python/TypeScript modules; cohesive hot kernels may stay whole with a documented `// tastemaker-ignore[idiomatic.arch/file-length]: <reason>`); test files (`*_test.rs`, `test.rs`, `*_test/**`, `tests/**`, `acceptance.rs`) are exempt so test suites are never artificially shredded, and captured benchmark data beneath benchmarks/linters is hash-bound evidence and excluded." },
   { rule = "idiomatic.arch/catch-all-names@0.1.0", include = ["**"], description = "No directory or file of the product is a catch-all named `common`, `utils`, `shared` or `helpers`." },
   { rule = "idiomatic.arch/no-registry-renames@0.1.0", include = ["Cargo.toml"], description = "The workspace names every registry dependency by its package, so a crate that inherits a dependency names the crate it compiles against." },
   { rule = "idiomatic.arch/workspace-membership@0.1.0", include = ["**"], description = "Every member of the product's Cargo workspace lies inside the product." },
@@ -75,9 +76,19 @@ specs = [
 '''
 given.files.'demo/asymptote.toml' = '''
 [[tools]]
+id = "cargo-clippy"
+groups = ["pr"]
+run = ["cargo", "clippy", "--workspace"]
+
+[[tools]]
 id = "test-default"
-groups = ["workspace-tests"]
+groups = ["workspace-tests", "check", "pr"]
 run = ["cargo", "test", "--workspace"]
+
+[[tools]]
+id = "test-doc"
+groups = ["check", "test-doc"]
+run = ["cargo", "test", "--workspace", "--doc"]
 '''
 
 [[scenarios]]
@@ -4041,3 +4052,73 @@ then.findings = [
   { rule = 'idiomatic.arch/no-fixtures-feature', path = 'demo/Cargo.toml', line = 10 },
   { rule = 'idiomatic.arch/test-only-features', path = 'demo/Cargo.toml', line = 10 },
 ]
+
+[[scenarios]]
+id = 'crate-ci-tools-reports-missing-clippy-doc-and-replay'
+scenario = 'A library crate with benches/performance.rs fails crate-ci-tools for every missing tool (clippy, doc, replay) and passes once all four CI tools are wired.'
+given.files.'demo/Cargo.toml' = '''
+[workspace]
+members = ["crates/alpha"]
+resolver = "3"
+'''
+given.files.'demo/crates/alpha/Cargo.toml' = '''
+[package]
+name = "demo-alpha"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'demo/crates/alpha/src/lib.rs' = 'pub fn run() {}'
+given.files.'demo/crates/alpha/benches/performance.rs' = 'fn main() {}'
+given.files.'demo/asymptote.toml' = '''
+[[tools]]
+id = "alpha/test"
+groups = ["crate/alpha", "crate-test", "check", "pr"]
+target = "crates/alpha/**"
+run = ["cargo", "nextest", "run", "--locked", "-p", "demo-alpha"]
+'''
+then.only = ['idiomatic.arch/crate-ci-tools']
+then.findings = [
+  { rule = 'idiomatic.arch/crate-ci-tools', path = 'demo/crates/alpha/Cargo.toml' },
+  { rule = 'idiomatic.arch/crate-ci-tools', path = 'demo/crates/alpha/Cargo.toml' },
+  { rule = 'idiomatic.arch/crate-ci-tools', path = 'demo/crates/alpha/benches/performance.rs' },
+]
+
+[[scenarios]]
+id = 'crate-ci-tools-full-suite-wired-passes'
+scenario = 'A library crate with benches/performance.rs passes crate-ci-tools when clippy, test, doc, and replay are all wired in asymptote.toml.'
+given.files.'demo/Cargo.toml' = '''
+[workspace]
+members = ["crates/alpha"]
+resolver = "3"
+'''
+given.files.'demo/crates/alpha/Cargo.toml' = '''
+[package]
+name = "demo-alpha"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'demo/crates/alpha/src/lib.rs' = 'pub fn run() {}'
+given.files.'demo/crates/alpha/benches/performance.rs' = 'fn main() {}'
+given.files.'demo/asymptote.toml' = '''
+[[tools]]
+id = "cargo-clippy"
+groups = ["pr"]
+run = ["cargo", "clippy", "--workspace"]
+
+[[tools]]
+id = "cargo-test"
+groups = ["check", "pr"]
+run = ["cargo", "nextest", "run", "--workspace"]
+
+[[tools]]
+id = "test-doc"
+groups = ["check", "test-doc"]
+run = ["cargo", "test", "--workspace", "--doc"]
+
+[[tools]]
+id = "alpha/replay"
+groups = ["crate/alpha", "crate-replay", "check", "pr"]
+target = "crates/alpha/**"
+run = ["cargo", "run", "--locked", "-p", "demo-replay", "--bin", "demo-replay", "--", "verify", "--package", "demo-alpha"]
+'''
+then.only = ['idiomatic.arch/crate-ci-tools']

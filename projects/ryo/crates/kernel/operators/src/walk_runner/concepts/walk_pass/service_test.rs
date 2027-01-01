@@ -3,7 +3,7 @@
 use super::factory;
 use super::interface::{WalkPassServicePort, WalkPassSessionServicePort as _};
 use super::service;
-use super::types::{WalkPassInput, WalkPassScratch, WalkPassSessionBind};
+use super::types::{PassInput, PassScratch, PassSessionBind};
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use crate::direct_match::concepts::decision_dag::interface::DecisionDagServicePort;
 use crate::direct_match::concepts::matched_hits::schema::MatchedHits;
@@ -243,7 +243,7 @@ impl SyntaxTreeServicePort for FaultyTree {
 
 fn drive_faulty_pass<P, M, Td>(
     pass_svc: &P,
-    pass_scratch: &mut WalkPassScratch,
+    pass_scratch: &mut PassScratch,
     matcher_svc: &M,
     trie_svc: &Td,
     program: &DirectProgram,
@@ -260,13 +260,13 @@ where
     let mut trie_sess = Td::Session::from((trie_svc, &mut trie_scratch, tree));
     let mut observer = WalkObserver::Quiet;
     let mut flushed_hits = 0_usize;
-    let mut sess = P::Session::from(WalkPassSessionBind {
+    let mut sess = P::Session::from(PassSessionBind {
         owner: pass_svc,
         scratch: pass_scratch,
         tree,
         matcher: &mut matcher_sess,
         decision_dag: &mut trie_sess,
-        input: WalkPassInput {
+        input: PassInput {
             program,
             source: SourceBytes(b"abcd"),
             observer: &mut observer,

@@ -1,0 +1,315 @@
+description = "Forbid `Default` implementations, `#[derive(Default)]`, `#[default]`, `Default::default()` / `<T as Default>::default()`, type-qualified `Type::default()` calls/references, and `use ...::Default` alias imports in production Rust."
+why = "Implementing or deriving `Default`, importing `Default` under an alias, and filling structs via `Default::default()` / `<T as Default>::default()` / `..Default::default()` lets newly added fields silently receive empty or zero values instead of failing to compile at every construction site. Provide explicit named constructors (`Type::empty()`, `Type::new(...)`) and exhaustive struct literals so `rustc` checks every field everywhere. Skips `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+
+let default-imports = select occurrence as id, binding, file, span from "static-import" where glob_any(target, "{default::Default,core::default::Default,std::default::Default,::core::default::Default,::std::default::Default}");
+let default-import-spans = select id, file, span from default-imports;
+let bad-imports = extend(from=default-import-spans, values={"form": "`use ...::Default`"});
+let aliased-default-bindings = select binding, file from default-imports;
+
+let impls = select id from tree where kind = "impl";
+let impl-traits = select e.child as id from impls as i join "syntax-child" as e on i.id = e.parent where e.field = "trait";
+let impl-trait-paths = select e.child as id from impl-traits as t join "syntax-child" as e on t.id = e.parent where e.field = "path";
+let impl-trait-refs = select r.occurrence as id, r.target as target, r.file as file, r.span as span from impl-trait-paths as p join "reference" as r on p.id = r.occurrence;
+let direct-default-impls = select id, file, span from impl-trait-refs where glob_any(target, "{Default,default::Default,core::default::Default,std::default::Default,::core::default::Default,::std::default::Default}");
+let aliased-default-impls = select r.id as id, r.file as file, r.span as span from impl-trait-refs as r join aliased-default-bindings as a on r.file = a.file and r.target = a.binding;
+let default-impl-refs = union(left=direct-default-impls, right=aliased-default-impls);
+let bad-impls = extend(from=default-impl-refs, values={"form": "`impl Default`"});
+
+let derive-paths = select id from "attribute-path" where glob_any(name, "{derive,*::derive}");
+let derive-metas = select e.parent as id from derive-paths as p join "syntax-child" as e on p.id = e.child;
+let default-idents = select id, file, span from tree where kind = "ident" and text = "Default";
+let derive-default-hits = axis(from=derive-metas, relation="syntax-child", direction=descendant, domain=default-idents);
+let derive-defaults = select r.id as id, r.file as file, r.span as span from derive-default-hits as h join default-idents as r on h.related = r.id;
+let bad-derives = extend(from=derive-defaults, values={"form": "`#[derive(Default)]`"});
+
+let default-attr-paths = select id, file, span from "attribute-path" where glob_any(name, "{default,r#default}");
+let bad-default-attrs = extend(from=default-attr-paths, values={"form": "`#[default]`"});
+
+let default-calls = select occurrence as id, file, span from "static-call" where glob_any(target, "*::default");
+let bad-calls = extend(from=default-calls, values={"form": "`::default()`"});
+
+let default-fn-refs = select occurrence as id, file, span from "reference" where glob_any(target, "*::default");
+let bad-fn-refs = extend(from=default-fn-refs, values={"form": "`::default`"});
+
+let type-anchors = select id from tree where kind = "type-anchor";
+let path-segments = select id from tree where kind = "path-segment";
+let anchored-segments-edges = axis(from=path-segments, relation="syntax-child", direction=child, domain=type-anchors);
+let anchored-segments = select id from anchored-segments-edges;
+let refs = select occurrence as id, target, file, span from "reference";
+let anchor-ref-hits = axis(from=anchored-segments, relation="syntax-child", direction=descendant, domain=refs);
+let anchor-refs = select r.id as id, r.target as target, r.file as file, r.span as span from anchor-ref-hits as h join refs as r on h.related = r.id;
+let direct-ufcs-defaults = select id, file, span from anchor-refs where glob_any(target, "{Default,default::Default,core::default::Default,std::default::Default,::core::default::Default,::std::default::Default}");
+let aliased-ufcs-defaults = select r.id as id, r.file as file, r.span as span from anchor-refs as r join aliased-default-bindings as a on r.file = a.file and r.target = a.binding;
+let ufcs-defaults = union(left=direct-ufcs-defaults, right=aliased-ufcs-defaults);
+let bad-ufcs = extend(from=ufcs-defaults, values={"form": "`<T as Default>::default()`"});
+
+let bad-0 = union(left=bad-impls, right=bad-derives);
+let bad-1 = union(left=bad-0, right=bad-default-attrs);
+let bad-2 = union(left=bad-1, right=bad-calls);
+let bad-3 = union(left=bad-2, right=bad-fn-refs);
+let bad-4 = union(left=bad-3, right=bad-ufcs);
+let candidates = union(left=bad-4, right=bad-imports);
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test = axis(from=candidates, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let found = antijoin(left=candidates, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "{form} is forbidden in production Rust"
+help = "Provide explicit named constructors (`Type::empty()`, `Type::new(...)`) and exhaustive struct literals instead of `Default` so adding a new field is always a compile error across every construction site — never silently populated with a default."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "explicit-constructors-and-test-defaults-pass"
+scenario = "Explicit named constructors, exhaustive struct literals, non-Default derives, non-Default UFCS `<T as CustomTrait>::make()`, and `#[cfg(test)]` scopes pass."
+given.files."src/types.rs" = '''
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Config {
+    pub limit: usize,
+    pub retries: usize,
+}
+
+impl Config {
+    pub const fn new(limit: usize, retries: usize) -> Self {
+        Self { limit, retries }
+    }
+
+    pub const fn empty() -> Self {
+        Self { limit: 0, retries: 0 }
+    }
+}
+
+pub trait CustomTrait {
+    fn make() -> Self;
+}
+
+impl CustomTrait for Config {
+    fn make() -> Self {
+        Self::empty()
+    }
+}
+
+pub fn via_custom_ufcs() -> Config {
+    <Config as CustomTrait>::make()
+}
+
+pub trait MyDefault {
+    fn fallback() -> Self;
+}
+
+impl MyDefault for Config {
+    fn fallback() -> Self {
+        Self::empty()
+    }
+}
+
+#[cfg(test)]
+#[derive(Default)]
+struct DirectTestDefault {
+    count: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use core::default::Default as TestDefault;
+
+    #[derive(Default)]
+    enum Kind {
+        #[default]
+        A,
+        B,
+    }
+
+    struct Local {
+        value: usize,
+    }
+
+    impl TestDefault for Local {
+        fn default() -> Self {
+            Self { value: 0 }
+        }
+    }
+
+    #[test]
+    fn builds_default_in_test() {
+        let _k: Kind = <Kind as Default>::default();
+        let _l = Local { ..Default::default() };
+    }
+}
+'''
+
+[[scenarios]]
+id = "impl-default-rejected"
+scenario = "Unqualified and fully qualified `impl Default for ...` blocks fail."
+given.files."src/impls.rs" = '''
+pub struct Plain {
+    pub count: usize,
+}
+
+impl Default for Plain {
+    fn default() -> Self {
+        Self { count: 0 }
+    }
+}
+
+pub struct Qualified<T>(pub Option<T>);
+
+impl<T> core::default::Default for Qualified<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+pub struct StdQualified;
+
+impl std::default::Default for StdQualified {
+    fn default() -> Self {
+        Self
+    }
+}
+'''
+then.findings = [
+  { path = "src/impls.rs", line = 5 },
+  { path = "src/impls.rs", line = 13 },
+  { path = "src/impls.rs", line = 21 },
+]
+
+[[scenarios]]
+id = "derive-default-and-variant-default-rejected"
+scenario = "`#[derive(Default)]`, multi-trait `#[derive(..., Default, ...)]`, and enum variant `#[default]` attributes fail."
+given.files."src/derives.rs" = '''
+#[derive(Default)]
+pub struct Solo {
+    pub count: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum State {
+    #[default]
+    Idle,
+    Running,
+}
+'''
+then.findings = [
+  { path = "src/derives.rs", line = 1 },
+  { path = "src/derives.rs", line = 6 },
+  { path = "src/derives.rs", line = 8 },
+]
+
+[[scenarios]]
+id = "default-call-ufcs-and-alias-rejected"
+scenario = "Direct `Default::default()`, `core::default::Default::default()`, `std::default::Default::default()`, `..Default::default()`, `<T as Default>::default()`, `<T as core::default::Default>::default()`, and `use ... Default as ...` alias bypasses fail."
+given.files."src/calls.rs" = '''
+use core::default::Default as CoreDef;
+use std::default::Default as StdDef;
+
+pub struct Options {
+    pub a: usize,
+    pub b: usize,
+}
+
+impl CoreDef for Options {
+    fn default() -> Self {
+        Self { a: 0, b: 0 }
+    }
+}
+
+pub fn make_all() -> (usize, usize, usize, usize, usize, Options) {
+    let x: usize = Default::default();
+    let y: usize = core::default::Default::default();
+    let z: usize = std::default::Default::default();
+    let u: usize = <usize as Default>::default();
+    let v: usize = <usize as core::default::Default>::default();
+    let w: usize = <usize as StdDef>::default();
+    let f: fn() -> usize = Default::default;
+    let opts = Options {
+        a: 1,
+        ..Default::default()
+    };
+    (x, y, z, u + v + f(), w, opts)
+}
+'''
+then.findings = [
+  { path = "src/calls.rs", line = 1 },
+  { path = "src/calls.rs", line = 2 },
+  { path = "src/calls.rs", line = 9 },
+  { path = "src/calls.rs", line = 16 },
+  { path = "src/calls.rs", line = 17 },
+  { path = "src/calls.rs", line = 18 },
+  { path = "src/calls.rs", line = 19 },
+  { path = "src/calls.rs", line = 20 },
+  { path = "src/calls.rs", line = 21 },
+  { path = "src/calls.rs", line = 22 },
+  { path = "src/calls.rs", line = 25 },
+]
+
+[[scenarios]]
+id = "type-qualified-default-calls-rejected"
+scenario = "All type-qualified `Type::default()` calls (including `FxHashMap::default()`, `FxHashSet::default()`, `Vec::default()`, and `Box::default()`) are rejected in production Rust, while explicit constructors (`Vec::new()`, `Box::from([])`, `FxHashMap::with_capacity_and_hasher(...)`) pass."
+given.files."src/type_calls.rs" = '''
+pub fn allowed_explicit_constructors() {
+    let _v: Vec<u8> = Vec::new();
+    let _b: Box<[u8]> = Box::from([]);
+    let _m = FxHashMap::with_capacity_and_hasher(0, FxBuildHasher);
+}
+
+pub fn forbidden_type_defaults() {
+    let _m: FxHashMap<u32, u32> = FxHashMap::default();
+    let _s: FxHashSet<u32> = FxHashSet::default();
+    let _v: Vec<u8> = Vec::default();
+    let _b: Box<[u8]> = Box::default();
+    let _o = ParseOptions::default();
+    let _c = MyConfig::default();
+    let _str = String::default();
+    let _f: fn() -> String = String::default;
+}
+'''
+then.findings = [
+  { path = "src/type_calls.rs", line = 8 },
+  { path = "src/type_calls.rs", line = 9 },
+  { path = "src/type_calls.rs", line = 10 },
+  { path = "src/type_calls.rs", line = 11 },
+  { path = "src/type_calls.rs", line = 12 },
+  { path = "src/type_calls.rs", line = 13 },
+  { path = "src/type_calls.rs", line = 14 },
+  { path = "src/type_calls.rs", line = 15 },
+]

@@ -1,6 +1,6 @@
 //! Passive value types, keys, and leaf data records for `evaluator`.
 
-use crate::compare::schema::{CompareCell, ExtractedRow};
+use crate::compare::schema::{EvalCell, ExtractedRow};
 use crate::direct_match::concepts::matched_hits::schema::HitHeader;
 use crate::direct_match::concepts::program_ir::schema::{AncCountQuery, CompiledPolicy};
 use crate::direct_match::concepts::vm_ir::schema::{ClauseId, CompiledRegex, SourceBytes};
@@ -15,7 +15,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
 use ryo_language::walk::concepts::syntax_tree::schema::DirectiveEffect;
 use ryo_language::{ByteSpan, Flag, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{MatchValue, PolicyScope, Series};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::borrow::Cow;
 use std::rc::Rc;
 
@@ -592,8 +592,8 @@ pub(super) enum ParsedLinesScope {
 pub(super) enum ExtractCellOutcome {
     /// Column value was absent or undefined; skip this row.
     Absent,
-    /// Column produced one typed `CompareCell`.
-    Cell(CompareCell),
+    /// Column produced one typed `EvalCell`.
+    Cell(EvalCell),
 }
 
 /// Deduplication key `(rule, span)` for audited extraction rows.

@@ -20,7 +20,7 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
 use ryo_language::walk::concepts::lexical_scope::schema::{
-    AnchorSpan, DeclOutcome, LexicalScopeId, SemanticAnchorQuery, SymbolResolution,
+    AnchorSpan, DeclOutcome, ScopeId, SemanticAnchorQuery, SymbolResolution,
 };
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
@@ -40,8 +40,8 @@ use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, SyntaxAcceptance,
     SyntaxProperty,
 };
-use ryo_parser::{FlatNode, ParserSource};
-use ryo_parser_haskell::{HaskellCommentSpan, HaskellField, HaskellLexToken, HaskellNodeKind};
+use ryo_parser::tree::types::{FlatNode, ParserSource};
+use ryo_parser_haskell::{CommentSpan, Field as ParserField, LexToken, NodeKind};
 
 /// Internal view-binding contract mapping `TsTreeSessionService` to its borrowed `SyntaxTreeServicePort`.
 trait SyntaxTreeViewServicePort<'a> {
@@ -278,11 +278,11 @@ where
     S: LexicalScopeServicePort,
 {
     /// Validated contiguous 16-byte flat preorder Haskell AST nodes.
-    nodes: &'ast [FlatNode<HaskellNodeKind, HaskellField>],
+    nodes: &'ast [FlatNode<NodeKind, ParserField>],
     /// Pre-lexed Haskell tokens in source byte order.
-    tokens: &'ast [HaskellLexToken],
+    tokens: &'ast [LexToken],
     /// Captured comments, haddock comments, pragmas, and CPP directives in byte order.
-    comment_spans: &'ast [HaskellCommentSpan],
+    comment_spans: &'ast [CommentSpan],
     /// Exact bitset of lexical token kinds (including whitespace and trivia) present in the file.
     token_kinds: KindMask,
     /// Validated UTF-8 source text.
@@ -368,7 +368,7 @@ where
                             let prev = scope.current_scope();
                             let restored = scope.pop_scope();
                             debug_assert!(
-                                restored != prev || prev == LexicalScopeId(0_usize),
+                                restored != prev || prev == ScopeId(0_usize),
                                 "popped scope must restore parent",
                             );
                         }

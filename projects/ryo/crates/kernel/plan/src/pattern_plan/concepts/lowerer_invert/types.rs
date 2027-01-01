@@ -1,11 +1,11 @@
 //! Data structures and state representations for root inversion analysis.
 
 use crate::pattern_plan::types::{
-    MatchElement, Navigation, StructuralEdge, StructuralMatch, StructuralTest, WrapperBranch,
+    BoundWrapperBranch, MatchElement, Navigation, StructuralEdge, StructuralMatch, StructuralTest,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_relations::description::types::KindBits;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Closed presence marker for precomputed tree inversion facts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +89,15 @@ pub(in crate::pattern_plan) enum UpwardStepKind {
     Ancestor,
     /// Edge cannot be soundly inverted.
     Ineligible,
+}
+
+/// Whether `build_vocab_index` needs grammar-closure tables for `Navigation::Ancestor` acyclicity checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::pattern_plan) enum GrammarIndexNeed {
+    /// Only grammar root kinds are needed (`Parent`-only inversion or root lookup).
+    None,
+    /// Full grammar closure and self-recursion sets are needed for `Navigation::Ancestor`.
+    AncestorAcyclicity,
 }
 
 /// Pre-indexed vocabulary lookup tables built once per candidate clause.
@@ -193,7 +202,7 @@ pub(in crate::pattern_plan) enum FactsStep<'a> {
         /// Owning edge slot in `InvertTreeFacts::edges`.
         edge_slot: Count,
         /// Wrapper branch being inspected.
-        branch: &'a WrapperBranch,
+        branch: &'a BoundWrapperBranch,
     },
     /// Fold completed `node_id` into its parent in O(1).
     Leave {
@@ -248,13 +257,24 @@ pub(in crate::pattern_plan) enum EarliestBand {
     At(Count),
 }
 
-/// Contiguous slice range inside flat candidate chain steps.
+/// Parent back-link in a flat O(N) parent-pointer candidate forest.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::pattern_plan) enum TracePrev {
+    /// Clause root (depth 0; chain starts after this entry).
+    Root,
+    /// Index of the preceding step entry in `ParentChainForest::links`.
+    Entry(Count),
+}
+
+/// One parent-pointer back-link recording an upward `Parent` step without O(N²) path copying.
 #[derive(Clone, Copy)]
-pub(in crate::pattern_plan) struct ChainSlice {
-    /// Start index into flat step buffer.
-    pub(in crate::pattern_plan) start: Count,
-    /// Exclusive end index into flat step buffer.
-    pub(in crate::pattern_plan) end: Count,
+pub(in crate::pattern_plan) struct TraceLink {
+    /// Back-link to the preceding step entry (`TracePrev::Root` for hop 1).
+    pub(in crate::pattern_plan) prev: TracePrev,
+    /// Outgoing edge index on the parent node.
+    pub(in crate::pattern_plan) edge_idx: Count,
+    /// Hop depth of this entry (`1` for a direct root edge).
+    pub(in crate::pattern_plan) depth: Count,
 }
 
 /// Role of a visited shape within its chain band during provenance auditing.
@@ -357,7 +377,7 @@ pub(in crate::pattern_plan) enum InversionPlan {
     },
 }
 
-/// Iterative DFS frame for collecting `Parent` chains reaching a grammar root.
+/// Iterative DFS frame for collecting `Parent` chains via O(N) parent-pointer back-links.
 pub(in crate::pattern_plan) struct ChainSearchFrame<'a> {
     /// Current node along the upward `Parent` chain.
     pub(in crate::pattern_plan) node: &'a StructuralMatch,
@@ -365,12 +385,16 @@ pub(in crate::pattern_plan) struct ChainSearchFrame<'a> {
     pub(in crate::pattern_plan) node_id: Count,
     /// Next outgoing edge index to inspect on `node`.
     pub(in crate::pattern_plan) next_edge: Count,
+    /// Back-link into `ParentChainForest::links` for reaching `node`.
+    pub(in crate::pattern_plan) trace: TracePrev,
+    /// Hop depth of `node` from the clause root.
+    pub(in crate::pattern_plan) depth: Count,
 }
 
-/// Flat CSR storage of candidate `Parent` chains reaching a declared grammar root.
-pub(in crate::pattern_plan) struct RootParentCandidates {
-    /// Concatenated step indices across all discovered root-reaching chains.
-    pub(in crate::pattern_plan) steps: Vec<Count>,
-    /// Per-chain slice bounds into `steps`.
-    pub(in crate::pattern_plan) ranges: Vec<ChainSlice>,
+/// Flat O(N) parent-pointer forest of candidate upward `Parent` chains.
+pub(in crate::pattern_plan) struct ParentChainForest {
+    /// Flat arena of back-linked steps (at most one entry per visited `Parent` edge).
+    pub(in crate::pattern_plan) links: Vec<TraceLink>,
+    /// Terminal entry indices inside `links` identifying candidate chains.
+    pub(in crate::pattern_plan) terminals: Vec<Count>,
 }

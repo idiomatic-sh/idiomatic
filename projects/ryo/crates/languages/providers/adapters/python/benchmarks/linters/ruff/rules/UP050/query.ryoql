@@ -1,6 +1,0 @@
-match kw: keyword {
-    arg: element identifier,
-    value: v: name | attribute,
-    parent element "call-arguments" { parent "class-def" }
-} where kw.static_name = "metaclass" and v.qualified_name = "builtins.type";
-emit kw suppress comments("UP050") from "python/ruff/noqa-directives";

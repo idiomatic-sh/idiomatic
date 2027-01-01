@@ -13,8 +13,8 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     KindMask, SyntaxToken, TokenProbe, TokenSelection, TokenSignificance,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
-use ryo_parser::FlatNode;
-use ryo_parser_json::{JsonField, JsonNodeKind};
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_json::{Field, NodeKind};
 
 /// Map a `jsonc_parser` scanned token to its JSON `KindBits`.
 pub(in super::super) fn token_kind(token: &Scanned<'_>) -> KindBits {
@@ -107,7 +107,7 @@ pub(in super::super) fn scan_tokens(source: SourceText<'_>, bom: Offset) -> Lazy
 
 /// Collect direct lexical tokens owned by `node` (excluding tokens inside direct child AST nodes).
 pub(in super::super) fn direct_tokens(
-    nodes: &[FlatNode<JsonNodeKind, JsonField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     node: JsonNode,
     tokens: &[SyntaxToken],
     bom: Offset,
@@ -122,7 +122,7 @@ pub(in super::super) fn direct_tokens(
     let mut cursor = span.start;
     if matches!(
         flat.kind(),
-        JsonNodeKind::JsonText | JsonNodeKind::Object | JsonNodeKind::Array | JsonNodeKind::Member
+        NodeKind::JsonText | NodeKind::Object | NodeKind::Array | NodeKind::Member
     ) {
         let end_idx = u32::from(flat.subtree_end());
         let mut child = node.0.saturating_add(1_u32);
@@ -204,7 +204,7 @@ pub(in super::super) fn push_file_tokens(
 
 /// Collect tokens within `span` (or `node`'s full span when `span` is empty) matching `selection`.
 pub(in super::super) fn push_span_tokens(
-    nodes: &[FlatNode<JsonNodeKind, JsonField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     node: JsonNode,
     tokens: &[SyntaxToken],
     span: ByteSpan,

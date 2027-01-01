@@ -11,11 +11,8 @@ use ryo_language::walk::concepts::lexical_scope::schema::{BuiltinStatus, Namespa
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingAccess, RawComment};
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{ByteSpan, NameText, Offset, PointName};
-use ryo_parser::FlatNode;
-use ryo_parser_elixir::{
-    ElixirCommentSpan, ElixirField, ElixirLexToken, ElixirNodeKind, ElixirOperator,
-    ElixirParserStorage,
-};
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_elixir::{CommentSpan, Field, LexToken, NodeKind, Operator, Storage};
 
 /// Exclusive measurement points owned by the pure-Rust Elixir adapter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,7 +59,7 @@ impl From<ExTreePoint> for PointName {
     }
 }
 
-/// Opaque 4-byte `SyntaxTreeServicePort::Node` handle indexing into `&[FlatNode<ElixirNodeKind, ElixirField>]`.
+/// Opaque 4-byte `SyntaxTreeServicePort::Node` handle indexing into `&[FlatNode<NodeKind, Field>]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(transparent)]
 pub(crate) struct ExNode(pub(crate) u32);
@@ -77,12 +74,12 @@ pub(super) struct BomWidth(pub(super) u32);
 #[repr(transparent)]
 pub(super) struct BytePos(pub(super) u32);
 
-/// Monotonic cursor indexing into the pre-lexed `ElixirLexToken` slice.
+/// Monotonic cursor indexing into the pre-lexed `LexToken` slice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(transparent)]
 pub(super) struct TokenCursor(pub(super) usize);
 
-/// Monotonic cursor indexing into the pre-lexed `ElixirCommentSpan` slice.
+/// Monotonic cursor indexing into the pre-lexed `CommentSpan` slice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(transparent)]
 pub(super) struct CommentCursor(pub(super) usize);
@@ -208,7 +205,7 @@ pub(crate) enum NodeSlot {
 /// Worker-local bounded reusable parser and lazy comment scratch retained across files.
 pub(crate) struct ExTreeStorage {
     /// Standalone pure-Rust flat preorder Elixir parser storage shrunk to fixed caps between files.
-    pub(crate) parser: ElixirParserStorage,
+    pub(crate) parser: Storage,
     /// Reusable bounded raw comments buffer populated lazily on demand.
     pub(crate) comments: Vec<RawComment>,
 }
@@ -312,15 +309,15 @@ pub(super) struct ExBindings<S> {
 /// Input bundle for constructing an `ExTreeReader` via `From`.
 pub(super) struct ExTreeInput<'ast, 'a, I, F> {
     /// Borrowed flat preorder AST nodes for this file (guaranteed non-empty and validated).
-    pub(super) nodes: &'ast [FlatNode<ElixirNodeKind, ElixirField>],
+    pub(super) nodes: &'ast [FlatNode<NodeKind, Field>],
     /// Borrowed 1-to-1 operator tags aligned with `nodes`.
-    pub(super) operators: &'ast [ElixirOperator],
+    pub(super) operators: &'ast [Operator],
     /// Validated root `Source` node at index `0`.
-    pub(super) root_node: FlatNode<ElixirNodeKind, ElixirField>,
+    pub(super) root_node: FlatNode<NodeKind, Field>,
     /// Borrowed pre-lexed Elixir tokens for this file.
-    pub(super) tokens: &'ast [ElixirLexToken],
+    pub(super) tokens: &'ast [LexToken],
     /// Borrowed full-source `#` comment spans in byte order.
-    pub(super) comment_spans: &'ast [ElixirCommentSpan],
+    pub(super) comment_spans: &'ast [CommentSpan],
     /// Exact lexical token-kind bitset accumulated during lexing.
     pub(super) token_kinds: KindMask,
     /// Validated full UTF-8 source text.

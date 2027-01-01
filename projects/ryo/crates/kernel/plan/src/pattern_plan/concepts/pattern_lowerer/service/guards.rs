@@ -1,14 +1,13 @@
 //! Compile-time validation of bounded regex guards and scalar `or` groups.
 
 use super::super::types::FactRegexEligibility;
-use super::scalar_domain;
 use crate::pattern_plan::types::{
     CaptureMode, Comparison, MatchCondition, MatchElement, MatchProperty, MatchValue, OrBranches,
     PatternFault, Series, StructuralMatch,
 };
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_relations::description::types::SyntaxProperty;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Pre-index capture slot ordinals to their `MatchElement` class in one O(S) pass.
 pub(super) fn index_slot_elements(root: &StructuralMatch) -> FxHashMap<Count, MatchElement> {
@@ -98,7 +97,7 @@ pub(super) fn check_regex_guard(
         ) || matches!(
             value,
             MatchValue::Read(_, MatchProperty::Fact(prop))
-                if scalar_domain::fact_regex_eligibility(*prop) == FactRegexEligibility::Allowed
+                if fact_regex_eligibility(*prop) == FactRegexEligibility::Allowed
         );
         let allowed_lexical = matches!(
             value,
@@ -113,6 +112,53 @@ pub(super) fn check_regex_guard(
         }
     }
     Ok(())
+}
+
+/// Classify whether a syntax property produces bounded leaf strings eligible for regex predicates.
+fn fact_regex_eligibility(property: SyntaxProperty) -> FactRegexEligibility {
+    match property {
+        SyntaxProperty::StringDecoded
+        | SyntaxProperty::StaticName
+        | SyntaxProperty::QualifiedName
+        | SyntaxProperty::BindingTarget
+        | SyntaxProperty::PatternFlags
+        | SyntaxProperty::PatternCharacter
+        | SyntaxProperty::DecorationItem
+        | SyntaxProperty::DecorationTarget
+        | SyntaxProperty::NumericDigits
+        | SyntaxProperty::NumericSuffix => FactRegexEligibility::Allowed,
+        SyntaxProperty::ExpressionKey
+        | SyntaxProperty::ExpressionPure
+        | SyntaxProperty::NumericRadix
+        | SyntaxProperty::NumericValue
+        | SyntaxProperty::NumericFloat
+        | SyntaxProperty::RangeStart
+        | SyntaxProperty::NumericOrder
+        | SyntaxProperty::ConstantKey
+        | SyntaxProperty::RangeEnd
+        | SyntaxProperty::NumericExact
+        | SyntaxProperty::StringRaw
+        | SyntaxProperty::StringEscaped
+        | SyntaxProperty::DecorationArguments
+        | SyntaxProperty::BindingId
+        | SyntaxProperty::BindingKind
+        | SyntaxProperty::BindingState
+        | SyntaxProperty::BindingAccess
+        | SyntaxProperty::BindingReads
+        | SyntaxProperty::BindingWrites
+        | SyntaxProperty::ScopeId
+        | SyntaxProperty::FlowReachable
+        | SyntaxProperty::FlowImplicitReturn
+        | SyntaxProperty::PatternStatus
+        | SyntaxProperty::PatternClass
+        | SyntaxProperty::BindingDepth
+        | SyntaxProperty::BindingValueReads
+        | SyntaxProperty::BindingDeclaration
+        | SyntaxProperty::FlowPath
+        | SyntaxProperty::PatternSequence
+        | SyntaxProperty::PatternIssue
+        | SyntaxProperty::PatternReference => FactRegexEligibility::Refused,
+    }
 }
 
 /// Validate that a `where (... or ...)` group contains only scalar predicates.

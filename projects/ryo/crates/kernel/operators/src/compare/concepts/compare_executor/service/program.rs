@@ -1,18 +1,18 @@
 //! Whole-program Stage-2 comparison execution and complexity-counter reporting.
 
-use super::super::super::super::errors::CompareExecError;
-use super::super::super::super::schema::{CompareHit, CompareProgram, RelationSet};
+use super::super::super::super::errors::ExecError;
+use super::super::super::super::schema::{EvalHit, EvalProgram, RelationSet};
 use super::super::super::ir::schema::ProbeCount;
 #[cfg(test)]
 use super::super::types::ExecutedProgramWithStats;
 use super::super::types::ProgramExecState;
 use super::{clause, ctx};
 
-/// Execute a compiled `CompareProgram` over `tables` and emit deterministically sorted hits.
+/// Execute a compiled `EvalProgram` over `tables` and emit deterministically sorted hits.
 pub(super) fn execute_program(
-    program: &CompareProgram,
+    program: &EvalProgram,
     tables: &[RelationSet],
-) -> Result<Vec<CompareHit>, CompareExecError> {
+) -> Result<Vec<EvalHit>, ExecError> {
     let mut state = ProgramExecState {
         ctx: ctx::build_exec_ctx(program, tables)?,
         hits: Vec::new(),
@@ -30,12 +30,12 @@ pub(super) fn execute_program(
     Ok(state.hits)
 }
 
-/// Execute a compiled `CompareProgram` and return both hits and complexity counters.
+/// Execute a compiled `EvalProgram` and return both hits and complexity counters.
 #[cfg(test)]
 pub(super) fn execute_program_with_stats(
-    program: &CompareProgram,
+    program: &EvalProgram,
     tables: &[RelationSet],
-) -> Result<ExecutedProgramWithStats, CompareExecError> {
+) -> Result<ExecutedProgramWithStats, ExecError> {
     let mut state = ProgramExecState {
         ctx: ctx::build_exec_ctx(program, tables)?,
         hits: Vec::new(),

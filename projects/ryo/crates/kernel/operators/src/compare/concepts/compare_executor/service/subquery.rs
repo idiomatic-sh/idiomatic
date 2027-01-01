@@ -1,6 +1,6 @@
 //! Upfront O(M) hash-index builders for hoisted antijoin, semijoin, and group-count subqueries.
 
-use super::super::super::super::errors::CompareExecError;
+use super::super::super::super::errors::ExecError;
 use super::super::super::super::schema::RelationSet;
 use super::super::super::ir::schema::{
     BindingIndex, BucketId, CompiledAntijoin, CompiledCycleSpec, CompiledGroupCount,
@@ -22,7 +22,7 @@ impl JoinBudget {
         &mut self,
         spec: &'p CompiledAntijoin,
         indexes: &'p ClauseIndexes<'a, 'p>,
-    ) -> Result<BuiltAntijoin<'a>, CompareExecError> {
+    ) -> Result<BuiltAntijoin<'a>, ExecError> {
         let table = ctx::lookup_table(indexes.ctx, spec.relation)?;
         let inner_idx = BindingIndex(usize::from(spec.inner_binding));
         if spec.correlated == Flag::Lowered {
@@ -116,7 +116,7 @@ impl JoinBudget {
         spec: &'p CompiledGroupCount,
         table: &'a RelationSet,
         indexes: &'p ClauseIndexes<'a, 'p>,
-    ) -> Result<ScalarInt, CompareExecError> {
+    ) -> Result<ScalarInt, ExecError> {
         let inner_idx = usize::from(spec.inner_binding);
         let mut slots = vec![BoundRow::Empty; inner_idx + 1_usize];
         match spec.distinct {
@@ -155,7 +155,7 @@ impl JoinBudget {
                         continue;
                     }
                     let Some(cell) = row.cells.get(col_idx) else {
-                        return Err(CompareExecError::ColumnOutOfBounds);
+                        return Err(ExecError::ColumnOutOfBounds);
                     };
                     if let KeyCellOutcome::Cell(key_cell) = ops::cell_to_key_cell(cell) {
                         seen.extend([key_cell]);
@@ -163,7 +163,7 @@ impl JoinBudget {
                 }
                 match i64::try_from(seen.len()) {
                     Ok(count) => Ok(ScalarInt(count)),
-                    Err(_) => Err(CompareExecError::JoinExplosion),
+                    Err(_) => Err(ExecError::JoinExplosion),
                 }
             }
         }
@@ -176,7 +176,7 @@ impl JoinBudget {
         table: &'a RelationSet,
         inner_idx: BindingIndex,
         indexes: &'p ClauseIndexes<'a, 'p>,
-    ) -> Result<FxHashMap<JoinKey, ScalarInt>, CompareExecError> {
+    ) -> Result<FxHashMap<JoinKey, ScalarInt>, ExecError> {
         let mut slots = vec![BoundRow::Empty; inner_idx.0 + 1_usize];
         match spec.distinct {
             CompareDistinct::AllRows => {
@@ -225,7 +225,7 @@ impl JoinBudget {
                         continue;
                     }
                     let Some(cell) = row.cells.get(col_idx) else {
-                        return Err(CompareExecError::ColumnOutOfBounds);
+                        return Err(ExecError::ColumnOutOfBounds);
                     };
                     if let KeyCellOutcome::Cell(key_cell) = ops::cell_to_key_cell(cell)
                         && let KeyOutcome::Ready(key) =
@@ -264,7 +264,7 @@ impl JoinBudget {
         &mut self,
         spec: &'p CompiledGroupCount,
         indexes: &'p ClauseIndexes<'a, 'p>,
-    ) -> Result<BuiltGroupCount<'a>, CompareExecError> {
+    ) -> Result<BuiltGroupCount<'a>, ExecError> {
         let table = ctx::lookup_table(indexes.ctx, spec.relation)?;
         if spec.correlated == Flag::Lowered {
             let count = self.compute_uncorrelated_count(spec, table, indexes)?;
@@ -339,7 +339,7 @@ pub(super) fn build_subquery<'a>(
     prior_subqueries: &[BuiltSubquery<'a>],
     cycles: &[CompiledCycleSpec],
     budget: &mut JoinBudget,
-) -> Result<BuiltSubquery<'a>, CompareExecError> {
+) -> Result<BuiltSubquery<'a>, ExecError> {
     let indexes = ClauseIndexes {
         ctx: exec_ctx,
         subquery_specs,

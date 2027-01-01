@@ -4,8 +4,8 @@ use crate::direct_match::concepts::decision_dag::interface::DagResumeHit;
 use crate::direct_match::concepts::matched_hits::schema::HitHeader;
 use crate::direct_match::concepts::matcher::types::AncKindCount;
 use crate::direct_match::concepts::program_ir::schema::SlotAncCount;
-use crate::direct_match::concepts::screener::types::{ScreenerScratch, TokenRootPlan};
-use crate::direct_match::concepts::token_roots::interface::{TokenRootHitList, TokenRootsScratch};
+use crate::direct_match::concepts::screener::types::{ScreenScratch, TokenRootPlan};
+use crate::direct_match::concepts::token_roots::interface::{RootScanHitList, RootScanScratch};
 use crate::direct_match::concepts::vm_ir::schema::{
     AxisExec, BitWord, ClauseId, LexicalNoNode, SlotTarget, SourceBytes,
 };
@@ -654,7 +654,7 @@ pub(super) struct WalkPassState<Node> {
 
 /// Per-pass borrowed inputs for one preorder or lexical pass over a file.
 #[derive(Debug)]
-pub struct WalkPassInput<'a, 'p> {
+pub struct PassInput<'a, 'p> {
     /// Compiled pack program.
     pub program: &'a DirectProgram,
     /// Raw UTF-8 source bytes.
@@ -665,11 +665,11 @@ pub struct WalkPassInput<'a, 'p> {
 
 /// Bundled session construction inputs for `WalkPassServicePort::Session`.
 #[derive(Debug)]
-pub struct WalkPassSessionBind<'a, 'p, Owner, T, MS, TDS, F> {
+pub struct PassSessionBind<'a, 'p, Owner, T, MS, TDS, F> {
     /// Immutable borrow of the stateless walk-pass service.
     pub owner: &'p Owner,
     /// Mutable borrow of per-worker reusable pass scratch buffers.
-    pub scratch: &'p mut WalkPassScratch,
+    pub scratch: &'p mut PassScratch,
     /// Borrow of the live native syntax tree.
     pub tree: &'p T,
     /// Active structural matcher session for `tree`.
@@ -677,7 +677,7 @@ pub struct WalkPassSessionBind<'a, 'p, Owner, T, MS, TDS, F> {
     /// Active trie dispatch session for `tree`.
     pub decision_dag: &'p mut TDS,
     /// Per-pass program, source, and observer inputs.
-    pub input: WalkPassInput<'a, 'p>,
+    pub input: PassInput<'a, 'p>,
     /// Streaming chunk callback invoked whenever accumulated hits reach `HIT_SLAB_FLUSH_THRESHOLD`.
     pub on_chunk: F,
 }
@@ -695,11 +695,11 @@ pub(super) struct LineLiveChunks {
 
 /// Reusable per-worker scratch buffers owned outside stateless [`super::interface::WalkPassServicePort`].
 #[derive(Debug)]
-pub struct WalkPassScratch {
+pub struct PassScratch {
     /// Reusable screener worker scratch.
-    pub(super) screener: ScreenerScratch,
+    pub(super) screener: ScreenScratch,
     /// Reusable token-roots worker scratch.
-    pub(super) token_roots: TokenRootsScratch,
+    pub(super) token_roots: RootScanScratch,
     /// Reusable per-file line-start byte offset cache.
     pub(super) line_starts: Vec<Count>,
     /// Reusable candidate clause buffer populated by trie dispatch.
@@ -715,7 +715,7 @@ pub struct WalkPassScratch {
     /// Reusable live regex chunk index buffers for line fused buckets.
     pub(super) line_live: LineLiveChunks,
     /// Reusable lifetime-free token-root hit buffer persisted across files on this worker.
-    pub(super) token_hits: TokenRootHitList,
+    pub(super) token_hits: RootScanHitList,
     /// Reusable spatial containment CSR cache avoiding per-file spatial allocation churn.
     pub(super) spatial_cache: SpatialSetCache,
     /// Reusable lexical token buffer for `LexicalWalk` descendant token axes.

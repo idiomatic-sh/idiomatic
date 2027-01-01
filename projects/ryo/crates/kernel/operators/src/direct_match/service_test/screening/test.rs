@@ -27,8 +27,8 @@ use ryo_plan::pattern_plan::types::{
     MatchElement, MatchExtent, MatchPlan, MatchProperty, MatchValue, OrBranches, StructuralMatch,
     StructuralTest,
 };
-use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
+use ryo_relations::description::types::WordText;
+use ryo_relations::table::types::Count;
 use std::cell::Cell;
 
 #[test]

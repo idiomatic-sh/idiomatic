@@ -12,14 +12,14 @@ use super::super::types::{
 };
 use super::{EvaluatorStreamService, condition, extent, policy, row_eval};
 use crate::compare::schema::{
-    CompareCell, CompareRow, CompiledExtractColumn, CompiledExtractSpec, ExtractedRow,
+    CompiledExtractColumn, CompiledExtractSpec, EvalCell, EvalRow, ExtractedRow,
 };
 use crate::direct_match::concepts::program_ir::schema::{
     AncCountQuery, CompiledPolicy, DirectBoundNode,
 };
 use crate::direct_match::concepts::vm_ir::schema::{ClauseId, SourceBytes};
 use crate::direct_match::schema::{BoundSlot, CompiledClause, DirectHit, NodeIdentity};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -116,7 +116,10 @@ where
         };
         if matches!(
             clause.extent,
-            MatchExtent::Exclude(_) | MatchExtent::ExcludeSpan(_)
+            MatchExtent::Exclude(_)
+                | MatchExtent::ExcludeSpan(_)
+                | MatchExtent::ExcludeLine
+                | MatchExtent::ExcludeBounds(..)
         ) {
             self.excluded.extend([ExcludedKey { hit: hk, span: sk }]);
             return ExtractRecordAction::Done;
@@ -287,7 +290,7 @@ where
                 });
             }
         }
-        let mut seen_audit: FxHashSet<AuditRuleSpanKey> = FxHashSet::default();
+        let mut seen_audit: FxHashSet<AuditRuleSpanKey> = FxHashSet::with_hasher(FxBuildHasher);
         for hit in outcome.audit_spans {
             let Some(audit_item) = audits.get(hit.audit_idx.0) else {
                 continue;
@@ -370,14 +373,14 @@ where
             Err(EvalReject::LibraryFault) => return Err(WalkError::Library),
         };
         let cell = match (col.cell_type, scalar) {
-            (CompareCellType::Number, WinScalar::Number(num)) => CompareCell::Number(num.0),
+            (CompareCellType::Number, WinScalar::Number(num)) => EvalCell::Number(num.0),
             (CompareCellType::File, WinScalar::Bytes(bytes)) => {
                 let text = String::from_utf8_lossy(bytes.0.as_ref());
-                CompareCell::File(Box::from(text.as_ref()))
+                EvalCell::File(Box::from(text.as_ref()))
             }
             (CompareCellType::Text, WinScalar::Bytes(bytes)) => {
                 let text = String::from_utf8_lossy(bytes.0.as_ref());
-                CompareCell::Text(Box::from(text.as_ref()))
+                EvalCell::Text(Box::from(text.as_ref()))
             }
             _ => return Ok(ExtractCellOutcome::Absent),
         };
@@ -388,6 +391,7 @@ where
     fn project_extract_row(
         &mut self,
         spec: &'s CompiledExtractSpec,
+        published_hit: DirectHit,
         row: &mut FactRow<T::Node>,
         anc_count_queries: &[AncCountQuery],
     ) -> Result<ProjectedExtractRow, WalkError> {
@@ -397,9 +401,17 @@ where
         }
         for col in &spec.columns {
             let outcome = match &col.expr {
+                ExtractExpr::EmittedSpan => ExtractCellOutcome::Cell(EvalCell::Span {
+                    file: Box::from(self.extract.file.path.0),
+                    start: published_hit.start,
+                    end: published_hit.end,
+                }),
+                ExtractExpr::WitnessIdentity => {
+                    ExtractCellOutcome::Cell(EvalCell::Witness(published_hit.id))
+                }
                 ExtractExpr::SlotSpan(slot) => {
                     match policy::find_bound_slot(&row.bindings, *slot) {
-                        BoundLookup::Found(bound) => ExtractCellOutcome::Cell(CompareCell::Span {
+                        BoundLookup::Found(bound) => ExtractCellOutcome::Cell(EvalCell::Span {
                             file: Box::from(self.extract.file.path.0),
                             start: bound.start,
                             end: bound.end,
@@ -412,7 +424,7 @@ where
                     policy::find_bound_slot(&row.bindings, *end_slot),
                 ) {
                     (BoundLookup::Found(first), BoundLookup::Found(second)) => {
-                        ExtractCellOutcome::Cell(CompareCell::Span {
+                        ExtractCellOutcome::Cell(EvalCell::Span {
                             file: Box::from(self.extract.file.path.0),
                             start: first.start.min(second.start),
                             end: first.end.max(second.end),
@@ -429,10 +441,10 @@ where
                 ExtractCellOutcome::Cell(cell) => self.extract.cells.push(cell),
             }
         }
-        let row_cells: Box<[CompareCell]> = self.extract.cells.drain(..).collect();
+        let row_cells: Box<[EvalCell]> = self.extract.cells.drain(..).collect();
         Ok(ProjectedExtractRow::Row(ExtractedRow {
             relation_index: spec.relation_index,
-            row: CompareRow { cells: row_cells },
+            row: EvalRow { cells: row_cells },
         }))
     }
 
@@ -500,7 +512,7 @@ where
                 .get(clause.rule.0)
                 .ok_or(WalkError::Library)?;
             if let ProjectedExtractRow::Row(projected) =
-                self.project_extract_row(spec, &mut item.row, &clause.anc_count_queries)?
+                self.project_extract_row(spec, hit, &mut item.row, &clause.anc_count_queries)?
             {
                 out.push(projected);
             }

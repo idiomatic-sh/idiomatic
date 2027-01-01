@@ -1,0 +1,34 @@
+description = "A resource's public consumer client contract (`Client` or `<Verb>Client`, plus optional returned consumer handles)."
+why = "Declares the consumer-facing traits of a resource in `src/public/<resource>/client.rs`, completely decoupled from `src/internal/<resource>/`. Enforced by `client-interface`, `interface-shape`, and `contract-operation-receiver`."
+content = '''
+//! The public client contract of the `{{ resource }}` resource.
+{% if scaffold | default(false) %}
+compile_error!("TM: define the public Client trait for {{ resource }}");
+pub trait Client {
+    fn run(&self);
+}
+{% endif %}
+'''
+
+[params]
+resource = { type = "identifier", description = "The resource, captured from its path." }
+
+[[scenarios]]
+id = "present"
+scenario = "A resource owns its public client contract (Client or <Verb>Client, plus optional returned consumer handle)."
+given.file = "sdk/src/public/query/client.rs"
+given.params = { resource = "query" }
+given.files.'sdk/src/public/query/client.rs' = '''
+pub trait Program { fn query(&self); }
+pub trait Client {
+    type Program<'a>: Program where Self: 'a;
+    fn compile(&self) -> Result<Self::Program<'_>, Error>;
+}
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "The template reports missing when required."
+given.file = "sdk/src/public/query/client.rs"
+given.params = { resource = "query" }
+then.findings = [{ rule = "public-client#count", path = "." }]

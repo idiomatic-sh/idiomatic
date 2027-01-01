@@ -1,0 +1,39 @@
+description = "The root of the SDK's public zone: one public module per resource or vocabulary submodule."
+why = "Is the one place `src/lib.rs` pulls public SDK resources from (`pub use public::<name>;`), so the SDK's public surface has one shape and never exposes `internal`."
+content = '''
+//! Public SDK resources.
+{% for name in captures.resource | default([]) %}
+pub mod {{ name }};
+{%- endfor %}
+{%- if not (captures.resource | default([])) %}
+compile_error!("TM: declare the public SDK resources");
+{%- endif %}
+'''
+
+[given]
+file = 'sdk/src/public.rs'
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'sdk/src/public.rs' = '''
+//! Public SDK resources and vocabulary submodules.
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.files.'sdk/src/public.rs' = '''
+//! Public SDK resources and vocabulary submodules.
+
+pub mod greeting;
+
+// More.
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'entries#count', path = '.' },
+]

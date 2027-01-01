@@ -25,8 +25,9 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     SemanticEdge, SemanticSummaryMask,
 };
 use ryo_language::{Flag, SyntaxProperty};
-use ryo_parser::{FlatNode, NodeIndex};
-use ryo_parser_go::{GoField, GoNodeKind};
+use ryo_parser::tree::schema::NodeIndex;
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_go::{Field, NodeKind};
 
 /// Initial active-symbol map capacity during a Go binding pass.
 const ACTIVE_MAP_INIT_CAP: usize = 32_usize;
@@ -599,11 +600,8 @@ pub(super) fn builtin_status(name: IdentSlice<'_>) -> BuiltinStatus {
 }
 
 /// Whether a composite literal type is syntactically known to be a map, slice, or array.
-pub(super) fn composite_has_expr_keys(
-    nodes: &[FlatNode<GoNodeKind, GoField>],
-    lit: GoNode,
-) -> Flag {
-    let NodeSlot::Present(ty) = schemas::child_by_field(nodes, lit, GoField::Type) else {
+pub(super) fn composite_has_expr_keys(nodes: &[FlatNode<NodeKind, Field>], lit: GoNode) -> Flag {
+    let NodeSlot::Present(ty) = schemas::child_by_field(nodes, lit, Field::Type) else {
         return Flag::Raised;
     };
     let NodeKindLookup::Known(kind) = go_scope::kind_of(nodes, ty) else {
@@ -611,10 +609,10 @@ pub(super) fn composite_has_expr_keys(
     };
     if matches!(
         kind,
-        GoNodeKind::MapType
-            | GoNodeKind::SliceType
-            | GoNodeKind::ArrayType
-            | GoNodeKind::ImplicitLengthArrayType
+        NodeKind::MapType
+            | NodeKind::SliceType
+            | NodeKind::ArrayType
+            | NodeKind::ImplicitLengthArrayType
     ) {
         Flag::Raised
     } else {
@@ -624,7 +622,7 @@ pub(super) fn composite_has_expr_keys(
 
 /// Enqueue every binding-relevant direct child of `node` in source order onto `work`.
 pub(super) fn push_children(
-    nodes: &[FlatNode<GoNodeKind, GoField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     node: GoNode,
     work: &mut Vec<VisitAction>,
 ) {
@@ -643,7 +641,7 @@ pub(super) fn push_children(
 
 /// Enqueue only the type expressions of a `parameter_list` in source order onto `work`.
 pub(super) fn push_param_list_types(
-    nodes: &[FlatNode<GoNodeKind, GoField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     list: GoNode,
     work: &mut Vec<VisitAction>,
 ) {
@@ -651,9 +649,8 @@ pub(super) fn push_param_list_types(
     for entry in go_scope::children(nodes, list) {
         if matches!(
             entry.flat.kind(),
-            GoNodeKind::ParameterDeclaration | GoNodeKind::VariadicParameterDeclaration
-        ) && let NodeSlot::Present(ty) =
-            schemas::child_by_field(nodes, entry.node, GoField::Type)
+            NodeKind::ParameterDeclaration | NodeKind::VariadicParameterDeclaration
+        ) && let NodeSlot::Present(ty) = schemas::child_by_field(nodes, entry.node, Field::Type)
         {
             work.push(VisitAction::Visit(ty));
         }
@@ -667,14 +664,14 @@ pub(super) fn push_param_list_types(
 
 /// Enqueue constraint types of a `type_parameter_list` in source order onto `work`.
 pub(super) fn push_type_param_constraints(
-    nodes: &[FlatNode<GoNodeKind, GoField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     list: GoNode,
     work: &mut Vec<VisitAction>,
 ) {
     let start = work.len();
     for entry in go_scope::children(nodes, list) {
-        if entry.flat.kind() == GoNodeKind::TypeParameterDeclaration
-            && let NodeSlot::Present(ty) = schemas::child_by_field(nodes, entry.node, GoField::Type)
+        if entry.flat.kind() == NodeKind::TypeParameterDeclaration
+            && let NodeSlot::Present(ty) = schemas::child_by_field(nodes, entry.node, Field::Type)
         {
             work.push(VisitAction::Visit(ty));
         }
@@ -688,20 +685,18 @@ pub(super) fn push_type_param_constraints(
 
 /// Enqueue composite literal elements where keyed elements carry expression keys (map/slice/array).
 pub(super) fn push_expr_key_literal_body(
-    nodes: &[FlatNode<GoNodeKind, GoField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     body: GoNode,
     work: &mut Vec<VisitAction>,
 ) {
     let start = work.len();
     for entry in go_scope::children(nodes, body) {
         let kind = entry.flat.kind();
-        if kind == GoNodeKind::KeyedElement {
-            if let NodeSlot::Present(key) = schemas::child_by_field(nodes, entry.node, GoField::Key)
-            {
+        if kind == NodeKind::KeyedElement {
+            if let NodeSlot::Present(key) = schemas::child_by_field(nodes, entry.node, Field::Key) {
                 work.push(VisitAction::Visit(key));
             }
-            if let NodeSlot::Present(val) =
-                schemas::child_by_field(nodes, entry.node, GoField::Value)
+            if let NodeSlot::Present(val) = schemas::child_by_field(nodes, entry.node, Field::Value)
             {
                 work.push(VisitAction::Visit(val));
             }
@@ -720,33 +715,33 @@ pub(super) fn push_expr_key_literal_body(
 
 /// Enqueue composite literal elements, skipping struct field labels in `S{Field: val}`.
 pub(super) fn push_struct_literal_body(
-    nodes: &[FlatNode<GoNodeKind, GoField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     body: GoNode,
     work: &mut Vec<VisitAction>,
 ) {
     let start = work.len();
     for entry in go_scope::children(nodes, body) {
         let kind = entry.flat.kind();
-        if kind != GoNodeKind::KeyedElement {
+        if kind != NodeKind::KeyedElement {
             if schemas::binding_action_of(kind) != BindingNodeAction::Skip {
                 work.push(VisitAction::Visit(entry.node));
             }
             continue;
         }
-        if let NodeSlot::Present(key) = schemas::child_by_field(nodes, entry.node, GoField::Key) {
+        if let NodeSlot::Present(key) = schemas::child_by_field(nodes, entry.node, Field::Key) {
             let bare_field_label = go_scope::kind_of(nodes, key)
-                == NodeKindLookup::Known(GoNodeKind::LiteralElement)
+                == NodeKindLookup::Known(NodeKind::LiteralElement)
                 && matches!(
                     schemas::first_child(nodes, key),
                     NodeSlot::Present(inner)
                         if go_scope::kind_of(nodes, inner)
-                            == NodeKindLookup::Known(GoNodeKind::Identifier)
+                            == NodeKindLookup::Known(NodeKind::Identifier)
                 );
             if !bare_field_label {
                 work.push(VisitAction::Visit(key));
             }
         }
-        if let NodeSlot::Present(val) = schemas::child_by_field(nodes, entry.node, GoField::Value) {
+        if let NodeSlot::Present(val) = schemas::child_by_field(nodes, entry.node, Field::Value) {
             work.push(VisitAction::Visit(val));
         }
     }

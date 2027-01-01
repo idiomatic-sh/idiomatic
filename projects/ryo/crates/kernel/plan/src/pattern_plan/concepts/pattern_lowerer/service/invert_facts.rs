@@ -3,19 +3,20 @@
 use super::super::types::WordKey;
 use super::invert_selectivity;
 use crate::pattern_plan::concepts::lowerer_invert::types::{
-    FactsStep, InvertEdgeFacts, InvertNodeFacts, InvertNodeShape, InvertPresence, InvertRootStatus,
-    InvertTreeFacts, InvertVocabIndex, NarrowFieldDepth, ParentLink, SelectiveConditionSlots,
-    UpwardStepKind,
+    FactsStep, GrammarIndexNeed, InvertEdgeFacts, InvertNodeFacts, InvertNodeShape, InvertPresence,
+    InvertRootStatus, InvertTreeFacts, InvertVocabIndex, NarrowFieldDepth, ParentLink,
+    SelectiveConditionSlots, UpwardStepKind,
 };
 use crate::pattern_plan::types::{
-    CaptureMode, EdgeKey, EdgePath, LineSpatialFilter, MatchCondition, MatchElement, Navigation,
-    Seal, StructuralEdge, StructuralMatch, StructuralTest, WrapperBranch, WrapperField,
+    BoundWrapperBranch, BoundWrapperField, CaptureMode, EdgeKey, EdgePath, LineSpatialFilter,
+    MatchCondition, MatchElement, Navigation, Seal, StructuralEdge, StructuralMatch,
+    StructuralTest,
 };
 use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_relations::description::types::{
     FieldMultiplicity, KindBits, KindVocabulary, MultiValuedFields,
 };
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Initial unpopulated edge facts slot resized into `InvertTreeFacts::edges`.
 const BLANK_EDGE_FACTS: InvertEdgeFacts = InvertEdgeFacts {
@@ -29,6 +30,7 @@ const BLANK_EDGE_FACTS: InvertEdgeFacts = InvertEdgeFacts {
 pub(super) fn build_vocab_index(
     vocabulary: &KindVocabulary,
     node_count: Count,
+    grammar_need: GrammarIndexNeed,
 ) -> InvertVocabIndex {
     let mut root_names: FxHashSet<WordKey<'_>> =
         FxHashSet::with_capacity_and_hasher(vocabulary.roots.len(), FxBuildHasher);
@@ -48,23 +50,25 @@ pub(super) fn build_vocab_index(
             }
         }
     }
-    let mut declared_grammar =
-        FxHashSet::with_capacity_and_hasher(vocabulary.grammar.len(), FxBuildHasher);
+    let mut declared_grammar = FxHashSet::with_hasher(FxBuildHasher);
     let mut self_recursive_grammar = FxHashSet::with_hasher(FxBuildHasher);
-    declared_grammar.extend(
-        vocabulary
-            .grammar
-            .iter()
-            .map(|entry| KindBits::from(entry.root)),
-    );
-    self_recursive_grammar.extend(vocabulary.grammar.iter().flat_map(|entry| {
-        let root = entry.root;
-        entry
-            .descendants
-            .iter()
-            .filter(move |&&desc| desc == root)
-            .map(|&desc| KindBits::from(desc))
-    }));
+    if grammar_need == GrammarIndexNeed::AncestorAcyclicity {
+        declared_grammar.reserve(vocabulary.grammar.len());
+        declared_grammar.extend(
+            vocabulary
+                .grammar
+                .iter()
+                .map(|entry| KindBits::from(entry.root)),
+        );
+        self_recursive_grammar.extend(vocabulary.grammar.iter().flat_map(|entry| {
+            let root = entry.root;
+            entry
+                .descendants
+                .iter()
+                .filter(move |&&desc| desc == root)
+                .map(|&desc| KindBits::from(desc))
+        }));
+    }
     InvertVocabIndex {
         root_kinds,
         declared_grammar,
@@ -366,13 +370,13 @@ fn check_test_facts(mut entry: InvertNodeFacts, test: &StructuralTest) -> Invert
 /// Refine an `InvertEdgeFacts` entry with one `ThroughAny` wrapper branch.
 fn check_branch_facts(
     mut ef: InvertEdgeFacts,
-    branch: &WrapperBranch,
+    branch: &BoundWrapperBranch,
     multi_valued_fields: MultiValuedFields,
 ) -> InvertEdgeFacts {
-    if matches!(branch.field, WrapperField::Any)
+    if matches!(branch.field, BoundWrapperField::Any)
         || matches!(
             branch.field,
-            WrapperField::Field(field)
+            BoundWrapperField::Field(field)
                 if multi_valued_fields[field] == FieldMultiplicity::Multiple
         )
     {

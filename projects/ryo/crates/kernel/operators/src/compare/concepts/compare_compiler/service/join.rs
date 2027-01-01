@@ -1,6 +1,6 @@
 //! Connected hash-indexed equi-join order planner for Stage-2 comparison compilation.
 
-use super::super::super::super::errors::CompareCompileError;
+use super::super::super::super::errors::PlanCompileError;
 use super::super::super::ir::schema::{
     BindingIndex, CompareBindingCount, CompiledComparePred, CompiledJoinKeyPair, CompiledJoinStep,
     JoinStepMode, RelationLookup, StepIndex,
@@ -13,7 +13,7 @@ use super::{CompareCompilerService, expr, liveness};
 use instrumentation::Instruments;
 use ryo_language::Flag;
 use ryo_plan::compare_plan::concepts::compare_lowerer::interface::CompareLowererServicePort;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::BTreeSet;
 
 impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> {
@@ -21,7 +21,7 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
     fn select_next_binding(
         &self,
         state: &mut JoinPlanState<'_, '_, '_>,
-    ) -> Result<BindingIndex, CompareCompileError> {
+    ) -> Result<BindingIndex, PlanCompileError> {
         for cand in 0_usize..state.binding_status.len() {
             if state.binding_status.get(cand).copied() != Some(BindingJoinStatus::Pending) {
                 continue;
@@ -38,7 +38,7 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
                 return Ok(cand_idx);
             }
         }
-        Err(CompareCompileError::UnboundedJoin)
+        Err(PlanCompileError::UnboundedJoin)
     }
 
     /// Populate equi-join key pairs and post-step filters for `step_idx` joining `next_binding`.
@@ -47,10 +47,10 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
         state: &mut JoinPlanState<'_, '_, '_>,
         step_idx: StepIndex,
         next_binding: BindingIndex,
-    ) -> Result<(), CompareCompileError> {
+    ) -> Result<(), PlanCompileError> {
         {
             let Some(step) = state.steps.get_mut(step_idx.0) else {
-                return Err(CompareCompileError::UnboundedJoin);
+                return Err(PlanCompileError::UnboundedJoin);
             };
             for (idx, conj) in state.general_conjuncts.iter().enumerate() {
                 if state.status.get(idx).copied() != Some(ConjunctStatus::Unused) {
@@ -90,7 +90,7 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
         &self,
         mut input: JoinPlanInput<'_>,
         hoist: &mut ClauseHoist<'_>,
-    ) -> Result<BuiltJoinPlan, CompareCompileError> {
+    ) -> Result<BuiltJoinPlan, PlanCompileError> {
         let binding_count = CompareBindingCount(input.clause.bindings.len());
         let mut joined = BTreeSet::new();
         joined.extend([input.seed_binding]);
@@ -121,14 +121,14 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
             }
             remaining_count -= 1_usize;
             let Some(binding_plan) = input.clause.bindings.get(next_binding.0) else {
-                return Err(CompareCompileError::UnboundedJoin);
+                return Err(PlanCompileError::UnboundedJoin);
             };
             let right_relation = expr::intern_relation(
                 state.hoist.relations,
                 RelationLookup(binding_plan.relation.as_ref()),
             );
             let Some(empty_local) = empty_locals.pop() else {
-                return Err(CompareCompileError::UnboundedJoin);
+                return Err(PlanCompileError::UnboundedJoin);
             };
             let right_local = match input.local_filters.get_mut(next_binding.0) {
                 Some(slot) => std::mem::replace(slot, empty_local),
@@ -137,7 +137,7 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
             let (Some(key_pairs), Some(post_step_filters), Some(clear_after)) =
                 (key_bufs.pop(), filter_bufs.pop(), clear_bufs.pop())
             else {
-                return Err(CompareCompileError::UnboundedJoin);
+                return Err(PlanCompileError::UnboundedJoin);
             };
             let step_idx = StepIndex(state.steps.len());
             state.steps.push(CompiledJoinStep {

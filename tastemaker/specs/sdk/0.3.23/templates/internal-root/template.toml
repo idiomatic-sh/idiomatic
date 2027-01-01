@@ -1,0 +1,37 @@
+description = "The root of the SDK's crate-private internal zone: one `pub(crate) mod` per resource that owns internal entries."
+why = "Holds every private entry implementation under `src/internal/`, completely hidden behind `mod internal;` in `src/lib.rs` and enforced as 100% crate-private by `crate-public-surface`."
+content = '''
+//! Crate-private SDK internal resources.
+{% for name in captures.owner | default([]) %}
+pub(crate) mod {{ name }};
+{%- endfor %}
+{%- if not (captures.owner | default([])) %}
+compile_error!("TM: declare the internal SDK resources");
+{%- endif %}
+'''
+
+[given]
+file = 'sdk/src/internal.rs'
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'sdk/src/internal.rs' = '''
+//! Crate-private SDK internal resources.
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry its crate-private resource declarations.'
+given.files.'sdk/src/internal.rs' = '''
+//! Crate-private SDK internal resources.
+
+pub(crate) mod greeting;
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'internal-root#count', path = '.' },
+]

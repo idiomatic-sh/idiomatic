@@ -1,6 +1,0 @@
-match n: name {
-    parent call {
-        func: f: name where f.static_name = "target_fn"
-    }
-};
-emit n;

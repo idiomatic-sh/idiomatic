@@ -6,43 +6,7 @@ use crate::{
     load_request_json, load_rules_map, walk_matching_files,
 };
 use instrumentation::Instruments;
-use ryo_sdk::query::{
-    BatchPath, FileDelivery, FileIndex, FileLoaderServicePort, LoadedSourceFile,
-    QuerySinkServicePort, RunError, SdkHitChunk,
-};
 use std::path::{Path, PathBuf};
-
-/// No-op streaming file loader for in-memory SDK runs.
-#[derive(Clone, Copy)]
-pub(crate) struct NoopSdkLoader;
-
-impl FileLoaderServicePort for NoopSdkLoader {
-    fn load_file(
-        &self,
-        _index: FileIndex,
-        _path: &BatchPath,
-    ) -> Result<LoadedSourceFile, RunError> {
-        Err(RunError::LoaderFailed)
-    }
-}
-
-/// No-op streaming sink for in-memory SDK runs.
-#[derive(Clone, Copy)]
-pub(crate) struct NoopSdkSink;
-
-impl QuerySinkServicePort for NoopSdkSink {
-    fn on_file_chunk(
-        &self,
-        _file_index: FileIndex,
-        _hits: SdkHitChunk<'_>,
-    ) -> Result<(), RunError> {
-        Ok(())
-    }
-
-    fn on_file(&self, _delivery: FileDelivery) -> Result<(), RunError> {
-        Ok(())
-    }
-}
 
 /// Static metadata for one canonical linter pack.
 #[derive(Clone, Copy)]
@@ -426,17 +390,16 @@ pub(crate) fn run_extended_language<K: Instruments>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::module_paths;
+    use crate::{load_starlark_libraries, load_starlark_rules};
     use exclusive::ExclusiveProfiler;
     use ryo_sdk::query::{
-        BatchBytes, BatchCache, BatchPath, CompiledQuery, ExecutionWorkers, ProfileRecording,
-        ProviderName, QueryModule, QueryPackSpec, RuleSource, RunEntryServicePort, RunRequest,
-        ScreeningPolicy, SdkModuleName, SdkModuleSource, SdkRuleName, SdkRuleSource, SdkSettings,
-        SourceFile,
+        ByteSpan, Cache, Client as _, FileBytes, FilePath, Files, Program, QueryResult, Rule,
+        Settings, SourceFile, Span, Workers,
     };
     use serde::Deserialize;
     use std::collections::BTreeMap;
     use std::fs;
+    use std::num::NonZeroUsize;
 
     #[derive(Clone, Copy)]
     enum ExpectationKind {
@@ -496,10 +459,7 @@ mod tests {
         line
     }
 
-    fn load_pack_inputs(
-        pack: &Path,
-        fragment_prefix: &str,
-    ) -> (Vec<String>, Vec<RuleSource>, Vec<QueryModule>) {
+    fn load_pack_inputs(pack: &Path, fragment_prefix: &str) -> (Vec<String>, Vec<Rule>) {
         let rules = discover_rule_names(pack)
             .unwrap_or_else(|e| panic!("discover rules in {}: {e}", pack.display()));
         assert!(
@@ -507,53 +467,33 @@ mod tests {
             "no rules discovered under {}",
             pack.display()
         );
-        let mut modules = Vec::new();
-        for (key, rel) in module_paths(pack, None, Some(fragment_prefix))
-            .unwrap_or_else(|e| panic!("module_paths {}: {e}", pack.display()))
-        {
-            let file = pack.join(rel);
-            if file.is_file() {
-                let body = fs::read_to_string(&file)
-                    .unwrap_or_else(|e| panic!("read {}: {e}", file.display()));
-                modules.push(QueryModule {
-                    module_name: SdkModuleName(key),
-                    module_source: SdkModuleSource(body),
-                });
-            }
-        }
-        let mut rule_sources = Vec::with_capacity(rules.len());
+        let libraries = load_starlark_libraries(pack, None, Some(fragment_prefix))
+            .unwrap_or_else(|e| panic!("load_starlark_libraries {}: {e}", pack.display()));
+        let mut rule_texts: Vec<(String, String)> = Vec::with_capacity(rules.len());
         for name in &rules {
-            let query_path = pack.join("rules").join(name).join("query.ryoql");
+            let query_path = pack.join("rules").join(name).join("query.star");
             let query = fs::read_to_string(&query_path)
                 .unwrap_or_else(|e| panic!("read {}: {e}", query_path.display()));
-            rule_sources.push(RuleSource {
-                rule_name: SdkRuleName(name.clone()),
-                rule_source: SdkRuleSource(query),
-            });
+            rule_texts.push((name.clone(), query));
         }
-        (rules, rule_sources, modules)
+        let loaded_rules = load_starlark_rules(
+            rule_texts
+                .iter()
+                .map(|(name, query)| (name.as_str(), query.as_str())),
+            libraries,
+        )
+        .unwrap_or_else(|e| panic!("{fragment_prefix}: starlark load error: {e}"));
+        (rules, loaded_rules)
     }
 
-    fn verify_pack_with_runner<R: RunEntryServicePort>(
-        runner: &R,
+    fn verify_pack_with_program<P: Program>(
+        program: &P,
         pack: &Path,
         fragment_prefix: &str,
         rules: &[String],
-        rule_sources: Vec<RuleSource>,
         expectation: ExpectationKind,
         (min_rules, expected_cases): (usize, usize),
-    ) -> CompiledQuery {
-        let compiled = runner
-            .compile(QueryPackSpec {
-                pack_rules: rule_sources,
-                pack_settings: Vec::new(),
-            })
-            .unwrap_or_else(|e| panic!("{fragment_prefix}: fused compile error: {e}"));
-        assert_eq!(
-            compiled.compiled_rule_count.0,
-            rules.len(),
-            "{fragment_prefix}: fused program rule count mismatch"
-        );
+    ) {
         assert!(
             rules.len() >= min_rules,
             "{fragment_prefix}: expected >= {min_rules} rules, got {}",
@@ -563,7 +503,7 @@ mod tests {
         let mut passed_cases = 0_usize;
         let mut failures = Vec::new();
 
-        for (rule_idx, name) in rules.iter().enumerate() {
+        for name in rules {
             let cases_path = pack.join("rules").join(name).join("cases.toml");
             let raw = fs::read_to_string(&cases_path)
                 .unwrap_or_else(|e| panic!("read {}: {e}", cases_path.display()));
@@ -576,21 +516,23 @@ mod tests {
                         let mut actual = Vec::new();
                         let mut case_err = None;
                         for (file, content) in &case.files {
-                            match runner.run(RunRequest {
-                                program: compiled.clone(),
-                                files: vec![SourceFile {
-                                    path: BatchPath(file.clone()),
-                                    source: BatchBytes(content.as_bytes().to_vec()),
-                                }],
-                                recording: ProfileRecording::Off,
-                            }) {
+                            match program.query(Files::Memory(vec![SourceFile::from((
+                                FilePath::from(file.as_str()),
+                                FileBytes(content.as_bytes().to_vec()),
+                            ))])) {
                                 Ok(report) => {
                                     if !report.rejected_files.is_empty() {
                                         case_err = Some(format!("{name}/{}: Rejected", case.name));
                                         break;
                                     }
-                                    for hit in report.files.into_iter().flat_map(|f| f.hits) {
-                                        if hit.rule.0 == rule_idx {
+                                    for hit in report.results {
+                                        if hit.rule.0.as_ref() == name.as_str() {
+                                            let (start, end) = match hit.span {
+                                                Span::Range(ByteSpan { start, end }) => {
+                                                    (start.0, end.0)
+                                                }
+                                                Span::File => (0, 0),
+                                            };
                                             actual.push(SpanExpected {
                                                 rule: match expectation {
                                                     ExpectationKind::RuleSpan => name.clone(),
@@ -598,8 +540,8 @@ mod tests {
                                                     ExpectationKind::RuleLine => unreachable!(),
                                                 },
                                                 file: file.clone(),
-                                                start: hit.start.0,
-                                                end: hit.end.0,
+                                                start,
+                                                end,
                                             });
                                         }
                                     }
@@ -634,25 +576,25 @@ mod tests {
                         let mut actual = Vec::new();
                         let mut case_err = None;
                         for (file, content) in &case.files {
-                            match runner.run(RunRequest {
-                                program: compiled.clone(),
-                                files: vec![SourceFile {
-                                    path: BatchPath(file.clone()),
-                                    source: BatchBytes(content.as_bytes().to_vec()),
-                                }],
-                                recording: ProfileRecording::Off,
-                            }) {
+                            match program.query(Files::Memory(vec![SourceFile::from((
+                                FilePath::from(file.as_str()),
+                                FileBytes(content.as_bytes().to_vec()),
+                            ))])) {
                                 Ok(report) => {
                                     if !report.rejected_files.is_empty() {
                                         case_err = Some(format!("{name}/{}: Rejected", case.name));
                                         break;
                                     }
-                                    for hit in report.files.into_iter().flat_map(|f| f.hits) {
-                                        if hit.rule.0 == rule_idx {
+                                    for hit in report.results {
+                                        if hit.rule.0.as_ref() == name.as_str() {
+                                            let start = match hit.span {
+                                                Span::Range(ByteSpan { start, .. }) => start.0,
+                                                Span::File => 0,
+                                            };
                                             actual.push(LineExpected {
                                                 rule: name.clone(),
                                                 file: file.clone(),
-                                                line: line_of_offset(content, hit.start.0),
+                                                line: line_of_offset(content, start),
                                             });
                                         }
                                     }
@@ -696,56 +638,72 @@ mod tests {
             (expected_cases, expected_cases),
             "{fragment_prefix}: case count mismatch"
         );
-        compiled
     }
 
-    fn run_smoke_with_runner<R: RunEntryServicePort>(
-        runner: &R,
-        compiled: CompiledQuery,
+    fn run_smoke_with_program<P: Program>(
+        program: &P,
         file: &str,
         bytes: &[u8],
-    ) -> Vec<ryo_sdk::query::MatchHit> {
-        let report = runner
-            .run(RunRequest {
-                program: compiled,
-                files: vec![SourceFile {
-                    path: BatchPath(file.to_owned()),
-                    source: BatchBytes(bytes.to_vec()),
-                }],
-                recording: ProfileRecording::Off,
-            })
+    ) -> Vec<QueryResult> {
+        let report = program
+            .query(Files::Memory(vec![SourceFile::from((
+                FilePath::from(file),
+                FileBytes(bytes.to_vec()),
+            ))]))
             .expect("fused smoke execution");
         assert!(report.rejected_files.is_empty());
-        report.files.into_iter().flat_map(|f| f.hits).collect()
+        report.results
     }
 
     macro_rules! verify_pack {
         ($worker:expr, $lang:expr, $exp:expr, $min_rules:expr, $expected_cases:expr) => {{
             let spec = spec_for($lang);
             let pack = canonical_pack_dir(spec.language_dir, spec.linter_dir);
-            let (rules, rule_sources, modules) = load_pack_inputs(&pack, spec.fragment_prefix);
-            let runner = ryo_sdk::factory::new(
-                SdkSettings {
-                    provider_name: ProviderName(spec.language_dir.to_owned()),
-                    workers: ExecutionWorkers::Single,
-                    cache: BatchCache::Off,
-                    screening: ScreeningPolicy::Screened,
-                    modules,
+            let (rules, loaded_rules) = load_pack_inputs(&pack, spec.fragment_prefix);
+            let client = ryo_sdk::factory::new(
+                Settings {
+                    workers: Workers(NonZeroUsize::MIN),
+                    cache: Cache::Off,
                 },
                 &$worker,
-                NoopSdkLoader,
-                NoopSdkSink,
             );
-            let compiled = verify_pack_with_runner(
-                &runner,
+            let program = client
+                .compile(loaded_rules)
+                .unwrap_or_else(|e| panic!("{}: fused compile error: {e}", spec.fragment_prefix));
+            verify_pack_with_program(
+                &program,
                 &pack,
                 spec.fragment_prefix,
                 &rules,
-                rule_sources,
                 $exp,
                 ($min_rules, $expected_cases),
             );
-            (rules, runner, compiled)
+            rules
+        }};
+        ($worker:expr, $lang:expr, $exp:expr, $min_rules:expr, $expected_cases:expr, |$rules_ident:ident, $prog_ident:ident| $smoke:block) => {{
+            let spec = spec_for($lang);
+            let pack = canonical_pack_dir(spec.language_dir, spec.linter_dir);
+            let ($rules_ident, loaded_rules) = load_pack_inputs(&pack, spec.fragment_prefix);
+            let client = ryo_sdk::factory::new(
+                Settings {
+                    workers: Workers(NonZeroUsize::MIN),
+                    cache: Cache::Off,
+                },
+                &$worker,
+            );
+            let $prog_ident = client
+                .compile(loaded_rules)
+                .unwrap_or_else(|e| panic!("{}: fused compile error: {e}", spec.fragment_prefix));
+            verify_pack_with_program(
+                &$prog_ident,
+                &pack,
+                spec.fragment_prefix,
+                &$rules_ident,
+                $exp,
+                ($min_rules, $expected_cases),
+            );
+            $smoke
+            $rules_ident
         }};
     }
 
@@ -788,7 +746,7 @@ mod tests {
             rule_applicability: BTreeMap<String, String>,
         }
         let worker = ryo_sql::factory::new(ExclusiveProfiler::default());
-        let (rules, _runner, _program) = verify_pack!(
+        let rules = verify_pack!(
             worker,
             PackLanguage::Sql,
             ExpectationKind::BareSpan,
@@ -814,131 +772,153 @@ mod tests {
     #[test]
     fn html_validate_pack_cases() {
         let worker = ryo_html::factory::new(ExclusiveProfiler::default());
-        let (_rules, runner, program) = verify_pack!(
+        let _ = verify_pack!(
             worker,
             PackLanguage::Html,
             ExpectationKind::RuleSpan,
             85,
-            184
+            184,
+            |_rules, program| {
+                let hits = run_smoke_with_program(
+                    &program,
+                    "sample.html",
+                    b"<html><body><img src=\"a.png\"></body></html>",
+                );
+                assert!(!hits.is_empty(), "html-validate must flag incomplete HTML");
+            }
         );
-        let hits = run_smoke_with_runner(
-            &runner,
-            program,
-            "sample.html",
-            b"<html><body><img src=\"a.png\"></body></html>",
-        );
-        assert!(!hits.is_empty(), "html-validate must flag incomplete HTML");
     }
 
     #[test]
     fn markdownlint_pack_cases() {
         let worker = ryo_markdown::factory::new(ExclusiveProfiler::default());
-        let (rules, runner, program) = verify_pack!(
+        let _ = verify_pack!(
             worker,
             PackLanguage::Markdown,
             ExpectationKind::RuleLine,
             47,
-            112
-        );
-        let sample = concat!(
-            "# Title.\n\n\n### Skipped Level\n\n",
-            "Visit https://example.com and ![](img.png) and [click here]().\n\n",
-            "```\n$ echo hi\n```\n",
-        );
-        let hits = run_smoke_with_runner(&runner, program, "sample.md", sample.as_bytes());
-        assert!(
-            hits.len() >= 8,
-            "expected >=8 multi-rule findings across {} fused rules, got {}",
-            rules.len(),
-            hits.len()
+            112,
+            |rules, program| {
+                let sample = concat!(
+                    "# Title.\n\n\n### Skipped Level\n\n",
+                    "Visit https://example.com and ![](img.png) and [click here]().\n\n",
+                    "```\n$ echo hi\n```\n",
+                );
+                let hits = run_smoke_with_program(&program, "sample.md", sample.as_bytes());
+                assert!(
+                    hits.len() >= 8,
+                    "expected >=8 multi-rule findings across {} fused rules, got {}",
+                    rules.len(),
+                    hits.len()
+                );
+            }
         );
     }
 
     #[test]
     fn vale_pack_cases() {
         let worker = ryo_markdown::factory::new(ExclusiveProfiler::default());
-        let (rules, runner, program) = verify_pack!(
+        let _ = verify_pack!(
             worker,
             PackLanguage::Vale,
             ExpectationKind::RuleLine,
             46,
-            139
+            139,
+            |rules, program| {
+                let sample = concat!(
+                    "# Heading ending with period.\n\n",
+                    "We will not meet at 9am, e.g. tomorrow...\n\n",
+                    "![image of a diagram](diagram.png)\n\n",
+                    "See [click here](https://example.com) for 10MB logs.\n\n",
+                    "```\nWe will not meet at 9am, e.g. tomorrow...\n```\n",
+                );
+                let hits = run_smoke_with_program(&program, "sample.md", sample.as_bytes());
+                assert!(
+                    hits.len() >= 8,
+                    "expected >=8 multi-rule findings across {} fused Vale rules, got {}",
+                    rules.len(),
+                    hits.len()
+                );
+                for hit in &hits {
+                    let start = match hit.span {
+                        Span::Range(ByteSpan { start, .. }) => start.0,
+                        Span::File => 0,
+                    };
+                    let line = line_of_offset(sample, start);
+                    assert!(
+                        line < 9,
+                        "prose rules must not report hits inside fenced code block (got line {line})"
+                    );
+                }
+            }
         );
-        let sample = concat!(
-            "# Heading ending with period.\n\n",
-            "We will not meet at 9am, e.g. tomorrow...\n\n",
-            "![image of a diagram](diagram.png)\n\n",
-            "See [click here](https://example.com) for 10MB logs.\n\n",
-            "```\nWe will not meet at 9am, e.g. tomorrow...\n```\n",
-        );
-        let hits = run_smoke_with_runner(&runner, program, "sample.md", sample.as_bytes());
-        assert!(
-            hits.len() >= 8,
-            "expected >=8 multi-rule findings across {} fused Vale rules, got {}",
-            rules.len(),
-            hits.len()
-        );
-        for hit in &hits {
-            let line = line_of_offset(sample, hit.start.0);
-            assert!(
-                line < 9,
-                "prose rules must not report hits inside fenced code block (got line {line})"
-            );
-        }
     }
 
     #[test]
     fn yamllint_pack_cases() {
         let worker = ryo_yaml::factory::new(ExclusiveProfiler::default());
-        let (_rules, runner, program) = verify_pack!(
+        let _ = verify_pack!(
             worker,
             PackLanguage::Yaml,
             ExpectationKind::RuleSpan,
             21,
-            52
+            52,
+            |_rules, program| {
+                let hits = run_smoke_with_program(&program, "sample.yaml", b"a: 1\na: 2\n");
+                assert!(!hits.is_empty(), "yamllint must detect duplicate keys");
+            }
         );
-        let hits = run_smoke_with_runner(&runner, program, "sample.yaml", b"a: 1\na: 2\n");
-        assert!(!hits.is_empty(), "yamllint must detect duplicate keys");
     }
 
     #[test]
     fn yaml_vacuum_pack_cases() {
         let worker = ryo_yaml::factory::new(ExclusiveProfiler::default());
-        let (_rules, runner, program) = verify_pack!(
+        let _ = verify_pack!(
             worker,
             PackLanguage::YamlVacuum,
             ExpectationKind::RuleSpan,
             55,
-            163
+            163,
+            |_rules, program| {
+                let sample =
+                    b"openapi: '3.0.3'\ninfo:\n  title: Demo\n  version: '1.0'\npaths: {}\n";
+                let hits = run_smoke_with_program(&program, "openapi.yaml", sample);
+                assert!(!hits.is_empty(), "yaml-vacuum must flag incomplete OpenAPI");
+            }
         );
-        let sample = b"openapi: '3.0.3'\ninfo:\n  title: Demo\n  version: '1.0'\npaths: {}\n";
-        let hits = run_smoke_with_runner(&runner, program, "openapi.yaml", sample);
-        assert!(!hits.is_empty(), "yaml-vacuum must flag incomplete OpenAPI");
     }
 
     #[test]
     fn eslint_json_pack_cases() {
         let worker = ryo_json::factory::new(ExclusiveProfiler::default());
-        let (_rules, runner, program) =
-            verify_pack!(worker, PackLanguage::Json, ExpectationKind::RuleSpan, 5, 20);
-        let hits = run_smoke_with_runner(&runner, program, "sample.json", br#"{"a": 1, "a": 2}"#);
-        assert!(!hits.is_empty(), "eslint-json must detect duplicate keys");
+        let _ = verify_pack!(
+            worker,
+            PackLanguage::Json,
+            ExpectationKind::RuleSpan,
+            5,
+            20,
+            |_rules, program| {
+                let hits = run_smoke_with_program(&program, "sample.json", br#"{"a": 1, "a": 2}"#);
+                assert!(!hits.is_empty(), "eslint-json must detect duplicate keys");
+            }
+        );
     }
 
     #[test]
     fn json_vacuum_pack_cases() {
         let worker = ryo_json::factory::new(ExclusiveProfiler::default());
-        let (_rules, runner, program) = verify_pack!(
+        let _ = verify_pack!(
             worker,
             PackLanguage::JsonVacuum,
             ExpectationKind::RuleSpan,
             43,
-            128
+            128,
+            |_rules, program| {
+                let sample = br#"{"openapi": "3.0.3", "info": {"title": "Demo", "version": "1.0"}, "paths": {}}"#;
+                let hits = run_smoke_with_program(&program, "openapi.json", sample);
+                assert!(!hits.is_empty(), "json-vacuum must flag incomplete OpenAPI");
+            }
         );
-        let sample =
-            br#"{"openapi": "3.0.3", "info": {"title": "Demo", "version": "1.0"}, "paths": {}}"#;
-        let hits = run_smoke_with_runner(&runner, program, "openapi.json", sample);
-        assert!(!hits.is_empty(), "json-vacuum must flag incomplete OpenAPI");
     }
 
     #[test]

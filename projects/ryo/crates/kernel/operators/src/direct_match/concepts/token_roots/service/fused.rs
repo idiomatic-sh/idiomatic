@@ -1,6 +1,6 @@
 //! Private zero-closure `FusedBucket` dispatch and line-number lookup helpers for `token_roots`.
 
-use super::super::interface::TokenRootHit;
+use super::super::interface::RootScanHit;
 use super::super::types::{
     AdmittedClauses, AdmittedTokenHit, BucketEvalTarget, BucketHitSink, BucketQuery, FlatEvalCtx,
     LazySliceByteClasses, NodeTokenEvalCtx, TokenSliceClasses,
@@ -213,7 +213,7 @@ impl NodeTokenEvalCtx<'_> {
         {
             return Ok(AdmittedTokenHit::Skip);
         }
-        Ok(AdmittedTokenHit::Hit(TokenRootHit {
+        Ok(AdmittedTokenHit::Hit(RootScanHit {
             cid,
             token: self.tok,
             field_index: self.token_index,
@@ -236,7 +236,7 @@ impl FlatEvalCtx<'_> {
         {
             return Ok(AdmittedTokenHit::Skip);
         }
-        Ok(AdmittedTokenHit::Hit(TokenRootHit {
+        Ok(AdmittedTokenHit::Hit(RootScanHit {
             cid,
             token: self.tok,
             field_index: Count(0),
@@ -274,7 +274,7 @@ impl<'a> BucketEvalTarget<'a> {
 }
 
 impl BucketHitSink<'_, '_> {
-    /// Evaluate `cid` and append a `TokenRootHit` when admitted.
+    /// Evaluate `cid` and append a `RootScanHit` when admitted.
     #[inline]
     fn emit_clause(&mut self, cid: ClauseId) -> Result<(), WalkError> {
         if let AdmittedTokenHit::Hit(hit) = self.target.evaluate_clause(cid)? {
@@ -461,7 +461,7 @@ pub(super) fn dispatch_bucket(
     bucket: &FusedBucket,
     target: BucketEvalTarget<'_>,
     query: BucketQuery<'_>,
-    out: &mut Vec<TokenRootHit>,
+    out: &mut Vec<RootScanHit>,
 ) -> Result<(), WalkError> {
     let src = target.tbytes();
     let mut sink = BucketHitSink { target, out };

@@ -1,2 +1,0 @@
-match u: "unary-op" { operand: i: "unary-op" where i.op = "name-token" } where u.op = "name-token";
-emit u suppress comments("SIM208") from "python/ruff/noqa-directives";

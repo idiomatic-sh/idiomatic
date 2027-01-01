@@ -6,4 +6,4 @@ ruleset = "default"
 description = "markdownlint v0.42.1 default ruleset for CommonMark and GFM Markdown documents"
 
 [query-modules]
-"markdown/markdownlint/directives" = "fragments/directives.ryoql"
+"markdown/markdownlint/directives.star" = "fragments/directives.star"

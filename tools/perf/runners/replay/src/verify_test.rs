@@ -1385,8 +1385,8 @@ summary: 10000 3000 2000 50 40 10 5
         }
     );
     assert_eq!(
-        callgrind_benchmark_name("idiomatic-sh-ryo-ryoql", "ryoql.pattern"),
-        "ryoql/pattern"
+        callgrind_benchmark_name("idiomatic-sh-ryo-plan", "plan.query_builder"),
+        "plan/query_builder"
     );
     assert_eq!(
         callgrind_benchmark_name(
@@ -1396,7 +1396,7 @@ summary: 10000 3000 2000 50 40 10 5
         "operators/direct_match.evaluator"
     );
     assert_eq!(
-        callgrind_benchmark_name("idiomatic-sh-ryo-query", "query"),
+        callgrind_benchmark_name("idiomatic-sh-ryo-engine", "query"),
         "query/query"
     );
     assert_eq!(
@@ -1409,19 +1409,12 @@ summary: 10000 3000 2000 50 40 10 5
 fn default_callgrind_cases_exist_in_workspace_replay_inventory() {
     let ryo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../projects/ryo");
     let pkg_dirs = BTreeMap::from([
-        (
-            "idiomatic-sh-ryo-ryoql",
-            ryo_root.join("crates/kernel/ryoql"),
-        ),
         ("idiomatic-sh-ryo-plan", ryo_root.join("crates/kernel/plan")),
         (
             "idiomatic-sh-ryo-operators",
             ryo_root.join("crates/kernel/operators"),
         ),
-        (
-            "idiomatic-sh-ryo-query",
-            ryo_root.join("crates/workflows/query"),
-        ),
+        ("idiomatic-sh-ryo-engine", ryo_root.join("crates/engine")),
     ]);
     let mut inventories = BTreeMap::new();
     for (pkg, dir) in pkg_dirs {

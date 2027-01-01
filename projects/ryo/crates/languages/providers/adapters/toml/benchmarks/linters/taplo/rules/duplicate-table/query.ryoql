@@ -1,5 +1,0 @@
-match t: table {
-    key: k: key,
-    after table by qualified_name
-};
-emit k;

@@ -292,7 +292,7 @@ pub(super) const KEY_RAW_OPEN: &str = "Raw(";
 /// Prefix for the Python `ruff_tree` provider behavioral identity digest.
 pub(super) const IDENTITY_PREFIX: &str = "python:ruff_tree:target=";
 
-/// Stable ASCII version tags for `PythonTargetVersion`.
+/// Stable ASCII version tags for `TargetVersion`.
 pub(super) const TAG_PY37: &str = "Py37";
 /// Stable ASCII tag for Python 3.8.
 pub(super) const TAG_PY38: &str = "Py38";

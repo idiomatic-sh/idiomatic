@@ -17,7 +17,7 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use crate::outbound::syntax_tree::types::BashSessionState;
-use crate::settings::{BashVersion, Settings};
+use crate::settings::{Settings, Version};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
@@ -142,7 +142,7 @@ where
 }
 
 fn parse_with_version(
-    version: BashVersion,
+    version: Version,
     src: &str,
 ) -> Result<(SyntaxAcceptance, SnapConsumer), WalkError> {
     let adapter = factory::new(
@@ -167,7 +167,7 @@ fn parse_with_version(
 }
 
 fn parse_latest(src: &str) -> NodeSnap {
-    let (status, consumer) = parse_with_version(BashVersion::Bash5, src)
+    let (status, consumer) = parse_with_version(Version::Bash5, src)
         .unwrap_or_else(|err| panic!("unexpected library error parsing {src:?}: {err:?}"));
     assert_eq!(
         status,
@@ -380,7 +380,7 @@ fn run_np08() -> Result<&'static str, WalkError> {
         kind(Node::Pipeline)
     );
 
-    let (mid_bang, _) = parse_with_version(BashVersion::Bash5, "false | ! true\n")?;
+    let (mid_bang, _) = parse_with_version(Version::Bash5, "false | ! true\n")?;
     assert_eq!(mid_bang, SyntaxAcceptance::Rejected);
     Ok("np08_ok")
 }
@@ -457,7 +457,7 @@ fn run_np11() -> Result<&'static str, WalkError> {
     assert_eq!(strings[0].tokens[0].kind, tok_kind(Token::DoubleQuote));
     assert_eq!(strings[0].tokens[1].kind, tok_kind(Token::DoubleQuote));
 
-    let (status, comment_only) = parse_with_version(BashVersion::Bash5, "# only comment\n")?;
+    let (status, comment_only) = parse_with_version(Version::Bash5, "# only comment\n")?;
     assert_eq!(status, SyntaxAcceptance::Accepted);
     let root = comment_only
         .root

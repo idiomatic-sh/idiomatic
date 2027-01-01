@@ -8,8 +8,8 @@ use ryo_plan::pattern_plan::types::{
     MatchElement, MatchExtent, MatchPlan, MatchProperty, MatchValue, SpanBound,
     StructuralFactValue, StructuralMatch, StructuralTest,
 };
-use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
+use ryo_relations::description::types::WordText;
+use ryo_relations::table::types::Count;
 
 pub(super) fn build_rejected_syntax_plans() -> [MatchPlan; 3] {
     let line_plan = MatchPlan {

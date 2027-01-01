@@ -1,0 +1,83 @@
+description = "A thin SDK handle holding an injected inbound use case."
+why = "The SDK composition root wires the workflow once. Each handle method passes only the checked request and returns the result to the caller."
+content = '''
+//! `{{ resource }} {{ part }}`.
+{% if scaffold | default(false) %}
+use crate::public::{{ resource }}::client::{ {{- part | pascal }}Client, {{ part | pascal }}Inputs, {{ part | pascal }}Request, {{ part | pascal }}Report, {{ part | pascal }}Error};
+compile_error!("TM: import the workflow's {{ part | pascal }}UseCase contract");
+{%- endif %}
+
+pub(super) struct {{ part | pascal }}EntryService<U: {{ part | pascal }}UseCase> {
+    workflow: U,
+    inputs: {{ part | pascal }}Inputs,
+}
+
+impl<U: {{ part | pascal }}UseCase> {{ part | pascal }}EntryService<U> {
+    pub(super) fn new(workflow: U, inputs: {{ part | pascal }}Inputs) -> Self {
+        Self { workflow, inputs }
+    }
+}
+{% if scaffold | default(false) %}
+impl<U: {{ part | pascal }}UseCase> {{ part | pascal }}Client for {{ part | pascal }}EntryService<U> {
+    fn {{ part }}(&self, request: {{ part | pascal }}Request) -> Result<{{ part | pascal }}Report, {{ part | pascal }}Error> {
+        let checked = compile_error!("TM: check the SDK request against self.inputs and map it to the workflow request");
+        let answer = self.workflow.{{ part }}(checked).map_err({{ part | pascal }}Error::from)?;
+        compile_error!("TM: convert the workflow answer to the SDK report")
+    }
+}
+{%- endif %}
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource, captured from the path of the entry's part; the directory's own name where the part has no resource." }
+part = { type = "identifier", from = "directory-name", description = "The entry's directory name." }
+
+[[scenarios]]
+id = 'example-entry'
+scenario = 'The entry implements its SDK contract using the supplied workflow.'
+given.file = 'src/internal/greeting/show/entry.rs'
+given.params = { resource = 'greeting', part = 'show' }
+given.files.'src/internal/greeting/show/entry.rs' = '''
+use crate::public::greeting::client::{ShowClient, ShowError, ShowReport, ShowRequest};
+
+pub(super) struct ShowEntryService<U> { workflow: U }
+impl<U: ShowUseCase> ShowEntryService<U> {
+    pub(super) fn new(workflow: U) -> Self { Self { workflow } }
+}
+impl<U: ShowUseCase> ShowClient for ShowEntryService<U> {
+    fn show(&self, request: ShowRequest) -> Result<ShowReport, ShowError> {
+        self.workflow.show(request)
+    }
+}
+'''
+
+[[scenarios]]
+id = 'two-step-client-and-program-entry'
+scenario = 'An entry may implement bare Client returning a local Program handle that implements the verb method.'
+given.file = 'src/internal/query/run/entry.rs'
+given.params = { resource = 'query', part = 'run' }
+given.files.'src/internal/query/run/entry.rs' = '''
+use crate::public::query::client::{Client, Program, RunError, RunReport, RunRequest};
+
+pub(super) struct RunEntryService<U> { workflow: U }
+impl<U: RunUseCase> RunEntryService<U> {
+    pub(super) fn new(workflow: U) -> Self { Self { workflow } }
+}
+struct ProgramHandle<'a, U>(&'a U);
+impl<U: RunUseCase> Client for RunEntryService<U> {
+    type Program<'a> = ProgramHandle<'a, U> where Self: 'a;
+    fn compile(&self) -> Result<Self::Program<'_>, RunError> { Ok(ProgramHandle(&self.workflow)) }
+}
+impl<U: RunUseCase> Program for ProgramHandle<'_, U> {
+    fn run(&self, request: RunRequest) -> Result<RunReport, RunError> { self.0.run(request) }
+}
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+given.file = 'src/internal/greeting/show/entry.rs'
+given.params = { resource = 'greeting', part = 'show' }
+then.findings = [
+  { rule = 'entry#count', path = '.' },
+]

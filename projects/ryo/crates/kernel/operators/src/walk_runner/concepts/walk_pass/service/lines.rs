@@ -12,8 +12,8 @@ use super::super::constants::{
 };
 use super::super::types::{
     AdmittedBitset, CachedSpatialSet, KindSpanCsr, LazyBytes, LexExecState, LexStackMark, LexStage,
-    MergedUnionId, SpanLen, SpanOffset, SpanRange, SpatialMask, SpatialSetCache, SpatialSpan,
-    TokenSpanMatch, WalkPassAsciiByte, WalkPassScratch,
+    MergedUnionId, PassScratch, SpanLen, SpanOffset, SpanRange, SpatialMask, SpatialSetCache,
+    SpatialSpan, TokenSpanMatch, WalkPassAsciiByte,
 };
 use super::local_helpers;
 use crate::direct_match::concepts::matched_hits::schema::HitHeader;
@@ -543,7 +543,7 @@ impl SpatialSetCache {
     }
 }
 
-impl WalkPassScratch {
+impl PassScratch {
     /// Clear and capacity-cap `line_starts` once per file.
     #[inline]
     pub(super) fn clear_line_starts(&mut self) {

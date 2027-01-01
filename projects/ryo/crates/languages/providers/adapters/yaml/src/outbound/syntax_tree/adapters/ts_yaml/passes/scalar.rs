@@ -3,16 +3,14 @@
 use super::super::constants::{EMPTY_BYTES, EMPTY_TEXT};
 use super::super::schemas;
 use super::super::types::{
-    ChildHit, EscapedCodePoint, FactMiss, FlagBits, HexDigits, IndentWidth, LineCount,
+    ChildHit, EscapedCodePoint, FactMiss, HexDigits, IndentWidth, LineCount, NodeFlagBits,
     ResolvedNode, ScalarText, SourceText, SpanError, YamlBytes, YamlChar, YamlNode, YamlSlice,
     YamlTextBuffer,
 };
 use core::str::Chars;
 use ryo_language::Flag;
-use ryo_parser::FlatNode;
-use ryo_parser_yaml::{
-    YamlBlockChomp, YamlBlockScalarInfo, YamlBlockStyle, YamlField, YamlNodeKind,
-};
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_yaml::{BlockChomp, BlockScalarInfo, BlockStyle, Field, NodeKind};
 
 /// Previous non-empty content line category while folding a YAML 1.2 `>` block scalar.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -88,7 +86,7 @@ struct BlockWriter<'a> {
     /// Stripped content indentation width in spaces.
     indent: IndentWidth,
     /// Block chomping policy (`Strip`, `Clip`, `Keep`).
-    chomp: YamlBlockChomp,
+    chomp: BlockChomp,
     /// Pending consecutive empty lines since the last content line.
     pending_empty: LineCount,
 }
@@ -161,13 +159,13 @@ impl BlockWriter<'_> {
     /// Emit trailing newlines according to `self.chomp` and `self.pending_empty`.
     fn finish_chomp(&mut self) {
         match self.chomp {
-            YamlBlockChomp::Strip => {}
-            YamlBlockChomp::Clip => {
+            BlockChomp::Strip => {}
+            BlockChomp::Clip => {
                 if !self.out.0.is_empty() {
                     self.out.0.push('\n');
                 }
             }
-            YamlBlockChomp::Keep => {
+            BlockChomp::Keep => {
                 if self.out.0.is_empty() {
                     self.push_newlines(LineCount(self.pending_empty.0.saturating_sub(1_usize)));
                 } else {
@@ -279,7 +277,7 @@ pub(super) fn scalar_slice<'a>(decoded: &'a ScalarText<'a>) -> YamlSlice<'a> {
 /// Unwrap transparent YAML `block-node`, `flow-node`, and `plain-scalar` wrappers.
 #[inline]
 pub(super) fn unwrap_value_node(
-    nodes: &[FlatNode<YamlNodeKind, YamlField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     mut node: YamlNode,
 ) -> Result<ResolvedNode, FactMiss> {
     let Some(&first) = nodes.get(schemas::u32_to_usize(node.0)) else {
@@ -288,7 +286,7 @@ pub(super) fn unwrap_value_node(
     let mut flat = first;
     while matches!(
         flat.kind(),
-        YamlNodeKind::BlockValue | YamlNodeKind::FlowValue | YamlNodeKind::PlainScalar
+        NodeKind::BlockValue | NodeKind::FlowValue | NodeKind::PlainScalar
     ) {
         let ChildHit::Found {
             node: child_node, ..
@@ -308,9 +306,9 @@ pub(super) fn unwrap_value_node(
 /// Borrow or decode a YAML scalar node (including through `block-node` / `flow-node` / `plain-scalar` wrappers).
 #[inline]
 pub(super) fn decode_scalar<'a>(
-    nodes: &[FlatNode<YamlNodeKind, YamlField>],
-    node_flag_bits: FlagBits<'_>,
-    block_scalars: &[YamlBlockScalarInfo],
+    nodes: &[FlatNode<NodeKind, Field>],
+    node_flag_bits: NodeFlagBits<'_>,
+    block_scalars: &[BlockScalarInfo],
     mut node: YamlNode,
     source: SourceText<'a>,
 ) -> Result<ScalarText<'a>, FactMiss> {
@@ -318,10 +316,7 @@ pub(super) fn decode_scalar<'a>(
         return Err(FactMiss::Invariant);
     };
     let mut flat = first;
-    while matches!(
-        flat.kind(),
-        YamlNodeKind::BlockValue | YamlNodeKind::FlowValue
-    ) {
+    while matches!(flat.kind(), NodeKind::BlockValue | NodeKind::FlowValue) {
         let ChildHit::Found {
             node: child_node, ..
         } = schemas::first_value_child(nodes, node)
@@ -336,19 +331,16 @@ pub(super) fn decode_scalar<'a>(
     }
     if matches!(
         flat.kind(),
-        YamlNodeKind::BooleanScalar
-            | YamlNodeKind::NullScalar
-            | YamlNodeKind::IntegerScalar
-            | YamlNodeKind::FloatScalar
+        NodeKind::BooleanScalar
+            | NodeKind::NullScalar
+            | NodeKind::IntegerScalar
+            | NodeKind::FloatScalar
     ) {
         let raw = schemas::flat_text(flat, source)
             .map_err(|SpanError::OutOfBounds| FactMiss::Invariant)?;
         return Ok(ScalarText::Borrowed(trim_ascii_yaml_ws_str(raw)));
     }
-    if matches!(
-        flat.kind(),
-        YamlNodeKind::PlainScalar | YamlNodeKind::StringScalar
-    ) {
+    if matches!(flat.kind(), NodeKind::PlainScalar | NodeKind::StringScalar) {
         let raw = schemas::flat_text(flat, source)
             .map_err(|SpanError::OutOfBounds| FactMiss::Invariant)?;
         let trimmed = trim_ascii_yaml_ws_str(raw);
@@ -358,7 +350,7 @@ pub(super) fn decode_scalar<'a>(
             Ok(ScalarText::Borrowed(trimmed))
         };
     }
-    if flat.kind() == YamlNodeKind::DoubleQuoteScalar {
+    if flat.kind() == NodeKind::DoubleQuoteScalar {
         let raw = schemas::flat_text(flat, source)
             .map_err(|SpanError::OutOfBounds| FactMiss::Invariant)?;
         let body = raw
@@ -372,7 +364,7 @@ pub(super) fn decode_scalar<'a>(
             Ok(ScalarText::Borrowed(YamlSlice(body)))
         };
     }
-    if flat.kind() == YamlNodeKind::SingleQuoteScalar {
+    if flat.kind() == NodeKind::SingleQuoteScalar {
         let raw = schemas::flat_text(flat, source)
             .map_err(|SpanError::OutOfBounds| FactMiss::Invariant)?;
         let body = raw
@@ -386,7 +378,7 @@ pub(super) fn decode_scalar<'a>(
             Ok(ScalarText::Borrowed(YamlSlice(body)))
         };
     }
-    if flat.kind() == YamlNodeKind::BlockScalar {
+    if flat.kind() == NodeKind::BlockScalar {
         return decode_block_scalar(node, flat, source, block_scalars).map(ScalarText::Owned);
     }
     Err(FactMiss::Inapplicable)
@@ -529,9 +521,9 @@ fn strip_block_line(raw_line: YamlSlice<'_>, indent: IndentWidth) -> YamlSlice<'
 /// Decode a YAML 1.2 literal (`|`) or folded (`>`) block scalar directly into `out`.
 pub(super) fn decode_block_scalar_into(
     node: YamlNode,
-    flat: FlatNode<YamlNodeKind, YamlField>,
+    flat: FlatNode<NodeKind, Field>,
     source: SourceText<'_>,
-    block_scalars: &[YamlBlockScalarInfo],
+    block_scalars: &[BlockScalarInfo],
     out: &mut YamlTextBuffer,
 ) -> Result<(), FactMiss> {
     let Ok(pos) = block_scalars.binary_search_by_key(&node.0, |entry| u32::from(entry.node_index))
@@ -558,8 +550,8 @@ pub(super) fn decode_block_scalar_into(
         pending_empty: LineCount(0_usize),
     };
     match info.style {
-        YamlBlockStyle::Literal => writer.write_literal_lines(YamlSlice(rest)),
-        YamlBlockStyle::Folded => writer.write_folded_lines(YamlSlice(rest)),
+        BlockStyle::Literal => writer.write_literal_lines(YamlSlice(rest)),
+        BlockStyle::Folded => writer.write_folded_lines(YamlSlice(rest)),
     }
     writer.finish_chomp();
     Ok(())
@@ -568,9 +560,9 @@ pub(super) fn decode_block_scalar_into(
 /// Decode a YAML 1.2 literal (`|`) or folded (`>`) block scalar into a newly allocated buffer.
 pub(super) fn decode_block_scalar(
     node: YamlNode,
-    flat: FlatNode<YamlNodeKind, YamlField>,
+    flat: FlatNode<NodeKind, Field>,
     source: SourceText<'_>,
-    block_scalars: &[YamlBlockScalarInfo],
+    block_scalars: &[BlockScalarInfo],
 ) -> Result<YamlTextBuffer, FactMiss> {
     let mut out = YamlTextBuffer(String::new());
     decode_block_scalar_into(node, flat, source, block_scalars, &mut out)?;

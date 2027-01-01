@@ -19,7 +19,7 @@ use crate::direct_match::concepts::vm_ops::schema::{
     DescLowerBound, DescUpperBound, OpCheckData, RegexCheckData, SourceCheckData, VmOp,
 };
 use crate::direct_match::errors::DirectCompileError;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_language::{Count, Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, MatchElement, MatchProperty, Navigation, Seal,
@@ -165,7 +165,7 @@ fn build_cache_graph(target: &CompiledShape) -> CacheGraph<'_> {
     let mut graph = CacheGraph {
         nodes: Vec::with_capacity(8),
         edges: Vec::with_capacity(8),
-        inner: FxHashSet::default(),
+        inner: FxHashSet::with_hasher(FxBuildHasher),
         owner_edges: Vec::with_capacity(4),
     };
     let root_slot = direct_bound_slot(target);
@@ -214,7 +214,7 @@ pub(super) fn propagate_sibling_binding(graph: &mut CacheGraph<'_>, sibling: Cou
 /// Computes the monotone fixed-point closure of skipped nodes and skipped producer slots.
 fn compute_skipped_closure(graph: &CacheGraph<'_>) -> SkipClosure {
     let mut skipped_nodes = vec![Flag::Lowered; graph.nodes.len()];
-    let mut skipped_slots: FxHashSet<Count> = FxHashSet::default();
+    let mut skipped_slots: FxHashSet<Count> = FxHashSet::with_hasher(FxBuildHasher);
     let mut skip_queue: Vec<GraphNodeIdx> = graph
         .edges
         .iter()
@@ -723,20 +723,31 @@ pub(super) fn emit_fact_and_join_checks(
     reg: VmReg,
 ) -> Result<CompiledShape, DirectCompileError> {
     let reg_u8 = reg.0;
-    let mut pending_facts: Vec<IndexedFactTest> = mem::take(&mut shape.fact_tests)
-        .into_iter()
-        .enumerate()
-        .map(|(orig_idx, test)| IndexedFactTest {
-            orig_idx: Count(orig_idx),
-            test,
-        })
-        .collect();
-    pending_facts.sort_unstable_by_key(|item| (fact_cost_rank(item.test.property), item.orig_idx));
-    for item in pending_facts {
-        builder.ops.push(VmOp::CheckFact {
-            reg: reg_u8,
-            test: Box::new(item.test),
-        });
+    let raw_facts = mem::take(&mut shape.fact_tests);
+    if raw_facts.len() <= 1 {
+        for test in raw_facts {
+            builder.ops.push(VmOp::CheckFact {
+                reg: reg_u8,
+                test: Box::new(test),
+            });
+        }
+    } else {
+        let mut pending_facts: Vec<IndexedFactTest> = raw_facts
+            .into_iter()
+            .enumerate()
+            .map(|(orig_idx, test)| IndexedFactTest {
+                orig_idx: Count(orig_idx),
+                test,
+            })
+            .collect();
+        pending_facts
+            .sort_unstable_by_key(|item| (fact_cost_rank(item.test.property), item.orig_idx));
+        for item in pending_facts {
+            builder.ops.push(VmOp::CheckFact {
+                reg: reg_u8,
+                test: Box::new(item.test),
+            });
+        }
     }
     for group in mem::take(&mut shape.fact_or_tests) {
         builder.ops.push(VmOp::CheckFactOr {

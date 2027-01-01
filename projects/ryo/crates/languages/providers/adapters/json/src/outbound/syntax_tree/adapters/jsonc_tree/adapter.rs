@@ -34,8 +34,8 @@ use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, SyntaxAcceptance,
     SyntaxProperty,
 };
-use ryo_parser::{FlatNode, ParserSource};
-use ryo_parser_json::{JsonField, JsonNodeKind, JsonParserStorage};
+use ryo_parser::tree::types::{FlatNode, ParserSource};
+use ryo_parser_json::{Field, NodeKind, Storage};
 
 /// Internal view-binding contract mapping `JsonTreeSessionService` to its borrowed `SyntaxTreeServicePort`.
 trait SyntaxTreeViewServicePort<'a> {
@@ -74,7 +74,7 @@ impl<I: Instruments> SyntaxTreeOutboundPort for SyntaxTreeJsoncTreeAdapter<I> {
     fn storage(&self) -> Self::Storage {
         self.instruments
             .measure(JsonPoint::Storage.into(), || JsonTreeStorage {
-                parser: JsonParserStorage::empty(),
+                parser: Storage::empty(),
             })
     }
 
@@ -171,7 +171,7 @@ where
         let mut local_storage = core::mem::replace(
             &mut *self.storage,
             JsonTreeStorage {
-                parser: JsonParserStorage::empty(),
+                parser: Storage::empty(),
             },
         );
         let walk_result = match dialect {
@@ -239,7 +239,7 @@ where
 /// Read-only zero-copy `SyntaxTreeServicePort` view over one flat preorder JSON AST slice.
 pub(super) struct JsonTreeService<'ast, I> {
     /// Borrowed flat preorder AST nodes for this file.
-    nodes: &'ast [FlatNode<JsonNodeKind, JsonField>],
+    nodes: &'ast [FlatNode<NodeKind, Field>],
     /// Borrowed UTF-8 source text (after optional BOM).
     source: SourceText<'ast>,
     /// Optional leading BOM byte shift.
@@ -402,7 +402,7 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeService<'_, I> {
             facts::flat_node_facts(flat, self.bom, self.source_len)
         } else {
             NodeFacts {
-                kind: schemas::flat_kind_bits(JsonNodeKind::JsonText),
+                kind: schemas::flat_kind_bits(NodeKind::JsonText),
                 field: FieldCode::NO_FIELD,
                 tag: OperatorTag::Absent,
                 span: ByteSpan {
@@ -609,7 +609,7 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeService<'_, I> {
         if let Some(flat) = self.nodes.get(schemas::u32_to_usize(node.0)) {
             schemas::flat_kind_bits(flat.kind())
         } else {
-            schemas::flat_kind_bits(JsonNodeKind::JsonText)
+            schemas::flat_kind_bits(NodeKind::JsonText)
         }
     }
 

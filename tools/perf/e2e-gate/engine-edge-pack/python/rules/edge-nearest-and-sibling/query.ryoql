@@ -1,7 +1,0 @@
-match r: "return" {
-    nearest outside("class-def") "function-def",
-    prior prev: if {
-        test: compare
-    }
-};
-emit r;

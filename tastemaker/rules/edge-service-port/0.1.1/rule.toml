@@ -1,0 +1,197 @@
+description = "A command or SDK entry implements the contract from its own interface and provides the operation method."
+why = "An operation may call an imported workflow through a use case. Its own contract belongs to the adjacent interface. A different contract imported under the same name would sever the link between the component and its caller. For an SDK entry, the operation implements either `Client` or `<Verb>Client` unconditionally on `<Verb>EntryService`, and implements `fn <verb>` on either that client impl or a returned consumer handle impl in `entry.rs`. Resolve the implemented trait to a direct, unconditional import from the owning module."
+query = '''
+let cmd-impls = select id, file, span, name from "defines" where kind = "implementation" and glob_any(name, "*CommandServicePort for *CommandService");
+let cmd-roles = capture(from=cmd-impls, path="name", pattern="{port} for {service}", captures=["port","service"]);
+let cmd-owners = select id, file, span, port from cmd-roles where port = concat(service, "Port");
+let sdk-impls = select id, file, span, name from "defines" where kind = "implementation" and glob_any(name, "*Client for *EntryService");
+let sdk-roles = capture(from=sdk-impls, path="name", pattern="{port} for {service}", captures=["port","service"]);
+let sdk-stems = replace(from=sdk-roles, text="port", pattern="Client$", replacement="", output="port_stem");
+let sdk-both = replace(from=sdk-stems, text="service", pattern="EntryService$", replacement="", output="service_stem");
+let sdk-owners = select id, file, span, port from sdk-both where port_stem = service_stem or port = "Client";
+let owners = union(left=cmd-owners, right=sdk-owners);
+let roots = select id, file, span from "syntax-tree" where kind = "source-file";
+let top = select r.child as id from roots as l join "syntax-child" as r on l.id = r.parent;
+let gated = select declaration as id from "decorates" where target = "cfg" or (target = "cfg_attr" and matches(arguments,"\bcfg\s*\("));
+let active = antijoin(left=top, right=gated, left-on=["id"], right-on=["id"]);
+let uses = select l.id as id from active as l join "syntax-tree" as r on l.id = r.id where r.kind = "use";
+let cmd-imports = select occurrence as id, binding from "static-import" where target = concat("super::interface::",binding);
+let cmd-direct = axis(from=uses, relation="syntax-child", direction=descendant, domain=cmd-imports);
+let active-cmd-owners = select l.id as id, l.port as port from cmd-owners as l join active as r on l.id = r.id;
+let cmd-paths = select l.id as id, l.port as port, r.child as ty from active-cmd-owners as l join "syntax-child" as r on l.id = r.parent;
+let cmd-bindings = select l.id as id, r.definition as binding from cmd-paths as l join "resolves" as r on l.ty = r.occurrence and l.port = r.name;
+let cmd-bound = select l.id as id from cmd-bindings as l join cmd-direct as r on l.binding = r.related;
+
+let sdk-owner-parts = capture(from=sdk-owners, path="file", pattern="{*prefix}/internal/{resource}/{part}/entry.rs", captures=["prefix","resource","part"]);
+let active-sdk-owners = select l.id as id, l.port as port, l.resource as resource from sdk-owner-parts as l join active as r on l.id = r.id;
+let all-imports = select occurrence as id, binding, target from "static-import";
+let all-direct = axis(from=uses, relation="syntax-child", direction=descendant, domain=all-imports);
+let sdk-direct-imports = select r.id as id, r.binding as binding, r.target as target from all-direct as l join all-imports as r on l.related = r.id;
+let sdk-paths = select l.id as id, l.port as port, l.resource as resource, r.child as ty from active-sdk-owners as l join "syntax-child" as r on l.id = r.parent;
+let sdk-bindings = select l.id as id, l.resource as resource, r.definition as binding from sdk-paths as l join "resolves" as r on l.ty = r.occurrence and l.port = r.name;
+let sdk-bound = select l.id as id from sdk-bindings as l join sdk-direct-imports as r on l.binding = r.id where r.target = concat("crate::public::", l.resource, "::client::", r.binding);
+
+let bound = union(left=cmd-bound, right=sdk-bound);
+let unbound = antijoin(left=owners, right=bound, left-on=["id"], right-on=["id"]);
+
+let sdk-files = capture(from=roots, path="file", pattern="{*prefix}/internal/{resource}/{part}/entry.rs", captures=["prefix","resource","part"]);
+let sdk-owner-files = select file from sdk-owners;
+let sdk-missing-files = antijoin(left=sdk-files, right=sdk-owner-files, left-on=["file"], right-on=["file"]);
+let sdk-missing-proj = select file, span, concat(pascal(part), "Client") as port from sdk-missing-files;
+
+let nodes = select id, kind, file from "syntax-tree" where text = "";
+let for-kws = select id from "syntax-tree" where kind = "for-kw";
+let trait-impls = select l.parent as id from "syntax-child" as l join for-kws as r on l.child = r.id;
+let active-trait-impls = select l.id as id from trait-impls as l join active as r on l.id = r.id;
+let assoc-lists = select l.id as impl, r.child as list from active-trait-impls as l join "syntax-child" as r on l.id = r.parent;
+let list-nodes = select l.impl as impl, r.id as list from assoc-lists as l join nodes as r on l.list = r.id where r.kind = "assoc-item-list";
+let trait-fns = select r.child as id from list-nodes as l join "syntax-child" as r on l.list = r.parent;
+let live-trait-fns = antijoin(left=trait-fns, right=gated, left-on=["id"], right-on=["id"]);
+let trait-fn-names = select r.file as file, r.name as name from live-trait-fns as l join "function" as r on l.id = r.id;
+let sdk-verb-implemented = select l.file as file from sdk-files as l join trait-fn-names as r on l.file = r.file and l.part = r.name;
+let bound-sdk-owners = select l.file as file, l.span as span, l.port as port from sdk-owners as l join bound as r on l.id = r.id;
+let missing-verb = antijoin(left=bound-sdk-owners, right=sdk-verb-implemented, left-on=["file"], right-on=["file"]);
+
+let unbound-rows = project(from=unbound, columns=["file","span","port"]);
+let u1 = union(left=unbound-rows, right=sdk-missing-proj);
+let findings = union(left=u1, right=missing-verb);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "The implemented {port} does not resolve to the component's interface or omits its operation method."
+help = "Import super::interface::{port} (for CLI commands) or crate::public::<resource>::client::{port} (for SDK entries) at module scope, implement it unconditionally on the private service, and implement the verb method on that client or its returned consumer handle."
+
+[given]
+include = ["src/**/command.rs", "src/**/entry.rs"]
+
+[[scenarios]]
+id = "owned"
+scenario = "The contract comes from the local public client interface (Client or <Verb>Client, including two-step returned handles), while the injected workflow can come from another crate."
+given.files.'src/internal/maps/locate/entry.rs' = '''
+use coordinates::interface::LocateUseCase;
+use crate::public::maps::client::{LocateClient, LocateRequest};
+struct LocateEntryService<U> { workflow: U }
+impl<U: LocateUseCase> LocateClient for LocateEntryService<U> {
+    fn locate(&self, request: LocateRequest) { self.workflow.locate(request); }
+}
+'''
+given.files.'src/internal/query/run/entry.rs' = '''
+use engine::interface::RunUseCase;
+use crate::public::query::client::{Client, Program};
+struct RunEntryService<U> { workflow: U }
+struct ProgramHandle<'a, U>(&'a U);
+impl<U: RunUseCase> Client for RunEntryService<U> {
+    type Program<'a> = ProgramHandle<'a, U> where Self: 'a;
+    fn compile(&self) -> Self::Program<'_> { ProgramHandle(&self.workflow) }
+}
+impl<U: RunUseCase> Program for ProgramHandle<'_, U> {
+    fn run(&self) { self.0.run(); }
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "misdirected"
+scenario = "A same-named import from elsewhere, a wrong resource client, an alias and a local trait cannot stand in for the owning contract."
+given.files.'src/resources/maps/show/command.rs' = '''
+use another::interface::ShowCommandServicePort;
+impl ShowCommandServicePort for ShowCommandService {}
+'''
+given.files.'src/internal/maps/locate/entry.rs' = '''
+use crate::public::maps::client::OtherClient as LocateClient;
+impl LocateClient for LocateEntryService { fn locate(&self) {} }
+'''
+given.files.'src/internal/maps/route/entry.rs' = '''
+trait RouteClient {}
+impl RouteClient for RouteEntryService { fn route(&self) {} }
+'''
+given.files.'src/internal/maps/plan/entry.rs' = '''
+use crate::public::other::client::Client;
+impl Client for PlanEntryService { fn plan(&self) {} }
+'''
+then.findings = [
+  { path = "src/resources/maps/show/command.rs", line = 2 },
+  { path = "src/internal/maps/locate/entry.rs", line = 2 },
+  { path = "src/internal/maps/route/entry.rs", line = 2 },
+  { path = "src/internal/maps/plan/entry.rs", line = 2 },
+]
+
+[[scenarios]]
+id = "unavailable"
+scenario = "A nested or gated import cannot prove an unconditional implementation."
+given.files.'src/resources/maps/show/command.rs' = '''
+mod helper { use super::interface::ShowCommandServicePort; }
+impl ShowCommandServicePort for ShowCommandService {}
+'''
+given.files.'src/internal/maps/locate/entry.rs' = '''
+#[cfg(test)] use crate::public::maps::client::LocateClient;
+impl LocateClient for LocateEntryService { fn locate(&self) {} }
+'''
+then.findings = [
+  { path = "src/resources/maps/show/command.rs", line = 2 },
+  { path = "src/internal/maps/locate/entry.rs", line = 2 },
+]
+
+[[scenarios]]
+id = "generic-misdirection"
+scenario = "A generic service must implement its own contract even when the injected workflow comes from another crate."
+given.files.'src/resources/maps/show/command.rs' = '''
+use other::interface::ShowCommandServicePort;
+impl<U: ShowUseCase> ShowCommandServicePort for ShowCommandService<U> {}
+'''
+given.files.'src/internal/maps/locate/entry.rs' = '''
+use crate::public::maps::client::OtherClient as LocateClient;
+impl<U> LocateClient for LocateEntryService<U> { fn locate(&self) {} }
+'''
+then.findings = [
+  { path = "src/resources/maps/show/command.rs", line = 2 },
+  { path = "src/internal/maps/locate/entry.rs", line = 2 },
+]
+
+[[scenarios]]
+id = "gated-implementation"
+scenario = "An unconditional import does not make a gated implementation available."
+given.files.'src/resources/maps/show/command.rs' = '''
+use super::interface::ShowCommandServicePort;
+#[cfg(test)]
+impl<U> ShowCommandServicePort for ShowCommandService<U> {}
+'''
+given.files.'src/internal/maps/locate/entry.rs' = '''
+use crate::public::maps::client::LocateClient;
+#[cfg_attr(feature="limited",cfg(test))]
+impl<U> LocateClient for LocateEntryService<U> { fn locate(&self) {} }
+'''
+given.files.'src/internal/maps/route/entry.rs' = '''
+use crate::public::maps::client::RouteClient;
+#[cfg(test)] mod internal {
+    impl<U> RouteClient for RouteEntryService<U> { fn route(&self) {} }
+}
+'''
+then.findings = [
+  { path = "src/resources/maps/show/command.rs", line = 3 },
+  { path = "src/internal/maps/locate/entry.rs", line = 3 },
+  { path = "src/internal/maps/route/entry.rs", line = 3 },
+]
+
+[[scenarios]]
+id = "missing-client-or-verb-method"
+scenario = "An SDK entry must implement Client or <Verb>Client and provide the verb method on the client or its returned handle."
+given.files.'src/internal/maps/locate/entry.rs' = '''
+use crate::public::maps::client::LocateClient;
+struct LocateEntryService;
+impl LocateClient for LocateEntryService {
+    fn another(&self) {}
+}
+'''
+given.files.'src/internal/maps/route/entry.rs' = '''
+struct RouteEntryService;
+impl ForeignPort for RouteEntryService {
+    fn route(&self) {}
+}
+'''
+then.findings = [
+  { path = "src/internal/maps/locate/entry.rs", line = 3 },
+  { path = "src/internal/maps/route/entry.rs", line = 1 },
+]

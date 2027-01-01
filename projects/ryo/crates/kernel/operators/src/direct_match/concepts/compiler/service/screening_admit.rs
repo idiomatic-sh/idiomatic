@@ -28,7 +28,7 @@ use crate::direct_match::concepts::vm_ir::schema::{
 use crate::direct_match::concepts::vm_trie::schema::ClauseSet;
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::CompiledClause;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SEMANTIC_SUMMARY_EMPTY};
 use ryo_language::{Count, Flag};
 use ryo_plan::pattern_plan::types::{LineSpatialFilter, MatchExtent};
@@ -112,7 +112,7 @@ fn new_partition_state(rule_count: Count, clause_count: Count) -> ClausePartitio
         any_unscreened: Flag::Lowered,
         screened_clauses: Vec::with_capacity(clause_count.0),
         descend_masks: Vec::with_capacity(clause_count.0),
-        descend_index: FxHashMap::default(),
+        descend_index: FxHashMap::with_hasher(FxBuildHasher),
         emit_screened_meta: Vec::with_capacity(clause_count.0),
         exclude_screened_meta: Vec::with_capacity(clause_count.0),
         flat_lit_clauses: Vec::with_capacity(clause_count.0),
@@ -577,7 +577,10 @@ pub(super) fn build_admit_tables(
         record_file_guard_group(inputs.clauses, cid, clause, &mut state);
         let is_exclude = if matches!(
             clause.extent,
-            MatchExtent::Exclude(_) | MatchExtent::ExcludeSpan(_)
+            MatchExtent::Exclude(_)
+                | MatchExtent::ExcludeSpan(_)
+                | MatchExtent::ExcludeLine
+                | MatchExtent::ExcludeBounds(..)
         ) {
             Flag::Raised
         } else {

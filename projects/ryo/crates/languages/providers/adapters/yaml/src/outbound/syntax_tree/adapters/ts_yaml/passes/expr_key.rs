@@ -8,15 +8,15 @@ use super::super::constants::{
 use super::super::schemas;
 use super::super::types::{
     ByteLen, CanonicalMapEntry, CanonicalScratch, CanonicalStep, ChildHit, EntryIndex,
-    ExprKeyScratch, FactMiss, FlagBits, KeySpan, OptionalIdx, SeqPos, SourceText, SpanError,
+    ExprKeyScratch, FactMiss, KeySpan, NodeFlagBits, OptionalIdx, SeqPos, SourceText, SpanError,
     YamlBytePos, YamlNode, YamlSlice,
 };
 use super::{scalar, scalar_schema};
 use core::fmt::Write as _;
 use ryo_language::walk::concepts::syntax_stream::schema::{ExpressionKey, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::schema::FieldChild;
-use ryo_parser::FlatNode;
-use ryo_parser_yaml::{YamlBlockScalarInfo, YamlField, YamlNodeKind};
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_yaml::{BlockScalarInfo, Field, NodeKind};
 
 /// Clear all reusable expression-key scratch buffers and cap their retained capacities.
 pub(in super::super) fn clear_and_cap_scratch(scratch: &mut ExprKeyScratch) {
@@ -33,9 +33,9 @@ pub(in super::super) fn clear_and_cap_scratch(scratch: &mut ExprKeyScratch) {
 
 /// Write a position-independent canonical YAML expression key into reusable `scratch` and return its slice.
 pub(in super::super) fn write_expression_key<'s>(
-    nodes: &[FlatNode<YamlNodeKind, YamlField>],
-    node_flag_bits: FlagBits<'_>,
-    block_scalars: &[YamlBlockScalarInfo],
+    nodes: &[FlatNode<NodeKind, Field>],
+    node_flag_bits: NodeFlagBits<'_>,
+    block_scalars: &[BlockScalarInfo],
     node: YamlNode,
     source: SourceText<'_>,
     scratch: &'s mut ExprKeyScratch,
@@ -61,9 +61,9 @@ pub(in super::super) fn write_expression_key<'s>(
 
 /// Position-independent canonical YAML value key for `ExpressionKey` comparison.
 pub(in super::super) fn expression_key(
-    nodes: &[FlatNode<YamlNodeKind, YamlField>],
-    node_flag_bits: FlagBits<'_>,
-    block_scalars: &[YamlBlockScalarInfo],
+    nodes: &[FlatNode<NodeKind, Field>],
+    node_flag_bits: NodeFlagBits<'_>,
+    block_scalars: &[BlockScalarInfo],
     node: YamlNode,
     source: SourceText<'_>,
     scratch: &mut ExprKeyScratch,
@@ -78,11 +78,11 @@ pub(in super::super) fn expression_key(
 /// Cohesive iterative serializer writing a typed canonical YAML expression key.
 struct CanonicalWriter<'a, 'buf> {
     /// Flat preorder AST node slice.
-    nodes: &'a [FlatNode<YamlNodeKind, YamlField>],
+    nodes: &'a [FlatNode<NodeKind, Field>],
     /// Dense 1-bit-per-node auxiliary flag bitset for O(1) scalar decode gating.
-    node_flag_bits: FlagBits<'a>,
+    node_flag_bits: NodeFlagBits<'a>,
     /// Precomputed block-scalar side table.
-    block_scalars: &'a [YamlBlockScalarInfo],
+    block_scalars: &'a [BlockScalarInfo],
     /// UTF-8 YAML source text.
     source: SourceText<'a>,
     /// Reusable output, entry-range, and reorder scratch buffers.
@@ -98,13 +98,13 @@ impl CanonicalWriter<'_, '_> {
     fn emit_scalar_or_alias(
         &mut self,
         node: YamlNode,
-        flat: FlatNode<YamlNodeKind, YamlField>,
+        flat: FlatNode<NodeKind, Field>,
     ) -> Result<(), FactMiss> {
         match flat.kind() {
-            YamlNodeKind::DoubleQuoteScalar
-            | YamlNodeKind::SingleQuoteScalar
-            | YamlNodeKind::BlockScalar
-            | YamlNodeKind::StringScalar => {
+            NodeKind::DoubleQuoteScalar
+            | NodeKind::SingleQuoteScalar
+            | NodeKind::BlockScalar
+            | NodeKind::StringScalar => {
                 let decoded = scalar::decode_scalar(
                     self.nodes,
                     self.node_flag_bits,
@@ -115,7 +115,7 @@ impl CanonicalWriter<'_, '_> {
                 scalar_schema::write_quoted(self.scratch, scalar::scalar_slice(&decoded));
                 Ok(())
             }
-            YamlNodeKind::IntegerScalar => {
+            NodeKind::IntegerScalar => {
                 let raw = YamlSlice(
                     schemas::flat_text(flat, self.source)
                         .map_err(|SpanError::OutOfBounds| FactMiss::Invariant)?
@@ -136,7 +136,7 @@ impl CanonicalWriter<'_, '_> {
                 }
                 Ok(())
             }
-            YamlNodeKind::FloatScalar => {
+            NodeKind::FloatScalar => {
                 let raw = YamlSlice(
                     schemas::flat_text(flat, self.source)
                         .map_err(|SpanError::OutOfBounds| FactMiss::Invariant)?
@@ -147,7 +147,7 @@ impl CanonicalWriter<'_, '_> {
                 scalar_schema::push_ascii_lowercase(self.scratch, raw);
                 Ok(())
             }
-            YamlNodeKind::BooleanScalar => {
+            NodeKind::BooleanScalar => {
                 let raw = YamlSlice(
                     schemas::flat_text(flat, self.source)
                         .map_err(|SpanError::OutOfBounds| FactMiss::Invariant)?
@@ -164,42 +164,42 @@ impl CanonicalWriter<'_, '_> {
                 }
                 Ok(())
             }
-            YamlNodeKind::NullScalar => {
+            NodeKind::NullScalar => {
                 self.scratch.out.0.push_str(EXPR_NULL_LIT);
                 Ok(())
             }
-            YamlNodeKind::Alias => {
+            NodeKind::Alias => {
                 let raw = schemas::flat_text(flat, self.source)
                     .map_err(|SpanError::OutOfBounds| FactMiss::Invariant)?;
                 self.scratch.out.0.push('*');
                 self.scratch.out.0.push_str(raw.0.trim_start_matches('*'));
                 Ok(())
             }
-            YamlNodeKind::Stream
-            | YamlNodeKind::Document
-            | YamlNodeKind::BlockValue
-            | YamlNodeKind::FlowValue
-            | YamlNodeKind::BlockMapping
-            | YamlNodeKind::BlockMappingPair
-            | YamlNodeKind::BlockSequence
-            | YamlNodeKind::BlockSequenceItem
-            | YamlNodeKind::FlowMapping
-            | YamlNodeKind::FlowPair
-            | YamlNodeKind::FlowSequence
-            | YamlNodeKind::PlainScalar
-            | YamlNodeKind::EscapeSequence
-            | YamlNodeKind::AliasName
-            | YamlNodeKind::Anchor
-            | YamlNodeKind::AnchorName
-            | YamlNodeKind::Tag
-            | YamlNodeKind::YamlDirective
-            | YamlNodeKind::YamlVersion
-            | YamlNodeKind::TagDirective
-            | YamlNodeKind::TagHandle
-            | YamlNodeKind::TagPrefix
-            | YamlNodeKind::ReservedDirective
-            | YamlNodeKind::DirectiveName
-            | YamlNodeKind::DirectiveParameter => Err(FactMiss::Inapplicable),
+            NodeKind::Stream
+            | NodeKind::Document
+            | NodeKind::BlockValue
+            | NodeKind::FlowValue
+            | NodeKind::BlockMapping
+            | NodeKind::BlockMappingPair
+            | NodeKind::BlockSequence
+            | NodeKind::BlockSequenceItem
+            | NodeKind::FlowMapping
+            | NodeKind::FlowPair
+            | NodeKind::FlowSequence
+            | NodeKind::PlainScalar
+            | NodeKind::EscapeSequence
+            | NodeKind::AliasName
+            | NodeKind::Anchor
+            | NodeKind::AnchorName
+            | NodeKind::Tag
+            | NodeKind::YamlDirective
+            | NodeKind::YamlVersion
+            | NodeKind::TagDirective
+            | NodeKind::TagHandle
+            | NodeKind::TagPrefix
+            | NodeKind::ReservedDirective
+            | NodeKind::DirectiveName
+            | NodeKind::DirectiveParameter => Err(FactMiss::Inapplicable),
         }
     }
 
@@ -210,8 +210,8 @@ impl CanonicalWriter<'_, '_> {
         };
         let end = YamlNode(u32::from(flat.subtree_end()));
         match flat.kind() {
-            YamlNodeKind::BlockValue | YamlNodeKind::FlowValue => self.emit_wrapper(node),
-            YamlNodeKind::PlainScalar => match schemas::first_value_child(self.nodes, node) {
+            NodeKind::BlockValue | NodeKind::FlowValue => self.emit_wrapper(node),
+            NodeKind::PlainScalar => match schemas::first_value_child(self.nodes, node) {
                 ChildHit::Found {
                     node: child_node, ..
                 } => {
@@ -230,7 +230,7 @@ impl CanonicalWriter<'_, '_> {
                     Ok(())
                 }
             },
-            YamlNodeKind::BlockSequenceItem => {
+            NodeKind::BlockSequenceItem => {
                 let Some(first_child) = node.0.checked_add(1_u32) else {
                     return Err(FactMiss::Invariant);
                 };
@@ -241,16 +241,16 @@ impl CanonicalWriter<'_, '_> {
                 }
                 Ok(())
             }
-            YamlNodeKind::DoubleQuoteScalar
-            | YamlNodeKind::SingleQuoteScalar
-            | YamlNodeKind::BlockScalar
-            | YamlNodeKind::StringScalar
-            | YamlNodeKind::IntegerScalar
-            | YamlNodeKind::FloatScalar
-            | YamlNodeKind::BooleanScalar
-            | YamlNodeKind::NullScalar
-            | YamlNodeKind::Alias => self.emit_scalar_or_alias(node, flat),
-            YamlNodeKind::BlockSequence | YamlNodeKind::FlowSequence => {
+            NodeKind::DoubleQuoteScalar
+            | NodeKind::SingleQuoteScalar
+            | NodeKind::BlockScalar
+            | NodeKind::StringScalar
+            | NodeKind::IntegerScalar
+            | NodeKind::FloatScalar
+            | NodeKind::BooleanScalar
+            | NodeKind::NullScalar
+            | NodeKind::Alias => self.emit_scalar_or_alias(node, flat),
+            NodeKind::BlockSequence | NodeKind::FlowSequence => {
                 let Some(first_child) = node.0.checked_add(1_u32) else {
                     return Err(FactMiss::Invariant);
                 };
@@ -262,7 +262,7 @@ impl CanonicalWriter<'_, '_> {
                 });
                 Ok(())
             }
-            YamlNodeKind::BlockMapping | YamlNodeKind::FlowMapping => {
+            NodeKind::BlockMapping | NodeKind::FlowMapping => {
                 let Some(first_child) = node.0.checked_add(1_u32) else {
                     return Err(FactMiss::Invariant);
                 };
@@ -276,25 +276,25 @@ impl CanonicalWriter<'_, '_> {
                 });
                 Ok(())
             }
-            YamlNodeKind::BlockMappingPair | YamlNodeKind::FlowPair => {
+            NodeKind::BlockMappingPair | NodeKind::FlowPair => {
                 self.emit_standalone_pair(node);
                 Ok(())
             }
-            YamlNodeKind::Stream
-            | YamlNodeKind::Document
-            | YamlNodeKind::EscapeSequence
-            | YamlNodeKind::AliasName
-            | YamlNodeKind::Anchor
-            | YamlNodeKind::AnchorName
-            | YamlNodeKind::Tag
-            | YamlNodeKind::YamlDirective
-            | YamlNodeKind::YamlVersion
-            | YamlNodeKind::TagDirective
-            | YamlNodeKind::TagHandle
-            | YamlNodeKind::TagPrefix
-            | YamlNodeKind::ReservedDirective
-            | YamlNodeKind::DirectiveName
-            | YamlNodeKind::DirectiveParameter => Err(FactMiss::Inapplicable),
+            NodeKind::Stream
+            | NodeKind::Document
+            | NodeKind::EscapeSequence
+            | NodeKind::AliasName
+            | NodeKind::Anchor
+            | NodeKind::AnchorName
+            | NodeKind::Tag
+            | NodeKind::YamlDirective
+            | NodeKind::YamlVersion
+            | NodeKind::TagDirective
+            | NodeKind::TagHandle
+            | NodeKind::TagPrefix
+            | NodeKind::ReservedDirective
+            | NodeKind::DirectiveName
+            | NodeKind::DirectiveParameter => Err(FactMiss::Inapplicable),
         }
     }
 
@@ -303,7 +303,7 @@ impl CanonicalWriter<'_, '_> {
         self.scratch.out.0.push_str(EXPR_PAIR_OPEN);
         self.stack
             .push(CanonicalStep::Literal(YamlSlice(EXPR_CLOSE_PAREN)));
-        match schemas::pair_field_child(self.nodes, node, YamlField::Value) {
+        match schemas::pair_field_child(self.nodes, node, Field::Value) {
             FieldChild::Single(val_node) => self.stack.push(CanonicalStep::Node(val_node)),
             FieldChild::Absent | FieldChild::Multiple => {
                 self.stack
@@ -312,7 +312,7 @@ impl CanonicalWriter<'_, '_> {
         }
         self.stack
             .push(CanonicalStep::Literal(YamlSlice(EXPR_COLON)));
-        match schemas::pair_field_child(self.nodes, node, YamlField::Key) {
+        match schemas::pair_field_child(self.nodes, node, Field::Key) {
             FieldChild::Single(key_node) => self.stack.push(CanonicalStep::Node(key_node)),
             FieldChild::Absent | FieldChild::Multiple => {
                 self.stack
@@ -376,9 +376,9 @@ impl CanonicalWriter<'_, '_> {
         });
         if matches!(
             child_flat.kind(),
-            YamlNodeKind::BlockMappingPair | YamlNodeKind::FlowPair
+            NodeKind::BlockMappingPair | NodeKind::FlowPair
         ) {
-            match schemas::pair_field_child(self.nodes, child, YamlField::Value) {
+            match schemas::pair_field_child(self.nodes, child, Field::Value) {
                 FieldChild::Single(val_node) => {
                     self.stack.push(CanonicalStep::Node(val_node));
                 }
@@ -388,7 +388,7 @@ impl CanonicalWriter<'_, '_> {
                 }
             }
             self.stack.push(CanonicalStep::MarkKeyEnd { out_start });
-            match schemas::pair_field_child(self.nodes, child, YamlField::Key) {
+            match schemas::pair_field_child(self.nodes, child, Field::Key) {
                 FieldChild::Single(key_node) => {
                     self.stack.push(CanonicalStep::Node(key_node));
                 }

@@ -6,3 +6,6 @@ parser-configuration = "python-target=3.10"
 project-context-mode = "isolated"
 query-modules = { "python/ruff/type-match-at-check" = "fragments/type-match-at-check.ryoql", "python/ruff/suppress-matches" = "fragments/suppress-matches.ryoql", "python/ruff/noqa-line-map" = "fragments/noqa-line-map.ryoql", "python/ruff/noqa-locations" = "fragments/noqa-locations.ryoql", "python/ruff/noqa-codes" = "fragments/noqa-codes.ryoql", "python/ruff/noqa-blankets" = "fragments/noqa-blankets.ryoql", "python/ruff/noqa-ranges" = "fragments/noqa-ranges.ryoql", "python/ruff/noqa-heads" = "fragments/noqa-heads.ryoql", "python/ruff/calls" = "fragments/calls.ryoql" }
 rule-applicability = { "UP008" = "accepted-syntax" }
+
+[query-modules]
+"python/ruff/noqa-directives.star" = "fragments/noqa-directives.star"

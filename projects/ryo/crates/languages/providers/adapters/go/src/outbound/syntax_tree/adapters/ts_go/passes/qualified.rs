@@ -14,24 +14,21 @@ use core::cell::Cell;
 use core::cell::RefCell;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::{Flag, Offset};
-use ryo_parser::FlatNode;
-use ryo_parser_go::{GoField, GoNodeKind, GoOperator};
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_go::{Field, NodeKind, Operator};
 
 /// Extract `(pkg, member)` slices from a Go `selector_expression` or `qualified_type` node.
 #[inline]
 pub(in super::super) fn extract_parts<'a>(
-    nodes: &[FlatNode<GoNodeKind, GoField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     node: GoNode,
     source: SourceText<'a>,
 ) -> QualifiedParts<'a> {
     match go_scope::kind_of(nodes, node) {
-        NodeKindLookup::Known(GoNodeKind::SelectorExpression) => {
-            if let NodeSlot::Present(operand) =
-                schemas::child_by_field(nodes, node, GoField::Operand)
-                && go_scope::kind_of(nodes, operand)
-                    == NodeKindLookup::Known(GoNodeKind::Identifier)
-                && let NodeSlot::Present(field) =
-                    schemas::child_by_field(nodes, node, GoField::Field)
+        NodeKindLookup::Known(NodeKind::SelectorExpression) => {
+            if let NodeSlot::Present(operand) = schemas::child_by_field(nodes, node, Field::Operand)
+                && go_scope::kind_of(nodes, operand) == NodeKindLookup::Known(NodeKind::Identifier)
+                && let NodeSlot::Present(field) = schemas::child_by_field(nodes, node, Field::Field)
             {
                 QualifiedParts::Parts {
                     pkg: go_scope::text_of(nodes, operand, source),
@@ -41,9 +38,9 @@ pub(in super::super) fn extract_parts<'a>(
                 QualifiedParts::Inapplicable
             }
         }
-        NodeKindLookup::Known(GoNodeKind::QualifiedType) => {
-            if let NodeSlot::Present(pkg) = schemas::child_by_field(nodes, node, GoField::Package)
-                && let NodeSlot::Present(name) = schemas::child_by_field(nodes, node, GoField::Name)
+        NodeKindLookup::Known(NodeKind::QualifiedType) => {
+            if let NodeSlot::Present(pkg) = schemas::child_by_field(nodes, node, Field::Package)
+                && let NodeSlot::Present(name) = schemas::child_by_field(nodes, node, Field::Name)
             {
                 QualifiedParts::Parts {
                     pkg: go_scope::text_of(nodes, pkg, source),
@@ -60,7 +57,7 @@ pub(in super::super) fn extract_parts<'a>(
 /// Stateful collector assembling top-level file imports and package-level declarations.
 struct GoImportCollector<'a> {
     /// Flat preorder Go AST slice.
-    nodes: &'a [FlatNode<GoNodeKind, GoField>],
+    nodes: &'a [FlatNode<NodeKind, Field>],
     /// Borrowed Go source text.
     source: SourceText<'a>,
     /// File-level imported package local name -> canonical import path.
@@ -107,7 +104,7 @@ impl GoImportCollector<'_> {
 
 /// Collect top-level file imports (minus package-level shadowing decls) without walking function bodies.
 pub(in super::super) fn collect_file_imports<'a>(
-    nodes: &'a [FlatNode<GoNodeKind, GoField>],
+    nodes: &'a [FlatNode<NodeKind, Field>],
     source: SourceText<'a>,
 ) -> QualifiedState<'a> {
     let mut collector = GoImportCollector {
@@ -118,22 +115,18 @@ pub(in super::super) fn collect_file_imports<'a>(
     };
     for entry in go_scope::children(nodes, GoNode(0_u32)) {
         let kind = entry.flat.kind();
-        if kind == GoNodeKind::ImportDeclaration {
+        if kind == NodeKind::ImportDeclaration {
             collector.collect_imports_from_decl(entry.node);
-        } else if kind == GoNodeKind::FunctionDeclaration {
-            if let NodeSlot::Present(name) =
-                schemas::child_by_field(nodes, entry.node, GoField::Name)
+        } else if kind == NodeKind::FunctionDeclaration {
+            if let NodeSlot::Present(name) = schemas::child_by_field(nodes, entry.node, Field::Name)
             {
                 collector
                     .file_decls
                     .push(go_scope::text_of(nodes, name, source));
             }
-        } else if matches!(
-            kind,
-            GoNodeKind::VarDeclaration | GoNodeKind::ConstDeclaration
-        ) {
+        } else if matches!(kind, NodeKind::VarDeclaration | NodeKind::ConstDeclaration) {
             collector.collect_value_decl_names(entry.node);
-        } else if kind == GoNodeKind::TypeDeclaration {
+        } else if kind == NodeKind::TypeDeclaration {
             collector.collect_type_decl_names(entry.node);
         } else {
             // Other top-level items do not introduce package-level bindings.
@@ -187,45 +180,43 @@ pub(in super::super) fn resolve_qualified<'s, 'a>(
             child = parent;
             continue;
         };
-        let shadowed = if kind == GoNodeKind::StatementList {
+        let shadowed = if kind == NodeKind::StatementList {
             statement_list_shadows(state, nodes, parent, query_byte, pkg, source)
         } else if matches!(
             kind,
-            GoNodeKind::FunctionDeclaration
-                | GoNodeKind::MethodDeclaration
-                | GoNodeKind::FuncLiteral
+            NodeKind::FunctionDeclaration | NodeKind::MethodDeclaration | NodeKind::FuncLiteral
         ) {
             callable_shadows(state, nodes, parent, query_byte, pkg, source)
-        } else if matches!(kind, GoNodeKind::VarSpecList | GoNodeKind::ConstDeclaration) {
+        } else if matches!(kind, NodeKind::VarSpecList | NodeKind::ConstDeclaration) {
             spec_list_shadows(state, nodes, parent, query_byte, pkg, source)
-        } else if kind == GoNodeKind::TypeDeclaration {
+        } else if kind == NodeKind::TypeDeclaration {
             type_decl_shadows(state, nodes, parent, query_byte, pkg, source)
         } else if matches!(
             kind,
-            GoNodeKind::IfStatement
-                | GoNodeKind::ExpressionSwitchStatement
-                | GoNodeKind::TypeSwitchStatement
+            NodeKind::IfStatement
+                | NodeKind::ExpressionSwitchStatement
+                | NodeKind::TypeSwitchStatement
         ) {
             if_or_switch_shadows(nodes, parent, child, kind, pkg, source)
-        } else if kind == GoNodeKind::ForStatement {
+        } else if kind == NodeKind::ForStatement {
             for_statement_shadows(nodes, operators, parent, child, pkg, source)
-        } else if kind == GoNodeKind::ForClause {
+        } else if kind == NodeKind::ForClause {
             if let NodeSlot::Present(init) =
-                schemas::child_by_field(nodes, parent, GoField::Initializer)
+                schemas::child_by_field(nodes, parent, Field::Initializer)
                 && child != init
                 && go_scope::kind_of(nodes, init)
-                    == NodeKindLookup::Known(GoNodeKind::ShortVarDeclaration)
+                    == NodeKindLookup::Known(NodeKind::ShortVarDeclaration)
             {
                 lhs_declares(nodes, init, pkg, source)
             } else {
                 Flag::Lowered
             }
-        } else if kind == GoNodeKind::CommunicationCase {
+        } else if kind == NodeKind::CommunicationCase {
             if let NodeSlot::Present(comm) =
-                schemas::child_by_field(nodes, parent, GoField::Communication)
+                schemas::child_by_field(nodes, parent, Field::Communication)
                 && child != comm
                 && go_scope::kind_of(nodes, comm)
-                    == NodeKindLookup::Known(GoNodeKind::ReceiveStatement)
+                    == NodeKindLookup::Known(NodeKind::ReceiveStatement)
                 && go_scope::has_define_token(operators, comm) == Flag::Raised
             {
                 lhs_declares(nodes, comm, pkg, source)
@@ -258,7 +249,7 @@ fn count_scanned_item(state: &QualifiedState<'_>) {
 
 /// Start byte offset of `node`, or `0` if out of bounds.
 #[inline]
-fn node_start_or_zero(nodes: &[FlatNode<GoNodeKind, GoField>], node: GoNode) -> Offset {
+fn node_start_or_zero(nodes: &[FlatNode<NodeKind, Field>], node: GoNode) -> Offset {
     match nodes.get(schemas::u32_to_usize(node.0)) {
         Some(&flat) => Offset::from(u32::from(flat.start())),
         None => Offset::from(0_u32),
@@ -292,7 +283,7 @@ impl<'a> GoShadowMap<'a, '_> {
     /// Record import-shadowing identifiers declared on a `short_var_declaration` LHS.
     fn record_short_var_shadows(
         &mut self,
-        nodes: &[FlatNode<GoNodeKind, GoField>],
+        nodes: &[FlatNode<NodeKind, Field>],
         lhs: GoNode,
         end_byte: Offset,
         source: SourceText<'a>,
@@ -305,7 +296,7 @@ impl<'a> GoShadowMap<'a, '_> {
     /// Record import-shadowing identifiers declared in a local `var_declaration` or `const_declaration`.
     fn record_value_decl_shadows(
         &mut self,
-        nodes: &[FlatNode<GoNodeKind, GoField>],
+        nodes: &[FlatNode<NodeKind, Field>],
         decl: GoNode,
         end_byte: Offset,
         source: SourceText<'a>,
@@ -318,7 +309,7 @@ impl<'a> GoShadowMap<'a, '_> {
     /// Record import-shadowing identifiers declared in a local `type_declaration`.
     fn record_type_decl_shadows(
         &mut self,
-        nodes: &[FlatNode<GoNodeKind, GoField>],
+        nodes: &[FlatNode<NodeKind, Field>],
         decl: GoNode,
         source: SourceText<'a>,
     ) {
@@ -334,12 +325,12 @@ impl<'a> GoShadowMap<'a, '_> {
     /// Record import-shadowing identifiers declared in one `var_spec` or `const_spec`.
     fn record_spec_names(
         &mut self,
-        nodes: &[FlatNode<GoNodeKind, GoField>],
+        nodes: &[FlatNode<NodeKind, Field>],
         spec: GoNode,
         visible_at: Offset,
         source: SourceText<'a>,
     ) {
-        for name_node in go_scope::children_with_field(nodes, spec, GoField::Name) {
+        for name_node in go_scope::children_with_field(nodes, spec, Field::Name) {
             self.record(go_scope::text_of(nodes, name_node, source), visible_at);
         }
     }
@@ -383,26 +374,26 @@ fn finish_scope_cache<'a>(
 
 /// Check whether an `if`, `expression_switch`, or `type_switch` header shadows `pkg`.
 fn if_or_switch_shadows(
-    nodes: &[FlatNode<GoNodeKind, GoField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     parent: GoNode,
     child: GoNode,
-    kind: GoNodeKind,
+    kind: NodeKind,
     pkg: IdentSlice<'_>,
     source: SourceText<'_>,
 ) -> Flag {
-    if let NodeSlot::Present(init) = schemas::child_by_field(nodes, parent, GoField::Initializer)
+    if let NodeSlot::Present(init) = schemas::child_by_field(nodes, parent, Field::Initializer)
         && child != init
-        && go_scope::kind_of(nodes, init) == NodeKindLookup::Known(GoNodeKind::ShortVarDeclaration)
+        && go_scope::kind_of(nodes, init) == NodeKindLookup::Known(NodeKind::ShortVarDeclaration)
         && lhs_declares(nodes, init, pkg, source) == Flag::Raised
     {
         return Flag::Raised;
     }
-    if kind == GoNodeKind::TypeSwitchStatement
+    if kind == NodeKind::TypeSwitchStatement
         && matches!(
             go_scope::kind_of(nodes, child),
-            NodeKindLookup::Known(GoNodeKind::TypeCase | GoNodeKind::DefaultCase)
+            NodeKindLookup::Known(NodeKind::TypeCase | NodeKind::DefaultCase)
         )
-        && let NodeSlot::Present(alias) = schemas::child_by_field(nodes, parent, GoField::Alias)
+        && let NodeSlot::Present(alias) = schemas::child_by_field(nodes, parent, Field::Alias)
         && go_scope::text_of(nodes, alias, source) == pkg
     {
         return Flag::Raised;
@@ -413,7 +404,7 @@ fn if_or_switch_shadows(
 /// Check cached O(1) direct import-shadowing declarations in `stmt_list` visible at `query_byte`.
 fn statement_list_shadows<'a>(
     state: &QualifiedState<'a>,
-    nodes: &[FlatNode<GoNodeKind, GoField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     stmt_list: GoNode,
     query_byte: Offset,
     pkg: IdentSlice<'_>,
@@ -430,18 +421,14 @@ fn statement_list_shadows<'a>(
         count_scanned_item(state);
         let kind = entry.flat.kind();
         let end_byte = Offset::from(u32::from(entry.flat.end()));
-        if kind == GoNodeKind::ShortVarDeclaration {
-            if let NodeSlot::Present(lhs) =
-                schemas::child_by_field(nodes, entry.node, GoField::Left)
+        if kind == NodeKind::ShortVarDeclaration {
+            if let NodeSlot::Present(lhs) = schemas::child_by_field(nodes, entry.node, Field::Left)
             {
                 shadows.record_short_var_shadows(nodes, lhs, end_byte, source);
             }
-        } else if matches!(
-            kind,
-            GoNodeKind::VarDeclaration | GoNodeKind::ConstDeclaration
-        ) {
+        } else if matches!(kind, NodeKind::VarDeclaration | NodeKind::ConstDeclaration) {
             shadows.record_value_decl_shadows(nodes, entry.node, end_byte, source);
-        } else if kind == GoNodeKind::TypeDeclaration {
+        } else if kind == NodeKind::TypeDeclaration {
             shadows.record_type_decl_shadows(nodes, entry.node, source);
         } else {
             // Non-declaration statements do not introduce block-level bindings.
@@ -453,7 +440,7 @@ fn statement_list_shadows<'a>(
 /// Check cached O(1) declaration visibility for grouped `var (...)` / `const (...)` spec lists.
 fn spec_list_shadows<'a>(
     state: &QualifiedState<'a>,
-    nodes: &[FlatNode<GoNodeKind, GoField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     list: GoNode,
     query_byte: Offset,
     pkg: IdentSlice<'_>,
@@ -467,10 +454,7 @@ fn spec_list_shadows<'a>(
         decls: FxHashMap::with_hasher(FxBuildHasher),
     };
     for entry in go_scope::children(nodes, list) {
-        if matches!(
-            entry.flat.kind(),
-            GoNodeKind::VarSpec | GoNodeKind::ConstSpec
-        ) {
+        if matches!(entry.flat.kind(), NodeKind::VarSpec | NodeKind::ConstSpec) {
             count_scanned_item(state);
             let visible_at = Offset::from(u32::from(entry.flat.end()));
             shadows.record_spec_names(nodes, entry.node, visible_at, source);
@@ -482,7 +466,7 @@ fn spec_list_shadows<'a>(
 /// Check cached O(1) declaration visibility for grouped local `type (...)` declarations.
 fn type_decl_shadows<'a>(
     state: &QualifiedState<'a>,
-    nodes: &[FlatNode<GoNodeKind, GoField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     decl: GoNode,
     query_byte: Offset,
     pkg: IdentSlice<'_>,
@@ -506,7 +490,7 @@ fn type_decl_shadows<'a>(
 /// Check cached O(1) import-shadowing type params and body-scoped receiver/param/result bindings.
 fn callable_shadows<'a>(
     state: &QualifiedState<'a>,
-    nodes: &[FlatNode<GoNodeKind, GoField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     callable: GoNode,
     query_byte: Offset,
     pkg: IdentSlice<'_>,
@@ -544,7 +528,7 @@ fn callable_shadows<'a>(
             }
         }
         if let NodeSlot::Present(result) = parts.result
-            && go_scope::kind_of(nodes, result) == NodeKindLookup::Known(GoNodeKind::ParameterList)
+            && go_scope::kind_of(nodes, result) == NodeKindLookup::Known(NodeKind::ParameterList)
         {
             for item in go_scope::param_decl_names(nodes, result) {
                 count_scanned_item(state);
@@ -558,8 +542,8 @@ fn callable_shadows<'a>(
 
 /// Check whether a `for_statement` header (`for_clause` or `range_clause`) shadows `pkg` inside its body.
 fn for_statement_shadows(
-    nodes: &[FlatNode<GoNodeKind, GoField>],
-    operators: &[GoOperator],
+    nodes: &[FlatNode<NodeKind, Field>],
+    operators: &[Operator],
     for_stmt: GoNode,
     child: GoNode,
     pkg: IdentSlice<'_>,
@@ -570,7 +554,7 @@ fn for_statement_shadows(
         if entry.node != child
             && matches!(
                 entry.flat.kind(),
-                GoNodeKind::ForClause | GoNodeKind::RangeClause
+                NodeKind::ForClause | NodeKind::RangeClause
             )
         {
             header_node = NodeSlot::Present(entry.node);
@@ -582,16 +566,15 @@ fn for_statement_shadows(
     let NodeKindLookup::Known(kind) = go_scope::kind_of(nodes, header) else {
         return Flag::Lowered;
     };
-    if kind == GoNodeKind::ForClause {
-        if let NodeSlot::Present(init) =
-            schemas::child_by_field(nodes, header, GoField::Initializer)
+    if kind == NodeKind::ForClause {
+        if let NodeSlot::Present(init) = schemas::child_by_field(nodes, header, Field::Initializer)
             && go_scope::kind_of(nodes, init)
-                == NodeKindLookup::Known(GoNodeKind::ShortVarDeclaration)
+                == NodeKindLookup::Known(NodeKind::ShortVarDeclaration)
             && lhs_declares(nodes, init, pkg, source) == Flag::Raised
         {
             return Flag::Raised;
         }
-    } else if kind == GoNodeKind::RangeClause
+    } else if kind == NodeKind::RangeClause
         && go_scope::has_define_token(operators, header) == Flag::Raised
         && lhs_declares(nodes, header, pkg, source) == Flag::Raised
     {
@@ -604,12 +587,12 @@ fn for_statement_shadows(
 
 /// Check whether `node`'s `left` expression list contains an `identifier` equal to `pkg`.
 fn lhs_declares(
-    nodes: &[FlatNode<GoNodeKind, GoField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     node: GoNode,
     pkg: IdentSlice<'_>,
     source: SourceText<'_>,
 ) -> Flag {
-    let NodeSlot::Present(lhs) = schemas::child_by_field(nodes, node, GoField::Left) else {
+    let NodeSlot::Present(lhs) = schemas::child_by_field(nodes, node, Field::Left) else {
         return Flag::Lowered;
     };
     for item in go_scope::short_var_idents(nodes, lhs) {

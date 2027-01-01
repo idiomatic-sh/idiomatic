@@ -1,0 +1,42 @@
+format = 1
+corpus = "parser"
+corpus_revision = "0000000000000000000000000000000000000000"
+engine_revision = "0000000000000000000000000000000000000000"
+workload = "Parser invariant verification replay."
+
+[[files]]
+path = "input.txt"
+roles = ["input"]
+sha256 = "afe4b06533dee3fc6ce537494e16ea9e91b052ef62595add074822c4a70992e8"
+
+[[files]]
+path = "answer.txt"
+roles = ["expected"]
+sha256 = "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+
+[components]
+"parser.verification" = "src/verification/service.rs"
+
+[operations]
+"parser.verification" = 1
+
+[expected_outputs]
+"parser.verification" = ["verified"]
+
+[[points]]
+operation = "parser.verification"
+point = "ryo_parser::verification::service::VerificationService.check_parser_invariants"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.verification"
+point = "ryo_parser::verification::service::VerificationService.check_deep_valid"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.verification"
+point = "ryo_parser::verification::service::VerificationService.check_deep_unclosed"
+calls = 1
+counts = {}

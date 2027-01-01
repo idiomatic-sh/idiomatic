@@ -14,7 +14,7 @@ use super::parser_simple::DeclMatch;
 use crate::domain::labels::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use crate::settings::BashVersion;
+use crate::settings::Version;
 use ryo_language::Flag;
 
 /// Active mode for single-loop statement terminator consumption.
@@ -471,7 +471,7 @@ impl BashParser<'_, '_> {
         };
         self.skip_hspace();
         let (op_tok, op_len) = if self.starts_with(TOK_PIPE_AMP) == Flag::Raised {
-            if self.version == BashVersion::Bash3 {
+            if self.version == Version::Bash3 {
                 let err_s = self.pos_byte();
                 let err_e = schemas::to_byte_pos(self.pos.0.saturating_add(2_usize));
                 return Err(Self::syntax_err_span(err_s, err_e));

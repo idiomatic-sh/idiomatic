@@ -1,6 +1,6 @@
 //! Single-worklist Stage-2 predicate compiler and equi-join key extractor.
 
-use super::super::super::super::errors::CompareCompileError;
+use super::super::super::super::errors::PlanCompileError;
 use super::super::super::ir::schema::{
     ArityCount, BindingIndex, CompareBindingCount, CompiledAntijoin, CompiledComparePred,
     CompiledGroupCount, CompiledJoinKeyPair, CompiledSubquery, ExistencePolarity, RelationLookup,
@@ -8,7 +8,7 @@ use super::super::super::ir::schema::{
 };
 use super::super::types::{
     ActiveSubquery, ActiveSubqueryKind, ClauseHoist, CompilePredFrame, CycleCompileInput,
-    EquiMatch, PoppedSubqueryFilters, PredWorkState,
+    EquiMatch, PoppedSubqueryFilters, PredWorkState, ReachableCompileInput,
 };
 use super::{CompareCompilerService, expr, liveness};
 use instrumentation::Instruments;
@@ -16,7 +16,7 @@ use ryo_language::Flag;
 use ryo_plan::compare_plan::concepts::compare_lowerer::interface::CompareLowererServicePort;
 use ryo_plan::compare_plan::types::{CompareExpr, ComparePredicate, ScalarEquiDir};
 use ryo_plan::pattern_plan::types::Comparison;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -29,7 +29,7 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
         joined: &BTreeSet<BindingIndex>,
         next_binding: BindingIndex,
         out: &mut Vec<CompiledJoinKeyPair>,
-    ) -> Result<EquiMatch, CompareCompileError> {
+    ) -> Result<EquiMatch, PlanCompileError> {
         let ComparePredicate::Compare(comp) = pred else {
             return Ok(EquiMatch::None);
         };
@@ -103,7 +103,7 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
         &self,
         state: &mut PredWorkState<'a, '_, '_>,
         cur: &'a ComparePredicate,
-    ) -> Result<(), CompareCompileError> {
+    ) -> Result<(), PlanCompileError> {
         match cur {
             ComparePredicate::True => Ok(()),
             ComparePredicate::And(lhs, rhs) => {
@@ -120,11 +120,12 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
             | ComparePredicate::NotExists { .. }
             | ComparePredicate::Exists { .. }
             | ComparePredicate::Count { .. }
-            | ComparePredicate::Cyclic { .. } => {
+            | ComparePredicate::Cyclic { .. }
+            | ComparePredicate::ReachableCount { .. } => {
                 let Some(outer_bindings) =
                     state.active_subqueries.last().map(|act| act.outer_bindings)
                 else {
-                    return Err(CompareCompileError::UnboundedJoin);
+                    return Err(PlanCompileError::UnboundedJoin);
                 };
                 if liveness::has_binding_ref(cur, outer_bindings) == Flag::Lowered {
                     state.sub_inner_local.push(cur);
@@ -144,7 +145,7 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
                     Ordering::Equal => {}
                 }
                 let Some(active) = state.active_subqueries.last_mut() else {
-                    return Err(CompareCompileError::UnboundedJoin);
+                    return Err(PlanCompileError::UnboundedJoin);
                 };
                 active.correlated = Flag::Raised;
                 match self.extract_equi_keys(
@@ -167,7 +168,7 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
         state: &mut PredWorkState<'a, '_, '_>,
         cur: &'a ComparePredicate,
         outer: CompareBindingCount,
-    ) -> Result<(), CompareCompileError> {
+    ) -> Result<(), PlanCompileError> {
         match cur {
             ComparePredicate::And(lhs, rhs) => {
                 state.work.push(CompilePredFrame::CombineAnd);
@@ -212,6 +213,27 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
                         dst_column: *dst_column,
                         from_expr,
                         to_expr,
+                    },
+                )?;
+                state.built.push(CompiledComparePred::Cycle(id));
+            }
+            ComparePredicate::ReachableCount {
+                edge_relation,
+                src_column,
+                dst_column,
+                from_expr,
+                comparison,
+                rhs,
+            } => {
+                let id = expr::register_reachable(
+                    state.hoist,
+                    ReachableCompileInput {
+                        edge_relation: RelationLookup(edge_relation.as_ref()),
+                        src_column: *src_column,
+                        dst_column: *dst_column,
+                        from_expr,
+                        comparison: *comparison,
+                        rhs,
                     },
                 )?;
                 state.built.push(CompiledComparePred::Cycle(id));
@@ -265,7 +287,7 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
         pred: &ComparePredicate,
         outer_bindings: CompareBindingCount,
         hoist: &mut ClauseHoist<'_>,
-    ) -> Result<CompiledComparePred, CompareCompileError> {
+    ) -> Result<CompiledComparePred, PlanCompileError> {
         let mut work = Vec::with_capacity(8_usize);
         work.push(CompilePredFrame::Compile {
             pred,
@@ -304,19 +326,19 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
                 }
             }
         }
-        state.built.pop().ok_or(CompareCompileError::UnboundedJoin)
+        state.built.pop().ok_or(PlanCompileError::UnboundedJoin)
     }
 }
 
 impl<'a> PredWorkState<'a, '_, '_> {
     /// Validate a completed subquery partition and push compilation frames for its conjuncts.
-    fn begin_subquery_step(&mut self) -> Result<(), CompareCompileError> {
+    fn begin_subquery_step(&mut self) -> Result<(), PlanCompileError> {
         let Some(active) = self.active_subqueries.pop() else {
-            return Err(CompareCompileError::UnboundedJoin);
+            return Err(PlanCompileError::UnboundedJoin);
         };
         let key_pairs = self.sub_key_pairs.split_off(active.keys_base.0);
         if active.correlated == Flag::Raised && key_pairs.is_empty() {
-            return Err(CompareCompileError::UnboundedJoin);
+            return Err(PlanCompileError::UnboundedJoin);
         }
         let inner_len = ArityCount(
             self.sub_inner_local
@@ -405,10 +427,10 @@ impl<'a> PredWorkState<'a, '_, '_> {
         &mut self,
         inner_len: ArityCount,
         residual_len: ArityCount,
-    ) -> Result<PoppedSubqueryFilters, CompareCompileError> {
+    ) -> Result<PoppedSubqueryFilters, PlanCompileError> {
         let total = inner_len.0 + residual_len.0;
         if self.built.len() < total {
-            return Err(CompareCompileError::UnboundedJoin);
+            return Err(PlanCompileError::UnboundedJoin);
         }
         let residual_start = self.built.len() - residual_len.0;
         let residual = self.built.split_off(residual_start);
@@ -421,21 +443,18 @@ impl<'a> PredWorkState<'a, '_, '_> {
     }
 
     /// Reduce one post-order combiner or subquery-finalization frame onto `self.built`.
-    fn finish_pred_frame(
-        &mut self,
-        frame: CompilePredFrame<'a>,
-    ) -> Result<(), CompareCompileError> {
+    fn finish_pred_frame(&mut self, frame: CompilePredFrame<'a>) -> Result<(), PlanCompileError> {
         match frame {
             CompilePredFrame::CombineAnd => {
                 let (Some(rhs), Some(lhs)) = (self.built.pop(), self.built.pop()) else {
-                    return Err(CompareCompileError::UnboundedJoin);
+                    return Err(PlanCompileError::UnboundedJoin);
                 };
                 self.built
                     .push(CompiledComparePred::And(Box::new(lhs), Box::new(rhs)));
             }
             CompilePredFrame::CombineOr => {
                 let (Some(rhs), Some(lhs)) = (self.built.pop(), self.built.pop()) else {
-                    return Err(CompareCompileError::UnboundedJoin);
+                    return Err(PlanCompileError::UnboundedJoin);
                 };
                 self.built
                     .push(CompiledComparePred::Or(Box::new(lhs), Box::new(rhs)));
@@ -492,7 +511,7 @@ impl<'a> PredWorkState<'a, '_, '_> {
             CompilePredFrame::Compile { .. }
             | CompilePredFrame::FlattenSubqueryConjunct(_)
             | CompilePredFrame::BeginSubqueryCompile => {
-                return Err(CompareCompileError::UnboundedJoin);
+                return Err(PlanCompileError::UnboundedJoin);
             }
         }
         Ok(())

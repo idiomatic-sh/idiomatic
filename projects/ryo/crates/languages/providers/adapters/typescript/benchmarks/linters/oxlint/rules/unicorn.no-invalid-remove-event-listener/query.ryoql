@@ -1,6 +1,0 @@
-pattern remove = "call-expression" { callee: "member-expression" { property: n: identifier where n.text = "removeEventListener" }, not exists has opt: token punctuator where opt.text = "?.", not exists arguments: "spread-element" { count(after _) = 1 }, count(has lp: token punctuator where lp.text = "(") = 1 };
-match @remove { arguments: "function-expression" | "arrow-function-expression" { count(after _) = 2 } };
-emit n suppress comments("no-invalid-remove-event-listener") from "typescript/oxlint/eslint-directives";
-
-match @remove { arguments: "call-expression" { count(after _) = 2, callee: "member-expression" { property: b: identifier where b.text = "bind" } } };
-emit n suppress comments("no-invalid-remove-event-listener") from "typescript/oxlint/eslint-directives";

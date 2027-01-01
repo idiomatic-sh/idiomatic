@@ -6,7 +6,8 @@ query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
 let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
 let dep-rows = capture(from="source-dependency", path="source", pattern="{*hex}/adapters/{x}/{*rest}", captures=["hex", "x", "rest"]);
-let dep-targets = capture(from=dep-rows, path="target", pattern="{*other}/adapters/{y}/{*part}", captures=["other", "y", "part"]);
+let dep-targets-raw = capture(from=dep-rows, path="target", pattern="{*other}/adapters/{y}/{*part}", captures=["other", "y", "part"]);
+let dep-targets = select * from dep-targets-raw where not glob_any(target, "{parsers/adapters/**,**/parsers/adapters/**}");
 let reached = project(from=dep-targets, columns=["source", "span", "target", "hex", "x", "other", "y"]);
 let own-deps = select l."source" as "source", l."span" as "span", l."target" as "target" from reached as l join reached as r on l."source" = r."source" and l."span" = r."span" and l."target" = r."target" and l."hex" = r."other" and l."x" = r."y";
 let foreign-deps = antijoin(left=reached, right=own-deps, left-on=["source", "span", "target"], right-on=["source", "span", "target"]);
@@ -306,4 +307,73 @@ pub(crate) fn new(
 then.findings = [
   { path = 'src/names/adapters/memory/factory.rs', line = 2 },
   { path = 'src/names/adapters/memory/factory.rs', line = 3 },
+]
+
+[[scenarios]]
+id = "lower-layer-parser-allowed-peer-provider-refused"
+scenario = "A provider outbound adapter may import a standalone lower-layer parser adapter under parsers/adapters/, while importing a peer provider under providers/adapters/ is still refused."
+given.include = ['**']
+given.files.'Cargo.toml' = '''
+[workspace]
+members = [
+  "crates/languages/parsers/adapters/go",
+  "crates/languages/providers/adapters/go",
+  "crates/languages/providers/adapters/rust",
+]
+resolver = "3"
+'''
+given.files.'crates/languages/parsers/adapters/go/Cargo.toml' = '''
+[package]
+name = "demo-parser-go"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "demo_parser_go"
+'''
+given.files.'crates/languages/parsers/adapters/go/src/lib.rs' = '''
+pub fn parse() {}
+'''
+given.files.'crates/languages/providers/adapters/rust/Cargo.toml' = '''
+[package]
+name = "demo-provider-rust"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "demo_rust"
+'''
+given.files.'crates/languages/providers/adapters/rust/src/lib.rs' = '''
+pub fn helper() {}
+'''
+given.files.'crates/languages/providers/adapters/go/Cargo.toml' = '''
+[package]
+name = "demo-provider-go"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo_parser_go = { package = "demo-parser-go", path = "../../../parsers/adapters/go" }
+demo_rust = { package = "demo-provider-rust", path = "../rust" }
+'''
+given.files.'crates/languages/providers/adapters/go/src/lib.rs' = 'pub mod outbound;'
+given.files.'crates/languages/providers/adapters/go/src/outbound.rs' = 'pub mod syntax;'
+given.files.'crates/languages/providers/adapters/go/src/outbound/syntax.rs' = 'pub mod adapters;'
+given.files.'crates/languages/providers/adapters/go/src/outbound/syntax/adapters.rs' = 'pub mod native;'
+given.files.'crates/languages/providers/adapters/go/src/outbound/syntax/adapters/native.rs' = 'pub mod adapter;'
+given.files.'crates/languages/providers/adapters/go/src/outbound/syntax/adapters/native/adapter.rs' = '''
+use demo_parser_go::parse;
+use demo_rust::helper;
+
+pub struct SyntaxNativeAdapter;
+
+impl SyntaxOutboundPort for SyntaxNativeAdapter {
+    fn read(&self) {
+        parse();
+        helper();
+    }
+}
+'''
+then.findings = [
+  { path = 'crates/languages/providers/adapters/go/src/outbound/syntax/adapters/native/adapter.rs', line = 2 },
 ]

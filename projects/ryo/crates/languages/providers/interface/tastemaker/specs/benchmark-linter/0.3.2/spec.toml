@@ -1,5 +1,5 @@
 description = "The language-local artifacts and entry points of one benchmark linter."
-why = "Placed beside the standard adapter spec, this existing artifact spec owns thin Cargo registration/composition, pinned inventory and canonical rules/<id>/query.ryoql with cases.toml. The shared benchmark application owns execution, continuation and PASS/FAIL/DEFERRED publication: a default the profile defers under a named capability, with no authored query, is DEFERRED and runs nothing, and a run passes when no row is FAIL. Canonical cold/warm/edit measurements require exact equality with the immutable declared complete rule inventory, captured before projection; an explicit diagnostic mode may narrow selection but cannot publish headline benchmark metrics; a linter supplies inventory and its external adapter. The adapter spec retains adapter, settings and schemas roles. Archived profiles preserve exact historical bytes and never become a second active source. Imports and AST capability checks are structural rails, not proof that runtime policy is shared; the shared runner must pass its two-provider behavioral contract."
+why = "Placed beside the standard adapter spec, this existing artifact spec owns thin Cargo registration/composition, pinned inventory and canonical rules/<id>/query.star with cases.toml. The shared benchmark application owns execution, continuation and PASS/FAIL/DEFERRED publication: a default the profile defers under a named capability, with no authored query, is DEFERRED and runs nothing, and a run passes when no row is FAIL. Canonical cold/warm/edit measurements require exact equality with the immutable declared complete rule inventory, captured before projection; an explicit diagnostic mode may narrow selection but cannot publish headline benchmark metrics; a linter supplies inventory and its external adapter. The adapter spec retains adapter, settings and schemas roles. Archived profiles preserve exact historical bytes and never become a second active source. Imports and AST capability checks are structural rails, not proof that runtime policy is shared; the shared runner must pass its two-provider behavioral contract."
 specs = []
 templates = [
   { alias = "composition-profile", template = "composition-profile", file = "composition/profile.rs", count = { min = 0, max = 1 }, description = "The harness's profile run, wired at the bench's edge from the harness's factories.", imports = { default = "deny", allow = ["benchmark::inbound::*", "benchmark::outbound::*", "benchmark::domain::*::types::*", "ryo::*", "benchmark_contracts::*", "ryo_python::settings::*", "std::path::*", "std::sync::*", "std::io::*", "std::fmt::*", "std::env::*", "crate::*", "self::*", "super::*"] } },
@@ -245,7 +245,7 @@ templates = [
   { alias = "experiment-reproduction-readme-md", template = "evidence", file = "evidence/{experiment}/{experiment_rule}/README.md", count = { min = 0 }, description = "Captured independent experiment reproduction, separate from the linter entry and active canonical rules." },
   { alias = "experiment-reproduction-fragment-ryoql", template = "query", file = "evidence/{experiment}/{experiment_rule}/fragments/{fragment}.ryoql", count = { min = 0 }, description = "Captured independent experiment reproduction, separate from the linter entry and active canonical rules." },
   { alias = "experiment-guide", template = "evidence", file = "evidence/{experiment}/README.md", count = { min = 0 }, description = "Interpretation and source identities of a captured independent experiment." },
-  { alias = "query-fragment", template = "query", file = "fragments/{fragment}.ryoql", count = { min = 0 }, description = "Reusable query modules named by the benchmark query-module registry, separate from active per-rule queries." },
+  { alias = "query-fragment", template = "query", file = "fragments/{fragment}.star", count = { min = 0 }, description = "Reusable query modules named by the benchmark query-module registry, separate from active per-rule queries." },
   { alias = "fragment-guide", template = "evidence", file = "fragments/{fragment}.README.md", count = { min = 0 }, description = "Provenance and ownership of a reusable query module." },
   { alias = "worker-worker-request-input-rs", template = "source", file = "worker_request_input.rs", count = { min = 0 }, description = "Protocol cases compiled by the linter tests target; the child imports actual worker request composition and target parsing.", imports = { default = "deny", allow = ["benchmark::*", "ryo::*", "std::*", "serde::*", "serde_json::*", "toml::*", "tempfile::*", "crate::*", "self::*", "super::*"] } },
   { alias = "worker-worker-request-input-constants-rs", template = "source", file = "worker_request_input_constants.rs", count = { min = 0 }, description = "Protocol argument constants compiled only by the linter worker request tests.", imports = { default = "deny", allow = ["benchmark::inbound::*", "benchmark::outbound::*", "benchmark::domain::*::types::*", "ryo::*", "benchmark_contracts::*", "ryo_python::settings::*", "std::path::*", "std::sync::*", "std::io::*", "std::fmt::*", "std::env::*", "crate::*", "self::*", "super::*"] } },
@@ -280,15 +280,15 @@ templates = [
   { alias = "profile-prior-worker-control", template = "evidence", file = "profiles/{profile}/evidence/prior-explicit-python-other-toml-control.json", count = { min = 0 }, description = "Captured prior-worker invocation and output for a documented tool-policy difference." },
   { alias = "rule-guide", template = "evidence", file = "rules/{rule}/README.md", count = { min = 0 }, description = "Rule-local source and case provenance." },
   { alias = "linter-schema-json", template = "evidence", file = "schemas/{schema}.schema.json", count = { min = 0 }, description = "Pinned JSON Schema reference fixture used by schema-validation benchmark rules." },
-  { template = "query", file = "rules/{implemented}/query.ryoql", count = { min = 0 }, description = "Benchmark query contract." },
-  { template = "cases", file = "rules/{implemented}/cases.toml", description = "The correctness cases of each actually implemented canonical rule, using the same rule capture as query.ryoql." },
+  { template = "query", file = "rules/{implemented}/query.star", count = { min = 0 }, description = "Benchmark query contract." },
+  { template = "cases", file = "rules/{implemented}/cases.toml", description = "The correctness cases of each actually implemented canonical rule, using the same rule capture as query.star." },
 ]
 rules = [
   { alias = "test-public-boundary", rule = "idiomatic.arch/import-directions@0.1.0", include = ["mod.rs", "sharing.rs", "sharing/**", "frontend_projection.rs", "frontend_projection/**", "tests.rs", "engine_test.rs", "engine_test/**/*.rs", "compiler_feature_test.rs", "project_context_test.rs", "worker_request_input.rs", "worker_request_input_constants.rs"], params = { forbidden = ["ryo_engine", "ryo_engine::*", "ryo_execution::application", "ryo_execution::application::*", "ryo_execution::domain", "ryo_execution::domain::*", "ryo_operators::application", "ryo_operators::application::*", "ryo_operators::domain", "ryo_operators::domain::*", "ryo_matching::application", "ryo_matching::application::*", "ryo_matching::domain", "ryo_matching::domain::*"] }, description = "Real public API controls do not bypass private semantic or engine owners. Unlike entry imports, this existing AST/reference rule is explicitly applied to the test roles too; Rust privacy and actual runtime controls remain required." },
 
   { rule = "idiomatic.arch/file-length@0.3.1", include = ["*.rs", "composition/**/*.rs"], params = { max-lines = { param = "source-line-limit" } }, description = "Apply the existing product file-length rule to active linter sources, including composition." },
   { rule = "idiomatic.arch/orphan-rust-files@0.1.0", include = ["*.rs"], description = "Every companion is reachable from its Cargo target." },
-  { rule = "companions", include = ["benchmark.toml", "bench.rs", "tests.rs", "composition.rs", "composition/**/*.rs", "adapter.rs", "adapter_test.rs", "schemas.rs", "schemas_test.rs", "settings.rs", "rules/*/query.ryoql", "rules/*/cases.toml"], description = "Canonical queries/cases are paired; thin entry/composition roles cannot implement execution capabilities or loops." },
+  { rule = "companions", include = ["benchmark.toml", "bench.rs", "tests.rs", "composition.rs", "composition/**/*.rs", "adapter.rs", "adapter_test.rs", "schemas.rs", "schemas_test.rs", "settings.rs", "rules/*/query.star", "rules/*/cases.toml"], description = "Canonical queries/cases are paired; thin entry/composition roles cannot implement execution capabilities or loops." },
 ]
 
 [given]
@@ -297,15 +297,15 @@ params = { source-line-limit = 400 }
 [[scenarios]]
 id = "authored-query-has-cases"
 scenario = "An authored rule and its cases remain colocated."
-given.files.'rules/F001/query.ryoql' = ''
+given.files.'rules/F001/query.star' = ''
 given.files.'rules/F001/cases.toml' = ''
 then.only = ['idiomatic.ryo.language/benchmark-linter/companions']
 [[scenarios]]
 id = "authored-query-missing-cases"
 scenario = "An implemented rule cannot lose its independent cases."
-given.files.'rules/F001/query.ryoql' = ''
+given.files.'rules/F001/query.star' = ''
 then.only = ['idiomatic.ryo.language/benchmark-linter/companions']
-then.findings = [{ rule = 'idiomatic.ryo.language/benchmark-linter/companions', path = 'rules/F001/query.ryoql' }]
+then.findings = [{ rule = 'idiomatic.ryo.language/benchmark-linter/companions', path = 'rules/F001/query.star' }]
 
 [[scenarios]]
 id = "private-engine-is-not-a-benchmark-dependency"
@@ -392,7 +392,7 @@ then.findings = [{ rule = 'idiomatic.arch/file-length', path = 'composition.rs' 
 id = "profile-capture-cannot-invent-an-active-rule"
 scenario = "A profile name does not create a required rules/<profile>/cases.toml instance."
 given.files.'profiles/target-variant/benchmark.toml' = ''
-given.files.'rules/F001/query.ryoql' = ''
+given.files.'rules/F001/query.star' = ''
 given.files.'rules/F001/cases.toml' = ''
 then.only = ['idiomatic.ryo.language/benchmark-linter/cases#missing']
 
@@ -400,14 +400,14 @@ then.only = ['idiomatic.ryo.language/benchmark-linter/cases#missing']
 id = "real-query-still-requires-its-case-file"
 scenario = "The canonical query capture requires actual cases even when unrelated profiles exist."
 given.files.'profiles/target-variant/benchmark.toml' = ''
-given.files.'rules/F001/query.ryoql' = ''
+given.files.'rules/F001/query.star' = ''
 then.only = ['idiomatic.ryo.language/benchmark-linter/cases#missing']
 then.findings = [{ rule = 'idiomatic.ryo.language/benchmark-linter/cases#missing', path = 'rules/F001/cases.toml' }]
 
 [[scenarios]]
 id = "typed-archive-and-authoring-roles"
 scenario = "Shared query fragments and a profile's oracle program and output have explicit roles."
-given.files.'fragments/lookup.ryoql' = ''
+given.files.'fragments/lookup.star' = ''
 given.files.'profiles/old/evidence/oracle.py' = ''
 given.files.'profiles/old/evidence/oracle.json' = ''
 then.only = ['idiomatic.ryo.language/benchmark-linter#closed', 'idiomatic.ryo.language/benchmark-linter/companions']
@@ -430,10 +430,10 @@ then.only = ['idiomatic.ryo.language/benchmark-linter#closed', 'idiomatic.ryo.la
 [[scenarios]]
 id = "supplemental-cases-cannot-replace-canonical-cases"
 scenario = "An alternate target inventory never satisfies the active rule correctness obligation."
-given.files.'rules/F001/query.ryoql' = ''
+given.files.'rules/F001/query.star' = ''
 given.files.'rules/F001/cases-py313.toml' = ''
 then.only = ['idiomatic.ryo.language/benchmark-linter/cases#missing', 'idiomatic.ryo.language/benchmark-linter/companions']
-then.findings = [{ rule = 'idiomatic.ryo.language/benchmark-linter/cases#missing', path = 'rules/F001/cases.toml' }, { rule = 'idiomatic.ryo.language/benchmark-linter/companions', path = 'rules/F001/query.ryoql' }]
+then.findings = [{ rule = 'idiomatic.ryo.language/benchmark-linter/cases#missing', path = 'rules/F001/cases.toml' }, { rule = 'idiomatic.ryo.language/benchmark-linter/companions', path = 'rules/F001/query.star' }]
 
 [[scenarios]]
 id = "evidence-cannot-admit-nested-arbitrary-json"
@@ -641,6 +641,6 @@ then.findings = [{ rule = 'idiomatic.ryo.language/benchmark-linter#closed', path
 id = "composition-may-import-the-contracts-crate"
 scenario = "Composition names the shared contract types of benchmark_contracts and the language's own settings; no import finding."
 given.files.'composition.rs' = 'use benchmark_contracts::domain::reports::errors::ReportsError;'
-given.files.'composition/targets.rs' = 'use ryo_python::settings::PythonTargetVersion;'
+given.files.'composition/targets.rs' = 'use ryo_python::settings::TargetVersion;'
 then.only = ['idiomatic.ryo.language/benchmark-linter/companions']
 then.findings = []

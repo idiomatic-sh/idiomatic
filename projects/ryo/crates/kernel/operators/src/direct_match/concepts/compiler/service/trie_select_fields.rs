@@ -20,12 +20,13 @@ use crate::direct_match::concepts::compiler_trie::types::{
 };
 use crate::direct_match::concepts::program_ir::schema::{CompiledEdge, CompiledShape};
 use crate::direct_match::concepts::vm_ir::schema::{JoinTarget, KeyOrderGuard, TRIE_EMPTY, TrieId};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Count, FieldCode, Flag};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, MatchElement, MatchProperty, Navigation, Seal,
 };
+use ryo_relations::description::types::BindingTargetSource;
 
 /// Reports whether `shape` has a bare absent-field guard for `field`.
 pub(super) fn has_absent_field_guard(shape: &CompiledShape, field: FieldCode) -> Flag {
@@ -98,7 +99,7 @@ pub(super) fn through_field_allowed_kinds(
     let mut saw_any = Flag::Lowered;
     let mut collector = ThroughKindCollector {
         allowed: Vec::with_capacity(WILDCARD_KIND_THRESHOLD),
-        seen_set: FxHashSet::default(),
+        seen_set: FxHashSet::with_hasher(FxBuildHasher),
     };
     for edge in &shape.edges {
         if classify::pos_seal(edge.seal) != Flag::Raised
@@ -193,7 +194,7 @@ fn edge_alone_requires_multi(edge: &CompiledEdge) -> Flag {
 
 /// Reports whether any pair of direct edges on `field` proves two distinct children exist.
 fn direct_edges_require_multi(direct_edges: &[&CompiledEdge]) -> Flag {
-    let mut slot_owner: FxHashMap<Count, EdgeSlotOwner> = FxHashMap::default();
+    let mut slot_owner: FxHashMap<Count, EdgeSlotOwner> = FxHashMap::with_hasher(FxBuildHasher);
     for (idx, edge) in direct_edges.iter().enumerate() {
         let slot = shape_capture_slot(&edge.target);
         if slot.0 != usize::MAX {
@@ -414,6 +415,7 @@ pub(super) fn schedule_kind_lut<'a>(
 pub(super) fn schedule_text_split<'a>(
     plan: TextSplitPlan<'a>,
     dest: ResultSlot,
+    binding_target_source: BindingTargetSource,
     work: &mut TrieWorklist<'a>,
 ) {
     let mark = Count(work.entry_buf.len());
@@ -441,7 +443,7 @@ pub(super) fn schedule_text_split<'a>(
     work.steps.push(BuildStep::Assemble {
         pending: PendingSplit::Text {
             kind: plan.kind,
-            binding_target_source: plan.next_ctx.binding_target_source,
+            binding_target_source,
             live: plan.live,
             slots,
             branch_clauses: ir_builders::build_clause_set(RawClauseIds(cids)),
@@ -704,11 +706,12 @@ pub(super) fn schedule_field_split<'a>(
 pub(super) fn schedule_split_branch<'a>(
     branch: SplitBranch<'a>,
     dest: ResultSlot,
+    binding_target_source: BindingTargetSource,
     work: &mut TrieWorklist<'a>,
 ) {
     match branch {
         SplitBranch::KindLut(plan) => schedule_kind_lut(*plan, dest, work),
-        SplitBranch::Text(plan) => schedule_text_split(*plan, dest, work),
+        SplitBranch::Text(plan) => schedule_text_split(*plan, dest, binding_target_source, work),
         SplitBranch::FirstByte(plan) => schedule_first_byte(*plan, dest, work),
         SplitBranch::Binary {
             op,
@@ -724,7 +727,7 @@ pub(super) fn schedule_split_branch<'a>(
             work.steps.push(BuildStep::Assemble {
                 pending: PendingSplit::Binary {
                     op,
-                    binding_target_source: next_ctx.binding_target_source,
+                    binding_target_source,
                     live,
                     next_slot,
                     wild_slot,

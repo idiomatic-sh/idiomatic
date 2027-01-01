@@ -4,7 +4,7 @@ use crate::direct_match::concepts::vm_search::schema::{
     CompiledAsciiCiMultiNeedle, CompiledByteRegex, CompiledMultiNeedle,
 };
 use ryo_language::Flag;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Index into `RegexScreen::Patterns::ci_chunks`, avoiding `u16::MAX` sentinel collisions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

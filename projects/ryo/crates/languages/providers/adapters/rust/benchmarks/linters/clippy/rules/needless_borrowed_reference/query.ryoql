@@ -1,8 +1,0 @@
-match n: "ref-pat" {
-    not exists has token "mut-kw",
-    contains token "ref-kw",
-    not exists contains token at,
-    not exists contains p: "ident-pat" { not exists has token "ref-kw" },
-    not exists nearest "or-pat" | "let-stmt" | "match-arm" | "for-expr" | param { has token pipe }
-};
-emit n suppress attributes("clippy::needless_borrowed_reference,clippy::complexity,clippy::all");

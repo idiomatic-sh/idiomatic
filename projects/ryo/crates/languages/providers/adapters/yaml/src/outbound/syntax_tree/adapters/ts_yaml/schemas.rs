@@ -2,8 +2,8 @@
 
 use super::constants::{COMMENTS_RETAIN_CAP, DIAGNOSTICS_RETAIN_CAP};
 use super::types::{
-    CanonicalScratch, ChildHit, ExprKeyScratch, FlagBits, OptionalIdx, PointerScratch, SourceText,
-    SpanError, TsYamlStorage, YamlBytes, YamlNode, YamlSlice, YamlTextBuffer,
+    CanonicalScratch, ChildHit, ExprKeyScratch, NodeFlagBits, OptionalIdx, PointerScratch,
+    SourceText, SpanError, TsYamlStorage, YamlBytes, YamlNode, YamlSlice, YamlTextBuffer,
 };
 use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
@@ -14,64 +14,66 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     FieldChild, NodeFacts, OperatorTag, SiblingEdges,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
-use ryo_parser::{FlatNode, LeafClass, NodeIndex, SiblingPosition};
+use ryo_parser::tree::errors::SiblingPosition;
+use ryo_parser::tree::schema::NodeIndex;
+use ryo_parser::tree::types::{FlatNode, LeafClass};
 use ryo_parser_yaml::{
-    YamlField, YamlNodeFlagEntry, YamlNodeFlagState, YamlNodeFlags, YamlNodeKind, YamlStorage,
+    Field as ParserField, NodeFlagEntry, NodeFlagState, NodeFlags, NodeKind, Storage,
 };
 
-/// Wire schema wrapper converting `YamlNodeKind` into domain `Node`.
-struct NodeKindSchema(YamlNodeKind);
+/// Wire schema wrapper converting `NodeKind` into domain `Node`.
+struct NodeKindSchema(NodeKind);
 
 impl From<NodeKindSchema> for Node {
     fn from(schema: NodeKindSchema) -> Self {
         match schema.0 {
-            YamlNodeKind::Stream => Self::Stream,
-            YamlNodeKind::Document => Self::Document,
-            YamlNodeKind::BlockValue => Self::BlockValue,
-            YamlNodeKind::FlowValue => Self::FlowValue,
-            YamlNodeKind::BlockMapping => Self::BlockMapping,
-            YamlNodeKind::BlockMappingPair => Self::BlockMappingPair,
-            YamlNodeKind::BlockSequence => Self::BlockSequence,
-            YamlNodeKind::BlockSequenceItem => Self::BlockSequenceItem,
-            YamlNodeKind::BlockScalar => Self::BlockScalar,
-            YamlNodeKind::FlowMapping => Self::FlowMapping,
-            YamlNodeKind::FlowPair => Self::FlowPair,
-            YamlNodeKind::FlowSequence => Self::FlowSequence,
-            YamlNodeKind::PlainScalar => Self::PlainScalar,
-            YamlNodeKind::SingleQuoteScalar => Self::SingleQuoteScalar,
-            YamlNodeKind::DoubleQuoteScalar => Self::DoubleQuoteScalar,
-            YamlNodeKind::BooleanScalar => Self::BooleanScalar,
-            YamlNodeKind::FloatScalar => Self::FloatScalar,
-            YamlNodeKind::IntegerScalar => Self::IntegerScalar,
-            YamlNodeKind::NullScalar => Self::NullScalar,
-            YamlNodeKind::StringScalar => Self::StringScalar,
-            YamlNodeKind::EscapeSequence => Self::EscapeSequence,
-            YamlNodeKind::Alias => Self::Alias,
-            YamlNodeKind::AliasName => Self::AliasName,
-            YamlNodeKind::Anchor => Self::Anchor,
-            YamlNodeKind::AnchorName => Self::AnchorName,
-            YamlNodeKind::Tag => Self::Tag,
-            YamlNodeKind::YamlDirective => Self::YamlDirective,
-            YamlNodeKind::YamlVersion => Self::YamlVersion,
-            YamlNodeKind::TagDirective => Self::TagDirective,
-            YamlNodeKind::TagHandle => Self::TagHandle,
-            YamlNodeKind::TagPrefix => Self::TagPrefix,
-            YamlNodeKind::ReservedDirective => Self::ReservedDirective,
-            YamlNodeKind::DirectiveName => Self::DirectiveName,
-            YamlNodeKind::DirectiveParameter => Self::DirectiveParameter,
+            NodeKind::Stream => Self::Stream,
+            NodeKind::Document => Self::Document,
+            NodeKind::BlockValue => Self::BlockValue,
+            NodeKind::FlowValue => Self::FlowValue,
+            NodeKind::BlockMapping => Self::BlockMapping,
+            NodeKind::BlockMappingPair => Self::BlockMappingPair,
+            NodeKind::BlockSequence => Self::BlockSequence,
+            NodeKind::BlockSequenceItem => Self::BlockSequenceItem,
+            NodeKind::BlockScalar => Self::BlockScalar,
+            NodeKind::FlowMapping => Self::FlowMapping,
+            NodeKind::FlowPair => Self::FlowPair,
+            NodeKind::FlowSequence => Self::FlowSequence,
+            NodeKind::PlainScalar => Self::PlainScalar,
+            NodeKind::SingleQuoteScalar => Self::SingleQuoteScalar,
+            NodeKind::DoubleQuoteScalar => Self::DoubleQuoteScalar,
+            NodeKind::BooleanScalar => Self::BooleanScalar,
+            NodeKind::FloatScalar => Self::FloatScalar,
+            NodeKind::IntegerScalar => Self::IntegerScalar,
+            NodeKind::NullScalar => Self::NullScalar,
+            NodeKind::StringScalar => Self::StringScalar,
+            NodeKind::EscapeSequence => Self::EscapeSequence,
+            NodeKind::Alias => Self::Alias,
+            NodeKind::AliasName => Self::AliasName,
+            NodeKind::Anchor => Self::Anchor,
+            NodeKind::AnchorName => Self::AnchorName,
+            NodeKind::Tag => Self::Tag,
+            NodeKind::YamlDirective => Self::YamlDirective,
+            NodeKind::YamlVersion => Self::YamlVersion,
+            NodeKind::TagDirective => Self::TagDirective,
+            NodeKind::TagHandle => Self::TagHandle,
+            NodeKind::TagPrefix => Self::TagPrefix,
+            NodeKind::ReservedDirective => Self::ReservedDirective,
+            NodeKind::DirectiveName => Self::DirectiveName,
+            NodeKind::DirectiveParameter => Self::DirectiveParameter,
         }
     }
 }
 
-/// Wire schema wrapper converting `YamlField` into vocabulary `FieldCode`.
-struct FieldSchema(YamlField);
+/// Wire schema wrapper converting `ParserField` into vocabulary `FieldCode`.
+struct FieldSchema(ParserField);
 
 impl From<FieldSchema> for FieldCode {
     fn from(schema: FieldSchema) -> Self {
         match schema.0 {
-            YamlField::None => Self::NO_FIELD,
-            YamlField::Key => Field::Key.into(),
-            YamlField::Value => Field::Value.into(),
+            ParserField::None => Self::NO_FIELD,
+            ParserField::Key => Field::Key.into(),
+            ParserField::Value => Field::Value.into(),
         }
     }
 }
@@ -91,9 +93,9 @@ impl From<SiblingSchema> for SiblingEdges {
 }
 
 /// Construct empty worker-local parser, comments, and diagnostics scratch storage for `ts_yaml`.
-pub(super) const fn new_storage() -> TsYamlStorage {
+pub(super) fn new_storage() -> TsYamlStorage {
     TsYamlStorage {
-        parser: YamlStorage::empty(),
+        parser: Storage::empty(),
         comments: Vec::new(),
         diagnostics: Vec::new(),
     }
@@ -122,7 +124,6 @@ pub(super) const fn empty_pointer_scratch() -> PointerScratch {
 
 /// Clear and cap all reusable worker storage buffers after completing or rejecting a file.
 pub(super) fn reset_storage(storage: &mut TsYamlStorage) {
-    storage.parser.reset_storage();
     storage.comments.clear();
     if storage.comments.capacity() > COMMENTS_RETAIN_CAP {
         storage.comments.shrink_to(COMMENTS_RETAIN_CAP);
@@ -176,27 +177,27 @@ pub(super) fn sibling_position_to_edges(position: SiblingPosition) -> SiblingEdg
     SiblingEdges::from(SiblingSchema(position))
 }
 
-/// Convert compact `YamlNodeKind` to domain `Node`.
+/// Convert compact `NodeKind` to domain `Node`.
 #[inline]
-pub(super) fn flat_to_node(kind: YamlNodeKind) -> Node {
+pub(super) fn flat_to_node(kind: NodeKind) -> Node {
     Node::from(NodeKindSchema(kind))
 }
 
-/// Convert compact `YamlNodeKind` directly to vocabulary `KindBits`.
+/// Convert compact `NodeKind` directly to vocabulary `KindBits`.
 #[inline]
-pub(super) fn flat_kind_bits(kind: YamlNodeKind) -> KindBits {
+pub(super) fn flat_kind_bits(kind: NodeKind) -> KindBits {
     syntax_types::kind_bits(Kind::Node(flat_to_node(kind)))
 }
 
-/// Convert compact `YamlField` to vocabulary `FieldCode`.
+/// Convert compact `Field` to vocabulary `FieldCode`.
 #[inline]
-pub(super) fn flat_field_code(field: YamlField) -> FieldCode {
+pub(super) fn flat_field_code(field: ParserField) -> FieldCode {
     FieldCode::from(FieldSchema(field))
 }
 
 /// Whether `kind` is guaranteed to have zero direct child AST productions.
 #[inline]
-pub(super) const fn flat_is_leaf(kind: YamlNodeKind) -> Flag {
+pub(super) const fn flat_is_leaf(kind: NodeKind) -> Flag {
     match kind.leaf_class() {
         LeafClass::Leaf => Flag::Raised,
         LeafClass::Branch => Flag::Lowered,
@@ -205,7 +206,7 @@ pub(super) const fn flat_is_leaf(kind: YamlNodeKind) -> Flag {
 
 /// Half-open UTF-8 byte span of `flat` in original file coordinates.
 #[inline]
-pub(super) fn flat_node_span(flat: FlatNode<YamlNodeKind, YamlField>) -> ByteSpan {
+pub(super) fn flat_node_span(flat: FlatNode<NodeKind, ParserField>) -> ByteSpan {
     ByteSpan {
         start: Offset::from(u32::from(flat.start())),
         end: Offset::from(u32::from(flat.end())),
@@ -214,7 +215,7 @@ pub(super) fn flat_node_span(flat: FlatNode<YamlNodeKind, YamlField>) -> ByteSpa
 
 /// Build `NodeFacts` for an already-fetched flat YAML AST node.
 #[inline]
-pub(super) fn flat_node_facts(flat: FlatNode<YamlNodeKind, YamlField>) -> NodeFacts {
+pub(super) fn flat_node_facts(flat: FlatNode<NodeKind, ParserField>) -> NodeFacts {
     NodeFacts {
         kind: flat_kind_bits(flat.kind()),
         field: flat_field_code(flat.field()),
@@ -226,18 +227,18 @@ pub(super) fn flat_node_facts(flat: FlatNode<YamlNodeKind, YamlField>) -> NodeFa
 /// Look up a validated flat node by `YamlNode`, failing loudly if corrupted/out-of-bounds.
 #[inline]
 pub(super) fn require_node(
-    nodes: &[FlatNode<YamlNodeKind, YamlField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: YamlNode,
-) -> FlatNode<YamlNodeKind, YamlField> {
+) -> FlatNode<NodeKind, ParserField> {
     require_node_at(nodes, u32_to_usize(node.0))
 }
 
 /// Look up a validated flat node by `usize` index, failing loudly if out-of-bounds.
 #[inline]
 pub(super) fn require_node_at(
-    nodes: &[FlatNode<YamlNodeKind, YamlField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     idx: usize,
-) -> FlatNode<YamlNodeKind, YamlField> {
+) -> FlatNode<NodeKind, ParserField> {
     if let Some(&flat) = nodes.get(idx) {
         return flat;
     }
@@ -251,41 +252,41 @@ pub(super) fn require_node_at(
 
 /// O(1) check whether `node` carries any non-`Plain` auxiliary flag bit.
 #[inline]
-pub(super) fn node_has_flag(bits: FlagBits<'_>, node: YamlNode) -> Flag {
+pub(super) fn node_has_flag(bits: NodeFlagBits<'_>, node: YamlNode) -> Flag {
     let Ok(idx) = NodeIndex::try_from(node.0) else {
         return Flag::Lowered;
     };
     match ryo_parser_yaml::has_node_flag(bits.0, idx) {
-        YamlNodeFlagState::Flagged => Flag::Raised,
-        YamlNodeFlagState::Plain => Flag::Lowered,
+        NodeFlagState::Flagged => Flag::Raised,
+        NodeFlagState::Plain => Flag::Lowered,
     }
 }
 
-/// Look up auxiliary `YamlNodeFlags` for `node` in the sparse sorted side-table (`Plain` when omitted).
+/// Look up auxiliary `NodeFlags` for `node` in the sparse sorted side-table (`Plain` when omitted).
 #[inline]
-pub(super) fn node_flags_at(flags: &[YamlNodeFlagEntry], node: YamlNode) -> YamlNodeFlags {
+pub(super) fn node_flags_at(flags: &[NodeFlagEntry], node: YamlNode) -> NodeFlags {
     if flags.is_empty() {
-        return YamlNodeFlags::Plain;
+        return NodeFlags::Plain;
     }
     match flags.binary_search_by_key(&node.0, |entry| u32::from(entry.node_index)) {
         Ok(pos) => match flags.get(pos) {
             Some(entry) => entry.flags,
-            None => YamlNodeFlags::Plain,
+            None => NodeFlags::Plain,
         },
-        Err(_) => YamlNodeFlags::Plain,
+        Err(_) => NodeFlags::Plain,
     }
 }
 
 /// Half-open UTF-8 byte span of validated `node` in original file coordinates.
 #[inline]
-pub(super) fn node_span(nodes: &[FlatNode<YamlNodeKind, YamlField>], node: YamlNode) -> ByteSpan {
+pub(super) fn node_span(nodes: &[FlatNode<NodeKind, ParserField>], node: YamlNode) -> ByteSpan {
     flat_node_span(require_node(nodes, node))
 }
 
 /// Borrow the validated UTF-8 source slice spanned by `flat`, returning `Err(SpanError::OutOfBounds)` if invalid.
 #[inline]
 pub(super) fn flat_text<'a>(
-    flat: FlatNode<YamlNodeKind, YamlField>,
+    flat: FlatNode<NodeKind, ParserField>,
     source: SourceText<'a>,
 ) -> Result<YamlSlice<'a>, SpanError> {
     let start = u32_to_usize(u32::from(flat.start()));
@@ -299,7 +300,7 @@ pub(super) fn flat_text<'a>(
 /// Borrow the raw UTF-8 byte slice spanned by `flat` without re-checking UTF-8 char boundaries.
 #[inline]
 pub(super) fn flat_bytes<'a>(
-    flat: FlatNode<YamlNodeKind, YamlField>,
+    flat: FlatNode<NodeKind, ParserField>,
     source: SourceText<'a>,
 ) -> Result<YamlBytes<'a>, SpanError> {
     let start = u32_to_usize(u32::from(flat.start()));
@@ -310,19 +311,19 @@ pub(super) fn flat_bytes<'a>(
     }
 }
 
-/// Look up the direct child of `pair` carrying `target_field` (`YamlField::Key` or `YamlField::Value`).
+/// Look up the direct child of `pair` carrying `target_field` (`Field::Key` or `Field::Value`).
 #[inline]
 pub(super) fn pair_field_child(
-    nodes: &[FlatNode<YamlNodeKind, YamlField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     pair: YamlNode,
-    target_field: YamlField,
+    target_field: ParserField,
 ) -> FieldChild<YamlNode> {
     let Some(&pair_flat) = nodes.get(u32_to_usize(pair.0)) else {
         return FieldChild::Absent;
     };
     if !matches!(
         pair_flat.kind(),
-        YamlNodeKind::BlockMappingPair | YamlNodeKind::FlowPair
+        NodeKind::BlockMappingPair | NodeKind::FlowPair
     ) {
         return FieldChild::Absent;
     }
@@ -352,7 +353,7 @@ pub(super) fn pair_field_child(
 /// Look up the first direct child of `node` that is neither `Anchor` nor `Tag`.
 #[inline]
 pub(super) fn first_value_child(
-    nodes: &[FlatNode<YamlNodeKind, YamlField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: YamlNode,
 ) -> ChildHit {
     let Some(&flat) = nodes.get(u32_to_usize(node.0)) else {
@@ -366,7 +367,7 @@ pub(super) fn first_value_child(
         let Some(&child_flat) = nodes.get(u32_to_usize(child)) else {
             break;
         };
-        if !matches!(child_flat.kind(), YamlNodeKind::Anchor | YamlNodeKind::Tag) {
+        if !matches!(child_flat.kind(), NodeKind::Anchor | NodeKind::Tag) {
             return ChildHit::Found {
                 node: YamlNode(child),
                 kind: child_flat.kind(),
@@ -377,10 +378,10 @@ pub(super) fn first_value_child(
     ChildHit::Absent
 }
 
-/// Look up the optional direct `YamlNodeKind::Tag` child of a `BlockValue`/`FlowValue` wrapper.
+/// Look up the optional direct `NodeKind::Tag` child of a `BlockValue`/`FlowValue` wrapper.
 #[inline]
 pub(super) fn wrapper_tag_child(
-    nodes: &[FlatNode<YamlNodeKind, YamlField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     wrap: YamlNode,
 ) -> OptionalIdx {
     let Some(&flat) = nodes.get(u32_to_usize(wrap.0)) else {
@@ -394,10 +395,10 @@ pub(super) fn wrapper_tag_child(
         let Some(&child_flat) = nodes.get(u32_to_usize(child)) else {
             break;
         };
-        if child_flat.kind() == YamlNodeKind::Tag {
+        if child_flat.kind() == NodeKind::Tag {
             return OptionalIdx::At(YamlNode(child));
         }
-        if child_flat.kind() != YamlNodeKind::Anchor {
+        if child_flat.kind() != NodeKind::Anchor {
             break;
         }
         child = u32::from(child_flat.subtree_end());

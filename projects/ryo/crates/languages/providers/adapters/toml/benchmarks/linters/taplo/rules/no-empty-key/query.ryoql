@@ -1,2 +1,0 @@
-match seg: key-segment where seg.string_decoded = "";
-emit seg;

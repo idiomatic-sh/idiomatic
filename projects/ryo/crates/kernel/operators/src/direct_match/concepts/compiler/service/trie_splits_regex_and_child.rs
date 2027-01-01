@@ -18,7 +18,7 @@ use crate::direct_match::concepts::compiler_trie::types::{
 };
 use crate::direct_match::concepts::program_ir::schema::ClauseScopedGuards;
 use crate::direct_match::concepts::vm_ir::schema::CompiledRegex;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::{Count, Flag};
 
 /// Find the first unconsumed `FactRegex` atom matching `key` and `spec.expect_match`.
@@ -132,7 +132,7 @@ fn find_child_scan_exact_bit(
 
 /// Find the most frequent unconsumed `ScopedGuards` mask across `entries`.
 fn find_best_scoped_guards(entries: &[Entry<'_>]) -> BestScopedGuards {
-    let mut counts: FxHashMap<ClauseScopedGuards, Count> = FxHashMap::default();
+    let mut counts: FxHashMap<ClauseScopedGuards, Count> = FxHashMap::with_hasher(FxBuildHasher);
     for entry in entries {
         if let EntryShapeView::Node {
             shape: shape_ir, ..
@@ -158,9 +158,10 @@ fn build_scoped_guards_plan<'a>(
     entries: &[Entry<'a>],
     ctx: OwnedBuildCtx,
     best_guards: ClauseScopedGuards,
+    matched_count: Count,
 ) -> SplitPlan<'a> {
-    let mut matched = Vec::with_capacity(entries.len());
-    let mut wildcard = Vec::with_capacity(entries.len());
+    let mut matched = Vec::with_capacity(matched_count.0);
+    let mut wildcard = Vec::with_capacity(entries.len().saturating_sub(matched_count.0));
     let query = AtomQuery::ScopedGuardsExact(best_guards);
     for &entry in entries {
         if let EntryShapeView::Node {
@@ -198,7 +199,7 @@ pub(super) fn plan_uniform_scoped_guards_split<'a>(
     if count.0 != entries.len() {
         return SplitPlan::Leaf;
     }
-    build_scoped_guards_plan(entries, ctx, guards)
+    build_scoped_guards_plan(entries, ctx, guards, count)
 }
 
 /// Plans a root-depth `ScopedGuards` split on the most frequent unconsumed guard mask.
@@ -210,10 +211,10 @@ pub(super) fn plan_any_scoped_guards_split<'a>(
     if ctx.depth.0 != 0 || arena_len.0 >= MAX_TRIE_ARENA_NODES {
         return SplitPlan::Leaf;
     }
-    let BestScopedGuards::Found { guards, .. } = find_best_scoped_guards(entries) else {
+    let BestScopedGuards::Found { guards, count } = find_best_scoped_guards(entries) else {
         return SplitPlan::Leaf;
     };
-    build_scoped_guards_plan(entries, ctx, guards)
+    build_scoped_guards_plan(entries, ctx, guards, count)
 }
 
 /// Shared planner for positive or negative `FactRegex` splits driven by `spec`.
@@ -226,7 +227,8 @@ fn plan_fact_regex_with_spec<'a>(
     if (ctx.used_mask.0 & spec.used_bit.0) != 0 || arena_len.0 >= MAX_TRIE_ARENA_NODES {
         return SplitPlan::Leaf;
     }
-    let mut counts: FxHashMap<FactRegexKey<'a>, FactRegexCount<'a>> = FxHashMap::default();
+    let mut counts: FxHashMap<FactRegexKey<'a>, FactRegexCount<'a>> =
+        FxHashMap::with_hasher(FxBuildHasher);
     for entry in entries {
         if let EntryShapeView::Node {
             shape: shape_ir, ..
@@ -258,8 +260,8 @@ fn plan_fact_regex_with_spec<'a>(
         return SplitPlan::Leaf;
     };
     let best_regex = best_val.regex.clone();
-    let mut matched = Vec::with_capacity(entries.len());
-    let mut wildcard = Vec::with_capacity(entries.len());
+    let mut matched = Vec::with_capacity(best_val.count.0);
+    let mut wildcard = Vec::with_capacity(entries.len().saturating_sub(best_val.count.0));
     for &entry in entries {
         if let EntryShapeView::Node {
             shape: shape_ir, ..
@@ -378,7 +380,8 @@ fn plan_text_regex_with_spec<'a>(
     if (ctx.used_mask.0 & spec.used_bit.0) != 0 || arena_len.0 >= MAX_TRIE_ARENA_NODES {
         return SplitPlan::Leaf;
     }
-    let mut counts: FxHashMap<RegexKey<'a>, TextRegexCount<'a>> = FxHashMap::default();
+    let mut counts: FxHashMap<RegexKey<'a>, TextRegexCount<'a>> =
+        FxHashMap::with_hasher(FxBuildHasher);
     for entry in entries {
         if let EntryShapeView::Node {
             shape: shape_ir, ..
@@ -406,8 +409,8 @@ fn plan_text_regex_with_spec<'a>(
         TextRegexSource::Prefix(prefix) => CompiledRegex::StartsWith(Box::<[u8]>::from(prefix.0)),
         TextRegexSource::Regex(regex) => regex.clone(),
     };
-    let mut matched = Vec::with_capacity(entries.len());
-    let mut wildcard = Vec::with_capacity(entries.len());
+    let mut matched = Vec::with_capacity(best_val.count.0);
+    let mut wildcard = Vec::with_capacity(entries.len().saturating_sub(best_val.count.0));
     for &entry in entries {
         if let EntryShapeView::Node {
             shape: shape_ir, ..
@@ -537,8 +540,8 @@ fn plan_child_fact_scan_with_spec<'a>(
         return SplitPlan::Leaf;
     }
     let mut counter = ChildScanCounter {
-        counts: FxHashMap::default(),
-        seen: FxHashSet::default(),
+        counts: FxHashMap::with_hasher(FxBuildHasher),
+        seen: FxHashSet::with_hasher(FxBuildHasher),
     };
     for entry in entries {
         if let EntryShapeView::Node {
@@ -557,8 +560,8 @@ fn plan_child_fact_scan_with_spec<'a>(
     };
     let best_kinds = best_val.kinds.clone();
     let best_fact = best_val.fact.clone();
-    let mut matched = Vec::with_capacity(entries.len());
-    let mut wildcard = Vec::with_capacity(entries.len());
+    let mut matched = Vec::with_capacity(best_val.count.0);
+    let mut wildcard = Vec::with_capacity(entries.len().saturating_sub(best_val.count.0));
     for &entry in entries {
         if let EntryShapeView::Node {
             shape: shape_ir, ..

@@ -14,7 +14,7 @@ use ryo_plan::pattern_plan::types::{
     Comparison, MatchProperty, MatchValue, Series, StructuralMatch,
 };
 use ryo_relations::description::types::MultiValuedFields;
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_relations::description::types::WordText;
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, BinaryHeap};
 

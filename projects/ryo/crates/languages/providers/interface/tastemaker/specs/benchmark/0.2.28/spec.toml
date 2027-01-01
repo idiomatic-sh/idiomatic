@@ -1,5 +1,5 @@
 description = "A language's comparative lint benchmark: shared project inputs and local linter packs."
-why = "Project revisions and edit patches belong to the language. Each pinned linter pack owns its inventory and canonical rules/<id>/query.ryoql plus cases.toml. Active query and cases assets must be paired; archived profile snapshots remain evidence, not another active source."
+why = "Project revisions and edit patches belong to the language. Each pinned linter pack owns its inventory and canonical rules/<id>/query.star plus cases.toml. Active query and cases assets must be paired; archived profile snapshots remain evidence, not another active source."
 specs = [
   { spec = "idiomatic.ryo.language/benchmark-linter@0.3.2", include = ["linters/{linter}"], count = { min = 0 }, params = { source-line-limit = 400 }, description = "The pinned inventory and canonical rule assets of each linter pack." },
 ]
@@ -32,7 +32,7 @@ given.files.'benchmark.toml' = ''
 given.files.'patches/one.patch' = ''
 given.files.'patches/two.patch' = ''
 given.files.'linters/tool/benchmark.toml' = ''
-given.files.'linters/tool/rules/F001/query.ryoql' = ''
+given.files.'linters/tool/rules/F001/query.star' = ''
 given.files.'linters/tool/rules/F001/cases.toml' = ''
 then.only = ["idiomatic.ryo.language/benchmark#closed", "idiomatic.ryo.language/benchmark-linter#closed", "idiomatic.ryo.language/benchmark-linter/companions"]
 
@@ -44,7 +44,7 @@ given.files.'benchmark.toml' = ''
 given.files.'patches/one.patch' = ''
 given.files.'patches/two.patch' = ''
 given.files.'linters/tool/benchmark.toml' = ''
-given.files.'linters/tool/rules/F001/query.ryoql' = ''
+given.files.'linters/tool/rules/F001/query.star' = ''
 given.files.'linters/tool/rules/F001/cases.toml' = ''
 given.files.'reference/unowned.txt' = ''
 then.findings = [{ rule = 'benchmark#closed', path = 'reference/unowned.txt' }]
@@ -58,8 +58,8 @@ given.files.'benchmark.toml' = ''
 given.files.'patches/one.patch' = ''
 given.files.'patches/two.patch' = ''
 given.files.'linters/tool/benchmark.toml' = ''
-given.files.'linters/tool/rules/F001/query.ryoql' = ''
-then.findings = [{ rule = 'idiomatic.ryo.language/benchmark-linter/companions', path = 'linters/tool/rules/F001/query.ryoql' }]
+given.files.'linters/tool/rules/F001/query.star' = ''
+then.findings = [{ rule = 'idiomatic.ryo.language/benchmark-linter/companions', path = 'linters/tool/rules/F001/query.star' }]
 then.only = ["idiomatic.ryo.language/benchmark#closed", "idiomatic.ryo.language/benchmark-linter#closed", "idiomatic.ryo.language/benchmark-linter/companions"]
 
 [[scenarios]]

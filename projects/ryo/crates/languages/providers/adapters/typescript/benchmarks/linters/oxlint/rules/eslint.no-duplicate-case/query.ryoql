@@ -1,2 +1,0 @@
-match "switch-case" { test: b: _, first after "switch-case" { test: n: _ } } where n.expression_key = b.expression_key;
-emit keyed(n,b) suppress comments("no-duplicate-case") from "typescript/oxlint/eslint-directives";

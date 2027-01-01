@@ -2,8 +2,8 @@
 
 use super::constants::{INLINE_STACK_CAP, POINT_RESET_FILE};
 use super::interface::{
-    DecisionDagInput, DecisionDagOutput, DecisionDagScratch, DecisionDagServicePort,
-    DecisionDagSessionServicePort, EmitCount,
+    DagInput, DagOutput, DagScratch, DecisionDagServicePort, DecisionDagSessionServicePort,
+    EmitCount,
 };
 use super::types::{
     DagTrail, DagTrailSlot, FrameSlot, SiblingEdgesCache, TrailIndex, TrieFrameStack,
@@ -26,7 +26,7 @@ mod stack;
 mod trie_eval;
 
 #[cfg(test)]
-impl DecisionDagScratch {
+impl DagScratch {
     /// Inspect total direct-leaf hits emitted on this worker scratch (unit tests only).
     pub(crate) const fn direct_leaf_emits_for_test(&self) -> EmitCount {
         self.direct_leaf_emits
@@ -59,8 +59,8 @@ impl<I: Instruments> DecisionDagServicePort for DecisionDagService<I> {
     where
         Self: 'a;
 
-    fn new_scratch(&self) -> DecisionDagScratch {
-        DecisionDagScratch {
+    fn new_scratch(&self) -> DagScratch {
+        DagScratch {
             node_gen: DedupGen(0),
             dispatched_gen: Vec::new(),
             gen_epoch: DedupGen(0),
@@ -69,7 +69,7 @@ impl<I: Instruments> DecisionDagServicePort for DecisionDagService<I> {
         }
     }
 
-    fn reset_file(&self, scratch: &mut DecisionDagScratch, clause_count: Count) {
+    fn reset_file(&self, scratch: &mut DagScratch, clause_count: Count) {
         self.instruments
             .measure_leaf(PointName::from(POINT_RESET_FILE), || {
                 scratch.node_gen = DedupGen(0);
@@ -96,7 +96,7 @@ where
     /// Borrowed instrumentation kit for coarse leaf measurement at the session boundary.
     instruments: &'a Owner::Kit,
     /// Reusable per-worker deduplication state.
-    scratch: &'a mut DecisionDagScratch,
+    scratch: &'a mut DagScratch,
     /// Borrow of the live native syntax tree.
     tree: &'a T,
     /// Reusable buffer for field children and node children queries (kept warm per file).
@@ -124,11 +124,7 @@ where
 {
     /// Construct a per-file trie dispatch session borrowing `instruments`, `scratch`, and `tree`.
     #[inline]
-    pub(super) fn new<K>(
-        instruments: &'a K,
-        scratch: &'a mut DecisionDagScratch,
-        tree: &'a T,
-    ) -> Self
+    pub(super) fn new<K>(instruments: &'a K, scratch: &'a mut DagScratch, tree: &'a T) -> Self
     where
         K: Instruments,
         Owner: DecisionDagServicePort<Kit = K>,
@@ -156,14 +152,14 @@ where
     }
 }
 
-impl<'a, Owner, T> From<(&'a Owner, &'a mut DecisionDagScratch, &'a T)>
+impl<'a, Owner, T> From<(&'a Owner, &'a mut DagScratch, &'a T)>
     for DecisionDagSessionService<'a, Owner, T>
 where
     Owner: DecisionDagServicePort,
     T: SyntaxTreeServicePort,
 {
     #[inline]
-    fn from((owner, scratch, tree): (&'a Owner, &'a mut DecisionDagScratch, &'a T)) -> Self {
+    fn from((owner, scratch, tree): (&'a Owner, &'a mut DagScratch, &'a T)) -> Self {
         Self::new(owner.dag_kit(), scratch, tree)
     }
 }
@@ -177,8 +173,8 @@ where
     fn dispatch(
         &mut self,
         active: ActiveScreenView<'_>,
-        input: DecisionDagInput<'_, T::Node>,
-        mut out: DecisionDagOutput<'_, T::Node>,
+        input: DagInput<'_, T::Node>,
+        mut out: DagOutput<'_, T::Node>,
     ) -> Result<(), WalkError> {
         let instruments = self.instruments;
         instruments.measure_leaf(PointName::from(module_path!()), || {

@@ -1,5 +1,0 @@
-match pair: "block-mapping-pair" | "flow-pair" {
-    value: v: "flow-node" | "block-node"
-} where pair.static_name = "description"
-  and v.string_decoded matches "<script";
-emit v;

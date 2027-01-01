@@ -1,13 +1,15 @@
 //! Unit tests verifying stateless `&self` `ParserServicePort` ergonomics and storage reuse.
 
 use super::interface::{ParserServicePort, ParserSessionServicePort};
-use crate::tree::constants;
 use crate::tree::errors::ParseError;
+use crate::tree::factory as tree_factory;
+use crate::tree::interface::TreeServicePort as _;
 use crate::tree::schema::SourceOffset;
 use crate::tree::types::{
-    BufferCapacity, FlatTreeBuilder, NodeCount, ParsedTree, ParserSource, SourceSpan,
+    BufferCapacity, BuilderCapacity, FlatTreeBuilder, NodeCount, ParsedTree, ParserSource,
+    SourceSpan,
 };
-use crate::tree::validation;
+use instrumentation::Off;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -32,9 +34,13 @@ impl WordStorage {
     }
 
     fn reset_storage(&mut self) {
-        self.builder.reset(
-            BufferCapacity::from(32_usize),
-            BufferCapacity::from(8_usize),
+        let tree = tree_factory::new(Off);
+        tree.reset_builder(
+            &mut self.builder,
+            BuilderCapacity {
+                nodes: BufferCapacity::from(32_usize),
+                frames: BufferCapacity::from(8_usize),
+            },
         );
     }
 }
@@ -57,22 +63,26 @@ impl ParserSessionServicePort<AtomKind, AtomField, ()> for WordSession<'_> {
         source: ParserSource<'a>,
     ) -> Result<ParsedTree<'a, AtomKind, AtomField, ()>, ParseError> {
         self.storage.reset_storage();
+        let tree_svc = tree_factory::new(Off);
         let text = source.as_ref();
-        let total_end = constants::checked_offset(text.len())?;
-        let root =
-            self.storage
-                .builder
-                .open_node(AtomKind::Doc, AtomField::None, SourceOffset::ZERO)?;
+        let total_end = SourceOffset::try_from(text.len())?;
+        let root = tree_svc.open_node(
+            &mut self.storage.builder,
+            AtomKind::Doc,
+            AtomField::None,
+            SourceOffset::ZERO,
+        )?;
         if !text.is_empty() {
-            let _word = self.storage.builder.push_leaf(
+            let _word = tree_svc.push_leaf(
+                &mut self.storage.builder,
                 AtomKind::Word,
                 AtomField::None,
-                SourceSpan::new(SourceOffset::ZERO, total_end),
+                SourceSpan::range(SourceOffset::ZERO, total_end),
             )?;
         }
-        let _closed = self.storage.builder.close_node(root, total_end)?;
+        let _closed = tree_svc.close_node(&mut self.storage.builder, root, total_end)?;
         let tree = self.storage.builder.finish()?;
-        validation::validate_flat_tree(tree, source)?;
+        let _validated = tree.validate(source)?;
         Ok(ParsedTree { tree, extra: () })
     }
 
@@ -94,10 +104,10 @@ impl ParserServicePort for StatelessWordParser {
 
     fn storage(&self) -> Self::Storage {
         WordStorage {
-            builder: FlatTreeBuilder::with_capacity(
-                BufferCapacity::from(16_usize),
-                BufferCapacity::from(4_usize),
-            ),
+            builder: FlatTreeBuilder::from(BuilderCapacity {
+                nodes: BufferCapacity::from(16_usize),
+                frames: BufferCapacity::from(4_usize),
+            }),
         }
     }
 }

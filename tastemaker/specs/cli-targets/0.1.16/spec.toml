@@ -7,7 +7,7 @@ params.languages = { type = "identifier", description = "Whether language provid
 params.writes = { type = "set<string>", description = "Commands that mutate workspace state." }
 params.markdown = { type = "identifier", description = "Whether markdown output is offered (`offered` or `absent`)." }
 specs = [
-  { spec = "idiomatic.arch/rust-crate@0.2.9", include = ["."], description = "Zero-mirror Cargo manifest, README, lib root, and standard test/bench layout." },
+  { spec = "idiomatic.arch/rust-crate@0.2.10", include = ["."], description = "Zero-mirror Cargo manifest, README, lib root, and standard test/bench layout." },
   { spec = "idiomatic.arch/cli@0.15.22", include = ["."], params = { library = { param = "library" }, markdown = { param = "markdown" }, product = { param = "product" }, writes = { param = "writes" }, probe = { param = "probe" }, languages = { param = "languages" } }, description = "CLI command tree, outcome, output, and smoke/contract tests." },
 ]
 

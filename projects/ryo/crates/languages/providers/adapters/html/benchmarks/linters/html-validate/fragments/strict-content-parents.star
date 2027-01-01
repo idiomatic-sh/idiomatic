@@ -1,0 +1,18 @@
+STRICT_CONTENT_PARENTS = [
+    "colgroup",
+    "dl",
+    "head",
+    "hgroup",
+    "html",
+    "menu",
+    "ol",
+    "optgroup",
+    "picture",
+    "select",
+    "table",
+    "tbody",
+    "tfoot",
+    "thead",
+    "tr",
+    "ul",
+]

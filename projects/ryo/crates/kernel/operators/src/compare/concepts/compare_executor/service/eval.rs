@@ -1,6 +1,6 @@
 //! Stage-2 scalar/tuple ordering, comparison evaluation, and composite join-key extraction.
 
-use super::super::super::super::errors::CompareExecError;
+use super::super::super::super::errors::ExecError;
 use super::super::super::ir::schema::{
     CompareTextSlice, CompiledCompareComparison, CompiledCompareMatcher, CompiledJoinKeyPair,
 };
@@ -63,6 +63,9 @@ fn compare_eval_values(lhs: &EvalValue<'_>, rhs: &EvalValue<'_>) -> EvalOrder {
                 re.0,
             )));
         }
+        (EvalValue::Witness(lhs_id), EvalValue::Witness(rhs_id)) => {
+            return EvalOrder::Ordered(lhs_id.cmp(rhs_id));
+        }
         (EvalValue::Tuple(_), EvalValue::Tuple(_)) => {}
         _ => return EvalOrder::Incomparable,
     }
@@ -94,6 +97,12 @@ fn compare_eval_values(lhs: &EvalValue<'_>, rhs: &EvalValue<'_>) -> EvalOrder {
                 },
             ) => {
                 let ord = (lf.0.as_ref(), ls.0, le.0).cmp(&(rf.0.as_ref(), rs.0, re.0));
+                if ord != Ordering::Equal {
+                    return EvalOrder::Ordered(ord);
+                }
+            }
+            (EvalValue::Witness(lhs_id), EvalValue::Witness(rhs_id)) => {
+                let ord = lhs_id.cmp(rhs_id);
                 if ord != Ordering::Equal {
                     return EvalOrder::Ordered(ord);
                 }
@@ -154,7 +163,7 @@ fn compare_scalars(
 pub(super) fn eval_comparison(
     comp: &CompiledCompareComparison,
     rows: &[BoundRow<'_>],
-) -> Result<Flag, CompareExecError> {
+) -> Result<Flag, ExecError> {
     let EvalOutcome::Value(left_val) = eval_step::eval_expr(&comp.left, rows)? else {
         return Ok(Flag::Lowered);
     };
@@ -237,7 +246,7 @@ pub(super) fn eval_join_key(
     key_pairs: &[CompiledJoinKeyPair],
     side: KeySide,
     rows: &[BoundRow<'_>],
-) -> Result<KeyOutcome, CompareExecError> {
+) -> Result<KeyOutcome, ExecError> {
     let mut cells = Vec::with_capacity(key_pairs.len());
     let mut scratch = EvalScratch {
         work: Vec::new(),

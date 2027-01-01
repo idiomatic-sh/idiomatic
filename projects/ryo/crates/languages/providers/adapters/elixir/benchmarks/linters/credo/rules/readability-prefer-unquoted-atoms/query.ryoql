@@ -1,3 +1,0 @@
-match a: "quoted-atom"
-    where a.string_decoded matches "^[a-z_][a-zA-Z0-9_@]*[?!]?$";
-emit a suppress comments("Credo.Check.Readability.PreferUnquotedAtoms") from "elixir/credo/credo-directives";

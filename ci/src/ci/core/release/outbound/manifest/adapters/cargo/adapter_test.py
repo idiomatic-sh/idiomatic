@@ -51,7 +51,7 @@ def test_a_product_reads_from_cargo_metadata_and_npm_s_platform_packages(tmp_pat
     platforms(tmp_path / "projects/demo", ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"])
     (tmp_path / "projects/demo" / SHIPPED).parent.mkdir(parents=True)
     (tmp_path / "projects/demo" / SHIPPED).write_text("")
-    sdk = tmp_path / "projects/demo/crates/edges/sdk/Cargo.toml"
+    sdk = tmp_path / "projects/demo/crates/sdk/Cargo.toml"
     sdk.parent.mkdir(parents=True)
     sdk.touch()
     (tmp_path / "projects/other").mkdir()
@@ -71,7 +71,7 @@ def test_a_product_reads_from_cargo_metadata_and_npm_s_platform_packages(tmp_pat
 
 
 def test_sdk_ships_without_a_binary_or_platforms(tmp_path, monkeypatch) -> None:
-    sdk = tmp_path / "projects/demo/crates/edges/sdk/Cargo.toml"
+    sdk = tmp_path / "projects/demo/crates/sdk/Cargo.toml"
     sdk.parent.mkdir(parents=True)
     sdk.touch()
     platforms(tmp_path / "projects/other", ["x86_64-unknown-linux-gnu"])

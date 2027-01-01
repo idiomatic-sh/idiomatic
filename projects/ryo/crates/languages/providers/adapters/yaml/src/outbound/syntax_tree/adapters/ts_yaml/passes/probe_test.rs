@@ -32,8 +32,8 @@ use ryo_language::{
     ByteSpan, Flag, Instruments, MeasurementCount, NameText, Offset, OutcomeName, PointName,
     SyntaxAcceptance,
 };
-use ryo_parser::{FlatNode, ParserSource};
-use ryo_parser_yaml::{RETAIN_NODE_CAP, YamlField, YamlNodeKind, YamlStorage};
+use ryo_parser::tree::types::{FlatNode, ParserSource};
+use ryo_parser_yaml::{Field, NodeKind, RETAIN_NODE_CAP, Storage};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -122,7 +122,7 @@ impl<P: SyntaxTreeOutboundPort> SyntaxTreeProviderServicePort for YamlAdapterPro
         Self: 'a;
 }
 
-/// Measure retained element capacity across `TsYamlStorage` (including `ryo_parser_yaml::YamlStorage`).
+/// Measure retained element capacity across `TsYamlStorage` (including `ryo_parser_yaml::Storage`).
 fn retained_storage_units(storage: &TsYamlStorage) -> usize {
     usize::from(storage.parser.retained_capacity())
         .saturating_add(storage.comments.capacity())
@@ -132,7 +132,7 @@ fn retained_storage_units(storage: &TsYamlStorage) -> usize {
 /// Upper bound on retained `TsYamlStorage` element capacity derived directly from parser and adapter caps.
 fn storage_cap_units() -> usize {
     let adapter_raw = COMMENTS_RETAIN_CAP.saturating_add(DIAGNOSTICS_RETAIN_CAP);
-    usize::from(YamlStorage::retained_elements_cap())
+    usize::from(Storage::retained_elements_cap())
         .saturating_add(adapter_raw.saturating_mul(2_usize))
 }
 
@@ -203,12 +203,13 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for CommentQueryWalk<'_, T> {
 #[test]
 fn yaml_adapter_satisfies_probed_laziness_and_bounded_storage() {
     assert_eq!(
-        size_of::<FlatNode<YamlNodeKind, YamlField>>(),
+        size_of::<FlatNode<NodeKind, Field>>(),
         16_usize,
-        "FlatNode<YamlNodeKind, YamlField> must stay compact at 16 bytes"
+        "FlatNode<NodeKind, Field> must stay compact at 16 bytes"
     );
     let lazy_calls = Arc::new(AtomicUsize::new(0_usize));
-    let adapter = SyntaxTreeTsYamlAdapter::new(LazyCountingKit(Arc::clone(&lazy_calls)));
+    let kit = LazyCountingKit(Arc::clone(&lazy_calls));
+    let adapter = SyntaxTreeTsYamlAdapter::new(kit);
     let provider = YamlAdapterProvider(adapter);
     let cap_units = storage_cap_units();
     let probe = YamlStorageProbe {
@@ -249,7 +250,7 @@ fn yaml_adapter_satisfies_probed_laziness_and_bounded_storage() {
     let after_many = probe.sample(&storage).retained_bytes;
     assert!(after_many > 0_usize && after_many <= cap_units);
     assert!(storage.comments.capacity() <= COMMENTS_RETAIN_CAP);
-    assert!(storage.parser.retained_capacity() <= YamlStorage::retained_elements_cap());
+    assert!(storage.parser.retained_capacity() <= Storage::retained_elements_cap());
 
     let unit = "- item: 1 # oversized line\n";
     let reps = RETAIN_NODE_CAP / 3_usize;
@@ -267,14 +268,14 @@ fn yaml_adapter_satisfies_probed_laziness_and_bounded_storage() {
         ByteSlice::from(huge.as_bytes()),
     );
     assert_eq!(huge_status, Ok(SyntaxAcceptance::Accepted));
-    assert!(storage.parser.retained_capacity() <= YamlStorage::retained_elements_cap());
+    assert!(storage.parser.retained_capacity() <= Storage::retained_elements_cap());
     assert!(probe.sample(&storage).retained_bytes <= cap_units);
 }
 
 #[test]
 fn token_queries_and_mask_match_without_whole_file_cache() {
     let yaml = "---\n# lead\na: &anc [1, 2]\nb: *anc\nc: \"hi\"\nd: 'lo'\ne: |\n  body\nf: >\n  fold\n? k\n: v\n...\n";
-    let mut storage = YamlStorage::empty();
+    let mut storage = Storage::empty();
     {
         let _parsed = storage
             .parse(ParserSource::from(yaml))

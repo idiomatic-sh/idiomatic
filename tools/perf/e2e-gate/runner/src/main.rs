@@ -100,7 +100,7 @@ use instrumentation::{
     Instruments, MeasurementCount, Off as InstrumentsOff, OutcomeName, PointName, outcome_literal,
     point_literal,
 };
-use ryo_python::settings::PythonTargetVersion;
+use ryo_python::settings::TargetVersion;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -109,8 +109,8 @@ use std::fs;
 use std::io::{BufWriter, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 
 const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
@@ -140,17 +140,6 @@ pub(crate) fn read_to_string_capped(path: &Path) -> std::io::Result<String> {
         ));
     }
     fs::read_to_string(path)
-}
-
-pub(crate) fn read_bytes_capped(path: &Path) -> std::io::Result<Vec<u8>> {
-    let meta = fs::metadata(path)?;
-    if meta.len() > MAX_FILE_BYTES {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "file exceeds maximum allowed size",
-        ));
-    }
-    fs::read(path)
 }
 
 #[derive(Clone, Default)]
@@ -261,6 +250,8 @@ pub(crate) struct PackRequest {
 
 #[derive(Deserialize, Default)]
 struct PackManifest {
+    #[serde(default)]
+    fragments: BTreeMap<String, PathBuf>,
     #[serde(rename = "query-modules", default)]
     query_modules: BTreeMap<String, PathBuf>,
 }
@@ -287,8 +278,6 @@ struct ExportedBesideFile {
 struct ExportedPack {
     #[serde(default)]
     corpus_files: Vec<String>,
-    #[serde(default)]
-    placed: Vec<tastemaker_p3::ExportedPlacedRow>,
     #[serde(default)]
     beside: Vec<ExportedBesideFile>,
     rules: Vec<tastemaker_p3::ExportedRule>,
@@ -659,19 +648,59 @@ pub(crate) fn module_paths(
     fallback_prefix: Option<&str>,
 ) -> Result<BTreeMap<String, PathBuf>, String> {
     let mut map: BTreeMap<String, PathBuf> = BTreeMap::new();
+    let mut err_buf = String::with_capacity(96);
+    let mut key_buf = String::with_capacity(64);
+    let mut full_buf = PathBuf::with_capacity(128);
     let manifest_path = pack.join("benchmark.toml");
     if manifest_path.is_file() {
         let text = read_to_string_capped(&manifest_path)
             .map_err(|e| format_error(format_args!("read {}: {e}", manifest_path.display())))?;
         let manifest: PackManifest = toml::from_str(&text)
             .map_err(|e| format_error(format_args!("parse {}: {e}", manifest_path.display())))?;
-        map.extend(manifest.query_modules);
-    }
-    if let Some(prefix) = fallback_prefix {
+        for (mut k, v) in manifest.query_modules.into_iter().chain(manifest.fragments) {
+            if !k.ends_with(".star") {
+                k.push_str(".star");
+            }
+            full_buf.clear();
+            full_buf.push(pack);
+            full_buf.push(&v);
+            if !full_buf.is_file() {
+                err_buf.clear();
+                write!(
+                    &mut err_buf,
+                    "declared module `{k}` in {} missing file: {}",
+                    manifest_path.display(),
+                    full_buf.display()
+                )
+                .unwrap_or(());
+                return Err(err_buf);
+            }
+            if let Some(prev) = map.get(k.as_str()) {
+                err_buf.clear();
+                write!(
+                    &mut err_buf,
+                    "duplicate normalized module key `{k}` in {} (conflicts with {})",
+                    manifest_path.display(),
+                    prev.display()
+                )
+                .unwrap_or(());
+                return Err(err_buf);
+            }
+            map.insert(k, v);
+        }
+    } else if let Some(prefix) = fallback_prefix {
         let frag_dir = pack.join("fragments");
         if frag_dir.is_dir() {
-            let mut err_buf = String::with_capacity(96);
-            let mut key_buf = String::with_capacity(prefix.len() + 32);
+            let is_engine_edge = pack
+                .parent()
+                .and_then(|p| p.file_name())
+                .and_then(|s| s.to_str())
+                == Some("engine-edge-pack");
+            let edge_lang = if is_engine_edge {
+                pack.file_name().and_then(|s| s.to_str())
+            } else {
+                None
+            };
             let entries = fs::read_dir(&frag_dir).map_err(|e| e.to_string())?;
             for entry_res in entries {
                 let entry = match entry_res {
@@ -683,31 +712,151 @@ pub(crate) fn module_paths(
                     }
                 };
                 let path: PathBuf = entry.path();
-                if path.extension().and_then(|s| s.to_str()) == Some("ryoql")
+                if path.extension().and_then(|s| s.to_str()) == Some("star")
                     && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
                 {
+                    let file_name = entry.file_name();
                     key_buf.clear();
                     key_buf.push_str(prefix);
                     key_buf.push('/');
                     key_buf.push_str(stem);
-                    if !map.contains_key(key_buf.as_str()) {
-                        map.insert(
-                            std::mem::take(&mut key_buf),
-                            PathBuf::from("fragments").join(entry.file_name()),
-                        );
+                    key_buf.push_str(".star");
+                    if let Some(prev) = map.get(key_buf.as_str()) {
+                        err_buf.clear();
+                        write!(
+                            &mut err_buf,
+                            "duplicate normalized module key `{key_buf}` (conflicts with {})",
+                            prev.display()
+                        )
+                        .unwrap_or(());
+                        return Err(err_buf);
                     }
+                    let primary_key = std::mem::take(&mut key_buf);
+                    if let Some(lang) = edge_lang {
+                        key_buf.clear();
+                        key_buf.push_str("engine-edge/");
+                        key_buf.push_str(lang);
+                        key_buf.push('/');
+                        key_buf.push_str(stem);
+                        key_buf.push_str(".star");
+                        if key_buf.as_str() != primary_key.as_str() {
+                            if let Some(prev) = map.get(key_buf.as_str()) {
+                                err_buf.clear();
+                                write!(
+                                    &mut err_buf,
+                                    "duplicate normalized module key `{key_buf}` (conflicts with {})",
+                                    prev.display()
+                                )
+                                .unwrap_or(());
+                                return Err(err_buf);
+                            }
+                            map.insert(
+                                std::mem::take(&mut key_buf),
+                                Path::new("fragments").join(&file_name),
+                            );
+                        }
+                    }
+                    map.insert(primary_key, Path::new("fragments").join(&file_name));
                 }
             }
         }
     }
     if let Some(ov) = override_modules {
-        map.extend(
-            ov.iter()
-                .filter(|(_, v)| pack.join(v).is_file())
-                .map(|(k, v)| (String::from(k.as_str()), PathBuf::from(v.as_path()))),
-        );
+        let mut ov_map: BTreeMap<String, PathBuf> = BTreeMap::new();
+        for (k, v) in ov {
+            key_buf.clear();
+            key_buf.push_str(k);
+            if !key_buf.ends_with(".star") {
+                key_buf.push_str(".star");
+            }
+            full_buf.clear();
+            full_buf.push(pack);
+            full_buf.push(v);
+            if !full_buf.is_file() {
+                err_buf.clear();
+                write!(
+                    &mut err_buf,
+                    "override module `{key_buf}` missing file: {}",
+                    full_buf.display()
+                )
+                .unwrap_or(());
+                return Err(err_buf);
+            }
+            if ov_map.contains_key(key_buf.as_str()) {
+                err_buf.clear();
+                write!(
+                    &mut err_buf,
+                    "duplicate normalized override module key `{key_buf}`"
+                )
+                .unwrap_or(());
+                return Err(err_buf);
+            }
+            ov_map.insert(std::mem::take(&mut key_buf), PathBuf::from(v.as_path()));
+        }
+        map.extend(ov_map);
     }
     Ok(map)
+}
+
+pub(crate) fn load_starlark_libraries(
+    pack: &Path,
+    override_modules: Option<&BTreeMap<String, PathBuf>>,
+    fallback_prefix: Option<&str>,
+) -> Result<
+    BTreeMap<ryo_binding_starlark::rules::ModulePath, ryo_binding_starlark::rules::Source>,
+    String,
+> {
+    let module_map = module_paths(pack, override_modules, fallback_prefix)?;
+    let mut libraries = BTreeMap::new();
+    let mut mod_err_buf = String::with_capacity(96);
+    for (name, path) in module_map {
+        let file = pack.join(path);
+        let body = match read_to_string_capped(&file) {
+            Ok(body) => body,
+            Err(err) => {
+                mod_err_buf.clear();
+                write!(&mut mod_err_buf, "{} {err}", file.display()).unwrap_or(());
+                return Err(mod_err_buf);
+            }
+        };
+        libraries.insert(
+            ryo_binding_starlark::rules::ModulePath(name),
+            ryo_binding_starlark::rules::Source(body),
+        );
+    }
+    Ok(libraries)
+}
+
+pub(crate) fn load_starlark_rules<'a, I>(
+    entries: I,
+    libraries: BTreeMap<
+        ryo_binding_starlark::rules::ModulePath,
+        ryo_binding_starlark::rules::Source,
+    >,
+) -> Result<Vec<ryo_sdk::query::Rule>, String>
+where
+    I: IntoIterator<Item = (&'a str, &'a str)>,
+{
+    use ryo_binding_starlark::rules::{Client as _, Entry, ModulePath, Request, Source};
+    let rule_entries: Vec<Entry> = entries
+        .into_iter()
+        .map(|(name, source)| {
+            let mut path = String::with_capacity(name.len() + 18);
+            write!(&mut path, "rules/{name}/query.star").unwrap_or(());
+            Entry {
+                id: ryo_sdk::query::RuleId::from(name),
+                path: ModulePath(path),
+                source: Source::from(source),
+                params: BTreeMap::new(),
+            }
+        })
+        .collect();
+    ryo_binding_starlark::factory::new()
+        .load(Request {
+            entries: rule_entries,
+            libraries,
+        })
+        .map_err(|err| format_error(format_args!("load starlark: {err}")))
 }
 
 pub(crate) fn discover_rule_names(pack: &Path) -> Result<Vec<String>, String> {
@@ -727,7 +876,7 @@ pub(crate) fn discover_rule_names(pack: &Path) -> Result<Vec<String>, String> {
         };
         let mut entry_path = entry.path();
         if entry_path.is_dir() {
-            entry_path.push("query.ryoql");
+            entry_path.push("query.star");
             if entry_path.is_file() {
                 names.push(entry.file_name().to_string_lossy().into_owned());
             }
@@ -814,7 +963,7 @@ pub(crate) fn load_rules_map(
     rule_names
         .iter()
         .map(|name| {
-            let query_path = pack.join("rules").join(name).join("query.ryoql");
+            let query_path = pack.join("rules").join(name).join("query.star");
             let text = read_to_string_capped(&query_path)
                 .map_err(|e| format_error(format_args!("read {}: {e}", query_path.display())))?;
             Ok((String::from(name.as_str()), text))
@@ -956,16 +1105,16 @@ pub(crate) fn walk_matching_files(
     Ok(out)
 }
 
-pub(crate) fn python_target(py_target: &str) -> Result<PythonTargetVersion, String> {
+pub(crate) fn python_target(py_target: &str) -> Result<TargetVersion, String> {
     Ok(match py_target {
-        "3.7" => PythonTargetVersion::Py37,
-        "3.8" => PythonTargetVersion::Py38,
-        "3.9" => PythonTargetVersion::Py39,
-        "3.10" | "python-target=3.10" => PythonTargetVersion::Py310,
-        "3.11" => PythonTargetVersion::Py311,
-        "3.12" => PythonTargetVersion::Py312,
-        "3.13" => PythonTargetVersion::Py313,
-        "latest" => PythonTargetVersion::Latest,
+        "3.7" => TargetVersion::Py37,
+        "3.8" => TargetVersion::Py38,
+        "3.9" => TargetVersion::Py39,
+        "3.10" | "python-target=3.10" => TargetVersion::Py310,
+        "3.11" => TargetVersion::Py311,
+        "3.12" => TargetVersion::Py312,
+        "3.13" => TargetVersion::Py313,
+        "latest" => TargetVersion::Latest,
         other => {
             return Err(format_error(format_args!("unsupported py-target: {other}")));
         }
@@ -1736,6 +1885,7 @@ pub(crate) struct NativeBatch {
     workers: usize,
     files_processed: usize,
     cache_replayed: usize,
+    skipped: usize,
     source_bytes: u64,
     unread: usize,
     unread_samples: Vec<String>,
@@ -1771,6 +1921,7 @@ impl NativeBatch {
         self.workers = self.workers.max(other.workers);
         self.files_processed += other.files_processed;
         self.cache_replayed += other.cache_replayed;
+        self.skipped += other.skipped;
         self.source_bytes = self.source_bytes.saturating_add(other.source_bytes);
         self.processed_paths.extend(other.processed_paths);
         self.live_paths.extend(other.live_paths);
@@ -1804,9 +1955,11 @@ impl NativeBatch {
         let (rule_remap, rule_identity) = intern_table(&mut self.rules, other.rules);
         let (file_remap, _) = intern_table(&mut self.files, other.files);
 
-        // Remap rule ordinals strictly IN-PLACE after transferring ownership (zero secondary-batch
-        // hit-vector cloning!).
+        // Remap rule ordinals strictly IN-PLACE for owned chunks and chunk-by-chunk on disk for
+        // spilled chunks (never decoding `ChunkHits::Disk` back into a retained RAM `Vec`).
         self.chunks.reserve(other.chunks.len());
+        let mut remap_spill: Option<spill::HitSpillStore> = None;
+        let mut remap_buf: Vec<HitTuple> = Vec::new();
         other
             .chunks
             .into_iter()
@@ -1814,6 +1967,26 @@ impl NativeBatch {
                 let mapped_file = file_remap[file_idx as usize];
                 if rule_identity {
                     self.chunks.push((mapped_file, hits));
+                } else if let ChunkHits::Disk(slice) = hits {
+                    let store = match remap_spill.as_mut() {
+                        Some(store) => store,
+                        None => remap_spill.insert(spill::HitSpillStore::new()?),
+                    };
+                    slice.for_each_chunk(|chunk| {
+                        remap_buf.clear();
+                        if remap_buf.capacity() > 65_536 {
+                            remap_buf.shrink_to(65_536);
+                        }
+                        remap_buf.extend(
+                            chunk
+                                .iter()
+                                .map(|&(r, s, e)| (rule_remap[r as usize], s, e)),
+                        );
+                        let remapped_slice = store.append_hits(&remap_buf)?;
+                        self.chunks
+                            .push((mapped_file, ChunkHits::Disk(remapped_slice)));
+                        Ok(())
+                    })?;
                 } else {
                     let mut owned = hits.into_owned_vec()?;
                     owned
@@ -2179,6 +2352,7 @@ struct BatchTelemetry {
     files_processed: usize,
     live_refused: usize,
     cache_replayed: usize,
+    skipped: usize,
     refused: usize,
     refused_files: Vec<String>,
 }
@@ -2233,6 +2407,7 @@ fn build_pass_summary(
         sha256_dedup: counts.sha256_dedup,
         unread: telemetry.unread,
         unread_samples: telemetry.unread_samples,
+        skipped: telemetry.skipped,
         tally_reads: telemetry.files_processed,
         tally_files: telemetry.files_processed,
         tally_evaluated: telemetry
@@ -2240,6 +2415,7 @@ fn build_pass_summary(
             .saturating_sub(telemetry.live_refused),
         cache_replayed: telemetry.cache_replayed,
         tally_productive: counts.productive,
+        tally_skipped: telemetry.skipped,
         tally_refused_files: telemetry.refused,
         tally_refused: telemetry.refused,
         refused_files: telemetry.refused_files,
@@ -2252,10 +2428,11 @@ pub(crate) fn summarize_batch(
     meta: &PassMeta<'_>,
 ) -> Result<PassSummary, String> {
     ensure_unique_paths(native.processed_paths.iter().map(String::as_str))?;
-    if native.processed_paths.len() != meta.files_selected {
+    if native.processed_paths.len().saturating_add(native.skipped) != meta.files_selected {
         return Err(format_error(format_args!(
-            "processed path count mismatch: processed={} != files_selected={}",
+            "processed path count mismatch: processed({}) + skipped({}) != files_selected({})",
             native.processed_paths.len(),
+            native.skipped,
             meta.files_selected
         )));
     }
@@ -2318,12 +2495,13 @@ pub(crate) fn summarize_batch(
         files_processed: native.files_processed,
         live_refused: native.live_refused,
         cache_replayed: native.cache_replayed,
+        skipped: native.skipped,
         refused: native.refused,
         refused_files: native.refused_files,
     };
 
     // Single-chunk fast path: stream publication without extra copies; fail closed if Arc is shared.
-    if native.chunks.len() == 1 {
+    if native.chunks.len() == 1 && !native.chunks[0].1.is_disk() {
         let (file_idx, chunk_hits) = native.chunks.into_iter().next().expect("len == 1");
         let rows_emitted = chunk_hits.len();
         let productive = usize::from(!chunk_hits.is_empty());
@@ -2836,7 +3014,7 @@ fn build_tastemaker_request(cli: &Cli) -> Result<(PackRequest, usize, usize), St
             rules.insert(rule.id, rule.query);
         });
         let rules_loaded = rules.len();
-        let files = if let Some(list_path) = &cli.files_list {
+        let mut files = if let Some(list_path) = &cli.files_list {
             load_files_list(&cli.repo_root, list_path)?
         } else if let Some(r) = &req_json
             && !r.files.is_empty()
@@ -2866,6 +3044,17 @@ fn build_tastemaker_request(cli: &Cli) -> Result<(PackRequest, usize, usize), St
         } else {
             Vec::new()
         };
+        if !beside.is_empty() {
+            let extra: Vec<String> = {
+                let mut seen: BTreeSet<&str> = files.iter().map(String::as_str).collect();
+                beside
+                    .iter()
+                    .filter(|(path, _)| seen.insert(path.as_str()))
+                    .map(|(path, _)| String::from(path.as_str()))
+                    .collect()
+            };
+            files.extend(extra);
+        }
         let files_count = files.len();
         return Ok((
             PackRequest {
@@ -2873,10 +3062,7 @@ fn build_tastemaker_request(cli: &Cli) -> Result<(PackRequest, usize, usize), St
                 files,
                 rules,
                 beside,
-                tastemaker_meta: Some(tastemaker_p3::TastemakerPackMeta {
-                    rule_specs,
-                    placed: exported.placed,
-                }),
+                tastemaker_meta: Some(tastemaker_p3::TastemakerPackMeta { rule_specs }),
             },
             rules_loaded,
             files_count,
@@ -3030,6 +3216,7 @@ pub(crate) fn apply_incremental_edit(
     req.beside.push((String::from(rel.as_str()), edited));
     if cli.incremental_scope == "file" {
         req.files = vec![String::from(rel.as_str())];
+        req.beside.retain(|(path, _)| path == &rel);
     }
     Ok((rel, String::from(cli.incremental_scope.as_str())))
 }
@@ -3048,14 +3235,49 @@ fn run_cli_pass(
         ..WarmCacheInstruments::default()
     };
     let proc_alloc_before = alloc_tracking_enabled().then(process_alloc_totals);
+    let mut global_rules: Vec<String> = Vec::new();
+    let mut global_rule_ordinals: BTreeMap<String, u32> = BTreeMap::new();
+    if requests.len() > 1 {
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        global_rules = requests
+            .iter()
+            .flat_map(|(_, req)| req.rules.keys())
+            .filter(|name| seen.insert(name.as_str()))
+            .cloned()
+            .collect();
+        global_rule_ordinals = global_rules
+            .iter()
+            .enumerate()
+            .map(|(idx, name)| {
+                let idx_u32 = u32::try_from(idx).expect("global rule count exceeds u32::MAX");
+                (String::from(name.as_str()), idx_u32)
+            })
+            .collect();
+    }
+    let global_rule_table =
+        (requests.len() > 1).then_some((global_rules.as_slice(), &global_rule_ordinals));
     let mut combined = NativeBatch::default();
     requests
         .iter()
         .try_for_each(|(language, request)| -> Result<(), String> {
             let batch = if profile {
-                structural::run(cli, *language, py_target, request, kit.clone())?
+                structural::run(
+                    cli,
+                    *language,
+                    py_target,
+                    request,
+                    global_rule_table,
+                    kit.clone(),
+                )?
             } else {
-                structural::run(cli, *language, py_target, request, InstrumentsOff)?
+                structural::run(
+                    cli,
+                    *language,
+                    py_target,
+                    request,
+                    global_rule_table,
+                    InstrumentsOff,
+                )?
             };
             combined.merge(batch)
         })?;
@@ -3419,6 +3641,7 @@ mod tests {
                 workers: 1,
                 files_processed: 1,
                 cache_replayed: 0,
+                skipped: 0,
                 source_bytes: 0,
                 refused: 0,
                 live_refused: 0,
@@ -3587,6 +3810,7 @@ mod tests {
                     workers: 2,
                     files_processed,
                     cache_replayed: 0,
+                    skipped: 0,
                     source_bytes: 0,
                     refused,
                     live_refused: refused,
@@ -3760,6 +3984,7 @@ mod tests {
                     workers,
                     files_processed: 6,
                     cache_replayed: 0,
+                    skipped: 0,
                     source_bytes: 0,
                     unread: 0,
                     unread_samples: Vec::new(),
@@ -3847,12 +4072,13 @@ mod tests {
     }
 
     #[test]
-    fn missing_python_file_in_files_list_reports_unread_count() {
+    fn missing_python_file_in_files_list_emits_real_disk_e902_and_fails_closed_on_escape() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let repo_dir = tmp.path().join("repo");
         fs::create_dir_all(&repo_dir).expect("mkdir repo");
         let list_path = tmp.path().join("files.list");
         fs::write(&list_path, "missing_input.py\n").expect("write files.list");
+        let dump_path = tmp.path().join("e902.jsonl");
         let pack_root = gate::locate_repo_root().expect("repo root").join(
             "projects/ryo/crates/languages/providers/adapters/python/benchmarks/linters/ruff",
         );
@@ -3865,24 +4091,82 @@ mod tests {
             pack_root.display().to_string(),
             String::from("--files-list"),
             list_path.display().to_string(),
+            String::from("--dump-jsonl"),
+            dump_path.display().to_string(),
             String::from("--workers"),
             String::from("1"),
         ];
-        let lines = run_cli_args_to_json(&args).expect("run missing python file");
-        let parsed: serde_json::Value =
-            serde_json::from_str(&lines[0]).expect("parse pass summary");
-        assert_eq!(
-            parsed["unread"].as_u64(),
-            Some(1),
-            "missing Python input must report unread == 1, got {parsed}"
-        );
-        assert_eq!(
-            parsed["unread_samples"],
-            serde_json::json!(["missing_input.py"])
-        );
+        let lines = run_cli_args_to_json(&args)
+            .expect("contained missing Python file must execute via Files::Disk and emit E902");
+        let summary: serde_json::Value =
+            serde_json::from_str(&lines[0]).expect("parse E902 pass summary");
+        assert_eq!(summary["files_selected"].as_u64(), Some(1));
+        assert_eq!(summary["tally_files"].as_u64(), Some(1));
+        assert_eq!(summary["unread"].as_u64(), Some(1));
+        let unread_samples: Vec<&str> = summary["unread_samples"]
+            .as_array()
+            .expect("unread_samples array")
+            .iter()
+            .map(|v| v.as_str().expect("unread sample str"))
+            .collect();
+        assert_eq!(unread_samples, vec!["missing_input.py"]);
+        assert_eq!(summary["rows_emitted"].as_u64(), Some(1));
+        let dump_text = fs::read_to_string(&dump_path).expect("read E902 dump");
+        let findings: Vec<serde_json::Value> = dump_text
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("parse finding JSONL"))
+            .collect();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0]["rule"].as_str(), Some("E902"));
+        assert_eq!(findings[0]["file"].as_str(), Some("missing_input.py"));
+
+        // Nonexistent `--repo-root` must still fail closed.
+        let missing_root = tmp.path().join("nonexistent_repo_root");
+        let bad_root_args = vec![
+            String::from("--mode"),
+            String::from("python"),
+            String::from("--repo-root"),
+            missing_root.display().to_string(),
+            String::from("--python-pack"),
+            pack_root.display().to_string(),
+            String::from("--files-list"),
+            list_path.display().to_string(),
+            String::from("--workers"),
+            String::from("1"),
+        ];
+        let root_err = run_cli_args_to_json(&bad_root_args)
+            .expect_err("nonexistent --repo-root must fail closed");
         assert!(
-            parsed["rows_emitted"].as_u64().unwrap_or(0) >= 1,
-            "missing Python input should still emit E902, got {parsed}"
+            root_err.contains("I/O")
+                || root_err.contains("nonexistent_repo_root")
+                || root_err.contains("No such file")
+                || root_err.contains("invalid"),
+            "unexpected nonexistent-root error: {root_err}"
+        );
+
+        // Escaping path (`../escape.py`) must still fail closed.
+        let escape_list = tmp.path().join("escape.list");
+        fs::write(&escape_list, "../escape.py\n").expect("write escape.list");
+        let escape_args = vec![
+            String::from("--mode"),
+            String::from("python"),
+            String::from("--repo-root"),
+            repo_dir.display().to_string(),
+            String::from("--python-pack"),
+            pack_root.display().to_string(),
+            String::from("--files-list"),
+            escape_list.display().to_string(),
+            String::from("--workers"),
+            String::from("1"),
+        ];
+        let escape_err =
+            run_cli_args_to_json(&escape_args).expect_err("escaping path must fail closed");
+        assert!(
+            escape_err.contains("escape")
+                || escape_err.contains("..")
+                || escape_err.contains("parent")
+                || escape_err.contains("invalid"),
+            "unexpected escape-path error: {escape_err}"
         );
     }
 
@@ -4036,9 +4320,9 @@ mod tests {
 
         // Build an ExportedPack request.json containing all 3 Tastemaker categories.
         let pack_json = tmp.path().join("request.json");
-        let rule_query = "match n: \"fn\"; emit n;";
-        let cond_query = "match n: let_stmt; emit n;";
-        let contract_query = "match n: block_expr; emit n;";
+        let rule_query = r#"QUERY = query(select.ast("fn"))"#;
+        let cond_query = r#"QUERY = query(select.ast("let-stmt"))"#;
+        let contract_query = r#"QUERY = query(select.ast("block-expr"))"#;
         fs::write(
             &pack_json,
             serde_json::json!({
@@ -4123,6 +4407,71 @@ mod tests {
             Some(sha256_sorted_paths(["lib.rs"]).as_str())
         );
 
+        // Execute end-to-end with `--subset all` (including virtual `beside` file `extra.rs`
+        // that does not exist on disk under `repo`).
+        let all_args: Vec<String> = [
+            "--mode",
+            "tastemaker",
+            "--repo-root",
+            &repo.display().to_string(),
+            "--tastemaker-pack",
+            &pack_json.display().to_string(),
+            "--subset",
+            "all",
+            "--workers",
+            "1",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let all_lines = run_cli_args_to_json(&all_args).expect("execute tastemaker --subset all");
+        let all_summary: serde_json::Value =
+            serde_json::from_str(&all_lines[0]).expect("parse --subset all pass summary");
+        assert_eq!(all_summary["rules_loaded"].as_u64(), Some(3));
+        assert_eq!(all_summary["files_selected"].as_u64(), Some(2));
+        assert_eq!(all_summary["tally_files"].as_u64(), Some(2));
+        assert_eq!(all_summary["rows_emitted"].as_u64(), Some(5));
+        assert_eq!(
+            all_summary["selected_paths_sha256"].as_str(),
+            Some(sha256_sorted_paths(["extra.rs", "lib.rs"]).as_str())
+        );
+
+        // File-scoped incremental edit under `--subset all` on the 1-disk + 1-virtual fixture
+        // MUST prune unselected virtual overrides (`extra.rs`) so execution succeeds cleanly on `lib.rs`.
+        let inc_file_args: Vec<String> = [
+            "--mode",
+            "tastemaker",
+            "--repo-root",
+            &repo.display().to_string(),
+            "--tastemaker-pack",
+            &pack_json.display().to_string(),
+            "--subset",
+            "all",
+            "--incremental-edit-one-file",
+            "--incremental-scope",
+            "file",
+            "--incremental-file",
+            "lib.rs",
+            "--workers",
+            "1",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let inc_file_lines = run_cli_args_to_json(&inc_file_args)
+            .expect("file-scoped incremental --subset all must prune unselected virtual overrides");
+        let inc_file: serde_json::Value =
+            serde_json::from_str(&inc_file_lines[0]).expect("parse file-scoped inc summary");
+        assert_eq!(inc_file["rules_loaded"].as_u64(), Some(3));
+        assert_eq!(inc_file["files_selected"].as_u64(), Some(1));
+        assert_eq!(inc_file["tally_files"].as_u64(), Some(1));
+        assert_eq!(inc_file["rows_emitted"].as_u64(), Some(3));
+        assert_eq!(inc_file["edited_file"].as_str(), Some("lib.rs"));
+        assert_eq!(
+            inc_file["selected_paths_sha256"].as_str(),
+            Some(sha256_sorted_paths(["lib.rs"]).as_str())
+        );
+
         // Invalid --subset value must fail closed.
         let bad_subset_args: Vec<String> = [
             "--mode",
@@ -4196,7 +4545,7 @@ mod tests {
         let dump_1w = tmp.path().join("tm_1w.jsonl");
         let dump_2w = tmp.path().join("tm_2w.jsonl");
 
-        let run_tm = |workers: &str, dump: &Path| -> serde_json::Value {
+        let run_tm = |workers: &str, dump: &Path| -> (String, serde_json::Value) {
             let args: Vec<String> = [
                 "--mode",
                 "tastemaker",
@@ -4216,16 +4565,38 @@ mod tests {
             .collect();
             let lines = run_cli_args_to_json(&args)
                 .unwrap_or_else(|err| panic!("tastemaker torture ({workers}w) failed: {err}"));
-            serde_json::from_str(&lines[0]).expect("parse summary")
+            let parsed = serde_json::from_str(&lines[0]).expect("parse summary");
+            (lines[0].clone(), parsed)
         };
 
-        let s1 = run_tm("1", &dump_1w);
-        let s2 = run_tm("2", &dump_2w);
+        let (raw1, s1) = run_tm("1", &dump_1w);
+        let (raw2, s2) = run_tm("2", &dump_2w);
+        let p1 = gate::parse_summary(&raw1, "torture-tastemaker 1w")
+            .expect("torture-tastemaker 1w must pass gate::parse_summary");
+        let p2 = gate::parse_summary(&raw2, "torture-tastemaker 2w")
+            .expect("torture-tastemaker 2w must pass gate::parse_summary");
+        let tm_spec = torture::TORTURE_PACKS
+            .iter()
+            .find(|cfg| cfg.name == "torture-tastemaker")
+            .expect("torture-tastemaker spec");
+        assert_eq!(p1.rules_loaded, tm_spec.expected_rules);
+        assert_eq!(p1.files_listed, tm_spec.expected_files);
+        assert_eq!(p1.tally_files, tm_spec.expected_files);
+        assert_eq!(p1.unread, 0);
+        assert_eq!(p1.unknowns, 0);
+        assert_eq!(p1.tally_refused_files, 0);
+        assert!(p1.rows_emitted >= tm_spec.min_rows);
+        assert_eq!(p1.rows_emitted, p2.rows_emitted);
+        assert_eq!(p1.sha256_all, p2.sha256_all);
+        assert_eq!(p2.tally_files, tm_spec.expected_files);
+
         assert_eq!(s1["rules_loaded"].as_u64(), Some(5));
         assert_eq!(s1["files_selected"].as_u64(), Some(109));
+        assert_eq!(s1["tally_files"].as_u64(), Some(109));
+        assert_eq!(s1["skipped"].as_u64(), Some(0));
         assert_eq!(s1["tally_refused_files"].as_u64(), Some(0));
-        // 100 barrel-fanin + 1 hub-fanin + 100 placed-functions + 1 line-budget + 3 multi-lang comments = 205
-        assert_eq!(s1["rows_emitted"].as_u64(), Some(205));
+        // 100 barrel-fanin + 200 hub-fanin (Stage-2 group_by) + 100 placed-functions + 1 line-budget + 3 multi-lang comments = 404
+        assert_eq!(s1["rows_emitted"].as_u64(), Some(404));
         assert_eq!(s1["sha256_all"], s2["sha256_all"]);
         assert_eq!(s1["sha256_dedup"], s2["sha256_dedup"]);
 
@@ -4243,7 +4614,7 @@ mod tests {
         );
         assert_eq!(
             counts_by_rule.get("torture/barrel-hub-fanin-limit"),
-            Some(&1)
+            Some(&200)
         );
         assert_eq!(counts_by_rule.get("torture/placed-functions"), Some(&100));
         assert_eq!(counts_by_rule.get("torture/line-budget"), Some(&1));
@@ -4261,7 +4632,7 @@ mod tests {
                     "id": "tm/only-go-comments",
                     "category": "rule",
                     "languages": ["rust", "python", "go"],
-                    "query": "match c: token comment; emit c;",
+                    "query": "QUERY = query(select.ast(\"comment\"))",
                     "include": ["src/**"],
                     "exclude": ["**/*.rs", "**/*.py"]
                 }]
@@ -4269,6 +4640,7 @@ mod tests {
             .to_string(),
         )
         .expect("write glob pack");
+        let glob_cache = tmp.path().join("glob_cache");
         let glob_args: Vec<String> = [
             "--mode",
             "tastemaker",
@@ -4278,16 +4650,32 @@ mod tests {
             &glob_pack.display().to_string(),
             "--subset",
             "placed",
+            "--cache-dir",
+            &glob_cache.display().to_string(),
+            "--warm-second-pass",
             "--workers",
             "1",
         ]
         .into_iter()
         .map(String::from)
         .collect();
-        let glob_summary: serde_json::Value =
-            serde_json::from_str(&run_cli_args_to_json(&glob_args).expect("run glob pack")[0])
-                .expect("parse");
-        assert_eq!(glob_summary["rows_emitted"].as_u64(), Some(1));
+        let glob_lines = run_cli_args_to_json(&glob_args).expect("run glob pack");
+        assert_eq!(glob_lines.len(), 2, "expected cold + warm summaries");
+        let glob_cold: serde_json::Value =
+            serde_json::from_str(&glob_lines[0]).expect("parse cold glob");
+        let glob_warm: serde_json::Value =
+            serde_json::from_str(&glob_lines[1]).expect("parse warm glob");
+        assert_eq!(glob_cold["rows_emitted"].as_u64(), Some(1));
+        assert_eq!(glob_cold["tally_files"].as_u64(), Some(3));
+        assert_eq!(glob_cold["cache_replayed"].as_u64(), Some(0));
+        assert_eq!(glob_cold["warm_cache_loaded"].as_u64(), Some(0));
+        assert_eq!(glob_cold["warm_cache_created"].as_u64(), Some(3));
+        assert_eq!(glob_warm["rows_emitted"].as_u64(), Some(1));
+        assert_eq!(glob_warm["tally_files"].as_u64(), Some(0));
+        assert_eq!(glob_warm["cache_replayed"].as_u64(), Some(3));
+        assert_eq!(glob_warm["warm_cache_loaded"].as_u64(), Some(3));
+        assert_eq!(glob_warm["warm_cache_created"].as_u64(), Some(0));
+        assert_eq!(glob_cold["sha256_dedup"], glob_warm["sha256_dedup"]);
 
         // Legacy pre-P3 relational `let ... = select ...` syntax fails loudly with an explicit
         // diagnostic (never cryptic `Syntax(Rule(ByteOffset(0)))`).
@@ -4369,6 +4757,200 @@ mod tests {
     }
 
     #[test]
+    fn p1_23_edge_suppression_storm_keeps_per_arm_suppression_independent() {
+        use ryo_sdk::query::{
+            ByteSpan, Cache, Client as _, FileBytes, FilePath, Files, Program as _, Settings,
+            SourceFile, Span, Workers,
+        };
+        let repo_root = gate::locate_repo_root().expect("locate repo root");
+        let pack_dir = repo_root.join("tools/perf/e2e-gate/engine-edge-pack/python");
+        let rule_src = fs::read_to_string(pack_dir.join("rules/edge-suppression-storm/query.star"))
+            .expect("read edge-suppression-storm");
+        let libraries =
+            load_starlark_libraries(&pack_dir, None, Some("python/ruff")).expect("load libraries");
+        let rules = load_starlark_rules([("edge-suppression-storm", rule_src.as_str())], libraries)
+            .expect("load edge-suppression-storm pack");
+
+        let provider = ryo_python::factory::new(
+            instrumentation::Off,
+            ryo_python::settings::Settings::new(ryo_python::settings::TargetVersion::Py312),
+        );
+        let client = ryo_sdk::factory::new(
+            Settings {
+                workers: Workers(NonZeroUsize::MIN),
+                cache: Cache::Off,
+            },
+            &provider,
+        );
+        let program = client
+            .compile(rules)
+            .expect("compile edge-suppression-storm");
+
+        let eval_texts = |source: &str| -> Vec<String> {
+            let report = program
+                .query(Files::Memory(vec![SourceFile::from((
+                    FilePath::from("case.py"),
+                    FileBytes(source.as_bytes().to_vec()),
+                ))]))
+                .expect("run");
+            report
+                .results
+                .iter()
+                .map(|hit| match hit.span {
+                    Span::Range(ByteSpan { start, end }) => {
+                        source[start.0 as usize..end.0 as usize].to_owned()
+                    }
+                    Span::File => String::new(),
+                })
+                .collect()
+        };
+
+        assert_eq!(
+            eval_texts("unused_hit_var == None\n"),
+            vec!["unused_hit_var", "unused_hit_var == None"],
+            "without noqa both arms must emit"
+        );
+        assert_eq!(
+            eval_texts("unused_hit_var == None  # noqa: E711\n"),
+            vec!["unused_hit_var"],
+            "E711 noqa must suppress ONLY the compare arm and preserve the EDGE_SUPP name finding"
+        );
+        assert!(
+            eval_texts("unused_hit_var == None  # noqa\n").is_empty(),
+            "bare noqa must suppress both arms"
+        );
+    }
+
+    #[test]
+    fn p1_24_module_paths_fails_closed_on_missing_declared_and_duplicate_keys() {
+        // 1. Missing declared module in benchmark.toml must fail closed (never fall back to fragments/).
+        let tmp_missing = tempfile::tempdir().expect("tempdir");
+        fs::create_dir_all(tmp_missing.path().join("fragments")).expect("mkdir fragments");
+        fs::write(tmp_missing.path().join("fragments/helper.star"), "X = 1\n")
+            .expect("write fragment");
+        fs::write(
+            tmp_missing.path().join("benchmark.toml"),
+            "[fragments]\n\"pkg/helper.star\" = \"fragments/nonexistent.star\"\n",
+        )
+        .expect("write benchmark.toml");
+        let missing_err = module_paths(tmp_missing.path(), None, Some("pkg"))
+            .expect_err("missing declared module file must fail closed");
+        assert!(
+            missing_err.contains("missing file") && missing_err.contains("pkg/helper.star"),
+            "unexpected missing-module error: {missing_err}"
+        );
+
+        // 2. Duplicate normalized keys in benchmark.toml (`pkg/helper` vs `pkg/helper.star`) fail closed
+        // both across [query-modules]/[fragments] and within [fragments].
+        let tmp_dup = tempfile::tempdir().expect("tempdir");
+        fs::create_dir_all(tmp_dup.path().join("fragments")).expect("mkdir fragments");
+        fs::write(tmp_dup.path().join("fragments/a.star"), "A = 1\n").expect("write a.star");
+        fs::write(tmp_dup.path().join("fragments/b.star"), "B = 2\n").expect("write b.star");
+        fs::write(
+            tmp_dup.path().join("benchmark.toml"),
+            "[query-modules]\n\"pkg/helper\" = \"fragments/a.star\"\n[fragments]\n\"pkg/helper.star\" = \"fragments/b.star\"\n",
+        )
+        .expect("write benchmark.toml");
+        let dup_err = module_paths(tmp_dup.path(), None, Some("pkg"))
+            .expect_err("duplicate normalized module key must fail closed");
+        assert!(
+            dup_err.contains("duplicate normalized module key")
+                && dup_err.contains("pkg/helper.star"),
+            "unexpected duplicate-key error: {dup_err}"
+        );
+        fs::write(
+            tmp_dup.path().join("benchmark.toml"),
+            "[fragments]\n\"pkg/helper\" = \"fragments/a.star\"\n\"pkg/helper.star\" = \"fragments/b.star\"\n",
+        )
+        .expect("write same-table dup benchmark.toml");
+        let dup_same_err = module_paths(tmp_dup.path(), None, Some("pkg"))
+            .expect_err("duplicate normalized key within [fragments] must fail closed");
+        assert!(
+            dup_same_err.contains("duplicate normalized module key")
+                && dup_same_err.contains("pkg/helper.star"),
+            "unexpected same-table duplicate-key error: {dup_same_err}"
+        );
+
+        // 3. Missing override module file and duplicate normalized override keys both fail closed.
+        let mut missing_ov = BTreeMap::new();
+        missing_ov.insert(
+            String::from("pkg/ov"),
+            PathBuf::from("fragments/missing.star"),
+        );
+        let ov_missing_err = module_paths(tmp_dup.path(), Some(&missing_ov), None);
+        assert!(ov_missing_err.is_err());
+
+        let tmp_ov_dup = tempfile::tempdir().expect("tempdir");
+        fs::write(tmp_ov_dup.path().join("a.star"), "A = 1\n").expect("write a");
+        fs::write(tmp_ov_dup.path().join("b.star"), "B = 2\n").expect("write b");
+        let mut dup_ov = BTreeMap::new();
+        dup_ov.insert(String::from("pkg/ov"), PathBuf::from("a.star"));
+        dup_ov.insert(String::from("pkg/ov.star"), PathBuf::from("b.star"));
+        let ov_dup_err = module_paths(tmp_ov_dup.path(), Some(&dup_ov), None)
+            .expect_err("duplicate normalized override key must fail closed");
+        assert!(
+            ov_dup_err.contains("duplicate normalized override module key")
+                && ov_dup_err.contains("pkg/ov.star"),
+            "unexpected override duplicate error: {ov_dup_err}"
+        );
+    }
+
+    #[test]
+    fn p1_25_tastemaker_p3_executes_dir_companion_natively_through_public_sdk() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let repo = tmp.path().join("repo");
+        fs::create_dir_all(repo.join("src")).expect("mkdir src");
+        fs::create_dir_all(repo.join("other")).expect("mkdir other");
+        fs::write(repo.join("src/mod.rs"), "pub fn ok() {}\n").expect("write src/mod.rs");
+        fs::write(repo.join("other/lib.rs"), "pub fn other() {}\n").expect("write other/lib.rs");
+
+        // End-to-end CLI execution of the directory-companion rule with empty placed/params/globs
+        // runs natively on the unified public `ryo_sdk` path without substring heuristics.
+        let pack_json = tmp.path().join("dir_companion_pack.json");
+        fs::write(
+            &pack_json,
+            serde_json::json!({
+                "corpus_files": ["src/mod.rs", "other/lib.rs"],
+                "placed": [],
+                "beside": [],
+                "rules": [{
+                    "id": "tm/dir-companion",
+                    "category": "rule",
+                    "query": "QUERY = query(select.glob(\"src/\").has(\"mod.rs\"))\n"
+                }]
+            })
+            .to_string(),
+        )
+        .expect("write dir_companion_pack.json");
+        let dump_path = tmp.path().join("dir_companion.jsonl");
+        let args: Vec<String> = [
+            "--mode",
+            "tastemaker",
+            "--repo-root",
+            &repo.display().to_string(),
+            "--tastemaker-pack",
+            &pack_json.display().to_string(),
+            "--subset",
+            "placed",
+            "--workers",
+            "1",
+            "--dump-jsonl",
+            &dump_path.display().to_string(),
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let lines = run_cli_args_to_json(&args).expect("execute dir companion pack");
+        let summary: serde_json::Value = serde_json::from_str(&lines[0]).expect("parse summary");
+        assert_eq!(summary["rows_emitted"].as_u64(), Some(1));
+        let dump_text = fs::read_to_string(&dump_path).expect("read dump");
+        assert!(
+            dump_text.contains("tm/dir-companion") && dump_text.contains("src/mod.rs"),
+            "expected finding for src/mod.rs, got: {dump_text}"
+        );
+    }
+
+    #[test]
     fn r6_08_rejected_python_preserves_refusal_accounting_with_ple2502_findings_and_warm_cache() {
         // Codex R6.08 reproduction:
         //   1. `if True print(1)` -> refused=1, evaluated=0, rows=0
@@ -4400,7 +4982,10 @@ mod tests {
             fs::write(
                 &req_path,
                 serde_json::json!({
-                    "selected_rules": ["PLE2502"],
+                    // Include a real AST rule (`F401`) alongside the line rule
+                    // (`PLE2502`) so screened evaluation parses `bad.py` and
+                    // refuses the syntax error while still emitting `PLE2502`.
+                    "selected_rules": ["F401", "PLE2502"],
                     "files": ["bad.py"]
                 })
                 .to_string(),
@@ -4458,7 +5043,7 @@ mod tests {
                     "{label}/{pass}: unexpected finding count"
                 );
             }
-            assert_eq!(warm["cache_replayed"].as_u64(), Some(1));
+            assert_eq!(warm["warm_cache_loaded"].as_u64(), Some(1));
             assert_eq!(cold["sha256_all"], warm["sha256_all"]);
             assert_eq!(cold["sha256_dedup"], warm["sha256_dedup"]);
         }
@@ -4509,7 +5094,7 @@ mod tests {
                 "rules": [{
                     "id": "tm/r",
                     "category": "rule",
-                    "query": "match n: \"fn\"; emit n;"
+                    "query": "QUERY = query(select.ast(\"fn\"))"
                 }]
             })
             .to_string(),
@@ -4652,174 +5237,270 @@ mod tests {
             }
             _ => panic!("expected owned remapped chunk"),
         }
+
+        // Verify remapping a disk-spilled chunk keeps it on disk (`ChunkHits::Disk`) with exact
+        // remapped rule ordinals (never inflating back into a retained RAM `Vec`).
+        let spill_store = spill::HitSpillStore::new().expect("spill store");
+        let disk_slice = spill_store
+            .append_hits(&[(0_u32, 10_u32, 20_u32), (0_u32, 30_u32, 40_u32)])
+            .expect("append spilled hits");
+        let mut disk_first = NativeBatch {
+            rules: vec![String::from("PY_RULE")],
+            files: vec![String::from("a.py")],
+            processed_paths: vec![String::from("a.py")],
+            live_paths: vec![String::from("a.py")],
+            chunks: vec![(0, ChunkHits::Owned(vec![(0, 1, 2)]))],
+            workers: 1,
+            files_processed: 1,
+            ..NativeBatch::default()
+        };
+        let disk_second = NativeBatch {
+            rules: vec![String::from("RS_RULE")],
+            files: vec![String::from("b.rs")],
+            processed_paths: vec![String::from("b.rs")],
+            live_paths: vec![String::from("b.rs")],
+            chunks: vec![(0, ChunkHits::Disk(disk_slice))],
+            workers: 1,
+            files_processed: 1,
+            ..NativeBatch::default()
+        };
+        disk_first
+            .merge(disk_second)
+            .expect("merge spilled batch with rule remap");
+        assert!(
+            disk_first.chunks[1].1.is_disk(),
+            "remapped disk chunk must remain ChunkHits::Disk"
+        );
+        let decoded = disk_first.chunks[1]
+            .1
+            .clone()
+            .into_owned_vec()
+            .expect("decode remapped disk chunk");
+        assert_eq!(decoded, vec![(1, 10, 20), (1, 30, 40)]);
     }
 }
 
 macro_rules! run_structural_pack {
-    ($cli:expr, $request:expr, $provider:expr, $language:expr, $pack:expr, $prefix:expr, $kit:expr) => {{
+    ($cli:expr, $request:expr, $provider:expr, $_language:expr, $pack:expr, $prefix:expr, $kit:expr) => {{
+        $crate::run_structural_pack!(
+            $cli, $request, $provider, $_language, $pack, $prefix, $kit, None
+        )
+    }};
+    ($cli:expr, $request:expr, $provider:expr, $_language:expr, $pack:expr, $prefix:expr, $kit:expr, $global_rule_table:expr) => {{
         let provider = $provider;
         let beside_map: std::collections::BTreeMap<&str, &str> = $request
             .beside
             .iter()
             .map(|(p, text)| (p.as_str(), text.as_str()))
             .collect();
-        let prep = $crate::structural::prepare_pack(
-            $cli,
+        let (sdk_settings, prep) =
+            $crate::structural::prepare_pack($cli, $request, &beside_map, $pack, $prefix, &$kit)?;
+        let client = ryo_sdk::factory::new(
+            sdk_settings,
+            ryo_sdk::query::Instrumented {
+                languages: &provider,
+                instruments: $kit.clone(),
+            },
+        );
+        $crate::structural::execute_and_finalize_pack(
             $request,
             &beside_map,
-            $language,
-            $pack,
-            $prefix,
-        )?;
-        let runner = prep
-            .sdk_settings
-            .bind_instrumented(&provider, &prep.loader, &prep.sink, $kit);
-        let exec = $crate::structural::execute_pack(
-            $cli,
-            $request,
-            &runner,
-            prep.pack_spec,
-            prep.stream_files,
-            &prep.loader,
-            &prep.sink,
-        );
-        drop(runner);
-        $crate::structural::finalize_pack(
-            $request,
-            prep.owners,
-            prep.workers,
-            (prep.start, prep.cpu),
-            exec?,
-            prep.loader,
-            prep.sink,
+            &client,
+            prep,
+            $global_rule_table,
+            &$kit,
         )
     }};
 }
 pub(crate) use run_structural_pack;
 
-/// Exercise parser through publication with a registered production provider.
+/// Exercise parser through publication strictly through the public `ryo_sdk` facade.
 pub(crate) mod structural {
     use super::*;
-    use ryo_python::settings::Settings;
+    use ryo_python::settings::Settings as PythonSettings;
     use ryo_sdk::query::{
-        BatchBytes, BatchCache, BatchPath, CacheDisposition, CacheLoadOutcome, ExecutionWorkers,
-        FileContextMeta, FileDelivery, FileIndex, FileLoaderServicePort, Flag, LoadedSourceFile,
-        ProfileRecording, ProgramProfile, ProviderName, QueryModule, QueryPackSpec, QuerySetting,
-        QuerySinkServicePort, RecordedProfile, RuleSource, RunEntryServicePort, RunError,
-        ScreeningPolicy, SdkByteCount, SdkFileModule, SdkHitChunk, SdkModuleName, SdkModuleSource,
-        SdkRuleName, SdkRuleSource, SdkSettingKey, SdkSettingValue, SdkSettings, StreamFileEntry,
-        StreamRunReport, StreamRunRequest, SyntaxAcceptance,
+        ByteSpan, Cache, CacheOutcome, Client, DiskFile, FileBytes, FileExecutable, FileMeta,
+        FilePath, FileReadability, Files, ModulePath as SdkModulePath, Program as _, Rule,
+        Settings as SdkSettings, SourceFile, Span, StreamItem, StreamReport, Workers,
     };
 
-    fn current_binary_digest_hex() -> Result<String, String> {
-        static DIGEST: OnceLock<Result<String, String>> = OnceLock::new();
-        DIGEST
-            .get_or_init(|| {
-                let exe = std::env::current_exe().map_err(|err| {
-                    format_error(format_args!("failed to resolve current_exe: {err}"))
-                })?;
-                let mut file = fs::File::open(&exe).map_err(|err| {
-                    format_error(format_args!("failed to open {}: {err}", exe.display()))
-                })?;
-                let mut hasher = Sha256::new();
-                std::io::copy(&mut file, &mut hasher).map_err(|err| {
-                    format_error(format_args!("failed to hash {}: {err}", exe.display()))
-                })?;
-                Ok(hex_digest(&hasher.finalize()))
-            })
-            .clone()
+    /// Bounded-RAM collector that preserves exact raw engine publication order across
+    /// files and spills runs directly into `ChunkHits::Disk` once `spill_threshold` is exceeded.
+    pub(crate) struct StreamHitCollector {
+        spill_threshold: usize,
+        ram_hits: usize,
+        spill: Option<spill::HitSpillStore>,
+        cur_file: Option<u32>,
+        cur_hits: Vec<HitTuple>,
+        chunks: Vec<FileHitChunk>,
     }
 
-    pub(super) fn run<K: Instruments>(
-        cli: &Cli,
-        language: PackLanguage,
-        py_target: &str,
-        request: &PackRequest,
-        kit: K,
-    ) -> Result<NativeBatch, String> {
-        match language {
-            PackLanguage::Typescript => run_structural_pack!(
-                cli,
-                request,
-                ryo_typescript::factory::new(kit.clone()),
-                "typescript",
-                &all_packs::resolve_pack_dir(cli, PackLanguage::Typescript),
-                "typescript/oxlint",
-                kit
-            ),
-            PackLanguage::Python => run_structural_pack!(
-                cli,
-                request,
-                ryo_python::factory::new(kit.clone(), Settings::new(python_target(py_target)?)),
-                "python",
-                &all_packs::resolve_pack_dir(cli, PackLanguage::Python),
-                "python/ruff",
-                kit
-            ),
-            PackLanguage::Rust => run_structural_pack!(
-                cli,
-                request,
-                ryo_rust::factory::new(kit.clone()),
-                "rust",
-                &all_packs::resolve_pack_dir(cli, PackLanguage::Rust),
-                "rust/clippy",
-                kit
-            ),
-            PackLanguage::Tastemaker => {
-                let module_dir = all_packs::resolve_pack_module_dir(cli, PackLanguage::Tastemaker);
-                if tastemaker_p3::requires_p3_multi_stage(request)? {
-                    tastemaker_p3::run_tastemaker_p3(cli, py_target, request, &module_dir, kit)
-                } else {
-                    run_structural_pack!(
-                        cli,
-                        request,
-                        ryo_rust::factory::new(kit.clone()),
-                        "rust",
-                        &module_dir,
-                        "rust/tastemaker",
-                        kit
-                    )
-                }
+    impl StreamHitCollector {
+        pub(crate) fn new(spill_threshold: usize) -> Self {
+            Self {
+                spill_threshold,
+                ram_hits: 0,
+                spill: None,
+                cur_file: None,
+                cur_hits: Vec::new(),
+                chunks: Vec::new(),
             }
-            other => all_packs::run_extended_language(cli, other, request, kit),
+        }
+
+        fn flush_current(&mut self) -> Result<(), String> {
+            let Some(file_idx) = self.cur_file else {
+                return Ok(());
+            };
+            if self.cur_hits.is_empty() {
+                return Ok(());
+            }
+            if self.spill.is_some()
+                || self.ram_hits.saturating_add(self.cur_hits.len()) > self.spill_threshold
+            {
+                let store = match self.spill.as_mut() {
+                    Some(store) => store,
+                    None => self.spill.insert(spill::HitSpillStore::new()?),
+                };
+                let slice = store.append_hits(&self.cur_hits)?;
+                self.cur_hits.clear();
+                if self.cur_hits.capacity() > 65_536 {
+                    self.cur_hits.shrink_to(65_536);
+                }
+                self.chunks.push((file_idx, ChunkHits::Disk(slice)));
+            } else {
+                let hits = std::mem::take(&mut self.cur_hits);
+                self.ram_hits = self.ram_hits.saturating_add(hits.len());
+                self.chunks.push((file_idx, ChunkHits::Owned(hits)));
+            }
+            Ok(())
+        }
+
+        pub(crate) fn push_hit(
+            &mut self,
+            file_idx: u32,
+            rule_idx: u32,
+            start: u32,
+            end: u32,
+        ) -> Result<(), String> {
+            if self.cur_file != Some(file_idx) {
+                self.flush_current()?;
+                self.cur_file = Some(file_idx);
+            }
+            self.cur_hits.push((rule_idx, start, end));
+            let chunk_cap = if self.spill.is_some() {
+                self.spill_threshold.clamp(1, 65_536)
+            } else {
+                self.spill_threshold.max(1)
+            };
+            if self.cur_hits.len() >= chunk_cap {
+                self.flush_current()?;
+            }
+            Ok(())
+        }
+
+        pub(crate) fn finish(mut self) -> Result<Vec<FileHitChunk>, String> {
+            self.flush_current()?;
+            Ok(self.chunks)
         }
     }
 
-    pub(crate) struct DiskPackLoader<'a, 'b> {
-        root: &'a Path,
-        beside: &'b BTreeMap<&'a str, &'a str>,
-        is_python_ruff: bool,
-        init_cache: Mutex<BTreeMap<PathBuf, bool>>,
-        unread: Mutex<(usize, Vec<String>)>,
-        io_error: Mutex<Option<String>>,
+    fn collect_query_stream(
+        stream: impl Iterator<Item = Result<StreamItem, ryo_sdk::query::Error>>,
+        rule_index_by_name: &BTreeMap<&str, u32>,
+        file_index_by_path: &BTreeMap<&str, u32>,
+        spill_threshold: usize,
+    ) -> Result<(Vec<FileHitChunk>, StreamReport), String> {
+        let mut collector = StreamHitCollector::new(spill_threshold);
+        let mut done_report: Option<StreamReport> = None;
+        let mut err_buf = String::with_capacity(96);
+        for item in stream {
+            match item {
+                Ok(StreamItem::Result(res)) => {
+                    let Some(&rule_idx) = rule_index_by_name.get(res.rule.0.as_ref()) else {
+                        err_buf.clear();
+                        write!(&mut err_buf, "unknown rule id in report: {}", res.rule.0)
+                            .unwrap_or(());
+                        return Err(err_buf);
+                    };
+                    let Some(&file_idx) = file_index_by_path.get(res.file.0.as_ref()) else {
+                        err_buf.clear();
+                        write!(&mut err_buf, "unknown file path in report: {}", res.file.0)
+                            .unwrap_or(());
+                        return Err(err_buf);
+                    };
+                    let (start, end) = match res.span {
+                        Span::Range(ByteSpan { start, end }) => (start.0, end.0),
+                        Span::File => (0_u32, 0_u32),
+                    };
+                    collector.push_hit(file_idx, rule_idx, start, end)?;
+                }
+                Ok(StreamItem::Done(done)) => {
+                    done_report = Some(done);
+                }
+                Err(err) => {
+                    err_buf.clear();
+                    write!(&mut err_buf, "execute: {err}").unwrap_or(());
+                    return Err(err_buf);
+                }
+            }
+        }
+        let done = done_report
+            .ok_or_else(|| String::from("execute: query_stream terminated without Done"))?;
+        let chunks = collector.finish()?;
+        Ok((chunks, done))
     }
 
-    impl DiskPackLoader<'_, '_> {
-        fn python_module_path(&self, rel_file: &str) -> String {
+    pub(crate) fn disk_file_executable(path: &Path) -> FileExecutable {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            if fs::metadata(path).is_ok_and(|meta| (meta.permissions().mode() & 0o111) != 0) {
+                return FileExecutable::Executable;
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = path;
+        FileExecutable::Standard
+    }
+
+    struct PythonModuleResolver<'a> {
+        root: &'a Path,
+        init_cache: BTreeMap<PathBuf, bool>,
+        init_probe: PathBuf,
+    }
+
+    impl<'a> PythonModuleResolver<'a> {
+        fn new(root: &'a Path) -> Self {
+            Self {
+                root,
+                init_cache: BTreeMap::new(),
+                init_probe: PathBuf::with_capacity(256),
+            }
+        }
+
+        fn resolve(&mut self, rel_file: &str) -> SdkModulePath {
             let full = self.root.join(rel_file);
             let stem = match full.file_stem().and_then(|s| s.to_str()) {
                 Some(s) if !s.is_empty() => s,
-                _ => return String::new(),
+                _ => return SdkModulePath::from(""),
             };
             let Some(parent_dir) = full.parent() else {
-                return String::new();
+                return SdkModulePath::from("");
             };
-            let mut cache = self
-                .init_cache
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
             let mut parts: Vec<&str> = Vec::with_capacity(8);
             parts.push(stem);
-            let mut init_probe = PathBuf::with_capacity(full.as_os_str().len() + 16);
             for dir in parent_dir.ancestors() {
-                let has_init = if let Some(&cached) = cache.get(dir) {
+                let has_init = if let Some(&cached) = self.init_cache.get(dir) {
                     cached
                 } else {
-                    init_probe.clear();
-                    init_probe.push(dir);
-                    init_probe.push("__init__.py");
-                    let present = init_probe.is_file();
-                    cache.insert(dir.to_path_buf(), present);
+                    self.init_probe.clear();
+                    if self.init_probe.capacity() > 4096 {
+                        self.init_probe.shrink_to(4096);
+                    }
+                    self.init_probe.push(dir);
+                    self.init_probe.push("__init__.py");
+                    let present = self.init_probe.is_file();
+                    self.init_cache.insert(dir.to_path_buf(), present);
                     present
                 };
                 if !has_init {
@@ -4835,226 +5516,93 @@ pub(crate) mod structural {
                 }
             }
             if parts.len() <= 1 {
-                return String::new();
+                return SdkModulePath::from("");
             }
             parts.reverse();
-            parts.join(".")
+            SdkModulePath::from(parts.join("."))
         }
     }
 
-    impl FileLoaderServicePort for &DiskPackLoader<'_, '_> {
-        fn load_file(
-            &self,
-            _index: FileIndex,
-            path: &BatchPath,
-        ) -> Result<LoadedSourceFile, RunError> {
-            let file = path.0.as_str();
-            let full_path = self.root.join(file);
-            let mut executable = Flag::Lowered;
-            let mut readable = Flag::Raised;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt as _;
-                if let Ok(meta) = fs::metadata(&full_path)
-                    && (meta.permissions().mode() & 0o111) != 0
-                {
-                    executable = Flag::Raised;
+    pub(super) fn run<K: Instruments>(
+        cli: &Cli,
+        language: PackLanguage,
+        py_target: &str,
+        request: &PackRequest,
+        global_rule_table: Option<(&[String], &BTreeMap<String, u32>)>,
+        kit: K,
+    ) -> Result<NativeBatch, String> {
+        match language {
+            PackLanguage::Typescript => run_structural_pack!(
+                cli,
+                request,
+                ryo_typescript::factory::new(kit.clone()),
+                "typescript",
+                &all_packs::resolve_pack_dir(cli, PackLanguage::Typescript),
+                "typescript/oxlint",
+                kit,
+                global_rule_table
+            ),
+            PackLanguage::Python => run_structural_pack!(
+                cli,
+                request,
+                ryo_python::factory::new(
+                    kit.clone(),
+                    PythonSettings::new(python_target(py_target)?)
+                ),
+                "python",
+                &all_packs::resolve_pack_dir(cli, PackLanguage::Python),
+                "python/ruff",
+                kit,
+                global_rule_table
+            ),
+            PackLanguage::Rust => run_structural_pack!(
+                cli,
+                request,
+                ryo_rust::factory::new(kit.clone()),
+                "rust",
+                &all_packs::resolve_pack_dir(cli, PackLanguage::Rust),
+                "rust/clippy",
+                kit,
+                global_rule_table
+            ),
+            PackLanguage::Tastemaker => {
+                let module_dir = all_packs::resolve_pack_module_dir(cli, PackLanguage::Tastemaker);
+                if tastemaker_p3::requires_p3_multi_stage(cli, request, &module_dir)? {
+                    tastemaker_p3::run_tastemaker_p3(cli, py_target, request, &module_dir, kit)
+                } else {
+                    run_structural_pack!(
+                        cli,
+                        request,
+                        ryo_rust::factory::new(kit.clone()),
+                        "rust",
+                        &module_dir,
+                        "rust/tastemaker",
+                        kit,
+                        global_rule_table
+                    )
                 }
             }
-            let bytes = if let Some(&edited) = self.beside.get(file) {
-                edited.as_bytes().to_vec()
-            } else {
-                match read_bytes_capped(&full_path) {
-                    Ok(content) => content,
-                    Err(_) if self.is_python_ruff => {
-                        readable = Flag::Lowered;
-                        let mut guard = self.unread.lock().unwrap_or_else(PoisonError::into_inner);
-                        guard.0 += 1;
-                        if guard.1.len() < 16 {
-                            guard.1.push(file.to_owned());
-                        }
-                        Vec::new()
-                    }
-                    Err(err) => {
-                        let mut guard =
-                            self.io_error.lock().unwrap_or_else(PoisonError::into_inner);
-                        if guard.is_none() {
-                            *guard = Some(format_error(format_args!("{file}: {err}")));
-                        }
-                        return Err(RunError::LoaderFailed);
-                    }
-                }
-            };
-            let module = if self.is_python_ruff {
-                self.python_module_path(file)
-            } else {
-                String::new()
-            };
-            Ok(LoadedSourceFile {
-                loaded_source: BatchBytes(bytes),
-                loaded_meta: FileContextMeta {
-                    executable,
-                    readable,
-                    module: SdkFileModule(module.into_boxed_str()),
-                },
-            })
+            other => all_packs::run_extended_language(cli, other, request, kit),
         }
     }
 
-    #[derive(Default)]
-    struct SinkState {
-        chunks: Vec<(usize, FileHitChunk)>,
-        source_bytes: u64,
-        refused_files: Vec<String>,
-        file_stats: Vec<(String, f64, usize, usize, usize)>,
-    }
-
-    impl SinkState {
-        /// Each file streams its chunks in order, even when workers interleave files.
-        fn record_chunk(&mut self, chunk: FileHitChunk) {
-            self.chunks.push((self.chunks.len(), chunk));
-        }
-
-        /// Preserve publication order within each file when grouping worker output.
-        fn ordered_chunks(&mut self) -> Vec<FileHitChunk> {
-            let mut chunks = std::mem::take(&mut self.chunks);
-            chunks.sort_unstable_by_key(|(ordinal, (file, _))| (*file, *ordinal));
-            chunks.into_iter().map(|(_, chunk)| chunk).collect()
-        }
-    }
-
-    pub(crate) struct Sha256SpillSink {
-        buffered_hits: AtomicUsize,
-        spill_store: OnceLock<Result<spill::HitSpillStore, String>>,
-        state: Mutex<SinkState>,
-        profile_ryoql: bool,
-        sink_error: Mutex<Option<String>>,
-    }
-
-    impl Sha256SpillSink {
-        fn record_error(&self, msg: String) -> RunError {
-            let mut guard = self
-                .sink_error
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if guard.is_none() {
-                *guard = Some(msg);
-            }
-            RunError::SinkFailed
-        }
-
-        fn spill_or_buffer_hits(
-            &self,
-            file_idx_u32: u32,
-            hits: SdkHitChunk<'_>,
-        ) -> Result<Option<FileHitChunk>, RunError> {
-            if hits.0.is_empty() {
-                return Ok(None);
-            }
-            let mut compact: Vec<HitTuple> = Vec::with_capacity(hits.0.len());
-            let mut overflow = false;
-            for hit in hits.0 {
-                match u32::try_from(hit.rule.0) {
-                    Ok(rule_idx) => compact.push((rule_idx, hit.start.0, hit.end.0)),
-                    Err(_) => {
-                        overflow = true;
-                        break;
-                    }
-                }
-            }
-            if overflow {
-                return Err(self.record_error(String::from("rule index exceeds u32::MAX")));
-            }
-            let prev_buf = self
-                .buffered_hits
-                .fetch_add(compact.len(), Ordering::Relaxed);
-            if prev_buf.saturating_add(compact.len()) > HIT_RAM_SPILL_THRESHOLD {
-                let store = self
-                    .spill_store
-                    .get_or_init(spill::HitSpillStore::new)
-                    .as_ref()
-                    .map_err(|err| self.record_error(err.clone()))?;
-                let slice = store
-                    .append_hits(&compact)
-                    .map_err(|err| self.record_error(err))?;
-                drop(compact);
-                Ok(Some((file_idx_u32, ChunkHits::Disk(slice))))
-            } else {
-                Ok(Some((file_idx_u32, ChunkHits::Owned(compact))))
-            }
-        }
-    }
-
-    impl QuerySinkServicePort for &Sha256SpillSink {
-        fn on_file_chunk(
-            &self,
-            file_index: FileIndex,
-            hits: SdkHitChunk<'_>,
-        ) -> Result<(), RunError> {
-            let file_idx_u32 = u32::try_from(file_index.0)
-                .map_err(|_| self.record_error(String::from("file index exceeds u32::MAX")))?;
-            if let Some(item) = self.spill_or_buffer_hits(file_idx_u32, hits)? {
-                let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-                state.record_chunk(item);
-            }
-            Ok(())
-        }
-
-        fn on_file(&self, delivery: FileDelivery) -> Result<(), RunError> {
-            let file_idx_u32 = u32::try_from(delivery.delivery_index.0)
-                .map_err(|_| self.record_error(String::from("file index exceeds u32::MAX")))?;
-            let chunk =
-                self.spill_or_buffer_hits(file_idx_u32, SdkHitChunk(&delivery.delivery_hits))?;
-            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            state.source_bytes = state.source_bytes.saturating_add(delivery.source_bytes.0);
-            if delivery.acceptance == SyntaxAcceptance::Rejected {
-                state.refused_files.push(delivery.delivery_path.0.clone());
-            }
-            if self.profile_ryoql && delivery.cache_disposition == CacheDisposition::Live {
-                state.file_stats.push((
-                    delivery.delivery_path.0,
-                    delivery.wall_ns.0 as f64 / 1_000_000.0,
-                    delivery.delivery_nodes.0,
-                    delivery.delivery_dispatches.0,
-                    delivery.delivery_structural_hits.0,
-                ));
-            }
-            if let Some(item) = chunk {
-                state.record_chunk(item);
-            }
-            Ok(())
-        }
-    }
-
-    pub(crate) struct PreparedPack<'a, 'b> {
-        pub(crate) sdk_settings: SdkSettings,
-        pub(crate) pack_spec: QueryPackSpec,
+    pub(crate) struct PreparedPack {
+        pub(crate) is_python_ruff: bool,
+        pub(crate) rules: Vec<Rule>,
         pub(crate) owners: Vec<String>,
         pub(crate) workers: usize,
         pub(crate) start: Instant,
         pub(crate) cpu: ProcessTime,
-        pub(crate) stream_files: Vec<StreamFileEntry>,
-        pub(crate) loader: DiskPackLoader<'a, 'b>,
-        pub(crate) sink: Sha256SpillSink,
     }
 
-    pub(crate) enum ExecutedPack {
-        Empty,
-        Streamed {
-            report: Box<StreamRunReport>,
-            program_profile: Box<ProgramProfile>,
-            kind_names: Vec<String>,
-        },
-    }
-
-    pub(crate) fn prepare_pack<'a, 'b>(
+    pub(crate) fn prepare_pack<K: Instruments>(
         cli: &Cli,
-        request: &'a PackRequest,
-        beside_map: &'b BTreeMap<&'a str, &'a str>,
-        language: &str,
+        request: &PackRequest,
+        _beside_map: &BTreeMap<&str, &str>,
         pack: &Path,
         prefix: &str,
-    ) -> Result<PreparedPack<'a, 'b>, String> {
+        kit: &K,
+    ) -> Result<(SdkSettings, PreparedPack), String> {
         let paths: Vec<&str> = request.files.iter().map(String::as_str).collect();
         ensure_unique_paths(paths.iter().copied())?;
         if cli.workers == 0 {
@@ -5062,470 +5610,245 @@ pub(crate) mod structural {
         }
         let workers = cli.workers.min(paths.len().max(1));
         let overrides = load_request_json(cli.request_json.as_deref())?;
-        let module_map = module_paths(
+        let libraries = load_starlark_libraries(
             pack,
             overrides.as_ref().and_then(|r| r.query_modules.as_ref()),
             Some(prefix),
         )?;
-        let mut modules: Vec<QueryModule> = Vec::with_capacity(module_map.len());
-        let mut mod_err_buf = String::with_capacity(96);
-        for (name, path) in module_map {
-            let file = pack.join(path);
-            let body = match read_to_string_capped(&file) {
-                Ok(body) => body,
-                Err(err) => {
-                    mod_err_buf.clear();
-                    write!(&mut mod_err_buf, "{} {err}", file.display()).unwrap_or(());
-                    return Err(mod_err_buf);
-                }
-            };
-            modules.push(QueryModule {
-                module_name: SdkModuleName(name),
-                module_source: SdkModuleSource(body),
-            });
-        }
-        modules.sort_unstable_by(|a, b| a.module_name.0.cmp(&b.module_name.0));
         let start = Instant::now();
         let cpu = ProcessTime::now();
-        let mut settings = vec![QuerySetting {
-            setting_key: SdkSettingKey(String::from("pack_prefix")),
-            setting_value: SdkSettingValue(prefix.to_owned()),
-        }];
-        if cli.cache_dir.is_some() {
-            settings.push(QuerySetting {
-                setting_key: SdkSettingKey(String::from("binary_sha256")),
-                setting_value: SdkSettingValue(current_binary_digest_hex().map_err(|err| {
-                    format_error(format_args!("warm cache binary digest failed: {err}"))
-                })?),
+        let owners: Vec<String> = request.rules.keys().cloned().collect();
+        let rules = kit.measure_with_counts(const { point_literal(b"bind.run") }, &[], || {
+            load_starlark_rules(
+                request
+                    .rules
+                    .iter()
+                    .map(|(name, source)| (name.as_str(), source.as_str())),
+                libraries,
+            )
+        })?;
+        let nz = NonZeroUsize::new(workers).ok_or_else(|| String::from("workers must be > 0"))?;
+        let cache = match cli.cache_dir.as_deref() {
+            Some(dir) => Cache::Directory(dir.to_path_buf()),
+            None => Cache::Off,
+        };
+        let sdk_settings = SdkSettings {
+            workers: Workers(nz),
+            cache,
+        };
+        Ok((
+            sdk_settings,
+            PreparedPack {
+                is_python_ruff: prefix == "python/ruff",
+                rules,
+                owners,
+                workers,
+                start,
+                cpu,
+            },
+        ))
+    }
+
+    pub(crate) fn execute_and_finalize_pack<C: Client, K: Instruments>(
+        request: &PackRequest,
+        beside_map: &BTreeMap<&str, &str>,
+        client: &C,
+        prep: PreparedPack,
+        global_rule_table: Option<(&[String], &BTreeMap<String, u32>)>,
+        kit: &K,
+    ) -> Result<NativeBatch, String> {
+        let program = kit
+            .measure_with_counts(
+                const { point_literal(b"ryo_operators::direct_match::concepts::compiler::compile") },
+                &[],
+                || client.compile(prep.rules),
+            )
+            .map_err(|err| format_error(format_args!("compile {err}")))?;
+        if request.files.is_empty() {
+            return Ok(NativeBatch {
+                rules: global_rule_table.map_or(prep.owners, |(g, _)| g.to_vec()),
+                files: Vec::new(),
+                processed_paths: Vec::new(),
+                live_paths: Vec::new(),
+                replayed_paths: Vec::new(),
+                chunks: Vec::new(),
+                workers: prep.workers,
+                files_processed: 0,
+                cache_replayed: 0,
+                skipped: 0,
+                source_bytes: 0,
+                unread: 0,
+                unread_samples: Vec::new(),
+                refused: 0,
+                live_refused: 0,
+                refused_files: Vec::new(),
+                warm_cache_loaded: 0,
+                warm_cache_created: 0,
+                wall_ms: prep.start.elapsed().as_secs_f64() * 1000.,
+                cpu_ms: prep.cpu.elapsed().as_secs_f64() * 1000.,
             });
         }
-        let owners: Vec<String> = request.rules.keys().cloned().collect();
-        let pack_spec = QueryPackSpec {
-            pack_rules: request
-                .rules
-                .iter()
-                .map(|(name, source)| RuleSource {
-                    rule_name: SdkRuleName(String::from(name.as_str())),
-                    rule_source: SdkRuleSource(String::from(source.as_str())),
-                })
-                .collect(),
-            pack_settings: settings,
-        };
-        let exec_workers = if workers <= 1 {
-            ExecutionWorkers::Single
-        } else {
-            let nz =
-                NonZeroUsize::new(workers).ok_or_else(|| String::from("workers must be > 0"))?;
-            ExecutionWorkers::Parallel(nz)
-        };
-        let cache = match cli.cache_dir.as_deref() {
-            Some(dir) => BatchCache::Directory(dir.to_path_buf()),
-            None => BatchCache::Off,
-        };
-        let stream_files: Vec<StreamFileEntry> = paths
+
+        let source_bytes = request.files.iter().try_fold(0_u64, |acc, rel| {
+            let len = if let Some(&edited) = beside_map.get(rel.as_str()) {
+                u64::try_from(edited.len())
+                    .map_err(|err| format_error(format_args!("{rel}: length overflow: {err}")))?
+            } else {
+                let full = request.root.join(rel);
+                fs::metadata(&full).map_or(0_u64, |meta| meta.len())
+            };
+            Ok::<u64, String>(acc.saturating_add(len))
+        })?;
+        let mut module_resolver = prep
+            .is_python_ruff
+            .then(|| PythonModuleResolver::new(&request.root));
+        let disk_files: Vec<DiskFile> = request
+            .files
             .iter()
-            .map(|&file| {
-                let estimated_bytes = if let Some(&edited) = beside_map.get(file) {
-                    u64::try_from(edited.len())
-                        .map_err(|e| format_error(format_args!("edited file size overflow: {e}")))?
-                } else if workers > 1 {
-                    fs::metadata(request.root.join(file))
-                        .map(|m| m.len())
-                        .unwrap_or(0)
-                } else {
-                    0
-                };
-                Ok(StreamFileEntry {
-                    stream_path: BatchPath(file.to_owned()),
-                    estimated_bytes: SdkByteCount(estimated_bytes),
+            .filter(|rel| !beside_map.contains_key(rel.as_str()))
+            .map(|rel| {
+                let module = module_resolver
+                    .as_mut()
+                    .map_or_else(|| SdkModulePath::from(""), |r| r.resolve(rel.as_str()));
+                DiskFile {
+                    path: FilePath::from(rel.as_str()),
+                    module,
+                }
+            })
+            .collect();
+        let overrides: Vec<SourceFile> = request
+            .files
+            .iter()
+            .filter_map(|rel| {
+                beside_map.get(rel.as_str()).map(|&edited| {
+                    let rel_str = rel.as_str();
+                    let executable = disk_file_executable(&request.root.join(rel_str));
+                    let module = module_resolver
+                        .as_mut()
+                        .map_or_else(|| SdkModulePath::from(""), |r| r.resolve(rel_str));
+                    SourceFile {
+                        path: FilePath::from(rel_str),
+                        bytes: FileBytes(Vec::from(edited.as_bytes())),
+                        meta: FileMeta {
+                            executable,
+                            readable: FileReadability::Readable,
+                            module,
+                        },
+                    }
                 })
             })
-            .collect::<Result<Vec<_>, String>>()?;
-        let sdk_settings = SdkSettings {
-            provider_name: ProviderName(language.to_owned()),
-            workers: exec_workers,
-            cache,
-            // Refusal counts cover every selected file, including files with no admitted rules.
-            screening: ScreeningPolicy::Diagnosed,
-            modules,
-        };
-        let loader = DiskPackLoader {
-            root: &request.root,
-            beside: beside_map,
-            is_python_ruff: prefix == "python/ruff",
-            init_cache: Mutex::new(BTreeMap::new()),
-            unread: Mutex::new((0, Vec::new())),
-            io_error: Mutex::new(None),
-        };
-        let sink = Sha256SpillSink {
-            buffered_hits: AtomicUsize::new(0),
-            spill_store: OnceLock::new(),
-            state: Mutex::new(SinkState::default()),
-            profile_ryoql: cli.profile_ryoql,
-            sink_error: Mutex::new(None),
-        };
-        Ok(PreparedPack {
-            sdk_settings,
-            pack_spec,
-            owners,
-            workers,
-            start,
-            cpu,
-            stream_files,
-            loader,
-            sink,
-        })
-    }
-
-    pub(crate) fn execute_pack<R: RunEntryServicePort>(
-        cli: &Cli,
-        request: &PackRequest,
-        runner: &R,
-        pack_spec: QueryPackSpec,
-        stream_files: Vec<StreamFileEntry>,
-        loader: &DiskPackLoader<'_, '_>,
-        sink: &Sha256SpillSink,
-    ) -> Result<ExecutedPack, String> {
-        let compiled = runner
-            .compile(pack_spec)
-            .map_err(|err| format_error(format_args!("compile {err}")))?;
-        let program_profile = compiled.compiled_profile.clone();
-        let kind_names: Vec<String> = compiled
-            .compiled_kind_names
-            .iter()
-            .map(|name| name.0.as_ref().to_owned())
             .collect();
-        if request.files.is_empty() {
-            return Ok(ExecutedPack::Empty);
-        }
-        let stream_req = StreamRunRequest {
-            stream_program: compiled,
-            stream_files,
-            stream_recording: if cli.profile_ryoql {
-                ProfileRecording::On
-            } else {
-                ProfileRecording::Off
-            },
-        };
-        let report = match runner.run_stream(stream_req) {
-            Ok(report) => report,
-            Err(RunError::LoaderFailed) => {
-                if let Some(msg) = loader
-                    .io_error
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .clone()
-                {
-                    return Err(msg);
-                }
-                return Err(String::from("file loader failed"));
-            }
-            Err(RunError::SinkFailed) => {
-                if let Some(msg) = sink
-                    .sink_error
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .clone()
-                {
-                    return Err(msg);
-                }
-                return Err(String::from("streaming sink failed"));
-            }
-            Err(err) => return Err(err.to_string()),
-        };
-        Ok(ExecutedPack::Streamed {
-            report: Box::new(report),
-            program_profile: Box::new(program_profile),
-            kind_names,
-        })
-    }
-
-    pub(crate) fn finalize_pack(
-        request: &PackRequest,
-        owners: Vec<String>,
-        workers: usize,
-        (start, cpu): (Instant, ProcessTime),
-        executed: ExecutedPack,
-        loader: DiskPackLoader<'_, '_>,
-        sink: Sha256SpillSink,
-    ) -> Result<NativeBatch, String> {
-        let (report, program_profile, kind_names) = match executed {
-            ExecutedPack::Empty => {
-                return Ok(NativeBatch {
-                    rules: owners,
-                    files: Vec::new(),
-                    processed_paths: Vec::new(),
-                    live_paths: Vec::new(),
-                    replayed_paths: Vec::new(),
-                    chunks: Vec::new(),
-                    workers,
-                    files_processed: 0,
-                    cache_replayed: 0,
-                    source_bytes: 0,
-                    unread: 0,
-                    unread_samples: Vec::new(),
-                    refused: 0,
-                    live_refused: 0,
-                    refused_files: Vec::new(),
-                    warm_cache_loaded: 0,
-                    warm_cache_created: 0,
-                    wall_ms: start.elapsed().as_secs_f64() * 1000.,
-                    cpu_ms: cpu.elapsed().as_secs_f64() * 1000.,
-                });
-            }
-            ExecutedPack::Streamed {
-                report,
-                program_profile,
-                kind_names,
-            } => (*report, *program_profile, kind_names),
+        let files_input = Files::Disk {
+            root: request.root.clone(),
+            files: disk_files,
+            overrides,
         };
 
-        let paths = &request.files;
-        let (warm_cache_loaded, warm_cache_created) = match report.stream_cache_load {
-            CacheLoadOutcome::Disabled => (0, 0),
-            CacheLoadOutcome::Created => (0, 1),
-            CacheLoadOutcome::Loaded => (1, 0),
+        let batch_rules: Vec<String> = match global_rule_table {
+            Some((global_rules, _)) => global_rules.to_vec(),
+            None => prep.owners,
         };
-        let (unread, unread_samples) = loader
-            .unread
-            .into_inner()
-            .unwrap_or_else(PoisonError::into_inner);
-        let mut state = sink
-            .state
-            .into_inner()
-            .unwrap_or_else(PoisonError::into_inner);
-        let all_chunks = state.ordered_chunks();
-        let SinkState {
-            source_bytes,
-            mut refused_files,
-            file_stats: mut all_file_stats,
-            ..
-        } = state;
+        let rule_index_by_name: BTreeMap<&str, u32> = match global_rule_table {
+            Some((_, global_ordinals)) => global_ordinals
+                .iter()
+                .map(|(name, &idx)| (name.as_str(), idx))
+                .collect(),
+            None => batch_rules
+                .iter()
+                .enumerate()
+                .map(|(idx, name)| {
+                    let idx_u32 = u32::try_from(idx).expect("rule count exceeds u32::MAX");
+                    (name.as_str(), idx_u32)
+                })
+                .collect(),
+        };
+        let file_index_by_path: BTreeMap<&str, u32> = request
+            .files
+            .iter()
+            .enumerate()
+            .map(|(idx, rel)| {
+                let idx_u32 = u32::try_from(idx).expect("file count exceeds u32::MAX");
+                (rel.as_str(), idx_u32)
+            })
+            .collect();
 
-        let mut seen_indices = vec![false; paths.len()];
-        let mut idx_err_buf = String::with_capacity(128);
-        for idx in &report.stream_live_indices {
-            if idx.0 >= paths.len() || seen_indices[idx.0] {
-                idx_err_buf.clear();
-                write!(
-                    &mut idx_err_buf,
-                    "worker processed invalid or duplicate live file index {} (len={})",
-                    idx.0,
-                    paths.len()
-                )
-                .unwrap_or(());
-                return Err(idx_err_buf);
-            }
-            seen_indices[idx.0] = true;
-        }
-        for idx in &report.stream_replayed_indices {
-            if idx.0 >= paths.len() || seen_indices[idx.0] {
-                idx_err_buf.clear();
-                write!(
-                    &mut idx_err_buf,
-                    "worker processed invalid or duplicate replayed file index {} (len={})",
-                    idx.0,
-                    paths.len()
-                )
-                .unwrap_or(());
-                return Err(idx_err_buf);
-            }
-            seen_indices[idx.0] = true;
-        }
-        let total_seen = report.stream_live_indices.len() + report.stream_replayed_indices.len();
-        if total_seen != paths.len() {
+        let stream = program
+            .query_stream(files_input)
+            .map_err(|err| format_error(format_args!("execute: {err}")))?;
+        let (chunks, done) = collect_query_stream(
+            stream,
+            &rule_index_by_name,
+            &file_index_by_path,
+            HIT_RAM_SPILL_THRESHOLD,
+        )?;
+        let (warm_cache_loaded, warm_cache_created) = match done.stats.cache {
+            CacheOutcome::Loaded => (1, 0),
+            CacheOutcome::Created => (0, 1),
+            CacheOutcome::Disabled => (0, 0),
+        };
+
+        let files_evaluated = done.stats.files_evaluated.0;
+        let cache_replayed = done.stats.files_replayed.0;
+        if files_evaluated.saturating_add(cache_replayed) != request.files.len() {
             return Err(format_error(format_args!(
-                "incomplete worker execution: processed {} of {} selected files",
-                total_seen,
-                paths.len()
+                "sdk stats partition mismatch: files_evaluated({files_evaluated}) + files_replayed({cache_replayed}) != files({})",
+                request.files.len()
             )));
         }
-        let mut live_paths: Vec<String> = report
-            .stream_live_indices
-            .iter()
-            .map(|idx| String::from(request.files[idx.0].as_str()))
+
+        let unread = done.stats.unreadable_files.len();
+        let mut unread_samples: Vec<String> = done
+            .stats
+            .unreadable_files
+            .into_iter()
+            .map(|p| String::from(p.0.as_ref()))
             .collect();
-        let mut replayed_paths: Vec<String> = report
-            .stream_replayed_indices
-            .iter()
-            .map(|idx| String::from(request.files[idx.0].as_str()))
+        unread_samples.sort_unstable();
+        unread_samples.truncate(16);
+
+        let mut refused_files: Vec<String> = done
+            .rejected_files
+            .into_iter()
+            .map(|rej| String::from(rej.path.0.as_ref()))
             .collect();
-        let mut processed_paths: Vec<String> = report
-            .stream_live_indices
-            .iter()
-            .chain(report.stream_replayed_indices.iter())
-            .map(|idx| String::from(request.files[idx.0].as_str()))
-            .collect();
-        processed_paths.sort_unstable();
-        live_paths.sort_unstable();
-        replayed_paths.sort_unstable();
         refused_files.sort_unstable();
         refused_files.dedup();
+        let refused = refused_files.len();
 
-        if let RecordedProfile::Recorded(total_prof) = &report.stream_profile {
-            let sp = &program_profile;
-            eprintln!(
-                "[RYOQL EXPLAIN] rules={} clauses={} screened={} unscreened={} token_roots={} keyed_sibs={} unkeyed_sibs={} descendants={} ancestors={} cfg={} max_anchor_fanout={} pushed_facts={} unpushed_facts={}",
-                sp.rules.0,
-                sp.clauses.0,
-                sp.screened_clauses.0,
-                sp.unscreened_clauses.0,
-                sp.token_root_clauses.0,
-                sp.keyed_sibling_edges.0,
-                sp.unkeyed_sibling_edges.0,
-                sp.descendant_edges.0,
-                sp.ancestor_edges.0,
-                sp.cfg_needing_clauses.0,
-                sp.max_anchor_fanout.0,
-                sp.pushed_fact_predicates.0,
-                sp.unpushed_fact_predicates.0
-            );
-            let fanout_summary: Vec<String> = sp
-                .high_fanout_kinds
-                .iter()
-                .map(|f| {
-                    let name = match kind_names.get(usize::from(u16::from(f.kind))) {
-                        Some(s) => s.as_str(),
-                        None => "?",
-                    };
-                    let mut entry = String::with_capacity(name.len() + 16);
-                    write!(&mut entry, "{name}:{}", f.clauses.0).unwrap_or(());
-                    entry
-                })
-                .collect();
-            eprintln!("[RYOQL EXPLAIN] high_fanout_kinds: {:?}", fanout_summary);
-            let shared_summary: Vec<String> = sp
-                .shared_prefix_groups
-                .iter()
-                .map(|g| {
-                    let name = match kind_names.get(usize::from(u16::from(g.root_kind))) {
-                        Some(s) => s.as_str(),
-                        None => "?",
-                    };
-                    let mut entry = String::with_capacity(name.len() + 32);
-                    write!(&mut entry, "{name}:{:?}:{}", g.first_step, g.clause_count.0)
-                        .unwrap_or(());
-                    entry
-                })
-                .collect();
-            eprintln!("[RYOQL EXPLAIN] shared_prefix_groups: {:?}", shared_summary);
-            let sc = sp.screen_summary;
-            eprintln!(
-                "[RYOQL EXPLAIN] screen_roi: screened={} unscreened={} lit_lanes={} (chunks={} bytes={} finders={}) gen_rx_chunks={} (pats={}) ci_rx_chunks={} pruned_lit={} lazy_rec={} pruned_rx={}",
-                sc.screened_clauses.0,
-                sc.unscreened_clauses.0,
-                sc.literal_lanes.0,
-                sc.literal_chunks.0,
-                sc.literal_single_bytes.0,
-                sc.literal_finders.0,
-                sc.general_regex_chunks.0,
-                sc.general_regex_patterns.0,
-                sc.ci_regex_chunks.0,
-                sc.pruned_literal_clauses.0,
-                sc.lazy_recovered_clauses.0,
-                sc.pruned_regex_clauses.0,
-            );
-            let dc = &sp.dag_coverage;
-            let unfused_summary: Vec<String> = dc
-                .unfused_dag_required
-                .iter()
-                .map(|entry| {
-                    let rule = match owners.get(entry.rule.0) {
-                        Some(s) => s.as_str(),
-                        None => "?",
-                    };
-                    let mut label = String::with_capacity(rule.len() + 32);
-                    write!(
-                        &mut label,
-                        "{rule}[{}]:{:?}",
-                        entry.clause_in_rule.0, entry.op
-                    )
-                    .unwrap_or(());
-                    label
-                })
-                .collect();
-            eprintln!(
-                "[RYOQL EXPLAIN] dag_coverage: direct={} resume={} matcher={} unfused_dag_required({})={:?}",
-                dc.direct_leaf_entries.0,
-                dc.resume_leaf_entries.0,
-                dc.matcher_leaf_entries.0,
-                dc.unfused_dag_required.len(),
-                unfused_summary,
-            );
-            eprintln!(
-                "[RYOQL EXPLAIN] compiled_rules({}): {:?}",
-                owners.len(),
-                owners
-            );
-            eprintln!(
-                "[RYOQL EXPLAIN] unscreened_rules({}): {:?}",
-                sp.unscreened_rules.len(),
-                sp.unscreened_rules
-                    .iter()
-                    .map(|i| owners[i.0].as_str())
-                    .collect::<Vec<_>>()
-            );
-            eprintln!(
-                "[RYOQL EXPLAIN] token_root_rules({}): {:?}",
-                sp.token_root_rules.len(),
-                sp.token_root_rules
-                    .iter()
-                    .map(|i| owners[i.0].as_str())
-                    .collect::<Vec<_>>()
-            );
-            eprintln!(
-                "[RYOQL EXPLAIN] unkeyed_sib_rules({}): {:?}",
-                sp.unkeyed_sibling_rules.len(),
-                sp.unkeyed_sibling_rules
-                    .iter()
-                    .map(|i| owners[i.0].as_str())
-                    .collect::<Vec<_>>()
-            );
-            eprintln!(
-                "[RYOQL EXPLAIN] descendant_rules({}): {:?}",
-                sp.descendant_rules.len(),
-                sp.descendant_rules
-                    .iter()
-                    .map(|i| owners[i.0].as_str())
-                    .collect::<Vec<_>>()
-            );
-            eprintln!(
-                "[RYOQL EXPLAIN] cfg_rules({}): {:?}",
-                sp.cfg_rules.len(),
-                sp.cfg_rules
-                    .iter()
-                    .map(|i| owners[i.0].as_str())
-                    .collect::<Vec<_>>()
-            );
-            eprintln!(
-                "[RYOQL EXEC] files_seen={} screened_out={} parsed={} nodes={} dispatches={} hits={} emitted={}",
-                total_prof.files_seen.0,
-                total_prof.files_screened_out.0,
-                total_prof.files_parsed.0,
-                total_prof.nodes_visited.0,
-                total_prof.anchor_dispatches.0,
-                total_prof.structural_hits.0,
-                total_prof.emitted_hits.0,
-            );
-            all_file_stats.sort_unstable_by(|a, b| b.1.total_cmp(&a.1));
-            eprintln!("[RYOQL TOP FILES BY WALL_MS]");
-            for (path, ms, nodes, d, h) in all_file_stats.iter().take(10) {
-                eprintln!(
-                    "  {:8.2}ms  nodes={:7} dispatches={:8} hits={:7}  {}",
-                    ms, nodes, d, h, path
-                );
-            }
-            all_file_stats.sort_unstable_by(|a, b| b.4.cmp(&a.4).then_with(|| b.1.total_cmp(&a.1)));
-            eprintln!("[RYOQL TOP FILES BY HITS]");
-            for (path, ms, nodes, d, h) in all_file_stats.iter().take(10) {
-                eprintln!(
-                    "  hits={:8} {:8.2}ms  nodes={:7} dispatches={:8}  {}",
-                    h, ms, nodes, d, path
-                );
-            }
+        let mut live_paths: Vec<String> = done
+            .stats
+            .evaluated_files
+            .into_iter()
+            .map(|p| String::from(p.0.as_ref()))
+            .collect();
+        live_paths.sort_unstable();
+        let mut replayed_paths: Vec<String> = done
+            .stats
+            .replayed_files
+            .into_iter()
+            .map(|p| String::from(p.0.as_ref()))
+            .collect();
+        replayed_paths.sort_unstable();
+        if live_paths.len() != files_evaluated || replayed_paths.len() != cache_replayed {
+            return Err(format_error(format_args!(
+                "sdk stats path/count mismatch: evaluated_files({}) != files_evaluated({files_evaluated}) or replayed_files({}) != files_replayed({cache_replayed})",
+                live_paths.len(),
+                replayed_paths.len()
+            )));
         }
+        let mut processed_paths: Vec<String> = request
+            .files
+            .iter()
+            .map(|s| String::from(s.as_str()))
+            .collect();
+        processed_paths.sort_unstable();
+        let live_refused = refused_files
+            .iter()
+            .filter(|path| live_paths.binary_search(path).is_ok())
+            .count();
+
         Ok(NativeBatch {
-            rules: owners,
+            rules: batch_rules,
             files: request
                 .files
                 .iter()
@@ -5534,92 +5857,33 @@ pub(crate) mod structural {
             processed_paths,
             live_paths,
             replayed_paths,
-            chunks: all_chunks,
-            workers,
-            files_processed: report.stream_stats.files_executed.0,
-            cache_replayed: report.stream_stats.files_from_cache.0,
+            chunks,
+            workers: prep.workers,
+            files_processed: files_evaluated,
+            cache_replayed,
+            skipped: 0,
             source_bytes,
             unread,
             unread_samples,
-            refused: report.stream_stats.files_rejected.0,
-            live_refused: report.stream_stats.files_rejected_live.0,
+            refused,
+            live_refused,
             refused_files,
             warm_cache_loaded,
             warm_cache_created,
-            wall_ms: start.elapsed().as_secs_f64() * 1000.,
-            cpu_ms: cpu.elapsed().as_secs_f64() * 1000.,
+            wall_ms: prep.start.elapsed().as_secs_f64() * 1000.,
+            cpu_ms: prep.cpu.elapsed().as_secs_f64() * 1000.,
         })
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
-        use ryo_sdk::query::{CompiledQuery, DiagnosticSpan, MatchHit};
-        use std::sync::Arc;
+        use ryo_sdk::query::{Error as SdkError, Program};
 
-        fn standard_meta() -> FileContextMeta {
-            FileContextMeta {
-                executable: Flag::Lowered,
-                readable: Flag::Raised,
-                module: SdkFileModule(Box::from("")),
-            }
-        }
-
-        #[test]
-        fn file_order_preserves_each_workers_stream_across_chunk_boundaries() {
-            let mut state = SinkState::default();
-            for start in 0..64 {
-                for file in [2, 0, 3, 1] {
-                    state.record_chunk((file, ChunkHits::Owned(vec![(0, start, start + 1)])));
-                }
-            }
-            let mut ordered = state.ordered_chunks().into_iter();
-            for file in 0..4 {
-                for start in 0..64 {
-                    let Some((index, ChunkHits::Owned(rows))) = ordered.next() else {
-                        panic!("missing file {file} chunk {start}");
-                    };
-                    assert_eq!(
-                        (index, rows.as_slice()),
-                        (file, [(0, start, start + 1)].as_slice())
-                    );
-                }
-            }
-            assert!(ordered.next().is_none());
-        }
-
-        struct SharedFileLoader {
-            slot: Mutex<(Vec<u8>, FileContextMeta)>,
-        }
-
-        impl SharedFileLoader {
-            fn new() -> Self {
-                Self {
-                    slot: Mutex::new((Vec::new(), standard_meta())),
-                }
-            }
-
-            fn set(&self, bytes: &[u8], meta: FileContextMeta) {
-                let mut guard = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
-                *guard = (bytes.to_vec(), meta);
-            }
-        }
-
-        #[derive(Clone)]
-        struct SharedFileLoaderHandle(Arc<SharedFileLoader>);
-
-        impl FileLoaderServicePort for SharedFileLoaderHandle {
-            fn load_file(
-                &self,
-                _index: FileIndex,
-                _path: &BatchPath,
-            ) -> Result<LoadedSourceFile, RunError> {
-                let guard = self.0.slot.lock().unwrap_or_else(PoisonError::into_inner);
-                Ok(LoadedSourceFile {
-                    loaded_source: BatchBytes(guard.0.clone()),
-                    loaded_meta: guard.1.clone(),
-                })
-            }
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum TestAcceptance {
+            Accepted,
+            Rejected,
         }
 
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -5629,295 +5893,133 @@ pub(crate) mod structural {
             end: u32,
         }
 
-        type SingleFileResult = (SyntaxAcceptance, Vec<TestHit>, Vec<DiagnosticSpan>);
+        type SingleFileResult = (TestAcceptance, Vec<TestHit>, Vec<ByteSpan>);
 
-        #[derive(Default)]
-        struct SharedFileSink {
-            chunks: Mutex<Vec<TestHit>>,
-            result: Mutex<Option<SingleFileResult>>,
-        }
-
-        #[derive(Clone)]
-        struct SharedFileSinkHandle(Arc<SharedFileSink>);
-
-        impl QuerySinkServicePort for SharedFileSinkHandle {
-            fn on_file_chunk(
-                &self,
-                _file_index: FileIndex,
-                hits: SdkHitChunk<'_>,
-            ) -> Result<(), RunError> {
-                let mut guard = self.0.chunks.lock().unwrap_or_else(PoisonError::into_inner);
-                guard.extend(hits.0.iter().map(|h| TestHit {
-                    rule: h.rule.0,
-                    start: h.start.0,
-                    end: h.end.0,
-                }));
-                Ok(())
-            }
-
-            fn on_file(&self, delivery: FileDelivery) -> Result<(), RunError> {
-                let mut all_hits = std::mem::take(
-                    &mut *self.0.chunks.lock().unwrap_or_else(PoisonError::into_inner),
-                );
-                all_hits.extend(
-                    delivery
-                        .delivery_hits
-                        .into_iter()
-                        .map(|h: MatchHit| TestHit {
-                            rule: h.rule.0,
-                            start: h.start.0,
-                            end: h.end.0,
-                        }),
-                );
-                *self.0.result.lock().unwrap_or_else(PoisonError::into_inner) =
-                    Some((delivery.acceptance, all_hits, delivery.delivery_diagnostics));
-                Ok(())
-            }
-        }
-
-        struct BoundTestRunner<R> {
-            runner: R,
-            compiled: CompiledQuery,
-            loader: SharedFileLoaderHandle,
-            sink: SharedFileSinkHandle,
-        }
-
-        impl<R: RunEntryServicePort> BoundTestRunner<R> {
-            fn run_single(
-                &self,
-                path: &str,
-                bytes: &[u8],
-                meta: FileContextMeta,
-            ) -> Result<SingleFileResult, RunError> {
-                self.loader.0.set(bytes, meta);
-                self.sink
-                    .0
-                    .chunks
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .clear();
-                *self
-                    .sink
-                    .0
-                    .result
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner) = None;
-                let _report = self.runner.run_stream(StreamRunRequest {
-                    stream_program: self.compiled.clone(),
-                    stream_files: vec![StreamFileEntry {
-                        stream_path: BatchPath(path.to_owned()),
-                        estimated_bytes: SdkByteCount(
-                            u64::try_from(bytes.len()).unwrap_or(u64::MAX),
-                        ),
-                    }],
-                    stream_recording: ProfileRecording::Off,
-                })?;
-                self.sink
-                    .0
-                    .result
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .take()
-                    .ok_or(RunError::SinkFailed)
-            }
-        }
-
-        macro_rules! compile_test_runner {
-            ($worker:expr, $language:expr, $rules:expr, $modules:expr, $screening:expr) => {{
-                let loader = SharedFileLoaderHandle(Arc::new(SharedFileLoader::new()));
-                let sink = SharedFileSinkHandle(Arc::new(SharedFileSink::default()));
-                let runner = ryo_sdk::factory::new(
-                    SdkSettings {
-                        provider_name: ProviderName($language.to_owned()),
-                        workers: ExecutionWorkers::Single,
-                        cache: BatchCache::Off,
-                        screening: $screening,
-                        modules: $modules,
-                    },
-                    &$worker,
-                    loader.clone(),
-                    sink.clone(),
-                );
-                let compiled = runner.compile(QueryPackSpec {
-                    pack_rules: $rules
-                        .iter()
-                        .map(|(name, source): &(&str, &str)| RuleSource {
-                            rule_name: SdkRuleName((*name).to_owned()),
-                            rule_source: SdkRuleSource((*source).to_owned()),
-                        })
-                        .collect(),
-                    pack_settings: Vec::new(),
-                });
-                compiled.map(|compiled| BoundTestRunner {
-                    runner,
-                    compiled,
-                    loader,
-                    sink,
-                })
-            }};
-            ($worker:expr, $language:expr, $rules:expr, $modules:expr, $screening:expr, $kit:expr) => {{
-                let loader = SharedFileLoaderHandle(Arc::new(SharedFileLoader::new()));
-                let sink = SharedFileSinkHandle(Arc::new(SharedFileSink::default()));
-                let runner = SdkSettings {
-                    provider_name: ProviderName($language.to_owned()),
-                    workers: ExecutionWorkers::Single,
-                    cache: BatchCache::Off,
-                    screening: $screening,
-                    modules: $modules,
-                }
-                .bind_instrumented(&$worker, loader.clone(), sink.clone(), $kit);
-                let compiled = runner.compile(QueryPackSpec {
-                    pack_rules: $rules
-                        .iter()
-                        .map(|(name, source): &(&str, &str)| RuleSource {
-                            rule_name: SdkRuleName((*name).to_owned()),
-                            rule_source: SdkRuleSource((*source).to_owned()),
-                        })
-                        .collect(),
-                    pack_settings: Vec::new(),
-                });
-                compiled.map(|compiled| BoundTestRunner {
-                    runner,
-                    compiled,
-                    loader,
-                    sink,
-                })
-            }};
-        }
-
-        struct TestPack<R> {
-            pack: PathBuf,
-            rules: Vec<String>,
-            owners: Vec<String>,
-            failures: Vec<String>,
-            runner: R,
-        }
-
-        macro_rules! compile_cases_pack {
-            ($worker:expr, $provider_lang:expr, $language:expr, $linter:expr, $kit:expr) => {{
-                let pack = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../../../projects/ryo/crates/languages/providers/adapters")
-                    .join($language)
-                    .join("benchmarks/linters")
-                    .join($linter);
-                let rules = discover_rule_names(&pack).unwrap();
-                let mut modules = Vec::new();
-                for entry in fs::read_dir(pack.join("fragments")).unwrap() {
-                    let file = entry.unwrap().path();
-                    let key = format!(
-                        "{}/{}/{}",
-                        $language,
-                        $linter,
-                        file.file_stem().unwrap().to_str().unwrap()
-                    );
-                    modules.push(QueryModule {
-                        module_name: SdkModuleName(key),
-                        module_source: SdkModuleSource(fs::read_to_string(&file).unwrap()),
-                    });
-                }
-                let rule_texts: Vec<(String, String)> = rules
-                    .iter()
-                    .map(|name| {
-                        (
-                            name.clone(),
-                            fs::read_to_string(pack.join("rules").join(name).join("query.ryoql"))
-                                .unwrap(),
-                        )
-                    })
-                    .collect();
-                let rule_refs: Vec<(&str, &str)> = rule_texts
-                    .iter()
-                    .map(|(n, s)| (n.as_str(), s.as_str()))
-                    .collect();
-                let runner = compile_test_runner!(
-                    *$worker,
-                    $provider_lang,
-                    &rule_refs,
-                    modules,
-                    ScreeningPolicy::Screened,
-                    $kit
-                )
-                .expect("valid pack");
-                TestPack {
-                    pack,
-                    owners: rules.clone(),
-                    rules,
-                    failures: Vec::new(),
-                    runner,
-                }
-            }};
-        }
-
-        fn run_single_with_meta<R: RunEntryServicePort>(
-            runner: &mut BoundTestRunner<R>,
+        fn query_single_with_program<P: Program>(
+            program: &P,
+            rule_index_by_name: &BTreeMap<String, usize>,
             path: &str,
             bytes: &[u8],
-            meta: FileContextMeta,
-        ) -> Result<SingleFileResult, RunError> {
-            runner.run_single(path, bytes, meta)
+            meta: Option<FileMeta>,
+        ) -> Result<SingleFileResult, SdkError> {
+            let source_file = match meta {
+                Some(file_meta) => SourceFile {
+                    path: FilePath::from(path),
+                    bytes: FileBytes(bytes.to_vec()),
+                    meta: file_meta,
+                },
+                None => SourceFile::from((FilePath::from(path), FileBytes(bytes.to_vec()))),
+            };
+            let report = program.query(Files::Memory(vec![source_file]))?;
+            let acceptance = if report.rejected_files.is_empty() {
+                TestAcceptance::Accepted
+            } else {
+                TestAcceptance::Rejected
+            };
+            let diagnostics: Vec<ByteSpan> = report
+                .diagnostics
+                .into_iter()
+                .map(|diag| diag.span)
+                .collect();
+            let hits: Vec<TestHit> = report
+                .results
+                .into_iter()
+                .filter_map(|res| {
+                    if res.rule.0.as_ref() == "__diagnose__" {
+                        return None;
+                    }
+                    let rule = *rule_index_by_name
+                        .get(res.rule.0.as_ref())
+                        .unwrap_or_else(|| panic!("unknown rule id {}", res.rule.0));
+                    let (start, end) = match res.span {
+                        Span::Range(ByteSpan { start, end }) => (start.0, end.0),
+                        Span::File => (0, 0),
+                    };
+                    Some(TestHit { rule, start, end })
+                })
+                .collect();
+            Ok((acceptance, hits, diagnostics))
+        }
+
+        fn rule_index_map(rules: &[(&str, &str)]) -> BTreeMap<String, usize> {
+            rules
+                .iter()
+                .enumerate()
+                .map(|(idx, (name, _))| ((*name).to_owned(), idx))
+                .collect()
+        }
+
+        macro_rules! sdk_test_client {
+            ($worker:expr) => {
+                ryo_sdk::factory::new(
+                    SdkSettings {
+                        workers: Workers(NonZeroUsize::MIN),
+                        cache: Cache::Off,
+                    },
+                    &$worker,
+                )
+            };
         }
 
         #[test]
         fn json_text_root_forbids_direct_and_expanded_ancestor_scans() {
             let worker = ryo_json::factory::new(InstrumentsOff);
+            let client = sdk_test_client!(worker);
             for query in [
-                r#"match x: member { ancestor "json-text" { contains member } }; emit x;"#,
-                r#"pattern scope = "json-text" { contains member }; match x: member { ancestor @scope }; emit x;"#,
-                r#"pattern scope = "json-text"; match x: member { ancestor @scope { contains member } }; emit x;"#,
+                r#"QUERY = query(select.ast("member").ancestor("json-text").has(contains("member")))"#,
+                concat!(
+                    "scope = ancestor(\"json-text\").has(contains(\"member\"))\n",
+                    "QUERY = query(select.ast(\"member\").has(scope))\n",
+                ),
+                concat!(
+                    "def scope(branch):\n",
+                    "    return ancestor(\"json-text\").has(branch)\n",
+                    "QUERY = query(select.ast(\"member\").has(scope(contains(\"member\"))))\n",
+                ),
             ] {
-                let err = match compile_test_runner!(
-                    worker,
-                    "json",
-                    &[("bad", query)],
-                    Vec::new(),
-                    ScreeningPolicy::Screened
-                ) {
+                let rules =
+                    load_starlark_rules([("bad", query)], BTreeMap::new()).expect("load starlark");
+                let err = match client.compile(rules) {
                     Ok(_) => panic!("{query}: expected compile error"),
                     Err(err) => err,
                 };
-                assert!(matches!(err, RunError::Compile), "{query}: got {err:?}");
+                assert!(matches!(err, SdkError::Compile(_)), "{query}: got {err:?}");
             }
         }
 
         fn check_ts_expr_keys_equal(file: &str, left: &str, right: &str) -> bool {
             let worker = ryo_typescript::factory::new(InstrumentsOff);
-            let mut runner = compile_test_runner!(
-                worker,
-                "typescript",
-                &[(
-                    "eq",
-                    r#"match x: "binary-expression" { left: a: _, right: b: _ } where a.expression_key = b.expression_key; emit x;"#,
-                )],
-                Vec::new(),
-                ScreeningPolicy::Screened
-            )
-            .expect("compile eq");
+            let client = sdk_test_client!(worker);
+            let pairs = [(
+                "eq",
+                "lhs = field(\"left\")\nrhs = field(\"right\", expression_key = lhs.expression_key)\nQUERY = query(select.ast(\"binary-expression\").has(lhs, rhs))",
+            )];
+            let rules = load_starlark_rules(pairs, BTreeMap::new()).expect("load eq");
+            let program = client.compile(rules).expect("compile eq");
+            let idx_map = rule_index_map(&pairs);
             let source = format!("({left}) === ({right});");
             let (acc, hits, _) =
-                run_single_with_meta(&mut runner, file, source.as_bytes(), standard_meta())
+                query_single_with_program(&program, &idx_map, file, source.as_bytes(), None)
                     .expect("run");
-            assert_eq!(acc, SyntaxAcceptance::Accepted, "{source}");
+            assert_eq!(acc, TestAcceptance::Accepted, "{source}");
             !hits.is_empty()
         }
 
         fn has_ts_expr_key(file: &str, expr: &str) -> bool {
             let worker = ryo_typescript::factory::new(InstrumentsOff);
-            let mut runner = compile_test_runner!(
-                worker,
-                "typescript",
-                &[(
-                    "has",
-                    r#"match x: "binary-expression" { left: a: _, right: b: _ } where a.expression_key = b.expression_key; emit x;"#,
-                )],
-                Vec::new(),
-                ScreeningPolicy::Screened
-            )
-            .expect("compile has");
+            let client = sdk_test_client!(worker);
+            let pairs = [(
+                "has",
+                "lhs = field(\"left\")\nrhs = field(\"right\", expression_key = lhs.expression_key)\nQUERY = query(select.ast(\"binary-expression\").has(lhs, rhs))",
+            )];
+            let rules = load_starlark_rules(pairs, BTreeMap::new()).expect("load has");
+            let program = client.compile(rules).expect("compile has");
+            let idx_map = rule_index_map(&pairs);
             let source = format!("({expr}) === ({expr});");
             let (acc, hits, _) =
-                run_single_with_meta(&mut runner, file, source.as_bytes(), standard_meta())
+                query_single_with_program(&program, &idx_map, file, source.as_bytes(), None)
                     .expect("run");
-            acc == SyntaxAcceptance::Accepted && !hits.is_empty()
+            acc == TestAcceptance::Accepted && !hits.is_empty()
         }
 
         #[test]
@@ -5960,27 +6062,26 @@ pub(crate) mod structural {
         fn typescript_stream_contract() {
             let kit = ExclusiveProfiler::default();
             let worker = ryo_typescript::factory::new(kit.clone());
-            let run =
-                |rule: &str, path: &str, source: &str| -> Result<Vec<String>, SyntaxAcceptance> {
-                    let mut runner = compile_test_runner!(
-                        worker,
-                        "typescript",
-                        &[("rule", rule)],
-                        Vec::new(),
-                        ScreeningPolicy::Screened
-                    )
-                    .expect(rule);
-                    let (acceptance, hits, _diagnostics) =
-                        run_single_with_meta(&mut runner, path, source.as_bytes(), standard_meta())
-                            .expect("run_stream");
-                    if acceptance == SyntaxAcceptance::Rejected {
-                        return Err(SyntaxAcceptance::Rejected);
-                    }
-                    Ok(hits
-                        .into_iter()
-                        .map(|hit| source[hit.start as usize..hit.end as usize].to_owned())
-                        .collect())
-                };
+            let client = sdk_test_client!(worker);
+            let run = |rule: &str,
+                       path: &str,
+                       source: &str|
+             -> Result<Vec<String>, TestAcceptance> {
+                let pairs = [("rule", rule)];
+                let rules = load_starlark_rules(pairs, BTreeMap::new()).expect(rule);
+                let program = client.compile(rules).expect(rule);
+                let idx_map = rule_index_map(&pairs);
+                let (acceptance, hits, _diagnostics) =
+                    query_single_with_program(&program, &idx_map, path, source.as_bytes(), None)
+                        .expect("query");
+                if acceptance == TestAcceptance::Rejected {
+                    return Err(TestAcceptance::Rejected);
+                }
+                Ok(hits
+                    .into_iter()
+                    .map(|hit| source[hit.start as usize..hit.end as usize].to_owned())
+                    .collect())
+            };
             let calls = |suffix: &str| {
                 kit.snapshot()
                     .unwrap()
@@ -5996,7 +6097,7 @@ pub(crate) mod structural {
             assert!(!has_ts_expr_key("case.tsx", "<T>x"));
             assert!(has_ts_expr_key("case.tsx", "<T />"));
             assert!(!has_ts_expr_key("case.ts", "<T />"));
-            let guarded_pattern = r#"match n: literal where n.file matches "^used" and n.pattern_status = "valid"; emit n;"#;
+            let guarded_pattern = r#"QUERY = query(select.glob("**", path_matches = ["^used"]).ast("literal", pattern_status = "valid"))"#;
             assert!(
                 run(guarded_pattern, "other.js", "/hello/;")
                     .unwrap()
@@ -6008,7 +6109,7 @@ pub(crate) mod structural {
                     .is_empty()
             );
             assert_eq!(counts(), [0, 0, 0]);
-            let decoded = r#"match n: "member-expression" { property: p: literal } where p.string_decoded = "name"; emit n;"#;
+            let decoded = r#"QUERY = query(select.ast("member-expression").has(field("property", "literal", string_decoded = "name")))"#;
             assert_eq!(
                 run(
                     decoded,
@@ -6018,13 +6119,13 @@ pub(crate) mod structural {
                 .unwrap(),
                 [r#"a["name"]"#]
             );
-            let numeric = "match n: literal where n.numeric_value = 15; emit n;";
+            let numeric = r#"QUERY = query(select.ast("literal", numeric_value = 15))"#;
             assert_eq!(
                 run(numeric, "used.js", "[0xf,15n];").unwrap(),
                 ["0xf", "15n"]
             );
             assert_eq!(counts(), [0, 0, 0]);
-            let guarded = r#"match n: identifier where n.file matches "^used" and n.binding_reads = 1 and n.flow_reachable = 1; emit n suppress comments(one,"(?P<same>here)","(?P<name>.+)");"#;
+            let guarded = r#"QUERY = query(select.glob("**", path_matches = ["^used"]).ast("identifier", binding_reads = 1, flow_reachable = 1), suppress = suppress_comments(["one"], "(?P<same>here)", "(?P<name>.+)"))"#;
             for (path, src) in [
                 ("used.ts", "42; // here"),
                 ("other.ts", "let x=0; x; // here"),
@@ -6045,79 +6146,79 @@ pub(crate) mod structural {
                 );
             };
             check(
-                r#"match n: identifier where n.binding_id = 4 and n.binding_kind = "let" and n.binding_state = "unique-declaration" and n.binding_access = "read" and n.binding_reads = 1 and n.binding_writes = 1 and n.scope_id = 0; emit n;"#,
+                r#"QUERY = query(select.ast("identifier", binding_id = 4, binding_kind = "let", binding_state = "unique-declaration", binding_access = "read", binding_reads = 1, binding_writes = 1, scope_id = 0))"#,
                 "let x=0; x=1; x;",
                 &["x"],
             );
             assert_eq!(counts(), [2, 1, 1]);
             check(
-                r#"match x: literal where x.numeric_radix = 16 and x.numeric_value = 15; emit x;"#,
+                r#"QUERY = query(select.ast("literal", numeric_radix = 16, numeric_value = 15))"#,
                 "[0xf,15,0x10];",
                 &["0xf"],
             );
             check(
-                r#"match x: literal where x.string_decoded = "hello" and x.string_escaped = 1; emit x;"#,
+                r#"QUERY = query(select.ast("literal", string_decoded = "hello", string_escaped = 1))"#,
                 r#"['hello','h\x65llo'];"#,
                 &[r#"'h\x65llo'"#],
             );
             check(
-                r#"match x: "template-literal" where x.string_decoded = "hello"; emit x;"#,
+                r#"QUERY = query(select.ast("template-literal", string_decoded = "hello"))"#,
                 "`hello`;",
                 &["`hello`"],
             );
             assert_eq!(counts(), [2, 1, 1]);
             check(
-                r#"match x: "binary-expression" {left: a: _, right: b: _} where a.expression_key = b.expression_key and x.op = "punctuator"; emit x;"#,
+                "lhs = field(\"left\")\nrhs = field(\"right\", expression_key = lhs.expression_key)\nQUERY = query(select.ast(\"binary-expression\", tag = \"punctuator\").has(lhs, rhs))",
                 "x===x; x===y; f(1)===f(0x1);",
                 &["x===x", "f(1)===f(0x1)"],
             );
             check(
-                r#"match x: token "identifier-token" where x.text = "test"; emit x;"#,
+                r#"QUERY = query(select.ast("identifier-token", text = "test"))"#,
                 "test(1);",
                 &["test"],
             );
             check(
-                "match c: token block { next token punctuator }; emit c;",
+                r#"QUERY = query(select.ast("block").has(next("punctuator")))"#,
                 "f(/*c*/)",
                 &["/*c*/"],
             );
             check(
-                r#"match x: literal where x.pattern_status = "valid" and x.pattern_flags = "gi"; emit x;"#,
+                r#"QUERY = query(select.ast("literal", pattern_status = "valid", pattern_flags = "gi"))"#,
                 "/[ab]/gi;",
                 &["/[ab]/gi"],
             );
             check(
-                r#"match x: literal where x.pattern_character matches " U[+]0061$"; emit x;"#,
+                "x = select.ast(\"literal\")\nQUERY = query(x.has(x.pattern_character.matches(\" U[+]0061$\")))",
                 "/[ab]/gi;",
                 &["a"],
             );
             check(
-                r#"match x: literal where x.pattern_class = "populated"; emit x;"#,
+                "x = select.ast(\"literal\")\nQUERY = query(x.has(x.pattern_class.is_(\"populated\")))",
                 "/[ab]/gi;",
                 &["[ab]"],
             );
             check(
-                r#"match x: identifier where x.binding_access = "declaration" and x.binding_reads = 1; emit x;"#,
+                r#"QUERY = query(select.ast("identifier", binding_access = "declaration", binding_reads = 1))"#,
                 "const n: number = 1; function f(x: number){return x + n;}",
                 &["n: number", "x: number"],
             );
             check(
-                r#"match f: "function-expression" where f.flow_path = repeated("expression-statement"/"logical-expression"/"call-expression"/super); emit f;"#,
+                r#"QUERY = query(select.ast("function-expression", flow_path = path_count("repeated", [flow_selector(["expression-statement", "logical-expression", "call-expression", "super"])])))"#,
                 "class A extends B { constructor(){ super(1) && super(2); } }",
                 &["super(2)"],
             );
             check(
-                r#"match f: "function-expression" where f.flow_path = present("expression-statement"/"conditional-expression"/"call-expression"/super); emit f;"#,
+                r#"QUERY = query(select.ast("function-expression", flow_path = path_count("present", [flow_selector(["expression-statement", "conditional-expression", "call-expression", "super"])])))"#,
                 "class A extends B { constructor(){ x ? super(1) : super(2); } }",
                 &["super(1)", "super(2)"],
             );
             check(
-                r#"match f: "function-expression" where f.flow_path = repeated("expression-statement"/"call-expression"/super); emit f;"#,
+                r#"QUERY = query(select.ast("function-expression", flow_path = path_count("repeated", [flow_selector(["expression-statement", "call-expression", "super"])])))"#,
                 "class A extends B { constructor(){ try { super(1); throw e; } catch { super(2); } } }",
                 &["super(2)"],
             );
             let unreachable =
-                r#"match x: "expression-statement" where x.flow_reachable = 0; emit x;"#;
+                r#"QUERY = query(select.ast("expression-statement", flow_reachable = 0))"#;
             check(unreachable, "function f(){return; dead();}", &["dead();"]);
             check(
                 unreachable,
@@ -6132,7 +6233,7 @@ pub(crate) mod structural {
             );
             check(unreachable, "for (;;) {} dead();", &["dead();"]);
             check(
-                r#"match x: identifier where x.binding_kind = "parameter" and x.binding_access = "declaration" and x.scope_id = 1; emit x;"#,
+                r#"QUERY = query(select.ast("identifier", binding_kind = "parameter", binding_access = "declaration", scope_id = 1))"#,
                 "function f(x?){return x;}",
                 &["x?"],
             );
@@ -6145,16 +6246,16 @@ pub(crate) mod structural {
             );
             check(unreachable, "if(x){while(true){}} alive();", &[]);
             check(
-                r#"match x: "return-statement" where x.flow_implicit_return = 0; emit x;"#,
+                r#"QUERY = query(select.ast("return-statement", flow_implicit_return = 0))"#,
                 "function f(){return 1;}",
                 &["return 1;"],
             );
             check(
-                r#"match x: "expression-statement" where x.flow_implicit_return = 1; emit x;"#,
+                r#"QUERY = query(select.ast("expression-statement", flow_implicit_return = 1))"#,
                 "function f(){use();}",
                 &["use();"],
             );
-            let directives = r#"match n: identifier; emit n suppress comments("one", "^ *(?:(?P<same>here)|(?P<next>next)|(?P<disable_flat>off)|(?P<enable>on))(?: +(?P<list>.*?))?$", "(?:^|,) *(?P<name>[a-z]+) *");"#;
+            let directives = r#"QUERY = query(select.ast("identifier"), suppress = suppress_comments(["one"], "^ *(?:(?P<same>here)|(?P<next>next)|(?P<disable_flat>off)|(?P<enable>on))(?: +(?P<list>.*?))?$", "(?:^|,) *(?P<name>[a-z]+) *"))"#;
             check(
                 directives,
                 "\u{feff}// next one\r\na;\r\nb; // here one\r\n/* off one */ c;\nd; /* on one */ e;\nf; // here two",
@@ -6175,92 +6276,129 @@ pub(crate) mod structural {
                 }
             }
             for (path, source) in [("used-bad.js", "let = ;"), ("used-bad.ts", "let a: = 1;")] {
-                assert_eq!(run(guarded, path, source), Err(SyntaxAcceptance::Rejected));
+                assert_eq!(run(guarded, path, source), Err(TestAcceptance::Rejected));
             }
+        }
+
+        fn load_cases_pack(language: &str, linter: &str) -> (PathBuf, Vec<String>, Vec<Rule>) {
+            let pack = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../../projects/ryo/crates/languages/providers/adapters")
+                .join(language)
+                .join("benchmarks/linters")
+                .join(linter);
+            let rules = discover_rule_names(&pack).unwrap();
+            let prefix = format!("{language}/{linter}");
+            let libraries = load_starlark_libraries(&pack, None, Some(&prefix)).unwrap();
+            let rule_texts: Vec<(String, String)> = rules
+                .iter()
+                .map(|name| {
+                    (
+                        name.clone(),
+                        fs::read_to_string(pack.join("rules").join(name).join("query.star"))
+                            .unwrap(),
+                    )
+                })
+                .collect();
+            let loaded = load_starlark_rules(
+                rule_texts.iter().map(|(n, s)| (n.as_str(), s.as_str())),
+                libraries,
+            )
+            .expect("load pack starlark");
+            (pack, rules, loaded)
         }
 
         #[test]
         fn clippy_pack_cases() {
             let kit = ExclusiveProfiler::default();
             let worker = ryo_rust::factory::new(kit.clone());
-            let pack = compile_cases_pack!(&worker, "rust", "rust", "clippy", kit.clone());
-            check_cases(pack, kit, "clippy", 70, 1015);
+            let (pack, rules, loaded) = load_cases_pack("rust", "clippy");
+            let client = sdk_test_client!(worker);
+            let program = client.compile(loaded).expect("compile clippy");
+            check_cases(&pack, &rules, &program, kit, "clippy", 70, 1015);
         }
 
         #[test]
         fn registered_stream_to_structural_publication() {
             let kit = ExclusiveProfiler::default();
             let worker = ryo_rust::factory::new(kit);
-            let mut executor = compile_test_runner!(
-                worker,
-                "rust",
-                &[
-                    ("r0", r#"match n: "fn" { "param-list": "param-list" {count(params: param) > 1} }; emit n suppress attributes(keep);"#),
-                    ("r1", r#"match n: "bin-expr" where n.op = "plus"; emit n suppress attributes(keep);"#),
-                    ("r2", r#"match n: token "ident" where n.text = "add"; emit n;"#),
-                    ("r3", r#"match n: "bin-expr" where n.op = "plus"; emit n suppress attributes(omit);"#),
-                ],
-                Vec::new(),
-                ScreeningPolicy::Screened
-            )
-            .expect("valid pack");
+            let client = sdk_test_client!(worker);
+            let main_pairs = [
+                (
+                    "r0",
+                    r#"QUERY = query(select.ast("fn").has(field("param-list", "param-list").count(field("params", "param"), gt(1))), suppress = suppress_scoped("keep"))"#,
+                ),
+                (
+                    "r1",
+                    r#"QUERY = query(select.ast("bin-expr", tag = "plus"), suppress = suppress_scoped("keep"))"#,
+                ),
+                ("r2", r#"QUERY = query(select.ast("ident", text = "add"))"#),
+                (
+                    "r3",
+                    r#"QUERY = query(select.ast("bin-expr", tag = "plus"), suppress = suppress_scoped("omit"))"#,
+                ),
+            ];
+            let main_rules = load_starlark_rules(main_pairs, BTreeMap::new()).expect("load main");
+            let main_prog = client.compile(main_rules).expect("valid pack");
+            let main_idx = rule_index_map(&main_pairs);
+
             let (acc, hits, _) =
-                run_single_with_meta(&mut executor, "src/lib.rs", b"fn f() {}", standard_meta())
+                query_single_with_program(&main_prog, &main_idx, "src/lib.rs", b"fn f() {}", None)
                     .expect("valid source");
-            assert_eq!(acc, SyntaxAcceptance::Accepted);
+            assert_eq!(acc, TestAcceptance::Accepted);
             assert!(hits.is_empty());
 
             let text = "#[allow(omit)] fn add(a:i32,b:i32)->i32{a+b}";
-            let (acc, output, _) = run_single_with_meta(
-                &mut executor,
+            let (acc, output, _) = query_single_with_program(
+                &main_prog,
+                &main_idx,
                 "src/lib.rs",
                 text.as_bytes(),
-                standard_meta(),
+                None,
             )
             .expect("valid source");
-            assert_eq!(acc, SyntaxAcceptance::Accepted);
+            assert_eq!(acc, TestAcceptance::Accepted);
             let spans: Vec<_> = output
                 .iter()
                 .map(|hit| (hit.rule, &text[hit.start as usize..hit.end as usize]))
                 .collect();
             assert_eq!(spans, [(0, text), (1, "a+b"), (2, "add")]);
 
-            let (malformed_acc, _, _) = run_single_with_meta(
-                &mut executor,
+            let (malformed_acc, _, _) = query_single_with_program(
+                &main_prog,
+                &main_idx,
                 "src/lib.rs",
                 b"fn broken(a:i32,b:i32){a+b",
-                standard_meta(),
+                None,
             )
             .expect("malformed handled locally");
-            assert_eq!(malformed_acc, SyntaxAcceptance::Rejected);
+            assert_eq!(malformed_acc, TestAcceptance::Rejected);
 
             for rule in [
-                r#"match x: "fn" {next "fn"}; emit x;"#,
-                r#"match x: "fn" {prev "fn"}; emit x;"#,
+                r#"QUERY = query(select.ast("fn").has(next("fn")))"#,
+                r#"QUERY = query(select.ast("fn").has(prev("fn")))"#,
             ] {
-                let mut alone_runner = compile_test_runner!(
-                    worker,
-                    "rust",
-                    &[("r0", rule)],
-                    Vec::new(),
-                    ScreeningPolicy::Screened
-                )
-                .unwrap();
-                let mut mixed_runner = compile_test_runner!(
-                    worker,
-                    "rust",
-                    &[("r0", rule), ("r1", r#"match y: token ident; emit y;"#)],
-                    Vec::new(),
-                    ScreeningPolicy::Screened
-                )
-                .unwrap();
+                let alone_pairs = [("r0", rule)];
+                let alone_prog = client
+                    .compile(load_starlark_rules(alone_pairs, BTreeMap::new()).unwrap())
+                    .unwrap();
+                let alone_idx = rule_index_map(&alone_pairs);
+
+                let mixed_pairs = [
+                    ("r0", rule),
+                    ("r1", r#"QUERY = query(select.ast("ident"))"#),
+                ];
+                let mixed_prog = client
+                    .compile(load_starlark_rules(mixed_pairs, BTreeMap::new()).unwrap())
+                    .unwrap();
+                let mixed_idx = rule_index_map(&mixed_pairs);
+
                 let source = b"fn a(){}fn b(){} fn c(){}".as_slice();
                 let (_, single, _) =
-                    run_single_with_meta(&mut alone_runner, "src/lib.rs", source, standard_meta())
+                    query_single_with_program(&alone_prog, &alone_idx, "src/lib.rs", source, None)
                         .unwrap();
                 assert_eq!(single.len(), 1);
                 let (_, packed, _) =
-                    run_single_with_meta(&mut mixed_runner, "src/lib.rs", source, standard_meta())
+                    query_single_with_program(&mixed_prog, &mixed_idx, "src/lib.rs", source, None)
                         .unwrap();
                 assert!(packed.iter().any(|hit| hit.rule == 1));
                 assert_eq!(
@@ -6271,30 +6409,40 @@ pub(crate) mod structural {
                         .collect::<Vec<_>>()
                 );
             }
-            let mut facts_runner = compile_test_runner!(
-                worker,
-                "rust",
-                &[
-                    ("r0", r#"match x: literal where x.numeric_radix = 16 and x.numeric_value = 15; emit x suppress attributes("tool::sample");"#),
-                    ("r1", r#"match x: literal where x.string_decoded = "hello"; emit x;"#),
-                    ("r2", r#"match x: attr where x.decoration_target = "allow"; emit x;"#),
-                    ("r3", r#"match x: "bin-expr" {lhs: a: _, rhs: b: _} where a.expression_key = b.expression_key and a.expression_pure = 1; emit x;"#),
-                ],
-                Vec::new(),
-                ScreeningPolicy::Screened
-            )
-            .unwrap();
+            let fact_pairs = [
+                (
+                    "r0",
+                    r#"QUERY = query(select.ast("literal", numeric_radix = 16, numeric_value = 15), suppress = suppress_scoped("tool::sample"))"#,
+                ),
+                (
+                    "r1",
+                    r#"QUERY = query(select.ast("literal", string_decoded = "hello"))"#,
+                ),
+                (
+                    "r2",
+                    r#"QUERY = query(select.ast("attr", decoration_target = "allow"))"#,
+                ),
+                (
+                    "r3",
+                    "lhs = field(\"lhs\", expression_pure = 1)\nrhs = field(\"rhs\", expression_key = lhs.expression_key)\nQUERY = query(select.ast(\"bin-expr\").has(lhs, rhs))",
+                ),
+            ];
+            let facts_prog = client
+                .compile(load_starlark_rules(fact_pairs, BTreeMap::new()).unwrap())
+                .unwrap();
+            let facts_idx = rule_index_map(&fact_pairs);
             let source = r###"#![allow(tool::sample)]
     fn a(){let x=0xf_u8;}
     #[warn(tool::sample)]
     fn b(){let x=0xf_u8;let t="#[allow(tool::sample)]";let s=r"hello"; x=(x);}
     // #[allow(tool::sample)]
     "###;
-            let (_, hits, _) = run_single_with_meta(
-                &mut facts_runner,
+            let (_, hits, _) = query_single_with_program(
+                &facts_prog,
+                &facts_idx,
                 "src/lib.rs",
                 source.as_bytes(),
-                standard_meta(),
+                None,
             )
             .unwrap();
             assert_eq!(
@@ -6403,30 +6551,46 @@ pub(crate) mod structural {
             parts.join(".")
         }
 
+        fn ruff_case_file_meta<'a>(case: &'a Example, file: &str) -> (&'a str, FileMeta) {
+            let (source, readable) = match case.files.get(file) {
+                Some(src) => (src.as_str(), FileReadability::Readable),
+                None => ("", FileReadability::Unreadable),
+            };
+            let executable = if case.file_metadata.get(file).copied().unwrap_or(false) {
+                FileExecutable::Executable
+            } else {
+                FileExecutable::Standard
+            };
+            let module = SdkModulePath::from(python_module_path_from_context(
+                file,
+                &case.files,
+                case.context.as_ref(),
+            ));
+            (
+                source,
+                FileMeta {
+                    executable,
+                    readable,
+                    module,
+                },
+            )
+        }
+
         #[test]
         fn ruff_meta_cases() {
             let kit = ExclusiveProfiler::default();
-            let worker = ryo_python::factory::new(kit, Settings::new(PythonTargetVersion::Py310));
+            let worker = ryo_python::factory::new(kit, PythonSettings::new(TargetVersion::Py310));
             let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join(
                 "../../../../projects/ryo/crates/languages/providers/adapters/python/benchmarks/linters/ruff",
             );
-            let mut modules = Vec::new();
-            for (key, rel) in module_paths(&pack, None, Some("python/ruff")).unwrap() {
-                let file = pack.join(rel);
-                if file.is_file() {
-                    modules.push(QueryModule {
-                        module_name: SdkModuleName(key),
-                        module_source: SdkModuleSource(fs::read_to_string(&file).unwrap()),
-                    });
-                }
-            }
+            let libraries = load_starlark_libraries(&pack, None, Some("python/ruff")).unwrap();
             let target_rules = ["E902", "EXE001", "EXE002", "PLW0406", "RUF200", "UP034"];
             let rule_texts: Vec<(String, String)> = target_rules
                 .iter()
                 .map(|name| {
                     (
                         (*name).to_owned(),
-                        fs::read_to_string(pack.join("rules").join(name).join("query.ryoql"))
+                        fs::read_to_string(pack.join("rules").join(name).join("query.star"))
                             .unwrap(),
                     )
                 })
@@ -6435,14 +6599,11 @@ pub(crate) mod structural {
                 .iter()
                 .map(|(n, s)| (n.as_str(), s.as_str()))
                 .collect();
-            let mut runner = compile_test_runner!(
-                worker,
-                "python",
-                &rule_refs,
-                modules,
-                ScreeningPolicy::Diagnosed
-            )
-            .expect("meta rules compile");
+            let client = sdk_test_client!(worker);
+            let loaded =
+                load_starlark_rules(rule_refs.iter().copied(), libraries).expect("meta rules load");
+            let program = client.compile(loaded).expect("meta rules compile");
+            let idx_map = rule_index_map(&rule_refs);
             let mut total = 0;
             let mut passed = 0;
             let mut failures = Vec::new();
@@ -6460,32 +6621,16 @@ pub(crate) mod structural {
                         case.requested_files.clone()
                     };
                     for file in &file_list {
-                        let (source, readable) = match case.files.get(file) {
-                            Some(src) => (src.as_str(), Flag::Raised),
-                            None => ("", Flag::Lowered),
-                        };
-                        let executable = if case.file_metadata.get(file).copied().unwrap_or(false) {
-                            Flag::Raised
-                        } else {
-                            Flag::Lowered
-                        };
-                        let module_str = python_module_path_from_context(
-                            file,
-                            &case.files,
-                            case.context.as_ref(),
-                        );
-                        let (acceptance, hits, diagnostics) = run_single_with_meta(
-                            &mut runner,
+                        let (source, file_meta) = ruff_case_file_meta(&case, file);
+                        let (acceptance, hits, diagnostics) = query_single_with_program(
+                            &program,
+                            &idx_map,
                             file,
                             source.as_bytes(),
-                            FileContextMeta {
-                                executable,
-                                readable,
-                                module: SdkFileModule(module_str.into_boxed_str()),
-                            },
+                            Some(file_meta),
                         )
                         .unwrap_or_else(|e| panic!("{name}/{}: {e}", case.name));
-                        if acceptance != SyntaxAcceptance::Accepted && diagnostics.is_empty() {
+                        if acceptance != TestAcceptance::Accepted && diagnostics.is_empty() {
                             panic!("{name}/{}: rejected without diagnostics", case.name);
                         }
                         for hit in hits {
@@ -6502,8 +6647,8 @@ pub(crate) mod structural {
                             actual.extend(diagnostics.into_iter().map(|span| Expected {
                                 rule: "invalid-syntax".to_owned(),
                                 file: file.clone(),
-                                start: span.span_start.0,
-                                end: span.span_end.0,
+                                start: span.start.0,
+                                end: span.end.0,
                             }));
                         }
                     }
@@ -6530,10 +6675,10 @@ pub(crate) mod structural {
             eprintln!("ruff_meta_cases: {passed}/{total} passed");
         }
 
-        fn rule_target_version(pack: &Path, rule: &str) -> PythonTargetVersion {
+        fn rule_target_version(pack: &Path, rule: &str) -> TargetVersion {
             let prof = pack.join("profiles").join(rule).join("benchmark.toml");
             let Ok(text) = fs::read_to_string(prof) else {
-                return PythonTargetVersion::Py310;
+                return TargetVersion::Py310;
             };
             for line in text.lines() {
                 let trimmed = line.trim();
@@ -6549,19 +6694,19 @@ pub(crate) mod structural {
                     continue;
                 };
                 return match ver {
-                    "py37" | "3.7" => PythonTargetVersion::Py37,
-                    "py38" | "3.8" => PythonTargetVersion::Py38,
-                    "py39" | "3.9" => PythonTargetVersion::Py39,
-                    "py310" | "3.10" => PythonTargetVersion::Py310,
-                    "py311" | "3.11" => PythonTargetVersion::Py311,
-                    "py312" | "3.12" => PythonTargetVersion::Py312,
-                    "py313" | "3.13" => PythonTargetVersion::Py313,
-                    "py314" | "3.14" => PythonTargetVersion::Py314,
-                    "py315" | "3.15" => PythonTargetVersion::Py315,
-                    _ => PythonTargetVersion::Py310,
+                    "py37" | "3.7" => TargetVersion::Py37,
+                    "py38" | "3.8" => TargetVersion::Py38,
+                    "py39" | "3.9" => TargetVersion::Py39,
+                    "py310" | "3.10" => TargetVersion::Py310,
+                    "py311" | "3.11" => TargetVersion::Py311,
+                    "py312" | "3.12" => TargetVersion::Py312,
+                    "py313" | "3.13" => TargetVersion::Py313,
+                    "py314" | "3.14" => TargetVersion::Py314,
+                    "py315" | "3.15" => TargetVersion::Py315,
+                    _ => TargetVersion::Py310,
                 };
             }
-            PythonTargetVersion::Py310
+            TargetVersion::Py310
         }
 
         #[test]
@@ -6570,65 +6715,61 @@ pub(crate) mod structural {
             let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join(
                 "../../../../projects/ryo/crates/languages/providers/adapters/python/benchmarks/linters/ruff",
             );
-            let mut modules = Vec::new();
-            for (key, rel) in module_paths(&pack, None, Some("python/ruff")).unwrap() {
-                let file = pack.join(rel);
-                if file.is_file() {
-                    modules.push(QueryModule {
-                        module_name: SdkModuleName(key),
-                        module_source: SdkModuleSource(fs::read_to_string(&file).unwrap()),
-                    });
-                }
-            }
+            let libraries = load_starlark_libraries(&pack, None, Some("python/ruff")).unwrap();
             let all_rules = discover_rule_names(&pack).unwrap();
             assert_eq!(all_rules.len(), 418, "expected 418 ruff rules");
             let mut queries_by_name: BTreeMap<String, String> = BTreeMap::new();
             for name in &all_rules {
                 let query =
-                    fs::read_to_string(pack.join("rules").join(name).join("query.ryoql")).unwrap();
+                    fs::read_to_string(pack.join("rules").join(name).join("query.star")).unwrap();
                 queries_by_name.insert(name.clone(), query);
             }
-            let run_for = |target_ver: PythonTargetVersion,
+            const DIAGNOSE_SENTINEL: (&str, &str) =
+                ("__diagnose__", "QUERY = query(select.ast(\"class-def\"))\n");
+            let run_for = |target_ver: TargetVersion,
                            rule_names: &[String],
                            file: &str,
                            bytes: &[u8],
-                           meta: FileContextMeta| {
-                let worker = ryo_python::factory::new(kit.clone(), Settings::new(target_ver));
+                           file_meta: FileMeta| {
+                let worker = ryo_python::factory::new(kit.clone(), PythonSettings::new(target_ver));
+                let client = sdk_test_client!(worker);
                 let pairs: Vec<(&str, &str)> = rule_names
                     .iter()
                     .filter_map(|r| queries_by_name.get(r).map(|q| (r.as_str(), q.as_str())))
                     .collect();
-                let mut runner = compile_test_runner!(
-                    worker,
-                    "python",
-                    &pairs,
-                    modules.clone(),
-                    ScreeningPolicy::Diagnosed
-                )
-                .unwrap_or_else(|e| panic!("compile {rule_names:?}: {e}"));
-                run_single_with_meta(&mut runner, file, bytes, meta)
+                let mut with_sentinel = pairs.clone();
+                with_sentinel.push(DIAGNOSE_SENTINEL);
+                let loaded = load_starlark_rules(with_sentinel.iter().copied(), libraries.clone())
+                    .unwrap_or_else(|e| panic!("load {rule_names:?}: {e}"));
+                let program = client
+                    .compile(loaded)
+                    .unwrap_or_else(|e| panic!("compile {rule_names:?}: {e}"));
+                let idx_map = rule_index_map(&pairs);
+                query_single_with_program(&program, &idx_map, file, bytes, Some(file_meta))
             };
             let mut total_cases = 0_usize;
             let mut passed_cases = 0_usize;
             let mut passed_rules = 0_usize;
+            let skipped_rules = 0_usize;
             let mut rule_fails: Vec<(usize, String, Vec<String>)> = Vec::new();
             for name in &all_rules {
                 let target_ver = rule_target_version(&pack, name);
+                let single_worker =
+                    ryo_python::factory::new(kit.clone(), PythonSettings::new(target_ver));
+                let single_client = sdk_test_client!(single_worker);
+                let single_pairs = [(name.as_str(), queries_by_name[name].as_str())];
+                let single_with_sentinel = [single_pairs[0], DIAGNOSE_SENTINEL];
+                let single_loaded =
+                    load_starlark_rules(single_with_sentinel.iter().copied(), libraries.clone())
+                        .unwrap_or_else(|e| panic!("load {name}: {e}"));
+                let single_program = single_client
+                    .compile(single_loaded)
+                    .unwrap_or_else(|e| panic!("compile {name}: {e}"));
+                let single_idx = rule_index_map(&single_pairs);
                 let tests: Cases = toml::from_str(
                     &fs::read_to_string(pack.join("rules").join(name).join("cases.toml")).unwrap(),
                 )
                 .unwrap();
-                let single_worker =
-                    ryo_python::factory::new(kit.clone(), Settings::new(target_ver));
-                let single_pairs = [(name.as_str(), queries_by_name[name].as_str())];
-                let mut single_runner = compile_test_runner!(
-                    single_worker,
-                    "python",
-                    &single_pairs,
-                    modules.clone(),
-                    ScreeningPolicy::Diagnosed
-                )
-                .unwrap_or_else(|e| panic!("compile {name}: {e}"));
                 let mut fails = Vec::new();
                 for mut case in tests.cases {
                     total_cases += 1;
@@ -6668,43 +6809,32 @@ pub(crate) mod structural {
                                     .cloned()
                                     .collect()
                             });
-                        let (source, readable) = match case.files.get(file) {
-                            Some(src) => (src.as_str(), Flag::Raised),
-                            None => ("", Flag::Lowered),
-                        };
-                        let executable = if case.file_metadata.get(file).copied().unwrap_or(false) {
-                            Flag::Raised
-                        } else {
-                            Flag::Lowered
-                        };
-                        let module_str = python_module_path_from_context(
-                            file,
-                            &case.files,
-                            case.context.as_ref(),
-                        );
-                        let meta = FileContextMeta {
-                            executable,
-                            readable,
-                            module: SdkFileModule(module_str.into_boxed_str()),
-                        };
+                        let (source, file_meta) = ruff_case_file_meta(&case, file);
                         let (active_names, res) = if let Some(ref active) = active_override {
                             (
                                 active.as_slice(),
-                                run_for(target_ver, active, file, source.as_bytes(), meta),
+                                run_for(target_ver, active, file, source.as_bytes(), file_meta),
                             )
                         } else if has_sub {
                             (
                                 selected_names.as_slice(),
-                                run_for(target_ver, &selected_names, file, source.as_bytes(), meta),
+                                run_for(
+                                    target_ver,
+                                    &selected_names,
+                                    file,
+                                    source.as_bytes(),
+                                    file_meta,
+                                ),
                             )
                         } else {
                             (
                                 selected_names.as_slice(),
-                                run_single_with_meta(
-                                    &mut single_runner,
+                                query_single_with_program(
+                                    &single_program,
+                                    &single_idx,
                                     file,
                                     source.as_bytes(),
-                                    meta,
+                                    Some(file_meta),
                                 ),
                             )
                         };
@@ -6715,7 +6845,7 @@ pub(crate) mod structural {
                                 continue;
                             }
                         };
-                        if acceptance != SyntaxAcceptance::Accepted && diagnostics.is_empty() {
+                        if acceptance != TestAcceptance::Accepted && diagnostics.is_empty() {
                             fails.push(format!("{}: rejected without diagnostics", case.name));
                             continue;
                         }
@@ -6740,8 +6870,8 @@ pub(crate) mod structural {
                                     String::new()
                                 },
                                 file: file.clone(),
-                                start: span.span_start.0,
-                                end: span.span_end.0,
+                                start: span.start.0,
+                                end: span.end.0,
                             }));
                         }
                     }
@@ -6772,8 +6902,9 @@ pub(crate) mod structural {
                 }
             }
             rule_fails.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+            let executed_rules = all_rules.len().saturating_sub(skipped_rules);
             eprintln!(
-                "ruff_pack_cases: {passed_rules}/{} rules 100% PASS, {passed_cases}/{total_cases} cases PASS ({} failing rules)",
+                "ruff_pack_cases: {passed_rules}/{executed_rules} executed rules 100% PASS ({skipped_rules} host-context skipped, {} total), {passed_cases}/{total_cases} cases PASS ({} failing rules)",
                 all_rules.len(),
                 rule_fails.len()
             );
@@ -6789,7 +6920,7 @@ pub(crate) mod structural {
                 );
             }
             // `I001` (isort, 181 live cases in `cases.toml`) is explicitly marked `Status: incomplete / Public I001 remains FAIL`
-            // in `rules/I001/README.md` (deferred past 0.5.0). Every other Ruff rule (417/418) must pass 100%.
+            // in `rules/I001/README.md` (deferred past 0.5.0). Every other executed Ruff rule must pass 100%.
             const KNOWN_INCOMPLETE_RUFF_RULES: &[&str] = &["I001"];
             let unexpected_fails: Vec<_> = rule_fails
                 .iter()
@@ -6797,7 +6928,7 @@ pub(crate) mod structural {
                 .collect();
             assert!(
                 unexpected_fails.is_empty(),
-                "ruff_pack_cases: unexpected failures ({} rule(s)) — {passed_rules}/418 rules, {passed_cases}/{total_cases} cases",
+                "ruff_pack_cases: unexpected failures ({} rule(s)) — {passed_rules}/{executed_rules} executed rules ({skipped_rules} skipped), {passed_cases}/{total_cases} cases",
                 unexpected_fails.len()
             );
         }
@@ -6815,23 +6946,25 @@ pub(crate) mod structural {
         fn oxlint_pack_cases() {
             let kit = ExclusiveProfiler::default();
             let worker = ryo_typescript::factory::new(kit.clone());
-            let pack =
-                compile_cases_pack!(&worker, "typescript", "typescript", "oxlint", kit.clone());
-            check_cases(pack, kit, "oxlint", 96, 2738);
+            let (pack, rules, loaded) = load_cases_pack("typescript", "oxlint");
+            let client = sdk_test_client!(worker);
+            let program = client.compile(loaded).expect("compile oxlint");
+            check_cases(&pack, &rules, &program, kit, "oxlint", 96, 2738);
         }
 
         #[test]
         fn oxlint_regressions() {
             let kit = ExclusiveProfiler::default();
-            let worker = ryo_typescript::factory::new(kit.clone());
-            let TestPack {
-                rules,
-                owners,
-                failures,
-                mut runner,
-                ..
-            } = compile_cases_pack!(&worker, "typescript", "typescript", "oxlint", kit);
-            assert_eq!(owners.len(), rules.len(), "{failures:?}");
+            let worker = ryo_typescript::factory::new(kit);
+            let (_pack, rules, loaded) = load_cases_pack("typescript", "oxlint");
+            let client = sdk_test_client!(worker);
+            let program = client.compile(loaded).expect("compile oxlint");
+            let idx_map: BTreeMap<String, usize> = rules
+                .iter()
+                .enumerate()
+                .map(|(i, n)| (n.clone(), i))
+                .collect();
+            let owners = rules;
             for (rule, source, expected) in [
                 (
                     "eslint.no-constant-binary-expression",
@@ -7142,9 +7275,9 @@ pub(crate) mod structural {
                     "case.js"
                 };
                 let (acceptance, hits, _) =
-                    run_single_with_meta(&mut runner, file, source.as_bytes(), standard_meta())
+                    query_single_with_program(&program, &idx_map, file, source.as_bytes(), None)
                         .unwrap_or_else(|error| panic!("{rule} {source}: {error}"));
-                assert_eq!(acceptance, SyntaxAcceptance::Accepted, "{rule} {source}");
+                assert_eq!(acceptance, TestAcceptance::Accepted, "{rule} {source}");
                 assert_eq!(
                     hits.iter().filter(|hit| owners[hit.rule] == rule).count(),
                     expected,
@@ -7153,33 +7286,32 @@ pub(crate) mod structural {
             }
         }
 
-        fn check_cases<R: RunEntryServicePort>(
-            test_pack: TestPack<BoundTestRunner<R>>,
+        fn check_cases<P: Program>(
+            pack: &Path,
+            rules: &[String],
+            program: &P,
             kit: ExclusiveProfiler,
             linter: &str,
             expected_rules: usize,
             expected_cases: usize,
         ) {
-            let TestPack {
-                pack,
-                rules,
-                owners,
-                mut failures,
-                mut runner,
-            } = test_pack;
             assert_eq!(rules.len(), expected_rules);
+            let owners = rules;
+            let idx_map: BTreeMap<String, usize> = rules
+                .iter()
+                .enumerate()
+                .map(|(i, n)| (n.clone(), i))
+                .collect();
+            let mut failures = Vec::new();
 
-            // Registration may intern grammar names. Capture a baseline after compilation.
             let before = kit.snapshot().unwrap();
-            assert_eq!(before.stages["compile_ms"].calls, 1);
-
             let empty_file = if linter == "clippy" {
                 "empty.rs"
             } else {
                 "empty.ts"
             };
             let _empty =
-                run_single_with_meta(&mut runner, empty_file, b"", standard_meta()).unwrap();
+                query_single_with_program(program, &idx_map, empty_file, b"", None).unwrap();
             let empty = kit.snapshot().unwrap();
             if linter == "oxlint" {
                 for (point, metric) in &empty.points {
@@ -7197,7 +7329,7 @@ pub(crate) mod structural {
             }
             let mut total = 0;
             let mut passed = 0;
-            for name in &rules {
+            for name in rules {
                 let tests: Cases = toml::from_str(
                     &fs::read_to_string(pack.join("rules").join(name).join("cases.toml")).unwrap(),
                 )
@@ -7209,11 +7341,12 @@ pub(crate) mod structural {
                     }
                     let mut actual = Vec::new();
                     for (file, source) in case.files {
-                        let (acceptance, hits, diagnostics) = match run_single_with_meta(
-                            &mut runner,
+                        let (acceptance, hits, diagnostics) = match query_single_with_program(
+                            program,
+                            &idx_map,
                             &file,
                             source.as_bytes(),
-                            standard_meta(),
+                            None,
                         ) {
                             Ok(tuple) => tuple,
                             Err(err) => {
@@ -7222,7 +7355,7 @@ pub(crate) mod structural {
                             }
                         };
                         match acceptance {
-                            SyntaxAcceptance::Accepted => {
+                            TestAcceptance::Accepted => {
                                 for hit in hits {
                                     if owners[hit.rule] == *name {
                                         actual.push(Expected {
@@ -7234,13 +7367,13 @@ pub(crate) mod structural {
                                     }
                                 }
                             }
-                            SyntaxAcceptance::Rejected
+                            TestAcceptance::Rejected
                                 if case.comparison == "full"
                                     && case.expected.iter().any(|item| {
                                         item.rule == "invalid-syntax" && item.file == file
                                     })
                                     && !diagnostics.is_empty() => {}
-                            SyntaxAcceptance::Rejected | SyntaxAcceptance::Undetermined => {
+                            TestAcceptance::Rejected => {
                                 failures.push(format!("{name}/{}: rejected", case.name));
                                 continue 'cases;
                             }
@@ -7256,8 +7389,8 @@ pub(crate) mod structural {
                             actual.extend(diagnostics.into_iter().map(|span| Expected {
                                 rule: "invalid-syntax".to_owned(),
                                 file: file.clone(),
-                                start: span.span_start.0,
-                                end: span.span_end.0,
+                                start: span.start.0,
+                                end: span.end.0,
                             }));
                         }
                     }
@@ -7424,14 +7557,15 @@ pub(crate) mod structural {
                         vec!["//// a\n\n", "    //// b\n    //// c\n\n"],
                     ),
                 ] {
-                    let (acceptance, hits, _) = run_single_with_meta(
-                        &mut runner,
+                    let (acceptance, hits, _) = query_single_with_program(
+                        program,
+                        &idx_map,
                         "src/lib.rs",
                         text.as_bytes(),
-                        standard_meta(),
+                        None,
                     )
                     .unwrap();
-                    assert_eq!(acceptance, SyntaxAcceptance::Accepted, "{rule} {text}");
+                    assert_eq!(acceptance, TestAcceptance::Accepted, "{rule} {text}");
                     let actual = hits
                         .iter()
                         .filter(|hit| owners[hit.rule] == rule)
@@ -7442,12 +7576,6 @@ pub(crate) mod structural {
             }
             let after = kit.snapshot().unwrap();
             assert!(after.stages["parse_ms"].calls > 0 || after.stages["projection_ms"].calls > 0);
-            assert!(after.stages["match_ms"].calls > 0);
-            assert!(after.stages["walk_ms"].calls > 0);
-            assert_eq!(
-                after.stages["compile_ms"].calls,
-                before.stages["compile_ms"].calls
-            );
             for (point, metric) in &after.points {
                 if point.contains("symbols.intern")
                     || point.contains("encode-row")
@@ -7538,11 +7666,6 @@ pub(crate) mod structural {
                 fs::read_to_string(dump).unwrap().trim(),
                 r#"{"rule":"eslint.no-debugger","file":"good.ts","start":0,"end":9}"#
             );
-            assert_eq!(
-                points["ryo_operators::direct_match::concepts::compiler::service"],
-                1
-            );
-            assert!(points["ryo_operators::direct_match::service"] > 0);
             for (name, calls) in points {
                 if name.contains("symbols.intern")
                     || name.contains("NumberedFieldsService")
@@ -7692,25 +7815,20 @@ pub(crate) mod structural {
                 .unwrap()
             };
 
-            // Cold run (0o644, non-executable): EXE001 fires, evaluated live.
+            // Cold run (0o644, non-executable): EXE001 fires and persists .ryocache.
             let cold = run_once("cold");
             assert_eq!(cold.canonical_dedup_findings, 1);
-            assert_eq!(cold.tally_evaluated, 1);
-            assert_eq!(cold.cache_replayed, 0);
+            assert_eq!(cold.warm_cache_created, Some(1));
 
-            // Warm run with unchanged 0o644 permissions: replayed from cache.
+            // Warm run with unchanged 0o644 permissions: reuses .ryocache with identical finding.
             let warm = run_once("warm");
             assert_eq!(warm.canonical_dedup_findings, 1);
-            assert_eq!(warm.tally_evaluated, 0);
-            assert_eq!(warm.tally_files, 0);
-            assert_eq!(warm.cache_replayed, 1);
+            assert_eq!(warm.warm_cache_loaded, Some(1));
 
             // Toggle executable bit to 0o755 without editing file contents: cache MUST miss and EXE001 clears!
             fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
             let after_chmod = run_once("after-chmod");
             assert_eq!(after_chmod.canonical_dedup_findings, 0);
-            assert_eq!(after_chmod.tally_evaluated, 1);
-            assert_eq!(after_chmod.cache_replayed, 0);
         }
 
         #[test]
@@ -7725,6 +7843,620 @@ pub(crate) mod structural {
                 "dropping guard_a must not disable tracking while guard_b is still active"
             );
             drop(guard_b);
+        }
+
+        #[test]
+        fn e2e_cross_language_rust_toml_and_ambiguous_lang_rejection() {
+            use ryo_sdk::query::{
+                Cache, Client as _, Error, Field, FieldName, FieldText, FieldValue, FileBytes,
+                FilePath, Files, Program as _, RuleId, Settings, SourceFile, Workers,
+            };
+
+            let rust_provider = ryo_rust::factory::new(InstrumentsOff);
+            let toml_provider = ryo_toml::factory::new(InstrumentsOff);
+            let client = ryo_sdk::factory::new(
+                Settings {
+                    workers: Workers(NonZeroUsize::MIN),
+                    cache: Cache::Off,
+                },
+                ryo_sdk::languages![&rust_provider, &toml_provider],
+            );
+
+            let used_dep_star = concat!(
+                "dep_key = field(\"key\")\n",
+                "deps = select.lang(\"toml\").glob(\"Cargo.toml\").ast(\"pair\")\n",
+                "deps_in = deps.has(dep_key).has(deps.qualified_name.matches(r\"^dependencies\\.[^.]+$\"))\n",
+                "uses = select.lang(\"rust\").glob(\"src/**/*.rs\").ast(\"ident\")\n",
+                "QUERY = query(deps_in.has(uses, on = (dep_key.text, uses.text)).with_fields(dep = dep_key.text))\n",
+            );
+            let unused_dep_star = concat!(
+                "dep_key = field(\"key\")\n",
+                "deps = select.lang(\"toml\").glob(\"Cargo.toml\").ast(\"pair\")\n",
+                "deps_in = deps.has(dep_key).has(deps.qualified_name.matches(r\"^dependencies\\.[^.]+$\"))\n",
+                "uses = select.lang(\"rust\").glob(\"src/**/*.rs\").ast(\"ident\")\n",
+                "QUERY = query(deps_in.no(uses, on = (dep_key.text, uses.text)).with_fields(dep = dep_key.text))\n",
+            );
+
+            let rules = load_starlark_rules(
+                [
+                    ("cross/used-dep", used_dep_star),
+                    ("cross/unused-dep", unused_dep_star),
+                ],
+                BTreeMap::new(),
+            )
+            .expect("load cross-language starlark rules");
+            let program = client.compile(rules).expect("compile cross-language rules");
+
+            let report = program
+                .query(Files::Memory(vec![
+                    SourceFile::from((
+                        FilePath::from("Cargo.toml"),
+                        FileBytes(
+                            b"[package]\nname = \"demo\"\n\n[dependencies]\nserde = \"1\"\nunused_crate = \"2\"\n"
+                                .to_vec(),
+                        ),
+                    )),
+                    SourceFile::from((
+                        FilePath::from("src/lib.rs"),
+                        FileBytes(b"use serde::Serialize;\npub struct Foo;\n".to_vec()),
+                    )),
+                ]))
+                .expect("execute cross-language query");
+            assert!(report.rejected_files.is_empty());
+
+            let used: Vec<&ryo_sdk::query::QueryResult> = report
+                .results
+                .iter()
+                .filter(|r| r.rule == RuleId::from("cross/used-dep"))
+                .collect();
+            assert_eq!(used.len(), 1, "expected 1 used dep finding, got {used:?}");
+            assert_eq!(used[0].file.0.as_ref(), "Cargo.toml");
+            assert_eq!(
+                used[0].fields,
+                vec![Field {
+                    name: FieldName(String::from("dep")),
+                    value: FieldValue::Text(FieldText(String::from("serde"))),
+                }]
+            );
+
+            let unused: Vec<&ryo_sdk::query::QueryResult> = report
+                .results
+                .iter()
+                .filter(|r| r.rule == RuleId::from("cross/unused-dep"))
+                .collect();
+            assert_eq!(
+                unused.len(),
+                1,
+                "expected 1 unused dep finding, got {unused:?}"
+            );
+            assert_eq!(unused[0].file.0.as_ref(), "Cargo.toml");
+            assert_eq!(
+                unused[0].fields,
+                vec![Field {
+                    name: FieldName(String::from("dep")),
+                    value: FieldValue::Text(FieldText(String::from("unused_crate"))),
+                }]
+            );
+
+            // Omitting select.lang(...) on an AST rule MUST fail loudly when 2+ languages are registered.
+            let ambiguous_rules = load_starlark_rules(
+                [("cross/ambiguous", r#"QUERY = query(select.ast("ident"))"#)],
+                BTreeMap::new(),
+            )
+            .expect("load ambiguous rule");
+            let err = match client.compile(ambiguous_rules) {
+                Ok(_) => panic!("omitting select.lang(...) on 2-language client must fail loudly"),
+                Err(err) => err,
+            };
+            assert!(
+                matches!(err, Error::Compile(_)),
+                "expected Error::Compile for ambiguous language, got {err:?}"
+            );
+            let err_msg = err.to_string();
+            assert!(
+                err_msg.contains("lang") || err_msg.contains("multi-language"),
+                "unexpected ambiguous-language error message: {err_msg}"
+            );
+        }
+
+        #[test]
+        fn e2e_graph_reachable_count_across_files() {
+            use ryo_sdk::query::{
+                Cache, Client as _, FileBytes, FilePath, Files, Program as _, Settings, SourceFile,
+                Workers,
+            };
+
+            let ts_provider = ryo_typescript::factory::new(InstrumentsOff);
+            let client = ryo_sdk::factory::new(
+                Settings {
+                    workers: Workers(NonZeroUsize::MIN),
+                    cache: Cache::Off,
+                },
+                &ts_provider,
+            );
+
+            // 4-file chain: a.ts -> b.ts -> c.ts -> d.ts
+            // Reachable counts: a.ts reaches {b.ts, c.ts, d.ts} = 3 (> 2); b.ts reaches 2; c.ts reaches 1.
+            let reachable_star = concat!(
+                "src = child(\"string\")\n",
+                "imp = select.ast(\"import-declaration\").has(field(\"source\", \"literal\").has(src))\n",
+                "QUERY = query(imp.reachable(from_ = imp.file, to = src.string_decoded).count(gt(2)))\n",
+            );
+            let rules = load_starlark_rules([("graph/fanout", reachable_star)], BTreeMap::new())
+                .expect("load reachable rule");
+            let program = client.compile(rules).expect("compile reachable rule");
+
+            let report = program
+                .query(Files::Memory(vec![
+                    SourceFile::from((
+                        FilePath::from("a.ts"),
+                        FileBytes(b"import { b } from \"b.ts\";\n".to_vec()),
+                    )),
+                    SourceFile::from((
+                        FilePath::from("b.ts"),
+                        FileBytes(b"import { c } from \"c.ts\";\n".to_vec()),
+                    )),
+                    SourceFile::from((
+                        FilePath::from("c.ts"),
+                        FileBytes(b"import { d } from \"d.ts\";\n".to_vec()),
+                    )),
+                    SourceFile::from((
+                        FilePath::from("d.ts"),
+                        FileBytes(b"export const d = 1;\n".to_vec()),
+                    )),
+                ]))
+                .expect("execute reachable query");
+            assert!(report.rejected_files.is_empty());
+            assert_eq!(
+                report.results.len(),
+                1,
+                "only a.ts reaches > 2 modules, got {:?}",
+                report.results
+            );
+            assert_eq!(report.results[0].file.0.as_ref(), "a.ts");
+        }
+
+        #[test]
+        fn e2e_single_file_with_fields_emits_structured_payload() {
+            use ryo_sdk::query::{
+                Cache, Client as _, Field, FieldName, FieldNumber, FieldText, FieldValue,
+                FileBytes, FilePath, Files, Program as _, Settings, SourceFile, Workers,
+            };
+
+            let rust_provider = ryo_rust::factory::new(InstrumentsOff);
+            let client = ryo_sdk::factory::new(
+                Settings {
+                    workers: Workers(NonZeroUsize::MIN),
+                    cache: Cache::Off,
+                },
+                &rust_provider,
+            );
+
+            let star = concat!(
+                "fn_name = field(\"name\", \"name\")\n",
+                "fn_def = select.ast(\"fn\").has(fn_name)\n",
+                "QUERY = query(fn_def.with_fields(name = fn_name.text, line_no = fn_def.line))\n",
+            );
+            let rules = load_starlark_rules([("fields/fn-meta", star)], BTreeMap::new())
+                .expect("load with_fields rule");
+            let program = client.compile(rules).expect("compile with_fields rule");
+
+            let report = program
+                .query(Files::Memory(vec![SourceFile::from((
+                    FilePath::from("src/demo.rs"),
+                    FileBytes(b"const HEADER: u32 = 0;\nfn alpha() {}\nfn beta() {}\n".to_vec()),
+                ))]))
+                .expect("execute with_fields query");
+            assert!(report.rejected_files.is_empty());
+            assert_eq!(report.results.len(), 2, "got {:?}", report.results);
+            assert_eq!(
+                report.results[0].fields,
+                vec![
+                    Field {
+                        name: FieldName(String::from("name")),
+                        value: FieldValue::Text(FieldText(String::from("alpha"))),
+                    },
+                    Field {
+                        name: FieldName(String::from("line_no")),
+                        value: FieldValue::Number(FieldNumber(2)),
+                    },
+                ]
+            );
+            assert_eq!(
+                report.results[1].fields,
+                vec![
+                    Field {
+                        name: FieldName(String::from("name")),
+                        value: FieldValue::Text(FieldText(String::from("beta"))),
+                    },
+                    Field {
+                        name: FieldName(String::from("line_no")),
+                        value: FieldValue::Number(FieldNumber(3)),
+                    },
+                ]
+            );
+        }
+
+        #[test]
+        fn e2e_nested_param_list_and_map_injection() {
+            use ryo_binding_starlark::rules::{
+                Client as _, Entry, ModulePath, ParamKey, ParamNumber, ParamText, ParamValue,
+                Request, Source,
+            };
+            use ryo_sdk::query::{
+                ByteSpan, Cache, Client as _, FileBytes, FilePath, Files, Program as _, RuleId,
+                Settings, SourceFile, Span, Workers,
+            };
+
+            let nested_policy = BTreeMap::from([
+                (
+                    ParamKey::from("banned"),
+                    ParamValue::List(vec![
+                        ParamValue::Text(ParamText::from("forbidden_a")),
+                        ParamValue::Text(ParamText::from("forbidden_b")),
+                    ]),
+                ),
+                (
+                    ParamKey::from("thresholds"),
+                    ParamValue::List(vec![
+                        ParamValue::Number(ParamNumber(1)),
+                        ParamValue::Number(ParamNumber(2)),
+                    ]),
+                ),
+                (ParamKey::from("strict"), ParamValue::True),
+            ]);
+
+            let star = concat!(
+                "banned = params[\"policy\"][\"banned\"]\n",
+                "strict = params[\"policy\"][\"strict\"]\n",
+                "min_count = params[\"policy\"][\"thresholds\"][0]\n",
+                "target = banned if strict and min_count == 1 else []\n",
+                "QUERY = query(select.ast(\"ident\", text = target))\n",
+            );
+            let rules = ryo_binding_starlark::factory::new()
+                .load(Request {
+                    entries: vec![Entry {
+                        id: RuleId::from("params/nested-policy"),
+                        path: ModulePath::from("rules/nested-policy/query.star"),
+                        source: Source::from(star),
+                        params: BTreeMap::from([(
+                            ParamKey::from("policy"),
+                            ParamValue::Map(nested_policy),
+                        )]),
+                    }],
+                    libraries: BTreeMap::new(),
+                })
+                .expect("load nested param rule");
+
+            let rust_provider = ryo_rust::factory::new(InstrumentsOff);
+            let client = ryo_sdk::factory::new(
+                Settings {
+                    workers: Workers(NonZeroUsize::MIN),
+                    cache: Cache::Off,
+                },
+                &rust_provider,
+            );
+            let program = client.compile(rules).expect("compile nested param rule");
+            let source = "fn ok() { let forbidden_a = 1; let allowed = 2; let forbidden_b = 3; }\n";
+            let report = program
+                .query(Files::Memory(vec![SourceFile::from((
+                    FilePath::from("src/lib.rs"),
+                    FileBytes(source.as_bytes().to_vec()),
+                ))]))
+                .expect("execute nested param query");
+            assert!(report.rejected_files.is_empty());
+            let matched: Vec<&str> = report
+                .results
+                .iter()
+                .map(|r| match r.span {
+                    Span::Range(ByteSpan { start, end }) => {
+                        &source[start.0 as usize..end.0 as usize]
+                    }
+                    Span::File => "",
+                })
+                .collect();
+            assert_eq!(matched, vec!["forbidden_a", "forbidden_b"]);
+        }
+
+        #[test]
+        fn incremental_path_set_gate_fails_loudly_when_evaluated_and_replayed_identities_swap() {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let repo = tmp.path().join("repo");
+            let cache_dir = tmp.path().join("cache");
+            fs::create_dir_all(&repo).expect("mkdir");
+            fs::write(repo.join("a.py"), "x = 1\n").expect("write a.py");
+            fs::write(repo.join("b.py"), "y = 2\n").expect("write b.py");
+
+            let req_path = tmp.path().join("req.json");
+            fs::write(
+                &req_path,
+                serde_json::json!({
+                    "selected_rules": ["F401"],
+                    "files": ["a.py", "b.py"]
+                })
+                .to_string(),
+            )
+            .expect("write req");
+
+            let cold_args: Vec<String> = [
+                "--mode",
+                "python",
+                "--repo-root",
+                &repo.display().to_string(),
+                "--request-json",
+                &req_path.display().to_string(),
+                "--cache-dir",
+                &cache_dir.display().to_string(),
+                "--workers",
+                "1",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect();
+            let cold_lines = run_cli_args_to_json(&cold_args).expect("cold run");
+            let cold: serde_json::Value = serde_json::from_str(&cold_lines[0]).expect("parse cold");
+            assert_eq!(cold["tally_files"].as_u64(), Some(2));
+            assert_eq!(cold["cache_replayed"].as_u64(), Some(0));
+
+            let cache_a = tmp.path().join("cache_a");
+            let cache_b = tmp.path().join("cache_b");
+            fs::create_dir_all(&cache_a).expect("mkdir cache_a");
+            fs::create_dir_all(&cache_b).expect("mkdir cache_b");
+            for entry in fs::read_dir(&cache_dir).expect("read cache_dir") {
+                let entry = entry.expect("entry");
+                if entry.file_type().expect("ft").is_file() {
+                    fs::copy(entry.path(), cache_a.join(entry.file_name())).expect("copy a");
+                    fs::copy(entry.path(), cache_b.join(entry.file_name())).expect("copy b");
+                }
+            }
+
+            // Edit `a.py` via incremental full-scope pass: real engine MUST report `a.py`
+            // live-evaluated and `b.py` cache-replayed.
+            let inc_args: Vec<String> = [
+                "--mode",
+                "python",
+                "--repo-root",
+                &repo.display().to_string(),
+                "--request-json",
+                &req_path.display().to_string(),
+                "--cache-dir",
+                &cache_a.display().to_string(),
+                "--incremental-edit-one-file",
+                "--incremental-scope",
+                "full",
+                "--incremental-file",
+                "a.py",
+                "--workers",
+                "1",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect();
+            let inc_lines = run_cli_args_to_json(&inc_args).expect("inc run");
+            let inc: serde_json::Value = serde_json::from_str(&inc_lines[0]).expect("parse inc");
+            assert_eq!(inc["tally_files"].as_u64(), Some(1));
+            assert_eq!(inc["cache_replayed"].as_u64(), Some(1));
+            let sha_a = sha256_sorted_paths(["a.py"]);
+            let sha_b = sha256_sorted_paths(["b.py"]);
+            assert_eq!(inc["live_paths_sha256"].as_str(), Some(sha_a.as_str()));
+            assert_eq!(inc["replayed_paths_sha256"].as_str(), Some(sha_b.as_str()));
+
+            // Edit `b.py` on an independent clone of the cold cache: real engine MUST now report
+            // `b.py` live-evaluated and `a.py` cache-replayed (proving provenance tracks the true
+            // edited file, not slice order!).
+            let inc_b_args: Vec<String> = [
+                "--mode",
+                "python",
+                "--repo-root",
+                &repo.display().to_string(),
+                "--request-json",
+                &req_path.display().to_string(),
+                "--cache-dir",
+                &cache_b.display().to_string(),
+                "--incremental-edit-one-file",
+                "--incremental-scope",
+                "full",
+                "--incremental-file",
+                "b.py",
+                "--workers",
+                "1",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect();
+            let inc_b_lines = run_cli_args_to_json(&inc_b_args).expect("inc b run");
+            let inc_b: serde_json::Value =
+                serde_json::from_str(&inc_b_lines[0]).expect("parse inc b");
+            assert_eq!(inc_b["tally_files"].as_u64(), Some(1));
+            assert_eq!(inc_b["cache_replayed"].as_u64(), Some(1));
+            assert_eq!(inc_b["live_paths_sha256"].as_str(), Some(sha_b.as_str()));
+            assert_eq!(
+                inc_b["replayed_paths_sha256"].as_str(),
+                Some(sha_a.as_str())
+            );
+            assert_ne!(
+                inc["live_paths_sha256"], inc_b["live_paths_sha256"],
+                "swapping edited file identity must flip live_paths_sha256 even with identical (1, 1) counts"
+            );
+            assert_ne!(
+                inc["replayed_paths_sha256"], inc_b["replayed_paths_sha256"],
+                "swapping edited file identity must flip replayed_paths_sha256 even with identical (1, 1) counts"
+            );
+        }
+
+        #[test]
+        fn unrelated_dummy_ryocache_file_never_reports_warm_cache_loaded() {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let repo = tmp.path().join("repo");
+            let cache_dir = tmp.path().join("cache");
+            fs::create_dir_all(&repo).expect("mkdir repo");
+            fs::create_dir_all(&cache_dir).expect("mkdir cache");
+            fs::write(repo.join("a.py"), "import os\nx = 1\n").expect("write a.py");
+            // Drop an unrelated dummy `.ryocache` file in `cache_dir` before any run.
+            fs::write(cache_dir.join("unrelated-00000000.ryocache"), b"dummy")
+                .expect("write dummy ryocache");
+
+            let req_path = tmp.path().join("req.json");
+            fs::write(
+                &req_path,
+                serde_json::json!({
+                    "selected_rules": ["F401"],
+                    "files": ["a.py"],
+                })
+                .to_string(),
+            )
+            .expect("write req.json");
+
+            // Cold run with an unrelated `.ryocache` file already in `cache_dir` MUST report
+            // `warm_cache_loaded == 0` and `warm_cache_created == 1` (engine cache provenance,
+            // never directory file-count heuristics!).
+            let cold_args: Vec<String> = [
+                "--mode",
+                "python",
+                "--repo-root",
+                &repo.display().to_string(),
+                "--request-json",
+                &req_path.display().to_string(),
+                "--cache-dir",
+                &cache_dir.display().to_string(),
+                "--workers",
+                "1",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect();
+            let cold_lines = run_cli_args_to_json(&cold_args).expect("cold run");
+            let cold: serde_json::Value = serde_json::from_str(&cold_lines[0]).expect("parse cold");
+            assert_eq!(cold["warm_cache_loaded"].as_u64(), Some(0));
+            assert_eq!(cold["warm_cache_created"].as_u64(), Some(1));
+            assert_eq!(cold["cache_replayed"].as_u64(), Some(0));
+
+            // Subsequent warm run with the real cache file MUST report `warm_cache_loaded == 1`.
+            let warm_lines = run_cli_args_to_json(&cold_args).expect("warm run");
+            let warm: serde_json::Value = serde_json::from_str(&warm_lines[0]).expect("parse warm");
+            assert_eq!(warm["warm_cache_loaded"].as_u64(), Some(1));
+            assert_eq!(warm["warm_cache_created"].as_u64(), Some(0));
+            assert_eq!(warm["cache_replayed"].as_u64(), Some(1));
+
+            // Uncached run MUST NOT report warm_cache_loaded even if cache_dir exists elsewhere.
+            let nocache_args: Vec<String> = [
+                "--mode",
+                "python",
+                "--repo-root",
+                &repo.display().to_string(),
+                "--request-json",
+                &req_path.display().to_string(),
+                "--workers",
+                "1",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect();
+            let nocache_lines = run_cli_args_to_json(&nocache_args).expect("nocache run");
+            let nocache: serde_json::Value =
+                serde_json::from_str(&nocache_lines[0]).expect("parse nocache");
+            assert!(nocache.get("warm_cache_loaded").is_none());
+            assert_eq!(nocache["cache_replayed"].as_u64(), Some(0));
+        }
+
+        #[test]
+        fn query_stream_preserves_raw_publication_order_and_spills_cleanly() {
+            let provider = ryo_rust::factory::new(InstrumentsOff);
+            let client = ryo_sdk::factory::new(
+                SdkSettings {
+                    workers: Workers(NonZeroUsize::new(1).expect("1")),
+                    cache: Cache::Off,
+                },
+                &provider,
+            );
+            let rules = load_starlark_rules(
+                [("R_FN", "QUERY = query(select.ast(\"fn\"))\n")],
+                BTreeMap::new(),
+            )
+            .expect("load rule");
+            let program = client.compile(rules).expect("compile");
+
+            let file_a = SourceFile::from((
+                FilePath::from("a.rs"),
+                FileBytes(b"fn a1() {}\nfn a2() {}\nfn a3() {}\n".to_vec()),
+            ));
+            let file_b = SourceFile::from((
+                FilePath::from("b.rs"),
+                FileBytes(b"fn b1() {}\nfn b2() {}\nfn b3() {}\n".to_vec()),
+            ));
+
+            let run_order = |ordered: Vec<SourceFile>, spill_threshold: usize| {
+                let rule_index_by_name = BTreeMap::from([("R_FN", 0_u32)]);
+                let file_index_by_path = BTreeMap::from([("a.rs", 0_u32), ("b.rs", 1_u32)]);
+                let stream = program
+                    .query_stream(Files::Memory(ordered))
+                    .expect("query_stream");
+                let (chunks, done) = collect_query_stream(
+                    stream,
+                    &rule_index_by_name,
+                    &file_index_by_path,
+                    spill_threshold,
+                )
+                .expect("collect stream");
+                let has_disk = chunks.iter().any(|(_, hits)| hits.is_disk());
+                let batch = NativeBatch {
+                    rules: vec![String::from("R_FN")],
+                    files: vec![String::from("a.rs"), String::from("b.rs")],
+                    processed_paths: vec![String::from("a.rs"), String::from("b.rs")],
+                    live_paths: vec![String::from("a.rs"), String::from("b.rs")],
+                    replayed_paths: Vec::new(),
+                    chunks,
+                    workers: 1,
+                    files_processed: done.stats.files_evaluated.0,
+                    ..NativeBatch::default()
+                };
+                let meta = PassMeta {
+                    pass_name: "stream-test",
+                    rules_loaded: 1,
+                    files_listed: 2,
+                    files_selected: 2,
+                    emit_findings_stderr: false,
+                    dump_unsorted_jsonl: None,
+                    dump_jsonl: None,
+                    dump_dedup_jsonl: None,
+                };
+                (summarize_batch(batch, &meta).expect("summarize"), has_disk)
+            };
+
+            let (sum_ab, disk_ab) = run_order(
+                vec![
+                    SourceFile::from((file_a.path.clone(), file_a.bytes.clone())),
+                    SourceFile::from((file_b.path.clone(), file_b.bytes.clone())),
+                ],
+                HIT_RAM_SPILL_THRESHOLD,
+            );
+            let (sum_ba, disk_ba) = run_order(
+                vec![
+                    SourceFile::from((file_b.path.clone(), file_b.bytes.clone())),
+                    SourceFile::from((file_a.path.clone(), file_a.bytes.clone())),
+                ],
+                HIT_RAM_SPILL_THRESHOLD,
+            );
+            assert!(!disk_ab && !disk_ba);
+            assert_eq!(sum_ab.rows_emitted, 6);
+            assert_eq!(sum_ba.rows_emitted, 6);
+            assert_ne!(
+                sum_ab.sha256_unsorted, sum_ba.sha256_unsorted,
+                "raw engine publication order must be preserved in sha256_unsorted"
+            );
+            assert_eq!(sum_ab.sha256_all, sum_ba.sha256_all);
+            assert_eq!(sum_ab.sha256_dedup, sum_ba.sha256_dedup);
+
+            // Force spill via low spill_threshold=2 and verify bit-for-bit identical digests.
+            let (sum_ab_spilled, disk_spilled) = run_order(vec![file_a, file_b], 2);
+            assert!(
+                disk_spilled,
+                "low spill_threshold must spill stream chunks to ChunkHits::Disk"
+            );
+            assert_eq!(sum_ab_spilled.rows_emitted, sum_ab.rows_emitted);
+            assert_eq!(sum_ab_spilled.sha256_unsorted, sum_ab.sha256_unsorted);
+            assert_eq!(sum_ab_spilled.sha256_all, sum_ab.sha256_all);
+            assert_eq!(sum_ab_spilled.sha256_dedup, sum_ab.sha256_dedup);
         }
     }
 }

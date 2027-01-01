@@ -1,6 +1,0 @@
-match "except-handler" {
-    not exists type: _,
-    before "except-handler",
-    has kw: token "name-token" where kw.text = "except"
-};
-emit kw suppress comments("F707") from "python/ruff/noqa-directives";

@@ -1,8 +1,7 @@
 //! Inline full-depth `DagTrail`, `DirectLeaf` hit emission, and `ResumeLeaf` handoff helpers.
 
 use super::super::interface::{
-    DagResumeHit, DecisionDagInput, DecisionDagOutput, DecisionDagServicePort, ResumeNodeLen,
-    ResumeSpecId,
+    DagInput, DagOutput, DagResumeHit, DecisionDagServicePort, ResumeNodeLen, ResumeSpecId,
 };
 use super::super::types::{
     ClauseWordIndex, DagResolvedNode, DagTrail, DagTrailSlot, LeafClauseOrdinal, LeafEmitReq,
@@ -105,7 +104,7 @@ fn span_contains_any_rule_hit(
 #[inline]
 fn passes_exclude_in_root<Node>(
     active: ActiveScreenView<'_>,
-    input: &DecisionDagInput<'_, Node>,
+    input: &DagInput<'_, Node>,
     clause_id: ClauseId,
 ) -> Flag {
     if active.has_exclude_rule_hits == Flag::Lowered {
@@ -224,8 +223,8 @@ where
     #[inline(never)]
     fn emit_direct_plan(
         &mut self,
-        input: &DecisionDagInput<'_, T::Node>,
-        out: &mut DecisionDagOutput<'_, T::Node>,
+        input: &DagInput<'_, T::Node>,
+        out: &mut DagOutput<'_, T::Node>,
         req: LeafEmitReq,
     ) -> Result<(), WalkError> {
         let Some(plan) = input
@@ -292,8 +291,8 @@ where
     pub(super) fn emit_direct_hit(
         &mut self,
         active: ActiveScreenView<'_>,
-        input: &DecisionDagInput<'_, T::Node>,
-        out: &mut DecisionDagOutput<'_, T::Node>,
+        input: &DagInput<'_, T::Node>,
+        out: &mut DagOutput<'_, T::Node>,
         req: LeafEmitReq,
     ) -> Result<(), WalkError> {
         if passes_exclude_in_root(active, input, req.clause_id) == Flag::Lowered {
@@ -326,8 +325,8 @@ where
     pub(super) fn emit_resume_hit(
         &mut self,
         active: ActiveScreenView<'_>,
-        input: &DecisionDagInput<'_, T::Node>,
-        out: &mut DecisionDagOutput<'_, T::Node>,
+        input: &DagInput<'_, T::Node>,
+        out: &mut DagOutput<'_, T::Node>,
         req: LeafEmitReq,
     ) -> Result<(), WalkError> {
         if passes_exclude_in_root(active, input, req.clause_id) == Flag::Lowered {
@@ -380,8 +379,8 @@ where
     pub(super) fn emit_leaf_word_with_overrides(
         &mut self,
         active: ActiveScreenView<'_>,
-        input: &DecisionDagInput<'_, T::Node>,
-        out: &mut DecisionDagOutput<'_, T::Node>,
+        input: &DagInput<'_, T::Node>,
+        out: &mut DagOutput<'_, T::Node>,
         leaf: &MultiLeafData,
         word_idx: ClauseWordIndex,
         live: BitWord,

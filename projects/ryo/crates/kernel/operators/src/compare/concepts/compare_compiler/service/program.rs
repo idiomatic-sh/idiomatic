@@ -1,21 +1,21 @@
-//! Whole-pack Stage-2 `ComparePlan` slice compilation into one `CompareProgram`.
+//! Whole-pack Stage-2 `ComparePlan` slice compilation into one `EvalProgram`.
 
-use super::super::super::super::errors::CompareCompileError;
-use super::super::super::super::schema::CompareProgram;
+use super::super::super::super::errors::PlanCompileError;
+use super::super::super::super::schema::EvalProgram;
 use super::super::types::RelationCatalog;
 use super::CompareCompilerService;
 use instrumentation::Instruments;
 use ryo_plan::compare_plan::concepts::compare_lowerer::interface::CompareLowererServicePort;
 use ryo_plan::compare_plan::types::ComparePlan;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::collections::BTreeMap;
 
 impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> {
-    /// Compile a slice of planned Stage-2 `ComparePlan`s into one `CompareProgram`.
+    /// Compile a slice of planned Stage-2 `ComparePlan`s into one `EvalProgram`.
     pub(super) fn compile_program_inner(
         &self,
         plans: &[ComparePlan],
-    ) -> Result<CompareProgram, CompareCompileError> {
+    ) -> Result<EvalProgram, PlanCompileError> {
         let total_clauses: usize = plans.iter().map(|plan| plan.clauses.len()).sum();
         let mut relations = RelationCatalog {
             names: Vec::new(),
@@ -29,7 +29,7 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
         {
             clauses.push(self.compile_clause(Count(rule_idx), plan_clause, &mut relations)?);
         }
-        Ok(CompareProgram {
+        Ok(EvalProgram {
             relations: relations
                 .names
                 .into_iter()

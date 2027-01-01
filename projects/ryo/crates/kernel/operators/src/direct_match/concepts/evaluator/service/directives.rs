@@ -15,12 +15,12 @@ use super::{EvaluatorStreamService, directives_parse, extent};
 use crate::direct_match::concepts::program_ir::schema::{CommentDirectiveGrammar, CompiledPolicy};
 use crate::direct_match::concepts::vm_ir::schema::ClauseId;
 use crate::direct_match::schema::{DirectHit, DirectProgram, NodeIdentity};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{Flag, KindBits, Offset};
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::mem;
 
 /// High-water retain capacity for reusable audit self-rule hash sets.
@@ -317,7 +317,7 @@ pub(super) fn collect_audit_spans(
     audit_clauses: &[ClauseId],
 ) -> Result<Vec<AuditSpanHit>, WalkError> {
     let mut collector = AuditSpanCollector {
-        rule_set: FxHashSet::default(),
+        rule_set: FxHashSet::with_hasher(FxBuildHasher),
         spans: Vec::new(),
     };
     for (audit_idx, &clause_id) in audit_clauses.iter().enumerate() {

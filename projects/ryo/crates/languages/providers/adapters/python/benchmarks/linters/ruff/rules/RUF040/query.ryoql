@@ -1,4 +1,0 @@
-match assert {
-    msg: c: constant { not exists has element "string-part" }
-};
-emit c suppress comments("RUF040") from "python/ruff/noqa-directives";

@@ -2,7 +2,7 @@
 
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use crate::settings::{HaskellEdition, Settings};
+use crate::settings::{Edition, Settings};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
@@ -160,7 +160,7 @@ where
 
 fn factory_constructs_cloneable_provider_and_parses_module() -> Result<(), WalkError> {
     let sample = b"{-# LANGUAGE OverloadedStrings #-}\nmodule Sample where\nimport qualified Data.List as L\n-- comment\nfoo xs = L.sort (map id xs)\n";
-    for settings in [Settings::latest(), Settings::new(HaskellEdition::Ghc2021)] {
+    for settings in [Settings::latest(), Settings::new(Edition::Ghc2021)] {
         let provider = crate::factory::new(QuietKit, settings);
         let cloned = provider.clone();
         let grammar = cloned.grammar();

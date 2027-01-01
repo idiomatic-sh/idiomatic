@@ -2,7 +2,7 @@
 
 use super::schema::{DirectProgram, ExecutionProfile, FileContext};
 use crate::compare::schema::{ExtractProgram, ExtractedRow};
-use crate::walk_runner::types::WalkRunnerScratch;
+use crate::walk_runner::types::RunnerScratch;
 use ryo_language::author::types::ByteSlice;
 
 /// Optional Stage-1 extraction program paired with ordinary matching inside one provider session.
@@ -43,13 +43,13 @@ pub struct ProfiledStreamExecutionRequest<'a> {
     pub file: FileContext<'a>,
     /// Raw UTF-8 source bytes.
     pub source: ByteSlice<'a>,
-    /// Caller-owned live execution profile accumulating pure RyoQL execution counters.
+    /// Caller-owned live execution profile accumulating execution counters.
     pub profile: &'a mut ExecutionProfile,
 }
 
 /// Session binding pairing a per-worker `DirectMatchServicePort` with a streaming hit sink.
 #[derive(Debug)]
-pub struct DirectMatchStreamBind<'a, S, H> {
+pub struct StreamBind<'a, S, H> {
     /// Mutable borrow of the per-worker direct-match service.
     pub service: &'a mut S,
     /// Mutable borrow of the caller-supplied streaming hit sink.
@@ -62,5 +62,5 @@ pub(super) struct DirectMatchScratch<S> {
     /// Reusable provider-local parser storage (e.g., AST arena).
     pub(super) storage: S,
     /// Reusable walk-runner scratch buffers.
-    pub(super) runner: WalkRunnerScratch,
+    pub(super) runner: RunnerScratch,
 }

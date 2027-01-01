@@ -3,7 +3,7 @@ why = "Dependency inversion (DIP) keeps workflow policy behind inbound contracts
 conditions = { library-only = { description = "The crate's library root declares its domain or its application public and no inbound module.", rule = { rule = "library-only", include = ["src/lib.rs"] } } }
 specs = [
   { spec = "idiomatic.arch/injected-components@0.2.31", include = ["."], params = { declarations = [], proofs = [] }, description = "Apply dependency inversion (DIP) through service traits and dependency injection (DI) through constructors. The factory wires the selected inputs." },
-  { spec = "idiomatic.arch/rust-crate@0.2.9", include = ["."], description = "Zero-mirror Cargo manifest, README, lib root, and standard test/bench layout." },
+  { spec = "idiomatic.arch/rust-crate@0.2.10", include = ["."], description = "Zero-mirror Cargo manifest, README, lib root, and standard test/bench layout." },
   { spec = "idiomatic.arch/hex-replays@0.1.1", include = ["."], description = "Component replay coverage for concrete services and adapters." },
   { spec = "idiomatic.arch/crate-factory@0.1.8", include = ["."], description = "Expose construction through src/factory.rs with dependencies chosen by the edge." },
   { spec = "idiomatic.arch/application-service@0.2.17", include = ["src/application/{application}"], count = { min = 0 }, description = "Optional cohesive operations over injected ports and pure domain functions; use cases compose them and own publication." },
@@ -62,7 +62,7 @@ rules = [
   { rule = "idiomatic.arch/no-process-globals@0.2.1", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/test.rs", "**/*_test/**", "**/acceptance.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Production core source declares no `static` items and invokes no `thread_local!` macros." },
   { rule = "idiomatic.arch/schema-shape@0.1.0", include = ["src/domain/*/schema.rs", "src/domain/*/concepts/*/schema.rs"], description = "A domain schema.rs defines at least one type and holds no free functions or inherent impl blocks." },
   { rule = "idiomatic.arch/types-shape@0.1.1", include = ["src/**/types.rs"], exclude = ["**/*_test.rs"], description = "A types.rs holds data definitions and trait impls only." },
-  { rule = "idiomatic.arch/no-adapter-dependencies@0.1.1", include = ["Cargo.toml"], params = { adapter-packages = { param = "adapter-packages" } }, description = "A core crate never depends on concrete adapter packages." },
+  { rule = "idiomatic.arch/no-adapter-dependencies@0.1.2", include = ["Cargo.toml"], params = { adapter-packages = { param = "adapter-packages" } }, description = "A core crate never depends on concrete adapter packages." },
   { rule = "idiomatic.arch/replay-covers-interface-methods@0.1.3", include = ["Cargo.toml", "src/**/*.rs", "benches/**/*.rs"], description = "In any core crate with `benches/`, every method of a service trait is exercised in `benches/**/*.rs`." },
 ]
 

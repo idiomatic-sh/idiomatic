@@ -62,7 +62,7 @@ pub const TORTURE_PACKS: [TorturePackSpec; 4] = [
         mode: "tastemaker",
         expected_files: 109,
         expected_rules: 5,
-        min_rows: 410,
+        min_rows: 404,
         max_wall_s: 1.00,
         max_rss_mb: 60.0,
     },
@@ -458,13 +458,13 @@ pub fn generate_tastemaker_torture(root: &Path) -> Result<(PathBuf, PathBuf), St
             "category": "rule",
             "language": "typescript",
             "query": concat!(
-                "match imp: \"import-specifier\" { imported: nm: identifier } where imp.file = \"src/index.ts\";\n",
-                "extract barrel_imports (file = imp.file, loc = imp.span, binding = nm.text);\n",
-                "match fn_node: \"function-declaration\" { id: fn_name: identifier };\n",
-                "extract ts_defs (file = fn_node.file, name = fn_name.text);\n",
-                "compare l in barrel_imports, r in ts_defs\n",
-                "where l.binding = r.name;\n",
-                "emit l.loc (binding = l.binding, def_file = r.file);\n"
+                "nm = field(\"imported\", \"identifier\")\n",
+                "imp = select.glob(\"src/index.ts\").ast(\"import-specifier\").has(nm)\n",
+                "fn_name = field(\"id\", \"identifier\")\n",
+                "fn_def = select.ast(\"function-declaration\").has(fn_name)\n",
+                "QUERY = query(\n",
+                "    imp.has(fn_def, on = (nm.text, fn_name.text)).with_fields(binding = nm.text)\n",
+                ")\n"
             ),
             "parameters": {},
             "include": ["**"],
@@ -475,12 +475,11 @@ pub fn generate_tastemaker_torture(root: &Path) -> Result<(PathBuf, PathBuf), St
             "category": "rule",
             "language": "typescript",
             "query": concat!(
-                "param max_fanin: number;\n",
-                "match imp: \"import-specifier\" { imported: nm: identifier };\n",
-                "extract hub_imports (file = imp.file, binding = nm.text);\n",
-                "compare f in files\n",
-                "where count(i in hub_imports distinct binding where i.file = f.path) > $max_fanin;\n",
-                "emit f.path;\n"
+                "nm = field(\"imported\", \"identifier\")\n",
+                "imp = select.ast(\"import-specifier\").has(nm)\n",
+                "QUERY = query(\n",
+                "    imp.count(gt(params[\"max_fanin\"]), by = \"file\", distinct = nm.text)\n",
+                ")\n"
             ),
             "parameters": { "max_fanin": 50 },
             "include": ["**"],
@@ -491,11 +490,14 @@ pub fn generate_tastemaker_torture(root: &Path) -> Result<(PathBuf, PathBuf), St
             "category": "rule",
             "language": "typescript",
             "query": concat!(
-                "match fn_node: \"function-declaration\" { id: nm: identifier };\n",
-                "extract placed_fns (file = fn_node.file, loc = fn_node.span, name = nm.text);\n",
-                "compare l in placed_fns, r in \"tastemaker.placed\"\n",
-                "where l.file = r.path;\n",
-                "emit l.loc (name = l.name, spec = r.spec);\n"
+                "nm = field(\"id\", \"identifier\")\n",
+                "fn_def = select.ast(\"function-declaration\").has(nm)\n",
+                "hub = select.glob(\"src/index.ts\")\n",
+                "QUERY = query(\n",
+                "    fn_def\n",
+                "        .no(hub, on = (fn_def.file, hub.file))\n",
+                "        .with_fields(name = nm.text)\n",
+                ")\n"
             ),
             "parameters": {},
             "include": ["**"],
@@ -504,13 +506,18 @@ pub fn generate_tastemaker_torture(root: &Path) -> Result<(PathBuf, PathBuf), St
         {
             "id": "torture/line-budget",
             "category": "rule",
-            "language": "rust",
-            "query": concat!(
-                "param max_lines: number;\n",
-                "compare f in files\n",
-                "where f.lines > $max_lines;\n",
-                "emit f.path;\n"
-            ),
+            "languages": [
+                "typescript",
+                "rust",
+                "python",
+                "go",
+                "toml",
+                "json",
+                "html",
+                "css",
+                "markdown"
+            ],
+            "query": "QUERY = query(select.contents(file_lines = gt(params[\"max_lines\"])))\n",
             "parameters": { "max_lines": 80 },
             "include": ["**"],
             "exclude": [],
@@ -519,10 +526,7 @@ pub fn generate_tastemaker_torture(root: &Path) -> Result<(PathBuf, PathBuf), St
             "id": "torture/multi-lang-comments",
             "category": "rule",
             "languages": ["rust", "python", "go"],
-            "query": concat!(
-                "match c: token comment;\n",
-                "emit c;\n"
-            ),
+            "query": "QUERY = query(select.ast(\"comment\"))\n",
             "parameters": {},
             "include": ["**"],
             "exclude": [],

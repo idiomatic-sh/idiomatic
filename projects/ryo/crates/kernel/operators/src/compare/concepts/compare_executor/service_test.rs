@@ -1,16 +1,18 @@
 //! Contract and unit tests for `CompareExecutorServicePort`.
 
-use super::super::super::schema::{CompareCell, CompareProgram, CompareRow, RelationSet};
+use super::super::super::schema::{EvalCell, EvalProgram, EvalRow, RelationSet};
 use super::super::ir::schema::{CompiledCompareClause, RelationId};
 use super::factory;
 use super::interface::CompareExecutorServicePort;
 use crate::direct_match::schema::RuleOrdinal;
 use instrumentation::Off;
-use ryo_plan::compare_plan::types::{CompareCellType, CompareColumnRef, CompareEmitAnchor};
-use ryo_table::table::types::Count;
+use ryo_plan::compare_plan::types::{
+    CompareCellType, CompareColumnRef, CompareEmitAnchor, CompareEmitWitness,
+};
+use ryo_relations::table::types::Count;
 
 fn check(service: &impl CompareExecutorServicePort) {
-    let empty = CompareProgram {
+    let empty = EvalProgram {
         relations: Box::new([]),
         clauses: Box::new([]),
     };
@@ -27,7 +29,7 @@ fn compare_executor_contract_smoke() {
 
 #[test]
 fn single_clause_projects_seed_row_and_reports_zero_subquery_stats() {
-    let prog = CompareProgram {
+    let prog = EvalProgram {
         relations: Box::new([Box::from("items")]),
         clauses: Box::new([CompiledCompareClause {
             rule: Count(2_usize),
@@ -46,14 +48,15 @@ fn single_clause_projects_seed_row_and_reports_zero_subquery_stats() {
                 column: Count(0_usize),
                 cell_type: CompareCellType::File,
             }),
+            witness: CompareEmitWitness::Absent,
             fields: Box::new([]),
         }]),
     };
     let table = RelationSet {
         name: Box::from("items"),
         columns: Box::new([Box::from("file")]),
-        rows: vec![CompareRow {
-            cells: Box::new([CompareCell::File(Box::from("alpha.txt"))]),
+        rows: vec![EvalRow {
+            cells: Box::new([EvalCell::File(Box::from("alpha.txt"))]),
         }],
     };
     let svc = factory::new(Off);

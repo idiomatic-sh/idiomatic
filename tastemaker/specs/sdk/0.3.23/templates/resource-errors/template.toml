@@ -1,0 +1,40 @@
+description = "A resource's own public consumer errors."
+why = "A resource that owns its own public error types keeps them in `src/public/<resource>/errors.rs`, declared by `src/public/<resource>.rs` and re-exported on the public facade."
+content = '''
+//! The errors of the `{{ resource }}` resource.
+compile_error!("TM: Define the public errors of {{ resource }}");
+'''
+
+[params]
+resource = { type = "identifier", description = "The resource, captured from its path." }
+
+[given]
+file = 'sdk/src/public/greeting/errors.rs'
+params = { resource = 'greeting' }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'sdk/src/public/greeting/errors.rs' = '''
+//! The errors of the `greeting` resource.
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.files.'sdk/src/public/greeting/errors.rs' = '''
+//! The errors of the `greeting` resource.
+
+/// Consumer error for `greeting`.
+#[derive(Debug, PartialEq)]
+pub enum Error {
+    Empty,
+}
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'resource-errors#count', path = '.' },
+]

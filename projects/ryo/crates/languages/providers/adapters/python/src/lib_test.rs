@@ -2,7 +2,7 @@
 
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use crate::settings::{PythonTargetVersion, Settings};
+use crate::settings::{Settings, TargetVersion};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
@@ -94,10 +94,7 @@ where
 }
 
 fn factory_constructs_cloneable_provider_and_parses_module() -> Result<(), WalkError> {
-    for settings in [
-        Settings::latest(),
-        Settings::new(PythonTargetVersion::Py312),
-    ] {
+    for settings in [Settings::latest(), Settings::new(TargetVersion::Py312)] {
         let provider = crate::factory::new(QuietKit, settings);
         let cloned = provider.clone();
         let grammar = cloned.grammar();

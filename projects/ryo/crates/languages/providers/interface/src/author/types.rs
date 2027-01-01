@@ -1,7 +1,7 @@
 //! Shared value types owned by the language interface (`ByteSlice`, `ValidatedSource`,
 //! `SourcePath`, `FixedWord`, `FixedNames`).
 
-use ryo_table::table::types::{ByteSpan, NameText};
+use ryo_relations::table::types::{ByteSpan, NameText};
 use std::borrow::Cow;
 use std::slice::Iter;
 

@@ -7,17 +7,17 @@ use super::super::super::concepts::compiler::interface::CompilerServicePort as _
 use super::super::super::errors::DirectCompileError;
 use super::super::harness::fixtures::QuietKit;
 use ryo_language::{FieldCode, KindBits, SyntaxProperty};
+use ryo_plan::pattern_plan::types::{BoundWrapperBranch, BoundWrapperField, Wrapper};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause,
     MatchCondition, MatchElement, MatchExtent, MatchPlan, MatchProperty, MatchValue, Navigation,
     Seal, StructuralEdge, StructuralFactValue, StructuralMatch, StructuralTest,
 };
-use ryo_plan::pattern_plan::types::{Wrapper, WrapperBranch, WrapperField};
+use ryo_relations::description::types::WordText;
 use ryo_relations::description::types::{
     MultiValuedFields, ProviderCapabilities, SyntaxPropertyMask,
 };
-use ryo_ryoql::query_tokens::types::WordText;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 fn make_two_fields_plan(key1: EdgeKey, key2: EdgeKey) -> MatchPlan {
     MatchPlan {
@@ -309,14 +309,14 @@ fn compile_enforces_named_multi_valued_wrapper_cartesian_guard() {
     );
 
     let multi_through_any = EdgePath::ThroughAny(vec![
-        WrapperBranch {
+        BoundWrapperBranch {
             kind: KindBits(3),
-            field: WrapperField::Field(FieldCode(8)),
+            field: BoundWrapperField::Field(FieldCode(8)),
             tests: Vec::new(),
         },
-        WrapperBranch {
+        BoundWrapperBranch {
             kind: KindBits(5),
-            field: WrapperField::Field(FieldCode(9)),
+            field: BoundWrapperField::Field(FieldCode(9)),
             tests: Vec::new(),
         },
     ]);

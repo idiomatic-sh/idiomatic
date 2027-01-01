@@ -23,7 +23,7 @@ use ryo_plan::pattern_plan::types::{
     MatchExtent, MatchProperty, MatchValue, Navigation, PolicyRequest, PolicyScope, Series,
     SpanBound,
 };
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Collects all capture slots referenced by extent, suppression policy, and condition expressions.
 pub(super) fn collect_extent_and_cond_slots(clause: &MatchClause) -> SlotReads {
@@ -41,11 +41,12 @@ pub(super) fn collect_extent_and_cond_slots(clause: &MatchClause) -> SlotReads {
         | MatchExtent::Exclude(slot)
         | MatchExtent::ExcludeSpan(slot)
         | MatchExtent::Keyed(slot) => external.extend([slot]),
-        MatchExtent::Bounds(lhs, rhs) => {
+        MatchExtent::Bounds(lhs, rhs) | MatchExtent::ExcludeBounds(lhs, rhs) => {
             add_bound(lhs, &mut external);
             add_bound(rhs, &mut external);
         }
-        MatchExtent::First | MatchExtent::Single | MatchExtent::Line => {}
+        MatchExtent::First | MatchExtent::Single | MatchExtent::Line | MatchExtent::ExcludeLine => {
+        }
     }
     if let EmissionPolicy::Suppress(PolicyRequest {
         owner: PolicyScope::Binding(slot),
@@ -334,8 +335,8 @@ pub(super) fn collect_required_kinds(
 ) {
     let mut visitor = ReqKindVisitor {
         node_kinds,
-        seen_nodes: FxHashSet::default(),
-        seen_tokens: FxHashSet::default(),
+        seen_nodes: FxHashSet::with_hasher(FxBuildHasher),
+        seen_tokens: FxHashSet::with_hasher(FxBuildHasher),
         out,
     };
     visitor.record_node_shape(root);
@@ -407,6 +408,25 @@ pub(super) fn compute_exclude_in_root(
                 Flag::Lowered
             }
         }
+        MatchExtent::ExcludeLine => Flag::Lowered,
+        MatchExtent::ExcludeBounds(lo, hi) => {
+            let (SpanBound::Start(lo_slot) | SpanBound::End(lo_slot)) = lo else {
+                return Flag::Lowered;
+            };
+            let (SpanBound::Start(hi_slot) | SpanBound::End(hi_slot)) = hi else {
+                return Flag::Lowered;
+            };
+            if slot_in_root_subtree(root, Count(0), conditions, or_groups) == Flag::Raised
+                && (lo_slot == Count(0)
+                    || slot_in_root_subtree(root, lo_slot, conditions, or_groups) == Flag::Raised)
+                && (hi_slot == Count(0)
+                    || slot_in_root_subtree(root, hi_slot, conditions, or_groups) == Flag::Raised)
+            {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            }
+        }
         MatchExtent::First
         | MatchExtent::Single
         | MatchExtent::Line
@@ -432,7 +452,7 @@ fn cond_uses_owner_context(cond: &CompiledCondition) -> Flag {
 fn collect_ordered_slot_pairs(
     conds: &[CompiledCondition],
 ) -> FxHashMap<OrderedSlotPair, KeyOrderGuard> {
-    let mut pairs = FxHashMap::default();
+    let mut pairs = FxHashMap::with_hasher(FxBuildHasher);
     for cond in conds {
         match (
             &cond.condition.left,

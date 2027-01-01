@@ -1,9 +1,0 @@
-match call {
-    func: a: attribute { value: s: name }
-} where s.static_name = "self" and a.static_name in [
-    "assertAlmostEquals", "assertEquals", "assertNotAlmostEquals", "assertNotEquals",
-    "assertNotRegexpMatches", "assertRaisesRegexp", "assertRegexpMatches", "assert_",
-    "failIf", "failIfAlmostEqual", "failIfEqual", "failUnless",
-    "failUnlessAlmostEqual", "failUnlessEqual", "failUnlessRaises"
-];
-emit a suppress comments("UP005", "U005") from "python/ruff/noqa-directives";

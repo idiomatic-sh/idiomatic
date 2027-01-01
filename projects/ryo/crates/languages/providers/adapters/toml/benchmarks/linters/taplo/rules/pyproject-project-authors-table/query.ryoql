@@ -1,5 +1,0 @@
-match e: string | integer | float | boolean | datetime | array {
-    parent a: array
-} where e.file matches "(?:^|/)pyproject\.toml$"
-  and a.qualified_name matches "^project\.(?:authors|maintainers)$";
-emit e;

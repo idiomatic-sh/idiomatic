@@ -1,7 +1,7 @@
 //! Sibling proof for `matched_hits::schema` capacity conversion.
 
 use super::schema::MatchedHits;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 #[test]
 fn matched_hits_from_count_reserves_header_capacity_without_entries() {

@@ -1,3 +1,0 @@
-match t: token "text-span"
-    where t.capture = "((?i)\b(?:currently|latest|soon)\b)";
-emit t suppress comments("Google.Timeless") from "markdown/vale/directives";

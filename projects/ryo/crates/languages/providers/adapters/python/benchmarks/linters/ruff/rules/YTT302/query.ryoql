@@ -1,6 +1,0 @@
-match cmp: compare {
-    left: l: name | attribute,
-    count(comparators: _) = 1,
-    comparators: r: constant { has element "string-part" }
-} where cmp.op in ["less", "lessequal", "greater", "greaterequal"] and l.qualified_name = "sys.version" and r.string_decoded matches "(?s)^[\x00-\x7f]$";
-emit l suppress comments("YTT302") from "python/ruff/noqa-directives";

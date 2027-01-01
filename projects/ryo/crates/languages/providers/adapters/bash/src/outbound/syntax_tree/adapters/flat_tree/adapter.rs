@@ -13,7 +13,7 @@ use crate::domain::labels::types::Field;
 use crate::domain::node::interface::NodeServicePort;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use crate::outbound::syntax_tree::types::BashSessionState;
-use crate::settings::{BashVersion, Settings};
+use crate::settings::{Settings, Version};
 use core::cell::{OnceCell, RefCell};
 use core::marker::PhantomData;
 use rustc_hash::{FxBuildHasher, FxHashMap};
@@ -168,9 +168,9 @@ where
         self.instruments
             .measure(TreePoint::ProviderIdentity.into(), || {
                 NameText::from(match version {
-                    BashVersion::Bash3 => IDENTITY_BASH3,
-                    BashVersion::Bash4 => IDENTITY_BASH4,
-                    BashVersion::Bash5 => IDENTITY_BASH5,
+                    Version::Bash3 => IDENTITY_BASH3,
+                    Version::Bash4 => IDENTITY_BASH4,
+                    Version::Bash5 => IDENTITY_BASH5,
                 })
             })
     }

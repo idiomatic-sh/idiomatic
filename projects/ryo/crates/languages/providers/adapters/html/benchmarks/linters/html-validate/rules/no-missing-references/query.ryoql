@@ -1,3 +1,0 @@
-match a: attribute where a.binding_access = "read"
-    and a.binding_state = "unbound";
-emit a suppress comments("no-missing-references") from "html/html-validate/html-validate-directives";

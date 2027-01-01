@@ -1,5 +1,0 @@
-match e: "if-exp" {
-    first body: b: _,
-    first orelse: o: _
-} where b.expression_key = o.expression_key;
-emit e suppress comments("RUF034") from "python/ruff/noqa-directives";

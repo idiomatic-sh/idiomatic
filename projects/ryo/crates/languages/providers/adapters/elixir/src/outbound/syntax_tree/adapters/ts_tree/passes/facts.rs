@@ -22,8 +22,8 @@ use ryo_language::{
     SyntaxPropertyMask,
 };
 use ryo_language::{FieldCode, Flag, SyntaxProperty};
-use ryo_parser::FlatNode;
-use ryo_parser_elixir::{ElixirField, ElixirNodeKind, ElixirOperator};
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_elixir::{Field as ParserField, NodeKind, Operator};
 
 /// Immutable capability contract for the pure-Rust Elixir syntax-tree adapter.
 pub(in super::super) fn capabilities() -> ProviderCapabilities {
@@ -90,8 +90,8 @@ pub(in super::super) const fn is_supported_property(property: SyntaxProperty) ->
 
 /// Resolve a node-local pure Elixir language fact directly from `&[FlatNode]`.
 pub(in super::super) fn node_fact(
-    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
-    operators: &[ElixirOperator],
+    nodes: &[FlatNode<NodeKind, ParserField>],
+    operators: &[Operator],
     node: ExNode,
     source: ExSourceText<'_>,
     property: SyntaxProperty,
@@ -112,11 +112,11 @@ pub(in super::super) fn node_fact(
             };
             if matches!(
                 flat.kind(),
-                ElixirNodeKind::String
-                    | ElixirNodeKind::Charlist
-                    | ElixirNodeKind::QuotedAtom
-                    | ElixirNodeKind::QuotedKeyword
-                    | ElixirNodeKind::Sigil
+                NodeKind::String
+                    | NodeKind::Charlist
+                    | NodeKind::QuotedAtom
+                    | NodeKind::QuotedKeyword
+                    | NodeKind::Sigil
             ) {
                 Ok(decode_quoted_children(nodes, node, source)
                     .map_or(SyntaxValue::Absent, |decoded| {
@@ -143,12 +143,12 @@ pub(in super::super) fn node_fact(
                 .unwrap_or(SyntaxValue::Absent))
         }
         SyntaxProperty::RangeStart => {
-            let bound = range_endpoint(nodes, operators, node, ElixirField::Left)
+            let bound = range_endpoint(nodes, operators, node, ParserField::Left)
                 .and_then(|endpoint| signed_integer(nodes, operators, endpoint, source));
             Ok(bound.map_or(SyntaxValue::Absent, |val| SyntaxValue::Number(val.0.into())))
         }
         SyntaxProperty::RangeEnd => {
-            let bound = range_endpoint(nodes, operators, node, ElixirField::Right)
+            let bound = range_endpoint(nodes, operators, node, ParserField::Right)
                 .and_then(|endpoint| signed_integer(nodes, operators, endpoint, source));
             Ok(bound.map_or(SyntaxValue::Absent, |val| SyntaxValue::Number(val.0.into())))
         }
@@ -235,7 +235,7 @@ fn decode_escape(raw: ExSlice<'_>) -> DecodedEscape<'_> {
 ///
 /// Returns `Err(ExFactMiss::Inapplicable)` when the literal contains dynamic `Interpolation`.
 fn decode_quoted_children(
-    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: ExNode,
     source: ExSourceText<'_>,
 ) -> Result<ExDecodedText, ExFactMiss> {
@@ -250,12 +250,12 @@ fn decode_quoted_children(
         let Some(&cflat) = nodes.get(schemas::u32_to_usize(child)) else {
             break;
         };
-        if cflat.kind() == ElixirNodeKind::Interpolation {
+        if cflat.kind() == NodeKind::Interpolation {
             return Err(ExFactMiss::Inapplicable);
         }
-        if cflat.kind() == ElixirNodeKind::QuotedContent {
+        if cflat.kind() == NodeKind::QuotedContent {
             out.push_str(schemas::flat_text(cflat, source));
-        } else if cflat.kind() == ElixirNodeKind::EscapeSequence {
+        } else if cflat.kind() == NodeKind::EscapeSequence {
             match decode_escape(ExSlice(schemas::flat_text(cflat, source))) {
                 DecodedEscape::Char(ch) => out.push(ch.0),
                 DecodedEscape::Slice(slice) => out.push_str(slice.0),
@@ -270,34 +270,34 @@ fn decode_quoted_children(
 
 /// Extract static name of a `UnaryOperator` module attribute `@name` / `@name(...)`.
 fn attribute_static_name<'ast>(
-    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
-    operators: &[ElixirOperator],
+    nodes: &[FlatNode<NodeKind, ParserField>],
+    operators: &[Operator],
     node: ExNode,
     source: ExSourceText<'ast>,
 ) -> Result<ExSlice<'ast>, ExFactMiss> {
-    if schemas::node_op(operators, node) != ElixirOperator::At {
+    if schemas::node_op(operators, node) != Operator::At {
         return Err(ExFactMiss::Inapplicable);
     }
-    let NodeSlot::Present(operand) = schemas::child_by_field(nodes, node, ElixirField::Operand)
+    let NodeSlot::Present(operand) = schemas::child_by_field(nodes, node, ParserField::Operand)
     else {
         return Err(ExFactMiss::Inapplicable);
     };
     let Some(&oflat) = nodes.get(schemas::u32_to_usize(operand.0)) else {
         return Err(ExFactMiss::Inapplicable);
     };
-    if oflat.kind() == ElixirNodeKind::Identifier {
+    if oflat.kind() == NodeKind::Identifier {
         return Ok(ExSlice(schemas::node_text(nodes, operand, source)));
     }
-    if oflat.kind() == ElixirNodeKind::Call {
+    if oflat.kind() == NodeKind::Call {
         let NodeSlot::Present(target) =
-            schemas::child_by_field(nodes, operand, ElixirField::Target)
+            schemas::child_by_field(nodes, operand, ParserField::Target)
         else {
             return Err(ExFactMiss::Inapplicable);
         };
         let Some(&tflat) = nodes.get(schemas::u32_to_usize(target.0)) else {
             return Err(ExFactMiss::Inapplicable);
         };
-        if tflat.kind() == ElixirNodeKind::Identifier {
+        if tflat.kind() == NodeKind::Identifier {
             return Ok(ExSlice(schemas::node_text(nodes, target, source)));
         }
     }
@@ -306,8 +306,8 @@ fn attribute_static_name<'ast>(
 
 /// Static identifier name borrowed from source text whenever no escape decoding is required.
 pub(in super::super) fn static_name_text<'ast>(
-    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
-    operators: &[ElixirOperator],
+    nodes: &[FlatNode<NodeKind, ParserField>],
+    operators: &[Operator],
     mut node: ExNode,
     source: ExSourceText<'ast>,
 ) -> Result<ExNameText<'ast>, ExFactMiss> {
@@ -315,21 +315,21 @@ pub(in super::super) fn static_name_text<'ast>(
         let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
             return Err(ExFactMiss::Inapplicable);
         };
-        if flat.kind() == ElixirNodeKind::Dot {
-            let NodeSlot::Present(right) = schemas::child_by_field(nodes, node, ElixirField::Right)
+        if flat.kind() == NodeKind::Dot {
+            let NodeSlot::Present(right) = schemas::child_by_field(nodes, node, ParserField::Right)
             else {
                 return Err(ExFactMiss::Inapplicable);
             };
             node = right;
-        } else if flat.kind() == ElixirNodeKind::Call {
+        } else if flat.kind() == NodeKind::Call {
             let NodeSlot::Present(target) =
-                schemas::child_by_field(nodes, node, ElixirField::Target)
+                schemas::child_by_field(nodes, node, ParserField::Target)
             else {
                 return Err(ExFactMiss::Inapplicable);
             };
             node = target;
-        } else if flat.kind() == ElixirNodeKind::Pair {
-            let NodeSlot::Present(key) = schemas::child_by_field(nodes, node, ElixirField::Key)
+        } else if flat.kind() == NodeKind::Pair {
+            let NodeSlot::Present(key) = schemas::child_by_field(nodes, node, ParserField::Key)
             else {
                 return Err(ExFactMiss::Inapplicable);
             };
@@ -342,68 +342,67 @@ pub(in super::super) fn static_name_text<'ast>(
         return Err(ExFactMiss::Inapplicable);
     };
     let text = match flat.kind() {
-        ElixirNodeKind::Identifier
-        | ElixirNodeKind::Alias
-        | ElixirNodeKind::OperatorIdentifier
-        | ElixirNodeKind::Boolean
-        | ElixirNodeKind::Nil
-        | ElixirNodeKind::SigilName
-        | ElixirNodeKind::SigilModifiers => {
+        NodeKind::Identifier
+        | NodeKind::Alias
+        | NodeKind::OperatorIdentifier
+        | NodeKind::Boolean
+        | NodeKind::Nil
+        | NodeKind::SigilName
+        | NodeKind::SigilModifiers => {
             ExNameText::Borrowed(ExSlice(schemas::node_text(nodes, node, source)))
         }
-        ElixirNodeKind::Atom => {
+        NodeKind::Atom => {
             let raw = schemas::node_text(nodes, node, source);
             ExNameText::Borrowed(ExSlice(raw.strip_prefix(':').unwrap_or(raw)))
         }
-        ElixirNodeKind::Keyword => {
+        NodeKind::Keyword => {
             let raw = schemas::node_text(nodes, node, source).trim_end();
             ExNameText::Borrowed(ExSlice(raw.strip_suffix(':').unwrap_or(raw)))
         }
-        ElixirNodeKind::QuotedAtom | ElixirNodeKind::QuotedKeyword => {
+        NodeKind::QuotedAtom | NodeKind::QuotedKeyword => {
             ExNameText::Owned(decode_quoted_children(nodes, node, source)?)
         }
-        ElixirNodeKind::Sigil => {
-            let NodeSlot::Present(name) =
-                schemas::child_by_kind(nodes, node, ElixirNodeKind::SigilName)
+        NodeKind::Sigil => {
+            let NodeSlot::Present(name) = schemas::child_by_kind(nodes, node, NodeKind::SigilName)
             else {
                 return Err(ExFactMiss::Inapplicable);
             };
             ExNameText::Borrowed(ExSlice(schemas::node_text(nodes, name, source)))
         }
-        ElixirNodeKind::UnaryOperator => {
+        NodeKind::UnaryOperator => {
             ExNameText::Borrowed(attribute_static_name(nodes, operators, node, source)?)
         }
-        ElixirNodeKind::Source
-        | ElixirNodeKind::AccessCall
-        | ElixirNodeKind::AfterBlock
-        | ElixirNodeKind::AnonymousFunction
-        | ElixirNodeKind::Arguments
-        | ElixirNodeKind::BinaryOperator
-        | ElixirNodeKind::Bitstring
-        | ElixirNodeKind::Block
-        | ElixirNodeKind::Body
-        | ElixirNodeKind::Call
-        | ElixirNodeKind::CatchBlock
-        | ElixirNodeKind::Char
-        | ElixirNodeKind::Charlist
-        | ElixirNodeKind::DoBlock
-        | ElixirNodeKind::Dot
-        | ElixirNodeKind::ElseBlock
-        | ElixirNodeKind::EscapeSequence
-        | ElixirNodeKind::Float
-        | ElixirNodeKind::Integer
-        | ElixirNodeKind::Interpolation
-        | ElixirNodeKind::Keywords
-        | ElixirNodeKind::List
-        | ElixirNodeKind::Map
-        | ElixirNodeKind::MapContent
-        | ElixirNodeKind::Pair
-        | ElixirNodeKind::QuotedContent
-        | ElixirNodeKind::RescueBlock
-        | ElixirNodeKind::StabClause
-        | ElixirNodeKind::String
-        | ElixirNodeKind::Struct
-        | ElixirNodeKind::Tuple => {
+        NodeKind::Source
+        | NodeKind::AccessCall
+        | NodeKind::AfterBlock
+        | NodeKind::AnonymousFunction
+        | NodeKind::Arguments
+        | NodeKind::BinaryOperator
+        | NodeKind::Bitstring
+        | NodeKind::Block
+        | NodeKind::Body
+        | NodeKind::Call
+        | NodeKind::CatchBlock
+        | NodeKind::Char
+        | NodeKind::Charlist
+        | NodeKind::DoBlock
+        | NodeKind::Dot
+        | NodeKind::ElseBlock
+        | NodeKind::EscapeSequence
+        | NodeKind::Float
+        | NodeKind::Integer
+        | NodeKind::Interpolation
+        | NodeKind::Keywords
+        | NodeKind::List
+        | NodeKind::Map
+        | NodeKind::MapContent
+        | NodeKind::Pair
+        | NodeKind::QuotedContent
+        | NodeKind::RescueBlock
+        | NodeKind::StabClause
+        | NodeKind::String
+        | NodeKind::Struct
+        | NodeKind::Tuple => {
             return Err(ExFactMiss::Inapplicable);
         }
     };
@@ -415,7 +414,7 @@ pub(in super::super) fn static_name_text<'ast>(
 
 /// Raw string, charlist, quoted atom/keyword, or sigil slice borrowed directly from source text.
 pub(in super::super) fn string_raw_slice<'ast>(
-    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: ExNode,
     source: ExSourceText<'ast>,
 ) -> Result<ExSlice<'ast>, ExFactMiss> {
@@ -424,11 +423,11 @@ pub(in super::super) fn string_raw_slice<'ast>(
     };
     if !matches!(
         flat.kind(),
-        ElixirNodeKind::String
-            | ElixirNodeKind::Charlist
-            | ElixirNodeKind::QuotedAtom
-            | ElixirNodeKind::QuotedKeyword
-            | ElixirNodeKind::Sigil
+        NodeKind::String
+            | NodeKind::Charlist
+            | NodeKind::QuotedAtom
+            | NodeKind::QuotedKeyword
+            | NodeKind::Sigil
     ) {
         return Err(ExFactMiss::Inapplicable);
     }
@@ -437,14 +436,14 @@ pub(in super::super) fn string_raw_slice<'ast>(
 
 /// Numeric digits slice borrowed directly from source text.
 pub(in super::super) fn numeric_digits_slice<'ast>(
-    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: ExNode,
     source: ExSourceText<'ast>,
 ) -> Result<ExSlice<'ast>, ExFactMiss> {
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return Err(ExFactMiss::Inapplicable);
     };
-    if !matches!(flat.kind(), ElixirNodeKind::Integer | ElixirNodeKind::Float) {
+    if !matches!(flat.kind(), NodeKind::Integer | NodeKind::Float) {
         return Err(ExFactMiss::Inapplicable);
     }
     Ok(ExSlice(schemas::node_text(nodes, node, source)))
@@ -452,7 +451,7 @@ pub(in super::super) fn numeric_digits_slice<'ast>(
 
 /// Report whether a string, charlist, quoted atom/keyword, or sigil contains escape sequences.
 fn string_escaped(
-    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: ExNode,
 ) -> Result<SyntaxValue, ExFactMiss> {
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
@@ -460,11 +459,11 @@ fn string_escaped(
     };
     if !matches!(
         flat.kind(),
-        ElixirNodeKind::String
-            | ElixirNodeKind::Charlist
-            | ElixirNodeKind::QuotedAtom
-            | ElixirNodeKind::QuotedKeyword
-            | ElixirNodeKind::Sigil
+        NodeKind::String
+            | NodeKind::Charlist
+            | NodeKind::QuotedAtom
+            | NodeKind::QuotedKeyword
+            | NodeKind::Sigil
     ) {
         return Err(ExFactMiss::Inapplicable);
     }
@@ -475,7 +474,7 @@ fn string_escaped(
         let Some(&cflat) = nodes.get(schemas::u32_to_usize(child)) else {
             break;
         };
-        if cflat.kind() == ElixirNodeKind::EscapeSequence {
+        if cflat.kind() == NodeKind::EscapeSequence {
             escaped = 1_i64;
             break;
         }
@@ -538,24 +537,24 @@ impl NumSign {
 
 /// Compute `SyntaxProperty::NumericOrder` on integers, floats, and unary signed expressions.
 fn numeric_order(
-    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
-    operators: &[ElixirOperator],
+    nodes: &[FlatNode<NodeKind, ParserField>],
+    operators: &[Operator],
     mut node: ExNode,
     source: ExSourceText<'_>,
 ) -> Result<SyntaxValue, ExFactMiss> {
     let mut sign = NumSign::NonNegative;
     while let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0))
-        && flat.kind() == ElixirNodeKind::UnaryOperator
+        && flat.kind() == NodeKind::UnaryOperator
     {
         let op = schemas::node_op(operators, node);
-        if op == ElixirOperator::Minus {
+        if op == Operator::Minus {
             sign = sign.toggle();
-        } else if op == ElixirOperator::Plus {
+        } else if op == Operator::Plus {
             // Unary plus preserves sign.
         } else {
             return Err(ExFactMiss::Inapplicable);
         }
-        let NodeSlot::Present(operand) = schemas::child_by_field(nodes, node, ElixirField::Operand)
+        let NodeSlot::Present(operand) = schemas::child_by_field(nodes, node, ParserField::Operand)
         else {
             return Err(ExFactMiss::Inapplicable);
         };
@@ -564,7 +563,7 @@ fn numeric_order(
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return Err(ExFactMiss::Inapplicable);
     };
-    if flat.kind() == ElixirNodeKind::Integer {
+    if flat.kind() == NodeKind::Integer {
         let parsed = parse_elixir_int(ExSlice(schemas::flat_text(flat, source)))?;
         let negative = if sign == NumSign::Negative {
             Flag::Raised
@@ -580,7 +579,7 @@ fn numeric_order(
             magnitude: parsed.value.0,
         }));
     }
-    if flat.kind() == ElixirNodeKind::Float {
+    if flat.kind() == NodeKind::Float {
         let clean: String = schemas::flat_text(flat, source)
             .chars()
             .filter(|ch| *ch != '_')
@@ -600,7 +599,7 @@ fn numeric_order(
 
 /// Numeric literal facts for Elixir `Integer` and `Float` literals.
 fn numeric_fact(
-    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: ExNode,
     source: ExSourceText<'_>,
     property: SyntaxProperty,
@@ -609,19 +608,19 @@ fn numeric_fact(
         return Err(ExFactMiss::Inapplicable);
     };
     let kind = flat.kind();
-    if !matches!(kind, ElixirNodeKind::Integer | ElixirNodeKind::Float) {
+    if !matches!(kind, NodeKind::Integer | NodeKind::Float) {
         return Err(ExFactMiss::Inapplicable);
     }
     let raw = schemas::flat_text(flat, source);
     if property == SyntaxProperty::NumericFloat {
         return Ok(SyntaxValue::Number(
-            i64::from(kind == ElixirNodeKind::Float).into(),
+            i64::from(kind == NodeKind::Float).into(),
         ));
     }
     if property == SyntaxProperty::NumericDigits {
         return Ok(SyntaxValue::Text(raw.into()));
     }
-    if kind != ElixirNodeKind::Integer {
+    if kind != NodeKind::Integer {
         return Err(ExFactMiss::Inapplicable);
     }
     let parsed = parse_elixir_int(ExSlice(raw))?;
@@ -639,7 +638,7 @@ fn numeric_fact(
 
 /// Return the sole direct AST child of a `Block` node, or `Inapplicable` if 0 or >1 exist.
 fn single_block_child(
-    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
+    nodes: &[FlatNode<NodeKind, ParserField>],
     node: ExNode,
 ) -> Result<ExNode, ExFactMiss> {
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
@@ -660,40 +659,40 @@ fn single_block_child(
 
 /// Resolve the target integer endpoint node of an Elixir integer, range (`a..b`), or stepped range (`a..b//step`).
 fn range_endpoint(
-    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
-    operators: &[ElixirOperator],
+    nodes: &[FlatNode<NodeKind, ParserField>],
+    operators: &[Operator],
     mut cur: ExNode,
-    endpoint_field: ElixirField,
+    endpoint_field: ParserField,
 ) -> Result<ExNode, ExFactMiss> {
     while let Some(&flat) = nodes.get(schemas::u32_to_usize(cur.0))
-        && flat.kind() == ElixirNodeKind::Block
+        && flat.kind() == NodeKind::Block
     {
         cur = single_block_child(nodes, cur)?;
     }
     let Some(&flat) = nodes.get(schemas::u32_to_usize(cur.0)) else {
         return Err(ExFactMiss::Inapplicable);
     };
-    if flat.kind() != ElixirNodeKind::BinaryOperator {
+    if flat.kind() != NodeKind::BinaryOperator {
         return Ok(cur);
     }
     let op = schemas::node_op(operators, cur);
-    let range_node = if op == ElixirOperator::Range {
+    let range_node = if op == Operator::Range {
         cur
-    } else if op == ElixirOperator::Step {
-        let NodeSlot::Present(mut left) = schemas::child_by_field(nodes, cur, ElixirField::Left)
+    } else if op == Operator::Step {
+        let NodeSlot::Present(mut left) = schemas::child_by_field(nodes, cur, ParserField::Left)
         else {
             return Err(ExFactMiss::Inapplicable);
         };
         while let Some(&lflat) = nodes.get(schemas::u32_to_usize(left.0))
-            && lflat.kind() == ElixirNodeKind::Block
+            && lflat.kind() == NodeKind::Block
         {
             left = single_block_child(nodes, left)?;
         }
         let Some(&lflat) = nodes.get(schemas::u32_to_usize(left.0)) else {
             return Err(ExFactMiss::Inapplicable);
         };
-        if lflat.kind() == ElixirNodeKind::BinaryOperator
-            && schemas::node_op(operators, left) == ElixirOperator::Range
+        if lflat.kind() == NodeKind::BinaryOperator
+            && schemas::node_op(operators, left) == Operator::Range
         {
             left
         } else {
@@ -710,8 +709,8 @@ fn range_endpoint(
 
 /// Parse an integer expression (optionally parenthesized or unary signed) into `SignedInt`.
 fn signed_integer(
-    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
-    operators: &[ElixirOperator],
+    nodes: &[FlatNode<NodeKind, ParserField>],
+    operators: &[Operator],
     mut node: ExNode,
     source: ExSourceText<'_>,
 ) -> Result<SignedInt, ExFactMiss> {
@@ -720,28 +719,28 @@ fn signed_integer(
         let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
             return Err(ExFactMiss::Inapplicable);
         };
-        if flat.kind() == ElixirNodeKind::Block {
+        if flat.kind() == NodeKind::Block {
             node = single_block_child(nodes, node)?;
-        } else if flat.kind() == ElixirNodeKind::UnaryOperator {
+        } else if flat.kind() == NodeKind::UnaryOperator {
             let op = schemas::node_op(operators, node);
-            if op == ElixirOperator::Minus {
+            if op == Operator::Minus {
                 neg = if neg == Flag::Raised {
                     Flag::Lowered
                 } else {
                     Flag::Raised
                 };
-            } else if op == ElixirOperator::Plus {
+            } else if op == Operator::Plus {
                 // Unary plus preserves sign.
             } else {
                 return Err(ExFactMiss::Inapplicable);
             }
             let NodeSlot::Present(operand) =
-                schemas::child_by_field(nodes, node, ElixirField::Operand)
+                schemas::child_by_field(nodes, node, ParserField::Operand)
             else {
                 return Err(ExFactMiss::Inapplicable);
             };
             node = operand;
-        } else if flat.kind() == ElixirNodeKind::Integer {
+        } else if flat.kind() == NodeKind::Integer {
             break;
         } else {
             return Err(ExFactMiss::Inapplicable);

@@ -24,3 +24,6 @@ sha256 = [
 ]
 defaults = ["SIM101"]
 parser-configuration = "python-target=3.10"
+
+[query-modules]
+"python/ruff/noqa-directives.star" = "fragments/noqa-directives.star"

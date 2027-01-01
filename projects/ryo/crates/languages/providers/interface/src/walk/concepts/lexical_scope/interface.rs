@@ -1,26 +1,26 @@
 //! Port contract for building and querying a language-neutral lexical scope table.
 
 use super::schema::{
-    AnchorSpan, DeclOutcome, DeclSpec, LexicalScopeCount, LexicalScopeId, LexicalSymbolCount,
-    LexicalSymbolId, LexicalSymbolLookup, RefSpec, SemanticAnchorQuery, SymbolResolution,
+    AnchorSpan, DeclOutcome, DeclSpec, LexicalSymbolCount, LexicalSymbolId, LexicalSymbolLookup,
+    RefSpec, ScopeCount, ScopeId, SemanticAnchorQuery, SymbolResolution,
 };
 use crate::SyntaxProperty;
 use crate::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_table::table::types::ByteSpan;
+use ryo_relations::table::types::ByteSpan;
 
 /// Arena-backed lexical scope and binding service answering `Binding*`, `ScopeId`, and `SemanticEdge`.
 pub trait LexicalScopeServicePort {
     /// Currently active lexical scope.
-    fn current_scope(&self) -> LexicalScopeId;
+    fn current_scope(&self) -> ScopeId;
 
     /// Push a new child scope nested inside the current scope and attach `node_span` to it.
-    fn push_scope(&mut self, node_span: ByteSpan) -> LexicalScopeId;
+    fn push_scope(&mut self, node_span: ByteSpan) -> ScopeId;
 
     /// Pop back to the enclosing parent scope (no-op at root scope `0`).
-    fn pop_scope(&mut self) -> LexicalScopeId;
+    fn pop_scope(&mut self) -> ScopeId;
 
-    /// Switch the active scope to an already-created [`LexicalScopeId`].
-    fn set_scope(&mut self, scope: LexicalScopeId);
+    /// Switch the active scope to an already-created [`ScopeId`].
+    fn set_scope(&mut self, scope: ScopeId);
 
     /// Record the owning lexical scope of an AST node span (`SyntaxProperty::ScopeId`).
     fn record_node_scope(&mut self, node_span: ByteSpan);
@@ -44,5 +44,5 @@ pub trait LexicalScopeServicePort {
     fn symbol_count(&self) -> LexicalSymbolCount;
 
     /// Total number of lexical scopes in this file (always `>= 1`).
-    fn scope_count(&self) -> LexicalScopeCount;
+    fn scope_count(&self) -> ScopeCount;
 }

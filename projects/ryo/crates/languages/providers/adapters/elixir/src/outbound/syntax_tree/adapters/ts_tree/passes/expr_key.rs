@@ -20,8 +20,8 @@ use super::super::types::{ExFactMiss, ExKeyBuffer, ExKeyLabel, ExNode, ExSourceT
 use core::fmt::{Arguments, Write as _};
 use ryo_language::Flag;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_parser::FlatNode;
-use ryo_parser_elixir::{ElixirField, ElixirNodeKind, ElixirOperator};
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_elixir::{Field, NodeKind, Operator};
 
 /// Count of direct AST children inside a parenthesized `Block` wrapper.
 enum SingleChild {
@@ -34,7 +34,7 @@ enum SingleChild {
 }
 
 /// Count direct AST children of `node`, returning `One(child)` when exactly one exists.
-fn single_ast_child(nodes: &[FlatNode<ElixirNodeKind, ElixirField>], node: ExNode) -> SingleChild {
+fn single_ast_child(nodes: &[FlatNode<NodeKind, Field>], node: ExNode) -> SingleChild {
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return SingleChild::Empty;
     };
@@ -52,69 +52,69 @@ fn single_ast_child(nodes: &[FlatNode<ElixirNodeKind, ElixirField>], node: ExNod
     }
 }
 
-/// Map an [`ElixirNodeKind`] to its canonical `snake_case` key label.
-const fn node_key_label(kind: ElixirNodeKind) -> ExKeyLabel {
+/// Map an [`NodeKind`] to its canonical `snake_case` key label.
+const fn node_key_label(kind: NodeKind) -> ExKeyLabel {
     ExKeyLabel(match kind {
-        ElixirNodeKind::Source => NODE_KEY_SOURCE,
-        ElixirNodeKind::AccessCall => NODE_KEY_ACCESS_CALL,
-        ElixirNodeKind::AfterBlock => NODE_KEY_AFTER_BLOCK,
-        ElixirNodeKind::Alias => NODE_KEY_ALIAS,
-        ElixirNodeKind::AnonymousFunction => NODE_KEY_ANONYMOUS_FUNCTION,
-        ElixirNodeKind::Arguments => NODE_KEY_ARGUMENTS,
-        ElixirNodeKind::Atom => NODE_KEY_ATOM,
-        ElixirNodeKind::BinaryOperator => NODE_KEY_BINARY_OPERATOR,
-        ElixirNodeKind::Bitstring => NODE_KEY_BITSTRING,
-        ElixirNodeKind::Block => NODE_KEY_BLOCK,
-        ElixirNodeKind::Body => NODE_KEY_BODY,
-        ElixirNodeKind::Boolean => NODE_KEY_BOOLEAN,
-        ElixirNodeKind::Call => NODE_KEY_CALL,
-        ElixirNodeKind::CatchBlock => NODE_KEY_CATCH_BLOCK,
-        ElixirNodeKind::Char => NODE_KEY_CHAR,
-        ElixirNodeKind::Charlist => NODE_KEY_CHARLIST,
-        ElixirNodeKind::DoBlock => NODE_KEY_DO_BLOCK,
-        ElixirNodeKind::Dot => NODE_KEY_DOT,
-        ElixirNodeKind::ElseBlock => NODE_KEY_ELSE_BLOCK,
-        ElixirNodeKind::EscapeSequence => NODE_KEY_ESCAPE_SEQUENCE,
-        ElixirNodeKind::Float => NODE_KEY_FLOAT,
-        ElixirNodeKind::Identifier => NODE_KEY_IDENTIFIER,
-        ElixirNodeKind::Integer => NODE_KEY_INTEGER,
-        ElixirNodeKind::Interpolation => NODE_KEY_INTERPOLATION,
-        ElixirNodeKind::Keyword => NODE_KEY_KEYWORD,
-        ElixirNodeKind::Keywords => NODE_KEY_KEYWORDS,
-        ElixirNodeKind::List => NODE_KEY_LIST,
-        ElixirNodeKind::Map => NODE_KEY_MAP,
-        ElixirNodeKind::MapContent => NODE_KEY_MAP_CONTENT,
-        ElixirNodeKind::Nil => NODE_KEY_NIL,
-        ElixirNodeKind::OperatorIdentifier => NODE_KEY_OPERATOR_IDENTIFIER,
-        ElixirNodeKind::Pair => NODE_KEY_PAIR,
-        ElixirNodeKind::QuotedAtom => NODE_KEY_QUOTED_ATOM,
-        ElixirNodeKind::QuotedContent => NODE_KEY_QUOTED_CONTENT,
-        ElixirNodeKind::QuotedKeyword => NODE_KEY_QUOTED_KEYWORD,
-        ElixirNodeKind::RescueBlock => NODE_KEY_RESCUE_BLOCK,
-        ElixirNodeKind::Sigil => NODE_KEY_SIGIL,
-        ElixirNodeKind::SigilModifiers => NODE_KEY_SIGIL_MODIFIERS,
-        ElixirNodeKind::SigilName => NODE_KEY_SIGIL_NAME,
-        ElixirNodeKind::StabClause => NODE_KEY_STAB_CLAUSE,
-        ElixirNodeKind::String => NODE_KEY_STRING,
-        ElixirNodeKind::Struct => NODE_KEY_STRUCT,
-        ElixirNodeKind::Tuple => NODE_KEY_TUPLE,
-        ElixirNodeKind::UnaryOperator => NODE_KEY_UNARY_OPERATOR,
+        NodeKind::Source => NODE_KEY_SOURCE,
+        NodeKind::AccessCall => NODE_KEY_ACCESS_CALL,
+        NodeKind::AfterBlock => NODE_KEY_AFTER_BLOCK,
+        NodeKind::Alias => NODE_KEY_ALIAS,
+        NodeKind::AnonymousFunction => NODE_KEY_ANONYMOUS_FUNCTION,
+        NodeKind::Arguments => NODE_KEY_ARGUMENTS,
+        NodeKind::Atom => NODE_KEY_ATOM,
+        NodeKind::BinaryOperator => NODE_KEY_BINARY_OPERATOR,
+        NodeKind::Bitstring => NODE_KEY_BITSTRING,
+        NodeKind::Block => NODE_KEY_BLOCK,
+        NodeKind::Body => NODE_KEY_BODY,
+        NodeKind::Boolean => NODE_KEY_BOOLEAN,
+        NodeKind::Call => NODE_KEY_CALL,
+        NodeKind::CatchBlock => NODE_KEY_CATCH_BLOCK,
+        NodeKind::Char => NODE_KEY_CHAR,
+        NodeKind::Charlist => NODE_KEY_CHARLIST,
+        NodeKind::DoBlock => NODE_KEY_DO_BLOCK,
+        NodeKind::Dot => NODE_KEY_DOT,
+        NodeKind::ElseBlock => NODE_KEY_ELSE_BLOCK,
+        NodeKind::EscapeSequence => NODE_KEY_ESCAPE_SEQUENCE,
+        NodeKind::Float => NODE_KEY_FLOAT,
+        NodeKind::Identifier => NODE_KEY_IDENTIFIER,
+        NodeKind::Integer => NODE_KEY_INTEGER,
+        NodeKind::Interpolation => NODE_KEY_INTERPOLATION,
+        NodeKind::Keyword => NODE_KEY_KEYWORD,
+        NodeKind::Keywords => NODE_KEY_KEYWORDS,
+        NodeKind::List => NODE_KEY_LIST,
+        NodeKind::Map => NODE_KEY_MAP,
+        NodeKind::MapContent => NODE_KEY_MAP_CONTENT,
+        NodeKind::Nil => NODE_KEY_NIL,
+        NodeKind::OperatorIdentifier => NODE_KEY_OPERATOR_IDENTIFIER,
+        NodeKind::Pair => NODE_KEY_PAIR,
+        NodeKind::QuotedAtom => NODE_KEY_QUOTED_ATOM,
+        NodeKind::QuotedContent => NODE_KEY_QUOTED_CONTENT,
+        NodeKind::QuotedKeyword => NODE_KEY_QUOTED_KEYWORD,
+        NodeKind::RescueBlock => NODE_KEY_RESCUE_BLOCK,
+        NodeKind::Sigil => NODE_KEY_SIGIL,
+        NodeKind::SigilModifiers => NODE_KEY_SIGIL_MODIFIERS,
+        NodeKind::SigilName => NODE_KEY_SIGIL_NAME,
+        NodeKind::StabClause => NODE_KEY_STAB_CLAUSE,
+        NodeKind::String => NODE_KEY_STRING,
+        NodeKind::Struct => NODE_KEY_STRUCT,
+        NodeKind::Tuple => NODE_KEY_TUPLE,
+        NodeKind::UnaryOperator => NODE_KEY_UNARY_OPERATOR,
     })
 }
 
-/// Map an [`ElixirField`] to its canonical `snake_case` field name, or `""`.
-const fn field_key_label(field: ElixirField) -> ExKeyLabel {
+/// Map an [`Field`] to its canonical `snake_case` field name, or `""`.
+const fn field_key_label(field: Field) -> ExKeyLabel {
     ExKeyLabel(match field {
-        ElixirField::None => EMPTY_TEXT,
-        ElixirField::Key => FIELD_KEY_KEY,
-        ElixirField::Left => FIELD_KEY_LEFT,
-        ElixirField::Operand => FIELD_KEY_OPERAND,
-        ElixirField::Operator => FIELD_KEY_OPERATOR,
-        ElixirField::QuotedEnd => FIELD_KEY_QUOTED_END,
-        ElixirField::QuotedStart => FIELD_KEY_QUOTED_START,
-        ElixirField::Right => FIELD_KEY_RIGHT,
-        ElixirField::Target => FIELD_KEY_TARGET,
-        ElixirField::Value => FIELD_KEY_VALUE,
+        Field::None => EMPTY_TEXT,
+        Field::Key => FIELD_KEY_KEY,
+        Field::Left => FIELD_KEY_LEFT,
+        Field::Operand => FIELD_KEY_OPERAND,
+        Field::Operator => FIELD_KEY_OPERATOR,
+        Field::QuotedEnd => FIELD_KEY_QUOTED_END,
+        Field::QuotedStart => FIELD_KEY_QUOTED_START,
+        Field::Right => FIELD_KEY_RIGHT,
+        Field::Target => FIELD_KEY_TARGET,
+        Field::Value => FIELD_KEY_VALUE,
     })
 }
 
@@ -136,9 +136,9 @@ enum CanonicalStep {
 /// Iterative serializer producing canonical Elixir expression keys over `&[FlatNode]`.
 struct CanonicalKeyWriter<'ast, 'out> {
     /// Flat preorder AST nodes.
-    nodes: &'ast [FlatNode<ElixirNodeKind, ElixirField>],
+    nodes: &'ast [FlatNode<NodeKind, Field>],
     /// Parallel 1-to-1 operator tags.
-    operators: &'ast [ElixirOperator],
+    operators: &'ast [Operator],
     /// Borrowed UTF-8 source text.
     source: ExSourceText<'ast>,
     /// Output canonical key buffer.
@@ -183,10 +183,10 @@ impl CanonicalKeyWriter<'_, '_> {
                         continue;
                     };
                     let kind = flat.kind();
-                    if kind == ElixirNodeKind::Block
+                    if kind == NodeKind::Block
                         && let SingleChild::One(inner) = single_ast_child(self.nodes, node)
                         && let Some(&inner_flat) = self.nodes.get(schemas::u32_to_usize(inner.0))
-                        && inner_flat.kind() != ElixirNodeKind::StabClause
+                        && inner_flat.kind() != NodeKind::StabClause
                     {
                         self.stack.push(CanonicalStep::Node(inner));
                         continue;
@@ -199,12 +199,9 @@ impl CanonicalKeyWriter<'_, '_> {
                     }
                     self.out.0.push_str(EXPR_KEY_NODE_OPEN);
                     self.out.0.push_str(label.0);
-                    if matches!(
-                        kind,
-                        ElixirNodeKind::BinaryOperator | ElixirNodeKind::UnaryOperator
-                    ) {
+                    if matches!(kind, NodeKind::BinaryOperator | NodeKind::UnaryOperator) {
                         let op = schemas::node_op(self.operators, node);
-                        if op != ElixirOperator::None {
+                        if op != Operator::None {
                             let op_text = <&str>::from(op.spelling());
                             self.append_fmt(format_args!(",op={}:{op_text}", op_text.len()));
                         }
@@ -226,8 +223,8 @@ impl CanonicalKeyWriter<'_, '_> {
 
 /// Write `SyntaxProperty::ExpressionKey` directly into a reusable `ExKeyBuffer`, returning `Raised` when present.
 pub(in super::super) fn write_expression_key(
-    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
-    operators: &[ElixirOperator],
+    nodes: &[FlatNode<NodeKind, Field>],
+    operators: &[Operator],
     node: ExNode,
     source: ExSourceText<'_>,
     out: &mut ExKeyBuffer,
@@ -249,8 +246,8 @@ pub(in super::super) fn write_expression_key(
 
 /// Compute `SyntaxProperty::ExpressionKey` for any flat Elixir AST node.
 pub(super) fn expression_key(
-    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
-    operators: &[ElixirOperator],
+    nodes: &[FlatNode<NodeKind, Field>],
+    operators: &[Operator],
     node: ExNode,
     source: ExSourceText<'_>,
 ) -> Result<SyntaxValue, ExFactMiss> {
@@ -277,9 +274,9 @@ enum PurityStep {
 /// Single-worklist Elixir expression purity evaluator over `&[FlatNode]`.
 struct PurityChecker<'ast> {
     /// Flat preorder AST nodes.
-    nodes: &'ast [FlatNode<ElixirNodeKind, ElixirField>],
+    nodes: &'ast [FlatNode<NodeKind, Field>],
     /// Parallel 1-to-1 operator tags.
-    operators: &'ast [ElixirOperator],
+    operators: &'ast [Operator],
     /// Explicit traversal stack.
     stack: Vec<PurityStep>,
 }
@@ -290,18 +287,17 @@ impl PurityChecker<'_> {
         let op = schemas::node_op(self.operators, cur);
         if !matches!(
             op,
-            ElixirOperator::Bang
-                | ElixirOperator::KwNot
-                | ElixirOperator::Plus
-                | ElixirOperator::Minus
-                | ElixirOperator::BitNot
-                | ElixirOperator::Caret
-                | ElixirOperator::At
+            Operator::Bang
+                | Operator::KwNot
+                | Operator::Plus
+                | Operator::Minus
+                | Operator::BitNot
+                | Operator::Caret
+                | Operator::At
         ) {
             return Flag::Lowered;
         }
-        let NodeSlot::Present(operand) =
-            schemas::child_by_field(self.nodes, cur, ElixirField::Operand)
+        let NodeSlot::Present(operand) = schemas::child_by_field(self.nodes, cur, Field::Operand)
         else {
             return Flag::Lowered;
         };
@@ -314,17 +310,17 @@ impl PurityChecker<'_> {
         let op = schemas::node_op(self.operators, cur);
         if matches!(
             op,
-            ElixirOperator::None
-                | ElixirOperator::Match
-                | ElixirOperator::LeftArrow
-                | ElixirOperator::Pipe
-                | ElixirOperator::When
+            Operator::None
+                | Operator::Match
+                | Operator::LeftArrow
+                | Operator::Pipe
+                | Operator::When
         ) {
             return Flag::Lowered;
         }
         let (NodeSlot::Present(left), NodeSlot::Present(right)) = (
-            schemas::child_by_field(self.nodes, cur, ElixirField::Left),
-            schemas::child_by_field(self.nodes, cur, ElixirField::Right),
+            schemas::child_by_field(self.nodes, cur, Field::Left),
+            schemas::child_by_field(self.nodes, cur, Field::Right),
         ) else {
             return Flag::Lowered;
         };
@@ -339,35 +335,35 @@ impl PurityChecker<'_> {
             return Flag::Lowered;
         };
         match flat.kind() {
-            ElixirNodeKind::Integer
-            | ElixirNodeKind::Float
-            | ElixirNodeKind::Char
-            | ElixirNodeKind::Boolean
-            | ElixirNodeKind::Nil
-            | ElixirNodeKind::Atom
-            | ElixirNodeKind::Alias
-            | ElixirNodeKind::Identifier
-            | ElixirNodeKind::Keyword
-            | ElixirNodeKind::QuotedContent
-            | ElixirNodeKind::EscapeSequence
-            | ElixirNodeKind::SigilName
-            | ElixirNodeKind::SigilModifiers
-            | ElixirNodeKind::OperatorIdentifier => Flag::Raised,
-            ElixirNodeKind::String
-            | ElixirNodeKind::Charlist
-            | ElixirNodeKind::QuotedAtom
-            | ElixirNodeKind::QuotedKeyword
-            | ElixirNodeKind::Sigil
-            | ElixirNodeKind::List
-            | ElixirNodeKind::Tuple
-            | ElixirNodeKind::Map
-            | ElixirNodeKind::MapContent
-            | ElixirNodeKind::Keywords
-            | ElixirNodeKind::Pair
-            | ElixirNodeKind::Bitstring
-            | ElixirNodeKind::Struct
-            | ElixirNodeKind::Block
-            | ElixirNodeKind::Interpolation => {
+            NodeKind::Integer
+            | NodeKind::Float
+            | NodeKind::Char
+            | NodeKind::Boolean
+            | NodeKind::Nil
+            | NodeKind::Atom
+            | NodeKind::Alias
+            | NodeKind::Identifier
+            | NodeKind::Keyword
+            | NodeKind::QuotedContent
+            | NodeKind::EscapeSequence
+            | NodeKind::SigilName
+            | NodeKind::SigilModifiers
+            | NodeKind::OperatorIdentifier => Flag::Raised,
+            NodeKind::String
+            | NodeKind::Charlist
+            | NodeKind::QuotedAtom
+            | NodeKind::QuotedKeyword
+            | NodeKind::Sigil
+            | NodeKind::List
+            | NodeKind::Tuple
+            | NodeKind::Map
+            | NodeKind::MapContent
+            | NodeKind::Keywords
+            | NodeKind::Pair
+            | NodeKind::Bitstring
+            | NodeKind::Struct
+            | NodeKind::Block
+            | NodeKind::Interpolation => {
                 let first = cur.0.saturating_add(1_u32);
                 let subtree_end = u32::from(flat.subtree_end());
                 if first < subtree_end {
@@ -378,21 +374,21 @@ impl PurityChecker<'_> {
                 }
                 Flag::Raised
             }
-            ElixirNodeKind::UnaryOperator => self.step_unary(cur),
-            ElixirNodeKind::BinaryOperator => self.step_binary(cur),
-            ElixirNodeKind::Source
-            | ElixirNodeKind::AccessCall
-            | ElixirNodeKind::AfterBlock
-            | ElixirNodeKind::AnonymousFunction
-            | ElixirNodeKind::Arguments
-            | ElixirNodeKind::Body
-            | ElixirNodeKind::Call
-            | ElixirNodeKind::CatchBlock
-            | ElixirNodeKind::DoBlock
-            | ElixirNodeKind::Dot
-            | ElixirNodeKind::ElseBlock
-            | ElixirNodeKind::RescueBlock
-            | ElixirNodeKind::StabClause => Flag::Lowered,
+            NodeKind::UnaryOperator => self.step_unary(cur),
+            NodeKind::BinaryOperator => self.step_binary(cur),
+            NodeKind::Source
+            | NodeKind::AccessCall
+            | NodeKind::AfterBlock
+            | NodeKind::AnonymousFunction
+            | NodeKind::Arguments
+            | NodeKind::Body
+            | NodeKind::Call
+            | NodeKind::CatchBlock
+            | NodeKind::DoBlock
+            | NodeKind::Dot
+            | NodeKind::ElseBlock
+            | NodeKind::RescueBlock
+            | NodeKind::StabClause => Flag::Lowered,
         }
     }
 
@@ -426,8 +422,8 @@ impl PurityChecker<'_> {
 
 /// Syntactic expression purity in Elixir (`1` for pure side-effect-free expressions, `0` otherwise).
 pub(super) fn expression_pure(
-    nodes: &[FlatNode<ElixirNodeKind, ElixirField>],
-    operators: &[ElixirOperator],
+    nodes: &[FlatNode<NodeKind, Field>],
+    operators: &[Operator],
     node: ExNode,
 ) -> Result<SyntaxValue, ExFactMiss> {
     if nodes.get(schemas::u32_to_usize(node.0)).is_none() {

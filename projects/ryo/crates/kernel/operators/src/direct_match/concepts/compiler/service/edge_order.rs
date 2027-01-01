@@ -7,8 +7,8 @@ use crate::direct_match::concepts::compiler_shape::schema::{
 };
 use crate::direct_match::concepts::compiler_shape::types::CostBucket;
 use crate::direct_match::concepts::program_ir::schema::{CompiledEdge, CompiledShape};
-use crate::direct_match::concepts::vm_ir::schema::{JoinTarget, OpSpellingFilter};
-use rustc_hash::{FxHashMap, FxHashSet};
+use crate::direct_match::concepts::vm_ir::schema::{JoinTarget, OpSpellingFilter, SlotTarget};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::{Count, Flag};
 use ryo_plan::pattern_plan::types::{CaptureMode, EdgeKey, MatchElement, Navigation, Seal};
 use std::cmp::Reverse;
@@ -408,7 +408,7 @@ fn build_kahn_graph(
     keys: Vec<EdgeOrderKey>,
 ) -> KahnScheduleInputs {
     let edge_count = tree.edges.len();
-    let mut producers: FxHashMap<NodeSlotKey, Vec<Count>> = FxHashMap::default();
+    let mut producers: FxHashMap<NodeSlotKey, Vec<Count>> = FxHashMap::with_hasher(FxBuildHasher);
     for (parent_node, global_idx, slot) in tree.edges.iter().enumerate().zip(&info.bounds).flat_map(
         |((global_idx, rec), bound_set)| {
             bound_set
@@ -423,7 +423,7 @@ fn build_kahn_graph(
     }
     let mut dependents = vec![Vec::new(); edge_count];
     let mut in_degree = vec![Count(0); edge_count];
-    let mut seen_preds: FxHashSet<Count> = FxHashSet::default();
+    let mut seen_preds: FxHashSet<Count> = FxHashSet::with_hasher(FxBuildHasher);
     for (global_idx, rec) in tree.edges.iter().enumerate() {
         let (Some(deps_set), Some(bound_set)) =
             (info.deps.get(global_idx), info.bounds.get(global_idx))
@@ -633,8 +633,22 @@ pub(super) fn apply_swap_plan(plan: &HoistSwapPlan, shape: &mut CompiledShape) {
     }
 }
 
+/// Reports whether `shape` or any descendant has at least two outgoing edges.
+fn shape_has_multi_edge(mut shape: &CompiledShape) -> Flag {
+    loop {
+        match shape.edges.as_ref() {
+            [] => return Flag::Lowered,
+            [only] => shape = &only.target,
+            [_, _, ..] => return Flag::Raised,
+        }
+    }
+}
+
 /// Hoists cheaper structural guard edges while preserving window-sensitive capture order.
 pub(super) fn hoist_cheap_structural_guards_with_window(shape: &mut CompiledShape) {
+    if shape_has_multi_edge(shape) == Flag::Lowered {
+        return;
+    }
     let plan = {
         let tree = build_shape_tree(shape);
         let info = compute_hoist_edge_info(&tree);
@@ -647,6 +661,9 @@ pub(super) fn hoist_cheap_structural_guards_with_window(shape: &mut CompiledShap
 
 /// Hoists cheaper structural guard edges freely for clauses without window operators.
 pub(super) fn hoist_cheap_structural_guards_without_window(shape: &mut CompiledShape) {
+    if shape_has_multi_edge(shape) == Flag::Lowered {
+        return;
+    }
     let plan = {
         let tree = build_shape_tree(shape);
         let info = compute_hoist_edge_info(&tree);
@@ -659,6 +676,28 @@ pub(super) fn hoist_cheap_structural_guards_without_window(shape: &mut CompiledS
 
 /// Marks unkeyed edges whose subtrees depend on no outer capture slots as row-independent.
 pub(super) fn mark_row_independent_edges(shape: &mut CompiledShape) {
+    if shape.edges.is_empty() {
+        return;
+    }
+    if let [only] = shape.edges.as_mut()
+        && only.target.edges.is_empty()
+    {
+        if matches!(only.key, EdgeKey::Unkeyed) {
+            let bound_slot = match only.target.capture {
+                CaptureMode::Project => SlotTarget::Slot(Count(0)),
+                CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => SlotTarget::Slot(slot),
+                CaptureMode::Local => SlotTarget::Absent,
+            };
+            let self_contained = only.target.join_tests.iter().all(|jt| match jt.other {
+                JoinTarget::Slot(slot) => bound_slot == SlotTarget::Slot(slot),
+                JoinTarget::SelfCand => true,
+            });
+            if self_contained {
+                only.row_independent = Flag::Raised;
+            }
+        }
+        return;
+    }
     let plan = {
         let tree = build_shape_tree(shape);
         let NodeSlotSets {

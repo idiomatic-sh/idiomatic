@@ -1,5 +1,0 @@
-match b: "binary-expression" { has u: "unary-expression" where u.op = "typeof", has n: literal | "template-literal" } where b.op in ["==", "===", "!=", "!=="] and n.string_decoded excludes "^(undefined|object|boolean|number|string|function|symbol|bigint)$";
-emit n suppress comments("valid-typeof") from "typescript/oxlint/eslint-directives";
-
-match b: "binary-expression" { has u: "unary-expression" where u.op = "typeof", has n: identifier where n.text = "undefined" } where b.op in ["==", "===", "!=", "!=="];
-emit n suppress comments("valid-typeof") from "typescript/oxlint/eslint-directives";

@@ -20,7 +20,7 @@ use ryo_relations::description::types::{
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
     SyntaxPropertyMask,
 };
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 
 /// Summary returned by [`assert_programs_equivalent`] to prevent vacuous zero-hit checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

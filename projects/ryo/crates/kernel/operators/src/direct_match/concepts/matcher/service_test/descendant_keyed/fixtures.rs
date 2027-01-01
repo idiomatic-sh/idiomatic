@@ -7,12 +7,12 @@ use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use crate::direct_match::concepts::decision_dag;
 use crate::direct_match::concepts::decision_dag::interface::{
-    DecisionDagInput, DecisionDagOutput, DecisionDagScratch, DecisionDagServicePort,
-    DecisionDagSessionServicePort, ScopedGuardMask,
+    DagInput, DagOutput, DagScratch, DecisionDagServicePort, DecisionDagSessionServicePort,
+    ScopedGuardMask,
 };
 use crate::direct_match::concepts::evaluator;
 use crate::direct_match::concepts::evaluator::interface::{
-    EvalStreamInput, EvaluatorServicePort, EvaluatorStreamServicePort as _, EvaluatorStreamTarget,
+    EvalStreamInput, EvaluatorServicePort, EvaluatorStreamServicePort as _, StreamTarget,
 };
 use crate::direct_match::concepts::flow_reachability;
 use crate::direct_match::concepts::matched_hits::schema::{
@@ -23,7 +23,7 @@ use crate::direct_match::concepts::screener;
 use crate::direct_match::concepts::screener::interface::{
     ScreenerServicePort, ScreenerTableSessionServicePort as _,
 };
-use crate::direct_match::concepts::screener::types::{ActiveScreenView, ScreenerScratch};
+use crate::direct_match::concepts::screener::types::{ActiveScreenView, ScreenScratch};
 use crate::direct_match::concepts::vm_ir::schema::{ClauseId, SourceBytes, TRIE_EMPTY};
 use crate::direct_match::schema::{BoundSlot, DirectHit, DirectProgram, FileContext};
 use crate::direct_walk::schema::AncestorFrame;
@@ -332,7 +332,7 @@ where
         let stream = E::Stream::from((
             eval,
             tree,
-            EvaluatorStreamTarget::Evaluate(EvalStreamInput {
+            StreamTarget::Evaluate(EvalStreamInput {
                 program,
                 file,
                 source,
@@ -486,7 +486,7 @@ pub(super) struct Round6Metrics {
 
 fn make_screener_session<'a, S>(
     svc: &'a S,
-    scratch: &'a mut ScreenerScratch,
+    scratch: &'a mut ScreenScratch,
     tree: &'a ChainTree,
 ) -> S::TableSession<'a, ChainTree>
 where
@@ -497,7 +497,7 @@ where
 
 fn make_dag_session<'a, D>(
     svc: &'a D,
-    scratch: &'a mut DecisionDagScratch,
+    scratch: &'a mut DagScratch,
     tree: &'a ChainTree,
 ) -> D::Session<'a, ChainTree>
 where
@@ -543,7 +543,7 @@ fn dispatch_one_root<D>(
     let start = usize::try_from(root_facts.span.start.0).unwrap_or(0);
     let end = usize::try_from(root_facts.span.end.0).unwrap_or(0);
     let nbytes = ctx.src.get(start..end).unwrap_or(&[]);
-    let dag_in = DecisionDagInput {
+    let dag_in = DagInput {
         program: ctx.prog,
         trie_id: root_trie,
         root: root_id,
@@ -553,7 +553,7 @@ fn dispatch_one_root<D>(
         ancestors: base_anc,
         active_guards: ScopedGuardMask(0),
     };
-    let dag_out = DecisionDagOutput {
+    let dag_out = DagOutput {
         candidates: &mut candidates,
         resumes: &mut resumes,
         hits,

@@ -1,0 +1,6 @@
+version = 1
+parents = ["5608b13d735a231f6f270cf2df2da1d9849dc5cd862a3cad2710d31bd53fdae2"]
+
+suppressed = [
+  { tool = "tastemaker", rule = "idiomatic.arch/rust-crate/cargo-manifest-shape", path = "crates/bindings/adapters/starlark/binding/Cargo.toml", level = "error", fingerprint = "b38a6c348fd3539f", count = 1, message = "`projects/ryo/crates/bindings/adapters/starlark/binding/Cargo.toml` must inherit `[lints] workspace = true` or declare a full workspace-mirror `[lints.rust]`/`[lints.clippy]`/`[lints.rustdoc]` override (with `unsafe_code = forbid` and all required deny lints)", since_rev = "4ce796e967b5d8241f6c2554292dae916fed1499", since = "2027-01-01" },
+]

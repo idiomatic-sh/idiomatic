@@ -1,0 +1,44 @@
+description = "The entry factory."
+why = "Expose the operation through its contract. Only its component factory names the implementation."
+content = '''
+use super::entry::{{ part | pascal }}EntryService;
+use crate::public::{{ resource }}::client::{ {{ part | pascal }}Client, {{ part | pascal }}Inputs };
+compile_error!("TM: import the workflow contract for {{ part | pascal }}UseCase");
+
+pub(crate) fn new(workflow: impl {{ part | pascal }}UseCase, inputs: {{ part | pascal }}Inputs) -> impl {{ part | pascal }}Client {
+    {{ part | pascal }}EntryService::new(workflow, inputs)
+}
+'''
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource captured from the entry path." }
+part = { type = "identifier", from = "directory-name", description = "The operation name." }
+
+[[scenarios]]
+id = "present"
+scenario = "A discovered operation owns its factory."
+given.file = "src/internal/greeting/show/factory.rs"
+given.params = { resource = "greeting", part = "show" }
+given.files.'src/internal/greeting/show/factory.rs' = "pub(crate) fn new(value: Input) -> impl ShowClient { ShowEntryService::new(value) }"
+
+[[scenarios]]
+id = "missing"
+scenario = "The operation cannot omit this role."
+given.file = "src/internal/greeting/show/factory.rs"
+given.params = { resource = "greeting", part = "show" }
+then.findings = [{ rule = "factory#count", path = "." }]
+
+[[scenarios]]
+id = "wrong-constructor"
+scenario = "A component constructor cannot be public outside the crate."
+given.file = "src/internal/greeting/show/factory.rs"
+given.params = { resource = "greeting", part = "show" }
+given.files."src/internal/greeting/show/factory.rs" = "pub fn new(input: Input) -> impl Contract { Service::new(input) }"
+then.findings = [{ rule = "factory#template", path = "src/internal/greeting/show/factory.rs" }]
+
+[[scenarios]]
+id = "renamed"
+scenario = "An alternate name cannot replace the crate-private entry point."
+given.file = "src/internal/greeting/show/factory.rs"
+given.params = { resource = "greeting", part = "show" }
+given.files."src/internal/greeting/show/factory.rs" = "pub(crate) fn build(input: Input) -> impl Contract { Service::new(input) }"
+then.findings = [{ rule = "factory#template", path = "src/internal/greeting/show/factory.rs" }]

@@ -1,4 +1,4 @@
-//! Static RyoQL cost profile (`EXPLAIN`) builder for compiled packs.
+//! Static structural cost profile builder for compiled packs.
 
 use super::super::constants::{HIGH_FANOUT_LIMIT, SHARED_PREFIX_LIMIT};
 use super::super::schema::{
@@ -7,37 +7,31 @@ use super::super::schema::{
 use super::super::types::{DraftClause, ProfileBuilder, RuleProfileTrack};
 use super::classify;
 use crate::direct_match::concepts::compiler_screening::types::PruneStats;
-use crate::direct_match::concepts::program_ir::schema::{CompiledShape, ConditionRegex};
+use crate::direct_match::concepts::program_ir::schema::CompiledShape;
 use crate::direct_match::concepts::screen_ir::schema::{
     ByteProfilePredicate, LiteralLane, LiteralScreen, RegexScreen, RegexScreenEntry,
 };
-use crate::direct_match::concepts::vm_ir::schema::{CapturePattern, ClauseId, OpSpellingFilter};
+use crate::direct_match::concepts::vm_ir::schema::{ClauseId, OpSpellingFilter};
 use crate::direct_match::schema::{
     ClauseOwner, CompiledClause, CompiledCondition, FirstStepSignature, KindFanout, ProgramProfile,
     RuleOrdinal, ScreenSummary, SharedPrefixGroup, TargetKindSummary,
 };
-use ryo_language::{FieldCode, Flag, KindBits, SyntaxProperty};
-use ryo_plan::pattern_plan::types::{
-    EdgeKey, MatchElement, MatchPlan, Navigation, PlanProfile, Seal,
-};
-use ryo_table::table::types::Count;
+use ryo_language::{FieldCode, Flag, KindBits};
+use ryo_plan::pattern_plan::types::{EdgeKey, MatchElement, MatchPlan, Navigation, Seal};
+use ryo_relations::table::types::Count;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 impl<'a> ProfileBuilder<'a> {
-    /// Iteratively tallies pushed predicates, regexes, and structural edge kinds for `root`.
+    /// Iteratively tallies pushed predicates and structural edge kinds for `root`.
     fn tally_shape(&mut self, root: &'a CompiledShape, rule: RuleOrdinal) {
         let Some(track) = self.rule_tracks.get_mut(rule.0) else {
             return;
         };
-        let profile = &mut track.profile;
         self.prof.pushed_fact_predicates.0 += root.fact_tests.len()
             + root.fact_or_tests.len()
             + root.join_tests.len()
             + root.field_index_tests.len();
-        profile.regex_predicates.0 += root.matches.len()
-            + root.excludes.len()
-            + usize::from(matches!(root.capture_pattern, CapturePattern::Group(_)));
         self.edge_stack.clear();
         if self.edge_stack.capacity() > 64 {
             self.edge_stack.shrink_to(64);
@@ -52,20 +46,21 @@ impl<'a> ProfileBuilder<'a> {
             if !rest.is_empty() {
                 self.edge_stack.push(rest);
             }
-            if edge.target.element != MatchElement::Node {
-                profile.token_edges.0 += 1;
-            }
             match edge.navigation {
                 Navigation::After | Navigation::Before => {
                     if matches!(edge.key, EdgeKey::Equal { .. }) {
-                        profile.keyed_sibling_edges.0 += 1;
+                        self.prof.keyed_sibling_edges.0 += 1;
                     } else {
-                        profile.unkeyed_sibling_edges.0 += 1;
+                        self.prof.unkeyed_sibling_edges.0 += 1;
+                        track.unkeyed_sibling = Flag::Raised;
                     }
                 }
-                Navigation::Descendant => profile.descendant_edges.0 += 1,
+                Navigation::Descendant => {
+                    self.prof.descendant_edges.0 += 1;
+                    track.descendant = Flag::Raised;
+                }
                 Navigation::Parent | Navigation::Nearest | Navigation::Ancestor => {
-                    profile.ancestor_edges.0 += 1;
+                    self.prof.ancestor_edges.0 += 1;
                 }
                 Navigation::Field(_)
                 | Navigation::Child
@@ -81,9 +76,6 @@ impl<'a> ProfileBuilder<'a> {
                 + target.fact_or_tests.len()
                 + target.join_tests.len()
                 + target.field_index_tests.len();
-            profile.regex_predicates.0 += target.matches.len()
-                + target.excludes.len()
-                + usize::from(matches!(target.capture_pattern, CapturePattern::Group(_)));
             if !target.edges.is_empty() {
                 self.edge_stack.push(&target.edges);
             }
@@ -111,7 +103,8 @@ impl<'a> ProfileBuilder<'a> {
             self.prof.screened_clauses.0 += 1;
         }
         if draft.root.element != MatchElement::Node {
-            track.profile.token_root_clauses.0 += 1;
+            self.prof.token_root_clauses.0 += 1;
+            track.token_root = Flag::Raised;
         }
         if clause.needs_tokens == Flag::Raised {
             self.prof.token_needing_clauses.0 += 1;
@@ -123,27 +116,9 @@ impl<'a> ProfileBuilder<'a> {
         if classify::has_window(clause.rows) == Flag::Raised {
             self.prof.window_clauses.0 += 1;
         }
-        track.profile.or_groups.0 += clause.file_or_groups.len() + clause.or_groups.len();
         for cond in all_clause_conditions(clause) {
             if !cond.reads.is_empty() {
                 self.prof.unpushed_fact_predicates.0 += 1;
-            }
-            if matches!(cond.regex, ConditionRegex::Pattern(_)) {
-                track.profile.regex_predicates.0 += 1;
-            }
-            if classify::has_win(&cond.condition.left) == Flag::Raised
-                || classify::has_win(&cond.condition.right) == Flag::Raised
-            {
-                track.profile.window_conditions.0 += 1;
-            }
-        }
-        for read in all_clause_conditions(clause).flat_map(|cond| cond.reads.iter()) {
-            if classify::is_flow(read.property) == Flag::Raised {
-                track.profile.flow_conditions.0 += 1;
-            } else if is_semantic_fact(read.property) == Flag::Raised {
-                track.profile.semantic_conditions.0 += 1;
-            } else {
-                // Non-flow, non-semantic fact reads are tracked by unpushed_fact_predicates.
             }
         }
         self.tally_shape(&draft.root, clause.rule);
@@ -404,29 +379,6 @@ pub(super) fn build_screen_summary(
     }
 }
 
-/// Returns [`Flag::Raised`] if `prop` is a semantic binding or scope fact property.
-const fn is_semantic_fact(prop: SyntaxProperty) -> Flag {
-    if matches!(
-        prop,
-        SyntaxProperty::BindingId
-            | SyntaxProperty::BindingKind
-            | SyntaxProperty::BindingState
-            | SyntaxProperty::BindingAccess
-            | SyntaxProperty::BindingReads
-            | SyntaxProperty::BindingValueReads
-            | SyntaxProperty::BindingDepth
-            | SyntaxProperty::BindingWrites
-            | SyntaxProperty::BindingDeclaration
-            | SyntaxProperty::BindingTarget
-            | SyntaxProperty::ScopeId
-            | SyntaxProperty::QualifiedName
-    ) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
 /// Returns an iterator over all conditions of `clause` across top-level and OR-group branches.
 fn all_clause_conditions(clause: &CompiledClause) -> impl Iterator<Item = &CompiledCondition> {
     clause.conditions.iter().chain(
@@ -437,7 +389,7 @@ fn all_clause_conditions(clause: &CompiledClause) -> impl Iterator<Item = &Compi
     )
 }
 
-/// Builds the static `ProgramProfile` (`EXPLAIN`) summary for a compiled pack.
+/// Builds the static `ProgramProfile` summary for a compiled pack.
 pub(super) fn build_profile(
     plans: &[MatchPlan],
     drafts: &[DraftClause],
@@ -466,12 +418,11 @@ pub(super) fn build_profile(
     };
     let init_rule_tracks: Vec<RuleProfileTrack> = plans
         .iter()
-        .map(|plan| RuleProfileTrack {
-            profile: PlanProfile {
-                clauses: (1 + plan.alternatives.len()).into(),
-                ..PlanProfile::empty()
-            },
+        .map(|_| RuleProfileTrack {
             unscreened: Flag::Lowered,
+            token_root: Flag::Lowered,
+            unkeyed_sibling: Flag::Lowered,
+            descendant: Flag::Lowered,
             cfg: Flag::Lowered,
         })
         .collect();
@@ -492,31 +443,23 @@ pub(super) fn build_profile(
     let mut unkey = Vec::with_capacity(rule_tracks.len());
     let mut descr = Vec::with_capacity(rule_tracks.len());
     let mut cfgr = Vec::with_capacity(rule_tracks.len());
-    let mut rule_profiles = Vec::with_capacity(rule_tracks.len());
     for (rule_idx, track) in rule_tracks.into_iter().enumerate() {
-        let rule_prof = track.profile;
-        prof.token_root_clauses.0 += rule_prof.token_root_clauses.0;
-        prof.keyed_sibling_edges.0 += rule_prof.keyed_sibling_edges.0;
-        prof.unkeyed_sibling_edges.0 += rule_prof.unkeyed_sibling_edges.0;
-        prof.descendant_edges.0 += rule_prof.descendant_edges.0;
-        prof.ancestor_edges.0 += rule_prof.ancestor_edges.0;
         let rule_ord = RuleOrdinal(rule_idx);
         if track.unscreened == Flag::Raised {
             unscr.push(rule_ord);
         }
-        if rule_prof.token_root_clauses.0 > 0 {
+        if track.token_root == Flag::Raised {
             tokr.push(rule_ord);
         }
-        if rule_prof.unkeyed_sibling_edges.0 > 0 {
+        if track.unkeyed_sibling == Flag::Raised {
             unkey.push(rule_ord);
         }
-        if rule_prof.descendant_edges.0 > 0 {
+        if track.descendant == Flag::Raised {
             descr.push(rule_ord);
         }
         if track.cfg == Flag::Raised {
             cfgr.push(rule_ord);
         }
-        rule_profiles.push(rule_prof);
     }
     prof.clause_owners = Arc::from(owners);
     prof.unscreened_rules = Arc::from(unscr);
@@ -524,6 +467,5 @@ pub(super) fn build_profile(
     prof.unkeyed_sibling_rules = Arc::from(unkey);
     prof.descendant_rules = Arc::from(descr);
     prof.cfg_rules = Arc::from(cfgr);
-    prof.rule_profiles = Arc::from(rule_profiles);
     prof
 }

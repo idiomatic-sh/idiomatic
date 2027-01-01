@@ -1,6 +1,0 @@
-match "generator-exp" {
-    not exists after _,
-    not exists before _,
-    parent element "call-arguments" { parent c: call { func: f: name } }
-} where f.static_name = "list" and f.qualified_name = "builtins.list" and f.binding_state = "builtin";
-emit c suppress comments("C400") from "python/ruff/noqa-directives";

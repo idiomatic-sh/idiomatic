@@ -37,8 +37,8 @@ use ryo_language::{
     SyntaxAcceptance, SyntaxProperty,
 };
 use ryo_language::{ProviderCapabilities, RawNameNormalization};
-use ryo_parser::FlatNode;
-use ryo_parser_json::{JsonField, JsonNodeKind, RETAIN_NODE_CAP};
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_json::{Field, NodeKind, RETAIN_NODE_CAP};
 use std::sync::Arc;
 
 struct NoopLexicalWalk;
@@ -171,7 +171,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for InspectWalk<'_, T> {
 }
 
 fn check_flat_parser_escapes_and_pointers() -> Result<SyntaxAcceptance, WalkError> {
-    assert_eq!(size_of::<FlatNode<JsonNodeKind, JsonField>>(), 16_usize);
+    assert_eq!(size_of::<FlatNode<NodeKind, Field>>(), 16_usize);
     assert_eq!(size_of::<JsonNode>(), 4_usize);
     let adapter = super::factory::new(QuietKit);
     let mut storage = adapter.storage();
@@ -610,7 +610,7 @@ struct JsonStorageProbe {
 impl ProviderTelemetryProbe<JsonTreeStorage> for JsonStorageProbe {
     fn sample(&self, storage: &JsonTreeStorage) -> StorageTelemetry {
         let retained_bytes = usize::from(storage.parser.retained_capacity())
-            .saturating_mul(size_of::<FlatNode<JsonNodeKind, JsonField>>());
+            .saturating_mul(size_of::<FlatNode<NodeKind, Field>>());
         StorageTelemetry {
             retained_bytes,
             lazy_pass_calls: self.lazy_calls.load(Ordering::Relaxed),
@@ -623,9 +623,10 @@ impl ProviderTelemetryProbe<JsonTreeStorage> for JsonStorageProbe {
 
 fn check_probed_laziness_and_storage() -> Result<SyntaxAcceptance, WalkError> {
     let lazy_calls = Arc::new(AtomicUsize::new(0_usize));
-    let adapter = SyntaxTreeJsoncTreeAdapter::new(LazyCountingKit(Arc::clone(&lazy_calls)));
+    let kit = LazyCountingKit(Arc::clone(&lazy_calls));
+    let adapter = SyntaxTreeJsoncTreeAdapter::new(kit);
     let provider = JsonAdapterProvider(adapter);
-    let cap_bytes = RETAIN_NODE_CAP.saturating_mul(size_of::<FlatNode<JsonNodeKind, JsonField>>());
+    let cap_bytes = RETAIN_NODE_CAP.saturating_mul(size_of::<FlatNode<NodeKind, Field>>());
     let probe = JsonStorageProbe {
         lazy_calls,
         cap_bytes,

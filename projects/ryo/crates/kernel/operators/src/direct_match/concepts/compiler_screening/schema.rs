@@ -19,7 +19,6 @@ use crate::direct_match::concepts::screen_ir::schema::{
 use crate::direct_match::concepts::vm_ir::schema::{
     BitWord, ClauseId, DescendBits, KindFlagBits, KindTokCount, RequiredNeedle,
 };
-use crate::direct_match::concepts::vm_search::schema::CompiledByteRegex;
 use crate::direct_match::concepts::vm_trie::schema::ClauseSet;
 use crate::direct_match::schema::{CompiledClause, ScopedAncestorGuard};
 use regex_syntax::hir::{Capture, Hir, Repetition};
@@ -286,18 +285,10 @@ pub(crate) enum ParsedHir {
     Unparsed,
 }
 
-/// Compiled positive regex paired with its extracted required byte needles.
-pub(crate) struct CompiledPosRegex {
-    /// Compiled byte regex for runtime evaluation.
-    pub(crate) regex: CompiledByteRegex,
+/// Extracted required byte needles paired with any parsed HIR tree for screening.
+pub(crate) struct ExtractedRegexHir {
     /// Required byte needles extracted from the pattern HIR.
     pub(crate) needles: Vec<RequiredNeedle>,
-}
-
-/// Compiled positive regex together with its optional parsed HIR tree.
-pub(crate) struct CompiledPosRegexHir {
-    /// Compiled byte regex and required byte needles.
-    pub(crate) compiled: CompiledPosRegex,
     /// Parsed HIR when `regex_syntax::parse` succeeded.
     pub(crate) parsed: ParsedHir,
 }

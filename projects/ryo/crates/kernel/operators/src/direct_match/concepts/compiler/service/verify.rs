@@ -15,7 +15,7 @@ use crate::direct_match::concepts::vm_trie::schema::{
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::{DirectProgram, DirectProgramBody};
 use ryo_language::Flag;
-use ryo_table::table::types::Count;
+use ryo_relations::table::types::Count;
 use std::iter;
 
 /// Verify `id` is either [`TRIE_EMPTY`] or a valid index into `trie_arena`.

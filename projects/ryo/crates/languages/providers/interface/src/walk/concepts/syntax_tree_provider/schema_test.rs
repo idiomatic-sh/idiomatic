@@ -7,7 +7,7 @@ use super::constants::{
 };
 use super::constants_test::{self as capabilities, FullWalkConsumerService};
 use super::interface::{SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _};
-use super::schema::{MinByteTarget, RepeatCount, SourceDocument, SourceSnippet};
+use super::schema::{DocRepeatCount, MinByteTarget, SourceDocument, SourceSnippet};
 use super::types::{SourceLength, TreeSessionContext};
 use super::types_test::{
     self as visitors, ContractProviderIdentity, CycleIndex, DiagnosticLabel,
@@ -191,17 +191,17 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for MinimalRootWalkService<'_
 }
 
 /// Compute unit repeat count covering at least `min_bytes` (minimum 16 copies).
-fn repeat_count_for(spec: ProviderContractSpec<'_>, min_bytes: MinByteTarget) -> RepeatCount {
+fn repeat_count_for(spec: ProviderContractSpec<'_>, min_bytes: MinByteTarget) -> DocRepeatCount {
     let stride = spec
         .unit
         .len()
         .saturating_add(spec.separator.len())
         .max(1_usize);
-    RepeatCount(min_bytes.0.div_ceil(stride).max(16_usize))
+    DocRepeatCount(min_bytes.0.div_ceil(stride).max(16_usize))
 }
 
 /// Build a valid repeated source document of `repeat` copies of `spec.unit`.
-fn build_repeated(spec: ProviderContractSpec<'_>, repeat: RepeatCount) -> SourceDocument {
+fn build_repeated(spec: ProviderContractSpec<'_>, repeat: DocRepeatCount) -> SourceDocument {
     let stride = spec.unit.len().saturating_add(spec.separator.len());
     let est = spec
         .prefix
@@ -535,7 +535,7 @@ where
         let small_src = build_repeated(self.spec, base_reps);
         let quad_src = build_repeated(
             self.spec,
-            RepeatCount(base_reps.0.saturating_mul(LINEAR_SCALE_FACTOR)),
+            DocRepeatCount(base_reps.0.saturating_mul(LINEAR_SCALE_FACTOR)),
         );
         let small_sample = self.run_full_walk(SourceSnippet(small_src.0.as_str()));
         let quad_sample = self.run_full_walk(SourceSnippet(quad_src.0.as_str()));
@@ -576,7 +576,7 @@ where
     O: TelemetryObserverServicePort<P::Storage>,
 {
     let large_src = build_repeated(spec, repeat_count_for(spec, LARGE_FILE_MIN_BYTES));
-    let sample = build_repeated(spec, RepeatCount(2_usize));
+    let sample = build_repeated(spec, DocRepeatCount(2_usize));
     let mut runner = ContractRunner::new(provider, spec, observer);
     runner.check_lazy_open(SourceSnippet(large_src.0.as_str()));
     runner.check_bounded_storage_reuse(SourceSnippet(large_src.0.as_str()));

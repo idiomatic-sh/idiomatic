@@ -22,7 +22,7 @@ use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::fixtures::contract::NoopLexicalWalk as NoopLex;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use crate::outbound::syntax_tree::types::SessionState;
-use crate::settings::{PythonTargetVersion, Settings};
+use crate::settings::{Settings, TargetVersion};
 use ruff_python_ast::{
     AtomicNodeIndex, Expr, ExprBooleanLiteral, Identifier, Mod, ModModule,
     NodeKind as RuffNodeKind, PySourceType, PythonVersion, Stmt, StmtGlobal, StmtIf,
@@ -598,14 +598,14 @@ fn class_body_generator_dunder_class_uses_cell_and_leaves_import_unread() {
     // but creates a nested scope with `__class__` cell on Python < 3.12 (e.g. PY310/PY311).
     let list_comp_src = b"import os as __class__\nclass C:\n    lc = [__class__ for x in [1]]\n";
     let (py313_quals, _) = collect_name_prop_with(
-        Settings::new(PythonTargetVersion::Py313),
+        Settings::new(TargetVersion::Py313),
         "__class__",
         SyntaxProperty::QualifiedName,
         list_comp_src,
     );
     assert_eq!(py313_quals, vec![SyntaxValue::Text("os".into())]);
     let (py310_states, _) = collect_name_prop_with(
-        Settings::new(PythonTargetVersion::Py310),
+        Settings::new(TargetVersion::Py310),
         "__class__",
         SyntaxProperty::BindingState,
         list_comp_src,

@@ -1,0 +1,38 @@
+description = "A resource's sub-namespaces module: declares `pub mod <namespace>;` for each file under `namespaces/`, with no executable helpers."
+why = "A resource that organizes curated public re-exports into sub-namespaces keeps them under `src/public/<resource>/namespaces/<namespace>.rs`, declared by `src/public/<resource>/namespaces.rs` (just as `macros.rs` declares `macros/<macro>.rs`). Every direct child of `src/public/<resource>/` stays a fixed design primitive, and `src/public/<resource>.rs` exposes each sub-namespace via `pub use namespaces::<namespace>;`."
+content = '''
+//! The public sub-namespaces of the `{{ resource }}` resource.
+{%- if scaffold | default(false) %}
+compile_error!("TM: Declare the public sub-namespace modules of {{ resource }}");
+{%- endif %}
+'''
+
+[params]
+resource = { type = "identifier", description = "The resource, captured from its path." }
+
+[given]
+file = 'sdk/src/public/greeting/namespaces.rs'
+params = { resource = 'greeting' }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'sdk/src/public/greeting/namespaces.rs' = '''
+//! The public sub-namespaces of the `greeting` resource.
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may declare its public sub-namespace modules.'
+given.files.'sdk/src/public/greeting/namespaces.rs' = '''
+//! The public sub-namespaces of the `greeting` resource.
+
+pub mod builders;
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'resource-namespaces#count', path = '.' },
+]

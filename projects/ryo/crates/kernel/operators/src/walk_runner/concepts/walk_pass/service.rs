@@ -2,11 +2,10 @@
 
 use super::interface::{WalkPassServicePort, WalkPassSessionServicePort};
 use super::types::{
-    EnterStep, LazyBytes, PassNodeSession, WalkPassInput, WalkPassScratch, WalkPassSessionBind,
-    WalkPassState,
+    EnterStep, LazyBytes, PassInput, PassNodeSession, PassScratch, PassSessionBind, WalkPassState,
 };
 use crate::direct_match::concepts::decision_dag::interface::{
-    DecisionDagInput, DecisionDagOutput, DecisionDagSessionServicePort, ScopedGuardMask,
+    DagInput, DagOutput, DecisionDagSessionServicePort, ScopedGuardMask,
 };
 use crate::direct_match::concepts::matched_hits::schema::MatchedHits;
 use crate::direct_match::concepts::matcher::interface::MatcherSessionServicePort;
@@ -20,7 +19,7 @@ use crate::direct_match::concepts::screener::interface::{
 };
 use crate::direct_match::concepts::screener::types::{ExcludePlan, TokenRootPlan};
 use crate::direct_match::concepts::token_roots::interface::{
-    FlatTokenInput, TokenRootInput, TokenRootsLexicalSessionServicePort, TokenRootsServicePort,
+    FlatTokenInput, RootScanInput, TokenRootsLexicalSessionServicePort, TokenRootsServicePort,
     TokenRootsSessionServicePort,
 };
 use crate::direct_match::concepts::vm_ir::schema::{
@@ -119,13 +118,13 @@ impl<Sc: ScreenerServicePort, Tr: TokenRootsServicePort, I: Instruments> WalkPas
         &self.instruments
     }
 
-    fn new_scratch(&self) -> WalkPassScratch {
+    fn new_scratch(&self) -> PassScratch {
         guards::new_walk_pass_scratch(self.screener.new_scratch(), self.token_roots.new_scratch())
     }
 
     fn screen_file(
         &self,
-        scratch: &mut WalkPassScratch,
+        scratch: &mut PassScratch,
         program: &DirectProgram,
         file: FileContext<'_>,
         src: SourceBytes<'_>,
@@ -137,13 +136,13 @@ impl<Sc: ScreenerServicePort, Tr: TokenRootsServicePort, I: Instruments> WalkPas
             })
     }
 
-    fn file_flags(&self, scratch: &WalkPassScratch) -> FileScreenFlags {
+    fn file_flags(&self, scratch: &PassScratch) -> FileScreenFlags {
         self.screener.file_flags(&scratch.screener)
     }
 
     fn mark_hit_rules(
         &self,
-        scratch: &mut WalkPassScratch,
+        scratch: &mut PassScratch,
         program: &DirectProgram,
         published: &[DirectHit],
     ) -> Flag {
@@ -153,7 +152,7 @@ impl<Sc: ScreenerServicePort, Tr: TokenRootsServicePort, I: Instruments> WalkPas
 
     fn mark_hit_rules_with_spans(
         &self,
-        scratch: &mut WalkPassScratch,
+        scratch: &mut PassScratch,
         program: &DirectProgram,
         published: &[DirectHit],
     ) -> Flag {
@@ -178,7 +177,7 @@ pub(super) struct WalkPassSessionService<
     /// Borrowed performance instrumentation recorder.
     instruments: &'p Owner::Kit,
     /// Mutable borrow of per-worker reusable pass scratch buffers.
-    scratch: &'p mut WalkPassScratch,
+    scratch: &'p mut PassScratch,
     /// Borrow of the live native syntax tree.
     tree: &'p T,
     /// Active structural matcher session for `tree`.
@@ -186,7 +185,7 @@ pub(super) struct WalkPassSessionService<
     /// Active trie dispatch session for `tree`.
     decision_dag: &'p mut TDS,
     /// Per-pass program, source, and observer inputs.
-    input: WalkPassInput<'a, 'p>,
+    input: PassInput<'a, 'p>,
     /// Streaming chunk callback invoked whenever accumulated hits reach `HIT_SLAB_FLUSH_THRESHOLD`.
     on_chunk: F,
     /// Current walk phase (emit or exclude).
@@ -198,10 +197,10 @@ pub(super) struct WalkPassSessionService<
 impl<'a, 'p, Owner: WalkPassServicePort, T: SyntaxTreeServicePort, MS, TDS, F>
     WalkPassSessionService<'a, 'p, Owner, T, MS, TDS, F>
 {
-    /// Bind a walk-pass session from `instruments` and `WalkPassSessionBind`.
+    /// Bind a walk-pass session from `instruments` and `PassSessionBind`.
     pub(super) fn new<Kit: Instruments>(
         instruments: &'p Kit,
-        bind: WalkPassSessionBind<'a, 'p, Owner, T, MS, TDS, F>,
+        bind: PassSessionBind<'a, 'p, Owner, T, MS, TDS, F>,
     ) -> Self
     where
         Owner: WalkPassServicePort<Kit = Kit>,
@@ -232,10 +231,10 @@ impl<'a, 'p, Owner: WalkPassServicePort, T: SyntaxTreeServicePort, MS, TDS, F>
 }
 
 impl<'a, 'p, Owner: WalkPassServicePort, T: SyntaxTreeServicePort, MS, TDS, F>
-    From<WalkPassSessionBind<'a, 'p, Owner, T, MS, TDS, F>>
+    From<PassSessionBind<'a, 'p, Owner, T, MS, TDS, F>>
     for WalkPassSessionService<'a, 'p, Owner, T, MS, TDS, F>
 {
-    fn from(bind: WalkPassSessionBind<'a, 'p, Owner, T, MS, TDS, F>) -> Self {
+    fn from(bind: PassSessionBind<'a, 'p, Owner, T, MS, TDS, F>) -> Self {
         Self::new(bind.owner.pass_kit(), bind)
     }
 }
@@ -356,7 +355,7 @@ impl<
                 let active = self.owner.screener.active_view(&self.scratch.screener);
                 self.decision_dag.dispatch(
                     active,
-                    DecisionDagInput {
+                    DagInput {
                         program,
                         source,
                         ancestors: &self.state.ancestors,
@@ -366,7 +365,7 @@ impl<
                         trie_id,
                         active_guards: ScopedGuardMask(self.state.active_guards.0),
                     },
-                    DecisionDagOutput {
+                    DagOutput {
                         candidates: &mut self.scratch.candidates,
                         resumes: &mut self.state.dag_resumes,
                         hits: &mut hits,
@@ -513,7 +512,7 @@ impl<
                     TokenRootsSessionServicePort::eval_node(
                         &mut tr,
                         active,
-                        TokenRootInput {
+                        RootScanInput {
                             program,
                             source,
                             line_starts: &mut self.scratch.line_starts,
@@ -636,11 +635,11 @@ pub(super) struct WalkPassLexicalService<'a, 'p, Owner: WalkPassServicePort, L, 
     /// Borrowed performance instrumentation recorder.
     instruments: &'p Owner::Kit,
     /// Mutable borrow of per-worker reusable pass scratch buffers.
-    scratch: &'p mut WalkPassScratch,
+    scratch: &'p mut PassScratch,
     /// Borrow of the rejected file's `LexicalFileServicePort`.
     lexical: &'p L,
     /// Per-pass program, source, and observer inputs.
-    input: WalkPassInput<'a, 'p>,
+    input: PassInput<'a, 'p>,
     /// Streaming chunk callback invoked on bounded lexical hit chunks and final remainder.
     on_chunk: F,
 }
@@ -650,9 +649,9 @@ impl<'a, 'p, Owner: WalkPassServicePort, L, F> WalkPassLexicalService<'a, 'p, Ow
     pub(super) fn new<Kit: Instruments>(
         instruments: &'p Kit,
         owner: &'p Owner,
-        scratch: &'p mut WalkPassScratch,
+        scratch: &'p mut PassScratch,
         lexical: &'p L,
-        input: WalkPassInput<'a, 'p>,
+        input: PassInput<'a, 'p>,
         on_chunk: F,
     ) -> Self
     where
@@ -680,20 +679,15 @@ impl<'a, 'p, Owner: WalkPassServicePort, L, F> WalkPassLexicalService<'a, 'p, Ow
 }
 
 impl<'a, 'p, Owner: WalkPassServicePort, L, F>
-    From<(
-        &'p Owner,
-        &'p mut WalkPassScratch,
-        &'p L,
-        WalkPassInput<'a, 'p>,
-        F,
-    )> for WalkPassLexicalService<'a, 'p, Owner, L, F>
+    From<(&'p Owner, &'p mut PassScratch, &'p L, PassInput<'a, 'p>, F)>
+    for WalkPassLexicalService<'a, 'p, Owner, L, F>
 {
     fn from(
         (owner, scratch, lexical, input, on_chunk): (
             &'p Owner,
-            &'p mut WalkPassScratch,
+            &'p mut PassScratch,
             &'p L,
-            WalkPassInput<'a, 'p>,
+            PassInput<'a, 'p>,
             F,
         ),
     ) -> Self {

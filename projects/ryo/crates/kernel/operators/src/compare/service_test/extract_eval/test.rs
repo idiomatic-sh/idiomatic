@@ -2,9 +2,9 @@
 //! windows, child/ancestor counts, exclusions, policy suppression, and compile-time rejection.
 
 use super::super as support;
-use super::super::super::errors::CompareCompileError;
+use super::super::super::errors::PlanCompileError;
 use super::super::super::interface::CompareServicePort as _;
-use super::super::super::schema::{CompareCell, ExtractProgram, ExtractedRow, ExtractedRowList};
+use super::super::super::schema::{EvalCell, ExtractProgram, ExtractedRow, ExtractedRowList};
 use super::super::{MiniNodeId, MiniProvider, MiniTree};
 use crate::direct_match::concepts::matched_hits::schema::{
     HitHeader, MatchedHits, SlabLen, SlabStart,
@@ -24,18 +24,22 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     DirectiveEffect, DirectiveTarget, NodeFacts, OperatorTag, ScopedDirective,
 };
 use ryo_language::{ByteSpan, Count, FieldCode, KindBits, Offset};
-use ryo_plan::compare_plan::factory as plan_factory;
-use ryo_plan::compare_plan::interface::ComparePlanServicePort as _;
 use ryo_plan::compare_plan::types::{
-    CompareCellType, ExtractClause, ExtractColumnPlan, ExtractExpr, ExtractPlan, ParameterBindings,
+    CompareCellType, ExtractClause, ExtractColumnPlan, ExtractExpr, ExtractPlan,
     RelationColumnSchema, RelationSchema,
 };
 use ryo_plan::pattern_plan::types::{
     CaptureMode, EmissionPolicy, LineSpatialFilter, MatchClause, MatchElement, MatchExtent,
     MatchProperty, MatchValue, StructuralMatch,
 };
-use ryo_ryoql::pattern::types::PatternLibrary;
-use ryo_ryoql::query_tokens::types::WordText;
+use ryo_plan::query_builder::schema::{
+    AutoAnchor, CaptureBinding, ContextEdge, EmitExtent, MatchQueryStage, MultiQuerySpec,
+    QueryClause,
+};
+use ryo_plan::query_builder::schema::{ExtractClauseSpec, ExtractColumnSpec};
+use ryo_plan::query_builder::types::{ContextAxis, FactCondition, FactExpr};
+use ryo_plan::query_builder::types::{SuppressionPolicy, SuppressionScope};
+use ryo_relations::description::types::WordText;
 use std::sync::Arc;
 
 /// Build a 3-function synthetic tree: `fn dup() {}`, `fn dup() {}`, `fn solo() {}`.
@@ -105,32 +109,27 @@ fn multi_fn_provider() -> (MiniProvider, &'static str) {
     (provider, src)
 }
 
-/// Compile an extract query string into an `ExtractProgram` over `support::sample_vocab()`.
-fn compile_sample_extract(query: &str) -> ExtractProgram {
-    let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
-    let planner = plan_factory::new(
-        parser,
-        ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(
-            ryo_plan::pattern_lower::factory::new(
-                ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-                Off,
-            ),
-            Off,
-        ),
-        Off,
+fn fn_name_clause() -> QueryClause {
+    let mut nm = AutoAnchor::kind("ident");
+    nm.auto_bind = CaptureBinding::Named("nm".into());
+    let mut fn_node = AutoAnchor::kind("fn_def");
+    fn_node.auto_bind = CaptureBinding::Named("f".into());
+    fn_node
+        .auto_edges
+        .push(ContextEdge::direct(ContextAxis::Field("name".into()), nm));
+    QueryClause::matching(fn_node)
+}
+
+/// Compile one Stage-1 `ExtractClauseSpec` into an `ExtractProgram` over `support::sample_vocab()`.
+fn compile_sample_extract(extract: ExtractClauseSpec) -> ExtractProgram {
+    let qplan = support::plan_query(
+        &MultiQuerySpec {
+            match_query: MatchQueryStage::Absent,
+            extracts: vec![extract],
+            compares: Vec::new(),
+        },
+        &[],
     );
-    let vocab = support::sample_vocab();
-    let qplan = planner
-        .plan_query_with_capabilities(
-            query.into(),
-            &vocab,
-            Count(4_usize),
-            &[],
-            &ParameterBindings::empty(),
-            support::test_caps(),
-        )
-        .expect("plan extract query");
     support::make_compare_service()
         .compile_extract_with_capabilities(&[], support::test_caps(), &qplan.extract_plan)
         .expect("compile extract query")
@@ -167,16 +166,29 @@ fn run_extract(program: &ExtractProgram, provider: &MiniProvider, src: &str) -> 
 /// R2-P0-14: extraction honors `count_in_file(...)` windows, `child_count`, and `ancestor_count`.
 #[test]
 fn extraction_honors_file_stream_windows_and_child_ancestor_counts() {
-    let query = "
-        match f: fn_def { name: nm: ident }
-        where count_in_file(nm.text) > 1;
-        extract dups (
-            name = nm.text,
-            id_kids = child_count(f, ident),
-            fn_anc = ancestor_count(nm, fn_def)
-        );
-    ";
-    let extract_prog = compile_sample_extract(query);
+    let mut clause = fn_name_clause();
+    clause.conditions.push(FactCondition::gt(
+        FactExpr::CountInFile(Box::new(FactExpr::text_of("nm"))),
+        FactExpr::int(1_i64),
+    ));
+    let extract_prog = compile_sample_extract(ExtractClauseSpec {
+        clause,
+        primary: CaptureBinding::Anonymous,
+        extent: EmitExtent::Primary,
+        relation: "dups".into(),
+        columns: vec![
+            ExtractColumnSpec::scalar("name", FactExpr::text_of("nm")),
+            ExtractColumnSpec::scalar(
+                "id_kids",
+                FactExpr::ChildCount("f".into(), vec!["ident".into()]),
+            ),
+            ExtractColumnSpec::scalar(
+                "fn_anc",
+                FactExpr::AncestorCount("nm".into(), vec!["fn_def".into()]),
+            ),
+        ],
+        suppression: SuppressionPolicy::None,
+    });
     let (provider, src) = multi_fn_provider();
     let extracted = run_extract(&extract_prog, &provider, src);
 
@@ -190,8 +202,8 @@ fn extraction_honors_file_stream_windows_and_child_ancestor_counts() {
             item.row.cells.as_ref(),
             &[
                 support::text("dup"),
-                CompareCell::Number(1_i64),
-                CompareCell::Number(1_i64)
+                EvalCell::Number(1_i64),
+                EvalCell::Number(1_i64)
             ],
             "child_count and ancestor_count populated accurately in extract columns"
         );
@@ -201,11 +213,14 @@ fn extraction_honors_file_stream_windows_and_child_ancestor_counts() {
 /// R2-P0-14: scoped attribute suppression omits suppressed spans during extraction identically to match.
 #[test]
 fn extraction_honors_policy_suppression() {
-    let query = r#"
-        match f: fn_def { name: nm: ident };
-        extract kept (name = nm.text) suppress attributes("unused");
-    "#;
-    let extract_sup = compile_sample_extract(query);
+    let extract_sup = compile_sample_extract(ExtractClauseSpec {
+        clause: fn_name_clause(),
+        primary: CaptureBinding::Anonymous,
+        extent: EmitExtent::Primary,
+        relation: "kept".into(),
+        columns: vec![ExtractColumnSpec::scalar("name", FactExpr::text_of("nm"))],
+        suppression: SuppressionPolicy::scoped("unused", SuppressionScope::Finding),
+    });
     let (mut provider, src) = multi_fn_provider();
     provider.directives.push(ScopedDirective {
         scope: ByteSpan {
@@ -276,11 +291,14 @@ fn push_fn_hit(
 /// R2-P0-14: exclusion clauses omit excluded spans during extraction identically to ordinary matching.
 #[test]
 fn extraction_honors_exclusion_clauses() {
-    let query = "
-        match f: fn_def { name: nm: ident };
-        extract kept (name = nm.text);
-    ";
-    let mut excl_prog = compile_sample_extract(query);
+    let mut excl_prog = compile_sample_extract(ExtractClauseSpec {
+        clause: fn_name_clause(),
+        primary: CaptureBinding::Anonymous,
+        extent: EmitExtent::Primary,
+        relation: "kept".into(),
+        columns: vec![ExtractColumnSpec::scalar("name", FactExpr::text_of("nm"))],
+        suppression: SuppressionPolicy::None,
+    });
     let mut excl_clause = excl_prog.direct.body.clauses[0].clone();
     excl_clause.extent = MatchExtent::Exclude(Count(0_usize));
     let excl_cid = ClauseId(excl_prog.direct.body.clauses.len());
@@ -388,7 +406,7 @@ fn compile_extract_rejects_compound_node_regex_and_window_projection() {
     assert_eq!(
         svc.compile_extract_with_capabilities(&[], support::test_caps(), &bad_regex)
             .unwrap_err(),
-        CompareCompileError::InvalidRegex,
+        PlanCompileError::InvalidRegex,
         "compile_extract rejects regex on compound AST node text"
     );
 
@@ -411,7 +429,7 @@ fn compile_extract_rejects_compound_node_regex_and_window_projection() {
     assert_eq!(
         svc.compile_extract_with_capabilities(&[], support::test_caps(), &bad_window)
             .unwrap_err(),
-        CompareCompileError::UnsupportedExtractExpr,
+        PlanCompileError::UnsupportedExtractExpr,
         "compile_extract rejects unsupported window projection expression"
     );
 }

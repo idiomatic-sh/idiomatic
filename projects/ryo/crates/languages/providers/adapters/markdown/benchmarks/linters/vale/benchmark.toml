@@ -6,4 +6,4 @@ ruleset = "Google"
 description = "Vale v3.28.1 Google developer documentation style pack for Markdown prose"
 
 [query-modules]
-"markdown/vale/directives" = "fragments/directives.ryoql"
+"markdown/vale/directives.star" = "fragments/directives.star"

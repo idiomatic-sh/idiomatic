@@ -1,0 +1,66 @@
+format = 1
+corpus = "starlark"
+corpus_revision = "0000000000000000000000000000000000000000"
+engine_revision = "0000000000000000000000000000000000000000"
+workload = "Starlark binding workflow replay."
+
+[[files]]
+path = "sample.star"
+roles = ["input"]
+sha256 = "378217839ee8a83d2c3e6895c27fd9ecc354ef472434744f39bc93bf16790ca6"
+
+[[files]]
+path = "answer.txt"
+roles = ["expected"]
+sha256 = "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+
+[components]
+"starlark.load" = "src/inbound/use_cases/load/use_case.rs"
+"starlark.eval" = "src/application/eval/service.rs"
+"starlark.schedule" = "src/domain/schedule/service.rs"
+"starlark.dsl" = "src/domain/dsl/service.rs"
+"starlark.vm" = "src/outbound/vm/adapters/starlark_rust/adapter.rs"
+
+[operations]
+"starlark.load" = 1
+"starlark.eval" = 1
+"starlark.schedule" = 1
+"starlark.dsl" = 1
+"starlark.vm" = 1
+
+[expected_outputs]
+"starlark.load" = ["rules"]
+"starlark.eval" = ["rules"]
+"starlark.schedule" = ["rules"]
+"starlark.dsl" = ["rules"]
+"starlark.vm" = ["rules"]
+
+[[points]]
+operation = "starlark.load"
+point = "ryo_binding_starlark_runtime::inbound::use_cases::load::use_case::LoadUseCaseImpl.load"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "starlark.eval"
+point = "ryo_binding_starlark_runtime::application::eval::service::EvalService.eval"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "starlark.schedule"
+point = "ryo_binding_starlark_runtime::domain::schedule::service::ScheduleService.plan_batch"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "starlark.dsl"
+point = "ryo_binding_starlark_runtime::domain::dsl::service::DslService.globals"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "starlark.vm"
+point = "ryo_binding_starlark_runtime::outbound::vm::adapters::starlark_rust::adapter::VmStarlarkRustAdapter.evaluate_batch"
+calls = 1
+counts = {}

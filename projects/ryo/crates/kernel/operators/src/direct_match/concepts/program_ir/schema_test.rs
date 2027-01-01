@@ -1,11 +1,10 @@
 //! Unit proofs for `program_ir::schema` conversions and iterative `CompiledEdge::drop`.
 
-use super::schema::{BorrowedTextFact, CompiledEdge, CompiledShape, FactBytes};
+use super::schema::{BorrowedTextFact, CompiledEdge, CompiledShape, FactBytes, SkipDescendMask};
 use crate::direct_match::concepts::vm_ir::schema::{
     CapturePattern, EdgeId, KeyOrderGuard, LineExact, OpSpellingFilter,
 };
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSelection};
 use ryo_language::{Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, EdgeKey, EdgePath, MatchElement, Navigation, Seal,
@@ -15,7 +14,6 @@ fn empty_shape(edges: Box<[CompiledEdge]>) -> CompiledShape {
     CompiledShape {
         element: MatchElement::Node,
         kinds: Box::new([]),
-        kind_mask: TokenSelection::Only(KindMask::EMPTY),
         tags: Box::new([]),
         op_spellings: OpSpellingFilter::Any,
         exclude_op_spellings: Box::new([]),
@@ -70,7 +68,7 @@ fn deep_compiled_edge_chain_drops_iteratively_without_stack_overflow() {
             seal: Seal::Exists,
             key: EdgeKey::Unkeyed,
             order_guard: KeyOrderGuard::Any,
-            skip_descend_mask: KindMask::EMPTY,
+            skip_descend_mask: SkipDescendMask::Empty,
             row_independent: Flag::Raised,
             target: shape,
         };

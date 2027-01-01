@@ -2,8 +2,8 @@
 
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SyntaxToken};
 use ryo_language::{Offset, PointName};
-use ryo_parser::FlatNode;
-use ryo_parser_json::{JsonField, JsonNodeKind, JsonParserStorage};
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_json::{Field, NodeKind, Storage};
 
 /// Borrowed UTF-8 JSON/JSONC source slice (after optional BOM).
 #[repr(transparent)]
@@ -64,7 +64,7 @@ pub(super) struct MemberIdx(pub(super) usize);
 #[derive(Debug)]
 pub(crate) struct JsonTreeStorage {
     /// Reusable standalone `ryo_parser_json` scratch arena shrunk to a bounded cap between files.
-    pub(crate) parser: JsonParserStorage,
+    pub(crate) parser: Storage,
 }
 
 /// Lazily materialized lexical tokens and exact `KindMask` for one JSON/JSONC file.
@@ -78,7 +78,7 @@ pub(super) struct LazyJsonTokens {
 /// Per-file parse outputs passed to `SyntaxTreeViewServicePort::view`.
 pub(super) struct JsonViewSpec<'ast> {
     /// Flat preorder AST nodes for this file.
-    pub(super) nodes: &'ast [FlatNode<JsonNodeKind, JsonField>],
+    pub(super) nodes: &'ast [FlatNode<NodeKind, Field>],
     /// Validated UTF-8 source slice (after optional BOM).
     pub(super) source: SourceText<'ast>,
     /// Optional leading BOM byte shift.
@@ -90,7 +90,7 @@ pub(super) struct JsonViewSpec<'ast> {
 /// Input bundle constructing a borrowed `JsonTreeService` for one parsed file.
 pub(super) struct JsonTreeInput<'ast, I> {
     /// Flat preorder AST nodes for this file.
-    pub(super) nodes: &'ast [FlatNode<JsonNodeKind, JsonField>],
+    pub(super) nodes: &'ast [FlatNode<NodeKind, Field>],
     /// Validated UTF-8 source slice (after optional BOM).
     pub(super) source: SourceText<'ast>,
     /// Optional leading BOM byte shift.

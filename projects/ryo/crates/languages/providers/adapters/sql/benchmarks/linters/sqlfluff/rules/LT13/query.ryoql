@@ -1,2 +1,0 @@
-match f: file where f.text matches "^[ \t\r\n]+";
-emit f suppress comments("LT13") from "sql/sqlfluff/sqlfluff-directives";

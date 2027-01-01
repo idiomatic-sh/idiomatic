@@ -2,10 +2,9 @@
 
 use ryo_language::walk::concepts::syntax_stream::schema::{RawComment, SyntaxValue};
 use ryo_language::{ByteSpan, PointName};
-use ryo_parser::FlatNode;
+use ryo_parser::tree::types::FlatNode;
 use ryo_parser_yaml::{
-    YamlBlockScalarInfo, YamlCommentSpan, YamlField, YamlFlagBits, YamlNodeFlagEntry, YamlNodeKind,
-    YamlStorage, YamlTokenPresence,
+    BlockScalarInfo, CommentSpan, Field, FlagBits, NodeFlagEntry, NodeKind, Storage, TokenPresence,
 };
 
 /// Borrowed UTF-8 YAML source text.
@@ -86,7 +85,7 @@ pub(super) struct YamlInt(pub(super) i64);
 /// Dense 1-bit-per-node auxiliary flag bitset slice from `ryo_parser_yaml`.
 #[derive(Clone, Copy, Debug)]
 #[repr(transparent)]
-pub(super) struct FlagBits<'a>(pub(super) YamlFlagBits<'a>);
+pub(super) struct NodeFlagBits<'a>(pub(super) FlagBits<'a>);
 
 /// Opaque 4-byte `SyntaxTreeServicePort::Node` handle indexing into the flat preorder node array.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -119,7 +118,7 @@ pub(super) enum PointerError {
 /// Per-worker reusable `ryo_parser_yaml` storage plus bounded comment and diagnostic scratch for `ts_yaml`.
 pub(crate) struct TsYamlStorage {
     /// Reusable standalone pure-Rust YAML 1.2 flat-preorder parser storage.
-    pub(crate) parser: YamlStorage,
+    pub(crate) parser: Storage,
     /// Reusable bounded raw comments buffer populated lazily on first `comments()` query.
     pub(crate) comments: Vec<RawComment>,
     /// Reusable bounded syntax-error span buffer used during parse validation.
@@ -137,17 +136,17 @@ pub(super) enum CommentScratch<'ast> {
 /// Input bundle constructing a borrowed `TsYamlTreeService` for one parsed file.
 pub(super) struct TsYamlTreeInput<'ast, I> {
     /// Flat preorder AST nodes for this file.
-    pub(super) nodes: &'ast [FlatNode<YamlNodeKind, YamlField>],
+    pub(super) nodes: &'ast [FlatNode<NodeKind, Field>],
     /// Sparse sorted per-node scalar/document auxiliary flags (`Plain` omitted).
-    pub(super) node_flags: &'ast [YamlNodeFlagEntry],
+    pub(super) node_flags: &'ast [NodeFlagEntry],
     /// Dense 1-bit-per-node auxiliary flag bitset for O(1) scalar decode gating.
-    pub(super) node_flag_bits: FlagBits<'ast>,
+    pub(super) node_flag_bits: NodeFlagBits<'ast>,
     /// Precomputed block-scalar metadata sorted by `node_index`.
-    pub(super) block_scalars: &'ast [YamlBlockScalarInfo],
+    pub(super) block_scalars: &'ast [BlockScalarInfo],
     /// Sorted `#` comment spans captured during scanning.
-    pub(super) comment_spans: &'ast [YamlCommentSpan],
+    pub(super) comment_spans: &'ast [CommentSpan],
     /// Exact bitset of lexical tokens observed during parsing.
-    pub(super) present_tokens: YamlTokenPresence,
+    pub(super) present_tokens: TokenPresence,
     /// Validated UTF-8 source slice.
     pub(super) source: SourceText<'ast>,
     /// Worker instrumentation kit.
@@ -215,7 +214,7 @@ pub(super) enum ChildHit {
         /// Dense preorder handle of the matching child.
         node: YamlNode,
         /// Kind of the matching child node.
-        kind: YamlNodeKind,
+        kind: NodeKind,
     },
     /// No matching child exists.
     Absent,
@@ -227,7 +226,7 @@ pub(super) struct ResolvedNode {
     /// Dense preorder handle of the unwrapped node.
     pub(super) node: YamlNode,
     /// Flat AST node record at `node`.
-    pub(super) flat: FlatNode<YamlNodeKind, YamlField>,
+    pub(super) flat: FlatNode<NodeKind, Field>,
 }
 
 /// Borrowed or heap-decoded UTF-8 text of a YAML scalar.
@@ -428,13 +427,13 @@ pub(super) enum PointerLookup<T> {
 #[derive(Clone, Copy)]
 pub(super) struct TokenView<'a> {
     /// Flat preorder AST nodes.
-    pub(super) nodes: &'a [FlatNode<YamlNodeKind, YamlField>],
+    pub(super) nodes: &'a [FlatNode<NodeKind, Field>],
     /// Sparse sorted per-node scalar/document auxiliary flags.
-    pub(super) node_flags: &'a [YamlNodeFlagEntry],
+    pub(super) node_flags: &'a [NodeFlagEntry],
     /// Sorted `#` comment spans captured during parsing.
-    pub(super) comments: &'a [YamlCommentSpan],
+    pub(super) comments: &'a [CommentSpan],
     /// Borrowed UTF-8 YAML source text.
     pub(super) source: SourceText<'a>,
     /// Compact 4-byte bitset of YAML 1.2 lexical tokens observed during parsing.
-    pub(super) present: YamlTokenPresence,
+    pub(super) present: TokenPresence,
 }

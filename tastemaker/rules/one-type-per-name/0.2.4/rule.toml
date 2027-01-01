@@ -1,0 +1,1049 @@
+description = "No two visible structs or enums of one project share a name: the one copy of a concept lives in the project's values crate. Exempt: a name whose declarations each sit in a different sibling adapter crate beneath `adapters/<adapter>/`."
+why = "One name means one concept. Two types of one project called the same (`RelationName` in the language crate and in the values crate, `RowColumn` in two domains, `Standing` for a violation and for a measure) are either one concept declared twice, with a conversion between the copies, or two concepts behind one word, where importing the wrong one compiles and a reader has to check the path to know which is meant. A concept declared twice moves into the project's values crate and every crate imports that one; two concepts get a name each. Cargo establishes the project through workspace-member. file-package identifies the package owning a file, and analyzed-source requires that a Cargo target reaches it. Independent workspaces can have different concepts with the same name. The rule compares, within each workspace: the name of every struct and enum declared with a visibility (`pub`, `pub(crate)`, `pub(super)`, `pub(in …)`), and the name after `struct` or `enum` in the body of a `macro_rules!` that is written `pub` (the engine reads a macro body as tokens, so the pairs `pub struct Name` and `pub enum Name` are seen there, a `pub(crate)` one or one named by a metavariable is not). Not compared: a private type (no other module can import it), a wire shape in `schemas.rs`, the items of a collection (`collections/`), the edges (`resources/`, whose commands name their types after their verb, and a 2-zone SDK crate's `src/public/**` + `src/internal/**` identified structurally by declaring `Cargo.toml`, `api.txt`, `src/public.rs`, and `src/internal.rs` in the same crate directory), and test code. A name is also not reported when every declaration of it sits in a different sibling adapter crate (`{*family}/adapters/{adapter}/src/**`, `{*family}/adapters/{adapter}/{sub}/src/**`, or `adapters/{adapter}/src/**`): sibling adapters never depend on each other and each owns its words. Two declarations in one adapter (including across sibling sub-crates beneath one adapter), or one in an adapter and one anywhere else, are still reported."
+
+query = '''
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let types = select * from tree-nodes where glob_any(kind, "{struct,enum}") and not glob_any(file, "{**/schemas.rs,**/*_test.rs,**/tests/**,**/benches/**,**/fixtures.rs,**/fixtures/**,**/cases.rs,**/acceptance.rs,**/collections/**,**/resources/**}");
+let type-children = select l."id" as "type", r."child" as "child" from types as l join "syntax-child" as r on l."id" = r."parent";
+let visible = select l."type" as "type" from type-children as l join tree-nodes as r on l."child" = r."id" where r."kind" = "visibility";
+let name-nodes = select l."type" as "type", l."child" as "node" from type-children as l join tree-nodes as r on l."child" = r."id" where r."kind" = "name";
+let name-tokens = select l."type" as "type", r."child" as "token" from name-nodes as l join "syntax-child" as r on l."node" = r."parent";
+let names = select l."type" as "type", r."text" as "name", r."file" as "file", r."span" as "span" from name-tokens as l join tree-tokens as r on l."token" = r."id";
+let written = select l."type" as "type", l."name" as "name", l."file" as "file", l."span" as "span" from names as l join visible as r on l."type" = r."type";
+let macro-rules = select * from tree-nodes where kind = "macro-rules" and not glob_any(file, "{**/schemas.rs,**/*_test.rs,**/tests/**,**/benches/**,**/fixtures.rs,**/fixtures/**,**/cases.rs,**/acceptance.rs,**/collections/**,**/resources/**}");
+let keywords = select * from tree-tokens where glob_any(text, "{struct,enum}");
+let blanks = select * from tree-tokens where kind = "whitespace";
+let macro-keywords = axis(from=macro-rules, relation="syntax-child", direction=descendant, domain=keywords);
+let keyword-ids = select r."id" as "id" from macro-keywords as l join keywords as r on l."related" = r."id";
+let after-keyword = axis(from=keyword-ids, relation="syntax-child", direction=next-sibling, domain=blanks);
+let after-blank = select l."id" as "keyword", r."id" as "id" from after-keyword as l join blanks as r on l."related" = r."id";
+let after-name = axis(from=after-blank, relation="syntax-child", direction=next-sibling, domain=tree-tokens);
+let macro-names = select l."keyword" as "keyword", r."id" as "type", r."text" as "name", r."file" as "file", r."span" as "span" from after-name as l join tree-tokens as r on l."related" = r."id" where r."kind" = "ident";
+let before-keyword = axis(from=keyword-ids, relation="syntax-child", direction=previous-sibling, domain=blanks);
+let before-blank = select l."id" as "keyword", r."id" as "id" from before-keyword as l join blanks as r on l."related" = r."id";
+let before-word = axis(from=before-blank, relation="syntax-child", direction=previous-sibling, domain=tree-tokens);
+let pub-before = select l."keyword" as "keyword" from before-word as l join tree-tokens as r on l."related" = r."id" where r."text" = "pub";
+let macro-written = select l."type" as "type", l."name" as "name", l."file" as "file", l."span" as "span" from macro-names as l join pub-before as r on l."keyword" = r."keyword";
+let candidate = union(left=written, right=macro-written);
+let analyzed = select l."path" as "path", r."package" as "package" from "analyzed-source" as l join "file-package" as r on l."path" = r."path";
+let fs-files = project(from="filesystem.file", columns=["path"]);
+let has-public-rs-paths = select package, path from "file-package" where glob_any(path, "{src/public.rs,**/src/public.rs}");
+let public-nested = capture(from=has-public-rs-paths, path="path", pattern="{*dir}/src/public.rs", captures=["dir"]);
+let public-nested-dirs = project(from=public-nested, columns=["package", "dir"]);
+let public-root-raw = select package from has-public-rs-paths where path = "src/public.rs";
+let public-root-dirs = extend(from=public-root-raw, values={"dir": "."});
+let public-dirs = union(left=public-nested-dirs, right=public-root-dirs);
+let has-internal-rs-paths = select package, path from "file-package" where glob_any(path, "{src/internal.rs,**/src/internal.rs}");
+let internal-nested = capture(from=has-internal-rs-paths, path="path", pattern="{*dir}/src/internal.rs", captures=["dir"]);
+let internal-nested-dirs = project(from=internal-nested, columns=["package", "dir"]);
+let internal-root-raw = select package from has-internal-rs-paths where path = "src/internal.rs";
+let internal-root-dirs = extend(from=internal-root-raw, values={"dir": "."});
+let internal-dirs = union(left=internal-nested-dirs, right=internal-root-dirs);
+let api-nested = capture(from=fs-files, path="path", pattern="{*dir}/api.txt", captures=["dir"]);
+let api-nested-dirs = project(from=api-nested, columns=["dir"]);
+let api-root-raw = select path from fs-files where path = "api.txt";
+let api-root-ext = extend(from=api-root-raw, values={"dir": "."});
+let api-root-dirs = project(from=api-root-ext, columns=["dir"]);
+let api-dirs = union(left=api-nested-dirs, right=api-root-dirs);
+let manifest-nested = capture(from=fs-files, path="path", pattern="{*dir}/Cargo.toml", captures=["dir"]);
+let manifest-nested-dirs = select path as package, dir from manifest-nested;
+let manifest-root-raw = select path as package from fs-files where path = "Cargo.toml";
+let manifest-root-dirs = extend(from=manifest-root-raw, values={"dir": "."});
+let manifest-dirs = union(left=manifest-nested-dirs, right=manifest-root-dirs);
+let sdk-two-zone = select l."package" as "package", l."dir" as "dir" from public-dirs as l join internal-dirs as r on l."package" = r."package" and l."dir" = r."dir";
+let sdk-with-api = select l."package" as "package", l."dir" as "dir" from sdk-two-zone as l join api-dirs as r on l."dir" = r."dir";
+let sdk-dirs = select l."package" as "package", l."dir" as "dir" from sdk-with-api as l join manifest-dirs as r on l."package" = r."package" and l."dir" = r."dir";
+let pkg-edge-candidates = select package, path from "file-package" where glob_any(path, "{src/public/**,**/src/public/**,src/internal/**,**/src/internal/**}");
+let edge-nested-pub = capture(from=pkg-edge-candidates, path="path", pattern="{*dir}/src/public/{*rest}", captures=["dir", "rest"]);
+let edge-nested-int = capture(from=pkg-edge-candidates, path="path", pattern="{*dir}/src/internal/{*rest}", captures=["dir", "rest"]);
+let edge-nested-p = project(from=edge-nested-pub, columns=["package", "path", "dir"]);
+let edge-nested-i = project(from=edge-nested-int, columns=["package", "path", "dir"]);
+let edge-nested = union(left=edge-nested-p, right=edge-nested-i);
+let edge-root-raw = select package, path from pkg-edge-candidates where glob_any(path, "{src/public/**,src/internal/**}");
+let edge-root = extend(from=edge-root-raw, values={"dir": "."});
+let edge-with-dir = union(left=edge-nested, right=edge-root);
+let sdk-edge-files = select l."path" as "path" from edge-with-dir as l join sdk-dirs as r on l."package" = r."package" and l."dir" = r."dir";
+let non-sdk-analyzed = antijoin(left=analyzed, right=sdk-edge-files, left-on=["path"], right-on=["path"]);
+let owned = select l."path" as "path", r."workspace" as "workspace" from non-sdk-analyzed as l join "workspace-member" as r on l."package" = r."package";
+let declared = select l."type" as "type", l."name" as "name", l."file" as "file", l."span" as "span", r."workspace" as "workspace" from candidate as l join owned as r on l."file" = r."path";
+let declarations = group-count(from=declared, keys=["workspace", "name"], distinct="type", count="declared");
+let repeated = select * from declarations where declared > 1;
+let family-adapters-here = capture(from=declared, path="file", pattern="{*family}/adapters/{adapter}/src/{*rest}", captures=["family", "adapter", "rest"]);
+let family-adapters-clean = select type, workspace, name, concat(family, "::", adapter) as provider from family-adapters-here where not glob_any(family, "{src,**/src,**/src/**}");
+let family-split-adapters = capture(from=declared, path="file", pattern="{*family}/adapters/{adapter}/{sub}/src/{*rest}", captures=["family", "adapter", "sub", "rest"]);
+let family-split-clean = select type, workspace, name, concat(family, "::", adapter) as provider from family-split-adapters where not glob_any(family, "{src,**/src,**/src/**}") and not glob_any(sub, "{src,tests,benches}");
+let top-adapters-here = capture(from=declared, path="file", pattern="adapters/{adapter}/src/{*rest}", captures=["adapter", "rest"]);
+let top-adapters-clean = select type, workspace, name, concat("adapters::", adapter) as provider from top-adapters-here;
+let p12 = union(left=family-adapters-clean, right=family-split-clean);
+let provided = union(left=p12, right=top-adapters-clean);
+let unprovided = antijoin(left=declared, right=provided, left-on=["type"], right-on=["type"]);
+let per-provider = group-count(from=provided, keys=["workspace", "name", "provider"], distinct="type", count="within");
+let twice = select * from per-provider where within > 1;
+let twice-names = project(from=twice, columns=["workspace", "name"]);
+let outside = select l."workspace" as "workspace", l."name" as "name" from unprovided as l join repeated as r on l."name" = r."name" and l."workspace" = r."workspace";
+let outside-names = project(from=outside, columns=["workspace", "name"]);
+let flagged = union(left=twice-names, right=outside-names);
+let shared = select l."name" as "name", l."file" as "file", l."span" as "span" from declared as l join flagged as r on l."name" = r."name" and l."workspace" = r."workspace";
+emit shared subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "`{name}` is declared more than once in this project"
+help = "When the declarations are one concept, keep one in the project's values crate, delete the others and their conversions, and import the one kept. When they are different concepts, rename each after what it holds (`ViolationStanding` and `MeasureStanding` say more than two `Standing`s). `tm check --format json` lists every declaration of the name."
+
+[given]
+include = ['**']
+
+[[scenarios]]
+id = 'two-standings'
+scenario = "Asymptote's core at 5149cd075d: `Standing` declared for a measure and for a violation, two meanings behind one name."
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/core"]
+resolver = "3"
+'''
+given.files.'crates/core/Cargo.toml' = '''
+[package]
+name = "crates-core"
+version = "1.0.0"
+edition = "2024"
+'''
+given.files.'crates/core/src/lib.rs' = '''
+pub mod domain;
+'''
+given.files.'crates/core/src/domain.rs' = '''
+pub mod perf;
+pub mod violations;
+'''
+given.files.'crates/core/src/domain/perf.rs' = '''
+pub mod types;
+'''
+given.files.'crates/core/src/domain/violations.rs' = '''
+pub mod types;
+'''
+given.files.'crates/core/src/domain/perf/types.rs' = '''
+/// Whether a measure is within its budget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// Within the budget.
+    Within,
+    /// Over it.
+    Over,
+}
+'''
+given.files.'crates/core/src/domain/violations/types.rs' = '''
+/// Whether a violation is reported or suppressed in the source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// Reported.
+    Reported,
+    /// Suppressed with a reason.
+    Suppressed,
+}
+'''
+then.findings = [
+  { path = 'crates/core/src/domain/perf/types.rs', line = 3 },
+  { path = 'crates/core/src/domain/violations/types.rs', line = 3 },
+]
+
+[[scenarios]]
+id = 'relation-name-in-two-crates'
+scenario = "Ryo at 60a6d2f5a0: `RelationName` declared in crates/language/src/domain/relations/types.rs and in crates/values/src/domain/descriptions/types.rs, one concept in two crates of one project."
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/language", "crates/values"]
+resolver = "3"
+'''
+given.files.'crates/language/Cargo.toml' = '''
+[package]
+name = "crates-language"
+version = "1.0.0"
+edition = "2024"
+'''
+given.files.'crates/values/Cargo.toml' = '''
+[package]
+name = "crates-values"
+version = "1.0.0"
+edition = "2024"
+'''
+given.files.'crates/language/src/lib.rs' = '''
+pub mod domain;
+'''
+given.files.'crates/language/src/domain.rs' = '''
+pub mod relations;
+'''
+given.files.'crates/language/src/domain/relations.rs' = '''
+pub mod types;
+'''
+given.files.'crates/values/src/lib.rs' = '''
+pub mod domain;
+'''
+given.files.'crates/values/src/domain.rs' = '''
+pub mod descriptions;
+'''
+given.files.'crates/values/src/domain/descriptions.rs' = '''
+pub mod types;
+'''
+given.files.'crates/language/src/domain/relations/types.rs' = '''
+/// The name of a relation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelationName(pub Box<str>);
+'''
+given.files.'crates/values/src/domain/descriptions/types.rs' = '''
+/// The name of a relation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelationName(pub Box<str>);
+'''
+then.findings = [
+  { path = 'crates/language/src/domain/relations/types.rs', line = 3 },
+  { path = 'crates/values/src/domain/descriptions/types.rs', line = 3 },
+]
+
+[[scenarios]]
+id = 'column-declared-in-a-macro'
+scenario = "Ryo at c2da5dd666: `Column` is a struct in crates/language/src/domain/elements/types.rs and an enum written inside `macro_rules! catalog_types` in relations/types.rs; a macro body is tokens to the engine, read as `pub enum Name`. A metavariable name and a private type in a macro are not seen."
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/language"]
+resolver = "3"
+'''
+given.files.'crates/language/Cargo.toml' = '''
+[package]
+name = "crates-language"
+version = "1.0.0"
+edition = "2024"
+'''
+given.files.'crates/language/src/lib.rs' = '''
+pub mod domain;
+'''
+given.files.'crates/language/src/domain.rs' = '''
+pub mod elements;
+pub mod relations;
+'''
+given.files.'crates/language/src/domain/elements.rs' = '''
+pub mod types;
+'''
+given.files.'crates/language/src/domain/relations.rs' = '''
+pub mod types;
+'''
+given.files.'crates/language/src/domain/elements/types.rs' = '''
+/// The numbers of a column.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Column<T> {
+    /// The numbers.
+    pub values: Vec<T>,
+}
+'''
+given.files.'crates/language/src/domain/relations/types.rs' = '''
+macro_rules! catalog_types {
+    ($name:ident) => {
+        /// A column of one of the relations.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Column {
+            /// A node.
+            Node,
+        }
+
+        /// A type named by the caller.
+        pub struct $name(u32);
+
+        struct Hidden(u32);
+    };
+}
+'''
+then.findings = [
+  { path = 'crates/language/src/domain/elements/types.rs', line = 3 },
+  { path = 'crates/language/src/domain/relations/types.rs', line = 5 },
+]
+
+[[scenarios]]
+id = 'one-copy-in-values-imported-by-both'
+scenario = "The concept declared once in the values crate and imported by the language crate and the core; a private helper of the same name in two crates, a macro whose type names are metavariables, and per-verb edge types under two resources."
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/core", "crates/language", "crates/values"]
+resolver = "3"
+'''
+given.files.'crates/core/Cargo.toml' = '''
+[package]
+name = "crates-core"
+version = "1.0.0"
+edition = "2024"
+'''
+given.files.'crates/language/Cargo.toml' = '''
+[package]
+name = "crates-language"
+version = "1.0.0"
+edition = "2024"
+'''
+given.files.'crates/values/Cargo.toml' = '''
+[package]
+name = "crates-values"
+version = "1.0.0"
+edition = "2024"
+'''
+given.files.'crates/values/src/lib.rs' = '''
+pub mod domain;
+'''
+given.files.'crates/values/src/domain.rs' = '''
+pub mod descriptions;
+'''
+given.files.'crates/values/src/domain/descriptions.rs' = '''
+pub mod types;
+'''
+given.files.'crates/language/src/lib.rs' = '''
+pub mod domain;
+'''
+given.files.'crates/language/src/domain.rs' = '''
+pub mod relations;
+'''
+given.files.'crates/language/src/domain/relations.rs' = '''
+pub mod types;
+'''
+given.files.'crates/core/src/lib.rs' = '''
+pub mod domain;
+pub mod resources;
+'''
+given.files.'crates/core/src/domain.rs' = '''
+pub mod catalog;
+'''
+given.files.'crates/core/src/domain/catalog.rs' = '''
+pub mod types;
+'''
+given.files.'crates/core/src/resources.rs' = '''
+pub mod operator;
+pub mod relation;
+'''
+given.files.'crates/values/src/domain/descriptions/types.rs' = '''
+/// The name of a relation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelationName(pub Box<str>);
+
+/// A step of this module's own walk.
+struct Step(u32);
+
+/// The first step.
+#[must_use]
+pub fn first() -> u32 {
+    Step(0).0
+}
+'''
+given.files.'crates/language/src/domain/relations/types.rs' = '''
+use ryo_values::domain::descriptions::types::RelationName;
+
+/// A step of this module's own walk.
+struct Step(u32);
+
+/// The name of the relation the language reads.
+#[must_use]
+pub fn read() -> Option<RelationName> {
+    let _step = Step(1);
+    None
+}
+
+macro_rules! typed {
+    ($name:ident) => {
+        /// A type the caller names.
+        pub struct $name(u32);
+    };
+}
+'''
+given.files.'crates/core/src/domain/catalog/types.rs' = '''
+use ryo_values::domain::descriptions::types::RelationName;
+
+/// What the core answers of a relation.
+pub struct Answer {
+    /// Its name.
+    pub name: RelationName,
+}
+'''
+given.files.'crates/core/src/resources/operator.rs' = '''
+/// What `operator describe` reports.
+pub struct DescribeReport {
+    /// The text.
+    pub text: String,
+}
+'''
+given.files.'crates/core/src/resources/relation.rs' = '''
+/// What `relation describe` reports.
+pub struct DescribeReport {
+    /// The text.
+    pub text: String,
+}
+'''
+
+[[scenarios]]
+id = 'assignment-in-two-providers'
+scenario = "`Assignment` declared in `languages/adapters/go` and `languages/adapters/python`, one in each sibling adapter: sibling adapters never depend on each other, so each names its own words and nothing is reported."
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["languages/adapters/go", "languages/adapters/python"]
+resolver = "3"
+'''
+given.files.'languages/adapters/go/Cargo.toml' = '''
+[package]
+name = "languages-go"
+version = "1.0.0"
+edition = "2024"
+'''
+given.files.'languages/adapters/python/Cargo.toml' = '''
+[package]
+name = "languages-python"
+version = "1.0.0"
+edition = "2024"
+'''
+given.files.'languages/adapters/go/src/lib.rs' = '''
+pub mod domain;
+'''
+given.files.'languages/adapters/go/src/domain.rs' = '''
+pub mod definitions;
+'''
+given.files.'languages/adapters/go/src/domain/definitions.rs' = '''
+pub mod types;
+'''
+given.files.'languages/adapters/python/src/lib.rs' = '''
+pub mod domain;
+'''
+given.files.'languages/adapters/python/src/domain.rs' = '''
+pub mod names;
+'''
+given.files.'languages/adapters/python/src/domain/names.rs' = '''
+pub mod types;
+'''
+given.files.'languages/adapters/go/src/domain/definitions/types.rs' = '''
+/// What a Go assignment binds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Assignment(pub Box<str>);
+'''
+given.files.'languages/adapters/python/src/domain/names/types.rs' = '''
+/// What a Python assignment binds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Assignment(pub Box<str>);
+'''
+then.findings = []
+
+[[scenarios]]
+id = 'relation-name-in-a-provider-and-values'
+scenario = "`RelationName` declared in `languages/adapters/rust` and in `crates/values`: an adapter and a non-adapter crate, so the exemption does not apply."
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/values", "languages/adapters/rust"]
+resolver = "3"
+'''
+given.files.'crates/values/Cargo.toml' = '''
+[package]
+name = "crates-values"
+version = "1.0.0"
+edition = "2024"
+'''
+given.files.'languages/adapters/rust/Cargo.toml' = '''
+[package]
+name = "languages-rust"
+version = "1.0.0"
+edition = "2024"
+'''
+given.files.'languages/adapters/rust/src/lib.rs' = '''
+pub mod domain;
+'''
+given.files.'languages/adapters/rust/src/domain.rs' = '''
+pub mod relations;
+'''
+given.files.'languages/adapters/rust/src/domain/relations.rs' = '''
+pub mod types;
+'''
+given.files.'crates/values/src/lib.rs' = '''
+pub mod domain;
+'''
+given.files.'crates/values/src/domain.rs' = '''
+pub mod descriptions;
+'''
+given.files.'crates/values/src/domain/descriptions.rs' = '''
+pub mod types;
+'''
+given.files.'languages/adapters/rust/src/domain/relations/types.rs' = '''
+/// The name of a relation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelationName(pub Box<str>);
+'''
+given.files.'crates/values/src/domain/descriptions/types.rs' = '''
+/// The name of a relation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelationName(pub Box<str>);
+'''
+then.findings = [
+  { path = 'crates/values/src/domain/descriptions/types.rs', line = 3 },
+  { path = 'languages/adapters/rust/src/domain/relations/types.rs', line = 3 },
+]
+
+[[scenarios]]
+id = 'assignment-twice-in-one-provider'
+scenario = "`Assignment` declared twice inside `languages/adapters/go`, besides the one in `languages/adapters/python`: two in one adapter is reported."
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["languages/adapters/go", "languages/adapters/python"]
+resolver = "3"
+'''
+given.files.'languages/adapters/go/Cargo.toml' = '''
+[package]
+name = "languages-go"
+version = "1.0.0"
+edition = "2024"
+'''
+given.files.'languages/adapters/python/Cargo.toml' = '''
+[package]
+name = "languages-python"
+version = "1.0.0"
+edition = "2024"
+'''
+given.files.'languages/adapters/go/src/lib.rs' = '''
+pub mod domain;
+'''
+given.files.'languages/adapters/go/src/domain.rs' = '''
+pub mod definitions;
+pub mod names;
+'''
+given.files.'languages/adapters/go/src/domain/definitions.rs' = '''
+pub mod types;
+'''
+given.files.'languages/adapters/go/src/domain/names.rs' = '''
+pub mod types;
+'''
+given.files.'languages/adapters/python/src/lib.rs' = '''
+pub mod domain;
+'''
+given.files.'languages/adapters/python/src/domain.rs' = '''
+pub mod names;
+'''
+given.files.'languages/adapters/python/src/domain/names.rs' = '''
+pub mod types;
+'''
+given.files.'languages/adapters/go/src/domain/definitions/types.rs' = '''
+/// What a Go assignment binds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Assignment(pub Box<str>);
+'''
+given.files.'languages/adapters/go/src/domain/names/types.rs' = '''
+/// What a Go assignment names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Assignment(pub Box<str>);
+'''
+given.files.'languages/adapters/python/src/domain/names/types.rs' = '''
+/// What a Python assignment binds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Assignment(pub Box<str>);
+'''
+then.findings = [
+  { path = 'languages/adapters/go/src/domain/definitions/types.rs', line = 3 },
+  { path = 'languages/adapters/go/src/domain/names/types.rs', line = 3 },
+  { path = 'languages/adapters/python/src/domain/names/types.rs', line = 3 },
+]
+
+[[scenarios]]
+id = "independent-workspaces"
+scenario = "Two live Cargo workspaces retain separate package ownership, including members whose explicit workspace is outside their own directory. An unwired sibling source cannot declare an item in a target."
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["app", "store"]
+resolver = "3"
+'''
+given.files.'joined/Cargo.toml' = '''
+[workspace]
+members = ["../tables", "../symbols"]
+resolver = "3"
+'''
+given.files.'app/Cargo.toml' = '''
+[package]
+name = "app"
+version = "1.0.0"
+edition = "2024"
+'''
+given.files.'app/src/lib.rs' = '''
+pub mod records;
+'''
+given.files.'store/Cargo.toml' = '''
+[package]
+name = "store"
+version = "1.0.0"
+edition = "2024"
+'''
+given.files.'store/src/lib.rs' = '''
+pub mod records;
+'''
+given.files.'tables/Cargo.toml' = '''
+[package]
+name = "tables"
+version = "1.0.0"
+edition = "2024"
+workspace = "../joined"
+'''
+given.files.'tables/src/lib.rs' = '''
+pub mod records;
+'''
+given.files.'symbols/Cargo.toml' = '''
+[package]
+name = "symbols"
+version = "1.0.0"
+edition = "2024"
+workspace = "../joined"
+'''
+given.files.'symbols/src/lib.rs' = '''
+pub mod records;
+'''
+given.files.'app/src/orphan.rs' = '''
+pub struct PublicName;
+'''
+given.files.'app/src/records.rs' = '''
+pub struct LegacyApi;
+'''
+given.files.'store/src/records.rs' = '''
+pub struct PublicName;
+'''
+given.files.'symbols/src/records.rs' = '''
+pub struct PublicName;
+'''
+given.files.'tables/src/records.rs' = '''
+pub struct NewApi;
+'''
+then.findings = []
+
+[[scenarios]]
+id = "duplicates-within-each-workspace"
+scenario = "Both declarations in each workspace are reported when sibling packages use one visible name."
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["app", "store"]
+resolver = "3"
+'''
+given.files.'joined/Cargo.toml' = '''
+[workspace]
+members = ["../tables", "../symbols"]
+resolver = "3"
+'''
+given.files.'app/Cargo.toml' = '''
+[package]
+name = "app"
+version = "1.0.0"
+edition = "2024"
+'''
+given.files.'app/src/lib.rs' = '''
+pub mod records;
+'''
+given.files.'store/Cargo.toml' = '''
+[package]
+name = "store"
+version = "1.0.0"
+edition = "2024"
+'''
+given.files.'store/src/lib.rs' = '''
+pub mod records;
+'''
+given.files.'tables/Cargo.toml' = '''
+[package]
+name = "tables"
+version = "1.0.0"
+edition = "2024"
+workspace = "../joined"
+'''
+given.files.'tables/src/lib.rs' = '''
+pub mod records;
+'''
+given.files.'symbols/Cargo.toml' = '''
+[package]
+name = "symbols"
+version = "1.0.0"
+edition = "2024"
+workspace = "../joined"
+'''
+given.files.'symbols/src/lib.rs' = '''
+pub mod records;
+'''
+given.files.'app/src/orphan.rs' = '''
+pub struct PublicName;
+'''
+given.files.'app/src/records.rs' = '''
+pub struct LegacyDuplicate;
+'''
+given.files.'store/src/records.rs' = '''
+pub struct LegacyDuplicate;
+'''
+given.files.'symbols/src/records.rs' = '''
+pub struct JoinedDuplicate;
+'''
+given.files.'tables/src/records.rs' = '''
+pub struct JoinedDuplicate;
+'''
+then.findings = [
+  { path = 'app/src/records.rs', line = 1 },
+  { path = 'store/src/records.rs', line = 1 },
+  { path = 'symbols/src/records.rs', line = 1 },
+  { path = 'tables/src/records.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'two-adapter-providers-separate'
+scenario = "Two language adapters beneath `crates/languages/providers/adapters/{rust,python}` may each declare their own `SyntaxSource` without colliding."
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/languages/providers/adapters/rust", "crates/languages/providers/adapters/python"]
+resolver = "3"
+'''
+given.files.'crates/languages/providers/adapters/rust/Cargo.toml' = '''
+[package]
+name = "ryo-rust"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/languages/providers/adapters/rust/src/lib.rs' = '''
+pub(crate) struct SyntaxSource;
+'''
+given.files.'crates/languages/providers/adapters/python/Cargo.toml' = '''
+[package]
+name = "ryo-python"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/languages/providers/adapters/python/src/lib.rs' = '''
+pub(crate) struct SyntaxSource;
+'''
+then.findings = []
+
+[[scenarios]]
+id = 'independent-grammar-parsers-and-provider-adapters-separate'
+scenario = "Independent sibling parser adapter crates beneath `crates/languages/parsers/adapters/{go,python}` and provider adapters beneath `crates/languages/providers/adapters/go` may each declare their own `GrammarConfig` without colliding, while two declarations inside one parser adapter crate still fail."
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/languages/parsers/adapters/go", "crates/languages/parsers/adapters/python", "crates/languages/providers/adapters/go"]
+resolver = "3"
+'''
+given.files.'crates/languages/parsers/adapters/go/Cargo.toml' = '''
+[package]
+name = "demo-go-parser"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/languages/parsers/adapters/go/src/lib.rs' = '''
+pub mod a;
+pub mod b;
+pub struct GrammarConfig;
+'''
+given.files.'crates/languages/parsers/adapters/go/src/a.rs' = '''
+pub struct DuplicateWithinGrammar;
+'''
+given.files.'crates/languages/parsers/adapters/go/src/b.rs' = '''
+pub struct DuplicateWithinGrammar;
+'''
+given.files.'crates/languages/parsers/adapters/python/Cargo.toml' = '''
+[package]
+name = "demo-python-parser"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/languages/parsers/adapters/python/src/lib.rs' = '''
+pub struct GrammarConfig;
+'''
+given.files.'crates/languages/providers/adapters/go/Cargo.toml' = '''
+[package]
+name = "demo-go"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/languages/providers/adapters/go/src/lib.rs' = '''
+pub struct GrammarConfig;
+'''
+then.findings = [
+  { path = 'crates/languages/parsers/adapters/go/src/a.rs', line = 1 },
+  { path = 'crates/languages/parsers/adapters/go/src/b.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'non-sdk-public-and-internal-dirs-not-exempt'
+scenario = 'A non-SDK crate lacking the 2-zone src/public.rs + src/internal.rs structure is NOT exempt from one-type-per-name even if it names directories src/public/ or src/internal/.'
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/app"]
+resolver = "3"
+'''
+given.files.'crates/app/Cargo.toml' = '''
+[package]
+name = "demo-app"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/app/src/lib.rs' = '''
+pub mod public;
+pub mod other;
+'''
+given.files.'crates/app/src/public.rs' = '''
+pub mod types;
+'''
+given.files.'crates/app/src/public/types.rs' = '''
+pub struct Token(pub u8);
+'''
+given.files.'crates/app/src/other.rs' = '''
+pub mod types;
+'''
+given.files.'crates/app/src/other/types.rs' = '''
+pub struct Token(pub u16);
+'''
+then.findings = [
+  { path = 'crates/app/src/other/types.rs', line = 1 },
+  { path = 'crates/app/src/public/types.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'two-zone-sdk-crate-exempt-by-structure'
+scenario = 'A real 2-zone SDK crate (declaring Cargo.toml, api.txt, src/public.rs, and src/internal.rs) may mirror core domain types in src/public/** without colliding.'
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/core", "crates/sdk"]
+resolver = "3"
+'''
+given.files.'crates/core/Cargo.toml' = '''
+[package]
+name = "demo-core"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/core/src/lib.rs' = '''
+pub struct Report(pub u8);
+'''
+given.files.'crates/sdk/Cargo.toml' = '''
+[package]
+name = "demo-sdk"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/sdk/api.txt' = '''
+pub mod demo_sdk
+'''
+given.files.'crates/sdk/src/lib.rs' = '''
+mod public;
+mod internal;
+pub use public::query;
+'''
+given.files.'crates/sdk/src/public.rs' = '''
+pub mod query;
+'''
+given.files.'crates/sdk/src/public/query.rs' = '''
+pub mod types;
+'''
+given.files.'crates/sdk/src/public/query/types.rs' = '''
+pub struct Report(pub u8);
+'''
+given.files.'crates/sdk/src/internal.rs' = '''
+pub(crate) mod query;
+'''
+given.files.'crates/sdk/src/internal/query.rs' = '''
+pub(crate) struct Report(pub u8);
+'''
+then.findings = []
+
+[[scenarios]]
+id = 'two-zone-dirs-without-api-txt-not-exempt'
+scenario = 'A non-SDK crate that creates src/public.rs and src/internal.rs without an SDK api.txt listing does NOT receive the SDK exemption.'
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/core", "crates/fake_sdk"]
+resolver = "3"
+'''
+given.files.'crates/core/Cargo.toml' = '''
+[package]
+name = "demo-core"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/core/src/lib.rs' = '''
+pub struct Report(pub u8);
+'''
+given.files.'crates/fake_sdk/Cargo.toml' = '''
+[package]
+name = "demo-fake-sdk"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/fake_sdk/src/lib.rs' = '''
+mod public;
+mod internal;
+pub use public::query;
+'''
+given.files.'crates/fake_sdk/src/public.rs' = '''
+pub mod query;
+'''
+given.files.'crates/fake_sdk/src/public/query.rs' = '''
+pub mod types;
+'''
+given.files.'crates/fake_sdk/src/public/query/types.rs' = '''
+pub struct Report(pub u8);
+'''
+given.files.'crates/fake_sdk/src/internal.rs' = '''
+pub(crate) mod query;
+'''
+given.files.'crates/fake_sdk/src/internal/query.rs' = '''
+pub(crate) struct Report(pub u8);
+'''
+then.findings = [
+  { path = 'crates/core/src/lib.rs', line = 1 },
+  { path = 'crates/fake_sdk/src/internal/query.rs', line = 1 },
+  { path = 'crates/fake_sdk/src/public/query/types.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'nested-examples-internal-rs-does-not-grant-sdk-exemption'
+scenario = 'A crate with Cargo.toml, api.txt, and src/public.rs, whose only src/internal.rs lives nested under examples/src/internal.rs rather than in the same crate dir, does NOT receive the SDK exemption.'
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/core", "crates/fake_sdk"]
+resolver = "3"
+'''
+given.files.'crates/core/Cargo.toml' = '''
+[package]
+name = "demo-core"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/core/src/lib.rs' = '''
+pub struct Report(pub u8);
+'''
+given.files.'crates/fake_sdk/Cargo.toml' = '''
+[package]
+name = "demo-fake-sdk"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/fake_sdk/api.txt' = '''
+pub mod demo_fake_sdk
+'''
+given.files.'crates/fake_sdk/src/lib.rs' = '''
+mod public;
+pub use public::query;
+'''
+given.files.'crates/fake_sdk/src/public.rs' = '''
+pub mod query;
+'''
+given.files.'crates/fake_sdk/src/public/query.rs' = '''
+pub mod types;
+'''
+given.files.'crates/fake_sdk/src/public/query/types.rs' = '''
+pub struct Report(pub u8);
+'''
+given.files.'crates/fake_sdk/examples/demo.rs' = '''
+#[path = "src/internal.rs"]
+mod internal;
+fn main() {}
+'''
+given.files.'crates/fake_sdk/examples/src/internal.rs' = '''
+pub(crate) struct Helper(pub u8);
+'''
+then.findings = [
+  { path = 'crates/core/src/lib.rs', line = 1 },
+  { path = 'crates/fake_sdk/src/public/query/types.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'sdk-domain-dir-and-non-adapter-languages-dir-not-exempt'
+scenario = 'A 2-zone SDK crate is only exempt under src/public/** and src/internal/** (not src/domain/**), and sibling crates under a non-`adapters/` languages/ directory are not exempt.'
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/core", "crates/sdk", "languages/go", "languages/python"]
+resolver = "3"
+'''
+given.files.'crates/core/Cargo.toml' = '''
+[package]
+name = "demo-core"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/core/src/lib.rs' = '''
+pub struct Shared(pub u8);
+'''
+given.files.'crates/sdk/Cargo.toml' = '''
+[package]
+name = "demo-sdk"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/sdk/api.txt' = '''
+pub mod demo_sdk
+'''
+given.files.'crates/sdk/src/lib.rs' = '''
+mod public;
+mod internal;
+pub mod domain;
+'''
+given.files.'crates/sdk/src/public.rs' = '''
+'''
+given.files.'crates/sdk/src/internal.rs' = '''
+'''
+given.files.'crates/sdk/src/domain.rs' = '''
+pub mod extra;
+'''
+given.files.'crates/sdk/src/domain/extra.rs' = '''
+pub struct Shared(pub u16);
+'''
+given.files.'languages/go/Cargo.toml' = '''
+[package]
+name = "demo-go"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'languages/go/src/lib.rs' = '''
+pub struct LegacyName;
+'''
+given.files.'languages/python/Cargo.toml' = '''
+[package]
+name = "demo-python"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'languages/python/src/lib.rs' = '''
+pub struct LegacyName;
+'''
+then.findings = [
+  { path = 'crates/core/src/lib.rs', line = 1 },
+  { path = 'crates/sdk/src/domain/extra.rs', line = 1 },
+  { path = 'languages/go/src/lib.rs', line = 1 },
+  { path = 'languages/python/src/lib.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'split-subcrates-under-one-adapter-cannot-duplicate'
+scenario = 'Two sibling sub-crates beneath different adapters (`adapters/alpha/core` and `adapters/beta/core`) may share a name, while two non-SDK sub-crates beneath the same adapter (`adapters/alpha/core` and `adapters/alpha/extra`) cannot duplicate a visible type name.'
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/ext/adapters/alpha/core", "crates/ext/adapters/alpha/extra", "crates/ext/adapters/beta/core"]
+resolver = "3"
+'''
+given.files.'crates/ext/adapters/alpha/core/Cargo.toml' = '''
+[package]
+name = "demo-alpha-core"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/ext/adapters/alpha/core/src/lib.rs' = '''
+pub struct AdapterToken;
+pub struct SharedWithinAdapter;
+'''
+given.files.'crates/ext/adapters/alpha/extra/Cargo.toml' = '''
+[package]
+name = "demo-alpha-extra"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/ext/adapters/alpha/extra/src/lib.rs' = '''
+pub struct SharedWithinAdapter;
+'''
+given.files.'crates/ext/adapters/beta/core/Cargo.toml' = '''
+[package]
+name = "demo-beta-core"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/ext/adapters/beta/core/src/lib.rs' = '''
+pub struct AdapterToken;
+'''
+then.findings = [
+  { path = 'crates/ext/adapters/alpha/core/src/lib.rs', line = 2 },
+  { path = 'crates/ext/adapters/alpha/extra/src/lib.rs', line = 1 },
+]

@@ -1,9 +1,0 @@
-match n: "fn" {
-    "param-list": "param-list" { count(params: param | "self-param") > 7 },
-    not exists has abi { not exists has t: token string where t.matches = "Rust" },
-    not exists ancestor "extern-item-list",
-    not exists nearest impl | trait | "extern-block" { has token "for-kw" | "extern-kw" },
-    last has end: "param-list" | "ret-type" | "where-clause",
-    first has head: element visibility | "const-kw" | "async-kw" | "unsafe-kw" | abi | "fn-kw"
-};
-emit span(head,end) suppress attributes("clippy::too_many_arguments,clippy::complexity,clippy::all");

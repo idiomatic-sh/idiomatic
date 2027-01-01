@@ -20,7 +20,7 @@ use crate::direct_match::concepts::vm_ir::schema::{
     CapturePattern, CompiledFactConst, CompiledFactTest, CompiledNeedle, CompiledRegex, LineExact,
     OpSpellingFilter, RequiredNeedle, SlotTarget,
 };
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SemanticEdge};
 use ryo_language::{Count, FieldCode, Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{CaptureMode, Comparison, EdgePath, MatchElement, Navigation};
@@ -349,7 +349,7 @@ pub(super) fn extract_fact_atoms(
     atoms: &mut Vec<DagAtom>,
 ) -> CompiledShape {
     let raw = mem::take(&mut shape.fact_tests).into_vec();
-    let mut empty_word_facts: FxHashSet<Count> = FxHashSet::default();
+    let mut empty_word_facts: FxHashSet<Count> = FxHashSet::with_hasher(FxBuildHasher);
     for (idx, word) in raw.iter().enumerate().flat_map(|(idx, ft)| {
         let slice: &[Box<[u8]>] = match &ft.expected {
             CompiledFactConst::ByteSet(set) => set.as_ref(),
@@ -528,7 +528,7 @@ pub(super) fn extract_root_filter_hints(
     let cap = shape.edges.len();
     let mut multi_fields: Vec<FieldCode> = Vec::with_capacity(cap);
     let mut through_fields: Vec<ThroughFieldEntry> = Vec::with_capacity(cap);
-    let mut seen_fields: FxHashSet<FieldCode> = FxHashSet::default();
+    let mut seen_fields: FxHashSet<FieldCode> = FxHashSet::with_hasher(FxBuildHasher);
     for edge in &shape.edges {
         if let Navigation::Field(field) = edge.navigation
             && seen_fields.insert(field)

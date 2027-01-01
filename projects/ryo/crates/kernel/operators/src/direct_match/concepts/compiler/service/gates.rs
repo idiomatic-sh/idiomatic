@@ -13,14 +13,14 @@ use crate::direct_match::concepts::compiler_shape::types::{
     WordSlice,
 };
 use crate::direct_match::concepts::program_ir::schema::{
-    CompiledEdge, CompiledShape, MaxByteOffset,
+    CompiledEdge, CompiledShape, MaxByteOffset, SkipDescendMask,
 };
 use crate::direct_match::concepts::vm_ir::schema::{
     CapturePattern, CompiledRegex, DESCEND_BITS_EMPTY, DescendBits, RequiredNeedle,
 };
 use crate::direct_match::concepts::vm_trie::schema::TrieSpanBound;
 use crate::direct_match::schema::CompiledCondition;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Count, Flag, GrammarClosure, KindBits, Offset};
 use ryo_plan::pattern_plan::types::{
@@ -312,7 +312,7 @@ pub(super) fn extract_max_end(root: &CompiledShape, conds: &[CompiledCondition])
 fn build_grammar_reach_index(grammar: &[GrammarClosure]) -> GrammarReachIndex {
     let mut index = GrammarReachIndex {
         defined_roots: DESCEND_BITS_EMPTY,
-        can_reach: FxHashMap::default(),
+        can_reach: FxHashMap::with_hasher(FxBuildHasher),
         has_grammar: if grammar.is_empty() {
             Flag::Lowered
         } else {
@@ -508,7 +508,12 @@ pub(super) fn build_descent(
             && edge.target.element == MatchElement::Node
             && !edge.target.kinds.is_empty()
         {
-            edge.skip_descend_mask = compute_skip_mask(&index, &edge.target.kinds);
+            let mask = compute_skip_mask(&index, &edge.target.kinds);
+            edge.skip_descend_mask = if mask == KindMask::EMPTY {
+                SkipDescendMask::Empty
+            } else {
+                SkipDescendMask::Mask(Box::new(mask))
+            };
         }
         if !edge.target.edges.is_empty() {
             stack.push(&mut edge.target.edges);

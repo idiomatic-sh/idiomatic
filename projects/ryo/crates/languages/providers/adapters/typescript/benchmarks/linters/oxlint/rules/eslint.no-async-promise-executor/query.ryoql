@@ -1,3 +1,0 @@
-step cast = "ts-as-expression".expression;
-match "new-expression" { callee: through(cast)* c: identifier where c.text = "Promise", arguments: through(cast)* f: "arrow-function-expression" | "function-expression" { has n: token "identifier-token" | keyword where n.text = "async" } where f.op = "ts-async-keyword", first arguments: arg: _ } where arg.start <= f.start and arg.end >= f.end;
-emit n suppress comments("no-async-promise-executor") from "typescript/oxlint/eslint-directives";

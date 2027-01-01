@@ -1,2 +1,0 @@
-match expr { value: n: "named-expr" };
-emit n suppress comments("PLW0131") from "python/ruff/noqa-directives";

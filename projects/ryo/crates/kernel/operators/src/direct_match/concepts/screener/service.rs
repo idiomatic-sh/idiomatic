@@ -12,7 +12,7 @@ use super::types::ByteProfileSnapshot;
 use super::types::{
     ActiveScreenView, AsciiByteMask, ControlByteMask, ExcludePlan, FileByteProfile, HighByteMask,
     LexicalRootPlan, LineLen, NonAsciiState, ProgramCacheId, RawBitMask, RuleHitSpan,
-    ScreenByteOffset, ScreenRuleCount, ScreenWorkerScratch, ScreenerScratch, TablePrepareCtx,
+    ScreenByteOffset, ScreenRuleCount, ScreenScratch, ScreenWorkerScratch, TablePrepareCtx,
     TokenRootPlan, WordIndex,
 };
 use crate::direct_match::concepts::evaluator::interface::EvaluatorServicePort;
@@ -112,6 +112,7 @@ impl ScreenWorkerScratch {
             needs_tokens: Flag::Lowered,
             needs_cfg: Flag::Lowered,
             file_needs_ancestors: Flag::Lowered,
+            file_guards_matched: Flag::Lowered,
             active_token_roots: Vec::new(),
             active_flat_token_roots: Vec::new(),
             active_tok_spans: Vec::new(),
@@ -190,14 +191,14 @@ pub(super) fn scan_byte_profile_for_test(
 /// Inspect how many bytes `FileByteProfile` scanned during the most recent `screen_file` call (unit tests only).
 #[cfg(test)]
 pub(super) const fn byte_profile_scanned_up_to_for_test(
-    scratch: &ScreenerScratch,
+    scratch: &ScreenScratch,
 ) -> ScreenByteOffset {
     scratch.0.byte_profile.scanned_up_to
 }
 
 /// Inspect the cached `BaseAdmitState::program_id` stored in worker scratch (unit tests only).
 #[cfg(test)]
-pub(super) const fn cached_tables_program_for_test(scratch: &ScreenerScratch) -> ProgramCacheId {
+pub(super) const fn cached_tables_program_for_test(scratch: &ScreenScratch) -> ProgramCacheId {
     scratch.0.cached_tables_program
 }
 
@@ -227,13 +228,13 @@ impl<E: EvaluatorServicePort, I: Instruments> ScreenerServicePort for ScreenerSe
     where
         Self: 'a;
 
-    fn new_scratch(&self) -> ScreenerScratch {
-        ScreenerScratch(ScreenWorkerScratch::empty())
+    fn new_scratch(&self) -> ScreenScratch {
+        ScreenScratch(ScreenWorkerScratch::empty())
     }
 
     fn screen_file(
         &self,
-        scratch: &mut ScreenerScratch,
+        scratch: &mut ScreenScratch,
         program: &DirectProgram,
         file: FileContext<'_>,
         src: SourceBytes<'_>,
@@ -243,6 +244,7 @@ impl<E: EvaluatorServicePort, I: Instruments> ScreenerServicePort for ScreenerSe
             .measure(ScreenPoint::FileGuards.into(), || {
                 self.run_file_guards(&mut scratch.0, program, file)
             });
+        scratch.0.file_guards_matched = any_guarded;
         if any_guarded == Flag::Lowered {
             scratch.0.clear_screen_state(program);
             return Flag::Lowered;
@@ -261,7 +263,7 @@ impl<E: EvaluatorServicePort, I: Instruments> ScreenerServicePort for ScreenerSe
     }
 
     #[inline]
-    fn file_flags(&self, scratch: &ScreenerScratch) -> FileScreenFlags {
+    fn file_flags(&self, scratch: &ScreenScratch) -> FileScreenFlags {
         FileScreenFlags {
             file_descend: scratch.0.file_descend,
             descend_unknown: scratch.0.descend_unknown,
@@ -269,11 +271,12 @@ impl<E: EvaluatorServicePort, I: Instruments> ScreenerServicePort for ScreenerSe
             needs_tokens: scratch.0.needs_tokens,
             needs_cfg: scratch.0.needs_cfg,
             file_needs_ancestors: scratch.0.file_needs_ancestors,
+            file_guards_matched: scratch.0.file_guards_matched,
         }
     }
 
     #[inline]
-    fn active_view<'a>(&self, scratch: &'a ScreenerScratch) -> ActiveScreenView<'a> {
+    fn active_view<'a>(&self, scratch: &'a ScreenScratch) -> ActiveScreenView<'a> {
         ActiveScreenView {
             admitted: &scratch.0.admitted,
             admitted_bits: &scratch.0.admitted_bits,
@@ -295,7 +298,7 @@ impl<E: EvaluatorServicePort, I: Instruments> ScreenerServicePort for ScreenerSe
 
     fn mark_hit_rules(
         &self,
-        scratch: &mut ScreenerScratch,
+        scratch: &mut ScreenScratch,
         program: &DirectProgram,
         hits: &[DirectHit],
     ) -> Flag {
@@ -322,7 +325,7 @@ impl<E: EvaluatorServicePort, I: Instruments> ScreenerServicePort for ScreenerSe
 
     fn mark_hit_rules_with_spans(
         &self,
-        scratch: &mut ScreenerScratch,
+        scratch: &mut ScreenScratch,
         program: &DirectProgram,
         hits: &[DirectHit],
     ) -> Flag {
@@ -373,7 +376,7 @@ pub(super) struct ScreenerTableReader<'a, Owner, T> {
     /// Immutable borrow of the owning screener service.
     owner: &'a Owner,
     /// Reusable per-worker screening scratch buffers.
-    scratch: &'a mut ScreenerScratch,
+    scratch: &'a mut ScreenScratch,
     /// Borrow of the live native syntax tree.
     tree: &'a T,
 }
@@ -381,7 +384,7 @@ pub(super) struct ScreenerTableReader<'a, Owner, T> {
 impl<'a, Owner, T> ScreenerTableReader<'a, Owner, T> {
     /// Bind a screener service, worker scratch, and syntax tree for one file walk.
     #[inline]
-    pub(super) fn with(owner: &'a Owner, scratch: &'a mut ScreenerScratch, tree: &'a T) -> Self {
+    pub(super) fn with(owner: &'a Owner, scratch: &'a mut ScreenScratch, tree: &'a T) -> Self {
         Self {
             owner,
             scratch,
@@ -390,11 +393,11 @@ impl<'a, Owner, T> ScreenerTableReader<'a, Owner, T> {
     }
 }
 
-impl<'a, Owner, T> From<(&'a Owner, &'a mut ScreenerScratch, &'a T)>
+impl<'a, Owner, T> From<(&'a Owner, &'a mut ScreenScratch, &'a T)>
     for ScreenerTableReader<'a, Owner, T>
 {
     #[inline]
-    fn from((owner, scratch, tree): (&'a Owner, &'a mut ScreenerScratch, &'a T)) -> Self {
+    fn from((owner, scratch, tree): (&'a Owner, &'a mut ScreenScratch, &'a T)) -> Self {
         Self::with(owner, scratch, tree)
     }
 }
@@ -441,7 +444,7 @@ pub(super) struct ScreenerLexicalReader<'a, Owner, L> {
     /// Immutable borrow of the owning screener service.
     owner: &'a Owner,
     /// Reusable per-worker screening scratch buffers.
-    scratch: &'a mut ScreenerScratch,
+    scratch: &'a mut ScreenScratch,
     /// Borrow of the lexical-only file token stream.
     lexical: &'a L,
 }
@@ -449,7 +452,7 @@ pub(super) struct ScreenerLexicalReader<'a, Owner, L> {
 impl<'a, Owner, L> ScreenerLexicalReader<'a, Owner, L> {
     /// Bind a screener service, worker scratch, and lexical file for one rejected-file pass.
     #[inline]
-    pub(super) fn with(owner: &'a Owner, scratch: &'a mut ScreenerScratch, lexical: &'a L) -> Self {
+    pub(super) fn with(owner: &'a Owner, scratch: &'a mut ScreenScratch, lexical: &'a L) -> Self {
         Self {
             owner,
             scratch,
@@ -458,11 +461,11 @@ impl<'a, Owner, L> ScreenerLexicalReader<'a, Owner, L> {
     }
 }
 
-impl<'a, Owner, L> From<(&'a Owner, &'a mut ScreenerScratch, &'a L)>
+impl<'a, Owner, L> From<(&'a Owner, &'a mut ScreenScratch, &'a L)>
     for ScreenerLexicalReader<'a, Owner, L>
 {
     #[inline]
-    fn from((owner, scratch, lexical): (&'a Owner, &'a mut ScreenerScratch, &'a L)) -> Self {
+    fn from((owner, scratch, lexical): (&'a Owner, &'a mut ScreenScratch, &'a L)) -> Self {
         Self::with(owner, scratch, lexical)
     }
 }

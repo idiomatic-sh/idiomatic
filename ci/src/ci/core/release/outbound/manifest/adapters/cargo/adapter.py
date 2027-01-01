@@ -12,7 +12,7 @@ from ci.kernel.products.domain.types import STANDALONE_CRATES, manifest_director
 
 # A command line ships its tested binary. An SDK ships its workspace libraries.
 SHIPPED = "cli/tests/smoke.rs"
-SDK = "crates/edges/sdk/Cargo.toml"
+SDK = "crates/sdk/Cargo.toml"
 SHIPPED_PATHS = (SHIPPED, SDK)
 PLATFORMS = "distribution/npm/platforms"
 

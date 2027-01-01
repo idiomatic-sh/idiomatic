@@ -13,8 +13,9 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingAccess, RawComment};
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{ByteSpan, Flag, Offset, PointName};
-use ryo_parser::{FlatNode, NodeIndex};
-use ryo_parser_go::{GoField, GoLexToken, GoNodeKind, GoOperator, GoParserStorage};
+use ryo_parser::tree::schema::NodeIndex;
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_go::{Field, LexToken, NodeKind, Operator, Storage};
 use std::borrow::Cow;
 
 /// Disjoint measurement points owned by the pure-Rust Go adapter.
@@ -62,7 +63,7 @@ impl From<TsGoPoint> for PointName {
     }
 }
 
-/// Opaque 4-byte `SyntaxTreeServicePort::Node` handle indexing into `&[FlatNode<GoNodeKind, GoField>]`.
+/// Opaque 4-byte `SyntaxTreeServicePort::Node` handle indexing into `&[FlatNode<NodeKind, Field>]`.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct GoNode(pub(crate) u32);
@@ -120,7 +121,7 @@ pub(crate) struct GoExtraDecl {
 /// Reusable worker-local Go parser storage, binding tables, and raw comment scratch retained across files.
 pub(crate) struct TsGoStorage {
     /// Reusable standalone `ryo_parser_go` scratch storage (16-byte flat nodes, parents, operators, tokens).
-    pub(crate) parser: GoParserStorage,
+    pub(crate) parser: Storage,
     /// Reusable bounded Go lexical binding tables populated lazily on demand.
     pub(crate) bindings: GoBindingsBuf,
     /// Reusable bounded raw comments buffer populated lazily on demand.
@@ -201,7 +202,7 @@ pub(super) struct GoIntMagnitude(pub u128);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct NumericBase(pub i64);
 
-/// Outcome of looking up one direct child node inside `&[FlatNode<GoNodeKind, GoField>]`.
+/// Outcome of looking up one direct child node inside `&[FlatNode<NodeKind, Field>]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum NodeSlot {
     /// Matching child node found at preorder index.
@@ -210,7 +211,7 @@ pub(super) enum NodeSlot {
     Absent,
 }
 
-/// Precomputed dispatch action for one Go `GoNodeKind` during the binding walk.
+/// Precomputed dispatch action for one Go `NodeKind` during the binding walk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum BindingNodeAction {
     /// Node carries no lexical bindings or references and can be skipped completely.
@@ -256,15 +257,15 @@ pub(super) enum BindingNodeAction {
 /// Per-file parse outputs passed to `SyntaxTreeViewServicePort::view`.
 pub(super) struct TsGoViewSpec<'ast> {
     /// Borrowed 16-byte flat preorder AST nodes for this file (guaranteed non-empty and validated).
-    pub nodes: &'ast [FlatNode<GoNodeKind, GoField>],
+    pub nodes: &'ast [FlatNode<NodeKind, Field>],
     /// Validated root `SourceFile` node at index `0`.
-    pub root_node: FlatNode<GoNodeKind, GoField>,
+    pub root_node: FlatNode<NodeKind, Field>,
     /// Borrowed 1-to-1 preorder parent indices aligned with `nodes`.
     pub parents: &'ast [NodeIndex],
     /// Borrowed 1-to-1 preorder operator tags aligned with `nodes`.
-    pub operators: &'ast [GoOperator],
+    pub operators: &'ast [Operator],
     /// Borrowed pre-lexed Go tokens for this file.
-    pub tokens: &'ast [GoLexToken],
+    pub tokens: &'ast [LexToken],
     /// Exact lexical token-kind bitset accumulated during lexing.
     pub token_kinds: KindMask,
     /// Borrowed full UTF-8 Go source text.
@@ -278,15 +279,15 @@ pub(super) struct TsGoViewSpec<'ast> {
 /// Inputs bundled to construct a borrowed `TsGoTreeService`.
 pub(super) struct TsGoTreeInput<'ast, I> {
     /// Borrowed 16-byte flat preorder AST nodes for this file (guaranteed non-empty and validated).
-    pub nodes: &'ast [FlatNode<GoNodeKind, GoField>],
+    pub nodes: &'ast [FlatNode<NodeKind, Field>],
     /// Validated root `SourceFile` node at index `0`.
-    pub root_node: FlatNode<GoNodeKind, GoField>,
+    pub root_node: FlatNode<NodeKind, Field>,
     /// Borrowed 1-to-1 preorder parent indices aligned with `nodes`.
     pub parents: &'ast [NodeIndex],
     /// Borrowed 1-to-1 preorder operator tags aligned with `nodes`.
-    pub operators: &'ast [GoOperator],
+    pub operators: &'ast [Operator],
     /// Borrowed pre-lexed Go tokens for this file.
-    pub tokens: &'ast [GoLexToken],
+    pub tokens: &'ast [LexToken],
     /// Exact lexical token-kind bitset accumulated during lexing.
     pub token_kinds: KindMask,
     /// Borrowed full UTF-8 Go source text.
@@ -331,11 +332,11 @@ pub(super) enum QualifiedTarget<'s, 'a> {
 #[derive(Clone, Copy)]
 pub(super) struct QualifiedQuery<'a> {
     /// Flat preorder AST nodes for the file.
-    pub nodes: &'a [FlatNode<GoNodeKind, GoField>],
+    pub nodes: &'a [FlatNode<NodeKind, Field>],
     /// 1-to-1 preorder parent indices aligned with `nodes`.
     pub parents: &'a [NodeIndex],
     /// 1-to-1 preorder operator tags aligned with `nodes`.
-    pub operators: &'a [GoOperator],
+    pub operators: &'a [Operator],
     /// Queried `selector_expression` or `qualified_type` node handle.
     pub node: GoNode,
     /// Local package identifier slice.

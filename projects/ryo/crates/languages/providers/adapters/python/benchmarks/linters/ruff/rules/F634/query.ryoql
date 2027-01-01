@@ -1,5 +1,0 @@
-match if { test: t: tuple { elts: _ } };
-emit t suppress comments("F634") from "python/ruff/noqa-directives";
-
-match t: tuple { elts: _, parent element "elif-else-clause" };
-emit t suppress comments("F634") from "python/ruff/noqa-directives";

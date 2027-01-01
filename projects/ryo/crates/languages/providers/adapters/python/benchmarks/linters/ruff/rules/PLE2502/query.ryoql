@@ -1,2 +1,0 @@
-match l: line where l.text matches "[\x{202A}\x{202B}\x{202C}\x{202D}\x{202E}\x{2066}\x{2067}\x{2068}\x{2069}\x{200F}\x{061C}]";
-emit through_line(l, l) suppress comments("PLE2502") from "python/ruff/noqa-directives";

@@ -4,7 +4,7 @@ use super::concepts::symbol_table::types::SymbolText;
 use super::types::{ByteSlice, FixedNames, FixedWord, InvalidSequences, SourcePath, ValidatedSpan};
 use crate::connection::interface::ConnectionServicePort;
 use instrumentation::Off;
-use ryo_table::table::types::{ByteSpan, NameText, Offset};
+use ryo_relations::table::types::{ByteSpan, NameText, Offset};
 
 #[test]
 fn fixed_word_and_source_path_round_trip() {

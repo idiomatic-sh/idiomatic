@@ -49,7 +49,7 @@ pub struct TokenRootAnchor<Node> {
 
 /// Reusable lifetime-free per-worker matcher scratch owned outside stateless `MatcherServicePort`.
 #[derive(Debug)]
-pub struct MatcherScratch(pub(super) MatcherWorkerScratch);
+pub struct MatchScratch(pub(super) MatcherWorkerScratch);
 
 /// Incremental per-kind ancestor count stored in `NodeStep::base_anc_counts`.
 #[repr(transparent)]

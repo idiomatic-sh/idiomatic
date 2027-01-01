@@ -1,5 +1,0 @@
-match s: starred {
-    parent element "call-arguments",
-    after keyword
-};
-emit s suppress comments("B026", "RUF004") from "python/ruff/noqa-directives";

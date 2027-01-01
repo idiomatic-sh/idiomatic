@@ -1,3 +1,0 @@
-match op: token neq
-    where first_in_file(op.text) != op.text;
-emit op suppress comments("CV01") from "sql/sqlfluff/sqlfluff-directives";

@@ -11,8 +11,8 @@ use ryo_language::walk::concepts::lexical_scope::schema::{
 };
 use ryo_language::walk::concepts::syntax_stream::schema::BindingAccess;
 use ryo_language::{ByteSpan, NameText, Offset};
-use ryo_parser::FlatNode;
-use ryo_parser_haskell::{HaskellField, HaskellNodeKind};
+use ryo_parser::tree::types::FlatNode;
+use ryo_parser_haskell::{Field, NodeKind};
 
 /// Single value namespace for Haskell lexical bindings.
 pub(in super::super) const HS_NAMESPACE: NamespaceId = NamespaceId(0);
@@ -52,7 +52,7 @@ enum HsWork {
 /// Pure-data Haskell walker collecting ordered `ScopeAction`s for `LexicalScopeServicePort`.
 struct Builder<'ast> {
     /// Validated flat preorder nodes.
-    nodes: &'ast [FlatNode<HaskellNodeKind, HaskellField>],
+    nodes: &'ast [FlatNode<NodeKind, Field>],
     /// Source text.
     source: SourceText<'ast>,
     /// Prelude export names for builtin classification.
@@ -69,7 +69,7 @@ struct Builder<'ast> {
 
 /// Collect ordered Haskell lexical scope and binding actions over validated `nodes`.
 pub(in super::super) fn collect_binding_actions<'ast>(
-    nodes: &'ast [FlatNode<HaskellNodeKind, HaskellField>],
+    nodes: &'ast [FlatNode<NodeKind, Field>],
     source: SourceText<'ast>,
 ) -> Vec<ScopeAction<'ast>> {
     let root = HsNode(0_u32);
@@ -89,19 +89,19 @@ pub(in super::super) fn collect_binding_actions<'ast>(
         match work {
             HsWork::Visit(node) => {
                 let kind = schemas::require_node(builder.nodes, node).kind();
-                if kind == HaskellNodeKind::Function {
+                if kind == NodeKind::Function {
                     builder.step_function(node);
-                } else if kind == HaskellNodeKind::Lambda {
+                } else if kind == NodeKind::Lambda {
                     builder.step_lambda(node);
-                } else if kind == HaskellNodeKind::Alternative {
+                } else if kind == NodeKind::Alternative {
                     builder.step_alternative(node);
-                } else if kind == HaskellNodeKind::LetIn {
+                } else if kind == NodeKind::LetIn {
                     builder.step_let_in(node);
-                } else if matches!(kind, HaskellNodeKind::Do | HaskellNodeKind::Rec) {
+                } else if matches!(kind, NodeKind::Do | NodeKind::Rec) {
                     builder.step_do(node);
-                } else if kind == HaskellNodeKind::ListComprehension {
+                } else if kind == NodeKind::ListComprehension {
                     builder.step_comprehension(node);
-                } else if kind == HaskellNodeKind::Bind {
+                } else if kind == NodeKind::Bind {
                     builder.step_bind(node);
                 } else {
                     builder.step_visit_other(node);
@@ -123,7 +123,7 @@ pub(in super::super) fn collect_binding_actions<'ast>(
 
 /// Append canonical AST ancestors of `target` in root-to-parent order into `ancestors`.
 pub(in super::super) fn push_ancestors(
-    nodes: &[FlatNode<HaskellNodeKind, HaskellField>],
+    nodes: &[FlatNode<NodeKind, Field>],
     target: HsNode,
     ancestors: &mut Vec<HsNode>,
 ) {
@@ -214,10 +214,7 @@ impl Builder<'_> {
             let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(idx)) else {
                 break;
             };
-            if matches!(
-                cflat.kind(),
-                HaskellNodeKind::Function | HaskellNodeKind::Bind
-            ) {
+            if matches!(cflat.kind(), NodeKind::Function | NodeKind::Bind) {
                 self.stack.push(HsWork::HoistDecl(HsNode(idx)));
             }
             idx = u32::from(cflat.subtree_end());
@@ -307,7 +304,7 @@ impl<'ast> Builder<'ast> {
         category: BindingCategory,
     ) {
         let flat = schemas::require_node(self.nodes, node);
-        if flat.kind() == HaskellNodeKind::Variable {
+        if flat.kind() == NodeKind::Variable {
             let name = schemas::flat_text(flat, self.source);
             if !name.0.is_empty() {
                 let span = schemas::flat_span(flat);
@@ -319,9 +316,9 @@ impl<'ast> Builder<'ast> {
             }
             return;
         }
-        if flat.kind() == HaskellNodeKind::ViewPattern {
+        if flat.kind() == NodeKind::ViewPattern {
             if let NodeSlot::Present(inner_pat) =
-                schemas::child_by_field(self.nodes, node, HaskellField::Pattern)
+                schemas::child_by_field(self.nodes, node, Field::Pattern)
             {
                 self.stack.push(HsWork::DeclarePattern {
                     node: inner_pat,
@@ -330,7 +327,7 @@ impl<'ast> Builder<'ast> {
                 });
             }
             if let NodeSlot::Present(expr) =
-                schemas::child_by_field(self.nodes, node, HaskellField::Expression)
+                schemas::child_by_field(self.nodes, node, Field::Expression)
             {
                 self.stack.push(HsWork::Visit(expr));
             }
@@ -342,9 +339,9 @@ impl<'ast> Builder<'ast> {
     /// Hoist one `Function` or `Bind` declaration inside a `Declarations` or `LocalBinds` block.
     fn step_hoist_decl(&mut self, decl: HsNode) {
         let flat = schemas::require_node(self.nodes, decl);
-        if flat.kind() == HaskellNodeKind::Function {
+        if flat.kind() == NodeKind::Function {
             if let NodeSlot::Present(name_node) =
-                schemas::child_by_field(self.nodes, decl, HaskellField::Name)
+                schemas::child_by_field(self.nodes, decl, Field::Name)
             {
                 let name = schemas::node_text(self.nodes, name_node, self.source);
                 if !name.0.is_empty() {
@@ -352,9 +349,9 @@ impl<'ast> Builder<'ast> {
                     self.declare_sym(name, span, decl, BindingCategory::Function);
                 }
             }
-        } else if flat.kind() == HaskellNodeKind::Bind {
+        } else if flat.kind() == NodeKind::Bind {
             if let NodeSlot::Present(name_node) =
-                schemas::child_by_field(self.nodes, decl, HaskellField::Name)
+                schemas::child_by_field(self.nodes, decl, Field::Name)
             {
                 let name = schemas::node_text(self.nodes, name_node, self.source);
                 if !name.0.is_empty() {
@@ -362,7 +359,7 @@ impl<'ast> Builder<'ast> {
                     self.declare_sym(name, span, decl, BindingCategory::Variable);
                 }
             } else if let NodeSlot::Present(pat_node) =
-                schemas::child_by_field(self.nodes, decl, HaskellField::Pattern)
+                schemas::child_by_field(self.nodes, decl, Field::Pattern)
             {
                 self.stack.push(HsWork::DeclarePattern {
                     node: pat_node,
@@ -385,20 +382,20 @@ impl<'ast> Builder<'ast> {
 
         if matches!(
             flat.kind(),
-            HaskellNodeKind::Qualified
-                | HaskellNodeKind::Import
-                | HaskellNodeKind::Header
-                | HaskellNodeKind::Signature
-                | HaskellNodeKind::DataType
-                | HaskellNodeKind::Newtype
-                | HaskellNodeKind::TypeSynonym
-                | HaskellNodeKind::Fixity
-                | HaskellNodeKind::Pragma
+            NodeKind::Qualified
+                | NodeKind::Import
+                | NodeKind::Header
+                | NodeKind::Signature
+                | NodeKind::DataType
+                | NodeKind::Newtype
+                | NodeKind::TypeSynonym
+                | NodeKind::Fixity
+                | NodeKind::Pragma
         ) {
             // Skip non-expression declarations and qualified identifiers.
-        } else if flat.kind() == HaskellNodeKind::Variable {
+        } else if flat.kind() == NodeKind::Variable {
             self.record_read(node);
-        } else if flat.kind() == HaskellNodeKind::Declarations {
+        } else if flat.kind() == NodeKind::Declarations {
             self.stack.push(HsWork::VisitChildren(node));
             self.stack.push(HsWork::HoistDeclBlock(node));
         } else {
@@ -408,13 +405,13 @@ impl<'ast> Builder<'ast> {
 
     /// Schedule a `Function` equation: introduce parameter scope + hoist `where` local binds.
     fn step_function(&mut self, node: HsNode) {
-        let binds = schemas::child_by_field(self.nodes, node, HaskellField::Binds);
+        let binds = schemas::child_by_field(self.nodes, node, Field::Binds);
         self.push_scope(node);
         self.stack.push(HsWork::PopScope);
         if let NodeSlot::Present(binds_node) = binds {
             self.stack.push(HsWork::VisitChildren(binds_node));
         }
-        // Visit all `HaskellField::Match` children in source order.
+        // Visit all `Field::Match` children in source order.
         let flat = schemas::require_node(self.nodes, node);
         let fend = u32::from(flat.subtree_end());
         let base = self.stack.len();
@@ -423,7 +420,7 @@ impl<'ast> Builder<'ast> {
             let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(idx)) else {
                 break;
             };
-            if cflat.field() == HaskellField::Match {
+            if cflat.field() == Field::Match {
                 self.stack.push(HsWork::Visit(HsNode(idx)));
             }
             idx = u32::from(cflat.subtree_end());
@@ -434,8 +431,7 @@ impl<'ast> Builder<'ast> {
         if let NodeSlot::Present(binds_node) = binds {
             self.stack.push(HsWork::HoistDeclBlock(binds_node));
         }
-        if let NodeSlot::Present(pats) =
-            schemas::child_by_field(self.nodes, node, HaskellField::Patterns)
+        if let NodeSlot::Present(pats) = schemas::child_by_field(self.nodes, node, Field::Patterns)
         {
             self.stack.push(HsWork::DeclarePattern {
                 node: pats,
@@ -443,9 +439,7 @@ impl<'ast> Builder<'ast> {
                 category: BindingCategory::Parameter,
             });
         }
-        if let NodeSlot::Present(pat) =
-            schemas::child_by_field(self.nodes, node, HaskellField::Pattern)
-        {
+        if let NodeSlot::Present(pat) = schemas::child_by_field(self.nodes, node, Field::Pattern) {
             self.stack.push(HsWork::DeclarePattern {
                 node: pat,
                 anchor_mode: PatternAnchor::SelfNode,
@@ -459,12 +453,11 @@ impl<'ast> Builder<'ast> {
         self.push_scope(node);
         self.stack.push(HsWork::PopScope);
         if let NodeSlot::Present(expr) =
-            schemas::child_by_field(self.nodes, node, HaskellField::Expression)
+            schemas::child_by_field(self.nodes, node, Field::Expression)
         {
             self.stack.push(HsWork::Visit(expr));
         }
-        if let NodeSlot::Present(pats) =
-            schemas::child_by_field(self.nodes, node, HaskellField::Patterns)
+        if let NodeSlot::Present(pats) = schemas::child_by_field(self.nodes, node, Field::Patterns)
         {
             self.stack.push(HsWork::DeclarePattern {
                 node: pats,
@@ -472,9 +465,7 @@ impl<'ast> Builder<'ast> {
                 category: BindingCategory::Parameter,
             });
         }
-        if let NodeSlot::Present(pat) =
-            schemas::child_by_field(self.nodes, node, HaskellField::Pattern)
-        {
+        if let NodeSlot::Present(pat) = schemas::child_by_field(self.nodes, node, Field::Pattern) {
             self.stack.push(HsWork::DeclarePattern {
                 node: pat,
                 anchor_mode: PatternAnchor::SelfNode,
@@ -485,7 +476,7 @@ impl<'ast> Builder<'ast> {
 
     /// Schedule a `case` / `\case` alternative: introduce pattern scope + `where` local binds.
     fn step_alternative(&mut self, node: HsNode) {
-        let binds = schemas::child_by_field(self.nodes, node, HaskellField::Binds);
+        let binds = schemas::child_by_field(self.nodes, node, Field::Binds);
         self.push_scope(node);
         self.stack.push(HsWork::PopScope);
         if let NodeSlot::Present(binds_node) = binds {
@@ -499,7 +490,7 @@ impl<'ast> Builder<'ast> {
             let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(idx)) else {
                 break;
             };
-            if cflat.field() == HaskellField::Match {
+            if cflat.field() == Field::Match {
                 self.stack.push(HsWork::Visit(HsNode(idx)));
             }
             idx = u32::from(cflat.subtree_end());
@@ -510,8 +501,7 @@ impl<'ast> Builder<'ast> {
         if let NodeSlot::Present(binds_node) = binds {
             self.stack.push(HsWork::HoistDeclBlock(binds_node));
         }
-        if let NodeSlot::Present(pats) =
-            schemas::child_by_field(self.nodes, node, HaskellField::Patterns)
+        if let NodeSlot::Present(pats) = schemas::child_by_field(self.nodes, node, Field::Patterns)
         {
             self.stack.push(HsWork::DeclarePattern {
                 node: pats,
@@ -519,9 +509,7 @@ impl<'ast> Builder<'ast> {
                 category: BindingCategory::Parameter,
             });
         }
-        if let NodeSlot::Present(pat) =
-            schemas::child_by_field(self.nodes, node, HaskellField::Pattern)
-        {
+        if let NodeSlot::Present(pat) = schemas::child_by_field(self.nodes, node, Field::Pattern) {
             self.stack.push(HsWork::DeclarePattern {
                 node: pat,
                 anchor_mode: PatternAnchor::SelfNode,
@@ -535,13 +523,11 @@ impl<'ast> Builder<'ast> {
         self.push_scope(node);
         self.stack.push(HsWork::PopScope);
         if let NodeSlot::Present(expr) =
-            schemas::child_by_field(self.nodes, node, HaskellField::Expression)
+            schemas::child_by_field(self.nodes, node, Field::Expression)
         {
             self.stack.push(HsWork::Visit(expr));
         }
-        if let NodeSlot::Present(binds) =
-            schemas::child_by_field(self.nodes, node, HaskellField::Binds)
-        {
+        if let NodeSlot::Present(binds) = schemas::child_by_field(self.nodes, node, Field::Binds) {
             self.stack.push(HsWork::VisitChildren(binds));
             self.stack.push(HsWork::HoistDeclBlock(binds));
         }
@@ -560,14 +546,14 @@ impl<'ast> Builder<'ast> {
                 break;
             };
             let stmt = HsNode(idx);
-            if cflat.kind() == HaskellNodeKind::Bind {
+            if cflat.kind() == NodeKind::Bind {
                 if let NodeSlot::Present(expr) =
-                    schemas::child_by_field(self.nodes, stmt, HaskellField::Expression)
+                    schemas::child_by_field(self.nodes, stmt, Field::Expression)
                 {
                     self.stack.push(HsWork::Visit(expr));
                 }
                 if let NodeSlot::Present(pat) =
-                    schemas::child_by_field(self.nodes, stmt, HaskellField::Pattern)
+                    schemas::child_by_field(self.nodes, stmt, Field::Pattern)
                 {
                     self.stack.push(HsWork::DeclarePattern {
                         node: pat,
@@ -575,9 +561,9 @@ impl<'ast> Builder<'ast> {
                         category: BindingCategory::Generator,
                     });
                 }
-            } else if cflat.kind() == HaskellNodeKind::Let {
+            } else if cflat.kind() == NodeKind::Let {
                 if let NodeSlot::Present(binds) =
-                    schemas::child_by_field(self.nodes, stmt, HaskellField::Binds)
+                    schemas::child_by_field(self.nodes, stmt, Field::Binds)
                 {
                     self.stack.push(HsWork::HoistDeclBlock(binds));
                     self.stack.push(HsWork::VisitChildren(binds));
@@ -597,12 +583,12 @@ impl<'ast> Builder<'ast> {
         self.push_scope(node);
         self.stack.push(HsWork::PopScope);
         if let NodeSlot::Present(expr) =
-            schemas::child_by_field(self.nodes, node, HaskellField::Expression)
+            schemas::child_by_field(self.nodes, node, Field::Expression)
         {
             self.stack.push(HsWork::Visit(expr));
         }
         if let NodeSlot::Present(quals) =
-            schemas::child_by_field(self.nodes, node, HaskellField::Qualifiers)
+            schemas::child_by_field(self.nodes, node, Field::Qualifiers)
         {
             let qflat = schemas::require_node(self.nodes, quals);
             let qend = u32::from(qflat.subtree_end());
@@ -613,14 +599,14 @@ impl<'ast> Builder<'ast> {
                     break;
                 };
                 let qual = HsNode(idx);
-                if cflat.kind() == HaskellNodeKind::Generator {
+                if cflat.kind() == NodeKind::Generator {
                     if let NodeSlot::Present(expr) =
-                        schemas::child_by_field(self.nodes, qual, HaskellField::Expression)
+                        schemas::child_by_field(self.nodes, qual, Field::Expression)
                     {
                         self.stack.push(HsWork::Visit(expr));
                     }
                     if let NodeSlot::Present(pat) =
-                        schemas::child_by_field(self.nodes, qual, HaskellField::Pattern)
+                        schemas::child_by_field(self.nodes, qual, Field::Pattern)
                     {
                         self.stack.push(HsWork::DeclarePattern {
                             node: pat,
@@ -628,9 +614,9 @@ impl<'ast> Builder<'ast> {
                             category: BindingCategory::Generator,
                         });
                     }
-                } else if cflat.kind() == HaskellNodeKind::Let {
+                } else if cflat.kind() == NodeKind::Let {
                     if let NodeSlot::Present(binds) =
-                        schemas::child_by_field(self.nodes, qual, HaskellField::Binds)
+                        schemas::child_by_field(self.nodes, qual, Field::Binds)
                     {
                         self.stack.push(HsWork::HoistDeclBlock(binds));
                         self.stack.push(HsWork::VisitChildren(binds));
@@ -648,7 +634,7 @@ impl<'ast> Builder<'ast> {
 
     /// Schedule a value `Bind` declaration (`name = match where binds`).
     fn step_bind(&mut self, node: HsNode) {
-        let binds = schemas::child_by_field(self.nodes, node, HaskellField::Binds);
+        let binds = schemas::child_by_field(self.nodes, node, Field::Binds);
         if let NodeSlot::Present(binds_node) = binds {
             self.push_scope(node);
             self.stack.push(HsWork::PopScope);
@@ -661,7 +647,7 @@ impl<'ast> Builder<'ast> {
                 let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(idx)) else {
                     break;
                 };
-                if cflat.field() == HaskellField::Match {
+                if cflat.field() == Field::Match {
                     self.stack.push(HsWork::Visit(HsNode(idx)));
                 }
                 idx = u32::from(cflat.subtree_end());
@@ -674,7 +660,7 @@ impl<'ast> Builder<'ast> {
             let span = schemas::node_span(self.nodes, node);
             self.record_scope(node, span);
             if let NodeSlot::Present(expr) =
-                schemas::child_by_field(self.nodes, node, HaskellField::Expression)
+                schemas::child_by_field(self.nodes, node, Field::Expression)
             {
                 self.stack.push(HsWork::Visit(expr));
             }
@@ -686,7 +672,7 @@ impl<'ast> Builder<'ast> {
                 let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(idx)) else {
                     break;
                 };
-                if cflat.field() == HaskellField::Match {
+                if cflat.field() == Field::Match {
                     self.stack.push(HsWork::Visit(HsNode(idx)));
                 }
                 idx = u32::from(cflat.subtree_end());

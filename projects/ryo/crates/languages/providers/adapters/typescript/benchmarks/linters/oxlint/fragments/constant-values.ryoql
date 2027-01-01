@@ -1,1 +1,0 @@
-pattern constant = literal | "object-expression" | "array-expression" | "function-expression" | "arrow-function-expression" | "class-expression";

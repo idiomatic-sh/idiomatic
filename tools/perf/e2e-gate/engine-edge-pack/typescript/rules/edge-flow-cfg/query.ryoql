@@ -1,2 +1,0 @@
-match r: "return-statement" where r.flow_reachable = 0;
-emit r;

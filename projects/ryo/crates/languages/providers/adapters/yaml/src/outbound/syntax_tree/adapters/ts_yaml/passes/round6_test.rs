@@ -22,11 +22,10 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{ByteSpan, FieldCode, NameText, SyntaxAcceptance, SyntaxProperty};
-use ryo_parser::{
-    FlatNode, FlatTree, NodeIndex, ParserSource, SiblingPosition, SourceOffset, SourceSpan,
-    TreeInvariantError,
-};
-use ryo_parser_yaml::{YamlField, YamlNodeKind};
+use ryo_parser::tree::errors::{InvariantError, SiblingPosition};
+use ryo_parser::tree::schema::{NodeIndex, SourceOffset};
+use ryo_parser::tree::types::{FlatNode, FlatNodeParts, FlatTree, ParserSource, SourceSpan};
+use ryo_parser_yaml::{Field as ParserField, NodeKind};
 use std::thread::Builder;
 
 #[derive(Default)]
@@ -86,25 +85,42 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for FullWalk<'_, T> {
     }
 }
 
-fn open_full_walk(
-    adapter: &SyntaxTreeTsYamlAdapter<QuietKit>,
+fn open_full_walk<P>(
+    adapter: &P,
     storage: &mut TsYamlStorage,
     file: &str,
     yaml: &str,
-) -> (Result<SyntaxAcceptance, WalkError>, FullWalkConsumer) {
+) -> (Result<SyntaxAcceptance, WalkError>, FullWalkConsumer)
+where
+    P: SyntaxTreeOutboundPort<Storage = TsYamlStorage>,
+{
     let mut consumer = FullWalkConsumer::default();
     let status = {
-        let mut session =
-            <SyntaxTreeTsYamlAdapter<QuietKit> as SyntaxTreeOutboundPort>::Session::from((
-                adapter,
-                YamlSessionState {
-                    consumer: &mut consumer,
-                    storage,
-                },
-            ));
+        let mut session = P::Session::from((
+            adapter,
+            YamlSessionState {
+                consumer: &mut consumer,
+                storage,
+            },
+        ));
         session.open_tree(NameText::from(file), ByteSlice::from(yaml.as_bytes()))
     };
     (status, consumer)
+}
+
+fn open_with<P, C>(
+    adapter: &P,
+    consumer: &mut C,
+    storage: &mut TsYamlStorage,
+    file: &str,
+    yaml: &str,
+) -> Result<SyntaxAcceptance, WalkError>
+where
+    P: SyntaxTreeOutboundPort<Storage = TsYamlStorage>,
+    C: TreeConsumerServicePort,
+{
+    let mut session = P::Session::from((adapter, YamlSessionState { consumer, storage }));
+    session.open_tree(NameText::from(file), ByteSlice::from(yaml.as_bytes()))
 }
 
 fn run_on_128k_stack(name: &'static str, work: impl FnOnce() + Send + 'static) {
@@ -221,13 +237,13 @@ fn r6_20_checked_validation_rejects_corrupted_arenas() {
         assert_eq!(schemas::checked_u32(over), Err(WalkError::Library));
     }
 
-    let invalid_node = FlatNode::new(
-        YamlNodeKind::StringScalar,
-        YamlField::None,
-        SourceSpan::new(SourceOffset::from(1_u32), SourceOffset::from(2_u32)),
-        NodeIndex::try_from(1_u32).expect("idx"),
-        SiblingPosition::Only,
-    );
+    let invalid_node = FlatNode::from(FlatNodeParts {
+        kind: NodeKind::StringScalar,
+        field: ParserField::None,
+        span: SourceSpan::range(SourceOffset::from(1_u32), SourceOffset::from(2_u32)),
+        subtree_end: NodeIndex::try_from(1_u32).expect("idx"),
+        sibling_position: SiblingPosition::Only,
+    });
     assert_eq!(
         schemas::flat_text(invalid_node, SourceText("é")),
         Err(SpanError::OutOfBounds)
@@ -237,23 +253,25 @@ fn r6_20_checked_validation_rejects_corrupted_arenas() {
         Err(SpanError::OutOfBounds)
     );
 
+    let empty_nodes: [FlatNode<NodeKind, ParserField>; 0] = [];
     assert_eq!(
-        ryo_parser::validate_flat_tree(
-            FlatTree::<YamlNodeKind, YamlField>::from_slice(&[]),
-            ParserSource::from("")
-        ),
-        Err(TreeInvariantError::EmptyTree)
+        FlatTree::from(empty_nodes.as_slice())
+            .validate(ParserSource::from(""))
+            .map(|_| ()),
+        Err(InvariantError::EmptyTree)
     );
-    let bad_root = [FlatNode::new(
-        YamlNodeKind::Stream,
-        YamlField::None,
-        SourceSpan::new(SourceOffset::ZERO, SourceOffset::from(1_u32)),
-        NodeIndex::try_from(2_u32).expect("idx"),
-        SiblingPosition::Only,
-    )];
+    let bad_root = [FlatNode::from(FlatNodeParts {
+        kind: NodeKind::Stream,
+        field: ParserField::None,
+        span: SourceSpan::range(SourceOffset::ZERO, SourceOffset::from(1_u32)),
+        subtree_end: NodeIndex::try_from(2_u32).expect("idx"),
+        sibling_position: SiblingPosition::Only,
+    })];
     assert_eq!(
-        ryo_parser::validate_flat_tree(FlatTree::from_slice(&bad_root), ParserSource::from("a")),
-        Err(TreeInvariantError::RootSubtreeMismatch {
+        FlatTree::from(bad_root.as_slice())
+            .validate(ParserSource::from("a"))
+            .map(|_| ()),
+        Err(InvariantError::RootSubtreeMismatch {
             expected_end: 1_u32,
             actual_end: 2_u32,
         })
@@ -275,11 +293,11 @@ fn r6_20_directives_have_exact_non_zero_source_spans() {
     for &flat in storage.parser.tree().as_slice() {
         if matches!(
             flat.kind(),
-            YamlNodeKind::YamlVersion
-                | YamlNodeKind::TagHandle
-                | YamlNodeKind::TagPrefix
-                | YamlNodeKind::DirectiveName
-                | YamlNodeKind::DirectiveParameter
+            NodeKind::YamlVersion
+                | NodeKind::TagHandle
+                | NodeKind::TagPrefix
+                | NodeKind::DirectiveName
+                | NodeKind::DirectiveParameter
         ) {
             let text = schemas::flat_text(flat, SourceText(yaml)).expect("exact directive slice");
             assert!(
@@ -292,12 +310,12 @@ fn r6_20_directives_have_exact_non_zero_source_spans() {
     assert_eq!(
         dir_slices,
         vec![
-            (YamlNodeKind::YamlVersion, "1.2"),
-            (YamlNodeKind::TagHandle, "!e!"),
-            (YamlNodeKind::TagPrefix, "tag:example.com,2000:app/"),
-            (YamlNodeKind::DirectiveName, "%CUSTOM"),
-            (YamlNodeKind::DirectiveParameter, "p1"),
-            (YamlNodeKind::DirectiveParameter, "p2"),
+            (NodeKind::YamlVersion, "1.2"),
+            (NodeKind::TagHandle, "!e!"),
+            (NodeKind::TagPrefix, "tag:example.com,2000:app/"),
+            (NodeKind::DirectiveName, "%CUSTOM"),
+            (NodeKind::DirectiveParameter, "p1"),
+            (NodeKind::DirectiveParameter, "p2"),
         ]
     );
 }
@@ -371,20 +389,7 @@ fn root_expr_key(yaml: &str) -> String {
     let adapter = SyntaxTreeTsYamlAdapter::new(QuietKit);
     let mut storage = adapter.storage();
     let mut collector = ExprKeyCollector::default();
-    let status = {
-        let mut session =
-            <SyntaxTreeTsYamlAdapter<QuietKit> as SyntaxTreeOutboundPort>::Session::from((
-                &adapter,
-                YamlSessionState {
-                    consumer: &mut collector,
-                    storage: &mut storage,
-                },
-            ));
-        session.open_tree(
-            NameText::from("expr.yaml"),
-            ByteSlice::from(yaml.as_bytes()),
-        )
-    };
+    let status = open_with(&adapter, &mut collector, &mut storage, "expr.yaml", yaml);
     assert_eq!(status, Ok(SyntaxAcceptance::Accepted), "yaml:\n{yaml}");
     assert_eq!(
         collector.doc_key, None,
@@ -552,20 +557,7 @@ fn r6_22_multiline_single_and_double_quoted_scalars_fold_per_yaml_1_2() {
 
     for (yaml, expected, expected_escaped) in cases {
         let mut consumer = QuotedFoldConsumer::default();
-        let status = {
-            let mut session =
-                <SyntaxTreeTsYamlAdapter<QuietKit> as SyntaxTreeOutboundPort>::Session::from((
-                    &adapter,
-                    YamlSessionState {
-                        consumer: &mut consumer,
-                        storage: &mut storage,
-                    },
-                ));
-            session.open_tree(
-                NameText::from("fold.yaml"),
-                ByteSlice::from(yaml.as_bytes()),
-            )
-        };
+        let status = open_with(&adapter, &mut consumer, &mut storage, "fold.yaml", yaml);
         assert_eq!(status, Ok(SyntaxAcceptance::Accepted), "yaml:\n{yaml}");
         assert_eq!(
             consumer.val_decoded,
@@ -584,20 +576,7 @@ fn r6_22_multiline_single_and_double_quoted_scalars_fold_per_yaml_1_2() {
     let expected_spec = " 1st non-empty\n2nd non-empty 3rd non-empty ";
     for yaml in [double_spec, single_spec] {
         let mut consumer = QuotedFoldConsumer::default();
-        let status = {
-            let mut session =
-                <SyntaxTreeTsYamlAdapter<QuietKit> as SyntaxTreeOutboundPort>::Session::from((
-                    &adapter,
-                    YamlSessionState {
-                        consumer: &mut consumer,
-                        storage: &mut storage,
-                    },
-                ));
-            session.open_tree(
-                NameText::from("spec.yaml"),
-                ByteSlice::from(yaml.as_bytes()),
-            )
-        };
+        let status = open_with(&adapter, &mut consumer, &mut storage, "spec.yaml", yaml);
         assert_eq!(status, Ok(SyntaxAcceptance::Accepted), "yaml:\n{yaml}");
         assert_eq!(consumer.val_decoded, vec![expected_spec.to_owned()]);
     }
@@ -625,20 +604,7 @@ fn r6_22_multiline_quoted_keys_and_spec_examples_fold_consistently() {
 
     let key_yaml = "? \"foo\n  bar\"\n: \"x\"\n? \"a\\\n  b\"\n: \"y\"\n? 'p\n\n  q'\n: \"z\"\n";
     let mut consumer = QuotedFoldConsumer::default();
-    let status = {
-        let mut session =
-            <SyntaxTreeTsYamlAdapter<QuietKit> as SyntaxTreeOutboundPort>::Session::from((
-                &adapter,
-                YamlSessionState {
-                    consumer: &mut consumer,
-                    storage: &mut storage,
-                },
-            ));
-        session.open_tree(
-            NameText::from("keys.yaml"),
-            ByteSlice::from(key_yaml.as_bytes()),
-        )
-    };
+    let status = open_with(&adapter, &mut consumer, &mut storage, "keys.yaml", key_yaml);
     assert_eq!(status, Ok(SyntaxAcceptance::Accepted));
     assert_eq!(
         consumer.key_static_names,

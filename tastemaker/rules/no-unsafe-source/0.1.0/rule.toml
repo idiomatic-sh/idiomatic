@@ -1,0 +1,77 @@
+description = "Production Rust source files contain no handwritten `unsafe` blocks, `unsafe fn`, `unsafe trait`, `unsafe impl`, or other `unsafe` syntax tokens."
+why = "Prevents handwritten `unsafe` code structurally at the syntax level, even in crates that must set `[lints.rust] unsafe_code = \"allow\"` because an external derive macro expands to `unsafe impl`. Derive macros, comments, and string literals produce no `unsafe-kw` token in source, while every handwritten `unsafe` construct (`block-expr`, `fn`, `trait`, `impl`, `extern-block`, `fn-ptr-type`, `attr`) is caught directly."
+
+query = '''
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let keywords = select * from tree-tokens where kind = "unsafe-kw";
+let keyword-parents = select l."id" as "tok", l."file" as "file", l."span" as "span", r."parent" as "owner" from keywords as l join "syntax-child" as r on l."id" = r."child";
+let findings = select l."file" as "file", l."span" as "span", r."kind" as "kind" from keyword-parents as l join tree-nodes as r on l."owner" = r."id";
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "handwritten `unsafe` is forbidden in source (`{kind}`)"
+help = "Remove handwritten `unsafe` code and use safe abstractions instead."
+
+[given]
+include = ['src/**/*.rs']
+files.'Cargo.toml' = '''
+[package]
+name = "fixture"
+version = "0.1.0"
+edition = "2024"
+'''
+
+[[scenarios]]
+id = 'safe-code-comments-strings-and-derives-pass'
+scenario = 'Safe functions, traits, impls, derive macros, comments, and string literals mentioning unsafe pass.'
+given.files.'src/lib.rs' = '''
+// Zero unsafe code in this crate.
+/// Documented without any unsafe blocks.
+#[derive(Debug, Clone)]
+pub struct SafeValue {
+    pub label: &'static str,
+}
+
+pub trait SafePort {
+    fn label(&self) -> &'static str;
+}
+
+impl SafePort for SafeValue {
+    fn label(&self) -> &'static str {
+        "unsafe"
+    }
+}
+'''
+
+[[scenarios]]
+id = 'unsafe-block-fails'
+scenario = 'A handwritten unsafe block in production source is reported.'
+given.files.'src/lib.rs' = '''
+pub fn read(ptr: *const u8) -> u8 {
+    unsafe { *ptr }
+}
+'''
+then.findings = [
+  { path = 'src/lib.rs', line = 2 },
+]
+
+[[scenarios]]
+id = 'unsafe-fn-trait-and-impl-fail'
+scenario = 'Handwritten unsafe fn, unsafe trait, and unsafe impl declarations are all reported.'
+given.files.'src/lib.rs' = '''
+pub struct Handle(*const u8);
+
+pub unsafe fn raw_op() {}
+
+pub unsafe trait Marker {}
+
+unsafe impl Marker for Handle {}
+'''
+then.findings = [
+  { path = 'src/lib.rs', line = 3 },
+  { path = 'src/lib.rs', line = 5 },
+  { path = 'src/lib.rs', line = 7 },
+]

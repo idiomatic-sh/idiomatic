@@ -35,14 +35,17 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
 use ryo_language::{
     ByteSpan, FieldCode, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty,
 };
-use ryo_plan::pattern_plan::interface::PatternPlanServicePort as _;
 use ryo_plan::pattern_plan::types::MatchPlan;
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, MatchProperty, Navigation, Seal, StructuralTest,
 };
+use ryo_plan::query_builder::interface::QueryBuilderServicePort;
+use ryo_plan::query_builder::schema::{
+    AutoAnchor, CaptureBinding, ContextEdge, QueryEdgeKeySpec, QuerySpec, Shape,
+};
+use ryo_plan::query_builder::types::{BranchCount, ContextAxis, ContextPath};
 use ryo_relations::description::types::MultiValuedFields;
 use ryo_relations::description::types::{FieldWord, KindVocabulary, KindWord, LanguageName};
-use ryo_ryoql::pattern::types::PatternLibrary;
 use std::cell::Cell;
 
 pub(super) struct CountingDescProvider {
@@ -262,24 +265,45 @@ pub(super) fn r2_13_vocab() -> KindVocabulary {
     }
 }
 
-pub(in super::super) fn lower_r3_query(query: &str) -> MatchPlan {
-    let vocab = r2_13_vocab();
-    let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-    let parser = ryo_ryoql::factory::new(tokens, PatternLibrary::empty(), Off);
-    let planner = ryo_plan::factory::new(
-        parser,
-        ryo_plan::pattern_lower::factory::new(
-            ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
-            Off,
-        ),
+pub(in super::super) fn make_query_builder() -> impl QueryBuilderServicePort {
+    let pat = ryo_plan::pattern_lower::factory::new(
+        ryo_plan::pattern_plan::concepts::pattern_lowerer::factory::new(Off),
         Off,
     );
+    let cmp = ryo_plan::compare_plan::concepts::compare_lowerer::factory::new(Off);
+    let core = ryo_plan::query_builder::concepts::builder::factory::new(pat, cmp, Off);
+    ryo_plan::query_builder::factory::new(core, Off)
+}
+
+pub(in super::super) fn named_node(kind: &str, name: &str) -> AutoAnchor {
+    let mut node = AutoAnchor::kind(kind);
+    node.auto_bind = CaptureBinding::Named(name.into());
+    node
+}
+
+pub(in super::super) fn sealed_edge(
+    axis: ContextAxis,
+    seal: BranchCount,
+    target: impl Into<Shape>,
+) -> ContextEdge {
+    ContextEdge {
+        axis,
+        path: ContextPath::Direct,
+        seal,
+        key: QueryEdgeKeySpec::Auto,
+        target: target.into(),
+    }
+}
+
+pub(in super::super) fn lower_r3_spec(spec: &QuerySpec) -> MatchPlan {
+    let vocab = r2_13_vocab();
+    let builder = make_query_builder();
     let caps = ProviderCapabilities {
         multi_valued_fields: MultiValuedFields::EMPTY | FieldCode(F_NAMES) | FieldCode(F_TARGETS),
         ..harness::test_caps()
     };
-    planner
-        .lower_with_capabilities(query.into(), &vocab, Count(8), caps)
+    builder
+        .build_match(spec, &vocab, Count(8), caps)
         .expect("query lowers cleanly")
 }
 
