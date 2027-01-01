@@ -48,7 +48,7 @@ where
         | MatchExtent::Bounds(..) => Count(0),
     };
     rows.filter_map(move |row| {
-        let BoundLookup::Found(bound) = policy::find_bound_slot(&row.bindings, slot) else {
+        let BoundLookup::Found(bound) = policy::find_bound_slot(row.bindings.view(), slot) else {
             return None;
         };
         Some((row, bound))

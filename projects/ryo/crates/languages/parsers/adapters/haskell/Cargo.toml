@@ -15,7 +15,7 @@ categories = ["parsing", "development-tools"]
 name = "ryo_parser_haskell"
 
 [dependencies]
-ryo_parser = { package = "idiomatic-sh-ryo-parser", version = "0.5.1", path = "../../interface" }
+ryo_parser = { package = "idiomatic-sh-ryo-parser", version = "0.6.0", path = "../../interface" }
 
 [dev-dependencies]
 instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../../../tools/perf/instrumentation/interface", version = "0.1.1" }

@@ -6,12 +6,12 @@ use super::super::schemas;
 use super::super::types::GoScanCount;
 use super::super::types::{
     GoLocalName, GoNode, IdentSlice, ImportPath, NodeSlot, QualifiedParts, QualifiedQuery,
-    QualifiedState, QualifiedTarget, ScopeShadows, SourceText,
+    QualifiedState, QualifiedTarget, ScopeShadowKey, ScopeShadowKind, SourceText,
 };
 use super::go_scope::{self, NodeKindLookup, ResolvedImport};
 #[cfg(test)]
 use core::cell::Cell;
-use core::cell::RefCell;
+use core::cell::{RefCell, RefMut};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::{Flag, Offset};
 use ryo_parser::tree::types::FlatNode;
@@ -140,6 +140,7 @@ pub(in super::super) fn collect_file_imports<'a>(
     QualifiedState {
         imports: collector.imports,
         scope_shadows: RefCell::new(FxHashMap::with_hasher(FxBuildHasher)),
+        shadow_offsets: RefCell::new(FxHashMap::with_hasher(FxBuildHasher)),
         #[cfg(test)]
         scanned_items: Cell::new(GoScanCount(0_usize)),
     }
@@ -256,12 +257,16 @@ fn node_start_or_zero(nodes: &[FlatNode<NodeKind, Field>], node: GoNode) -> Offs
     }
 }
 
-/// Per-scope earliest-declaration collector mapping imported names to earliest visibility byte.
+/// Per-scope earliest-declaration collector writing into [`QualifiedState::shadow_offsets`].
 struct GoShadowMap<'a, 's> {
     /// File-level imported package names.
     imports: &'s FxHashMap<GoLocalName<'a>, ImportPath<'a>>,
-    /// Earliest byte offset at which each shadowed package name becomes visible in this scope.
-    decls: FxHashMap<IdentSlice<'a>, Offset>,
+    /// Scope AST node currently being indexed.
+    scope: GoNode,
+    /// Shared flat map from `(scope, name)` -> earliest visibility byte offset.
+    offsets: RefMut<'s, FxHashMap<ScopeShadowKey<'a>, Offset>>,
+    /// Raised once any declaration in `scope` shadows an imported package name.
+    found_any: Flag,
 }
 
 impl<'a> GoShadowMap<'a, '_> {
@@ -271,12 +276,17 @@ impl<'a> GoShadowMap<'a, '_> {
         if name.0 == BLANK_IDENT || !self.imports.contains_key(&go_scope::local_name(name)) {
             return;
         }
-        if let Some(existing) = self.decls.get_mut(&name) {
+        self.found_any = Flag::Raised;
+        let key = ScopeShadowKey {
+            scope: self.scope,
+            name,
+        };
+        if let Some(existing) = self.offsets.get_mut(&key) {
             if visible_at < *existing {
                 *existing = visible_at;
             }
         } else {
-            self.decls.extend([(name, visible_at)]);
+            self.offsets.extend([(key, visible_at)]);
         }
     }
 
@@ -336,35 +346,52 @@ impl<'a> GoShadowMap<'a, '_> {
     }
 }
 
-/// Check whether `pkg` is shadowed at `query_byte` in a cached [`ScopeShadows`] entry in O(1).
+/// Check whether `pkg` is shadowed at `query_byte` in a cached scope entry in O(1).
 #[inline]
-fn shadows_at(entry: &ScopeShadows<'_>, pkg: IdentSlice<'_>, query_byte: Offset) -> Flag {
-    match entry {
-        ScopeShadows::Clean => Flag::Lowered,
-        ScopeShadows::EarliestByName(by_name) => match by_name.get(&pkg) {
-            Some(&visible_at) if visible_at <= query_byte => Flag::Raised,
-            Some(_) | None => Flag::Lowered,
-        },
-    }
-}
-
-/// Cache `decls` under `scope_node` and return whether `pkg` is already visible at `query_byte`.
-fn finish_scope_cache<'a>(
-    state: &QualifiedState<'a>,
+fn shadows_at(
+    state: &QualifiedState<'_>,
     scope_node: GoNode,
-    decls: FxHashMap<IdentSlice<'a>, Offset>,
+    kind: ScopeShadowKind,
     pkg: IdentSlice<'_>,
     query_byte: Offset,
 ) -> Flag {
-    let hit = match decls.get(&pkg) {
-        Some(&visible_at) if visible_at <= query_byte => Flag::Raised,
-        Some(_) | None => Flag::Lowered,
-    };
-    let entry = if decls.is_empty() {
-        ScopeShadows::Clean
+    match kind {
+        ScopeShadowKind::Clean => Flag::Lowered,
+        ScopeShadowKind::HasShadows => {
+            let key = ScopeShadowKey {
+                scope: scope_node,
+                name: pkg,
+            };
+            match state.shadow_offsets.borrow().get(&key) {
+                Some(&visible_at) if visible_at <= query_byte => Flag::Raised,
+                Some(_) | None => Flag::Lowered,
+            }
+        }
+    }
+}
+
+/// Cache `scope_node` indexing status and return whether `pkg` is already visible at `query_byte`.
+fn finish_scope_cache<'a>(
+    state: &QualifiedState<'a>,
+    shadows: GoShadowMap<'a, '_>,
+    pkg: IdentSlice<'_>,
+    query_byte: Offset,
+) -> Flag {
+    let scope_node = shadows.scope;
+    let (entry, hit) = if shadows.found_any == Flag::Lowered {
+        (ScopeShadowKind::Clean, Flag::Lowered)
     } else {
-        ScopeShadows::EarliestByName(decls)
+        let key = ScopeShadowKey {
+            scope: scope_node,
+            name: pkg,
+        };
+        let hit = match shadows.offsets.get(&key) {
+            Some(&visible_at) if visible_at <= query_byte => Flag::Raised,
+            Some(_) | None => Flag::Lowered,
+        };
+        (ScopeShadowKind::HasShadows, hit)
     };
+    drop(shadows);
     state
         .scope_shadows
         .borrow_mut()
@@ -410,12 +437,14 @@ fn statement_list_shadows<'a>(
     pkg: IdentSlice<'_>,
     source: SourceText<'a>,
 ) -> Flag {
-    if let Some(cached) = state.scope_shadows.borrow().get(&stmt_list) {
-        return shadows_at(cached, pkg, query_byte);
+    if let Some(&cached) = state.scope_shadows.borrow().get(&stmt_list) {
+        return shadows_at(state, stmt_list, cached, pkg, query_byte);
     }
     let mut shadows = GoShadowMap {
         imports: &state.imports,
-        decls: FxHashMap::with_hasher(FxBuildHasher),
+        scope: stmt_list,
+        offsets: state.shadow_offsets.borrow_mut(),
+        found_any: Flag::Lowered,
     };
     for entry in go_scope::children(nodes, stmt_list) {
         count_scanned_item(state);
@@ -434,7 +463,7 @@ fn statement_list_shadows<'a>(
             // Non-declaration statements do not introduce block-level bindings.
         }
     }
-    finish_scope_cache(state, stmt_list, shadows.decls, pkg, query_byte)
+    finish_scope_cache(state, shadows, pkg, query_byte)
 }
 
 /// Check cached O(1) declaration visibility for grouped `var (...)` / `const (...)` spec lists.
@@ -446,12 +475,14 @@ fn spec_list_shadows<'a>(
     pkg: IdentSlice<'_>,
     source: SourceText<'a>,
 ) -> Flag {
-    if let Some(cached) = state.scope_shadows.borrow().get(&list) {
-        return shadows_at(cached, pkg, query_byte);
+    if let Some(&cached) = state.scope_shadows.borrow().get(&list) {
+        return shadows_at(state, list, cached, pkg, query_byte);
     }
     let mut shadows = GoShadowMap {
         imports: &state.imports,
-        decls: FxHashMap::with_hasher(FxBuildHasher),
+        scope: list,
+        offsets: state.shadow_offsets.borrow_mut(),
+        found_any: Flag::Lowered,
     };
     for entry in go_scope::children(nodes, list) {
         if matches!(entry.flat.kind(), NodeKind::VarSpec | NodeKind::ConstSpec) {
@@ -460,7 +491,7 @@ fn spec_list_shadows<'a>(
             shadows.record_spec_names(nodes, entry.node, visible_at, source);
         }
     }
-    finish_scope_cache(state, list, shadows.decls, pkg, query_byte)
+    finish_scope_cache(state, shadows, pkg, query_byte)
 }
 
 /// Check cached O(1) declaration visibility for grouped local `type (...)` declarations.
@@ -472,19 +503,21 @@ fn type_decl_shadows<'a>(
     pkg: IdentSlice<'_>,
     source: SourceText<'a>,
 ) -> Flag {
-    if let Some(cached) = state.scope_shadows.borrow().get(&decl) {
-        return shadows_at(cached, pkg, query_byte);
+    if let Some(&cached) = state.scope_shadows.borrow().get(&decl) {
+        return shadows_at(state, decl, cached, pkg, query_byte);
     }
     let mut shadows = GoShadowMap {
         imports: &state.imports,
-        decls: FxHashMap::with_hasher(FxBuildHasher),
+        scope: decl,
+        offsets: state.shadow_offsets.borrow_mut(),
+        found_any: Flag::Lowered,
     };
     for spec_entry in go_scope::type_specs(nodes, decl) {
         count_scanned_item(state);
         let start = node_start_or_zero(nodes, spec_entry.decl);
         shadows.record(go_scope::text_of(nodes, spec_entry.name, source), start);
     }
-    finish_scope_cache(state, decl, shadows.decls, pkg, query_byte)
+    finish_scope_cache(state, shadows, pkg, query_byte)
 }
 
 /// Check cached O(1) import-shadowing type params and body-scoped receiver/param/result bindings.
@@ -496,13 +529,15 @@ fn callable_shadows<'a>(
     pkg: IdentSlice<'_>,
     source: SourceText<'a>,
 ) -> Flag {
-    if let Some(cached) = state.scope_shadows.borrow().get(&callable) {
-        return shadows_at(cached, pkg, query_byte);
+    if let Some(&cached) = state.scope_shadows.borrow().get(&callable) {
+        return shadows_at(state, callable, cached, pkg, query_byte);
     }
     let parts = go_scope::callable_parts(nodes, callable);
     let mut shadows = GoShadowMap {
         imports: &state.imports,
-        decls: FxHashMap::with_hasher(FxBuildHasher),
+        scope: callable,
+        offsets: state.shadow_offsets.borrow_mut(),
+        found_any: Flag::Lowered,
     };
 
     if let NodeSlot::Present(tparams) = parts.type_parameters {
@@ -537,7 +572,7 @@ fn callable_shadows<'a>(
         }
     }
 
-    finish_scope_cache(state, callable, shadows.decls, pkg, query_byte)
+    finish_scope_cache(state, shadows, pkg, query_byte)
 }
 
 /// Check whether a `for_statement` header (`for_clause` or `range_clause`) shadows `pkg` inside its body.

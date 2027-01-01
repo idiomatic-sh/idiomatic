@@ -68,12 +68,14 @@ fn check_through_capabilities(
 }
 
 /// Verify that every `SyntaxProperty` read inside `value` is supported by `capabilities`.
-pub(super) fn check_value_capabilities(
-    value: &MatchValue,
+pub(super) fn check_value_capabilities<'a>(
+    value: &'a MatchValue,
     slot_elements: &BTreeMap<Count, MatchElement>,
     capabilities: ProviderCapabilities,
+    stack: &mut Vec<CapWork<'a>>,
 ) -> Result<(), ComparePlanError> {
-    let mut stack = vec![CapWork::Value(value)];
+    stack.clear();
+    stack.push(CapWork::Value(value));
     while let Some(item) = stack.pop() {
         match item {
             CapWork::Value(cur) => match cur {
@@ -156,8 +158,11 @@ fn shape_discriminator(shape: &StructuralMatch) -> DiscriminatorStatus {
             StructuralTest::SourceOneOf(_)
             | StructuralTest::Excludes(_)
             | StructuralTest::Tag(_)
+            | StructuralTest::Op(_)
+            | StructuralTest::ExcludeOp(_)
             | StructuralTest::OpSpelling(_)
             | StructuralTest::ExcludeOpSpelling(_)
+            | StructuralTest::ExcludeSource(_)
             | StructuralTest::ExcludeSourceOneOf(_)
             | StructuralTest::NotEndsWith(_)
             | StructuralTest::LineHead
@@ -297,6 +302,7 @@ pub(super) fn admit_match_clause(
             }
         }
     }
+    let mut val_stack: Vec<CapWork<'_>> = Vec::with_capacity(8);
     for cond in clause.conditions.iter().chain(
         clause
             .or_groups
@@ -304,8 +310,8 @@ pub(super) fn admit_match_clause(
             .flat_map(|group| &group.0)
             .flat_map(|branch| branch.iter()),
     ) {
-        check_value_capabilities(&cond.left, &slot_elements, capabilities)?;
-        check_value_capabilities(&cond.right, &slot_elements, capabilities)?;
+        check_value_capabilities(&cond.left, &slot_elements, capabilities, &mut val_stack)?;
+        check_value_capabilities(&cond.right, &slot_elements, capabilities, &mut val_stack)?;
     }
     check_root_dispatch(clause)?;
     Ok(slot_elements)

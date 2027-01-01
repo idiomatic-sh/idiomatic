@@ -9,7 +9,7 @@ use compact_str::CompactString;
 use core::borrow::Borrow;
 use ruff_python_ast::{ExceptHandler, Expr, Stmt, StmtGlobal, StmtNonlocal};
 use ruff_text_size::{Ranged as _, TextRange};
-use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::{ByteSpan, Flag, Offset};
 use std::borrow::Cow;
 
@@ -318,40 +318,23 @@ pub(super) fn module_has_future_annotations(body: &[Stmt]) -> Flag {
     Flag::Lowered
 }
 
-/// Iteratively collect all NFKC-normalized identifier names bound by a comprehension target expression.
-pub(super) fn collect_target_names(root: &Expr, out: &mut FxHashSet<OwnedNormIdent>) {
-    if let Expr::Name(name) = root {
-        let owned = NormIdent::from_raw(IdentSlice(name.id.as_str())).into_owned();
-        out.extend(core::iter::once(owned));
-        return;
-    }
-    let mut stack = vec![root];
-    while let Some(target) = stack.pop() {
-        if let Expr::Name(name) = target {
-            let owned = NormIdent::from_raw(IdentSlice(name.id.as_str())).into_owned();
-            out.extend(core::iter::once(owned));
-        } else if let Expr::Tuple(tup) = target {
-            stack.extend(tup.elts.iter().rev());
-        } else if let Expr::List(list) = target {
-            stack.extend(list.elts.iter().rev());
-        } else if let Expr::Starred(st) = target {
-            stack.push(&st.value);
-        } else {
-            // Non-binding target shapes (attributes/subscripts) bind no comprehension variable.
-        }
-    }
-}
-
 /// Active nesting depth count for one comprehension iteration variable.
 #[derive(Clone, Copy)]
 #[repr(transparent)]
 struct CompTargetDepth(u32);
 
+/// Starting offset into [`CompTargetStack::entries`] for one comprehension frame.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+struct CompFrameStart(usize);
+
 /// O(1)-lookup stack of enclosing comprehension target frames for walrus validation.
 pub(super) struct CompTargetStack {
-    /// Per-comprehension local target name sets pushed on entry and popped on exit.
-    frames: Vec<FxHashSet<OwnedNormIdent>>,
-    /// Reference-counted active names across all frames in `frames`.
+    /// Flat list of bound comprehension target names across all active frames.
+    entries: Vec<OwnedNormIdent>,
+    /// Starting index into `entries` for each active comprehension frame.
+    frame_starts: Vec<CompFrameStart>,
+    /// Reference-counted active names across all active frames.
     counts: FxHashMap<OwnedNormIdent, CompTargetDepth>,
 }
 
@@ -359,33 +342,55 @@ impl CompTargetStack {
     /// Construct an empty comprehension target stack.
     pub(super) fn new() -> Self {
         Self {
-            frames: Vec::new(),
+            entries: Vec::new(),
+            frame_starts: Vec::new(),
             counts: FxHashMap::with_hasher(FxBuildHasher),
         }
     }
 
-    /// Push one comprehension's target set and increment active counts.
-    pub(super) fn push_frame(&mut self, local_targets: FxHashSet<OwnedNormIdent>) {
-        for name in &local_targets {
-            if let Some(depth) = self.counts.get_mut(name.0.as_str()) {
-                depth.0 = depth.0.saturating_add(1);
-            } else {
-                let prev = self.counts.insert(
-                    OwnedNormIdent(CompactString::new(name.0.as_str())),
-                    CompTargetDepth(1),
-                );
-                debug_assert!(prev.is_none(), "fresh comprehension target must not exist");
-            }
-        }
-        self.frames.push(local_targets);
+    /// Open a new comprehension target frame at the current entry watermark.
+    pub(super) fn begin_frame(&mut self) {
+        self.frame_starts.push(CompFrameStart(self.entries.len()));
     }
 
-    /// Pop the innermost comprehension target set and decrement active counts.
+    /// Iteratively record all NFKC-normalized identifier names bound by `root` into the top frame.
+    pub(super) fn record_target_expr<'ast>(
+        &mut self,
+        root: &'ast Expr,
+        target_stack: &mut Vec<&'ast Expr>,
+    ) {
+        target_stack.push(root);
+        while let Some(target) = target_stack.pop() {
+            if let Expr::Name(name) = target {
+                let owned = NormIdent::from_raw(IdentSlice(name.id.as_str())).into_owned();
+                if let Some(depth) = self.counts.get_mut(owned.0.as_str()) {
+                    depth.0 = depth.0.saturating_add(1);
+                } else {
+                    let prev = self.counts.insert(
+                        OwnedNormIdent(CompactString::new(owned.0.as_str())),
+                        CompTargetDepth(1),
+                    );
+                    debug_assert!(prev.is_none(), "fresh comprehension target must not exist");
+                }
+                self.entries.push(owned);
+            } else if let Expr::Tuple(tup) = target {
+                target_stack.extend(tup.elts.iter().rev());
+            } else if let Expr::List(list) = target {
+                target_stack.extend(list.elts.iter().rev());
+            } else if let Expr::Starred(st) = target {
+                target_stack.push(&st.value);
+            } else {
+                // Non-binding target shapes (attributes/subscripts) bind no comprehension variable.
+            }
+        }
+    }
+
+    /// Pop the innermost comprehension target frame and decrement active counts.
     pub(super) fn pop_frame(&mut self) -> Flag {
-        let Some(frame) = self.frames.pop() else {
+        let Some(start) = self.frame_starts.pop() else {
             return Flag::Lowered;
         };
-        for name in frame {
+        for name in self.entries.drain(start.0..) {
             let remove = if let Some(depth) = self.counts.get_mut(name.0.as_str()) {
                 depth.0 = depth.0.saturating_sub(1);
                 depth.0 == 0

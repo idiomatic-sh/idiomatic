@@ -4,8 +4,8 @@ use super::super::super::super::types::{CompareExpr, ComparePredicate, ScalarEqu
 use super::super::schema::{CanonExpr, LinearCoeff, PlanTextSlice};
 use super::super::types::{CanonWork, CanonWorkState};
 use super::join_fold;
+use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_relations::table::types::Count;
-use std::collections::BTreeSet;
 
 impl<'a> CanonWorkState<'a> {
     /// Expand one `CompareExpr` node onto the post-order canonicalization stacks.
@@ -135,9 +135,9 @@ fn canonicalize_expr(expr: &CompareExpr) -> CanonExpr {
 }
 
 /// Collect binding indices that `expr` genuinely depends on after algebraic normalization.
-pub(super) fn effective_expr_bindings(expr: &CompareExpr) -> BTreeSet<Count> {
+pub(super) fn effective_expr_bindings(expr: &CompareExpr) -> FxHashSet<Count> {
     let canon = canonicalize_expr(expr);
-    let mut out = BTreeSet::new();
+    let mut out = FxHashSet::with_hasher(FxBuildHasher);
     let mut stack = vec![&canon];
     while let Some(cur) = stack.pop() {
         match cur {
@@ -172,7 +172,7 @@ pub(super) fn effective_expr_bindings(expr: &CompareExpr) -> BTreeSet<Count> {
 pub(super) fn collect_syntactic_bindings(
     expr: &CompareExpr,
     limit: Count,
-    out: &mut BTreeSet<Count>,
+    out: &mut FxHashSet<Count>,
 ) {
     let mut stack = vec![expr];
     while let Some(cur) = stack.pop() {
@@ -208,14 +208,14 @@ pub(super) fn collect_syntactic_bindings(
 pub(super) fn classify_scalar_equi_pair(
     left: &CompareExpr,
     right: &CompareExpr,
-    joined: &BTreeSet<Count>,
+    joined: &FxHashSet<Count>,
     next_binding: Count,
 ) -> ScalarEquiDir {
     if matches!(left, CompareExpr::Tuple(_)) || matches!(right, CompareExpr::Tuple(_)) {
         return ScalarEquiDir::None;
     }
-    let mut left_syn = BTreeSet::new();
-    let mut right_syn = BTreeSet::new();
+    let mut left_syn = FxHashSet::with_hasher(FxBuildHasher);
+    let mut right_syn = FxHashSet::with_hasher(FxBuildHasher);
     collect_syntactic_bindings(left, Count(usize::MAX), &mut left_syn);
     collect_syntactic_bindings(right, Count(usize::MAX), &mut right_syn);
     let left_eff = effective_expr_bindings(left);

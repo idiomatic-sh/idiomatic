@@ -1372,3 +1372,192 @@ fn promote_preserves_capture_referenced_only_by_through_any_wrapper_tests() {
         "capture slot referenced by EdgePath::ThroughAny wrapper tests must NOT be demoted to Local"
     );
 }
+
+#[test]
+fn scalar_text_unequal_and_op_eq_unequal_promote_zero_alloc_and_demote_two_unkeyed_exists() {
+    let vocab = KindVocabulary {
+        grammar: Vec::new(),
+        roots: vec![KindWord::from(String::from("root"))],
+        language: LanguageName::from(String::from("unit")),
+        kinds: ["root", "bin_expr", "lhs", "rhs"]
+            .map(|word| KindWord::from(word.to_owned()))
+            .to_vec(),
+        fields: ["".to_owned()].into_iter().map(FieldWord::from).collect(),
+        fixed: Vec::new(),
+    };
+    let lowerer = factory::new(Off);
+
+    // Two independent unkeyed Exists child edges filtered by `a.text != "x"` and `"y" != b.text`
+    // must promote to StructuralTest::ExcludeSource and demote both captures to Local (no PatternFault::Element).
+    let text_clause = MatchClause {
+        root: StructuralMatch {
+            element: MatchElement::Node,
+            kinds: vec![KindBits::from(1_u16)],
+            line_spatial: LineSpatialFilter::Any,
+            tests: Vec::new(),
+            edges: vec![
+                StructuralEdge {
+                    navigation: Navigation::Child,
+                    through: EdgePath::Direct,
+                    seal: Seal::Exists,
+                    key: EdgeKey::Unkeyed,
+                    target: StructuralMatch {
+                        element: MatchElement::Node,
+                        kinds: vec![KindBits::from(2_u16)],
+                        line_spatial: LineSpatialFilter::Any,
+                        tests: Vec::new(),
+                        edges: Vec::new(),
+                        capture: CaptureMode::Operand(Count(1)),
+                    },
+                },
+                StructuralEdge {
+                    navigation: Navigation::Child,
+                    through: EdgePath::Direct,
+                    seal: Seal::Exists,
+                    key: EdgeKey::Unkeyed,
+                    target: StructuralMatch {
+                        element: MatchElement::Node,
+                        kinds: vec![KindBits::from(3_u16)],
+                        line_spatial: LineSpatialFilter::Any,
+                        tests: Vec::new(),
+                        edges: Vec::new(),
+                        capture: CaptureMode::Operand(Count(2)),
+                    },
+                },
+            ],
+            capture: CaptureMode::Project,
+        },
+        extent: MatchExtent::Single,
+        conditions: vec![
+            MatchCondition {
+                left: MatchValue::Read(Count(1), MatchProperty::Text),
+                comparison: Comparison::Unequal,
+                right: MatchValue::Bytes(WordText::from("x")),
+            },
+            MatchCondition {
+                left: MatchValue::Bytes(WordText::from("y")),
+                comparison: Comparison::Unequal,
+                right: MatchValue::Read(Count(2), MatchProperty::Text),
+            },
+        ],
+        or_groups: Vec::new(),
+        suppression: EmissionPolicy::Unconditional,
+    };
+    let finalized_text = lowerer
+        .finalize_clause(
+            text_clause,
+            SlotNames(vec![
+                WordText::from("r"),
+                WordText::from("a"),
+                WordText::from("b"),
+            ]),
+            &vocab,
+            Count(4),
+            MultiValuedFields::EMPTY,
+        )
+        .expect("two unkeyed Exists child edges with scalar Text != finalize cleanly");
+    assert!(finalized_text.conditions.is_empty());
+    assert_eq!(
+        finalized_text.root.edges[0].target.capture,
+        CaptureMode::Local
+    );
+    assert_eq!(
+        finalized_text.root.edges[1].target.capture,
+        CaptureMode::Local
+    );
+    assert_eq!(
+        finalized_text.root.edges[0].target.tests,
+        vec![StructuralTest::ExcludeSource(WordText::from("x"))]
+    );
+    assert_eq!(
+        finalized_text.root.edges[1].target.tests,
+        vec![StructuralTest::ExcludeSource(WordText::from("y"))]
+    );
+
+    // Two independent unkeyed Exists child edges filtered by `a.op == "+"` and `"-" != b.op`
+    // must promote to StructuralTest::{Op, ExcludeOp} and demote both captures to Local.
+    let op_clause = MatchClause {
+        root: StructuralMatch {
+            element: MatchElement::Node,
+            kinds: vec![KindBits::from(1_u16)],
+            line_spatial: LineSpatialFilter::Any,
+            tests: Vec::new(),
+            edges: vec![
+                StructuralEdge {
+                    navigation: Navigation::Child,
+                    through: EdgePath::Direct,
+                    seal: Seal::Exists,
+                    key: EdgeKey::Unkeyed,
+                    target: StructuralMatch {
+                        element: MatchElement::Node,
+                        kinds: vec![KindBits::from(2_u16)],
+                        line_spatial: LineSpatialFilter::Any,
+                        tests: Vec::new(),
+                        edges: Vec::new(),
+                        capture: CaptureMode::Operand(Count(1)),
+                    },
+                },
+                StructuralEdge {
+                    navigation: Navigation::Child,
+                    through: EdgePath::Direct,
+                    seal: Seal::Exists,
+                    key: EdgeKey::Unkeyed,
+                    target: StructuralMatch {
+                        element: MatchElement::Node,
+                        kinds: vec![KindBits::from(3_u16)],
+                        line_spatial: LineSpatialFilter::Any,
+                        tests: Vec::new(),
+                        edges: Vec::new(),
+                        capture: CaptureMode::Operand(Count(2)),
+                    },
+                },
+            ],
+            capture: CaptureMode::Project,
+        },
+        extent: MatchExtent::Single,
+        conditions: vec![
+            MatchCondition {
+                left: MatchValue::Read(Count(1), MatchProperty::Op),
+                comparison: Comparison::Equal,
+                right: MatchValue::Bytes(WordText::from("+")),
+            },
+            MatchCondition {
+                left: MatchValue::Bytes(WordText::from("-")),
+                comparison: Comparison::Unequal,
+                right: MatchValue::Read(Count(2), MatchProperty::Op),
+            },
+        ],
+        or_groups: Vec::new(),
+        suppression: EmissionPolicy::Unconditional,
+    };
+    let finalized_op = lowerer
+        .finalize_clause(
+            op_clause,
+            SlotNames(vec![
+                WordText::from("r"),
+                WordText::from("a"),
+                WordText::from("b"),
+            ]),
+            &vocab,
+            Count(4),
+            MultiValuedFields::EMPTY,
+        )
+        .expect("two unkeyed Exists child edges with scalar Op ==/!= finalize cleanly");
+    assert!(finalized_op.conditions.is_empty());
+    assert_eq!(
+        finalized_op.root.edges[0].target.capture,
+        CaptureMode::Local
+    );
+    assert_eq!(
+        finalized_op.root.edges[1].target.capture,
+        CaptureMode::Local
+    );
+    assert_eq!(
+        finalized_op.root.edges[0].target.tests,
+        vec![StructuralTest::Op(WordText::from("+"))]
+    );
+    assert_eq!(
+        finalized_op.root.edges[1].target.tests,
+        vec![StructuralTest::ExcludeOp(WordText::from("-"))]
+    );
+}

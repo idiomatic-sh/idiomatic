@@ -8,8 +8,9 @@ use crate::direct_match::concepts::compiler_shape::types::{ClauseU16, ExportCaps
 use crate::direct_match::concepts::compiler_vm::constants::NO_VM_REG;
 use crate::direct_match::concepts::compiler_vm::schema::{
     ClauseLeafPlan, CompiledNodeClause, EmitEdgeCtx, IrTreeSummary, LeafOverrideEntry,
-    LeafPatchAcc, MergedEdge, PreparedLeafPatch, RegNodeBind, ReserveStep, ResumeBuildAcc,
-    ResumePlanSpec, ResumeVmEmitState, ShapeDepthWork, SlotNodeBind, VmCompileConfig,
+    LeafPatchAcc, LiveSlots, MergedEdge, PreparedLeafPatch, RegNodeBind, ReserveStep,
+    ResumeBuildAcc, ResumePlanSpec, ResumeVmEmitState, ShapeDepthWork, SlotNodeBind,
+    TupleCheckBatch, VmCompileConfig,
 };
 use crate::direct_match::concepts::compiler_vm::types::{CaptureSlotU16, PeakRegCount, VmReg};
 use crate::direct_match::concepts::program_ir::constants::{MAX_VM_REGS, MAX_VM_SLOTS};
@@ -548,7 +549,7 @@ fn try_compile_resume_tail(
         track_anc_all: ir.track_anc_all,
         owner_dep_slots: ir.owner_dep_slots,
         node_kinds,
-        live_slots: ir.live_slots,
+        live_slots: LiveSlots::Active(ir.live_slots),
     });
     let mut node_regs = vec![NO_VM_REG; ir.nodes.len()];
     if let Some(root_slot) = node_regs.first_mut() {
@@ -577,7 +578,8 @@ fn try_compile_resume_tail(
         acc,
     };
     emit_valid_subtree_vm(&mut emit_state)?;
-    let vm_prog = vm::finish_vm_builder(emit_state.builder, ir.tuple_checks)?;
+    let vm_prog =
+        vm::finish_vm_builder(emit_state.builder, TupleCheckBatch::Checks(ir.tuple_checks))?;
     let live_mask = dag_emit_vm_restore::collect_live_in_regs(&vm_prog.ops);
     let live_regs: Vec<RegNodeBind> = emit_state
         .acc

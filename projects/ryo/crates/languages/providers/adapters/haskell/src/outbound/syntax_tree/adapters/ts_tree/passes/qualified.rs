@@ -10,6 +10,7 @@ use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::Flag;
 use ryo_parser::tree::types::FlatNode;
 use ryo_parser_haskell::{Field, LexKind, LexToken, NodeKind};
+use std::sync::Arc;
 
 /// Parsed module import directives and implicit `Prelude` state.
 struct ImportEnv {
@@ -149,7 +150,7 @@ impl ImportEnv {
                         qual_buf.0.push_str(found.0);
                         drop(self.explicit_imports.insert(
                             OwnedIdent(Box::from(found.0)),
-                            QualifiedText(Box::from(qual_buf.0.as_str())),
+                            QualifiedText(Arc::from(qual_buf.0.as_str())),
                         ));
                     }
                 }
@@ -299,7 +300,7 @@ impl ImportEnv {
             qual_buf.0.push_str(canonical_mod);
             qual_buf.0.push('.');
             qual_buf.0.push_str(id_text.0);
-            return ResolvedName::Found(QualifiedText(Box::from(qual_buf.0.as_str())));
+            return ResolvedName::Found(QualifiedText(Arc::from(qual_buf.0.as_str())));
         }
         ResolvedName::None
     }
@@ -312,7 +313,7 @@ impl ImportEnv {
         qual_buf: &mut QualBuf,
     ) -> ResolvedName {
         if let Some(explicit) = self.explicit_imports.get(text.0) {
-            return ResolvedName::Found(explicit.clone());
+            return ResolvedName::Found(QualifiedText(Arc::clone(&explicit.0)));
         }
         if self.implicit_prelude == Flag::Raised
             && prelude_set.contains(text.0)
@@ -322,7 +323,7 @@ impl ImportEnv {
             qual_buf.0.push_str(PRELUDE_MODULE);
             qual_buf.0.push('.');
             qual_buf.0.push_str(text.0);
-            return ResolvedName::Found(QualifiedText(Box::from(qual_buf.0.as_str())));
+            return ResolvedName::Found(QualifiedText(Arc::from(qual_buf.0.as_str())));
         }
         ResolvedName::None
     }

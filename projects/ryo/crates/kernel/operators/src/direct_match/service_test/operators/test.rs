@@ -481,6 +481,77 @@ fn op_spelling_and_not_in_execute_soundly() -> Result<(), DirectTestError> {
         alternatives: vec![],
     };
     assert_eq!(run_op_plans(&provider, &[impossible_op])?.len(), 0);
+
+    // Scalar StructuralTest::{Op, ExcludeOp, ExcludeSource} execute independently and reject accurately.
+    let scalar_op_plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                line_spatial: LineSpatialFilter::Any,
+                element: MatchElement::Node,
+                kinds: vec![KindBits(2)],
+                tests: vec![StructuralTest::Op(WordText::from("&&".to_owned()))],
+                edges: vec![],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![],
+            or_groups: vec![],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    let scalar_op_hits = run_op_plans(&provider, &[scalar_op_plan])?;
+    assert_eq!(scalar_op_hits.len(), 2);
+
+    let scalar_exclude_op_plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                line_spatial: LineSpatialFilter::Any,
+                element: MatchElement::Node,
+                kinds: vec![KindBits(2)],
+                tests: vec![StructuralTest::ExcludeOp(WordText::from("||".to_owned()))],
+                edges: vec![],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![],
+            or_groups: vec![],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    let scalar_exclude_op_hits = run_op_plans(&provider, &[scalar_exclude_op_plan])?;
+    assert_eq!(scalar_exclude_op_hits.len(), 2);
+
+    let scalar_exclude_source_plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                line_spatial: LineSpatialFilter::Any,
+                element: MatchElement::Node,
+                kinds: vec![KindBits(2)],
+                tests: vec![
+                    StructuralTest::ExcludeOp(WordText::from("||".to_owned())),
+                    StructuralTest::ExcludeSource(WordText::from("a&&e".to_owned())),
+                ],
+                edges: vec![],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: vec![],
+            or_groups: vec![],
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: vec![],
+    };
+    let scalar_exclude_source_hits = run_op_plans(&provider, &[scalar_exclude_source_plan])?;
+    assert_eq!(scalar_exclude_source_hits.len(), 1);
+    assert_eq!(
+        (
+            scalar_exclude_source_hits[0].start.0,
+            scalar_exclude_source_hits[0].end.0
+        ),
+        (0, 4)
+    );
     Ok(())
 }
 

@@ -1,7 +1,6 @@
 //! Internal zero-copy handles, decoded numeric values, and worker storage for `ra_tree`.
 
 use crate::domain::syntax::types::LexemeText;
-use core::borrow::Borrow;
 use core::hash::{Hash, Hasher};
 use core::ops::Deref;
 use ra_ap_syntax::{GreenNode, SyntaxKind};
@@ -349,16 +348,6 @@ pub(super) enum RaFieldFilter {
 /// Monotonic synthetic scope-span sequence counter preventing same-span collisions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SynthScopeSeq(pub u32);
-
-/// Owned identifier key tracking names bound directly in the active Rust scope frame.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) struct FrameIdent(pub Box<str>);
-
-impl Borrow<str> for FrameIdent {
-    fn borrow(&self) -> &str {
-        &self.0
-    }
-}
 
 /// Declaration category of a Rust intra-file lexical binding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,5 +1,8 @@
 //! Cross-slot join pushdown with equality transitivity.
 
+use super::super::types::{
+    JoinAttachOutcome, PendingJoinAttach, PendingJoinBatch, PendingJoinOrigin, PendingJoinSlot,
+};
 use super::classify;
 use crate::direct_match::concepts::compiler_shape::schema::{
     ActiveEqGroup, DsuMember, EqClassDsu, EqEdge, ExistsPathKind, GroupMember, JoinPushOutcome,
@@ -293,29 +296,33 @@ pub(super) fn dsu_union(dsu: &mut EqClassDsu, idx_a: Count, idx_b: Count) {
     }
 }
 
-/// Attaches a deduplicated join test onto the uniquely bound shape capturing `slot`.
-pub(super) fn attach_join_test(
-    root: &mut CompiledShape,
-    slot: Count,
-    test: CompiledJoinTest,
-) -> Flag {
-    let mut stack = vec![root];
-    while let Some(cur) = stack.pop() {
-        if classify::shape_binds_slot(cur, slot) == Flag::Raised {
-            if contains_join_test(&cur.join_tests, &test) == Flag::Lowered {
-                classify::push_boxed(&mut cur.join_tests, test);
+impl PendingJoinBatch {
+    /// Attaches all pending join tests targeting `slot` onto `shape`, recording attached outcomes.
+    fn attach_slot(&mut self, shape: &mut CompiledShape, slot: Count) {
+        let start = self
+            .pending
+            .partition_point(|entry| entry.target_slot < slot);
+        let Some(tail) = self.pending.get_mut(start..) else {
+            return;
+        };
+        for entry in tail {
+            if entry.target_slot != slot {
+                break;
             }
-            return Flag::Raised;
+            if let PendingJoinSlot::Pending(test) =
+                core::mem::replace(&mut entry.slot, PendingJoinSlot::Attached)
+            {
+                if contains_join_test(&shape.join_tests, &test) == Flag::Lowered {
+                    classify::push_boxed(&mut shape.join_tests, test);
+                }
+                if let PendingJoinOrigin::Condition(cond_idx) = entry.origin
+                    && let Some(outcome) = self.outcomes.get_mut(cond_idx.0)
+                {
+                    *outcome = JoinAttachOutcome::Attached;
+                }
+            }
         }
-        stack.extend(
-            cur.edges
-                .iter_mut()
-                .rev()
-                .filter(|edge| edge.seal == Seal::Exists && matches!(edge.key, EdgeKey::Unkeyed))
-                .map(|edge| &mut edge.target),
-        );
     }
-    Flag::Lowered
 }
 
 /// Analyzes a single condition for cross-slot or self-slot join pushdown.
@@ -491,20 +498,71 @@ pub(super) fn push_join_tests(
 ) -> Vec<CompiledCondition> {
     let ranks = collect_ranks(root);
     let mut eq_edges = Vec::with_capacity(conditions.len());
-    conditions.retain(|cond| match plan_join_condition(cond, &ranks, col_slots) {
-        JoinPushOutcome::NotPushable => true,
-        JoinPushOutcome::Push(oriented) => {
-            attach_join_test(root, oriented.target_slot, oriented.test) == Flag::Lowered
-        }
-        JoinPushOutcome::PushWithEq { oriented, eq_edge } => {
-            eq_edges.push(eq_edge);
-            attach_join_test(root, oriented.target_slot, oriented.test) == Flag::Lowered
-        }
-    });
-    for join in compute_transitive_joins(&eq_edges, &ranks) {
-        match attach_join_test(root, join.target_slot, join.test) {
-            Flag::Raised | Flag::Lowered => {}
+    let mut pending = Vec::with_capacity(conditions.len());
+    let cond_slice: &[CompiledCondition] = conditions.as_slice();
+    for (idx, cond) in cond_slice.iter().enumerate() {
+        match plan_join_condition(cond, &ranks, col_slots) {
+            JoinPushOutcome::NotPushable => {}
+            JoinPushOutcome::Push(oriented) => {
+                let order = Count(pending.len());
+                pending.push(PendingJoinAttach {
+                    target_slot: oriented.target_slot,
+                    order,
+                    origin: PendingJoinOrigin::Condition(Count(idx)),
+                    slot: PendingJoinSlot::Pending(oriented.test),
+                });
+            }
+            JoinPushOutcome::PushWithEq { oriented, eq_edge } => {
+                eq_edges.push(eq_edge);
+                let order = Count(pending.len());
+                pending.push(PendingJoinAttach {
+                    target_slot: oriented.target_slot,
+                    order,
+                    origin: PendingJoinOrigin::Condition(Count(idx)),
+                    slot: PendingJoinSlot::Pending(oriented.test),
+                });
+            }
         }
     }
+    for join in compute_transitive_joins(&eq_edges, &ranks) {
+        let order = Count(pending.len());
+        pending.push(PendingJoinAttach {
+            target_slot: join.target_slot,
+            order,
+            origin: PendingJoinOrigin::Transitive,
+            slot: PendingJoinSlot::Pending(join.test),
+        });
+    }
+    if pending.is_empty() {
+        return conditions;
+    }
+    pending.sort_unstable_by_key(|entry| (entry.target_slot, entry.order));
+    let mut batch = PendingJoinBatch {
+        pending,
+        outcomes: vec![JoinAttachOutcome::Keep; conditions.len()],
+    };
+    let mut stack = vec![root];
+    while let Some(cur) = stack.pop() {
+        match cur.capture {
+            CaptureMode::Project => batch.attach_slot(cur, Count(0)),
+            CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => {
+                batch.attach_slot(cur, slot);
+            }
+            CaptureMode::Local => {}
+        }
+        stack.extend(
+            cur.edges
+                .iter_mut()
+                .rev()
+                .filter(|edge| edge.seal == Seal::Exists && matches!(edge.key, EdgeKey::Unkeyed))
+                .map(|edge| &mut edge.target),
+        );
+    }
+    let mut idx = 0_usize;
+    conditions.retain(|_| {
+        let keep = !matches!(batch.outcomes.get(idx), Some(JoinAttachOutcome::Attached));
+        idx += 1_usize;
+        keep
+    });
     conditions
 }

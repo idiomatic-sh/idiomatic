@@ -6,10 +6,10 @@ use super::super::constants::{
     RUST_BUILTIN_TYPES, SELF_SEGMENT,
 };
 use super::super::schemas;
-use super::super::types::{FrameIdent, GreenChild, GreenView, NameRefToken, RaBindingKind};
+use super::super::types::{GreenChild, GreenView, NameRefToken, RaBindingKind, ScopeDepth};
 use crate::domain::syntax::types::LexemeText;
 use ra_ap_syntax::{NodeOrToken, SyntaxKind};
-use rustc_hash::FxHashSet;
+use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::lexical_scope::schema::BuiltinStatus;
 use ryo_language::{ByteSpan, Flag, NameText, Offset};
 
@@ -131,13 +131,15 @@ pub(super) enum AssignMode {
     ReadOnly,
 }
 
-/// Whether a Rust `PATH` begins with a leading `::` root separator.
+/// Whether a Rust `PATH` is relative, starts with `::`, or begins with a `<T as Trait>` anchor.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum PathRoot {
-    /// Path has no leading `::`.
+    /// Path starts with an ordinary lexical or keyword segment.
     Relative,
-    /// Path starts with `::`.
+    /// Path starts with a leading `::` root separator.
     Absolute,
+    /// Path starts with a `<Type>` or `<Type as Trait>` type anchor.
+    TypeAnchored,
 }
 
 /// Static binding category label for `RaBindingKind`.
@@ -339,11 +341,15 @@ pub(super) fn else_keyword_offset(green: GreenView<'_>, start: Offset) -> Offset
     Offset::from(u32::MAX)
 }
 
-/// Whether a single `IDENT_PAT` node names an identifier present in `frame`.
-fn pat_ident_in_frame(node: GreenView<'_>, frame: &FxHashSet<FrameIdent>) -> Flag {
+/// Whether a single `IDENT_PAT` node names an identifier bound directly at `cur_depth`.
+fn pat_ident_in_frame(
+    node: GreenView<'_>,
+    frame_depth: &FxHashMap<LexemeText<'_>, ScopeDepth>,
+    cur_depth: ScopeDepth,
+) -> Flag {
     if schemas::raw_kind(node.0.kind().0) == SyntaxKind::IDENT_PAT
         && let DirectName::Present { name, .. } = direct_name_info(node, Offset::from(0_u32))
-        && frame.contains(name.0)
+        && frame_depth.get(&name).copied() == Some(cur_depth)
     {
         Flag::Raised
     } else {
@@ -351,9 +357,13 @@ fn pat_ident_in_frame(node: GreenView<'_>, frame: &FxHashSet<FrameIdent>) -> Fla
     }
 }
 
-/// Whether any `IDENT_PAT` inside `pat` names an identifier already present in `frame`.
-pub(super) fn pat_shadows_frame(pat: GreenView<'_>, frame: &FxHashSet<FrameIdent>) -> Flag {
-    if pat_ident_in_frame(pat, frame) == Flag::Raised {
+/// Whether any `IDENT_PAT` inside `pat` names an identifier already declared directly at `cur_depth`.
+pub(super) fn pat_shadows_frame(
+    pat: GreenView<'_>,
+    frame_depth: &FxHashMap<LexemeText<'_>, ScopeDepth>,
+    cur_depth: ScopeDepth,
+) -> Flag {
+    if pat_ident_in_frame(pat, frame_depth, cur_depth) == Flag::Raised {
         return Flag::Raised;
     }
     let mut stack = vec![schemas::green_children(pat)];
@@ -368,7 +378,7 @@ pub(super) fn pat_shadows_frame(pat: GreenView<'_>, frame: &FxHashSet<FrameIdent
         if is_binding_pat_kind(schemas::raw_kind(green.0.kind().0)) == Flag::Lowered {
             continue;
         }
-        if pat_ident_in_frame(green, frame) == Flag::Raised {
+        if pat_ident_in_frame(green, frame_depth, cur_depth) == Flag::Raised {
             return Flag::Raised;
         }
         stack.push(schemas::green_children(green));
@@ -380,7 +390,7 @@ pub(super) fn pat_shadows_frame(pat: GreenView<'_>, frame: &FxHashSet<FrameIdent
 struct PathSegCollector<'ast, 'out> {
     /// Destination list of path segments in source order.
     out: &'out mut Vec<PathSeg<'ast>>,
-    /// Whether the path began with a leading `::` separator.
+    /// Root classification of the path (`Relative`, leading `::` `Absolute`, or `<T>` `TypeAnchored`).
     root: PathRoot,
 }
 
@@ -393,7 +403,9 @@ impl<'ast> PathSegCollector<'ast, '_> {
             match part {
                 NodeOrToken::Token(tok) => {
                     let kind = schemas::raw_kind(tok.kind().0);
-                    if matches!(
+                    if kind == SyntaxKind::COLON2 {
+                        self.root = PathRoot::Absolute;
+                    } else if matches!(
                         kind,
                         SyntaxKind::SELF_KW | SyntaxKind::SUPER_KW | SyntaxKind::CRATE_KW
                     ) {
@@ -410,80 +422,112 @@ impl<'ast> PathSegCollector<'ast, '_> {
                             },
                             lexical,
                         });
+                    } else {
+                        // Other tokens inside PATH_SEGMENT are non-segment punctuation/trivia.
                     }
                 }
-                NodeOrToken::Node(sub)
-                    if schemas::raw_kind(sub.kind().0) == SyntaxKind::NAME_REF =>
-                {
-                    if let NameRefToken::Found {
-                        text,
-                        kind,
-                        offset,
-                        len: leaf_len,
-                    } = schemas::name_ref_token(GreenView(sub))
-                    {
-                        let lexical = if matches!(
+                NodeOrToken::Node(sub) => {
+                    let sub_kind = schemas::raw_kind(sub.kind().0);
+                    if sub_kind == SyntaxKind::NAME_REF {
+                        if let NameRefToken::Found {
+                            text,
                             kind,
-                            SyntaxKind::IDENT | SyntaxKind::SELF_KW | SyntaxKind::SELF_TYPE_KW
-                        ) {
-                            Flag::Raised
-                        } else {
-                            Flag::Lowered
-                        };
-                        let tok_start = cursor.saturating_add(u32::from(offset));
-                        self.out.push(PathSeg {
-                            name: text,
-                            span: ByteSpan {
-                                start: Offset::from(tok_start),
-                                end: Offset::from(tok_start.saturating_add(u32::from(leaf_len))),
-                            },
-                            lexical,
-                        });
+                            offset,
+                            len: leaf_len,
+                        } = schemas::name_ref_token(GreenView(sub))
+                        {
+                            let lexical = if matches!(
+                                kind,
+                                SyntaxKind::IDENT | SyntaxKind::SELF_KW | SyntaxKind::SELF_TYPE_KW
+                            ) {
+                                Flag::Raised
+                            } else {
+                                Flag::Lowered
+                            };
+                            let tok_start = cursor.saturating_add(u32::from(offset));
+                            self.out.push(PathSeg {
+                                name: text,
+                                span: ByteSpan {
+                                    start: Offset::from(tok_start),
+                                    end: Offset::from(
+                                        tok_start.saturating_add(u32::from(leaf_len)),
+                                    ),
+                                },
+                                lexical,
+                            });
+                        }
+                    } else if sub_kind == SyntaxKind::TYPE_ANCHOR {
+                        self.root = PathRoot::TypeAnchored;
+                    } else {
+                        // Generic arg lists and other child nodes carry no segment identifier.
                     }
                 }
-                NodeOrToken::Node(_) => {}
             }
             cursor = cursor.saturating_add(len);
         }
     }
 }
 
-/// Collect ordered `PathSeg` entries from a Rust `PATH` green node.
+/// Collect ordered `PathSeg` entries from a Rust `PATH` green node without heap allocation.
 pub(super) fn collect_path_segments<'ast>(
     path: GreenView<'ast>,
     start: Offset,
     out: &mut Vec<PathSeg<'ast>>,
 ) -> PathRoot {
+    let base = out.len();
     let mut collector = PathSegCollector {
         out,
         root: PathRoot::Relative,
     };
-    let mut stack = vec![(schemas::green_children(path), u32::from(start))];
-    while let Some((iter, cursor)) = stack.last_mut() {
-        let Some(child) = iter.next() else {
-            drop(stack.pop());
-            continue;
-        };
-        match child {
-            GreenChild::Token { kind, len, .. } => {
-                if collector.out.is_empty() && kind == SyntaxKind::COLON2 {
+    let mut iter = schemas::green_children(path);
+    let mut cursor = u32::from(start);
+    let mut next_path = FoundGreenSpan::Absent;
+    let mut saw_child_node = Flag::Lowered;
+    loop {
+        let next_child = iter.next();
+        match next_child {
+            None => {
+                let FoundGreenSpan::Present(parent_path) = next_path else {
+                    break;
+                };
+                next_path = FoundGreenSpan::Absent;
+                saw_child_node = Flag::Lowered;
+                iter = schemas::green_children(parent_path.green);
+                cursor = u32::from(parent_path.span.start);
+            }
+            Some(GreenChild::Token { kind, len, .. }) => {
+                if saw_child_node == Flag::Lowered && kind == SyntaxKind::COLON2 {
                     collector.root = PathRoot::Absolute;
                 }
-                *cursor = cursor.saturating_add(u32::from(len));
+                cursor = cursor.saturating_add(u32::from(len));
             }
-            GreenChild::Node { green, len } => {
-                let child_start = Offset::from(*cursor);
-                *cursor = cursor.saturating_add(u32::from(len));
+            Some(GreenChild::Node { green, len }) => {
+                let child_start = Offset::from(cursor);
+                cursor = cursor.saturating_add(u32::from(len));
                 let kind = schemas::raw_kind(green.0.kind().0);
                 if kind == SyntaxKind::PATH {
-                    stack.push((schemas::green_children(green), u32::from(child_start)));
+                    saw_child_node = Flag::Raised;
+                    next_path = FoundGreenSpan::Present(GreenSpan {
+                        green,
+                        span: ByteSpan {
+                            start: child_start,
+                            end: Offset::from(cursor),
+                        },
+                    });
                 } else if kind == SyntaxKind::PATH_SEGMENT {
+                    saw_child_node = Flag::Raised;
                     collector.collect_segment_ident(green, child_start);
+                } else if kind == SyntaxKind::TYPE_ANCHOR {
+                    saw_child_node = Flag::Raised;
+                    collector.root = PathRoot::TypeAnchored;
                 } else {
                     // Other children are not path segments.
                 }
             }
         }
+    }
+    if let Some(added) = collector.out.get_mut(base..) {
+        added.reverse();
     }
     collector.root
 }
@@ -491,7 +535,7 @@ pub(super) fn collect_path_segments<'ast>(
 /// Extract the leading lexical identifier from a `PATH` green node.
 pub(super) fn path_head(path: GreenView<'_>, start: Offset) -> PathHead<'_> {
     let mut segs = Vec::new();
-    if collect_path_segments(path, start, &mut segs) == PathRoot::Absolute {
+    if collect_path_segments(path, start, &mut segs) != PathRoot::Relative {
         return PathHead::NonLexical;
     }
     let Some(&first) = segs.first() else {
@@ -569,7 +613,7 @@ pub(super) fn inspect_use_tree<'ast>(
                 if kind == SyntaxKind::PATH {
                     segs.clear();
                     match collect_path_segments(green, start, segs) {
-                        PathRoot::Relative | PathRoot::Absolute => {}
+                        PathRoot::Relative | PathRoot::Absolute | PathRoot::TypeAnchored => {}
                     }
                     if let Some(&seg) = segs.last() {
                         if seg.name.0 != SELF_SEGMENT {

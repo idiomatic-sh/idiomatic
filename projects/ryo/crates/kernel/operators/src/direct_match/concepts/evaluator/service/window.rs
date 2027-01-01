@@ -1,11 +1,11 @@
 //! Pure window-aggregate, file-preorder stream, and row-classification helpers for `evaluator`.
 
 use super::super::schema::{
-    CfgRank, CfgRankedHeader, ClassicWinWalk, EvalInt, EvalReject, PreorderKey, PriorBest,
-    SeriesOrderKey, SeriesStep,
+    BindingsView, BoundLookup, CfgRank, CfgRankedHeader, ClassicWinWalk, ClassicWindowSeries,
+    EvalInt, EvalReject, PreorderKey, PriorBest, SeriesOrderKey, SeriesStep,
 };
-use super::super::types::{ClassicWindowSeries, FactEntry, FactRow, SeriesEvalStack};
-use super::condition;
+use super::super::types::{FactRow, FactView, SeriesEvalStack};
+use super::{condition, policy};
 use crate::direct_match::concepts::matched_hits::schema::HitHeader;
 use crate::direct_match::schema::{BoundSlot, CompiledClause, CompiledCondition, CompiledOrGroup};
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
@@ -150,46 +150,57 @@ pub(super) fn sort_cfg_hits_first(clauses: &[CompiledClause], headers: &mut [Hit
 
 /// Looks up the start byte offset of capture `slot` in one row's binding list (O(1) when dense).
 #[inline]
-fn find_bound_start<N>(bindings: &[BoundSlot<N>], slot: Count) -> Result<EvalInt, EvalReject>
+fn find_bound_start<N>(bindings: BindingsView<'_, N>, slot: Count) -> Result<EvalInt, EvalReject>
 where
     N: Copy,
 {
-    if let Some(&bound) = bindings.get(slot.0)
-        && bound.slot == slot
-    {
-        return Ok(EvalInt(i64::from(bound.start.0)));
+    match policy::find_bound_slot(bindings, slot) {
+        BoundLookup::Found(bound) => Ok(EvalInt(i64::from(bound.start.0))),
+        BoundLookup::Absent => Err(EvalReject::Undefined),
     }
-    for &bound in bindings {
-        if bound.slot == slot {
-            return Ok(EvalInt(i64::from(bound.start.0)));
-        }
-    }
-    Err(EvalReject::Undefined)
 }
 
 /// Looks up one numeric fact `(slot, prop)` in one row's bounded fact list.
 #[inline]
 fn find_numeric_fact(
-    facts: &[FactEntry],
+    facts: FactView<'_>,
     slot: Count,
     prop: SyntaxProperty,
 ) -> Result<EvalInt, EvalReject> {
-    for fact in facts {
-        if fact.slot == slot && fact.prop == prop {
-            return match fact.val.as_ref() {
-                SyntaxValue::Number(num) => Ok(EvalInt(i64::from(*num))),
-                SyntaxValue::Absent
-                | SyntaxValue::Text(_)
-                | SyntaxValue::Expression(_)
-                | SyntaxValue::FloatOrder { .. }
-                | SyntaxValue::PatternStatus(_)
-                | SyntaxValue::BindingState(_)
-                | SyntaxValue::BindingAccess(_)
-                | SyntaxValue::Items(_) => Err(EvalReject::Undefined),
-            };
+    let mut matched = None;
+    match facts {
+        FactView::Direct(direct) => {
+            for fact in direct {
+                if fact.direct_slot == slot && fact.direct_prop == prop {
+                    matched = Some(&fact.direct_val);
+                    break;
+                }
+            }
+        }
+        FactView::Shared(shared) => {
+            for fact in shared {
+                if fact.slot == slot && fact.prop == prop {
+                    matched = Some(fact.val.as_ref());
+                    break;
+                }
+            }
+        }
+        FactView::Appended { prefix, tail } => {
+            for fact in prefix {
+                if fact.slot == slot && fact.prop == prop {
+                    matched = Some(fact.val.as_ref());
+                    break;
+                }
+            }
+            if matched.is_none() && tail.slot == slot && tail.prop == prop {
+                matched = Some(tail.val.as_ref());
+            }
         }
     }
-    Err(EvalReject::Undefined)
+    match matched {
+        Some(SyntaxValue::Number(num)) => Ok(EvalInt(i64::from(*num))),
+        _ => Err(EvalReject::Undefined),
+    }
 }
 
 impl SeriesEvalStack {
@@ -201,13 +212,14 @@ impl SeriesEvalStack {
         match series {
             Series::Start(slot) => {
                 for row in rows {
-                    self.buf.push(find_bound_start(&row.bindings, *slot)?);
+                    self.buf.push(find_bound_start(row.bindings.view(), *slot)?);
                 }
                 Ok(())
             }
             Series::Column(slot, prop) => {
                 for row in rows {
-                    self.buf.push(find_numeric_fact(&row.facts, *slot, *prop)?);
+                    self.buf
+                        .push(find_numeric_fact(row.facts.view(), *slot, *prop)?);
                 }
                 Ok(())
             }
@@ -253,7 +265,11 @@ impl SeriesEvalStack {
     }
 
     /// Replace the top two `row_len` slices `(values, keys)` with running prior maximum ordered by `keys`.
-    fn combine_prior_max(&mut self, row_len: Count) -> Result<(), EvalReject> {
+    fn combine_prior_max(
+        &mut self,
+        row_len: Count,
+        ordered: &mut BTreeSet<SeriesOrderKey>,
+    ) -> Result<(), EvalReject> {
         let two_slices = row_len.0.checked_mul(2).ok_or(EvalReject::Undefined)?;
         let val_start = self
             .buf
@@ -261,10 +277,10 @@ impl SeriesEvalStack {
             .checked_sub(two_slices)
             .ok_or(EvalReject::Undefined)?;
         let key_start = val_start + row_len.0;
-        self.ordered = BTreeSet::new();
+        ordered.clear();
         if let Some(keys) = self.buf.get(key_start..key_start + row_len.0) {
             for (idx, &value) in keys.iter().enumerate() {
-                self.ordered.extend([SeriesOrderKey {
+                ordered.extend([SeriesOrderKey {
                     value,
                     row_idx: Count(idx),
                 }]);
@@ -272,7 +288,7 @@ impl SeriesEvalStack {
         }
         let mut best = PriorBest::Unset;
         if let Some(vals) = self.buf.get_mut(val_start..key_start) {
-            for entry in &self.ordered {
+            for entry in ordered.iter() {
                 if let Some(slot) = vals.get_mut(entry.row_idx.0) {
                     let cur = *slot;
                     let prev = match best {
@@ -309,8 +325,8 @@ where
     let mut work = vec![SeriesStep::Eval(series)];
     let mut stack = SeriesEvalStack {
         buf: Vec::with_capacity(row_len.0.saturating_mul(2)),
-        ordered: BTreeSet::new(),
     };
+    let mut ordered = BTreeSet::new();
     while let Some(step) = work.pop() {
         match step {
             SeriesStep::Eval(cur) => match cur {
@@ -328,7 +344,7 @@ where
                 Series::Value(_) => return Err(EvalReject::Undefined),
             },
             SeriesStep::CombineDiff => stack.combine_diff(row_len)?,
-            SeriesStep::CombinePriorMax => stack.combine_prior_max(row_len)?,
+            SeriesStep::CombinePriorMax => stack.combine_prior_max(row_len, &mut ordered)?,
         }
     }
     if stack.buf.len() == row_len.0 {
@@ -511,10 +527,13 @@ pub(super) const fn binding_order<N>(slot: &BoundSlot<N>) -> PreorderKey {
 }
 
 /// Compute the preorder sort key for `row` based on capture slot 0.
-pub(super) fn row_preorder_key<N>(row: &FactRow<N>) -> PreorderKey {
-    match row.bindings.iter().find(|bound| bound.slot == Count(0)) {
-        Some(slot0) => binding_order(slot0),
-        None => PreorderKey {
+pub(super) fn row_preorder_key<N>(row: &FactRow<N>) -> PreorderKey
+where
+    N: Copy,
+{
+    match policy::find_bound_slot(row.bindings.view(), Count(0)) {
+        BoundLookup::Found(slot0) => binding_order(&slot0),
+        BoundLookup::Absent => PreorderKey {
             start: Offset(u32::MAX),
             inv_end: Offset(u32::MAX),
         },

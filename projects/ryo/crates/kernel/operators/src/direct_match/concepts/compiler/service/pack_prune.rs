@@ -120,12 +120,10 @@ impl UnscreenedPackPruner<'_> {
         if hints.has_selective_root_filter == Flag::Lowered
             && hints.has_expensive_root_edge == Flag::Raised
         {
-            let lazy_groups: Vec<Box<[ScreenId]>> = clause
-                .literal_groups
-                .iter()
-                .filter(|group| is_high_selectivity_lazy_group(group, self.needles) == Flag::Raised)
-                .cloned()
-                .collect();
+            let mut lazy_groups = mem::take(&mut clause.literal_groups).into_vec();
+            lazy_groups.retain(|group| {
+                is_high_selectivity_lazy_group(group, self.needles) == Flag::Raised
+            });
             if lazy_groups.is_empty() {
                 clause.literal_groups = Box::new([]);
                 self.stats.pruned_literal_clauses.0 += 1;
@@ -163,11 +161,19 @@ impl UnscreenedPackPruner<'_> {
         let before_re = clause.regex_ids.len();
         let tight_first_byte =
             clause.first_byte[0].count_ones() + clause.first_byte[1].count_ones() <= 4;
-        let has_strong_literal = clause.literal_groups.iter().any(|group| {
-            screening_compact::is_group_allowed_unscreened(group, self.needles, self.introducers)
+        let mut has_strong_literal = Flag::Lowered;
+        for group in &clause.literal_groups {
+            if screening_compact::is_group_allowed_unscreened(group, self.needles, self.introducers)
                 == Flag::Raised
-        });
-        if tight_first_byte || text_coverage == TextIndexCoverage::Full || has_strong_literal {
+            {
+                has_strong_literal = Flag::Raised;
+                break;
+            }
+        }
+        if tight_first_byte
+            || text_coverage == TextIndexCoverage::Full
+            || has_strong_literal == Flag::Raised
+        {
             clause.regex_ids = Box::new([]);
         } else {
             let drop_ci = kind_coverage == KindScreenCoverage::Partial
@@ -175,26 +181,19 @@ impl UnscreenedPackPruner<'_> {
                 && hints.keeps_heavy_fact_screen == Flag::Lowered;
             let drop_general = kind_coverage == KindScreenCoverage::Partial
                 && hints.keeps_heavy_fact_screen == Flag::Lowered;
-            let kept: Vec<ScreenId> = clause
-                .regex_ids
-                .iter()
-                .copied()
-                .filter(|id| {
-                    (!drop_general
+            let mut kept = mem::take(&mut clause.regex_ids).into_vec();
+            kept.retain(|id| {
+                (!drop_general
+                    || !matches!(
+                        self.regex_entries.get(id.0),
+                        Some(RegexScreenEntry::General(_))
+                    ))
+                    && (!drop_ci
                         || !matches!(
                             self.regex_entries.get(id.0),
-                            Some(RegexScreenEntry::General(_))
+                            Some(RegexScreenEntry::CiAscii(_) | RegexScreenEntry::CiAsciiEscape(_))
                         ))
-                        && (!drop_ci
-                            || !matches!(
-                                self.regex_entries.get(id.0),
-                                Some(
-                                    RegexScreenEntry::CiAscii(_)
-                                        | RegexScreenEntry::CiAsciiEscape(_)
-                                )
-                            ))
-                })
-                .collect();
+            });
             clause.regex_ids = kept.into_boxed_slice();
         }
         let dropped = before_re.saturating_sub(clause.regex_ids.len());

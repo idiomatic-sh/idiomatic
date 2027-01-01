@@ -1,8 +1,10 @@
 //! Leaf property reading, span slicing, and ancestor-count lookup helpers for scalar evaluation.
 
-use super::super::schema::{EvalBytes, EvalFloatKey, EvalInt, EvalReject, Scalar};
+use super::super::schema::{
+    BindingsView, BoundLookup, EvalBytes, EvalFloatKey, EvalInt, EvalReject, Scalar,
+};
 use super::super::types::{EvalCtx, FactView};
-use super::{extent, scalars};
+use super::{extent, policy, scalars};
 use crate::direct_match::concepts::program_ir::schema::FactBytes;
 use crate::direct_match::concepts::vm_ir::schema::{CompiledRegex, SourceBytes};
 use crate::direct_match::schema::BoundSlot;
@@ -41,21 +43,14 @@ fn slice_bytes(
 
 /// Look up `slot` in `bindings` using direct O(1) indexing when dense, checking remaining slots otherwise.
 #[inline]
-fn lookup_slot<N>(bindings: &[BoundSlot<N>], slot: Count) -> Result<BoundSlot<N>, EvalReject>
+fn lookup_slot<N>(bindings: BindingsView<'_, N>, slot: Count) -> Result<BoundSlot<N>, EvalReject>
 where
     N: Copy,
 {
-    if let Some(&entry) = bindings.get(slot.0)
-        && entry.slot == slot
-    {
-        return Ok(entry);
+    match policy::find_bound_slot(bindings, slot) {
+        BoundLookup::Found(entry) => Ok(entry),
+        BoundLookup::Absent => Err(EvalReject::Undefined),
     }
-    for &entry in bindings {
-        if entry.slot == slot {
-            return Ok(entry);
-        }
-    }
-    Err(EvalReject::Undefined)
 }
 
 /// Count non-overlapping matches of `regex` in `haystack`.
@@ -154,6 +149,17 @@ where
                         found = Some(fact.val.as_ref());
                         break;
                     }
+                }
+            }
+            FactView::Appended { prefix, tail } => {
+                for fact in prefix {
+                    if fact.slot == slot && fact.prop == fact_prop {
+                        found = Some(fact.val.as_ref());
+                        break;
+                    }
+                }
+                if found.is_none() && tail.slot == slot && tail.prop == fact_prop {
+                    found = Some(tail.val.as_ref());
                 }
             }
         }

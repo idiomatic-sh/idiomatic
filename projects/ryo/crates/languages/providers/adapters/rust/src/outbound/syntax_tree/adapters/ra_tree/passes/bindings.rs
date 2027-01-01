@@ -3,8 +3,8 @@
 use super::super::constants::{SELF_SEGMENT, WILDCARD_IDENT};
 use super::super::schemas;
 use super::super::types::{
-    BindingNodeFacts, FrameIdent, GreenView, RaBindingIndex, RaBindingKind, RaNode, RaStackMark,
-    ScopeDepth, SynthScopeSeq,
+    BindingNodeFacts, GreenView, RaBindingIndex, RaBindingKind, RaNode, RaStackMark, ScopeDepth,
+    SynthScopeSeq,
 };
 use super::binding_syntax::{
     self as syn, DirectName, FoundGreenSpan, FoundIdent, GreenSpan, HoistedItem, PathHead, PathSeg,
@@ -63,14 +63,41 @@ pub(in super::super) enum BindingEvent<'ast> {
     RecordNodeScope(ByteSpan),
 }
 
+/// Saved offset into [`BindingWalker::frame_undo`] for an open lexical scope frame.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+struct FrameUndoMark(usize);
+
+/// Prior scope depth restored when an inner Rust lexical frame exits.
+#[derive(Clone, Copy)]
+enum PrevFrameDepth {
+    /// Identifier was not declared in any enclosing scope.
+    Absent,
+    /// Identifier was previously declared directly at this enclosing scope depth.
+    Outer(ScopeDepth),
+}
+
+/// Undo entry restoring one identifier in [`BindingWalker::frame_depth`] on scope pop.
+#[derive(Clone, Copy)]
+struct FrameUndo<'ast> {
+    /// Declared identifier spelling borrowed from the Rowan green tree.
+    name: LexemeText<'ast>,
+    /// Previous scope depth prior to the inner frame's declaration.
+    prev: PrevFrameDepth,
+}
+
 /// Pure Rust intra-file lexical scope walker emitting flat [`BindingEvent`] streams.
 struct BindingWalker<'ast> {
     /// Spans already bound to a scope frame (prevents collisions on same-span wrappers/root).
     scope_spans: FxHashSet<ByteSpan>,
     /// Counter for unique synthetic scope spans when two scope nodes share one byte span.
     synth_scope: SynthScopeSeq,
-    /// Parallel stack of names bound directly in each active scope frame.
-    frame_names: Vec<FxHashSet<FrameIdent>>,
+    /// Active innermost declaration depth for each currently-in-scope identifier (O(1) lookup).
+    frame_depth: FxHashMap<LexemeText<'ast>, ScopeDepth>,
+    /// Flat undo log restoring `frame_depth` on lexical scope pop.
+    frame_undo: Vec<FrameUndo<'ast>>,
+    /// Saved `frame_undo.len()` marks per active scope frame (`len()` is current scope depth).
+    frame_marks: Vec<FrameUndoMark>,
     /// Reusable scratch buffer for `USE_TREE` path segments.
     use_segs: Vec<PathSeg<'ast>>,
     /// Emitted pure-data scope and binding events in exact traversal order.
@@ -91,7 +118,9 @@ pub(in super::super) fn collect_binding_events(
     let mut walker = BindingWalker {
         scope_spans,
         synth_scope: SynthScopeSeq(0_u32),
-        frame_names: vec![FxHashSet::with_hasher(FxBuildHasher)],
+        frame_depth: FxHashMap::with_hasher(FxBuildHasher),
+        frame_undo: Vec::with_capacity(32_usize),
+        frame_marks: vec![FrameUndoMark(0_usize)],
         use_segs: Vec::with_capacity(8_usize),
         events: Vec::with_capacity(64_usize),
     };
@@ -115,7 +144,7 @@ pub(in super::super) fn collect_binding_events(
             Work::FinishLetStmt { stmt_span, pat } => {
                 if walker.pat_shadows_current_frame(pat.green) == Flag::Raised {
                     let saved = walker.enter_scope(stmt_span);
-                    debug_assert!(walker.frame_names.len() > saved.0);
+                    debug_assert!(walker.frame_marks.len() > saved.0);
                 }
                 stack.push(Work::BindPat {
                     pat,
@@ -146,9 +175,9 @@ pub(in super::super) fn collect_binding_events(
                 walker.step_enter_for_scope(span, pat, body, &mut stack);
             }
             Work::ExitScopeTo(saved) => {
-                if walker.frame_names.len() > saved.0 {
+                if walker.frame_marks.len() > saved.0 {
                     walker.events.push(BindingEvent::PopScope);
-                    drop(walker.frame_names.pop());
+                    walker.pop_frame();
                     stack.push(Work::ExitScopeTo(saved));
                 }
             }
@@ -317,7 +346,7 @@ pub(in super::super) fn binding_nodes<'ast>(
 impl<'ast> BindingWalker<'ast> {
     /// Push a lexical scope frame and return the enclosing scope depth to restore later.
     fn enter_scope(&mut self, raw_span: ByteSpan) -> ScopeDepth {
-        let saved = ScopeDepth(self.frame_names.len());
+        let saved = ScopeDepth(self.frame_marks.len());
         let scope_span = if self.scope_spans.insert(raw_span) {
             raw_span
         } else {
@@ -328,15 +357,35 @@ impl<'ast> BindingWalker<'ast> {
             }
         };
         self.events.push(BindingEvent::PushScope(scope_span));
-        self.frame_names.push(FxHashSet::with_hasher(FxBuildHasher));
+        self.frame_marks.push(FrameUndoMark(self.frame_undo.len()));
         saved
+    }
+
+    /// Pop the innermost lexical scope frame and restore `frame_depth` via `frame_undo`.
+    fn pop_frame(&mut self) {
+        let Some(mark) = self.frame_marks.pop() else {
+            return;
+        };
+        for undo in self.frame_undo.drain(mark.0..).rev() {
+            match undo.prev {
+                PrevFrameDepth::Absent => {
+                    let removed = self.frame_depth.remove(&undo.name);
+                    debug_assert!(removed.is_some(), "popped binding should exist");
+                }
+                PrevFrameDepth::Outer(prev_depth) => {
+                    let prev = self.frame_depth.insert(undo.name, prev_depth);
+                    debug_assert!(prev.is_some(), "restored binding should replace inner");
+                }
+            }
+        }
     }
 
     /// Whether `pat` binds any identifier already declared directly in the active frame.
     fn pat_shadows_current_frame(&self, pat: GreenView<'_>) -> Flag {
-        match self.frame_names.last() {
-            Some(frame) => syn::pat_shadows_frame(pat, frame),
-            None => Flag::Lowered,
+        if self.frame_marks.is_empty() {
+            Flag::Lowered
+        } else {
+            syn::pat_shadows_frame(pat, &self.frame_depth, ScopeDepth(self.frame_marks.len()))
         }
     }
 
@@ -352,8 +401,15 @@ impl<'ast> BindingWalker<'ast> {
         if name.0.is_empty() || name.0 == WILDCARD_IDENT {
             return;
         }
-        if let Some(frame) = self.frame_names.last_mut() {
-            frame.extend([FrameIdent(Box::from(name.0))]);
+        if !self.frame_marks.is_empty() {
+            let cur_depth = ScopeDepth(self.frame_marks.len());
+            if self.frame_depth.get(&name).copied() != Some(cur_depth) {
+                let prev = match self.frame_depth.insert(name, cur_depth) {
+                    Some(outer) => PrevFrameDepth::Outer(outer),
+                    None => PrevFrameDepth::Absent,
+                };
+                self.frame_undo.push(FrameUndo { name, prev });
+            }
         }
         self.events.push(BindingEvent::Declare {
             decl_span,

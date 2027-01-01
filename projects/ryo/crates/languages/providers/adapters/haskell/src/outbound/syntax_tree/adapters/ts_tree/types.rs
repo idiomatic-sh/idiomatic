@@ -14,6 +14,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{ByteSpan, FieldCode, KindBits, NameText, Offset, PointName};
 use ryo_parser::tree::types::FlatNode;
 use ryo_parser_haskell::{CommentSpan, Field, LexToken, NodeKind, Storage};
+use std::sync::Arc;
 
 /// Exclusive measurement points owned by `ts_tree`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -356,4 +357,4 @@ pub(super) struct KeyBuffer(pub(super) String);
 /// Resolved qualified name text stored in the lazy per-file table.
 #[repr(transparent)]
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct QualifiedText(pub(super) Box<str>);
+pub(super) struct QualifiedText(pub(super) Arc<str>);

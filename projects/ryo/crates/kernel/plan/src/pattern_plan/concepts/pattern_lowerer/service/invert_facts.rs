@@ -210,17 +210,22 @@ fn finalize_edge_facts(
     {
         ef.upward_kind = match edge.navigation {
             Navigation::Parent => UpwardStepKind::Parent,
-            Navigation::Ancestor => match edge.target.kinds.as_slice() {
-                [single]
-                    if (vocab.declared_grammar.contains(single)
-                        && !vocab.self_recursive_grammar.contains(single))
-                        || (!vocab.declared_grammar.contains(single)
-                            && vocab.root_kinds.contains(single)) =>
-                {
-                    UpwardStepKind::Ancestor
+            Navigation::Ancestor => {
+                let declared_grammar: &FxHashSet<_> = &vocab.declared_grammar;
+                let self_recursive_grammar: &FxHashSet<_> = &vocab.self_recursive_grammar;
+                let root_kinds: &FxHashSet<_> = &vocab.root_kinds;
+                match edge.target.kinds.as_slice() {
+                    [single]
+                        if (declared_grammar.contains(single)
+                            && !self_recursive_grammar.contains(single))
+                            || (!declared_grammar.contains(single)
+                                && root_kinds.contains(single)) =>
+                    {
+                        UpwardStepKind::Ancestor
+                    }
+                    _ => UpwardStepKind::Ineligible,
                 }
-                _ => UpwardStepKind::Ineligible,
-            },
+            }
             Navigation::Field(_)
             | Navigation::Child
             | Navigation::Descendant
@@ -347,7 +352,8 @@ fn check_kind_facts(
     if element == MatchElement::Element && usize::from(u16::from(kind)) >= usize::from(node_count) {
         entry.pure_node = InvertNodeShape::Other;
     }
-    if !vocab.root_kinds.contains(&kind) {
+    let root_kinds: &FxHashSet<_> = &vocab.root_kinds;
+    if !root_kinds.contains(&kind) {
         entry.grammar_root = InvertRootStatus::NonRoot;
     }
     entry

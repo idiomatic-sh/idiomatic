@@ -391,12 +391,13 @@ pub(crate) struct AdmitTableInputs<'a> {
     pub(crate) binding_root_clauses: &'a [BindingRootClause],
 }
 
-/// Accumulated representative and member clause IDs for one file-guard equivalence group.
-pub(crate) struct FileGuardGroupAcc {
-    /// Representative clause whose file guards are evaluated once for the group.
-    pub(crate) representative: ClauseId,
-    /// All clauses sharing `representative`'s file guards.
-    pub(crate) members: Vec<ClauseId>,
+/// Flat member record pairing a file-guard equivalence group ordinal with a member clause ID.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FileGuardMember {
+    /// Zero-based index into `ClausePartitionState::file_guard_reps`.
+    pub(crate) group: Count,
+    /// Member clause sharing the group representative's file guards.
+    pub(crate) clause: ClauseId,
 }
 
 /// Compact 256-bit kind mask head paired with a flag raised when upper words are nonzero.
@@ -452,8 +453,10 @@ pub(crate) struct ClausePartitionState {
     pub(crate) node_tree_screens: Vec<CompactNodeScreen>,
     /// Compact token-kind tree-screen entries.
     pub(crate) token_tree_screens: Vec<CompactTokenScreen>,
-    /// Representative clause ID and accumulated members per file-guard equivalence group.
-    pub(crate) file_guard_groups: Vec<FileGuardGroupAcc>,
+    /// Representative clause ID per file-guard equivalence group.
+    pub(crate) file_guard_reps: Vec<ClauseId>,
+    /// Flat `(group, clause)` memberships materialized once during finalization.
+    pub(crate) file_guard_members: Vec<FileGuardMember>,
 }
 
 /// Precomputed base-admitted trie-live bitset and per-kind token/activity state.

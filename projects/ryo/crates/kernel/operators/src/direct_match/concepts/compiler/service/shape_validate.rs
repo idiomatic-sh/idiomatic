@@ -1,5 +1,6 @@
 //! Structural shape capture validation and dependency-preserving edge ordering.
 
+use super::super::types::EdgeTopoWalkScratch;
 use super::classify;
 use crate::direct_match::concepts::compiler_shape::constants::RETAIN_CAP_MEDIUM;
 use crate::direct_match::concepts::compiler_shape::schema::{
@@ -472,59 +473,79 @@ fn build_validate_keys_free(edges: &[CompiledEdge]) -> Vec<ValidateEdgeKey> {
         .collect()
 }
 
-/// Collects bound slots and external owner dependencies for sibling edge `idx`.
-pub(super) fn collect_edge_topo_deps(
-    state: &mut EdgeTopoState,
-    idx: Count,
-    edge: &CompiledEdge,
-) -> Result<(), DirectCompileError> {
-    state.bound_scratch.clear();
-    if state.bound_scratch.capacity() > RETAIN_CAP_MEDIUM {
-        state.bound_scratch.shrink_to(RETAIN_CAP_MEDIUM);
-    }
-    state.owners_scratch.clear();
-    if state.owners_scratch.capacity() > RETAIN_CAP_MEDIUM {
-        state.owners_scratch.shrink_to(RETAIN_CAP_MEDIUM);
-    }
-    let binds_edge = classify::bind_seal(edge.seal) == Flag::Raised;
-    let mut shape_stack = vec![&edge.target];
-    while let Some(cur) = shape_stack.pop() {
-        let bound_slot = match cur.capture {
-            CaptureMode::Project => Some(Count(0)),
-            CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => Some(slot),
-            CaptureMode::Local => None,
-        };
-        if let Some(slot) = bound_slot
-            && state.bound_scratch.insert(slot)
-            && binds_edge
-        {
-            state.producers.push(SlotProducer {
-                slot,
-                edge_idx: idx,
-            });
-        }
-        shape_stack.extend(
-            cur.edges
-                .iter()
-                .filter(|sub| classify::bind_seal(sub.seal) == Flag::Raised)
-                .map(|sub| &sub.target),
-        );
-    }
-    if let EdgeKey::Equal { owner, .. } = edge.key
-        && state.bound_scratch.contains(&owner)
-    {
-        return Err(DirectCompileError::CyclicEdgeKey);
-    }
-    if !binds_edge {
+impl<'a> EdgeTopoWalkScratch<'a> {
+    /// Collects bound slots and external owner dependencies for sibling edge `idx`.
+    fn collect_edge_topo_deps(
+        &mut self,
+        state: &mut EdgeTopoState,
+        idx: Count,
+        edge: &'a CompiledEdge,
+    ) -> Result<(), DirectCompileError> {
         state.bound_scratch.clear();
         if state.bound_scratch.capacity() > RETAIN_CAP_MEDIUM {
             state.bound_scratch.shrink_to(RETAIN_CAP_MEDIUM);
         }
-    }
-    let mut edge_stack = vec![edge];
-    while let Some(cur) = edge_stack.pop() {
-        if let EdgeKey::Equal { owner, .. } = cur.key
-            && !state.bound_scratch.contains(&owner)
+        state.owners_scratch.clear();
+        if state.owners_scratch.capacity() > RETAIN_CAP_MEDIUM {
+            state.owners_scratch.shrink_to(RETAIN_CAP_MEDIUM);
+        }
+        let binds_edge = classify::bind_seal(edge.seal) == Flag::Raised;
+        self.shape_stack.clear();
+        if self.shape_stack.capacity() > RETAIN_CAP_MEDIUM {
+            self.shape_stack.shrink_to(RETAIN_CAP_MEDIUM);
+        }
+        self.shape_stack.push(&edge.target);
+        while let Some(cur) = self.shape_stack.pop() {
+            let bound_slot = match cur.capture {
+                CaptureMode::Project => Some(Count(0)),
+                CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => Some(slot),
+                CaptureMode::Local => None,
+            };
+            if let Some(slot) = bound_slot
+                && state.bound_scratch.insert(slot)
+                && binds_edge
+            {
+                state.producers.push(SlotProducer {
+                    slot,
+                    edge_idx: idx,
+                });
+            }
+            self.shape_stack.extend(
+                cur.edges
+                    .iter()
+                    .filter(|sub| classify::bind_seal(sub.seal) == Flag::Raised)
+                    .map(|sub| &sub.target),
+            );
+        }
+        if let EdgeKey::Equal { owner, .. } = edge.key
+            && FxHashSet::contains(&state.bound_scratch, &owner)
+        {
+            return Err(DirectCompileError::CyclicEdgeKey);
+        }
+        if !binds_edge {
+            state.bound_scratch.clear();
+            if state.bound_scratch.capacity() > RETAIN_CAP_MEDIUM {
+                state.bound_scratch.shrink_to(RETAIN_CAP_MEDIUM);
+            }
+        }
+        self.edge_stack.clear();
+        if self.edge_stack.capacity() > RETAIN_CAP_MEDIUM {
+            self.edge_stack.shrink_to(RETAIN_CAP_MEDIUM);
+        }
+        self.edge_stack.push(edge);
+        while let Some(cur) = self.edge_stack.pop() {
+            if let EdgeKey::Equal { owner, .. } = cur.key
+                && !FxHashSet::contains(&state.bound_scratch, &owner)
+                && state.owners_scratch.insert(owner)
+            {
+                state.owner_reqs.push(EdgeOwnerReq {
+                    edge_idx: idx,
+                    owner,
+                });
+            }
+            self.edge_stack.extend(cur.target.edges.iter());
+        }
+        if let EdgeKey::Equal { owner, .. } = edge.key
             && state.owners_scratch.insert(owner)
         {
             state.owner_reqs.push(EdgeOwnerReq {
@@ -532,17 +553,8 @@ pub(super) fn collect_edge_topo_deps(
                 owner,
             });
         }
-        edge_stack.extend(cur.target.edges.iter());
+        Ok(())
     }
-    if let EdgeKey::Equal { owner, .. } = edge.key
-        && state.owners_scratch.insert(owner)
-    {
-        state.owner_reqs.push(EdgeOwnerReq {
-            edge_idx: idx,
-            owner,
-        });
-    }
-    Ok(())
 }
 
 /// Links all producer edges exporting `owner` as predecessors of `idx`.
@@ -622,8 +634,12 @@ pub(super) fn prepare_edge_topo(
         owners_scratch: FxHashSet::with_hasher(FxBuildHasher),
         ready: BinaryHeap::with_capacity(edge_count),
     };
+    let mut scratch = EdgeTopoWalkScratch {
+        shape_stack: Vec::with_capacity(8),
+        edge_stack: Vec::with_capacity(8),
+    };
     for (idx, edge) in edges.iter().enumerate() {
-        collect_edge_topo_deps(&mut state, Count(idx), edge)?;
+        scratch.collect_edge_topo_deps(&mut state, Count(idx), edge)?;
     }
     Ok(state)
 }

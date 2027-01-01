@@ -9,6 +9,8 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
 };
 use ryo_language::{ByteSpan, FieldCode, KindBits, Offset, PointName};
 use sqlparser::ast::{AlterColumnOperation, Expr, Query, SchemaName, SqlOption};
+use std::borrow::Borrow;
+use std::sync::Arc;
 
 /// Disjoint measurement points owned by the `sqlparser` adapter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,7 +116,14 @@ pub(super) struct StructuralDepth(pub usize);
 /// Owned ASCII-lowercased SQL CTE identifier key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[repr(transparent)]
-pub(super) struct CteKey(pub Box<str>);
+pub(super) struct CteKey(pub Arc<str>);
+
+impl Borrow<str> for CteKey {
+    #[inline]
+    fn borrow(&self) -> &str {
+        self.0.as_ref()
+    }
+}
 
 /// Saved stack mark for an active `WITH` clause CTE frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

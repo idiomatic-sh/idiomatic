@@ -246,6 +246,20 @@ impl BindingTargetTable {
     }
 }
 
+/// Typed 64-bit hash key indexing [`BindingTargetScratch::text_intern_heads`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub(super) struct TargetEntryHash(pub(super) u64);
+
+/// Intrusive collision-chain link inside [`BindingTargetScratch::text_intern_next`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TargetChainNext {
+    /// End of bucket collision chain.
+    End,
+    /// Next entry in `BindingTargetTable::texts` sharing the same hash bucket.
+    Entry(TargetTextId),
+}
+
 /// Reusable worker-local transient scratch for building [`BindingTargetTable`] without per-file churn.
 #[derive(Debug)]
 pub(crate) struct BindingTargetScratch {
@@ -257,8 +271,10 @@ pub(crate) struct BindingTargetScratch {
     pub(super) attr_scratch: Vec<CompactString>,
     /// Reusable per-slot materialized `InitId` table.
     pub(super) slot_inits: Vec<SlotInit>,
-    /// Reusable single-owner interner map from `TargetTextEntry` to `TargetTextId`.
-    pub(super) text_intern: FxHashMap<TargetTextEntry, TargetTextId>,
+    /// Reusable zero-clone hash-bucket heads indexing into `BindingTargetTable::texts`.
+    pub(super) text_intern_heads: FxHashMap<TargetEntryHash, TargetTextId>,
+    /// Reusable collision-chain links parallel to `BindingTargetTable::texts`.
+    pub(super) text_intern_next: Vec<TargetChainNext>,
     /// Reusable per-`InitId` cached qualified-name resolution.
     pub(super) init_qual_cache: Vec<CachedInitQual>,
     /// Reusable per-symbol memoization slots.
@@ -277,7 +293,8 @@ impl BindingTargetScratch {
             binding_links: Vec::new(),
             attr_scratch: Vec::new(),
             slot_inits: Vec::new(),
-            text_intern: FxHashMap::with_hasher(FxBuildHasher),
+            text_intern_heads: FxHashMap::with_hasher(FxBuildHasher),
+            text_intern_next: Vec::new(),
             init_qual_cache: Vec::new(),
             memo: Vec::new(),
             visit_mark: Vec::new(),
@@ -313,9 +330,13 @@ impl BindingTargetScratch {
 
     /// Clear resolution-phase buffers and enforce bounded retained capacities.
     pub(super) fn reset_resolve_buffers(&mut self) {
-        self.text_intern.clear();
-        if self.text_intern.capacity() > SEMANTIC_SYMBOLS_SOFT_CAP {
-            self.text_intern.shrink_to(SEMANTIC_SYMBOLS_SOFT_CAP);
+        self.text_intern_heads.clear();
+        if self.text_intern_heads.capacity() > SEMANTIC_SYMBOLS_SOFT_CAP {
+            self.text_intern_heads.shrink_to(SEMANTIC_SYMBOLS_SOFT_CAP);
+        }
+        self.text_intern_next.clear();
+        if self.text_intern_next.capacity() > SEMANTIC_SYMBOLS_SOFT_CAP {
+            self.text_intern_next.shrink_to(SEMANTIC_SYMBOLS_SOFT_CAP);
         }
         self.init_qual_cache.clear();
         if self.init_qual_cache.capacity() > SEMANTIC_SYMBOLS_SOFT_CAP {

@@ -1272,7 +1272,8 @@ impl FindingStream {
 pub(crate) struct DualFindingStream {
     all: FindingStream,
     dedup_dump: Option<BufWriter<fs::File>>,
-    dedup_hasher: Option<Sha256>,
+    dedup_hasher: Sha256,
+    dedup_diverged: bool,
     dedup_chunk: Vec<u8>,
 }
 
@@ -1289,8 +1290,9 @@ impl DualFindingStream {
         Ok(Self {
             all,
             dedup_dump,
-            dedup_hasher: None,
-            dedup_chunk: Vec::new(),
+            dedup_hasher: Sha256::new(),
+            dedup_diverged: false,
+            dedup_chunk: Vec::with_capacity(FindingStream::CHUNK_CAPACITY),
         })
     }
 
@@ -1298,8 +1300,8 @@ impl DualFindingStream {
         if self.dedup_chunk.is_empty() {
             return Ok(());
         }
-        if let Some(hasher) = &mut self.dedup_hasher {
-            hasher.update(&self.dedup_chunk);
+        if self.dedup_diverged {
+            self.dedup_hasher.update(&self.dedup_chunk);
         }
         if let Some(writer) = &mut self.dedup_dump {
             writer.write_all(&self.dedup_chunk)?;
@@ -1313,15 +1315,13 @@ impl DualFindingStream {
 
     pub(crate) fn push_unique(&mut self, line: &[u8]) -> std::io::Result<()> {
         self.all.push(line)?;
-        if self.dedup_hasher.is_some() {
+        if self.dedup_diverged {
             if self.dedup_chunk.len() + line.len() + 1 > FindingStream::CHUNK_CAPACITY {
                 self.flush_dedup_chunk()?;
             }
             if line.len() + 1 > FindingStream::CHUNK_CAPACITY {
-                if let Some(hasher) = &mut self.dedup_hasher {
-                    hasher.update(line);
-                    hasher.update(b"\n");
-                }
+                self.dedup_hasher.update(line);
+                self.dedup_hasher.update(b"\n");
                 if let Some(writer) = &mut self.dedup_dump {
                     writer.write_all(line)?;
                     writer.write_all(b"\n")?;
@@ -1338,10 +1338,10 @@ impl DualFindingStream {
     }
 
     pub(crate) fn push_duplicate(&mut self, line: &[u8]) -> std::io::Result<()> {
-        if self.dedup_hasher.is_none() {
+        if !self.dedup_diverged {
             self.all.flush_chunk()?;
-            self.dedup_hasher = Some(self.all.hasher.clone());
-            self.dedup_chunk = Vec::with_capacity(FindingStream::CHUNK_CAPACITY);
+            self.dedup_hasher.clone_from(&self.all.hasher);
+            self.dedup_diverged = true;
         }
         self.all.push(line)
     }
@@ -1349,11 +1349,11 @@ impl DualFindingStream {
     pub(crate) fn finish(mut self) -> Result<(String, String), String> {
         self.flush_dedup_chunk().map_err(|err| err.to_string())?;
         let sha256_all = self.all.finish()?;
-        let sha256_dedup = if let Some(hasher) = self.dedup_hasher.take() {
+        let sha256_dedup = if self.dedup_diverged {
             if let Some(writer) = &mut self.dedup_dump {
                 writer.flush().map_err(|err| err.to_string())?;
             }
-            hex_digest(&hasher.finalize())
+            hex_digest(&self.dedup_hasher.finalize())
         } else {
             if let Some(writer) = &mut self.dedup_dump {
                 writer.flush().map_err(|err| err.to_string())?;

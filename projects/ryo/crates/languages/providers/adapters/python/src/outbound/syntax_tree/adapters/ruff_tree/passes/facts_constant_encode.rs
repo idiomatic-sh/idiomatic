@@ -52,10 +52,24 @@ pub(super) struct ComplexVal {
     pub(super) im: FloatVal,
 }
 
+/// Start index of a Python constant tuple inside a flat [`ConstVal`] arena.
+#[derive(Clone, Copy, Debug)]
+#[repr(transparent)]
+pub(super) struct TuplePos(pub(super) usize);
+
 /// Element count of a Python constant tuple during iterative evaluation or encoding.
 #[derive(Clone, Copy, Debug)]
 #[repr(transparent)]
 pub(super) struct TupleCount(pub(super) usize);
+
+/// Contiguous range `[start..start + len)` of tuple elements in a flat [`ConstVal`] arena.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct TupleSpan {
+    /// Start element index in the tuple arena.
+    pub(super) start: TuplePos,
+    /// Number of tuple elements.
+    pub(super) len: TupleCount,
+}
 
 /// Evaluated pure compile-time Python constant value (may hold intermediate `NaN` floats/complex).
 pub(super) enum ConstVal<'a> {
@@ -73,23 +87,8 @@ pub(super) enum ConstVal<'a> {
     Float(FloatVal),
     /// IEEE-754 `complex` (`(real, imag)`, including intermediate `NaN` components).
     Complex(ComplexVal),
-    /// Pure constant Python `tuple`.
-    Tuple(Vec<ConstVal<'a>>),
-}
-
-impl Drop for ConstVal<'_> {
-    fn drop(&mut self) {
-        if let Self::Tuple(elts) = self
-            && !elts.is_empty()
-        {
-            let mut stack = core::mem::take(elts);
-            while let Some(mut item) = stack.pop() {
-                if let Self::Tuple(children) = &mut item {
-                    stack.append(children);
-                }
-            }
-        }
-    }
+    /// Pure constant Python `tuple` backed by a flat evaluation arena.
+    Tuple(TupleSpan),
 }
 
 /// Logical index or active item count inside an inline-first encoding stack.
@@ -409,6 +408,7 @@ impl<'a> KeyEncoder<'a> {
 /// Iteratively encode a [`ConstVal`] into `out` (zero scratch allocations for scalar constants).
 pub(super) fn encode_constant_key_into(
     root: &ConstVal<'_>,
+    tuple_arena: &[ConstVal<'_>],
     out: &mut TextScratch,
 ) -> Result<(), EvalFailure> {
     out.0.clear();
@@ -419,7 +419,13 @@ pub(super) fn encode_constant_key_into(
     let mut encoder = KeyEncoder::new(out);
     while let NextEncodeWork::Step(step) = work.pop() {
         match step {
-            EncodeWork::Val(ConstVal::Tuple(elts)) => work.push_tuple_elts(elts),
+            EncodeWork::Val(ConstVal::Tuple(span)) => {
+                let end = span.start.0.saturating_add(span.len.0);
+                let elts = tuple_arena
+                    .get(span.start.0..end)
+                    .ok_or(EvalFailure::NotConstant)?;
+                work.push_tuple_elts(elts);
+            }
             EncodeWork::Val(scalar) => encoder.encode_scalar(scalar)?,
             EncodeWork::FinishTuple(count) => encoder.finish_tuple(count)?,
         }

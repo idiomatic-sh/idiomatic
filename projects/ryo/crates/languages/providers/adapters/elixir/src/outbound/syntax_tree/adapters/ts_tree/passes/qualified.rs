@@ -15,10 +15,38 @@ use ryo_language::Flag;
 use ryo_parser::tree::types::FlatNode;
 use ryo_parser_elixir::{Field, NodeKind};
 
+/// Active alias binding together with the lexical frame depth that introduced it.
+struct AliasEntry {
+    /// Canonical module path bound to the short alias name.
+    target: ModulePath,
+    /// Open frame count (`alias_marks.len()`) when this entry was written.
+    depth: FrameMark,
+}
+
+/// Prior alias binding restored when an inner lexical scope frame exits.
+enum PrevAlias {
+    /// No alias existed for `short` prior to this scope binding.
+    Absent,
+    /// Enclosing scope mapped `short` to this canonical module path and depth.
+    Replaced(AliasEntry),
+}
+
+/// Undo record restoring one `AliasEnv::aliases` entry on lexical scope exit.
+struct AliasUndo {
+    /// Short alias name mutated in the inner frame.
+    short: AliasName,
+    /// Previous binding in enclosing scopes, if any.
+    prev: PrevAlias,
+}
+
 /// Lexical alias resolution environment stacked per Elixir scope.
 struct AliasEnv {
-    /// Stack of alias maps (`short_name -> canonical_module_name`).
-    alias_frames: Vec<FxHashMap<AliasName, ModulePath>>,
+    /// Active alias table (`short_name -> canonical_module_name + depth`) for O(1) lookup.
+    aliases: FxHashMap<AliasName, AliasEntry>,
+    /// Flat undo stack restoring outer aliases when inner scopes pop.
+    alias_undo: Vec<AliasUndo>,
+    /// Saved `alias_undo.len()` mark for each open scope frame.
+    alias_marks: Vec<FrameMark>,
     /// Flat stack of locally bound variable/function names shadowing `Kernel`.
     local_names: Vec<LocalIdent>,
     /// Saved `local_names.len()` mark for each open scope frame.
@@ -29,19 +57,13 @@ struct AliasEnv {
     module_stack: Vec<ModulePath>,
 }
 
-/// Closed lookup result for a stacked alias frame search.
-enum AliasLookup<'a> {
-    /// Found target canonical module name.
-    Found(ExSlice<'a>),
-    /// No active alias matched.
-    Absent,
-}
-
 impl AliasEnv {
     /// Create a root alias environment.
     fn new() -> Self {
         Self {
-            alias_frames: vec![FxHashMap::with_hasher(FxBuildHasher)],
+            aliases: FxHashMap::with_hasher(FxBuildHasher),
+            alias_undo: Vec::new(),
+            alias_marks: vec![FrameMark(0_usize)],
             local_names: Vec::new(),
             local_marks: vec![FrameMark(0_usize)],
             local_counts: FxHashMap::with_hasher(FxBuildHasher),
@@ -51,15 +73,27 @@ impl AliasEnv {
 
     /// Push a new lexical scope frame.
     fn push_frame(&mut self) {
-        self.alias_frames
-            .push(FxHashMap::with_hasher(FxBuildHasher));
+        self.alias_marks.push(FrameMark(self.alias_undo.len()));
         self.local_marks.push(FrameMark(self.local_names.len()));
     }
 
     /// Pop the innermost lexical scope frame.
     fn pop_frame(&mut self) {
-        if self.alias_frames.len() > 1_usize {
-            drop(self.alias_frames.pop());
+        if self.alias_marks.len() > 1_usize {
+            if let Some(alias_mark) = self.alias_marks.pop() {
+                for undo in self.alias_undo.drain(alias_mark.0..).rev() {
+                    match undo.prev {
+                        PrevAlias::Absent => {
+                            let removed = self.aliases.remove(undo.short.0.as_ref());
+                            debug_assert!(removed.is_some(), "popped alias should exist");
+                        }
+                        PrevAlias::Replaced(prev_target) => {
+                            let prev = self.aliases.insert(undo.short, prev_target);
+                            debug_assert!(prev.is_some(), "restored alias should replace inner");
+                        }
+                    }
+                }
+            }
             if let Some(mark) = self.local_marks.pop() {
                 for name in self.local_names.drain(mark.0..) {
                     let remove = if let Some(count) = self.local_counts.get_mut(name.0.as_ref()) {
@@ -83,9 +117,37 @@ impl AliasEnv {
 
     /// Record a module alias `short -> full` in the active frame.
     fn add_alias(&mut self, short: ExSlice<'_>, full: ExSlice<'_>) {
-        if let Some(frame) = self.alias_frames.last_mut() {
-            drop(frame.insert(AliasName(short.0.into()), ModulePath(full.0.into())));
+        let depth = FrameMark(self.alias_marks.len());
+        if let Some(entry) = self.aliases.get_mut(short.0) {
+            if entry.depth == depth {
+                entry.target = ModulePath(full.0.into());
+                return;
+            }
+            let prev_entry = core::mem::replace(
+                entry,
+                AliasEntry {
+                    target: ModulePath(full.0.into()),
+                    depth,
+                },
+            );
+            self.alias_undo.push(AliasUndo {
+                short: AliasName(short.0.into()),
+                prev: PrevAlias::Replaced(prev_entry),
+            });
+            return;
         }
+        let prev = self.aliases.insert(
+            AliasName(short.0.into()),
+            AliasEntry {
+                target: ModulePath(full.0.into()),
+                depth,
+            },
+        );
+        debug_assert!(prev.is_none(), "absent key checked before insert");
+        self.alias_undo.push(AliasUndo {
+            short: AliasName(short.0.into()),
+            prev: PrevAlias::Absent,
+        });
     }
 
     /// Record a local identifier binding in the active frame.
@@ -133,16 +195,11 @@ impl AliasEnv {
             None => cleaned,
         };
         let first_len = first.len();
-        let mut matched = AliasLookup::Absent;
-        for frame in self.alias_frames.iter().rev() {
-            if let Some(target) = frame.get(first) {
-                matched = AliasLookup::Found(ExSlice(target.0.as_ref()));
-                break;
-            }
-        }
-        if let AliasLookup::Found(target) = matched {
-            out.0
-                .replace_range(start..start.saturating_add(first_len), target.0);
+        if let Some(entry) = self.aliases.get(first) {
+            out.0.replace_range(
+                start..start.saturating_add(first_len),
+                entry.target.0.as_ref(),
+            );
         }
     }
 

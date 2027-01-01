@@ -199,16 +199,22 @@ impl PointerBuilder {
         self.seg_scratch.0.clear();
         self.seg_scratch.0.shrink_to(POINTER_SEG_SCRATCH_CAP);
         self.seg_scratch.0.push('/');
-        if token.0.as_bytes().contains(&b'~') || token.0.as_bytes().contains(&b'/') {
-            for ch in token.0.chars() {
-                match ch {
-                    '~' => self.seg_scratch.0.push_str(RFC6901_TILDE_ESCAPE),
-                    '/' => self.seg_scratch.0.push_str(RFC6901_SLASH_ESCAPE),
-                    other => self.seg_scratch.0.push(other),
-                }
+        let raw = token.0;
+        let mut chunk_start = 0_usize;
+        for (idx, &byte) in raw.as_bytes().iter().enumerate() {
+            let esc = match byte {
+                b'~' => RFC6901_TILDE_ESCAPE,
+                b'/' => RFC6901_SLASH_ESCAPE,
+                _ => continue,
+            };
+            if let Some(chunk) = raw.get(chunk_start..idx) {
+                self.seg_scratch.0.push_str(chunk);
             }
-        } else {
-            self.seg_scratch.0.push_str(token.0);
+            self.seg_scratch.0.push_str(esc);
+            chunk_start = idx.saturating_add(1_usize);
+        }
+        if let Some(tail) = raw.get(chunk_start..) {
+            self.seg_scratch.0.push_str(tail);
         }
     }
 

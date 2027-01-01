@@ -228,9 +228,33 @@ pub(super) enum PromoteOutcome {
     Promoted {
         /// Target capture slot ordinal.
         slot: Count,
-        /// Lowered binding-local structural test.
+        /// Lowered binding-local structural test ready for attachment.
         test: StructuralTest,
     },
+}
+
+/// Ownership slot for a promoted `StructuralTest` awaiting attachment onto its target shape.
+pub(super) enum PendingSlotTest {
+    /// Promoted test awaiting attachment onto its target `StructuralMatch`.
+    Pending(StructuralTest),
+    /// Already moved onto its target `StructuralMatch`.
+    Attached,
+}
+
+/// Flattened `(slot, order, test)` record collected before single-pass attachment.
+pub(super) struct PromotedSlotTest {
+    /// Target capture slot ordinal.
+    pub(super) slot: Count,
+    /// Original condition ordinal preserving deterministic test order.
+    pub(super) order: Count,
+    /// Pending or already-attached binding-local structural test.
+    pub(super) test: PendingSlotTest,
+}
+
+/// Cohesive sorted batch of promoted binding-local structural tests awaiting attachment.
+pub(super) struct ReadySlotBatch {
+    /// Sorted promoted tests awaiting attachment (zero extra allocations, zero silent drops).
+    pub(super) items: Vec<PromotedSlotTest>,
 }
 
 /// Flat worklist item for indexing promotable slots without nested test scans.

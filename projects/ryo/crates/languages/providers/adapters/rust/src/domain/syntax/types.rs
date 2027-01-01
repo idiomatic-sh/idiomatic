@@ -25,7 +25,7 @@ pub(crate) enum Kind {
 ryo_language::kinds!(@codes pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Other));
 
 /// The text of an element as the file wrote it, borrowed from the file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct LexemeText<'a>(pub &'a str);
 
 /// Original source text, with one replacement byte per malformed byte.

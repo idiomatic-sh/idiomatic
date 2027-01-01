@@ -1,13 +1,14 @@
 //! Extent span projection, line-index, and hit-recording helpers for `evaluator`.
 
 use super::super::schema::{
-    AuditRequest, EvalProjectedHit, EvalSpanKey, ExcludedKey, GovernedHit, HitAnchor, HitKey,
-    LogicalLineCount, PublishedHit, RawOffsetUsize, RecordAction,
+    AuditRequest, BindingsView, BoundLookup, EvalProjectedHit, EvalSpanKey, ExcludedKey,
+    GovernedHit, HitAnchor, HitKey, LogicalLineCount, PublishedHit, RawOffsetUsize, RecordAction,
 };
 use super::super::types::{ExtentProjector, OutState};
+use super::policy;
 use crate::direct_match::concepts::program_ir::schema::{CompiledPolicy, DirectBoundNode};
 use crate::direct_match::concepts::vm_ir::schema::{ClauseId, SourceBytes};
-use crate::direct_match::schema::{BoundSlot, CompiledClause, DirectHit};
+use crate::direct_match::schema::{CompiledClause, DirectHit};
 use ryo_language::{Flag, Offset};
 use ryo_plan::pattern_plan::types::{MatchExtent, SpanBound};
 use ryo_relations::table::types::Count;
@@ -109,18 +110,9 @@ where
 {
     /// Resolve one `SpanBound` endpoint against bound slots and the file line index.
     fn resolve_bound(&self, bound: SpanBound) -> Result<Offset, ()> {
-        let find_slot = |slot: Count| {
-            if let Some(&entry) = self.bindings.get(slot.0)
-                && entry.slot == slot
-            {
-                return Ok(entry);
-            }
-            for &entry in self.bindings {
-                if entry.slot == slot {
-                    return Ok(entry);
-                }
-            }
-            Err(())
+        let find_slot = |slot: Count| match policy::find_bound_slot(self.bindings, slot) {
+            BoundLookup::Found(entry) => Ok(entry),
+            BoundLookup::Absent => Err(()),
         };
         match bound {
             SpanBound::Start(slot) => Ok(find_slot(slot)?.start),
@@ -149,18 +141,9 @@ where
 
     /// Compute the projected span and anchor slot for `clause`, returning `Err(())` if invalid.
     fn project_clause(&self, clause: &CompiledClause) -> Result<PublishedHit<N>, ()> {
-        let find_slot = |slot: Count| {
-            if let Some(&entry) = self.bindings.get(slot.0)
-                && entry.slot == slot
-            {
-                return Ok(entry);
-            }
-            for &entry in self.bindings {
-                if entry.slot == slot {
-                    return Ok(entry);
-                }
-            }
-            Err(())
+        let find_slot = |slot: Count| match policy::find_bound_slot(self.bindings, slot) {
+            BoundLookup::Found(entry) => Ok(entry),
+            BoundLookup::Absent => Err(()),
         };
         let first = find_slot(Count(0))?;
         let (start, end) = match clause.extent {
@@ -225,7 +208,7 @@ where
 /// Project bound capture slots into a candidate `PublishedHit` according to `clause.extent`.
 pub(super) fn project<N>(
     clause: &CompiledClause,
-    bindings: &[BoundSlot<N>],
+    bindings: BindingsView<'_, N>,
     src: SourceBytes<'_>,
     line_starts: &[Count],
 ) -> EvalProjectedHit<N>
@@ -252,7 +235,7 @@ where
         &mut self,
         clause: &'a CompiledClause,
         cid: ClauseId,
-        bindings: &[BoundSlot<N>],
+        bindings: BindingsView<'_, N>,
         src: SourceBytes<'_>,
         line_starts: &[Count],
     ) -> RecordAction<'a, N> {
@@ -315,7 +298,7 @@ where
     pub(super) fn record_excluded(
         &mut self,
         clause: &CompiledClause,
-        bindings: &[BoundSlot<N>],
+        bindings: BindingsView<'_, N>,
         src: SourceBytes<'_>,
         line_starts: &[Count],
     ) {

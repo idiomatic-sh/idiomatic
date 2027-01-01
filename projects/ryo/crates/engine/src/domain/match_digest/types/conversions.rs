@@ -239,7 +239,10 @@ impl<'a> AddAssign<&'a StructuralTest> for MatchWorkBuf<'a> {
             StructuralTest::Matches(w)
             | StructuralTest::Excludes(w)
             | StructuralTest::Capture(w)
+            | StructuralTest::Op(w)
+            | StructuralTest::ExcludeOp(w)
             | StructuralTest::Source(w)
+            | StructuralTest::ExcludeSource(w)
             | StructuralTest::StartsWith(w)
             | StructuralTest::NotStartsWith(w)
             | StructuralTest::EndsWith(w)
@@ -258,8 +261,14 @@ impl<'a> AddAssign<&'a StructuralTest> for MatchWorkBuf<'a> {
                     10_u8
                 } else if matches!(test, StructuralTest::EndsWith(_)) {
                     11_u8
-                } else {
+                } else if matches!(test, StructuralTest::NotEndsWith(_)) {
                     12_u8
+                } else if matches!(test, StructuralTest::Op(_)) {
+                    17_u8
+                } else if matches!(test, StructuralTest::ExcludeOp(_)) {
+                    18_u8
+                } else {
+                    19_u8
                 };
                 self.out.push(CanonicalAtom::Byte(CanonicalByte(tag)));
                 self.out

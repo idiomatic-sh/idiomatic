@@ -756,3 +756,27 @@ pub(super) enum ProjectedExtractRow {
     /// All columns evaluated cleanly into a typed `ExtractedRow`.
     Row(ExtractedRow),
 }
+
+/// Borrowed view over either a contiguous binding slice or an `Rc`-shared base with one inline override.
+#[derive(Clone, Copy)]
+pub(super) enum BindingsView<'a, N> {
+    /// Contiguous bindings slice (common path before expansion).
+    Slice(&'a [BoundSlot<N>]),
+    /// Shared base bindings slice with a single inline overridden slot (zero heap alloc per witness).
+    Overlay {
+        /// Shared base bindings slice.
+        base: &'a [BoundSlot<N>],
+        /// Overridden index inside `base`.
+        patch_idx: Count,
+        /// Replacement binding at `patch_idx`.
+        patch: BoundSlot<N>,
+    },
+}
+
+/// Discovered window series during classic integer-window classification.
+pub(super) enum ClassicWindowSeries<'a> {
+    /// No window aggregate has been encountered yet.
+    Absent,
+    /// Exactly one window aggregate series has been encountered so far.
+    Found(&'a Series),
+}

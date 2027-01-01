@@ -633,6 +633,67 @@ fn verify_nested_shadowing() {
     assert!(probe2.decl_edges[0].2.len() > probe2.shadow_edges[0].2.len());
 }
 
+fn verify_type_anchored_path_does_not_read_local() {
+    let adapter = make_adapter(QuietKit);
+    let mut storage = adapter.storage();
+
+    let src_unused = "fn f(default: u8) -> u8 { <u8 as Default>::default() }\n";
+    let mut probe_unused = BindingProbeConsumer {
+        decl_edges: Vec::new(),
+        shadow_edges: Vec::new(),
+        facts: Vec::new(),
+    };
+    assert_eq!(
+        open(
+            &adapter,
+            &mut probe_unused,
+            &mut storage,
+            "type_anchor_unused.rs",
+            src_unused.as_bytes()
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    assert!(
+        probe_unused.decl_edges.is_empty(),
+        "<u8 as Default>::default() must not record a lexical read of param `default`"
+    );
+    let param_pos = src_unused.find("default: u8").expect("param decl");
+    let param_fact = probe_unused
+        .facts
+        .iter()
+        .find(|(span, ..)| u32::from(span.start) == u32::try_from(param_pos).expect("u32"))
+        .expect("param binding fact");
+    assert_eq!(param_fact.1, SyntaxValue::Number(0_i64.into()));
+
+    let src_mixed = "fn g(default: u8) -> u8 { let _ = <u8 as Default>::default(); default }\n";
+    let mut probe_mixed = BindingProbeConsumer {
+        decl_edges: Vec::new(),
+        shadow_edges: Vec::new(),
+        facts: Vec::new(),
+    };
+    assert_eq!(
+        open(
+            &adapter,
+            &mut probe_mixed,
+            &mut storage,
+            "type_anchor_mixed.rs",
+            src_mixed.as_bytes()
+        ),
+        Ok(SyntaxAcceptance::Accepted)
+    );
+    let mixed_param = src_mixed.find("default: u8").expect("mixed param");
+    let trailing_read = src_mixed.rfind("default").expect("trailing read");
+    assert_eq!(probe_mixed.decl_edges.len(), 1);
+    assert_eq!(
+        u32::from(probe_mixed.decl_edges[0].0.start),
+        u32::try_from(trailing_read).expect("u32")
+    );
+    assert_eq!(
+        u32::from(probe_mixed.decl_edges[0].1.start),
+        u32::try_from(mixed_param).expect("u32")
+    );
+}
+
 fn verify_with_fact_bytes() {
     let adapter = make_adapter(QuietKit);
     let mut storage = adapter.storage();
@@ -756,6 +817,7 @@ fn subject(given: Input) -> Value {
         Scenario::LexicalBindings => {
             verify_simple_binding_reads();
             verify_nested_shadowing();
+            verify_type_anchored_path_does_not_read_local();
         }
         Scenario::WithFactBytesParity => verify_with_fact_bytes(),
         Scenario::AncestorsOnlyRouting => verify_ancestors_only(),

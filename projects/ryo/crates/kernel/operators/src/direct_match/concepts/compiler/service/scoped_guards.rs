@@ -19,7 +19,9 @@ use crate::direct_match::concepts::compiler_screening::schema::{
 };
 use crate::direct_match::concepts::compiler_screening::types::{ScopedGuardBit, ScopedGuardKey};
 use crate::direct_match::concepts::compiler_shape::types::CompilerString;
-use crate::direct_match::concepts::compiler_vm::schema::VmCompileConfig;
+use crate::direct_match::concepts::compiler_vm::schema::{
+    LiveSlots, TupleCheckBatch, VmCompileConfig,
+};
 use crate::direct_match::concepts::program_ir::schema::{
     CLAUSE_SCOPED_GUARDS_EMPTY, ClauseSpatialRef, CompiledEdge, CompiledPolicy, CompiledShape,
     RowStrategy, TokenRootPresence,
@@ -38,7 +40,7 @@ use ryo_plan::pattern_plan::types::{
 };
 use std::collections::BTreeSet;
 use std::fmt::{Error as FmtError, Write};
-use std::{iter, mem};
+use std::mem;
 
 /// Constructs an empty pack-wide scoped-guard catalog.
 pub(super) fn new_catalog() -> ScopedGuardCatalog {
@@ -326,9 +328,9 @@ pub(super) fn intern_guard(
             track_anc_all: Flag::Lowered,
             owner_dep_slots: OwnerSlotMask(0),
             node_kinds: state.node_kinds,
-            live_slots: BTreeSet::new(),
+            live_slots: LiveSlots::Empty,
         },
-        iter::empty().collect(),
+        TupleCheckBatch::Empty,
     )?;
     state.key_buf.0.clear();
     if state.key_buf.0.capacity() > RETAIN_KEY_CAP {

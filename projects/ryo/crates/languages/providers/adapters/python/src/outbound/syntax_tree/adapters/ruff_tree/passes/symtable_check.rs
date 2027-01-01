@@ -25,82 +25,96 @@ use ryo_language::{ByteSpan, Flag};
 #[repr(transparent)]
 struct AltCount(usize);
 
-/// Reusable binding-set stacks for iterative `match` pattern validation.
+/// Saved offset into [`PatternBindings::entries`] for an active `match` pattern frame.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+struct PatFrameMark(usize);
+
+/// Reusable flat binding-entry stack for iterative `match` pattern validation.
 struct PatternBindings {
-    /// Active stack of bound identifier sets for enclosing `MatchOr` branches.
-    names_stack: Vec<FxHashSet<OwnedNormIdent>>,
-    /// Recycled empty sets reused across `match` cases and `MatchOr` branches.
-    free_sets: Vec<FxHashSet<OwnedNormIdent>>,
+    /// Flat pool of NFKC-normalized identifiers bound across open `MatchOr` frames.
+    entries: Vec<OwnedNormIdent>,
+    /// Saved `entries.len()` mark for each active pattern frame.
+    frame_marks: Vec<PatFrameMark>,
+    /// Reusable set holding the reference alternative's bindings during `finish_or`.
+    first_set: FxHashSet<OwnedNormIdent>,
+    /// Reusable set holding each sibling alternative's bindings during `finish_or`.
+    other_set: FxHashSet<OwnedNormIdent>,
+    /// Reusable accumulator collecting mismatched sibling bindings for outer propagation.
+    merged_set: FxHashSet<OwnedNormIdent>,
 }
 
 impl PatternBindings {
     /// Construct empty pattern binding stacks.
-    const fn new() -> Self {
+    fn new() -> Self {
         Self {
-            names_stack: Vec::new(),
-            free_sets: Vec::new(),
+            entries: Vec::new(),
+            frame_marks: Vec::new(),
+            first_set: FxHashSet::with_hasher(FxBuildHasher),
+            other_set: FxHashSet::with_hasher(FxBuildHasher),
+            merged_set: FxHashSet::with_hasher(FxBuildHasher),
         }
     }
 
-    /// Push a fresh or recycled binding set onto `names_stack`.
+    /// Push a new pattern frame mark without allocating per alternative.
     fn enter_alt(&mut self) {
-        let mut set = match self.free_sets.pop() {
-            Some(recycled) => recycled,
-            None => FxHashSet::with_hasher(FxBuildHasher),
-        };
-        set.clear();
-        if set.capacity() > SEMANTIC_AUX_SOFT_CAP {
-            set.shrink_to(SEMANTIC_AUX_SOFT_CAP);
-        }
-        self.names_stack.push(set);
+        self.frame_marks.push(PatFrameMark(self.entries.len()));
     }
 
-    /// Pop and recycle the root binding set when leaving a `match` case pattern.
+    /// Pop the root pattern frame when leaving a `match` case pattern.
     fn exit_root(&mut self) {
-        if let Some(mut set) = self.names_stack.pop() {
-            set.clear();
-            if set.capacity() > SEMANTIC_AUX_SOFT_CAP {
-                set.shrink_to(SEMANTIC_AUX_SOFT_CAP);
+        if let Some(mark) = self.frame_marks.pop() {
+            self.entries.truncate(mark.0);
+            if self.entries.capacity() > SEMANTIC_AUX_SOFT_CAP {
+                self.entries.shrink_to(SEMANTIC_AUX_SOFT_CAP);
             }
-            self.free_sets.push(set);
         }
     }
 
-    /// Record one NFKC-normalized bound identifier into the active alternative's set.
+    /// Record one NFKC-normalized bound identifier into the active alternative's frame.
     fn bind_ident(&mut self, raw: IdentSlice<'_>) {
-        if let Some(top) = self.names_stack.last_mut() {
-            top.extend(core::iter::once(NormIdent::from_raw(raw).into_owned()));
+        if !self.frame_marks.is_empty() {
+            self.entries.push(NormIdent::from_raw(raw).into_owned());
         }
     }
 
-    /// Compare all `alt_count` alternative sets, merge them into the enclosing set, and report mismatch.
+    /// Compare all `alt_count` alternative frames, merge them into the enclosing frame, and report mismatch.
     fn finish_or(&mut self, alt_count: AltCount) -> Flag {
-        let start = self.names_stack.len().saturating_sub(alt_count.0);
+        if alt_count.0 == 0_usize {
+            return Flag::Lowered;
+        }
+        let Some(last_mark) = self.frame_marks.pop() else {
+            return Flag::Lowered;
+        };
+        self.first_set.clear();
+        if self.first_set.capacity() > SEMANTIC_AUX_SOFT_CAP {
+            self.first_set.shrink_to(SEMANTIC_AUX_SOFT_CAP);
+        }
+        self.first_set.extend(self.entries.drain(last_mark.0..));
+        self.merged_set.clear();
+        if self.merged_set.capacity() > SEMANTIC_AUX_SOFT_CAP {
+            self.merged_set.shrink_to(SEMANTIC_AUX_SOFT_CAP);
+        }
         let mut mismatch = Flag::Lowered;
-        if let Some(alts) = self.names_stack.get(start..)
-            && let Some((first, rest)) = alts.split_first()
-        {
-            for other in rest {
-                if other != first {
-                    mismatch = Flag::Raised;
-                    break;
-                }
+        for _ in 1_usize..alt_count.0 {
+            let Some(mark) = self.frame_marks.pop() else {
+                break;
+            };
+            self.other_set.clear();
+            if self.other_set.capacity() > SEMANTIC_AUX_SOFT_CAP {
+                self.other_set.shrink_to(SEMANTIC_AUX_SOFT_CAP);
+            }
+            self.other_set.extend(self.entries.drain(mark.0..));
+            if self.other_set != self.first_set {
+                mismatch = Flag::Raised;
+            }
+            if !self.frame_marks.is_empty() && mismatch == Flag::Raised {
+                self.merged_set.extend(self.other_set.drain());
             }
         }
-        if start > 0 {
-            let (parents, alts) = self.names_stack.split_at_mut(start);
-            if let Some(parent) = parents.last_mut() {
-                for set in alts {
-                    parent.extend(set.drain());
-                }
-            }
-        }
-        for mut set in self.names_stack.drain(start..) {
-            set.clear();
-            if set.capacity() > SEMANTIC_AUX_SOFT_CAP {
-                set.shrink_to(SEMANTIC_AUX_SOFT_CAP);
-            }
-            self.free_sets.push(set);
+        if !self.frame_marks.is_empty() {
+            self.entries.extend(self.first_set.drain());
+            self.entries.extend(self.merged_set.drain());
         }
         mismatch
     }

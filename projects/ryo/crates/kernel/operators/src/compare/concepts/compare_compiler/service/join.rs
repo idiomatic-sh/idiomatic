@@ -65,14 +65,13 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
             }
         }
         state.joined.extend([next_binding]);
-        let mut refs = BTreeSet::new();
         for (idx, conj) in state.general_conjuncts.iter().enumerate() {
             if state.status.get(idx).copied() != Some(ConjunctStatus::Unused) {
                 continue;
             }
-            refs.clear();
-            liveness::collect_pred_bindings(conj, state.binding_count, &mut refs);
-            if refs.is_subset(&state.joined) {
+            state.refs_scratch.clear();
+            liveness::collect_pred_bindings(conj, state.binding_count, &mut state.refs_scratch);
+            if state.refs_scratch.is_subset(&state.joined) {
                 let compiled = self.compile_pred(conj, state.binding_count, state.hoist)?;
                 if let Some(step) = state.steps.get_mut(step_idx.0) {
                     step.post_step_filters.push(compiled);
@@ -110,6 +109,7 @@ impl<L: CompareLowererServicePort, I: Instruments> CompareCompilerService<L, I> 
             binding_status,
             status: vec![ConjunctStatus::Unused; input.general_conjuncts.len()],
             probe_keys_scratch: Vec::with_capacity(4_usize),
+            refs_scratch: BTreeSet::new(),
             hoist,
             steps: Vec::with_capacity(remaining_count),
         };

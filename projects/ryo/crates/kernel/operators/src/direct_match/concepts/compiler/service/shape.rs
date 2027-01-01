@@ -227,9 +227,12 @@ pub(super) fn apply_regex_test(
             )?);
         }
         StructuralTest::Tag(_)
+        | StructuralTest::Op(_)
+        | StructuralTest::ExcludeOp(_)
         | StructuralTest::OpSpelling(_)
         | StructuralTest::ExcludeOpSpelling(_)
         | StructuralTest::Source(_)
+        | StructuralTest::ExcludeSource(_)
         | StructuralTest::SourceOneOf(_)
         | StructuralTest::ExcludeSourceOneOf(_)
         | StructuralTest::StartsWith(_)
@@ -264,6 +267,15 @@ pub(super) fn apply_structural_test(
                 shape_wrapper::intersect_tags(&mut acc.tags, tag_set);
             }
         }
+        StructuralTest::Op(word) => {
+            let next: Box<[Box<[u8]>]> = Box::new([word.as_ref().as_bytes().into()]);
+            screen_words_for_tier(tier, WordSlice(&next), ctx);
+            acc.op_spellings = shape_wrapper::intersect_op_filter(acc.op_spellings, WordList(next));
+        }
+        StructuralTest::ExcludeOp(word) => {
+            acc.exclude_op_spellings
+                .push(ByteBox(word.as_ref().as_bytes().into()));
+        }
         StructuralTest::OpSpelling(words) => {
             let next: Box<[Box<[u8]>]> = words
                 .iter()
@@ -283,6 +295,10 @@ pub(super) fn apply_structural_test(
             let set: Box<[Box<[u8]>]> = Box::new([word.as_ref().as_bytes().into()]);
             screen_words_for_tier(tier, WordSlice(&set), ctx);
             acc.source_one_of.push(WordList(set));
+        }
+        StructuralTest::ExcludeSource(word) => {
+            acc.exclude_source_one_of
+                .push(ByteBox(word.as_ref().as_bytes().into()));
         }
         StructuralTest::SourceOneOf(words) => {
             let set: Box<[Box<[u8]>]> = words

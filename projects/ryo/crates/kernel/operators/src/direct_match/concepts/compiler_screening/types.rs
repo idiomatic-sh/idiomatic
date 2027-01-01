@@ -572,19 +572,6 @@ pub(crate) struct AnalyzedPattern<'a> {
     pub(crate) folds: UnicodeFoldFlags,
 }
 
-/// Best candidate literal run accumulated while scanning a `Concat` sequence.
-pub(crate) enum BestExtract {
-    /// No non-empty candidate extracted so far.
-    None,
-    /// Longest-minimum-length candidate extracted so far.
-    Found {
-        /// Extracted required word run.
-        run: WordRun,
-        /// Minimum word byte length in `run.words`.
-        min_len: Count,
-    },
-}
-
 /// Single-pass bottom-up node result distinguishing exact sets from non-exact required sets.
 pub(crate) enum NodeExtract {
     /// Extraction failed or exceeded the literal budget.
@@ -593,66 +580,6 @@ pub(crate) enum NodeExtract {
     Exact(WordRun),
     /// Node requires one of these substrings, but cannot be concatenated with neighbors.
     Required(WordRun),
-}
-
-/// Accumulated union state across completed alternation branches.
-pub(crate) enum AltAcc {
-    /// No branch has been merged yet.
-    Empty,
-    /// Union of completed branches and whether every branch so far was exact.
-    Merged {
-        /// Unioned required words and fold flags.
-        run: WordRun,
-        /// Raised only when every merged branch so far was `NodeExtract::Exact`.
-        all_exact: Flag,
-    },
-}
-
-/// Running exactness state across children of a concatenation sequence.
-pub(crate) struct ConcatProgress<'a> {
-    /// Concatenation child nodes.
-    pub(crate) subs: &'a [Hir],
-    /// Index of the current or next child to process.
-    pub(crate) idx: Count,
-    /// Best required literal run observed so far in this concatenation.
-    pub(crate) best: BestExtract,
-    /// Active contiguous exact-atom run.
-    pub(crate) cur: WordRun,
-    /// Raised only while every visited child was exact and no Cartesian overflow occurred.
-    pub(crate) all_exact: Flag,
-}
-
-/// Explicit stack frame for single-pass iterative required-literal extraction over HIR trees.
-pub(crate) enum ReqFrame<'a> {
-    /// Begin extracting required literals from `hir`.
-    Enter(&'a Hir),
-    /// Downgrade an `Exact` child result into `Required` (used by `Repetition { min >= 1 }`).
-    DowngradeExact,
-    /// Merge the latest alternation child result and advance to `next_idx`.
-    AltMerge {
-        /// Alternation branches being unioned.
-        subs: &'a [Hir],
-        /// Index of the next branch to visit.
-        next_idx: Count,
-        /// Accumulated union of previous branches.
-        acc: AltAcc,
-    },
-    /// Process element `idx` of a concatenation sequence.
-    ConcatStep(ConcatProgress<'a>),
-    /// Consume a concatenation child's bottom-up result and resume at `idx`.
-    ConcatConsume(ConcatProgress<'a>),
-}
-
-/// Single-pass iterative required-literal extraction state.
-pub(crate) struct ReqState<'a> {
-    /// Maximum number of candidate words permitted per node.
-    pub(crate) limit: Count,
-    /// Explicit work stack of pending HIR extraction frames.
-    pub(crate) stack: Vec<ReqFrame<'a>>,
-    /// Value stack holding completed child results.
-    pub(crate) results: Vec<NodeExtract>,
-    /// Reusable scratch buffer for set union and Cartesian concatenation.
-    pub(crate) scratch: FusedWordBuf,
 }
 
 /// Structural discriminator extracted from a token-root or line-root clause.

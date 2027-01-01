@@ -15,10 +15,10 @@ use crate::{discover_rule_names, load_starlark_libraries, load_starlark_rules};
 use instrumentation::Off as InstrumentsOff;
 use ryo_python::settings::{Settings as PythonSettings, TargetVersion};
 use ryo_sdk::query::{
-    Cache, Client as _, FileBytes, FilePath, Files, Program as _, Rule, Settings, SourceFile,
-    Workers,
+    Cache, Client as _, Error as SdkError, FileBytes, FilePath, Files, Program as _, Rule,
+    Settings, SourceFile, Workers,
 };
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 use std::fs;
 use std::io::Read as _;
 use std::num::NonZeroUsize;
@@ -253,75 +253,74 @@ fn parse_pack_hygiene_cli(args: &[String]) -> Result<PackHygieneCli, String> {
     })
 }
 
+struct PackAuditJob {
+    pack_id: String,
+    mode: String,
+    pack_dir: PathBuf,
+    smoke_files: Files,
+}
+
+enum LoadSourceError {
+    Io(std::io::Error),
+    TooLarge(u64),
+}
+
+enum PackSmokeError {
+    ZeroRules,
+    Compile(SdkError),
+    Query(SdkError),
+    SyntaxRejected,
+    UnsupportedMode,
+}
+
+impl fmt::Display for PackSmokeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ZeroRules => f.write_str("pack contains zero rules"),
+            Self::Compile(err) => write!(f, "compile failed: {err}"),
+            Self::Query(err) => write!(f, "smoke query failed: {err}"),
+            Self::SyntaxRejected => f.write_str("smoke file was syntax-rejected"),
+            Self::UnsupportedMode => f.write_str("unsupported pack mode"),
+        }
+    }
+}
+
+enum PackAuditFailure {
+    Message(String),
+    LoadSource(LoadSourceError),
+}
+
+fn format_audit_failure(path: &Path, err: PackAuditFailure) -> String {
+    match err {
+        PackAuditFailure::Message(msg) => msg,
+        PackAuditFailure::LoadSource(LoadSourceError::Io(io_err)) => {
+            format_msg(format_args!("failed to read {}: {io_err}", path.display()))
+        }
+        PackAuditFailure::LoadSource(LoadSourceError::TooLarge(len)) => format_msg(format_args!(
+            "query file {} exceeds max size ({len} > {MAX_QUERY_FILE_BYTES} bytes)",
+            path.display()
+        )),
+    }
+}
+
+fn build_smoke_files(smoke_ext: &str, smoke_content: &str) -> Files {
+    let smoke_name = format_msg(format_args!("smoke.{smoke_ext}"));
+    Files::Memory(vec![SourceFile::from((
+        FilePath::from(smoke_name.as_str()),
+        FileBytes::from(smoke_content.as_bytes()),
+    ))])
+}
+
 struct PackAuditReport {
     pack_id: String,
     mode: String,
     rule_count: usize,
     smoke_hits: usize,
-    error: Option<String>,
-}
-
-fn compile_and_smoke(
-    mode: &str,
-    rules: Vec<Rule>,
-    smoke_file: &str,
-    smoke_content: &str,
-) -> Result<usize, String> {
-    let settings = Settings {
-        workers: Workers(NonZeroUsize::MIN),
-        cache: Cache::Off,
-    };
-    let files = Files::Memory(vec![SourceFile::from((
-        FilePath::from(smoke_file),
-        FileBytes(smoke_content.as_bytes().to_vec()),
-    ))]);
-    macro_rules! check_provider {
-        ($provider_expr:expr) => {{
-            let provider = $provider_expr;
-            let client = ryo_sdk::factory::new(settings, &provider);
-            let program = client
-                .compile(rules)
-                .map_err(|err| format_msg(format_args!("compile failed: {err}")))?;
-            let report = program
-                .query(files)
-                .map_err(|err| format_msg(format_args!("smoke query failed: {err}")))?;
-            if !report.rejected_files.is_empty() {
-                return Err(String::from("smoke file was syntax-rejected"));
-            }
-            Ok(report.results.len())
-        }};
-    }
-    match mode {
-        "bash" => check_provider!(ryo_bash::factory::new(
-            InstrumentsOff,
-            ryo_bash::settings::Settings::latest(),
-        )),
-        "css" => check_provider!(ryo_css::factory::new(InstrumentsOff)),
-        "elixir" => check_provider!(ryo_elixir::factory::new(InstrumentsOff)),
-        "go" => check_provider!(ryo_go::factory::new(InstrumentsOff)),
-        "haskell" => check_provider!(ryo_haskell::factory::new(
-            InstrumentsOff,
-            ryo_haskell::settings::Settings::latest(),
-        )),
-        "html" => check_provider!(ryo_html::factory::new(InstrumentsOff)),
-        "json" | "json-vacuum" => check_provider!(ryo_json::factory::new(InstrumentsOff)),
-        "markdown" | "vale" => check_provider!(ryo_markdown::factory::new(InstrumentsOff)),
-        "python" => check_provider!(ryo_python::factory::new(
-            InstrumentsOff,
-            PythonSettings::new(TargetVersion::Py312),
-        )),
-        "rust" | "tastemaker" => check_provider!(ryo_rust::factory::new(InstrumentsOff)),
-        "sql" => check_provider!(ryo_sql::factory::new(InstrumentsOff)),
-        "toml" => check_provider!(ryo_toml::factory::new(InstrumentsOff)),
-        "typescript" => check_provider!(ryo_typescript::factory::new(InstrumentsOff)),
-        "yaml" | "yaml-vacuum" => check_provider!(ryo_yaml::factory::new(InstrumentsOff)),
-        other => Err(format_msg(format_args!("unsupported pack mode: {other}"))),
-    }
+    error: Option<PackSmokeError>,
 }
 
 struct PackAuditor {
     path_buf: PathBuf,
-    err_buf: String,
     source_arena: String,
     source_spans: Vec<(usize, usize)>,
 }
@@ -330,13 +329,65 @@ impl PackAuditor {
     fn new() -> Self {
         Self {
             path_buf: PathBuf::with_capacity(256),
-            err_buf: String::with_capacity(256),
             source_arena: String::with_capacity(64 * 1024),
             source_spans: Vec::with_capacity(128),
         }
     }
 
-    fn load_rule_sources(&mut self, pack_dir: &Path, rule_names: &[String]) -> Result<(), String> {
+    fn compile_and_smoke(
+        mode: &str,
+        rules: Vec<Rule>,
+        files: Files,
+    ) -> Result<usize, PackSmokeError> {
+        let settings = Settings {
+            workers: Workers(NonZeroUsize::MIN),
+            cache: Cache::Off,
+        };
+        macro_rules! check_provider {
+            ($provider_expr:expr) => {{
+                let provider = $provider_expr;
+                let client = ryo_sdk::factory::new(settings, &provider);
+                let program = client.compile(rules).map_err(PackSmokeError::Compile)?;
+                let report = program.query(files).map_err(PackSmokeError::Query)?;
+                if !report.rejected_files.is_empty() {
+                    return Err(PackSmokeError::SyntaxRejected);
+                }
+                Ok(report.results.len())
+            }};
+        }
+        match mode {
+            "bash" => check_provider!(ryo_bash::factory::new(
+                InstrumentsOff,
+                ryo_bash::settings::Settings::latest(),
+            )),
+            "css" => check_provider!(ryo_css::factory::new(InstrumentsOff)),
+            "elixir" => check_provider!(ryo_elixir::factory::new(InstrumentsOff)),
+            "go" => check_provider!(ryo_go::factory::new(InstrumentsOff)),
+            "haskell" => check_provider!(ryo_haskell::factory::new(
+                InstrumentsOff,
+                ryo_haskell::settings::Settings::latest(),
+            )),
+            "html" => check_provider!(ryo_html::factory::new(InstrumentsOff)),
+            "json" | "json-vacuum" => check_provider!(ryo_json::factory::new(InstrumentsOff)),
+            "markdown" | "vale" => check_provider!(ryo_markdown::factory::new(InstrumentsOff)),
+            "python" => check_provider!(ryo_python::factory::new(
+                InstrumentsOff,
+                PythonSettings::new(TargetVersion::Py312),
+            )),
+            "rust" | "tastemaker" => check_provider!(ryo_rust::factory::new(InstrumentsOff)),
+            "sql" => check_provider!(ryo_sql::factory::new(InstrumentsOff)),
+            "toml" => check_provider!(ryo_toml::factory::new(InstrumentsOff)),
+            "typescript" => check_provider!(ryo_typescript::factory::new(InstrumentsOff)),
+            "yaml" | "yaml-vacuum" => check_provider!(ryo_yaml::factory::new(InstrumentsOff)),
+            _ => Err(PackSmokeError::UnsupportedMode),
+        }
+    }
+
+    fn load_rule_sources(
+        &mut self,
+        pack_dir: &Path,
+        rule_names: &[String],
+    ) -> Result<(), LoadSourceError> {
         self.source_arena.clear();
         self.source_arena.shrink_to(MAX_SCRATCH_BYTES);
         self.source_spans.clear();
@@ -349,71 +400,16 @@ impl PackAuditor {
         for rule_name in rule_names {
             self.path_buf.push(rule_name);
             self.path_buf.push("query.star");
-            let meta = match fs::metadata(&self.path_buf) {
-                Ok(m) => m,
-                Err(err) => {
-                    self.err_buf.clear();
-                    self.err_buf.shrink_to(MAX_SCRATCH_BYTES);
-                    if write!(
-                        &mut self.err_buf,
-                        "failed to read {}: {err}",
-                        self.path_buf.display()
-                    )
-                    .is_err()
-                    {
-                        unreachable!("writing to String is infallible");
-                    }
-                    return Err(std::mem::take(&mut self.err_buf));
-                }
-            };
+            let meta = fs::metadata(&self.path_buf).map_err(LoadSourceError::Io)?;
             if meta.len() > MAX_QUERY_FILE_BYTES {
-                self.err_buf.clear();
-                self.err_buf.shrink_to(MAX_SCRATCH_BYTES);
-                if write!(
-                    &mut self.err_buf,
-                    "query file {} exceeds max size ({} > {MAX_QUERY_FILE_BYTES} bytes)",
-                    self.path_buf.display(),
-                    meta.len()
-                )
-                .is_err()
-                {
-                    unreachable!("writing to String is infallible");
-                }
-                return Err(std::mem::take(&mut self.err_buf));
+                return Err(LoadSourceError::TooLarge(meta.len()));
             }
-            let file = match fs::File::open(&self.path_buf) {
-                Ok(f) => f,
-                Err(err) => {
-                    self.err_buf.clear();
-                    self.err_buf.shrink_to(MAX_SCRATCH_BYTES);
-                    if write!(
-                        &mut self.err_buf,
-                        "failed to read {}: {err}",
-                        self.path_buf.display()
-                    )
-                    .is_err()
-                    {
-                        unreachable!("writing to String is infallible");
-                    }
-                    return Err(std::mem::take(&mut self.err_buf));
-                }
-            };
+            let file = fs::File::open(&self.path_buf).map_err(LoadSourceError::Io)?;
             let start = self.source_arena.len();
             let mut limited = file.take(MAX_QUERY_FILE_BYTES);
-            if let Err(err) = limited.read_to_string(&mut self.source_arena) {
-                self.err_buf.clear();
-                self.err_buf.shrink_to(MAX_SCRATCH_BYTES);
-                if write!(
-                    &mut self.err_buf,
-                    "failed to read {}: {err}",
-                    self.path_buf.display()
-                )
-                .is_err()
-                {
-                    unreachable!("writing to String is infallible");
-                }
-                return Err(std::mem::take(&mut self.err_buf));
-            }
+            limited
+                .read_to_string(&mut self.source_arena)
+                .map_err(LoadSourceError::Io)?;
             self.source_spans.push((start, self.source_arena.len()));
             self.path_buf.pop();
             self.path_buf.pop();
@@ -421,45 +417,40 @@ impl PackAuditor {
         Ok(())
     }
 
-    fn audit_pack(
-        &mut self,
-        pack_id: &str,
-        mode: &str,
-        pack_dir: &Path,
-        smoke_ext: &str,
-        smoke_content: &str,
-    ) -> Result<PackAuditReport, String> {
-        let rule_names = discover_rule_names(pack_dir)?;
+    fn audit_pack(&mut self, job: PackAuditJob) -> Result<PackAuditReport, PackAuditFailure> {
+        let rule_names = discover_rule_names(&job.pack_dir).map_err(PackAuditFailure::Message)?;
         if rule_names.is_empty() {
             return Ok(PackAuditReport {
-                pack_id: pack_id.to_owned(),
-                mode: mode.to_owned(),
+                pack_id: job.pack_id,
+                mode: job.mode,
                 rule_count: 0,
                 smoke_hits: 0,
-                error: Some(String::from("pack contains zero rules")),
+                error: Some(PackSmokeError::ZeroRules),
             });
         }
-        self.load_rule_sources(pack_dir, &rule_names)?;
-        let libraries = load_starlark_libraries(pack_dir, None, Some(pack_id))?;
+        self.load_rule_sources(&job.pack_dir, &rule_names)
+            .map_err(PackAuditFailure::LoadSource)?;
+        let libraries = load_starlark_libraries(&job.pack_dir, None, Some(&job.pack_id))
+            .map_err(PackAuditFailure::Message)?;
         let rules = load_starlark_rules(
             rule_names
                 .iter()
                 .zip(self.source_spans.iter())
                 .map(|(name, &(start, end))| (name.as_str(), &self.source_arena[start..end])),
             libraries,
-        )?;
-        let smoke_name = format_msg(format_args!("smoke.{smoke_ext}"));
-        match compile_and_smoke(mode, rules, &smoke_name, smoke_content) {
+        )
+        .map_err(PackAuditFailure::Message)?;
+        match Self::compile_and_smoke(&job.mode, rules, job.smoke_files) {
             Ok(smoke_hits) => Ok(PackAuditReport {
-                pack_id: pack_id.to_owned(),
-                mode: mode.to_owned(),
+                pack_id: job.pack_id,
+                mode: job.mode,
                 rule_count: rule_names.len(),
                 smoke_hits,
                 error: None,
             }),
             Err(err) => Ok(PackAuditReport {
-                pack_id: pack_id.to_owned(),
-                mode: mode.to_owned(),
+                pack_id: job.pack_id,
+                mode: job.mode,
                 rule_count: rule_names.len(),
                 smoke_hits: 0,
                 error: Some(err),
@@ -480,40 +471,53 @@ fn smoke_defaults_for_mode(mode: &str) -> (&'static str, &'static str) {
 /// Entry point for `e2e-shootout pack-hygiene`.
 pub(crate) fn run_pack_hygiene(args: &[String]) -> Result<(), String> {
     let cli = parse_pack_hygiene_cli(args)?;
-    let mut auditor = PackAuditor::new();
-    let mut reports = Vec::with_capacity(CANONICAL_PACKS.len());
-
-    if let Some(pack_dir) = cli.pack_dir.as_deref() {
-        let mode = cli.mode.as_deref().unwrap_or("rust");
-        let (smoke_ext, smoke_content) = smoke_defaults_for_mode(mode);
+    let jobs: Vec<PackAuditJob> = if let Some(pack_dir) = cli.pack_dir {
+        let mode = cli.mode.unwrap_or_else(|| String::from("rust"));
+        let (smoke_ext, smoke_content) = smoke_defaults_for_mode(&mode);
         let pack_id = pack_dir
             .file_name()
             .and_then(|s| s.to_str())
-            .unwrap_or("custom");
-        reports.push(auditor.audit_pack(pack_id, mode, pack_dir, smoke_ext, smoke_content)?);
+            .unwrap_or("custom")
+            .to_owned();
+        vec![PackAuditJob {
+            pack_id,
+            mode,
+            pack_dir,
+            smoke_files: build_smoke_files(smoke_ext, smoke_content),
+        }]
     } else {
         let repo_root = locate_repo_root()?;
         let adapters_dir = repo_root.join("projects/ryo/crates/languages/providers/adapters");
-        let mut pack_id = String::with_capacity(64);
-        let mut pack_dir = PathBuf::with_capacity(256);
-        for pack in &CANONICAL_PACKS {
-            pack_id.clear();
-            if write!(&mut pack_id, "{}/{}", pack.lang_dir, pack.linter_dir).is_err() {
-                unreachable!("writing to String is infallible");
+        CANONICAL_PACKS
+            .iter()
+            .map(|pack| PackAuditJob {
+                pack_id: format_msg(format_args!("{}/{}", pack.lang_dir, pack.linter_dir)),
+                mode: String::from(pack.mode),
+                pack_dir: PathBuf::from_iter([
+                    adapters_dir.as_path(),
+                    Path::new(pack.lang_dir),
+                    Path::new("benchmarks/linters"),
+                    Path::new(pack.linter_dir),
+                ]),
+                smoke_files: build_smoke_files(pack.smoke_ext, pack.smoke_content),
+            })
+            .collect()
+    };
+
+    let mut auditor = PackAuditor::new();
+    let mut reports = Vec::with_capacity(jobs.len());
+    let mut audit_err = None;
+    for job in jobs {
+        match auditor.audit_pack(job) {
+            Ok(report) => reports.push(report),
+            Err(err) => {
+                audit_err = Some(err);
+                break;
             }
-            pack_dir.clear();
-            pack_dir.push(&adapters_dir);
-            pack_dir.push(pack.lang_dir);
-            pack_dir.push("benchmarks/linters");
-            pack_dir.push(pack.linter_dir);
-            reports.push(auditor.audit_pack(
-                &pack_id,
-                pack.mode,
-                &pack_dir,
-                pack.smoke_ext,
-                pack.smoke_content,
-            )?);
         }
+    }
+    if let Some(err) = audit_err {
+        return Err(format_audit_failure(&auditor.path_buf, err));
     }
 
     println!("## Pack Hygiene & Compile-Time Perf-Gate Audit");
@@ -617,15 +621,16 @@ mod tests {
                 .join(pack.lang_dir)
                 .join("benchmarks/linters")
                 .join(pack.linter_dir);
-            let rep = auditor
-                .audit_pack(
-                    &pack_id,
-                    pack.mode,
-                    &pack_dir,
-                    pack.smoke_ext,
-                    pack.smoke_content,
-                )
-                .unwrap_or_else(|e| panic!("{pack_id}: audit failed: {e}"));
+            let job = PackAuditJob {
+                pack_id: pack_id.clone(),
+                mode: String::from(pack.mode),
+                pack_dir,
+                smoke_files: build_smoke_files(pack.smoke_ext, pack.smoke_content),
+            };
+            let rep = auditor.audit_pack(job).unwrap_or_else(|e| {
+                let msg = format_audit_failure(&auditor.path_buf, e);
+                panic!("{pack_id}: audit failed: {msg}")
+            });
             total_rules += rep.rule_count;
             if let Some(err) = rep.error {
                 failures.push(format!("{pack_id}: {err}"));

@@ -5,11 +5,11 @@ use super::interface::{
     EvalFinishOutcome, EvalStreamInput, EvaluatorServicePort, EvaluatorStreamServicePort,
     LexicalEvalStreamServicePort, StreamTarget,
 };
-use super::schema::{DirectFactEntry, EvalReject, HitBufferLen, PublishedHit};
+use super::schema::{BindingsView, DirectFactEntry, EvalReject, HitBufferLen, PublishedHit};
 use super::types::{
     CondEvalScratch, DeferredQueue, EvalByteBuf, EvalCtx, EvalStreamState, ExtractOutState,
-    ExtractStreamState, FactView, LazyDirectiveFilter, LazyDirectiveState, OutState, RowWorkBufs,
-    StreamEvalScratch,
+    ExtractStreamState, FactView, LazyDirectiveFilter, LazyDirectiveState, OutState, RowFacts,
+    RowWorkBufs, StreamEvalScratch,
 };
 use crate::compare::schema::ExtractedRowList;
 use crate::direct_match::concepts::flow_reachability::interface::FlowReachabilityServicePort;
@@ -129,7 +129,7 @@ impl<'a, N> RowWorkBufs<'a, N> {
             rows: Vec::new(),
             next: Vec::new(),
             work: Vec::new(),
-            facts: Vec::new(),
+            facts: RowFacts::Owned(Vec::new()),
             direct_facts: Vec::new(),
             empty_anc_counts: Rc::from([]),
             eval: StreamEvalScratch::empty(),
@@ -272,7 +272,7 @@ where
         self.instruments
             .measure_leaf(PointName::from(module_path!()), || {
                 let ctx = EvalCtx::<()> {
-                    bindings: &[],
+                    bindings: BindingsView::Slice(&[]),
                     source: SourceBytes(&[]),
                     file,
                     line_starts: &[],

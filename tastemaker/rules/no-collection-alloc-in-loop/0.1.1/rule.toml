@@ -1,0 +1,318 @@
+description = "Forbid constructing fresh heap collections (`Vec`, `vec!`, `HashMap`, `HashSet`, `BTreeMap`, `BTreeSet`, `FxHashMap`, `FxHashSet`) inside loops in production Rust."
+why = "Allocating and freeing a new `Vec` (including `vec![...]`), hash map, hash set, or B-tree on every loop iteration causes heavy allocator churn and poor cache locality. Lift the scratch collection outside the loop and call `.clear()` each iteration (with a capacity cap when retained on a struct), or flatten nested vectors into a single offset-indexed `Vec`. Skips `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let bodies = select child as id from "syntax-child" where field = "loop-body";
+let whiles = select id from "syntax-tree" where kind = "while-expr";
+let repeated = union(left=bodies, right=whiles);
+let functions = select id from "syntax-tree" where kind = "fn";
+let boundaries = union(left=repeated, right=functions);
+
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+let norm-idents = replace(from=idents, text="text", pattern="^r#", replacement="", output="spelling");
+let refs = replace(from="reference", text="target", pattern="r#", replacement="", output="path");
+let refs-proj = select occurrence, path, file, span from refs;
+let type-anchors = select id from tree where kind = "type-anchor";
+let as-kws = select id from tree where kind = "as-kw";
+let anchor-as = select e.parent as anchor, e.ordinal as as_ord from as-kws as a join "syntax-child" as e on a.id = e.child;
+let anchor-segs = select e.parent as seg, a.id as anchor from type-anchors as a join "syntax-child" as e on a.id = e.child;
+let anchor-quals = select e.parent as qual, s.anchor as anchor from anchor-segs as s join "syntax-child" as e on s.seg = e.child where e.field = "segment";
+let anchor-paths = select e.parent as outer, q.anchor as anchor from anchor-quals as q join "syntax-child" as e on q.qual = e.child where e.field = "qualifier";
+let outer-segs = select p.outer as outer, p.anchor as anchor, e.child as seg from anchor-paths as p join "syntax-child" as e on p.outer = e.parent where e.field = "segment";
+let outer-nrs = select s.outer as outer, s.anchor as anchor, e.child as nr from outer-segs as s join "syntax-child" as e on s.seg = e.parent where e.field = "name-ref";
+let outer-toks = select n.outer as outer, n.anchor as anchor, e.child as tok from outer-nrs as n join "syntax-child" as e on n.nr = e.parent;
+let outer-methods = select o.outer as outer, o.anchor as anchor, i.spelling as method, i.file as file, i.span as span from outer-toks as o join norm-idents as i on o.tok = i.id;
+let anchor-children = select m.outer as outer, m.anchor as anchor, m.method as method, m.file as file, m.span as span, e.child as ty, e.ordinal as ord from outer-methods as m join "syntax-child" as e on m.anchor = e.parent;
+let path-types = select id from tree where kind = "path-type";
+let anchor-ptys = select c.outer as outer, c.anchor as anchor, c.method as method, c.file as file, c.span as span, c.ord as ord, p.id as pty from anchor-children as c join path-types as p on c.ty = p.id;
+let anchor-pty-paths = select p.outer as outer, p.anchor as anchor, p.method as method, p.file as file, p.span as span, p.ord as ord, e.child as occ from anchor-ptys as p join "syntax-child" as e on p.pty = e.parent where e.field = "path";
+let anchor-direct-paths = select c.outer as outer, c.anchor as anchor, c.method as method, c.file as file, c.span as span, c.ord as ord, c.ty as occ from anchor-children as c join tree as t on c.ty = t.id where t.kind = "path";
+let anchor-ty-paths = union(left=anchor-pty-paths, right=anchor-direct-paths);
+let anchor-ty-resolved = select t.outer as outer, t.anchor as anchor, t.method as method, t.file as file, t.span as span, t.ord as ord, r.path as ty_path from anchor-ty-paths as t join refs-proj as r on t.occ = r.occurrence;
+let plain-anchor-ty = antijoin(left=anchor-ty-resolved, right=anchor-as, left-on=["anchor"], right-on=["anchor"]);
+let plain-anchor-refs = select outer as occurrence, concat(ty_path, concat("::", method)) as path, file, span from plain-anchor-ty;
+let as-anchor-parts = select t.outer as outer, t.method as method, t.file as file, t.span as span, t.ord as ord, a.as_ord as as_ord, t.ty_path as ty_path from anchor-ty-resolved as t join anchor-as as a on t.anchor = a.anchor;
+let as-anchor-self = select outer, method, file, span, ty_path as self_ty from as-anchor-parts where ord < as_ord;
+let as-anchor-trait = select outer, ty_path as tr_ty from as-anchor-parts where ord > as_ord;
+let as-anchor-pairs = select s.outer as occurrence, s.self_ty as self_ty, t.tr_ty as tr_ty, s.method as method, s.file as file, s.span as span from as-anchor-self as s join as-anchor-trait as t on s.outer = t.outer;
+let as-alloc-refs = select occurrence, concat(self_ty, concat("::", method)) as path, file, span from as-anchor-pairs where matches(tr_ty, "^([A-Za-z0-9_]+::)*(From|Default)$");
+let anchor-refs = union(left=plain-anchor-refs, right=as-alloc-refs);
+let all-refs = union(left=refs-proj, right=anchor-refs);
+
+let coll-refs = select occurrence as id, path as target, file, span from all-refs where glob_any(path, "{Vec::new,*::Vec::new,Vec::with_capacity,*::Vec::with_capacity,Vec::default,*::Vec::default,Vec::from,*::Vec::from,HashMap::new,*::HashMap::new,HashMap::with_capacity,*::HashMap::with_capacity,HashMap::with_hasher,*::HashMap::with_hasher,HashMap::with_capacity_and_hasher,*::HashMap::with_capacity_and_hasher,HashMap::default,*::HashMap::default,HashMap::from,*::HashMap::from,HashSet::new,*::HashSet::new,HashSet::with_capacity,*::HashSet::with_capacity,HashSet::with_hasher,*::HashSet::with_hasher,HashSet::with_capacity_and_hasher,*::HashSet::with_capacity_and_hasher,HashSet::default,*::HashSet::default,HashSet::from,*::HashSet::from,BTreeMap::new,*::BTreeMap::new,BTreeMap::default,*::BTreeMap::default,BTreeMap::from,*::BTreeMap::from,BTreeSet::new,*::BTreeSet::new,BTreeSet::default,*::BTreeSet::default,BTreeSet::from,*::BTreeSet::from,FxHashMap::new,*::FxHashMap::new,FxHashMap::default,*::FxHashMap::default,FxHashMap::from,*::FxHashMap::from,FxHashMap::with_capacity,*::FxHashMap::with_capacity,FxHashMap::with_hasher,*::FxHashMap::with_hasher,FxHashMap::with_capacity_and_hasher,*::FxHashMap::with_capacity_and_hasher,FxHashSet::new,*::FxHashSet::new,FxHashSet::default,*::FxHashSet::default,FxHashSet::from,*::FxHashSet::from,FxHashSet::with_capacity,*::FxHashSet::with_capacity,FxHashSet::with_hasher,*::FxHashSet::with_hasher,FxHashSet::with_capacity_and_hasher,*::FxHashSet::with_capacity_and_hasher}");
+let coll-exprs = select e.parent as id, r.target as target, r.file as file, r.span as span from coll-refs as r join "syntax-child" as e on r.id = e.child where e.field = "path";
+let containers = select id from tree where text = "" and kind != "paren-expr";
+let coll-parents = axis(from=coll-exprs, relation="syntax-child", direction=nearest-ancestor, domain=containers);
+let coll-calls = select p.related as id, p.file as file, p.span as span, p.target as target from coll-parents as p join tree as t on p.related = t.id where t.kind = "call-expr";
+
+let vec-tokens = select id, file, span from norm-idents where spelling = "vec";
+let vec-name-refs = select e.parent as id, v.file as file, v.span as span from vec-tokens as v join "syntax-child" as e on v.id = e.child;
+let vec-segs = select e.parent as id, r.file as file, r.span as span from vec-name-refs as r join "syntax-child" as e on r.id = e.child where e.field = "name-ref";
+let vec-paths = select e.parent as id, s.file as file, s.span as span from vec-segs as s join "syntax-child" as e on s.id = e.child where e.field = "segment";
+let vec-owners = select e.parent as id, p.file as file, p.span as span from vec-paths as p join "syntax-child" as e on p.id = e.child where e.field = "path";
+let macro-calls = select id from tree where kind = "macro-call";
+let vec-macros = select o.id as id, o.file as file, o.span as span from vec-owners as o join macro-calls as m on o.id = m.id;
+let vec-ops = extend(from=vec-macros, values={"target": "vec!"});
+
+let candidates = union(left=coll-calls, right=vec-ops);
+let enclosing = axis(from=candidates, relation="syntax-child", direction=nearest-ancestor, domain=boundaries);
+let in-loop = select c.id as id, c.file as file, c.span as span, c.target as target from enclosing as c join repeated as r on c.related = r.id;
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let in-test-anc = axis(from=in-loop, relation="syntax-child", direction=nearest-ancestor, domain=tests);
+let in-test-anc-ids = select id from in-test-anc;
+let in-test-self = select c.id as id from in-loop as c join tests as t on c.id = t.id;
+let in-test = union(left=in-test-anc-ids, right=in-test-self);
+let found = antijoin(left=in-loop, right=in-test, left-on=["id"], right-on=["id"]);
+emit found subject file key(span);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Allocating a fresh collection (`{target}`) inside a loop causes per-iteration heap churn"
+help = "Lift the scratch collection outside the loop and reuse it across iterations with `.clear()` (paired with a capacity cap when retained on a struct), or flatten nested vectors into a single offset-indexed `Vec`."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "collection-allocs-in-loop-rejected"
+scenario = "Constructing `Vec::new()`, `HashMap::new()`, `BTreeSet::new()`, or `FxHashMap::default()` inside a loop is flagged."
+given.files.'src/lib.rs' = '''
+use std::collections::{BTreeSet, HashMap};
+#[derive(Default)]
+pub struct FxHashMap;
+
+pub fn process(batches: &[&[u32]]) -> usize {
+    let mut total = 0;
+    for batch in batches {
+        let mut buf = Vec::<u32>::new();
+        let counts = HashMap::<u32, usize>::new();
+        let uniq = BTreeSet::<u32>::new();
+        let _fast = FxHashMap::default();
+        buf.extend_from_slice(batch);
+        total += buf.len() + counts.len() + uniq.len();
+    }
+    total
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 8 },
+  { path = "src/lib.rs", line = 9 },
+  { path = "src/lib.rs", line = 10 },
+  { path = "src/lib.rs", line = 11 },
+]
+
+[[scenarios]]
+id = "with-hasher-fx-new-and-vec-macro-in-loop-rejected"
+scenario = "Constructing `FxHashMap::with_hasher`, `FxHashSet::with_hasher`, `HashMap::with_hasher`, `HashSet::with_hasher`, `FxHashMap::new`, `FxHashSet::new`, or `vec![...]` inside a loop is flagged."
+given.files.'src/lib.rs' = '''
+use std::collections::{HashMap, HashSet};
+use std::collections::hash_map::RandomState;
+
+pub struct FxHashMap;
+impl FxHashMap {
+    pub fn new() -> Self { Self }
+    pub fn with_hasher(_h: RandomState) -> Self { Self }
+}
+
+pub struct FxHashSet;
+impl FxHashSet {
+    pub fn new() -> Self { Self }
+    pub fn with_hasher(_h: RandomState) -> Self { Self }
+}
+
+pub fn process(batches: &[&[u32]]) -> usize {
+    let mut total = 0;
+    for batch in batches {
+        let _a = FxHashMap::with_hasher(RandomState::new());
+        let _b = FxHashSet::with_hasher(RandomState::new());
+        let _c = HashMap::<u32, u32>::with_hasher(RandomState::new());
+        let _d = HashSet::<u32>::with_hasher(RandomState::new());
+        let _e = FxHashMap::new();
+        let _f = FxHashSet::new();
+        let items = vec![batch.len()];
+        let more = std::vec![0u32; 4];
+        total += items.len() + more.len();
+    }
+    total
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 19 },
+  { path = "src/lib.rs", line = 20 },
+  { path = "src/lib.rs", line = 21 },
+  { path = "src/lib.rs", line = 22 },
+  { path = "src/lib.rs", line = 23 },
+  { path = "src/lib.rs", line = 24 },
+  { path = "src/lib.rs", line = 25 },
+  { path = "src/lib.rs", line = 26 },
+]
+
+[[scenarios]]
+id = "from-and-raw-vec-macro-in-loop-rejected"
+scenario = "Constructing collections via `::from` (`Vec::from`, `HashMap::from`, `HashSet::from`, `BTreeMap::from`, `BTreeSet::from`, `FxHashMap::from`, `FxHashSet::from`) or raw-identifier `r#vec![...]` inside a loop is flagged."
+given.files.'src/lib.rs' = '''
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+pub struct FxHashMap;
+impl FxHashMap {
+    pub fn from(_entries: [(u32, u32); 1]) -> Self { Self }
+}
+
+pub struct FxHashSet;
+impl FxHashSet {
+    pub fn from(_items: [u32; 1]) -> Self { Self }
+}
+
+pub fn process(xs: &[u32]) -> usize {
+    let mut total = 0;
+    for &x in xs {
+        let a = Vec::from([x]);
+        let b = std::vec::Vec::from([x]);
+        let _c = HashMap::from([(x, x)]);
+        let _d = HashSet::from([x]);
+        let _e = BTreeMap::from([(x, x)]);
+        let _f = BTreeSet::from([x]);
+        let _g = FxHashMap::from([(x, x)]);
+        let _h = FxHashSet::from([x]);
+        let i = r#vec![x];
+        let j = std::r#vec![x];
+        total += a.len() + b.len() + i.len() + j.len();
+    }
+    total
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 16 },
+  { path = "src/lib.rs", line = 17 },
+  { path = "src/lib.rs", line = 18 },
+  { path = "src/lib.rs", line = 19 },
+  { path = "src/lib.rs", line = 20 },
+  { path = "src/lib.rs", line = 21 },
+  { path = "src/lib.rs", line = 22 },
+  { path = "src/lib.rs", line = 23 },
+  { path = "src/lib.rs", line = 24 },
+  { path = "src/lib.rs", line = 25 },
+]
+
+[[scenarios]]
+id = "type-anchored-collection-constructors-rejected"
+scenario = "Type-anchored collection constructors (`<Vec<u8>>::from([x])`, `<Vec<_>>::new()`, `<std::collections::HashSet<u8> as Default>::default()`) inside a loop are flagged, while `<Option<Vec<u8>>>::default()` passes."
+given.files.'src/lib.rs' = '''
+pub fn process(xs: &[u8]) -> usize {
+    let mut total = 0;
+    for &x in xs {
+        let a = <Vec<u8>>::from([x]);
+        let b = <Vec<u8>>::new();
+        let c = <std::collections::HashSet<u8> as Default>::default();
+        let _ok = <Option<Vec<u8>>>::default();
+        total += a.len() + b.len() + c.len();
+    }
+    total
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 4 },
+  { path = "src/lib.rs", line = 5 },
+  { path = "src/lib.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "directly-cfg-test-tagged-alloc-passes"
+scenario = "An allocation statement or call directly annotated with `#[cfg(test)]` inside a production loop passes."
+given.files.'src/lib.rs' = '''
+pub fn process(xs: &[u8]) -> usize {
+    let mut total = 0;
+    for &x in xs {
+        #[cfg(test)]
+        let _ = Vec::<u8>::new();
+        #[cfg(test)]
+        Vec::<u8>::from([x]);
+        total += usize::from(x);
+    }
+    total
+}
+'''
+
+[[scenarios]]
+id = "hoisted-reusable-collections-pass"
+scenario = "Allocating scratch collections (including `with_hasher` and `vec!`) once before the loop and clearing them each iteration passes, as do test-only loops."
+given.files.'src/lib.rs' = '''
+use std::collections::HashSet;
+use std::collections::hash_map::RandomState;
+
+pub trait LightNew {
+    fn new(x: usize) -> usize;
+}
+impl LightNew for Vec<u8> {
+    fn new(x: usize) -> usize { x + 1 }
+}
+
+pub struct FxHashMap;
+impl FxHashMap {
+    pub fn with_hasher(_h: RandomState) -> Self { Self }
+    pub fn clear(&mut self) {}
+}
+
+pub fn process(batches: &[&[u32]]) -> usize {
+    let mut scratch = vec![0u32; 4];
+    let mut seen = HashSet::with_hasher(RandomState::new());
+    let mut map = FxHashMap::with_hasher(RandomState::new());
+    let mut total = 0;
+    for batch in batches {
+        scratch.clear();
+        seen.clear();
+        map.clear();
+        scratch.extend_from_slice(batch);
+        seen.extend(batch.iter().copied());
+        total += scratch.len() + seen.len() + <Vec<u8> as LightNew>::new(batch.len());
+    }
+    total
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_loop_alloc_allowed() {
+        for _ in 0..2 {
+            let _v = vec![1, 2, 3];
+            let _m = FxHashMap::with_hasher(RandomState::new());
+        }
+    }
+}
+'''

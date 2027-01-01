@@ -3,8 +3,8 @@
 
 use super::super::interface::{EvalFinishOutcome, EvaluatorServicePort};
 use super::super::schema::{
-    AuditedDirectiveOutcome, BoundLookup, DirectFactEntry, EvalReject, GovernedHit, HitBufferLen,
-    RecordAction,
+    AuditedDirectiveOutcome, BindingsView, BoundLookup, DirectFactEntry, EvalReject, GovernedHit,
+    HitBufferLen, RecordAction,
 };
 use super::super::types::{DirectiveScope, DirectiveUsageTracker, EvalCtx, FactView, OutState};
 use super::{
@@ -63,7 +63,9 @@ where
             if has_lexical_fact(&self.direct_facts, read.slot, read.property) == Flag::Raised {
                 continue;
             }
-            let BoundLookup::Found(bound) = policy::find_bound_slot(bindings, read.slot) else {
+            let BoundLookup::Found(bound) =
+                policy::find_bound_slot(BindingsView::Slice(bindings), read.slot)
+            else {
                 return Ok(Flag::Lowered);
             };
             let val = match bound.node {
@@ -85,7 +87,7 @@ where
             extent::populate_lines(self.source, &mut self.line_starts);
         }
         let ctx = EvalCtx {
-            bindings,
+            bindings: BindingsView::Slice(bindings),
             source: self.source,
             file: self.file,
             line_starts: &self.line_starts,
@@ -255,7 +257,7 @@ where
                 match self.out.record_projected(
                     clause,
                     cid,
-                    bindings,
+                    BindingsView::Slice(bindings),
                     self.source,
                     &self.line_starts,
                 ) {

@@ -6,7 +6,7 @@ use crate::direct_match::concepts::compiler_screening::constants::{
 };
 use crate::direct_match::concepts::compiler_screening::schema::{
     AdmitTableInputs, AdmitTables, BaseTrieAndKindState, ClauseBitWords, ClausePartitionState,
-    ClauseSlotU16, CompactKindWords, CompactMaskSplit, DeltaBuffers, DescendKey, FileGuardGroupAcc,
+    ClauseSlotU16, CompactKindWords, CompactMaskSplit, DeltaBuffers, DescendKey, FileGuardMember,
     FlatLitSpans, FlatScreenIds, InitialClauseMasks, SemanticAdmitMasks, WordBitset,
 };
 use crate::direct_match::concepts::compiler_shape::constants::{
@@ -122,7 +122,8 @@ fn new_partition_state(rule_count: Count, clause_count: Count) -> ClausePartitio
         flat_regex_ids: FlatScreenIds(Vec::with_capacity(clause_count.0)),
         node_tree_screens: Vec::with_capacity(clause_count.0),
         token_tree_screens: Vec::with_capacity(clause_count.0),
-        file_guard_groups: Vec::with_capacity(clause_count.0),
+        file_guard_reps: Vec::with_capacity(clause_count.0),
+        file_guard_members: Vec::with_capacity(clause_count.0),
     }
 }
 
@@ -136,17 +137,22 @@ pub(super) fn record_file_guard_group(
     if clause.file_guards.is_empty() && clause.file_or_groups.is_empty() {
         return;
     }
-    for group in &mut state.file_guard_groups {
-        if let Some(rep) = clauses.get(group.representative.0)
+    for (group_idx, &rep_id) in state.file_guard_reps.iter().enumerate() {
+        if let Some(rep) = clauses.get(rep_id.0)
             && screening_admit_deltas::same_file_guards(rep, clause) == Flag::Raised
         {
-            group.members.push(cid);
+            state.file_guard_members.push(FileGuardMember {
+                group: Count(group_idx),
+                clause: cid,
+            });
             return;
         }
     }
-    state.file_guard_groups.push(FileGuardGroupAcc {
-        representative: cid,
-        members: vec![cid],
+    let group_idx = Count(state.file_guard_reps.len());
+    state.file_guard_reps.push(cid);
+    state.file_guard_members.push(FileGuardMember {
+        group: group_idx,
+        clause: cid,
     });
 }
 
@@ -503,12 +509,24 @@ fn assemble_admit_tables(
         .into_iter()
         .map(BitWord)
         .collect();
+    let mut guard_members = state.file_guard_members;
+    guard_members.sort_unstable_by_key(|member| (member.group, member.clause));
     let file_guard_groups: Box<[FileGuardGroup]> = state
-        .file_guard_groups
+        .file_guard_reps
         .into_iter()
-        .map(|acc| FileGuardGroup {
-            representative: acc.representative,
-            members: Box::from_iter(acc.members),
+        .enumerate()
+        .map(|(group_idx, representative)| {
+            let gid = Count(group_idx);
+            let start = guard_members.partition_point(|member| member.group < gid);
+            let end = guard_members.partition_point(|member| member.group <= gid);
+            let members: Box<[ClauseId]> = match guard_members.get(start..end) {
+                Some(slice) => slice.iter().map(|member| member.clause).collect(),
+                None => Box::from([]),
+            };
+            FileGuardGroup {
+                representative,
+                members,
+            }
         })
         .collect();
 

@@ -1,9 +1,9 @@
 //! Pure compile-time IR builders for `VmProgram`, `ClauseSet`, `TextTrie`, `KindLut`, and `FusedBucket`.
 
 use super::super::types::{
-    AsciiEdgeMask, AsciiMaskWords, EdgeBytes, ExactMapAcc, KeyLen, KindLutPairs, LenMask,
-    PackedWord, PackedWordIdx, PackedWordMask, PrefixBuildNode, PrefixTrieBuilder, RawClauseIds,
-    RawClauseSlice, TextTrieEntries,
+    AsciiEdgeMask, AsciiMaskWords, EdgeBytes, EdgeLookup, ExactMapAcc, KeyLen, KindLutPairs,
+    LenMask, PackedWord, PackedWordIdx, PackedWordMask, PrefixBuildEdge, PrefixBuildNode,
+    PrefixEdgeLink, PrefixTrieBuilder, RawClauseIds, RawClauseSlice, TextTrieEntries,
 };
 use crate::direct_match::concepts::compiler_screening::types::{
     ExactClauseEntries, ExactLineEntries, ExcludePrefixEntries, MinLenEntries, OwnerKindEntries,
@@ -21,8 +21,7 @@ use crate::direct_match::concepts::vm_trie::schema::{
     TextTrie,
 };
 use rustc_hash::{FxBuildHasher, FxHashMap};
-use ryo_language::{Flag, KindBits};
-use std::collections::BTreeMap;
+use ryo_language::{Count, Flag, KindBits};
 
 /// Create an empty ASCII edge-byte mask builder.
 const fn empty_ascii_edge_mask() -> AsciiEdgeMask {
@@ -338,7 +337,7 @@ pub(super) fn build_min_len_index(mut raw: MinLenEntries) -> MinLenIndex {
 /// Creates an empty prefix-trie builder node.
 const fn empty_prefix_node() -> PrefixBuildNode {
     PrefixBuildNode {
-        edges: BTreeMap::new(),
+        first_edge: PrefixEdgeLink::End,
         group: ExcludeGroupSlot::None,
     }
 }
@@ -347,33 +346,88 @@ const fn empty_prefix_node() -> PrefixBuildNode {
 fn new_prefix_trie_builder() -> PrefixTrieBuilder {
     PrefixTrieBuilder {
         nodes: vec![empty_prefix_node()],
+        edges: Vec::new(),
     }
 }
 
 impl PrefixTrieBuilder {
+    /// Look up an existing outgoing edge for `key` on `node_idx`.
+    fn find_edge(&self, node_idx: Count, key: PrefixByte) -> EdgeLookup {
+        let mut cursor = match self.nodes.get(node_idx.0) {
+            Some(node) => node.first_edge,
+            None => PrefixEdgeLink::End,
+        };
+        while let PrefixEdgeLink::Edge(edge_idx) = cursor {
+            let Some(edge) = self.edges.get(edge_idx.0) else {
+                break;
+            };
+            if edge.byte == key {
+                return EdgeLookup::Found(edge.target);
+            }
+            cursor = edge.next;
+        }
+        EdgeLookup::Missing
+    }
+
+    /// Collect and sort all outgoing edges of `first` into a boxed slice.
+    fn collect_sorted_edges(&self, first: PrefixEdgeLink) -> Box<[ExcludePrefixEdge]> {
+        let mut count = 0_usize;
+        let mut cursor = first;
+        while let PrefixEdgeLink::Edge(edge_idx) = cursor {
+            let Some(edge) = self.edges.get(edge_idx.0) else {
+                break;
+            };
+            count += 1_usize;
+            cursor = edge.next;
+        }
+        if count == 0_usize {
+            return Box::new([]);
+        }
+        let mut out = Vec::with_capacity(count);
+        let mut cursor = first;
+        while let PrefixEdgeLink::Edge(edge_idx) = cursor {
+            let Some(edge) = self.edges.get(edge_idx.0) else {
+                break;
+            };
+            out.push(ExcludePrefixEdge {
+                byte: edge.byte,
+                target: edge.target,
+            });
+            cursor = edge.next;
+        }
+        out.sort_unstable_by_key(|edge| edge.byte);
+        out.into_boxed_slice()
+    }
+
     /// Insert one byte prefix path into the mutable prefix trie and attach `group_id`.
     fn insert_path(&mut self, prefix: EdgeBytes<'_>, group_id: ExcludeGroupId) {
         let mut cur = 0_usize;
         for &byte in prefix.0 {
             let key = PrefixByte(byte);
-            let next_idx = if let Some(&existing) =
-                self.nodes.get(cur).and_then(|node| node.edges.get(&key))
-            {
-                match usize::try_from(existing.0) {
+            let next_idx = match self.find_edge(Count(cur), key) {
+                EdgeLookup::Found(existing) => match usize::try_from(existing.0) {
                     Ok(idx) => idx,
                     Err(_) => 0,
+                },
+                EdgeLookup::Missing => {
+                    let new_id = match u32::try_from(self.nodes.len()) {
+                        Ok(val) => TrieNodeIdx(val),
+                        Err(_) => TrieNodeIdx(u32::MAX),
+                    };
+                    let new_idx = self.nodes.len();
+                    self.nodes.push(empty_prefix_node());
+                    let edge_idx = Count(self.edges.len());
+                    if let Some(node) = self.nodes.get_mut(cur) {
+                        let next = node.first_edge;
+                        node.first_edge = PrefixEdgeLink::Edge(edge_idx);
+                        self.edges.push(PrefixBuildEdge {
+                            byte: key,
+                            target: new_id,
+                            next,
+                        });
+                    }
+                    new_idx
                 }
-            } else {
-                let new_id = match u32::try_from(self.nodes.len()) {
-                    Ok(val) => TrieNodeIdx(val),
-                    Err(_) => TrieNodeIdx(u32::MAX),
-                };
-                let new_idx = self.nodes.len();
-                self.nodes.push(empty_prefix_node());
-                if let Some(node) = self.nodes.get_mut(cur) {
-                    node.edges.extend([(key, new_id)]);
-                }
-                new_idx
             };
             cur = next_idx;
         }
@@ -385,13 +439,9 @@ impl PrefixTrieBuilder {
     /// Freeze the builder into compact immutable trie nodes.
     fn finish(self) -> Box<[ExcludePrefixNode]> {
         self.nodes
-            .into_iter()
+            .iter()
             .map(|node| ExcludePrefixNode {
-                edges: node
-                    .edges
-                    .into_iter()
-                    .map(|(byte, target)| ExcludePrefixEdge { byte, target })
-                    .collect(),
+                edges: self.collect_sorted_edges(node.first_edge),
                 group: node.group,
             })
             .collect()

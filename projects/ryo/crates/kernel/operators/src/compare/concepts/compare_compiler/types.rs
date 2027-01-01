@@ -350,6 +350,8 @@ pub(super) struct JoinPlanState<'a, 'b, 'c> {
     pub(super) status: Vec<ConjunctStatus>,
     /// Reusable scratch buffer for probing candidate connectivity.
     pub(super) probe_keys_scratch: Vec<CompiledJoinKeyPair>,
+    /// Reusable binding-reference set for post-step filter eligibility checks.
+    pub(super) refs_scratch: BTreeSet<BindingIndex>,
     /// Clause hoist table for compiling post-step and residual predicates.
     pub(super) hoist: &'b mut ClauseHoist<'c>,
     /// Accumulated compiled join steps.

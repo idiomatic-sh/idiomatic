@@ -2,6 +2,8 @@
 
 use super::interface::CompilerServicePort;
 #[cfg(test)]
+use super::types::RequiredLiteralsPeak;
+#[cfg(test)]
 use crate::direct_match::concepts::compiler_dag_ir::types::FieldNodeMask;
 #[cfg(test)]
 use crate::direct_match::concepts::compiler_screening::types::{BucketScope, LineDispatchBuckets};
@@ -28,6 +30,8 @@ use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::CompiledClause;
 use crate::direct_match::schema::DirectProgram;
 use instrumentation::{Instruments, PointName};
+#[cfg(test)]
+use regex_syntax::hir::Hir;
 use ryo_language::GrammarClosure;
 use ryo_plan::pattern_plan::types::MatchPlan;
 use ryo_relations::description::types::ProviderCapabilities;
@@ -237,4 +241,12 @@ pub(super) fn verify_direct_program_for_test(
     program: &DirectProgram,
 ) -> Result<(), DirectCompileError> {
     verify::verify_direct_program(program)
+}
+
+#[cfg(test)]
+pub(super) fn extract_required_literals_with_peak_for_test(
+    root: &Hir,
+    limit: Count,
+) -> RequiredLiteralsPeak {
+    fused_dispatch_literals::extract_required_ascii_ci_literals_with_peak_for_test(root, limit)
 }

@@ -3,7 +3,7 @@
 use super::factory;
 use super::interface::CompilerServicePort;
 use crate::direct_match::concepts::compiler_dag_ir::types::{FieldNodeMask, IrNodeIdx};
-use crate::direct_match::concepts::compiler_screening::types::BucketScope;
+use crate::direct_match::concepts::compiler_screening::types::{BucketScope, NodeExtract};
 use crate::direct_match::concepts::compiler_shape::types::ClauseU16;
 use crate::direct_match::concepts::compiler_trie::constants::NO_FIELD_BIND;
 use crate::direct_match::concepts::compiler_trie::schema::FieldBindNode;
@@ -28,6 +28,7 @@ use crate::direct_match::concepts::vm_trie::schema::{
 };
 use crate::direct_match::errors::DirectCompileError;
 use instrumentation::Off;
+use regex_syntax::ParserBuilder;
 use ryo_language::{FieldCode, Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause,
@@ -869,4 +870,126 @@ fn screened_emit_with_unscreened_exclude_preserves_stage0_skipping_and_dir_gate(
         "unguarded exclude arm must not collapse DirectoryGate::Prefixes into AllDirectories"
     );
     Ok(())
+}
+
+#[test]
+fn literal_extraction_reclaims_obsolete_cartesian_products_in_linear_memory() {
+    let suffix_len = 4_096_usize;
+    let expected_words = 512_usize;
+    let expected_word_len = 9_usize + suffix_len;
+    let expected_data_bytes = expected_words * expected_word_len;
+    // Cap peak live + pooled buffer capacity well below quadratic ~4.3 GiB retention.
+    let peak_cap_bytes = expected_data_bytes * 6_usize;
+
+    for pattern in [
+        format!("(?i){}{}", "[ab]".repeat(9), "a".repeat(suffix_len)),
+        format!("(?i){}{}", "[ab]".repeat(9), "(a)".repeat(suffix_len)),
+    ] {
+        let hir = ParserBuilder::new()
+            .utf8(false)
+            .build()
+            .parse(&pattern)
+            .expect("valid test regex");
+        let result = super::service::extract_required_literals_with_peak_for_test(&hir, Count(512));
+        let NodeExtract::Exact(run) = result.extract else {
+            panic!(
+                "expected Exact word run for pattern of len {}",
+                pattern.len()
+            );
+        };
+        assert_eq!(run.words.ends.len(), expected_words);
+        assert_eq!(run.words.data.0.len(), expected_data_bytes);
+        assert!(
+            result.peak_buf_bytes.0 <= peak_cap_bytes,
+            "peak literal extraction buffer capacity {} exceeded linear bound {} (final output {})",
+            result.peak_buf_bytes.0,
+            peak_cap_bytes,
+            expected_data_bytes
+        );
+    }
+}
+
+#[test]
+fn literal_extraction_compacts_final_retained_buffer_after_discarded_alternation() {
+    let pattern = format!("(?:{}{}(x)|.)foo(bar)", "[ab]".repeat(9), "a".repeat(4_096));
+    let hir = ParserBuilder::new()
+        .utf8(false)
+        .build()
+        .parse(&pattern)
+        .expect("valid test regex");
+    let result = super::service::extract_required_literals_with_peak_for_test(&hir, Count(512));
+    let (NodeExtract::Exact(run) | NodeExtract::Required(run)) = result.extract else {
+        panic!("expected required literal run for pattern ending in foo(bar)");
+    };
+    assert_eq!(run.words.ends.len(), 1_usize);
+    assert_eq!(run.words.data.0.as_slice(), b"foobar");
+    assert!(
+        run.words.data.0.capacity() <= 1_024_usize,
+        "retained literal data capacity {} leaked discarded alternation scratch buffer",
+        run.words.data.0.capacity()
+    );
+    assert!(
+        run.words.ends.capacity() <= 64_usize,
+        "retained literal ends capacity {} leaked discarded alternation scratch buffer",
+        run.words.ends.capacity()
+    );
+}
+
+#[test]
+fn literal_extraction_bounds_peak_memory_across_64_nested_discarded_alternations() {
+    let prefix = format!("(?:{}{}(x)|.)foo(bar)", "[ab]".repeat(9), "a".repeat(4_096));
+    let mut pattern = String::with_capacity(prefix.len() * 64_usize + 131_usize);
+    for _ in 0_usize..64_usize {
+        pattern.push_str(&prefix);
+        pattern.push('(');
+    }
+    pattern.push_str("end");
+    for _ in 0_usize..64_usize {
+        pattern.push(')');
+    }
+    let hir = ParserBuilder::new()
+        .utf8(false)
+        .build()
+        .parse(&pattern)
+        .expect("valid 64-level nested test regex");
+    let result = super::service::extract_required_literals_with_peak_for_test(&hir, Count(512));
+    let peak_cap_bytes = 16_usize * 1024_usize * 1024_usize;
+    assert!(
+        result.peak_buf_bytes.0 <= peak_cap_bytes,
+        "64 nested discarded alternations retained {} peak bytes across suspended frames (cap {})",
+        result.peak_buf_bytes.0,
+        peak_cap_bytes
+    );
+}
+
+#[test]
+fn literal_extraction_compacts_directly_adopted_and_best_runs_before_concat_suspension() {
+    // Place the 32-word x 1029-byte product (~33 KiB > 4 KiB compaction threshold, <= 64 KiB pool cap)
+    // on the RIGHT operand of a concatenation so `dead_parts` actually seeds an oversized buffer in `state.pool`.
+    let pooled_alt = format!("(?:x({}{})(x)|.)", "[ab]".repeat(5), "x".repeat(1_024));
+    let peak_cap_bytes = 512_usize * 1024_usize;
+    for suffix in ["a", "a+"] {
+        let prefix = format!("{pooled_alt}{suffix}");
+        let mut pattern = String::with_capacity(prefix.len() * 64_usize + 131_usize);
+        for _ in 0_usize..64_usize {
+            pattern.push_str(&prefix);
+            pattern.push('(');
+        }
+        pattern.push_str("end");
+        for _ in 0_usize..64_usize {
+            pattern.push(')');
+        }
+        let hir = ParserBuilder::new()
+            .utf8(false)
+            .build()
+            .parse(&pattern)
+            .expect("valid 64-level nested pooled-buffer test regex");
+        let result = super::service::extract_required_literals_with_peak_for_test(&hir, Count(512));
+        assert!(
+            result.peak_buf_bytes.0 <= peak_cap_bytes,
+            "64 nested `{suffix}` frames retained {} peak bytes from recycled pool buffer (cap {})",
+            result.peak_buf_bytes.0,
+            peak_cap_bytes
+        );
+    }
 }

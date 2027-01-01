@@ -10,6 +10,7 @@ use crate::domain::nodes::types::Node;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::lexical_scope::schema::NamespaceId;
 use ryo_language::{ByteSpan, Offset};
+use std::sync::Arc;
 
 /// Lexical namespace for SQL Common Table Expressions (`WITH`).
 const CTE_NAMESPACE: NamespaceId = NamespaceId(0);
@@ -469,10 +470,10 @@ impl ScopeRecorder<'_> {
             return;
         }
         self.fold_ascii_lower(slice);
-        let key = CteKey(Box::from(self.fold_buf.0.as_str()));
+        let key = CteKey(Arc::from(self.fold_buf.0.as_str()));
         self.actions.push(SqlScopeAction::Declare {
             namespace: CTE_NAMESPACE,
-            name: key.clone(),
+            name: CteKey(Arc::clone(&key.0)),
             kind: SqlBindingKind::Cte,
             span: rec.span,
             anchor: cte,
@@ -480,7 +481,9 @@ impl ScopeRecorder<'_> {
         if let Some(count) = self.cte_counts.get_mut(&key) {
             count.0 = count.0.saturating_add(1_usize);
         } else {
-            let prev = self.cte_counts.insert(key.clone(), CteRefCount(1_usize));
+            let prev = self
+                .cte_counts
+                .insert(CteKey(Arc::clone(&key.0)), CteRefCount(1_usize));
             debug_assert!(prev.is_none(), "absent CTE key checked before insert");
         }
         self.cte_stack.push(key);
@@ -497,7 +500,7 @@ impl ScopeRecorder<'_> {
         self.fold_ascii_lower(slice);
         self.actions.push(SqlScopeAction::Declare {
             namespace: TABLE_NAMESPACE,
-            name: CteKey(Box::from(self.fold_buf.0.as_str())),
+            name: CteKey(Arc::from(self.fold_buf.0.as_str())),
             kind,
             span: rec.span,
             anchor: node,
@@ -518,13 +521,12 @@ impl ScopeRecorder<'_> {
             return;
         }
         self.fold_ascii_lower(name);
-        let probe = CteKey(Box::from(self.fold_buf.0.as_str()));
-        if !self.cte_counts.contains_key(&probe) {
+        if !self.cte_counts.contains_key(self.fold_buf.0.as_str()) {
             return;
         }
         self.actions.push(SqlScopeAction::RecordRef {
             namespace: CTE_NAMESPACE,
-            name: probe,
+            name: CteKey(Arc::from(self.fold_buf.0.as_str())),
             span: rec.span,
         });
     }
@@ -547,7 +549,7 @@ impl ScopeRecorder<'_> {
         };
         self.actions.push(SqlScopeAction::RecordRef {
             namespace: TABLE_NAMESPACE,
-            name: CteKey(Box::from(table_qual)),
+            name: CteKey(Arc::from(table_qual)),
             span: rec.span,
         });
     }

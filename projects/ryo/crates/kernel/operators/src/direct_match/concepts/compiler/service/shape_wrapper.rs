@@ -104,11 +104,37 @@ fn compile_wrapper_branch(
     branch: &BoundWrapperBranch,
 ) -> Result<CompiledWrapperBranch, DirectCompileError> {
     let cap = branch.tests.len();
+    let mut exclude_op_cap = 0_usize;
+    let mut exclude_source_cap = 0_usize;
+    for test in &branch.tests {
+        match test {
+            StructuralTest::ExcludeOp(_) => exclude_op_cap += 1_usize,
+            StructuralTest::ExcludeOpSpelling(words) => exclude_op_cap += words.len(),
+            StructuralTest::ExcludeSource(_) => exclude_source_cap += 1_usize,
+            StructuralTest::ExcludeSourceOneOf(words) => exclude_source_cap += words.len(),
+            StructuralTest::Tag(_)
+            | StructuralTest::Op(_)
+            | StructuralTest::OpSpelling(_)
+            | StructuralTest::Source(_)
+            | StructuralTest::SourceOneOf(_)
+            | StructuralTest::StartsWith(_)
+            | StructuralTest::NotStartsWith(_)
+            | StructuralTest::EndsWith(_)
+            | StructuralTest::NotEndsWith(_)
+            | StructuralTest::Fact { .. }
+            | StructuralTest::Matches(_)
+            | StructuralTest::Excludes(_)
+            | StructuralTest::Capture(_)
+            | StructuralTest::Line(_)
+            | StructuralTest::LineHead
+            | StructuralTest::Join { .. } => {}
+        }
+    }
     let mut tags = Vec::new();
     let mut op_spellings = OpSpellingFilter::Any;
-    let mut exclude_op_spellings = Vec::new();
+    let mut exclude_op_spellings = Vec::with_capacity(exclude_op_cap);
     let mut source_one_of: Vec<Box<[Box<[u8]>]>> = Vec::with_capacity(cap);
-    let mut exclude_source_one_of = Vec::new();
+    let mut exclude_source_one_of = Vec::with_capacity(exclude_source_cap);
     let mut fact_tests = Vec::with_capacity(cap);
     let mut matches = Vec::with_capacity(cap);
     let mut excludes = Vec::with_capacity(cap);
@@ -125,6 +151,13 @@ fn compile_wrapper_branch(
                     intersect_tags(&mut tags, tag_set);
                 }
             }
+            StructuralTest::Op(word) => {
+                let next = WordList(Box::new([word.as_ref().as_bytes().into()]));
+                op_spellings = intersect_op_filter(op_spellings, next);
+            }
+            StructuralTest::ExcludeOp(word) => {
+                exclude_op_spellings.push(word.as_ref().as_bytes().into());
+            }
             StructuralTest::OpSpelling(words) => {
                 let next = WordList(
                     words
@@ -140,6 +173,9 @@ fn compile_wrapper_branch(
             }
             StructuralTest::Source(word) => {
                 source_one_of.push(Box::new([word.as_ref().as_bytes().into()]));
+            }
+            StructuralTest::ExcludeSource(word) => {
+                exclude_source_one_of.push(word.as_ref().as_bytes().into());
             }
             StructuralTest::SourceOneOf(words) => {
                 source_one_of.push(

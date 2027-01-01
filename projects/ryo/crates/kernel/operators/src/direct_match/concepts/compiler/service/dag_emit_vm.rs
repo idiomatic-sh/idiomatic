@@ -19,8 +19,8 @@ use crate::direct_match::concepts::compiler_vm::constants::{
 };
 use crate::direct_match::concepts::compiler_vm::schema::{
     ClauseLeafPlan, CompiledNodeClause, DagTableCatalog, EmittedPackIr, LeafOverrideEntry,
-    LeafPatchAcc, LeafPatchCounts, PreparedLeafPatch, ResumePlanSpec, SlotNodeBind,
-    VmCompileConfig,
+    LeafPatchAcc, LeafPatchCounts, LiveSlots, PreparedLeafPatch, ResumePlanSpec, SlotNodeBind,
+    TupleCheckBatch, VmCompileConfig,
 };
 use crate::direct_match::concepts::compiler_vm::types::{DenseNodeIdx, InternedId, PlanTableId};
 use crate::direct_match::concepts::vm_ir::schema::{ClauseFastGate, SlotTarget};
@@ -644,9 +644,9 @@ pub(super) fn emit_vm_tails_and_patch_leaves(
                         track_anc_all,
                         owner_dep_slots,
                         node_kinds,
-                        live_slots,
+                        live_slots: LiveSlots::Active(live_slots),
                     },
-                    tuple_checks,
+                    TupleCheckBatch::Checks(tuple_checks),
                 )?;
                 draft.clause.vm = vm_prog;
                 draft.clause.root_needles = mem::take(&mut draft.root.required_needles);

@@ -91,6 +91,8 @@ pub(super) struct SymtableChecker<'ast, 'out> {
     pub(super) walrus: WalrusRule,
     /// Reusable LIFO expression worklist stack shared across the entire file.
     expr_stack: Vec<ExprCheckWork<'ast>>,
+    /// Reusable target-unpacking scratch stack for comprehension bindings.
+    comp_target_stack: Vec<&'ast Expr>,
     /// Reusable NFKC identifier set for large (`> 8`) keyword and parameter checks.
     ident_seen: FxHashSet<NormIdent<'ast>>,
     /// Destination buffer for emitted diagnostic spans.
@@ -105,6 +107,7 @@ impl<'ast, 'out> SymtableChecker<'ast, 'out> {
             comp_targets: CompTargetStack::new(),
             walrus: WalrusRule::Allowed,
             expr_stack: Vec::new(),
+            comp_target_stack: Vec::new(),
             ident_seen: FxHashSet::with_hasher(FxBuildHasher),
             out,
         }
@@ -117,6 +120,7 @@ impl<'ast, 'out> SymtableChecker<'ast, 'out> {
             comp_targets: CompTargetStack::new(),
             walrus: WalrusRule::Allowed,
             expr_stack: Vec::new(),
+            comp_target_stack: Vec::new(),
             ident_seen: FxHashSet::with_hasher(FxBuildHasher),
             out,
         }
@@ -597,12 +601,16 @@ impl<'ast, 'out> SymtableChecker<'ast, 'out> {
         rest: &'ast [Comprehension],
         elts: CompElts<'ast>,
     ) {
-        let mut local_targets = FxHashSet::with_hasher(FxBuildHasher);
+        self.comp_targets.begin_frame();
         for comp in generators {
             self.check_bare_starred(&comp.target);
-            symtable_decls::collect_target_names(&comp.target, &mut local_targets);
+            self.comp_target_stack.clear();
+            if self.comp_target_stack.capacity() > SEMANTIC_AUX_SOFT_CAP {
+                self.comp_target_stack.shrink_to(SEMANTIC_AUX_SOFT_CAP);
+            }
+            self.comp_targets
+                .record_target_expr(&comp.target, &mut self.comp_target_stack);
         }
-        self.comp_targets.push_frame(local_targets);
         self.expr_stack.push(ExprCheckWork::PopCompTargets);
         let base = self.expr_stack.len();
         self.expr_stack.push(ExprCheckWork::Expr(&first.target));

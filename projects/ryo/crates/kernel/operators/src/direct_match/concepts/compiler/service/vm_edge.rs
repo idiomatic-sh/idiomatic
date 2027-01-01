@@ -3,7 +3,8 @@
 use super::{classify, shape_wrapper, trie_select, vm_analysis};
 use crate::direct_match::concepts::compiler_shape::types::ExportCaps;
 use crate::direct_match::concepts::compiler_vm::schema::{
-    EdgeEmitSpec, EmitEdgeCtx, EmitEdgeOut, EmitShapeCtx, OpenedEdge, VmBuilder, VmDescBounds,
+    EdgeEmitSpec, EmitEdgeCtx, EmitEdgeOut, EmitShapeCtx, LiveSlots, OpenedEdge, VmBuilder,
+    VmDescBounds,
 };
 use crate::direct_match::concepts::compiler_vm::types::{
     TokenScopeNeed, VmOpIdx, VmReg, VmRootStep,
@@ -607,8 +608,11 @@ pub(super) fn open_edge(
     let sub_export = if ctx.export_caps == ExportCaps::Export
         && classify::bind_seal(edge.seal) == Flag::Raised
         && target.has_captures == Flag::Raised
-        && shape_binds_live_slot(target, &builder.live_slots) == Flag::Raised
-    {
+        && matches!(
+            &builder.live_slots,
+            LiveSlots::Active(slot_set)
+                if shape_binds_live_slot(target, slot_set) == Flag::Raised
+        ) {
         ExportCaps::Export
     } else {
         ExportCaps::Probe
@@ -633,11 +637,18 @@ pub(super) fn open_edge(
     } else {
         ExportCaps::Probe
     };
-    let temp_key_slot = match edge.key {
-        EdgeKey::Equal { sibling, .. } if builder.live_slots.insert(sibling) => {
-            SlotTarget::Slot(sibling)
+    let temp_key_slot = match (&mut builder.live_slots, edge.key) {
+        (LiveSlots::Active(slot_set), EdgeKey::Equal { sibling, .. }) => {
+            if slot_set.insert(sibling) {
+                SlotTarget::Slot(sibling)
+            } else {
+                SlotTarget::Absent
+            }
         }
-        EdgeKey::Unkeyed | EdgeKey::Equal { .. } => SlotTarget::Absent,
+        (LiveSlots::Empty, EdgeKey::Equal { .. }) => {
+            return Err(DirectCompileError::InvalidCapture);
+        }
+        (LiveSlots::Empty | LiveSlots::Active(_), EdgeKey::Unkeyed) => SlotTarget::Absent,
     };
     Ok(OpenedEdge {
         op_idx,
@@ -665,7 +676,8 @@ pub(super) fn close_edge(
     updated_child_reg: VmReg,
 ) -> Result<EmitEdgeOut, DirectCompileError> {
     if let SlotTarget::Slot(sibling) = opened.temp_key_slot
-        && builder.live_slots.remove(&sibling)
+        && let LiveSlots::Active(slot_set) = &mut builder.live_slots
+        && slot_set.remove(&sibling)
     {}
     let out = if opened.sub_export == ExportCaps::Export {
         EmitEdgeOut {

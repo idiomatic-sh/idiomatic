@@ -56,8 +56,17 @@ pub(crate) struct StringAnnotations {
 
 impl Drop for StringAnnotations {
     fn drop(&mut self) {
+        if self.entries.is_empty() {
+            return;
+        }
+        let mut dismantler = Dismantler {
+            stack: Vec::with_capacity(8),
+        };
         for entry in self.entries.drain(..) {
-            dismantle_mod_expr(entry.parsed.into_syntax());
+            dismantler
+                .stack
+                .push(DismantleWork::Expr(*entry.parsed.into_syntax().body));
+            dismantler.drain();
         }
     }
 }
@@ -118,7 +127,7 @@ struct Dismantler {
 
 impl Dismantler {
     /// Drain all worklist items in O(1) native stack space.
-    pub(super) fn drain(mut self) {
+    pub(super) fn drain(&mut self) {
         while let Some(item) = self.stack.pop() {
             match item {
                 DismantleWork::Stmt(stmt) => {
@@ -652,13 +661,6 @@ pub(in super::super) fn dismantle_mod(module: Mod) {
             stack.push(DismantleWork::Expr(*expr_mod.body));
         }
     }
-    Dismantler { stack }.drain();
-}
-
-/// Iteratively dismantle an owned `ruff_python_ast::ModExpression` in O(1) native stack space.
-pub(in super::super) fn dismantle_mod_expr(module: ModExpression) {
-    Dismantler {
-        stack: vec![DismantleWork::Expr(*module.body)],
-    }
-    .drain();
+    let mut dismantler = Dismantler { stack };
+    dismantler.drain();
 }

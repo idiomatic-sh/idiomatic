@@ -89,6 +89,7 @@ fn is_selective_syntax_prop(property: SyntaxProperty) -> SelectiveSyntaxProp {
 pub(super) fn is_selective_test(test: &StructuralTest) -> InvertPresence {
     let selective = match test {
         StructuralTest::Source(_)
+        | StructuralTest::Op(_)
         | StructuralTest::Matches(_)
         | StructuralTest::Capture(_)
         | StructuralTest::Line(_) => true,
@@ -124,7 +125,9 @@ pub(super) fn is_selective_test(test: &StructuralTest) -> InvertPresence {
                 }
         }
         StructuralTest::Excludes(_)
+        | StructuralTest::ExcludeOp(_)
         | StructuralTest::ExcludeOpSpelling(_)
+        | StructuralTest::ExcludeSource(_)
         | StructuralTest::ExcludeSourceOneOf(_)
         | StructuralTest::NotStartsWith(_)
         | StructuralTest::NotEndsWith(_)
@@ -248,9 +251,12 @@ pub(super) fn join_test_slot(test: &StructuralTest) -> ControlFlow<Count> {
         | StructuralTest::Excludes(_)
         | StructuralTest::Capture(_)
         | StructuralTest::Tag(_)
+        | StructuralTest::Op(_)
+        | StructuralTest::ExcludeOp(_)
         | StructuralTest::OpSpelling(_)
         | StructuralTest::ExcludeOpSpelling(_)
         | StructuralTest::Source(_)
+        | StructuralTest::ExcludeSource(_)
         | StructuralTest::SourceOneOf(_)
         | StructuralTest::ExcludeSourceOneOf(_)
         | StructuralTest::StartsWith(_)
