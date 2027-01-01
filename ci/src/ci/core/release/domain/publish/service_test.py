@@ -25,6 +25,22 @@ def test_standalone_instrumentation_crate_requires_its_own_package_name():
 
 
 @pytest.mark.parametrize(
+    ("publish", "expected"),
+    [
+        (None, True),
+        (True, True),
+        (False, False),
+        ([], False),
+        (["private"], False),
+        (["crates-io"], True),
+        (["private", "crates-io"], True),
+    ],
+)
+def test_publishable_to_registry_requires_default_or_explicit_registry_membership(publish, expected) -> None:
+    assert service.publishable_to_registry(publish, "crates-io") is expected
+
+
+@pytest.mark.parametrize(
     ("printed", "matches"),
     [
         ("tm 0.1.0 (python 0.1.0)\n", True),

@@ -4,6 +4,9 @@ import typing
 from dataclasses import dataclass
 
 if typing.TYPE_CHECKING:
+    from ci.core.release.outbound.registry.interface import (
+        RegistryOutboundPort as Registry,
+    )
     from ci.core.release.outbound.tags.interface import TagsOutboundPort as Tags
     from ci.core.release.outbound.verification.interface import (
         VerificationOutboundPort as Verification,
@@ -24,12 +27,14 @@ class Service:
     verification: Verification
     manifest: Manifest
     tags: Tags
+    registry: Registry
 
     def execute(self, request: Request) -> str:
-        """Return the proposed tag, creating it only after the product's gate succeeds."""
+        """Return the proposed tag, creating it only after verification and package registry collision checks pass."""
         product = request.product
         validate(product)
-        name = propose(request, self.manifest.version(product, request.revision))
+        version = self.manifest.version(product, request.revision)
+        name = propose(request, version)
         if self.tags.exists(name):
             raise Refused(f"{name} already exists. Dispatch the release on that tag to retry.")
         if request.push:
@@ -39,5 +44,20 @@ class Service:
                 raise Refused(f"invalid verification evidence: {error}") from error
             if not (required_verified_products(product) <= verified):
                 raise Refused(f"no successful verification gate verified {product} at the main tip")
+            if version is None:
+                raise Refused(f"no workspace version for {product} at {request.revision}")
+            collisions = self.registry.published_crates(product, request.revision, version)
+            if collisions:
+                listing = ", ".join(f"{crate.name} {crate.version}" for crate in collisions)
+                raise Refused(
+                    f"the package registry already has {product} version {version} published for: {listing}. "
+                    "Bump the workspace version before tagging."
+                )
+            try:
+                verified_now = self.verification.products(request.revision, require_tip=True)
+            except ValueError as error:
+                raise Refused(f"invalid verification evidence: {error}") from error
+            if not (required_verified_products(product) <= verified_now):
+                raise Refused(f"main tip advanced or verification no longer holds for {product}")
             self.tags.create(name, request.revision)
         return name

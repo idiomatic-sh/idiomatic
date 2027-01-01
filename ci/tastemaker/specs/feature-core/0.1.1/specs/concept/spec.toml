@@ -1,0 +1,9 @@
+description = "One concept with its behavioral proof."
+why = "Each independently discovered component must prove its behavior."
+templates = [
+  { alias = "service", template = "idiomatic.ci/package@0.1.0", file = "service.py", params = { role = "Implement service." }, description = "The service role." },
+  { alias = "service-test", template = "idiomatic.ci/proof@0.1.0", file = "service_test.py", description = "The service-test role." },
+  { alias = "types", template = "idiomatic.ci/package@0.1.0", file = "types.py", params = { role = "Implement types." }, description = "The types role." },
+  { alias = "errors", template = "idiomatic.ci/package@0.1.0", file = "errors.py", params = { role = "Implement errors." }, description = "The errors role." },
+  { alias = "init", template = "idiomatic.ci/package@0.1.0", file = "__init__.py", params = { role = "Implement init." }, count = { min = 0, max = 1 }, description = "The init role." },
+]

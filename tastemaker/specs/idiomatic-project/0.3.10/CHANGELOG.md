@@ -1,3 +1,7 @@
+## 0.3.10
+
+Wire `idiomatic.arch/crate-publish-metadata@0.1.0` to enforce crates.io manifest metadata limits on all publishable workspace crates at PR time. Everything else is as in 0.3.9, which is removed with this version: no lock reads it.
+
 ## 0.3.9
 
 Use distribution-tools 0.3.1 to require smoke in workspace-tests.

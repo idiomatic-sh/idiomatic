@@ -29,10 +29,10 @@ provider-proof = "0.1.0"
 
 [packages."idiomatic.ci".specs]
 feature-cli = "0.1.0"
-feature-core = "0.1.0"
+feature-core = "0.1.1"
 kernel-lib = "0.1.0"
 kernel-port = "0.1.0"
-workspace = "0.1.0"
+workspace = "0.1.1"
 
 [packages."idiomatic.ci".templates]
 application-service-port = "0.1.0"

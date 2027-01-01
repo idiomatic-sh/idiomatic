@@ -1,3 +1,7 @@
+## 0.5.1
+
+Wire `idiomatic.arch/crate-publish-metadata@0.1.0` to enforce crates.io manifest metadata limits on all publishable workspace crates at PR time.
+
 ## 0.5.0
 
 Pass the library boundary to distribution-tools. Keep distribution wiring checks for every product.

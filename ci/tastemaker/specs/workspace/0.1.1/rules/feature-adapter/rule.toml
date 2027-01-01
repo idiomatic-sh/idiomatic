@@ -1,0 +1,120 @@
+description = "Declare one canonical outbound protocol per capability and implement it in every adapter."
+why = "A namesake in another feature or port cannot stand in for the consumer's contract."
+
+query = '''
+let interfaces = capture(from="filesystem.file", path="path", pattern="src/ci/core/{feature}/outbound/{port}/interface.py", captures=["feature", "port"]);
+let tools = capture(from="filesystem.file", path="path", pattern="src/ci/core/{feature}/outbound/{port}/adapters/{tool}/adapter.py", captures=["feature", "port", "tool"]);
+let classes = select id, name, file from "defines" where kind = "class";
+let bases = select i.declaration as id, q.path as base from "inherits" as i join "qualified-name" as q on i.occurrence = q.id;
+let protocols = select id from bases where base = "typing.Protocol" or base = "typing_extensions.Protocol";
+let declarations = select c.file as file, c.id as id, c.name as name from classes as c join protocols as p on c.id = p.id;
+let canonical = select i.path as path, i.feature as feature, i.port as port, d.id as id from interfaces as i join declarations as d on i.path = d.file
+    where d.name = concat(pascal(i.port), "OutboundPort");
+let port-classes = select file, id, name from classes where ends_with(name, "OutboundPort");
+let candidates = union(left=declarations, right=port-classes);
+let competing = select c.path as path from canonical as c join candidates as d on c.path = d.file where c.id != d.id;
+let unique = antijoin(left=canonical, right=competing, left-on=["path"], right-on=["path"]);
+let bad-interfaces = antijoin(left=interfaces, right=unique, left-on=["path"], right-on=["path"]);
+
+let bound = select t.path as path, t.feature as feature, t.port as port, t.tool as tool from tools as t join unique as u on t.feature = u.feature and t.port = u.port;
+let adapters = select id, file, name from classes where ends_with(name, "Adapter");
+let concrete = antijoin(left=adapters, right=protocols, left-on=["id"], right-on=["id"]);
+let implemented = select c.id as id, c.file as file, c.name as name, b.base as base from concrete as c join bases as b on c.id = b.id;
+let valid = select i.id as id, i.file as file, i.name as name, t.tool as tool from implemented as i join bound as t on i.file = t.path
+    where i.base = concat("...interface.", pascal(t.port), "OutboundPort")
+       or i.base = concat("ci.core.", t.feature, ".outbound.", t.port, ".interface.", pascal(t.port), "OutboundPort");
+let invalid = antijoin(left=adapters, right=valid, left-on=["id"], right-on=["id"]);
+let named = select file from valid where name = concat(pascal(tool), "Adapter");
+let complete = antijoin(left=named, right=invalid, left-on=["file"], right-on=["file"]);
+let bad-tools = antijoin(left=tools, right=complete, left-on=["path"], right-on=["file"]);
+let contracts = select path, port from bad-interfaces;
+let providers = select path, port from bad-tools;
+let violations = union(left=contracts, right=providers);
+emit violations subject "path" key("path");
+'''
+
+[diagnostic]
+primary = "path"
+message = "The `{port}` capability needs one canonical outbound protocol and concrete adapters that implement it."
+help = "Declare only the port's PascalCase name plus OutboundPort as a Protocol in interface.py. Inherit that exact contract in each tool's Adapter class."
+
+[given]
+include = ["src/ci/core/*/outbound/*/interface.py", "src/ci/core/*/outbound/*/adapters/*/adapter.py"]
+files."src/ci/core/lint_architecture/outbound/unit_test/interface.py" = "from typing import Protocol\nclass UnitTestOutboundPort(Protocol): pass"
+
+[[scenarios]]
+id = "own-port"
+scenario = "Tools can import the contract by its relative or absolute name and alias it."
+given.files."src/ci/core/lint_architecture/outbound/unit_test/adapters/local/adapter.py" = "from ...interface import UnitTestOutboundPort as Port\nclass LocalAdapter(Port): pass"
+given.files."src/ci/core/lint_architecture/outbound/unit_test/adapters/remote/adapter.py" = "from ci.core.lint_architecture.outbound.unit_test import interface\nclass RemoteAdapter(interface.UnitTestOutboundPort): pass"
+
+[[scenarios]]
+id = "wrong-port"
+scenario = "A missing provider, a namesake from another capability and a second protocol all fail."
+given.files."src/ci/core/lint_architecture/outbound/unit_test/adapters/local/adapter.py" = ""
+given.files."src/ci/core/lint_architecture/outbound/unit_test/adapters/remote/adapter.py" = "from ci.core.lint_architecture.outbound.other.interface import UnitTestOutboundPort\nclass RemoteAdapter(UnitTestOutboundPort): pass"
+given.files."src/ci/core/lint_architecture/outbound/unit_test/adapters/abstract/adapter.py" = "from typing import Protocol as P\nfrom ...interface import UnitTestOutboundPort\nclass AbstractAdapter(UnitTestOutboundPort, P): pass"
+then.findings = [
+  { path = "src/ci/core/lint_architecture/outbound/unit_test/adapters/local/adapter.py" },
+  { path = "src/ci/core/lint_architecture/outbound/unit_test/adapters/remote/adapter.py" },
+  { path = "src/ci/core/lint_architecture/outbound/unit_test/adapters/abstract/adapter.py" },
+]
+
+[[scenarios]]
+id = "mixed"
+scenario = "One provider cannot hide another that omits the contract."
+given.files."src/ci/core/lint_architecture/outbound/unit_test/adapters/local/adapter.py" = """
+from ...interface import UnitTestOutboundPort
+class LocalAdapter(UnitTestOutboundPort): pass
+class OtherAdapter: pass
+"""
+then.findings = [{ path = "src/ci/core/lint_architecture/outbound/unit_test/adapters/local/adapter.py" }]
+
+[[scenarios]]
+id = "canonical-interface"
+scenario = "A port needs its own protocol even before any adapters exist. An alias for Protocol is valid."
+given.files."src/ci/core/fuzz/outbound/secrets/interface.py" = "import typing as t\nclass SecretsOutboundPort(t.Protocol): pass"
+given.files."src/ci/core/publish/outbound/secrets/interface.py" = "class SecretsOutboundPort: pass"
+given.files."src/ci/core/unit_test/outbound/secrets/interface.py" = "from typing import Protocol\nclass OtherOutboundPort(Protocol): pass"
+given.files."src/ci/core/publish/outbound/unit_test/interface.py" = ""
+then.findings = [
+  { path = "src/ci/core/publish/outbound/secrets/interface.py" },
+  { path = "src/ci/core/unit_test/outbound/secrets/interface.py" },
+  { path = "src/ci/core/publish/outbound/unit_test/interface.py" },
+]
+
+[[scenarios]]
+id = "ambiguous"
+scenario = "A second protocol or a redefinition makes the interface ambiguous."
+given.files."src/ci/core/fuzz/outbound/secrets/interface.py" = """
+from typing import Protocol
+class SecretsOutboundPort(Protocol): pass
+class OtherOutboundPort(Protocol): pass
+"""
+given.files."src/ci/core/publish/outbound/secrets/interface.py" = """
+from typing import Protocol
+class SecretsOutboundPort(Protocol): pass
+class SecretsOutboundPort(Protocol): pass
+"""
+then.findings = [
+  { path = "src/ci/core/fuzz/outbound/secrets/interface.py" },
+  { path = "src/ci/core/publish/outbound/secrets/interface.py" },
+]
+
+[[scenarios]]
+id = "foreign-feature"
+scenario = "A port with the same name owned by another feature cannot satisfy this adapter."
+given.files."src/ci/core/lint_architecture/outbound/unit_test/adapters/local/adapter.py" = """
+from ci.core.fuzz.outbound.unit_test.interface import UnitTestOutboundPort
+class LocalAdapter(UnitTestOutboundPort): pass
+"""
+then.findings = [{ path = "src/ci/core/lint_architecture/outbound/unit_test/adapters/local/adapter.py" }]
+
+[[scenarios]]
+id = "absent-contract"
+scenario = "An unresolved reference to a canonical name is not an implementation."
+given.files."src/ci/core/publish/outbound/secrets/adapters/local/adapter.py" = """
+from ...interface import SecretsOutboundPort
+class LocalAdapter(SecretsOutboundPort): pass
+"""
+then.findings = [{ path = "src/ci/core/publish/outbound/secrets/adapters/local/adapter.py" }]

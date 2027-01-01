@@ -1,0 +1,104 @@
+description = "Keep the kernel independent and feature cores free of the CLI."
+why = "A library must load without a feature, and a feature must load without a command or a CI host."
+
+# Count the path components below ci to get the relative import prefix that reaches the package root.
+query = '''
+let relative = replace(from="static-import", text="file", pattern="^src/ci/", replacement="", output="source");
+let depths = replace(from=relative, text="source", pattern="[^/]+/?", replacement=".", output="depth");
+let candidates = select file, span, target from depths
+    where matches(target, "^((src[.])?ci|(core|cli|kernel))([.]|$)")
+       or starts_with(target, depth)
+       or (starts_with(file, "src/ci/core/") and matches(target, "^(argparse|click|typer)([.]|$)"))
+       or (matches(file, "^src/ci/(__init__|cli/main)[.]py$") and starts_with(target, "."));
+let allowed = select * from candidates where
+       (starts_with(file, "src/ci/kernel/") and matches(target, "^ci[.]kernel([.]|$)"))
+    or (starts_with(file, "src/ci/core/") and matches(target, "^ci[.](kernel|core)([.]|$)"))
+    or (matches(file, "^src/ci/cli/[^/]+/") and matches(target, "^ci[.](core|cli|kernel)([.]|$)"))
+    or (file = "src/ci/cli/__main__.py" and target = "ci.cli.main.main")
+    or (file = "src/ci/cli/main.py" and (target = "ci.cli" or matches(target, "^([.]|ci[.]cli[.])[^.]+[.]command([.]|$)")))
+    or (file != "src/ci/__init__.py" and file != "src/ci/cli/main.py" and matches(target, "^[.]+kernel[.]"));
+let forbidden = antijoin(left=candidates, right=allowed, left-on=["file", "span"], right-on=["file", "span"]);
+emit forbidden subject "file" key("span", "target");
+'''
+
+[diagnostic]
+primary = "span"
+message = "Import of `{target}` breaks the CI layer boundary."
+help = "Use ci.kernel for shared capabilities. Keep the dispatcher limited to feature commands."
+
+[given]
+include = ["src/ci/**/*.py"]
+
+[[scenarios]]
+id = "downstream"
+scenario = "The dispatcher selects commands and the edge builds on its core and kernel."
+given.files."src/ci/cli/main.py" = "from ci import cli"
+given.files."src/ci/cli/unit_test/composition.py" = """
+from ci.core.unit_test import inbound
+from ci.kernel.diff import factory
+"""
+given.files."src/ci/core/unit_test/inbound/__init__.py" = "from ci.kernel.diff import interface"
+given.files."src/ci/kernel/diff/interface.py" = "from .domain import types"
+
+[[scenarios]]
+id = "upstream"
+scenario = "Aliases, parent imports and source-tree paths cannot reverse the dependencies."
+given.files."src/ci/kernel/diff/adapters/git/factory.py" = """
+import ci.core.publish as publish
+from .....cli import fuzz
+from ci import cli
+"""
+given.files."src/ci/core/unit_test/domain/__init__.py" = """
+from ci.cli.unit_test import composition
+import src.ci.cli as commands
+from ....cli.publish import command
+"""
+then.findings = [
+  { path = "src/ci/kernel/diff/adapters/git/factory.py", line = 1 },
+  { path = "src/ci/kernel/diff/adapters/git/factory.py", line = 2 },
+  { path = "src/ci/kernel/diff/adapters/git/factory.py", line = 3 },
+  { path = "src/ci/core/unit_test/domain/__init__.py", line = 1 },
+  { path = "src/ci/core/unit_test/domain/__init__.py", line = 2 },
+  { path = "src/ci/core/unit_test/domain/__init__.py", line = 3 },
+]
+
+[[scenarios]]
+id = "no-shortcuts"
+scenario = "Package exports, legacy jobs and direct dispatcher wiring cannot bypass the layers."
+given.files."src/ci/__init__.py" = "from . import core"
+given.files."src/ci/cli/main.py" = "from ci.cli.unit_test import composition"
+given.files."src/ci/core/publish/__init__.py" = "from ci.changes import command\nimport argparse"
+then.findings = [
+  { path = "src/ci/__init__.py", line = 1 },
+  { path = "src/ci/cli/main.py", line = 1 },
+  { path = "src/ci/core/publish/__init__.py", line = 1 },
+  { path = "src/ci/core/publish/__init__.py", line = 2 },
+]
+
+[[scenarios]]
+id = "local-module"
+scenario = "A sibling module named core is local. Legacy jobs stay outside the package layers."
+given.files."src/ci/kernel/diff/adapters/git/adapter.py" = """
+from .core import Tree
+from ci.changes import command
+from .....changes import composition
+"""
+then.findings = [
+  { path = "src/ci/kernel/diff/adapters/git/adapter.py", line = 2 },
+  { path = "src/ci/kernel/diff/adapters/git/adapter.py", line = 3 },
+]
+
+[[scenarios]]
+id = "application"
+scenario = "A service can use core contracts. Kernel code cannot call it and it cannot reach the CLI."
+given.files."src/ci/core/unit_test/application/lint_architecture/service.py" = """
+from ci.core.unit_test.outbound.secrets import interface
+from .....cli.unit_test import composition
+from ci.cli.unit_test import command
+"""
+given.files."src/ci/kernel/diff/interface.py" = "from ci.core.unit_test.application.lint_architecture import service"
+then.findings = [
+  { path = "src/ci/core/unit_test/application/lint_architecture/service.py", line = 2 },
+  { path = "src/ci/core/unit_test/application/lint_architecture/service.py", line = 3 },
+  { path = "src/ci/kernel/diff/interface.py", line = 1 },
+]

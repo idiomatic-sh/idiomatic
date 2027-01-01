@@ -1,0 +1,64 @@
+description = "Expose ServicePort.execute and UseCasePort.run with frozen, slotted implementations."
+why = "Every operation has the same construction and invocation contract across features."
+query = '''
+let files = select path as file from "filesystem.file";
+let roots = select child as id from "scope" where parent = child;
+let classes = select c.id as id, c.name as name, c.file as file from "defines" as c join roots as r on c.owner = r.id where c.kind = "class";
+let methods = select s.parent as id, f.name as method, f.id as function from "function" as f join "scope" as s on f.id = s.child;
+let requested = select m.id as id, m.method as method, m.function as function from methods as m join "parameter" as p on m.function = p.owner where p.name = "request";
+let operations = select c.file as file, c.id as id, c.name as name, m.function as function from classes as c join requested as m on c.id = m.id where
+    (matches(c.file, "(^|/)application/[^/]+/") and m.method = "execute") or
+    (matches(c.file, "(^|/)inbound/use_cases/[^/]+/") and m.method = "run");
+let ports = select o.file as file from operations as o join "inherits" as i on o.id = i.declaration where i.target = "Protocol" and
+    ((ends_with(o.file, "/interface.py") and matches(o.file, "(^|/)application/") and o.name = "ServicePort") or
+     (ends_with(o.file, "/interface.py") and matches(o.file, "(^|/)inbound/") and o.name = "UseCasePort"));
+let immutable = select declaration as id from "decorates" where target = "dataclass" and matches(arguments, "^[(]?\s*frozen\s*=\s*True\s*,\s*slots\s*=\s*True\s*[)]?$");
+let concrete = select o.file as file, o.name as name, o.function as function from operations as o join immutable as i on o.id = i.id;
+let services = select file from concrete where ends_with(file, "/service.py") and name = "Service";
+let delegated = select o.file as file from concrete as o join "static-call" as c on o.function = c.owner
+    where ends_with(o.file, "/use_case.py") and o.name = "UseCase" and c.target = "self.service.execute";
+let implementations = union(left=services, right=delegated);
+let valid = union(left=ports, right=implementations);
+let missing = antijoin(left=files, right=valid, left-on=["file"], right-on=["file"]);
+emit missing subject "file" key("file");
+'''
+
+[diagnostic]
+primary = "file"
+message = "Noncanonical operation in `{file}`."
+help = "Define ServicePort(Protocol) and Service with execute, UseCasePort(Protocol) and UseCase with run. Accept request and delegate run to self.service.execute. Use @dataclass(frozen=True, slots=True) on both implementations."
+
+[given]
+include = ["application/*/interface.py", "application/*/service.py", "inbound/use_cases/*/interface.py", "inbound/use_cases/*/use_case.py"]
+files."application/count/interface.py" = "from typing import Protocol\n\n\nclass ServicePort(Protocol):\n    def execute(self, request): ..."
+files."application/count/service.py" = "from dataclasses import dataclass\n\n\n@dataclass(frozen=True, slots=True)\nclass Service:\n    def execute(self, request):\n        pass"
+files."inbound/use_cases/count/interface.py" = "from typing import Protocol\n\n\nclass UseCasePort(Protocol):\n    def run(self, request): ..."
+files."inbound/use_cases/count/use_case.py" = "from dataclasses import dataclass\n\n\n@dataclass(frozen=True, slots=True)\nclass UseCase:\n    service: ServicePort\n\n    def run(self, request):\n        return self.service.execute(request)"
+
+[[scenarios]]
+id = "canonical"
+scenario = "A new operation follows both protocols."
+
+[[scenarios]]
+id = "split"
+scenario = "Reject alternate protocols, mutable services, missing slots and swapped methods."
+given.files."application/count/interface.py" = "class CountOperation(Protocol):\n    def execute(self, request): ..."
+given.files."application/count/service.py" = "@dataclass(frozen=True)\nclass Service:\n    def execute(self, request): pass"
+given.files."inbound/use_cases/count/interface.py" = "class UseCasePort(Protocol):\n    def execute(self, request): ..."
+given.files."inbound/use_cases/count/use_case.py" = "@dataclass(frozen=False, slots=True)\nclass UseCase:\n    def run(self, request): pass"
+then.findings = [
+  { path = "application/count/interface.py" },
+  { path = "application/count/service.py" },
+  { path = "inbound/use_cases/count/interface.py" },
+  { path = "inbound/use_cases/count/use_case.py" },
+]
+
+[[scenarios]]
+id = "disconnected"
+scenario = "A use case must call its service and the service must accept the request."
+given.files."application/count/service.py" = "@dataclass(frozen=True, slots=True)\nclass Service:\n    def execute(self): pass"
+given.files."inbound/use_cases/count/use_case.py" = "@dataclass(frozen=True, slots=True)\nclass UseCase:\n    service: ServicePort\n    def run(self, request): return self.service.run(request)"
+then.findings = [
+  { path = "application/count/service.py" },
+  { path = "inbound/use_cases/count/use_case.py" },
+]

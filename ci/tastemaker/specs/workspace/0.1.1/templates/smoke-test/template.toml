@@ -1,0 +1,90 @@
+description = "Check the packages and command help."
+why = "Keep every feature reachable through the portable CLI."
+content = '''
+from __future__ import annotations
+
+import sys
+from argparse import ArgumentParser
+from importlib import import_module
+from pathlib import Path
+from pkgutil import iter_modules
+from types import SimpleNamespace
+
+import pytest
+
+from ci import cli, core
+from ci.cli.main import main
+
+
+def test_workspace_imports() -> None:
+    for feature in iter_modules(core.__path__):
+        if feature.ispkg:
+            for role in ("domain", "inbound", "application", "outbound"):
+                import_module(f"ci.core.{feature.name}.{role}")
+    for feature in iter_modules(cli.__path__):
+        if feature.ispkg:
+            import_module(f"ci.cli.{feature.name}.composition")
+            with pytest.raises(SystemExit) as feature_help:
+                main([feature.name, "--help"])
+            assert feature_help.value.code == 0
+
+
+def test_command_help(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli, "__path__", [str(tmp_path)])
+    with pytest.raises(SystemExit) as exit_info:
+        main(["--help"])
+    assert exit_info.value.code == 0
+    help_text = capsys.readouterr().out
+    assert "usage: ci" in help_text
+    assert "No features registered." in help_text
+    assert "{}" not in help_text
+    with pytest.raises(SystemExit) as unknown:
+        main(["unknown"])
+    assert unknown.value.code == 2
+
+
+def test_feature_dispatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    feature = tmp_path / "unit_test"
+    feature.mkdir()
+    (feature / "__init__.py").touch()
+    monkeypatch.setattr(cli, "__path__", [str(tmp_path)])
+
+    def configure(parser: ArgumentParser) -> None:
+        parser.add_argument("--status", type=int)
+        parser.set_defaults(handler=lambda args: args.status)
+
+    command = SimpleNamespace(configure=configure, __doc__="Require 90% coverage.")
+    monkeypatch.setitem(sys.modules, "ci.cli.unit_test.command", command)
+    with pytest.raises(SystemExit) as root_help:
+        main(["--help"])
+    assert root_help.value.code == 0
+    help_text = capsys.readouterr().out
+    assert "unit_test" in help_text
+    assert "Require 90% coverage." in help_text
+    with pytest.raises(SystemExit) as feature_help:
+        main(["unit_test", "--help"])
+    assert feature_help.value.code == 0
+    assert "usage: ci unit_test" in capsys.readouterr().out
+    assert main(["unit_test", "--status", "7"]) == 7
+'''
+
+[given]
+file = "tests/workspace_test.py"
+
+[[scenarios]]
+id = "present"
+scenario = "The required declaration is present."
+given.files."tests/workspace_test.py" = '''
+def test_workspace_imports(): pass
+def test_command_help(): pass
+def test_feature_dispatch(): pass
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "The role cannot be omitted."
+then.findings = [{ rule = "#count", path = "." }]

@@ -1,0 +1,73 @@
+description = "Domain policies cannot directly read or write files or the console."
+why = "Built-in I/O bypasses the import boundary. External facts belong behind driven ports."
+
+query = '''
+let uses = select file, span, path as target from "qualified-name" where matches(path, "^builtins[.](open|print|input|exec|eval|breakpoint|__import__)$");
+emit uses subject "file" key("span", "target");
+'''
+
+[diagnostic]
+primary = "span"
+message = "Domain code references `{target}`."
+help = "Supply values from the caller and move I/O to an adapter or the CLI."
+
+[given]
+include = ["src/ci/**/domain/**/*.py"]
+
+[[scenarios]]
+id = "values"
+scenario = "A domain can compute values. Adapters can open files."
+given.files."src/ci/core/lint_architecture/domain/__init__.py" = "def size(names): return len(names)"
+given.files."src/ci/kernel/files/adapters/local/adapter.py" = "open(path)"
+
+[[scenarios]]
+id = "builtins"
+scenario = "Both feature and shared domains reject built-in I/O."
+given.files."src/ci/core/unit_test/domain/__init__.py" = "print(input())"
+given.files."src/ci/kernel/diff/domain/types.py" = "open(path)"
+then.findings = [
+  { path = "src/ci/core/unit_test/domain/__init__.py", line = 1 },
+  { path = "src/ci/core/unit_test/domain/__init__.py", line = 1 },
+  { path = "src/ci/kernel/diff/domain/types.py", line = 1 },
+]
+
+[[scenarios]]
+id = "dynamic"
+scenario = "Domain code cannot evaluate code, start a debugger or load modules dynamically."
+given.files."src/ci/core/unit_test/domain/policy.py" = """
+exec(code)
+eval(code)
+breakpoint()
+__import__('os')
+"""
+then.findings = [
+  { path = "src/ci/core/unit_test/domain/policy.py", line = 1 },
+  { path = "src/ci/core/unit_test/domain/policy.py", line = 2 },
+  { path = "src/ci/core/unit_test/domain/policy.py", line = 3 },
+  { path = "src/ci/core/unit_test/domain/policy.py", line = 4 },
+]
+
+[[scenarios]]
+id = "aliases"
+scenario = "A reference to a built-in can escape through a variable or callback."
+given.files."src/ci/core/unit_test/domain/policy.py" = """
+read = open
+write = print
+prompt = input
+from builtins import open as load
+load(path)
+"""
+then.findings = [
+  { path = "src/ci/core/unit_test/domain/policy.py", line = 1 },
+  { path = "src/ci/core/unit_test/domain/policy.py", line = 2 },
+  { path = "src/ci/core/unit_test/domain/policy.py", line = 3 },
+  { path = "src/ci/core/unit_test/domain/policy.py", line = 5 },
+]
+
+[[scenarios]]
+id = "domain-inputs"
+scenario = "A plan receives values even when a feature also has orchestration and tool I/O."
+given.files."src/ci/core/unit_test/domain/plan/service.py" = "def plan(): return open('jobs').read()"
+given.files."src/ci/core/unit_test/application/lint_architecture/service.py" = "def lint(tool, plan): return tool.run(plan)"
+given.files."src/ci/core/unit_test/outbound/secrets/adapters/local/adapter.py" = "open('report')"
+then.findings = [{ path = "src/ci/core/unit_test/domain/plan/service.py", line = 1 }]
