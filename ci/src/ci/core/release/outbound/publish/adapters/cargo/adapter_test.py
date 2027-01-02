@@ -404,7 +404,7 @@ class Cargo:
 
     def _write_archive(self, crate: str) -> None:
         ver = self.version_override or "1.0.0"
-        pkg_dir = self.target_dir / "package"
+        pkg_dir = self.target_dir / "package" / "tmp-crate"
         pkg_dir.mkdir(parents=True, exist_ok=True)
         archive = pkg_dir / f"{crate}-{ver}.crate"
         if crate in self.tarball_sizes:

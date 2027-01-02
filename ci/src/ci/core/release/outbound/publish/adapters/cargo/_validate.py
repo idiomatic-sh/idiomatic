@@ -463,7 +463,8 @@ def validate_publish_metadata(package: dict) -> list[str]:
 def tarball_path(metadata: dict, package: dict) -> Path:
     if not (target_directory := metadata.get("target_directory")):
         raise RuntimeError(f"{package['name']}: cargo metadata omitted target_directory")
-    return Path(target_directory) / "package" / f"{package['name']}-{package['version']}.crate"
+    # Cargo stages `cargo publish` tarballs under `target/package/tmp-crate/` (distinct from `cargo package`).
+    return Path(target_directory) / "package" / "tmp-crate" / f"{package['name']}-{package['version']}.crate"
 
 
 def _stream_decompressed_size(archive: Path, limit: int) -> int:
