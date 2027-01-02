@@ -1,0 +1,14 @@
+version = 1
+parents = ["4c7edb9c7d8359e76d57bd20287a1d6eeed138f5402c1ad9d4a1b1ba6c62f54d", "918863b5324c2beaf3430b09e639b5c654d38b76fefbf3ec3782722c10bd64a8"]
+
+[[perf]]
+reasons = ["move dhat allocations to benches/allocations and replace hardcoded ceilings with Asymptote BMF ratchets"]
+records = [
+  { tool = "plan/allocations", benchmark = "pattern_lower/finalize_clause", measure = "max-bytes", best = 24.0 },
+  { tool = "plan/allocations", benchmark = "pattern_lower/finalize_clause", measure = "total-blocks", best = 2.0 },
+  { tool = "plan/allocations", benchmark = "pattern_lower/finalize_clause", measure = "total-bytes", best = 24.0 },
+  { tool = "plan/allocations", benchmark = "pattern_plan/lower_with_capabilities", measure = "total-blocks", best = 17.0 },
+  { tool = "plan/allocations", benchmark = "pattern_plan/lower_with_capabilities", measure = "total-bytes", best = 1707.0 },
+  { tool = "plan/allocations", benchmark = "query_builder/build_match", measure = "total-blocks", best = 17.0 },
+  { tool = "plan/allocations", benchmark = "query_builder/build_match", measure = "total-bytes", best = 1707.0 },
+]

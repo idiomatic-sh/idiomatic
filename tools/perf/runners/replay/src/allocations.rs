@@ -23,7 +23,7 @@ pub fn emit_allocation_sample(
     ));
 }
 
-/// Outcome accepted from an allocation workload declared via [`allocation_cases!`].
+/// Outcome accepted from an allocation workload declared via [`crate::allocation_cases!`].
 pub trait AllocationOutcome {
     /// Complete the workload, panicking with a diagnostic message on error.
     fn finish(self);
@@ -371,7 +371,7 @@ pub(super) fn run_child(
     }
 }
 
-/// Run the cases declared by [`allocation_cases!`] with libtest-compatible discovery
+/// Run the cases declared by [`crate::allocation_cases!`] with libtest-compatible discovery
 /// and direct Asymptote BMF JSON emission under `--bench`.
 ///
 /// Nextest already launches an isolated process for each exact case. Cargo's
