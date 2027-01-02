@@ -292,16 +292,16 @@ where
     }
 
     /// Route expanded rows for `clause` into deferred stream buffers or window groups;
-    /// rows ready for immediate emission remain in `rows`.
+    /// returns `Flag::Raised` iff at least one row escaped into `self`, leaving immediate rows in `rows`.
     pub(super) fn route_rows(
         &mut self,
         clause: &CompiledClause,
         clause_id: ClauseId,
         binding_pool: &[BoundSlot<N>],
         rows: &mut Vec<FactRow<N>>,
-    ) -> Result<(), WalkError> {
+    ) -> Result<Flag, WalkError> {
         if rows.is_empty() {
-            return Ok(());
+            return Ok(Flag::Lowered);
         }
         if matches!(clause.rows, RowStrategy::File | RowStrategy::Repeated(_)) {
             let FilePartition::Ordered(dst) = self
@@ -312,18 +312,24 @@ where
                 return Err(WalkError::Library);
             };
             dst.append(rows);
-        } else if clause.rows == RowStrategy::Group {
+            return Ok(Flag::Raised);
+        }
+        if clause.rows == RowStrategy::Group {
+            let before = self.group_entries.len();
             self.group_entries.extend(group_rows(
                 rows.drain(..),
                 binding_pool,
                 clause.extent,
                 clause_id,
-                Count(self.group_entries.len()),
+                Count(before),
             ));
-        } else {
-            // Immediate `Scalar` and `Expand` rows stay in `rows`.
+            return Ok(if self.group_entries.len() > before {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            });
         }
-        Ok(())
+        Ok(Flag::Lowered)
     }
 }
 

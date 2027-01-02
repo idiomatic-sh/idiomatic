@@ -231,25 +231,30 @@ impl EvalByteBuf {
         self.append_val_bytes(val)
     }
 
-    /// Append a lowercase UTF-8 character sequence into `self`, returning consumed byte count.
+    /// Append the lowercase UTF-8 encoding of the leading valid codepoint in `raw`, returning bytes consumed.
     fn push_lower_utf8_char(&mut self, raw: SourceBytes<'_>) -> Count {
         let mut utf8_buf = [0_u8; 4];
-        if let Ok(text) = str::from_utf8(raw.0)
-            && let Some(ch) = text.chars().next()
-        {
+        let valid = match str::from_utf8(raw.0) {
+            Ok(text) => text,
+            Err(err) => {
+                let prefix_len = err.valid_up_to();
+                let Some(head) = raw.0.get(..prefix_len) else {
+                    return Count(0);
+                };
+                let Ok(text) = str::from_utf8(head) else {
+                    return Count(0);
+                };
+                text
+            }
+        };
+        if let Some(ch) = valid.chars().next() {
             for lc in char::to_lowercase(ch) {
                 self.0
                     .extend_from_slice(lc.encode_utf8(&mut utf8_buf).as_bytes());
             }
             return Count(ch.len_utf8());
         }
-        match raw.0.first() {
-            Some(byte) => {
-                self.0.push(u8::to_ascii_lowercase(byte));
-                Count(1)
-            }
-            None => Count(0),
-        }
+        Count(0)
     }
 
     /// Lowercase `val` with zero heap allocation (borrowing verbatim or mutating scratch in place).
@@ -282,7 +287,7 @@ impl EvalByteBuf {
                     .0
                     .get(range.start.0..range.end.0)
                     .ok_or(EvalReject::Undefined)?;
-                if slice.is_ascii() {
+                if slice.is_ascii() || str::from_utf8(slice).is_err() {
                     if let Some(mut_slice) = self.0.get_mut(range.start.0..range.end.0) {
                         mut_slice.make_ascii_lowercase();
                     }

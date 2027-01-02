@@ -6,6 +6,8 @@ use super::interface::{
     LexicalEvalStreamServicePort, StreamTarget,
 };
 use super::schema::{BindingsView, DirectFactEntry, EvalReject, HitBufferLen, PublishedHit};
+#[cfg(test)]
+use super::schema::{EvalBytes, IdxRange, StackVal};
 use super::types::{
     CondEvalScratch, DeferredQueue, EvalByteBuf, EvalCtx, EvalStreamState, ExtentTrack,
     ExtractOutState, ExtractStreamState, FactView, LazyDirectiveState, LazyLineMap, OutState,
@@ -381,6 +383,47 @@ where
     #[inline]
     fn eval_reachability(&self) -> &'s Owner::Reachability {
         self.owner.reachability()
+    }
+}
+
+#[cfg(test)]
+impl<N> OutState<N>
+where
+    N: Copy + Eq,
+{
+    /// Invoke `dedup_governed_in_place` from evaluator unit tests.
+    pub(super) fn dedup_governed_for_test(&mut self) {
+        self.dedup_governed_in_place();
+    }
+}
+
+#[cfg(test)]
+impl<G, I> EvaluatorService<G, I> {
+    /// Lowercase `bytes` directly as `StackVal::Borrowed` for unit parity tests.
+    pub(super) fn lower_borrowed_for_test(
+        bytes: SourceBytes<'_>,
+    ) -> Result<EvalByteBuf, EvalReject> {
+        let mut buf = EvalByteBuf(Vec::new());
+        let val = buf.lower_val(StackVal::Borrowed(EvalBytes(bytes.0)))?;
+        Ok(EvalByteBuf(buf.slice_val(val)?.0.to_vec()))
+    }
+
+    /// Lowercase `bytes` via `StackVal::Scratch` (as produced by `concat`) for unit parity tests.
+    pub(super) fn lower_scratch_for_test(
+        bytes: SourceBytes<'_>,
+    ) -> Result<EvalByteBuf, EvalReject> {
+        let mut buf = EvalByteBuf(bytes.0.to_vec());
+        let range = IdxRange {
+            start: Count(0),
+            end: Count(bytes.0.len()),
+        };
+        let val = buf.lower_val(StackVal::Scratch(range))?;
+        Ok(EvalByteBuf(buf.slice_val(val)?.0.to_vec()))
+    }
+
+    /// Invoke `policy::rewind_pool_vec` from evaluator unit tests.
+    pub(super) fn rewind_pool_for_test<T>(pool: &mut Vec<T>, mark: Count, head_room: Count) {
+        policy::rewind_pool_vec(pool, mark, head_room);
     }
 }
 

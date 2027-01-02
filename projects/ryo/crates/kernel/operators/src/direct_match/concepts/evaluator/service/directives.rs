@@ -25,6 +25,25 @@ use std::mem;
 /// High-water retain capacity for reusable audit self-rule hash sets.
 const RULE_SET_RETAIN_CAP: usize = 64;
 
+/// Test whether two anchors at an identical `DirectHit` represent the same structural match.
+#[inline]
+fn same_hit_anchor<N>(prev_id: NodeIdentity, prev: HitAnchor<N>, anchor: HitAnchor<N>) -> Flag
+where
+    N: Copy + Eq,
+{
+    let same = match (prev, anchor) {
+        (HitAnchor::Node(lhs), HitAnchor::Node(rhs)) => lhs == rhs,
+        (HitAnchor::Token(lhs), HitAnchor::Token(rhs)) => {
+            prev_id.start != prev_id.end || lhs == rhs
+        }
+        (HitAnchor::Leaf, HitAnchor::Leaf) => true,
+        (HitAnchor::Node(_), HitAnchor::Token(_) | HitAnchor::Leaf)
+        | (HitAnchor::Token(_), HitAnchor::Node(_) | HitAnchor::Leaf)
+        | (HitAnchor::Leaf, HitAnchor::Node(_) | HitAnchor::Token(_)) => false,
+    };
+    if same { Flag::Raised } else { Flag::Lowered }
+}
+
 /// Test whether `anchor` already occurred in `prior` hits sharing the exact same `DirectHit` key.
 #[inline]
 fn anchor_seen_in<N>(prior: &[PublishedHit<N>], anchor: HitAnchor<N>) -> Flag
@@ -32,15 +51,21 @@ where
     N: Copy + Eq,
 {
     for prev in prior {
-        let same = match (prev.anchor, anchor) {
-            (HitAnchor::Node(lhs), HitAnchor::Node(rhs)) => lhs == rhs,
-            (HitAnchor::Token(lhs), HitAnchor::Token(rhs)) => {
-                prev.hit.id.start != prev.hit.id.end || lhs == rhs
-            }
-            (HitAnchor::Leaf, HitAnchor::Leaf) => true,
-            _ => false,
-        };
-        if same {
+        if same_hit_anchor(prev.hit.id, prev.anchor, anchor) == Flag::Raised {
+            return Flag::Raised;
+        }
+    }
+    Flag::Lowered
+}
+
+/// Test whether `anchor` already occurred in `prior` governed hits sharing the exact same `DirectHit` key.
+#[inline]
+fn anchor_seen_in_governed<N>(prior: &[GovernedHit<N>], anchor: HitAnchor<N>) -> Flag
+where
+    N: Copy + Eq,
+{
+    for prev in prior {
+        if same_hit_anchor(prev.published.hit.id, prev.published.anchor, anchor) == Flag::Raised {
             return Flag::Raised;
         }
     }
@@ -324,23 +349,41 @@ impl<N> OutState<N>
 where
     N: Copy + Eq,
 {
-    /// Sort and deduplicate `self.governed` in place by `(rule, id, start, end)` and anchor identity.
+    /// Sort and deduplicate `self.governed` in place by `(rule, id, start, end)` and anchor identity,
+    /// preserving each surviving entry's `clause` without disturbing `self.published`.
     pub(super) fn dedup_governed_in_place(&mut self) {
         if self.governed.len() <= 1 {
             return;
         }
-        self.published.clear();
-        self.published
-            .extend(self.governed.drain(..).map(|gov| gov.published));
-        dedup_published_slice(&mut self.published);
-        self.governed
-            .extend(self.published.drain(..).map(|published| GovernedHit {
-                published,
-                clause: ClauseId(0),
-            }));
-        if self.published.capacity() > RULE_SET_RETAIN_CAP {
-            self.published.shrink_to(RULE_SET_RETAIN_CAP);
+        self.governed.sort_unstable_by_key(|item| {
+            let hit = item.published.hit;
+            (hit.rule, hit.id, hit.start, hit.end)
+        });
+        let mut write = 0_usize;
+        let mut run_start = 0_usize;
+        for read in 0..self.governed.len() {
+            let Some(&current) = self.governed.get(read) else {
+                break;
+            };
+            if write > run_start
+                && self
+                    .governed
+                    .get(run_start)
+                    .is_some_and(|first| first.published.hit != current.published.hit)
+            {
+                run_start = write;
+            }
+            let dup = self.governed.get(run_start..write).is_some_and(|prior| {
+                anchor_seen_in_governed(prior, current.published.anchor) == Flag::Raised
+            });
+            if !dup {
+                if let Some(dst) = self.governed.get_mut(write) {
+                    *dst = current;
+                }
+                write += 1;
+            }
         }
+        self.governed.truncate(write);
         self.governed
             .shrink_to(self.governed.len().max(RULE_SET_RETAIN_CAP));
     }

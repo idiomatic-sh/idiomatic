@@ -36,6 +36,12 @@ impl<N> ExtractOutState<N>
 where
     N: Copy,
 {
+    /// Total count of surviving `FactRow`s currently referencing per-file flat pools.
+    #[inline]
+    fn retained_row_count(&self) -> Count {
+        Count(self.accepted.len() + self.governed_rows.len() + self.audits.len())
+    }
+
     /// Filter `governed_hits` and `governed_rows` in place against `excluded` and `earliest`.
     fn prune_governed_exclusions(&mut self) {
         if self.track.has_filters() == Flag::Lowered {
@@ -230,24 +236,32 @@ where
                 .ok_or(WalkError::Library)?;
             let bindings = policy::hits_bindings_of(hits, header)?;
             let anc_counts = policy::hits_anc_counts_of(hits, header)?;
+            let pool_mark = self.bufs.pool_mark();
+            let out_before = self.extract.out.retained_row_count();
             if clause.rows == RowStrategy::Scalar {
-                let fact_mark = Count(self.bufs.fact_pool.len());
                 let SimpleClauseOutcome::Accept(facts) =
                     self.eval_simple_clause(clause, bindings, anc_counts)?
                 else {
-                    self.bufs.rewind_fact_pool(fact_mark);
+                    self.bufs.rewind_fact_pool(pool_mark.facts);
                     continue;
                 };
                 let row = self.bufs.push_row_slices(bindings, anc_counts, facts);
                 self.bufs.populate_lines_for_extent(clause.extent);
                 self.record_extract_with_policy(clause, clause_id, row)?;
+                if self.extract.out.retained_row_count() == out_before {
+                    self.bufs.rewind_pools(pool_mark);
+                }
                 continue;
             }
             self.expand_clause_rows(clause, bindings, anc_counts)?;
+            if self.bufs.rows.is_empty() {
+                self.bufs.rewind_pools(pool_mark);
+                continue;
+            }
             if clause.rows == RowStrategy::Expand {
                 self.bufs.populate_lines_for_extent(clause.extent);
             }
-            self.extract.deferred.route_rows(
+            let escaped = self.extract.deferred.route_rows(
                 clause,
                 clause_id,
                 &self.bufs.binding_pool,
@@ -255,6 +269,9 @@ where
             )?;
             if !self.bufs.rows.is_empty() {
                 self.emit_expanded_extract_rows(clause, clause_id)?;
+            }
+            if escaped == Flag::Lowered && self.extract.out.retained_row_count() == out_before {
+                self.bufs.rewind_pools(pool_mark);
             }
         }
         Ok(())

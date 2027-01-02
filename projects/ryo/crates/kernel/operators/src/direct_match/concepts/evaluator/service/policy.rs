@@ -445,6 +445,17 @@ pub(super) const fn binding_order<N>(slot: &BoundSlot<N>) -> PreorderKey {
     }
 }
 
+/// Rewind a flat arena buffer to `mark` with hysteresis relative to `mark`, preventing per-hit
+/// thrashing while bounding capacity spikes above `2 * (mark + head_room)`.
+#[inline]
+pub(super) fn rewind_pool_vec<T>(pool: &mut Vec<T>, mark: Count, head_room: Count) {
+    pool.truncate(mark.0);
+    let retain = mark.0.saturating_add(head_room.0);
+    if pool.capacity() > retain.saturating_mul(2) {
+        pool.shrink_to(retain);
+    }
+}
+
 /// Return whether `clause` contains any group-window condition.
 pub(super) fn clause_has_group_win(clause: &CompiledClause) -> Flag {
     if clause

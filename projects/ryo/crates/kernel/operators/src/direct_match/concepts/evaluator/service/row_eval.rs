@@ -163,33 +163,26 @@ where
         }
     }
 
-    /// Rewind `fact_pool` to `mark`, capping oversized capacity.
+    /// Rewind `fact_pool` to `mark` with hysteresis relative to `mark`.
     #[inline]
     pub(super) fn rewind_fact_pool(&mut self, mark: Count) {
-        self.fact_pool.truncate(mark.0);
-        if self.fact_pool.len() <= ROW_SCRATCH_RETAIN_CAP
-            && self.fact_pool.capacity() > ROW_SCRATCH_RETAIN_CAP
-        {
-            self.fact_pool.shrink_to(ROW_SCRATCH_RETAIN_CAP);
-        }
+        policy::rewind_pool_vec(&mut self.fact_pool, mark, Count(ROW_SCRATCH_RETAIN_CAP));
     }
 
-    /// Rewind all three flat pools to `mark`, capping oversized capacities.
+    /// Rewind all three flat pools to `mark` with hysteresis relative to `mark`.
     #[inline]
     pub(super) fn rewind_pools(&mut self, mark: PoolMark) {
-        self.rewind_fact_pool(mark.facts);
-        self.binding_pool.truncate(mark.bindings.0);
-        if self.binding_pool.len() <= ROW_SCRATCH_RETAIN_CAP
-            && self.binding_pool.capacity() > ROW_SCRATCH_RETAIN_CAP
-        {
-            self.binding_pool.shrink_to(ROW_SCRATCH_RETAIN_CAP);
-        }
-        self.anc_pool.truncate(mark.ancs.0);
-        if self.anc_pool.len() <= ROW_SCRATCH_RETAIN_CAP
-            && self.anc_pool.capacity() > ROW_SCRATCH_RETAIN_CAP
-        {
-            self.anc_pool.shrink_to(ROW_SCRATCH_RETAIN_CAP);
-        }
+        policy::rewind_pool_vec(
+            &mut self.fact_pool,
+            mark.facts,
+            Count(ROW_SCRATCH_RETAIN_CAP),
+        );
+        policy::rewind_pool_vec(
+            &mut self.binding_pool,
+            mark.bindings,
+            Count(ROW_SCRATCH_RETAIN_CAP),
+        );
+        policy::rewind_pool_vec(&mut self.anc_pool, mark.ancs, Count(ROW_SCRATCH_RETAIN_CAP));
     }
 
     /// Append one materialized syntax fact onto `fact_pool` linked to `prev`.

@@ -479,10 +479,14 @@ where
             }
             let pool_mark = self.bufs.pool_mark();
             self.expand_clause_rows(clause, bindings, anc_counts)?;
+            if self.bufs.rows.is_empty() {
+                self.bufs.rewind_pools(pool_mark);
+                continue;
+            }
             if clause.rows == RowStrategy::Expand {
                 self.bufs.populate_lines_for_extent(clause.extent);
             }
-            self.eval.deferred.route_rows(
+            let escaped = self.eval.deferred.route_rows(
                 clause,
                 clause_id,
                 &self.bufs.binding_pool,
@@ -491,7 +495,7 @@ where
             if !self.bufs.rows.is_empty() {
                 self.emit_expanded_rows(clause, clause_id)?;
             }
-            if clause.rows == RowStrategy::Expand {
+            if escaped == Flag::Lowered {
                 self.bufs.rewind_pools(pool_mark);
             }
         }
