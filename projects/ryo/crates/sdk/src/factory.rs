@@ -26,11 +26,14 @@ use ryo_operators::direct_match::interface::DirectMatchServicePort;
 use ryo_operators::walk_runner;
 use ryo_plan::select::concepts::lower as select_lower;
 use ryo_plan::select::factory as select_factory;
+use std::ops::Deref;
+use std::sync::Arc;
 
 /// Build a statically monomorphized `DirectMatchServicePort` wired to one language provider and `instruments`.
-fn open_direct_match<P, I>(provider: &P, instruments: I) -> impl DirectMatchServicePort
+fn open_direct_match<P, I>(provider: P, instruments: I) -> impl DirectMatchServicePort
 where
-    P: SyntaxTreeProviderServicePort + Send + Sync,
+    P: Deref + Send + Sync,
+    P::Target: SyntaxTreeProviderServicePort + Send + Sync,
     I: Instruments + Send + Sync,
 {
     let eval = || {
@@ -286,6 +289,99 @@ impl<'a, P: SyntaxTreeProviderServicePort + Send + Sync, I: Instruments + Send +
     }
 }
 
+/// Owned shared single-provider `LanguageSetServicePort` with bound instrumentation kit.
+struct ArcLanguageSetService<P, I> {
+    /// Shared syntax-tree provider handle.
+    provider: Arc<P>,
+    /// Instrumentation kit bound at construction.
+    instruments: I,
+}
+
+impl<P, I> From<(Arc<P>, I)> for ArcLanguageSetService<P, I> {
+    fn from((provider, instruments): (Arc<P>, I)) -> Self {
+        Self {
+            provider,
+            instruments,
+        }
+    }
+}
+
+impl<P: SyntaxTreeProviderServicePort + Send + Sync, I: Instruments + Send + Sync>
+    LanguageSetServicePort for ArcLanguageSetService<P, I>
+{
+    fn collect_specs(&self) -> LanguageSpecs {
+        LanguageSpecs(vec![spec_of(self.provider.as_ref())])
+    }
+
+    fn open_primary(&self) -> Result<impl DirectMatchServicePort + use<P, I>, WalkError> {
+        Ok(open_direct_match(
+            Arc::clone(&self.provider),
+            self.instruments.clone(),
+        ))
+    }
+
+    fn open_workers(&self) -> impl LanguageWorkersServicePort + use<P, I> {
+        SingleLanguageWorkersService(open_direct_match(
+            Arc::clone(&self.provider),
+            self.instruments.clone(),
+        ))
+    }
+}
+
+/// Homogeneous owned shared-provider vector `LanguageSetServicePort` with bound instrumentation kit.
+struct ArcVecLanguageSetService<P, I> {
+    /// Shared syntax-tree provider handles.
+    providers: Vec<Arc<P>>,
+    /// Instrumentation kit bound at construction.
+    instruments: I,
+}
+
+impl<P, I> From<(Vec<Arc<P>>, I)> for ArcVecLanguageSetService<P, I> {
+    fn from((providers, instruments): (Vec<Arc<P>>, I)) -> Self {
+        Self {
+            providers,
+            instruments,
+        }
+    }
+}
+
+impl<P: SyntaxTreeProviderServicePort + Send + Sync, I: Instruments + Send + Sync>
+    LanguageSetServicePort for ArcVecLanguageSetService<P, I>
+{
+    fn collect_specs(&self) -> LanguageSpecs {
+        LanguageSpecs(
+            self.providers
+                .iter()
+                .map(|provider| spec_of(provider.as_ref()))
+                .collect(),
+        )
+    }
+
+    fn open_primary(&self) -> Result<impl DirectMatchServicePort + use<P, I>, WalkError> {
+        match self.providers.first() {
+            Some(provider) => Ok(open_direct_match(
+                Arc::clone(provider),
+                self.instruments.clone(),
+            )),
+            None => Err(WalkError::Library),
+        }
+    }
+
+    fn open_workers(&self) -> impl LanguageWorkersServicePort + use<P, I> {
+        SliceLanguageWorkersService(
+            self.providers
+                .iter()
+                .map(|provider| {
+                    SingleLanguageWorkersService(open_direct_match(
+                        Arc::clone(provider),
+                        self.instruments.clone(),
+                    ))
+                })
+                .collect(),
+        )
+    }
+}
+
 /// Passive type-level mapping from a caller's provider input to its instrumented engine service.
 trait ProviderInput: Sized + Send + Sync {
     /// Concrete `LanguageSetServicePort` adapter constructed via `From<(Self, I)>`.
@@ -324,6 +420,36 @@ impl<'a, P: SyntaxTreeProviderServicePort + Send + Sync> ProviderInput for &'a [
 
 impl<'a, P: SyntaxTreeProviderServicePort + Send + Sync> ProviderInput for Vec<&'a P> {
     type Bound<I: Instruments + Send + Sync> = VecLanguageSetService<'a, P, I>;
+}
+
+impl<P: SyntaxTreeProviderServicePort + Send + Sync> ProviderInput for Arc<P> {
+    type Bound<I: Instruments + Send + Sync> = ArcLanguageSetService<P, I>;
+}
+
+impl<P, R, I> From<((Arc<P>, R), I)>
+    for PairLanguageSetService<ArcLanguageSetService<P, I>, R::Bound<I>>
+where
+    P: SyntaxTreeProviderServicePort + Send + Sync,
+    R: ProviderInput,
+    I: Instruments + Send + Sync,
+{
+    fn from(((head, tail), instruments): ((Arc<P>, R), I)) -> Self {
+        Self {
+            head: ArcLanguageSetService::from((head, instruments.clone())),
+            tail: R::Bound::from((tail, instruments)),
+        }
+    }
+}
+
+impl<P: SyntaxTreeProviderServicePort + Send + Sync, R: ProviderInput> ProviderInput
+    for (Arc<P>, R)
+{
+    type Bound<I: Instruments + Send + Sync> =
+        PairLanguageSetService<ArcLanguageSetService<P, I>, R::Bound<I>>;
+}
+
+impl<P: SyntaxTreeProviderServicePort + Send + Sync> ProviderInput for Vec<Arc<P>> {
+    type Bound<I: Instruments + Send + Sync> = ArcVecLanguageSetService<P, I>;
 }
 
 /// Compose the engine, select lowerer, and SDK entry service for `languages` and `instruments`.
@@ -398,6 +524,33 @@ impl<P: SyntaxTreeProviderServicePort + Send + Sync> LanguageSet for Vec<&P> {
     }
 }
 
+impl<P: SyntaxTreeProviderServicePort + Send + Sync> LanguageSet for Arc<P> {
+    fn build_client<'a>(self, settings: Settings) -> impl Client + 'a
+    where
+        Self: 'a,
+    {
+        build_with_instruments(settings, self, Off)
+    }
+}
+
+impl<P: SyntaxTreeProviderServicePort + Send + Sync, R: ProviderInput> LanguageSet for (Arc<P>, R) {
+    fn build_client<'a>(self, settings: Settings) -> impl Client + 'a
+    where
+        Self: 'a,
+    {
+        build_with_instruments(settings, self, Off)
+    }
+}
+
+impl<P: SyntaxTreeProviderServicePort + Send + Sync> LanguageSet for Vec<Arc<P>> {
+    fn build_client<'a>(self, settings: Settings) -> impl Client + 'a
+    where
+        Self: 'a,
+    {
+        build_with_instruments(settings, self, Off)
+    }
+}
+
 #[cfg(feature = "instrumentation")]
 impl<L: ProviderInput, I: Instruments + Send + Sync> LanguageSet for Instrumented<L, I> {
     fn build_client<'a>(self, settings: Settings) -> impl Client + 'a
@@ -410,8 +563,9 @@ impl<L: ProviderInput, I: Instruments + Send + Sync> LanguageSet for Instrumente
 
 /// Construct the canonical unified query client wired to `settings` and `languages`.
 ///
-/// Pass a single provider `&provider`, `ryo::languages![&lang_a, &lang_b, ...]` for any number
-/// of heterogeneous providers, or a homogeneous slice `&providers[..]` / `Vec<&provider>`.
+/// Pass a single provider `&provider` or `Arc::new(provider)`,
+/// `ryo::languages![&lang_a, &lang_b, ...]` or `ryo::languages![Arc::new(lang_a), Arc::new(lang_b), ...]`
+/// for any number of heterogeneous providers, or a homogeneous slice `&providers[..]` / `Vec<&provider>` / `Vec<Arc<provider>>`.
 #[must_use = "use the client to compile rules and evaluate single-file and cross-file queries"]
 pub fn new<'a, LS>(settings: Settings, languages: LS) -> impl Client + 'a
 where

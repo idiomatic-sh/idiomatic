@@ -679,21 +679,28 @@ impl core::hash::Hash for ryo::query::Workers
 pub fn ryo::query::Workers::hash<__H: core::hash::Hasher>(&self, &mut __H)
 impl core::marker::Copy for ryo::query::Workers
 impl core::marker::StructuralPartialEq for ryo::query::Workers
-pub trait ryo::query::Client
-pub fn ryo::query::Client::compile(&self, alloc::vec::Vec<ryo::query::Rule>) -> core::result::Result<impl ryo::query::Program + '_, ryo::query::Error>
+pub trait ryo::query::Client: core::marker::Send + core::marker::Sync
+pub type ryo::query::Client::Program: ryo::query::Program + core::marker::Send + core::marker::Sync
+pub fn ryo::query::Client::compile(&self, alloc::vec::Vec<ryo::query::Rule>) -> core::result::Result<Self::Program, ryo::query::Error>
 pub trait ryo::query::LanguageSet: core::marker::Send + core::marker::Sync
 pub fn ryo::query::LanguageSet::build_client<'a>(self, ryo::query::Settings) -> impl ryo::query::Client + 'a where Self: 'a
 impl<L: ProviderInput, I: instrumentation::interface::Instruments + core::marker::Send + core::marker::Sync> ryo::query::LanguageSet for ryo::query::Instrumented<L, I>
 pub fn ryo::query::Instrumented<L, I>::build_client<'a>(self, ryo::query::Settings) -> impl ryo::query::Client + 'a where Self: 'a
 impl<P: ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort + core::marker::Send + core::marker::Sync, R: ProviderInput> ryo::query::LanguageSet for (&P, R)
 pub fn (&P, R)::build_client<'a>(self, ryo::query::Settings) -> impl ryo::query::Client + 'a where Self: 'a
+impl<P: ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort + core::marker::Send + core::marker::Sync, R: ProviderInput> ryo::query::LanguageSet for (alloc::sync::Arc<P>, R)
+pub fn (alloc::sync::Arc<P>, R)::build_client<'a>(self, ryo::query::Settings) -> impl ryo::query::Client + 'a where Self: 'a
 impl<P: ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort + core::marker::Send + core::marker::Sync> ryo::query::LanguageSet for &P
 pub fn &P::build_client<'a>(self, ryo::query::Settings) -> impl ryo::query::Client + 'a where Self: 'a
 impl<P: ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort + core::marker::Send + core::marker::Sync> ryo::query::LanguageSet for &[P]
 pub fn &[P]::build_client<'a>(self, ryo::query::Settings) -> impl ryo::query::Client + 'a where Self: 'a
+impl<P: ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort + core::marker::Send + core::marker::Sync> ryo::query::LanguageSet for alloc::sync::Arc<P>
+pub fn alloc::sync::Arc<P>::build_client<'a>(self, ryo::query::Settings) -> impl ryo::query::Client + 'a where Self: 'a
 impl<P: ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort + core::marker::Send + core::marker::Sync> ryo::query::LanguageSet for alloc::vec::Vec<&P>
 pub fn alloc::vec::Vec<&P>::build_client<'a>(self, ryo::query::Settings) -> impl ryo::query::Client + 'a where Self: 'a
-pub trait ryo::query::Program
+impl<P: ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort + core::marker::Send + core::marker::Sync> ryo::query::LanguageSet for alloc::vec::Vec<alloc::sync::Arc<P>>
+pub fn alloc::vec::Vec<alloc::sync::Arc<P>>::build_client<'a>(self, ryo::query::Settings) -> impl ryo::query::Client + 'a where Self: 'a
+pub trait ryo::query::Program: core::marker::Send + core::marker::Sync
 pub fn ryo::query::Program::query(&self, ryo::query::Files) -> core::result::Result<ryo::query::Report, ryo::query::Error>
 pub fn ryo::query::Program::query_profiled(&self, ryo::query::Files) -> core::result::Result<ryo::query::Report, ryo::query::Error>
 pub fn ryo::query::Program::query_stream(&self, ryo::query::Files) -> core::result::Result<impl core::iter::traits::iterator::Iterator<Item = core::result::Result<ryo::query::StreamItem, ryo::query::Error>> + '_, ryo::query::Error>

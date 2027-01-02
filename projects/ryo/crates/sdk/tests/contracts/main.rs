@@ -17,6 +17,7 @@ use ryo::query::{
 };
 #[cfg(feature = "instrumentation")]
 use ryo::query::{DispatchCount, Instrumented, NodeCount};
+use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -27,6 +28,33 @@ fn witness_public_client_bounds<'a, L: LanguageSet + 'a>(
     languages: L,
 ) -> impl Client + 'a {
     ryo::factory::new(settings, languages)
+}
+
+/// Compile-time witness proving `C: Client + 'static` yields owned `'static + Send + Sync` programs
+/// storable alongside `C` in a map or `Arc<C::Program>` with zero `unsafe`.
+struct CachedClientWitness<C: Client + 'static> {
+    client: C,
+    programs: HashMap<u64, C::Program>,
+}
+
+fn assert_owned_send_sync<T: Send + Sync + 'static>(_: &T) {}
+
+impl<C: Client + 'static> CachedClientWitness<C> {
+    fn compile_into_cache(
+        &mut self,
+        digest: u64,
+        rules: Vec<Rule>,
+    ) -> Result<Arc<C::Program>, Error> {
+        let program = self.client.compile(rules)?;
+        assert_owned_send_sync(&program);
+        let shared = Arc::new(self.client.compile(Vec::new()).unwrap_or(program));
+        assert_owned_send_sync(&shared);
+        let cached = self.client.compile(Vec::new());
+        if let Ok(prog) = cached {
+            drop(self.programs.insert(digest, prog));
+        }
+        Ok(shared)
+    }
 }
 
 /// Compile-time witness proving `Program`, `Report`, `StreamItem`, and `StreamReport` are nameable without internal crates.
@@ -259,12 +287,26 @@ fn fluent_selector_sdk_covers_all_stages_chaining_modifiers_and_zero_sql_cross_f
     assert_eq!(sample_report.stats.files_evaluated, FileCount(2_usize));
     assert_eq!(sample_rule.id, RuleId::from("r0"));
     assert_eq!(Error::InvalidPath, Error::InvalidPath);
-    let fake_client = witness_public_client_bounds(settings, FakeCheck);
+    let fake_client = witness_public_client_bounds(settings.clone(), FakeCheck);
+    assert_owned_send_sync(&fake_client);
     let fake_program = fake_client
-        .compile(vec![sample_rule])
+        .compile(vec![sample_rule.clone()])
         .expect("fake compile");
+    assert_owned_send_sync(&fake_program);
+    drop(fake_client);
     assert_eq!(
-        witness_program_contract(&fake_program, sample_files),
+        witness_program_contract(&fake_program, sample_files.clone()),
+        Err(Error::EmptyFiles)
+    );
+    let mut cached = CachedClientWitness {
+        client: witness_public_client_bounds(settings, FakeCheck),
+        programs: HashMap::new(),
+    };
+    let shared_prog = cached
+        .compile_into_cache(7_u64, vec![sample_rule])
+        .expect("compile into cache");
+    assert_eq!(
+        witness_program_contract(shared_prog.as_ref(), sample_files),
         Err(Error::EmptyFiles)
     );
     #[cfg(feature = "instrumentation")]
@@ -289,7 +331,9 @@ impl LanguageSet for FakeCheck {
 
 struct FakeClient;
 impl Client for FakeClient {
-    fn compile(&self, _rules: Vec<Rule>) -> Result<impl Program + '_, Error> {
+    type Program = FakeProgram;
+
+    fn compile(&self, _rules: Vec<Rule>) -> Result<Self::Program, Error> {
         Ok(FakeProgram)
     }
 }

@@ -452,7 +452,9 @@ fn measure_with_client_trusts_compiled_plan_rule_count_over_input_len_and_reject
     }
 
     impl<C: Client> Client for DroppingRuleClient<'_, C> {
-        fn compile(&self, mut rules: Vec<Rule>) -> Result<impl Program + '_, SdkError> {
+        type Program = C::Program;
+
+        fn compile(&self, mut rules: Vec<Rule>) -> Result<Self::Program, SdkError> {
             rules.retain(|r| r.id.0.as_ref() != self.drop_rule_id.as_str());
             self.inner.compile(rules)
         }

@@ -5,8 +5,10 @@ use super::types::{Files, Report, Rule, Settings, StreamItem};
 
 /// Static set of caller-selected language providers accepted by [`crate::factory::new`].
 ///
-/// Implemented for single provider references `&P`, heterogeneous pairs built with
-/// `ryo::languages![&a, &b, ...]`, homogeneous slices `&[P]`, and `Vec<&P>`.
+/// Implemented for single provider references `&P` or owned shared providers `Arc<P>`,
+/// heterogeneous pairs built with `ryo::languages![&a, &b, ...]` or
+/// `ryo::languages![Arc::new(a), Arc::new(b), ...]`, homogeneous slices `&[P]`,
+/// `Vec<&P>`, and `Vec<Arc<P>>`.
 pub trait LanguageSet: Send + Sync {
     /// Construct a compiled-query [`Client`] bound to `settings` and this language provider set.
     fn build_client<'a>(self, settings: Settings) -> impl Client + 'a
@@ -15,16 +17,19 @@ pub trait LanguageSet: Send + Sync {
 }
 
 /// Compile typed query rules against the registered language providers.
-pub trait Client {
-    /// Validate, lower, verify, and compile `rules` into a runnable [`Program`].
+pub trait Client: Send + Sync {
+    /// Owned compiled query program produced by [`Self::compile`].
+    type Program: Program + Send + Sync;
+
+    /// Validate, lower, verify, and compile `rules` into an owned runnable [`Self::Program`].
     ///
     /// # Errors
     /// Returns [`Error::InvalidSpec`] or [`Error::Compile`] on empty/blank/duplicate rules or lowering/builder faults.
-    fn compile(&self, rules: Vec<Rule>) -> Result<impl Program + '_, Error>;
+    fn compile(&self, rules: Vec<Rule>) -> Result<Self::Program, Error>;
 }
 
 /// Compiled executable query program ready to evaluate one or more file batches.
-pub trait Program {
+pub trait Program: Send + Sync {
     /// Validate `files`, evaluate against in-memory or lazily loaded disk files, and return the batch report.
     ///
     /// Results in [`Report::results`] are emitted in engine publication order with zero profiling overhead.
