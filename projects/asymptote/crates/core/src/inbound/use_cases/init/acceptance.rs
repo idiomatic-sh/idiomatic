@@ -93,20 +93,30 @@ fn runs(world: &mut Behavior) -> Result<(), Box<dyn std::error::Error>> {
     if &*input != "not-a-repo" {
         git(root, &["init", "-q"])?;
     }
-    let start = ProductRoot(root.display().to_string().into());
-    let ask = |writing| InitRequest {
-        start: start.clone(),
-        writing,
-    };
+    let mut start = ProductRoot(root.display().to_string().into());
     match &*input {
         // The first `init` only leaves the configuration and hooks the asked one runs over: its answer is not judged.
         "rerun" => {
-            if real_init(&start).init(ask(Writing::Write))?.writing != Writing::Write {
+            if real_init(&start)
+                .init(InitRequest {
+                    start: start.clone(),
+                    writing: Writing::Write,
+                })?
+                .writing
+                != Writing::Write
+            {
                 return Err("the first init wrote nothing".into());
             }
         }
         "removed-hook" => {
-            if real_init(&start).init(ask(Writing::Write))?.writing != Writing::Write {
+            if real_init(&start)
+                .init(InitRequest {
+                    start: start.clone(),
+                    writing: Writing::Write,
+                })?
+                .writing
+                != Writing::Write
+            {
                 return Err("the first init wrote nothing".into());
             }
             std::fs::write(
@@ -133,8 +143,29 @@ fn runs(world: &mut Behavior) -> Result<(), Box<dyn std::error::Error>> {
                 "#!/bin/sh\necho theirs\n",
             )?;
         }
+        "nested-workspace" | "nested-member-hooks" => {
+            std::fs::write(
+                root.join("asymptote.toml"),
+                "members = [\"projects/*\"]\n[hooks]\npre-commit = [\"alpha-only\"]\n",
+            )?;
+            let demo = root.join("projects/demo");
+            let alpha = demo.join("crates/alpha");
+            std::fs::create_dir_all(&alpha)?;
+            std::fs::write(demo.join("asymptote.toml"), "members = [\"crates/*\"]\n")?;
+            let alpha_manifest = if &*input == "nested-member-hooks" {
+                "[hooks]\npre-commit = [\"alpha-only\"]\n[[tools]]\nid = \"a\"\ngroups = [\"alpha-only\"]\nrun = [\"true\"]\n"
+            } else {
+                "[[tools]]\nid = \"a\"\ngroups = [\"alpha-only\"]\nrun = [\"true\"]\n"
+            };
+            std::fs::write(alpha.join("asymptote.toml"), alpha_manifest)?;
+            start = ProductRoot(alpha.display().to_string().into());
+        }
         _ => {}
     }
+    let ask = |writing| InitRequest {
+        start: start.clone(),
+        writing,
+    };
     let writing = if &*input == "dry-run" {
         Writing::DryRun
     } else {

@@ -24,10 +24,10 @@ pub(super) const ESCAPES_ROOT: &str = "it escapes the workspace root";
 pub(super) const NO_DIRECTORY: &str = "it is no directory, or its glob matches none";
 /// Why a member with no manifest is refused.
 pub(super) const NO_MANIFEST: &str = "it has no asymptote.toml";
-/// Why a member that names members is refused.
-pub(super) const NESTED: &str = "it declares `members`, and only the workspace root may";
 /// Why a member that maps hooks is refused.
 pub(super) const NESTED_HOOKS: &str = "it declares `hooks`, and only the workspace root may";
+/// Why a member that pins asymptote's version is refused.
+pub(super) const NESTED_PIN: &str = "it declares `asymptote`, and only the workspace root may";
 /// Why a hook that maps a group no tool declares is refused.
 pub(super) const UNDECLARED: &str = "no tool of the workspace is in the group";
 /// What joins the words of a reason.

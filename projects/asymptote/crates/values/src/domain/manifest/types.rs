@@ -253,7 +253,7 @@ pub struct Manifest {
     pub jobs: JobLimit,
     /// Its tools, in the order they run.
     pub tools: Vec<Tool>,
-    /// The members of the workspace it is the root of; none for a product that is not.
+    /// The members of the workspace it names; none for a product that has none.
     pub members: Vec<Member>,
     /// The hooks it maps to groups, when it is the workspace root; none when it has no `[hooks]` table.
     pub hooks: Vec<Hook>,

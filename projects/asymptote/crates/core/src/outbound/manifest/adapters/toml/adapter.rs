@@ -1,11 +1,12 @@
 //! The manifest port, implemented with `toml`: the file is found by walking up from the start, and read whole.
 
+use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use globset::{GlobBuilder, GlobMatcher};
 
 use super::constants::{
-    CURRENT, ESCAPES_ROOT, FILE, INSTALLED, NESTED, NESTED_HOOKS, NO_DIRECTORY, NO_MANIFEST,
+    CURRENT, ESCAPES_ROOT, FILE, INSTALLED, NESTED_HOOKS, NESTED_PIN, NO_DIRECTORY, NO_MANIFEST,
     OUTSIDE_ROOT, SPACE, UNDECLARED,
 };
 use super::schemas::{manifest, written};
@@ -15,7 +16,7 @@ use crate::outbound::manifest::types::{HookTable, Products};
 use asymptote_values::domain::inputs::constants::SEPARATOR;
 use asymptote_values::domain::manifest::service::{member_validity, pinned};
 use asymptote_values::domain::manifest::types::{
-    Group, Manifest, Member, MemberValidity, Pin, ProductRoot, Satisfaction, Version,
+    Group, Manifest, Member, MemberValidity, Pin, ProductPath, ProductRoot, Satisfaction, Version,
 };
 
 /// The TOML manifest adapter.
@@ -94,14 +95,19 @@ fn expand_glob(
     Ok(next)
 }
 
+/// Canonicalizes `path`, turning OS errors into `ManifestError::Unreadable`.
+fn canonicalize_path(path: &Path) -> Result<PathBuf, ManifestError> {
+    dunce::canonicalize(path).map_err(|error| ManifestError::Unreadable {
+        path: path.display().to_string(),
+        reason: error.to_string(),
+    })
+}
+
 /// The directories `member`, relative to `root`, names: each segment without a glob character is joined as it is,
 /// and each with one lists the directories at that depth that match it, rejecting any traversal or symlink escape.
 pub(super) fn expand(root: &Path, member: &Member) -> Result<Vec<PathBuf>, ManifestError> {
     validate_member(member)?;
-    let canonical_root = dunce::canonicalize(root).map_err(|error| ManifestError::Unreadable {
-        path: root.display().to_string(),
-        reason: error.to_string(),
-    })?;
+    let canonical_root = canonicalize_path(root)?;
     let mut found = vec![root.to_path_buf()];
     for segment in member
         .0
@@ -133,6 +139,102 @@ pub(super) fn expand(root: &Path, member: &Member) -> Result<Vec<PathBuf>, Manif
     Ok(found)
 }
 
+/// The path of `directory` relative to `base`, joined by `/` on every platform.
+fn relative_label(base: &Path, directory: &Path) -> ProductPath {
+    let mut label = String::new();
+    let stripped = match directory.strip_prefix(base) {
+        Ok(relative) => relative,
+        Err(_) => directory,
+    };
+    for part in stripped.components() {
+        if !label.is_empty() {
+            label.push(SEPARATOR);
+        }
+        label.push_str(&part.as_os_str().to_string_lossy());
+    }
+    ProductPath(label.into())
+}
+
+/// Names `member` relative to `base`, prefixing `current`'s path when declared in a nested manifest.
+fn member_label(base: &Path, current: &Path, member: &Member) -> Member {
+    let prefix = relative_label(base, current);
+    if prefix.0.is_empty() {
+        member.clone()
+    } else {
+        Member(format!("{}{SEPARATOR}{}", prefix.0, member.0).into())
+    }
+}
+
+/// Expands `pattern` beneath `current`, qualifying member errors relative to `base`.
+fn expand_at(base: &Path, current: &Path, pattern: &Member) -> Result<Vec<PathBuf>, ManifestError> {
+    let directories = expand(current, pattern).map_err(|error| {
+        if let ManifestError::Member { reason, .. } = error {
+            ManifestError::Member {
+                member: member_label(base, current, pattern).0.to_string(),
+                reason,
+            }
+        } else {
+            error
+        }
+    })?;
+    if directories.is_empty() {
+        return Err(ManifestError::Member {
+            member: member_label(base, current, pattern).0.to_string(),
+            reason: NO_DIRECTORY.to_owned(),
+        });
+    }
+    Ok(directories)
+}
+
+/// Expands all `patterns` declared in `current` into sorted directories beneath `base`.
+fn expand_level(
+    base: &Path,
+    current: &Path,
+    patterns: &[Member],
+) -> Result<BTreeSet<PathBuf>, ManifestError> {
+    let mut directories = BTreeSet::new();
+    for pattern in patterns {
+        directories.extend(expand_at(base, current, pattern)?);
+    }
+    Ok(directories)
+}
+
+/// Refuses topmost-only manifest settings (`[hooks]` and `asymptote` version pin) inside a nested member.
+fn reject_nested_root_keys(label: &ProductPath, read: &Manifest) -> Result<(), ManifestError> {
+    if !read.hooks.is_empty() {
+        return Err(ManifestError::Member {
+            member: label.0.to_string(),
+            reason: NESTED_HOOKS.to_owned(),
+        });
+    }
+    if matches!(read.asymptote, Pin::Pinned(_)) {
+        return Err(ManifestError::Member {
+            member: label.0.to_string(),
+            reason: NESTED_PIN.to_owned(),
+        });
+    }
+    Ok(())
+}
+
+/// Reads and validates one discovered workspace member directory beneath `base`.
+fn read_member(
+    adapter: &ManifestTomlAdapter,
+    base: &Path,
+    directory: &Path,
+) -> Result<Manifest, ManifestError> {
+    let label = relative_label(base, directory);
+    if !directory.join(FILE).is_file() {
+        return Err(ManifestError::Member {
+            member: label.0.to_string(),
+            reason: NO_MANIFEST.to_owned(),
+        });
+    }
+    let member = ProductRoot(directory.display().to_string().into());
+    let read = adapter.read(&member)?;
+    reject_nested_root_keys(&label, &read)?;
+    Ok(read)
+}
+
 impl ManifestPort for ManifestTomlAdapter {
     fn find(&self, start: &ProductRoot) -> Result<ProductRoot, ManifestError> {
         let found = Path::new(&*start.0)
@@ -160,6 +262,12 @@ impl ManifestPort for ManifestTomlAdapter {
                 installed: INSTALLED.to_owned(),
             });
         }
+        let canonical_found = canonicalize_path(Path::new(&*found.0))?;
+        let canonical_top = canonicalize_path(Path::new(&*top.0))?;
+        if canonical_found != canonical_top {
+            let read = self.read(&found)?;
+            reject_nested_root_keys(&relative_label(&canonical_top, &canonical_found), &read)?;
+        }
         Ok(found)
     }
 
@@ -186,62 +294,29 @@ impl ManifestPort for ManifestTomlAdapter {
         if manifest.members.is_empty() {
             return Ok(Products::default());
         }
-        if base
-            .ancestors()
-            .skip(1)
-            .any(|directory| directory.join(FILE).is_file())
-        {
-            return Err(ManifestError::NotRoot {
-                path: format!("{}{SEPARATOR}{FILE}", base.display()),
-            });
-        }
-        let mut members = std::collections::BTreeSet::new();
-        for member in &manifest.members {
-            let directories = expand(base, member)?;
-            if directories.is_empty() {
-                return Err(ManifestError::Member {
-                    member: member.0.to_string(),
-                    reason: NO_DIRECTORY.to_owned(),
-                });
-            }
-            members.extend(directories);
-        }
-        let mut roots = Vec::with_capacity(members.len());
-        for directory in members {
-            // Joined by `/` on every platform: it names the member in a message as the manifest wrote it.
-            let mut label = String::new();
-            for part in directory
-                .strip_prefix(base)
-                .unwrap_or(&directory)
-                .components()
-            {
-                if !label.is_empty() {
-                    label.push(SEPARATOR);
+        let canonical_base = canonicalize_path(base)?;
+        let mut visited = BTreeSet::from([canonical_base]);
+        let mut discovered = BTreeSet::new();
+        let mut pending = VecDeque::from([(base.to_path_buf(), manifest.members)]);
+        while let Some((current, patterns)) = pending.pop_front() {
+            for directory in expand_level(base, &current, &patterns)? {
+                let canonical = canonicalize_path(&directory)?;
+                if !visited.insert(canonical) {
+                    continue;
                 }
-                label.push_str(&part.as_os_str().to_string_lossy());
+                let read = read_member(self, base, &directory)?;
+                if !read.tools.is_empty() || read.members.is_empty() {
+                    let _: bool = discovered.insert(directory.clone());
+                }
+                if !read.members.is_empty() {
+                    pending.push_back((directory, read.members));
+                }
             }
-            let member = ProductRoot(directory.display().to_string().into());
-            if !directory.join(FILE).is_file() {
-                return Err(ManifestError::Member {
-                    member: label,
-                    reason: NO_MANIFEST.to_owned(),
-                });
-            }
-            let read = self.read(&member)?;
-            if !read.members.is_empty() {
-                return Err(ManifestError::Member {
-                    member: label,
-                    reason: NESTED.to_owned(),
-                });
-            }
-            if !read.hooks.is_empty() {
-                return Err(ManifestError::Member {
-                    member: label,
-                    reason: NESTED_HOOKS.to_owned(),
-                });
-            }
-            roots.push(member);
         }
+        let roots = discovered
+            .into_iter()
+            .map(|directory| ProductRoot(directory.display().to_string().into()))
+            .collect();
         Ok(Products(roots))
     }
 

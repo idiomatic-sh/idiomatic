@@ -72,11 +72,10 @@ fn a_member_that_cannot_be_one_refuses_with_what_a_member_is() {
         member: "crates/c".to_owned(),
         reason: "it has no asymptote.toml".to_owned(),
     });
-    assert!(matches!(error.next(), Next::Fix(said) if said.contains("of their own")));
-    let nested = CheckError::Manifest(ManifestError::NotRoot {
-        path: "/p/inner/asymptote.toml".to_owned(),
-    });
-    assert!(matches!(nested.next(), Next::Fix(said) if said.contains("only the workspace root")));
+    assert!(matches!(
+        error.next(),
+        Next::Fix(said) if said.contains("of their own") && said.contains("[hooks]") && !said.contains("with no `members`")
+    ));
 }
 
 /// A repository that needs another asymptote says how to install it.

@@ -89,13 +89,13 @@ pre-commit = ["lint"]
 
 ### Workspaces
 
-The root `asymptote.toml` names its members, and each member has its own `asymptote.toml` and lock:
+An `asymptote.toml` may name its `members` (and members may themselves declare nested `members`), and each member has its own `asymptote.toml` and lock:
 
 ```toml
-members = ["crates/*"]
+members = ["projects/*"]
 ```
 
-`members` and `[hooks]` are read only at the root. `asymptote check` at the root runs the root's tools and every member's.
+`asymptote check` runs the current manifest's tools and recursively every nested member's in sorted path order; inside a leaf member it runs that member alone. `[hooks]` and `asymptote` version pins are allowed only in the topmost `asymptote.toml` and are refused in nested members.
 
 ### Run
 
