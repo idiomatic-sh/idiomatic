@@ -1655,7 +1655,7 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
     assert by_id["check-e2e-gate"]["run"] == [
         "bash",
         "-c",
-        'set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; cargo test --profile dev-release --features jemalloc --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --all-targets --offline --target-dir "${CARGO_TARGET_DIR:-../../target}"',
+        'set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; cargo test --features jemalloc --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --all-targets --offline --target-dir "${CARGO_TARGET_DIR:-../../target}"',
     ]
     assert "target" not in by_id["check-e2e-gate"]
     assert {"pr", "pr-perf", "pr-perf-main", "check"} <= set(by_id["check-e2e-gate"]["groups"])
