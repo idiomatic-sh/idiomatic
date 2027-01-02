@@ -387,16 +387,20 @@ fn symlink_escape(_base: &std::path::Path) -> Result<Value, Failure> {
     })
 }
 
-/// Creates a self-cycle symlink (`self-link -> .`) and a duplicate member symlink (`crates/alpha-link -> alpha`) on Unix.
+/// Creates a self-cycle symlink (`self-link -> .`) and a duplicate member symlink (`crates/alpha-link -> alpha`) on Unix,
+/// returning the `members` array for `projects/demo`.
 #[cfg(unix)]
-fn add_cycle_links(demo: &std::path::Path) {
+fn add_cycle_links(demo: &std::path::Path) -> &'static str {
     std::os::unix::fs::symlink(".", demo.join("self-link")).expect("a self link");
     std::os::unix::fs::symlink("alpha", demo.join("crates/alpha-link")).expect("a duplicate link");
+    "[\".\", \"self*\", \"crates/*\"]"
 }
 
 /// Non-Unix targets do not create unprivileged symlinks; `.` self-inclusion still tests cycle safety.
 #[cfg(not(unix))]
-fn add_cycle_links(_demo: &std::path::Path) {}
+fn add_cycle_links(_demo: &std::path::Path) -> &'static str {
+    "[\".\", \"crates/*\"]"
+}
 
 /// Each member's directory beneath `base`, read component by component so separators stay platform-neutral.
 fn relative_parts(base: &std::path::Path, found: &[ProductRoot]) -> Vec<Vec<String>> {
@@ -460,13 +464,9 @@ fn nested_workspace(question: Question, base: &std::path::Path) -> Result<Value,
         }
         Question::NestedSelfCycleDeduplicated => {
             product(base, ".", &manifest("[\".\", \"projects/*\"]"));
-            product(
-                base,
-                "projects/demo",
-                &manifest("[\".\", \"self*\", \"crates/*\"]"),
-            );
             product(base, "projects/demo/crates/alpha", TOOL);
-            add_cycle_links(&base.join("projects/demo"));
+            let demo_members = add_cycle_links(&base.join("projects/demo"));
+            product(base, "projects/demo", &manifest(demo_members));
             let found = relative_parts(base, &ManifestTomlAdapter.members(&root(base))?.0);
             Ok(found
                 == [
