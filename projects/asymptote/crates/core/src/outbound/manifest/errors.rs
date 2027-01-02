@@ -41,12 +41,6 @@ pub enum ManifestError {
         /// What is wrong.
         reason: String,
     },
-    /// `members` is declared where a workspace cannot be.
-    #[error("`{path}` declares `members`, but an asymptote.toml above it is the workspace root")]
-    NotRoot {
-        /// The file.
-        path: String,
-    },
     /// A `[hooks]` entry cannot be run.
     #[error("hook `{hook}`: {reason}")]
     Hook {

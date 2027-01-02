@@ -74,7 +74,7 @@ fn manifest(error: &ManifestError) -> Next {
                 .to_owned(),
         ),
         ManifestError::Member { .. } => Next::Fix(
-            "make each `members` glob of the root `asymptote.toml` match directories that each hold an `asymptote.toml` of their own, with no `members`"
+            "make each `members` glob match directories inside the workspace that each hold an `asymptote.toml` of their own, with no `[hooks]` table"
                 .to_owned(),
         ),
         ManifestError::Hook { .. } => Next::Fix(
@@ -87,10 +87,6 @@ fn manifest(error: &ManifestError) -> Next {
         ManifestError::Pinned { needed, .. } => Next::Fix(format!(
             "install asymptote {needed}: run `uv run --script tools/install.py`, which installs every tool at the version the repository declares",
         )),
-        ManifestError::NotRoot { .. } => Next::Fix(
-            "remove `members` from this `asymptote.toml`: only the workspace root, the topmost one, names members"
-                .to_owned(),
-        ),
     }
 }
 

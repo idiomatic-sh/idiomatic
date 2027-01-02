@@ -23,7 +23,7 @@ pub(super) struct ManifestSchema {
     /// Maximum number of tools to run concurrently; omitted runs serially.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     jobs: Option<u32>,
-    /// The globs of its members, when it is a workspace root.
+    /// The globs of its members, when it is a workspace.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     members: Vec<String>,
     /// The hooks it maps to groups, when it is the workspace root.

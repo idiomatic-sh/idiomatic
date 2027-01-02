@@ -20,14 +20,14 @@ pub trait ManifestPort: std::fmt::Debug + Send + Sync {
     /// `Unreadable` when it cannot be read, `Shape` when it is not the shape asymptote reads.
     fn read(&self, root: &ProductRoot) -> Result<Manifest, ManifestError>;
 
-    /// The member products the workspace rooted at `root` names, sorted by path: each directory its `members` globs
-    /// match, each holding an `asymptote.toml` of its own that declares no `members`.
+    /// The member products the workspace rooted at `root` reaches recursively, sorted by path: each directory its
+    /// `members` globs (and any nested member's `members` globs) match, each holding an `asymptote.toml` of its own
+    /// with no `[hooks]` table, deduplicated by canonical path.
     ///
     /// # Errors
     ///
-    /// `Member` when a glob matches no directory, a path does not exist, a directory has no `asymptote.toml`, or a
-    /// member declares `members`; `NotRoot` when an `asymptote.toml` above `root` is the workspace root;
-    /// `Unreadable` or `Shape` when a member's file cannot be read.
+    /// `Member` when a glob matches no directory, a path does not exist, a directory escapes its root or has no
+    /// `asymptote.toml`, or a member declares `[hooks]`; `Unreadable` or `Shape` when a member's file cannot be read.
     fn members(&self, root: &ProductRoot) -> Result<Products, ManifestError>;
 
     /// The workspace root `start` belongs to: the topmost directory at or above its product that holds an

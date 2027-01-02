@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.9](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-asymptote-v0.2.8...idiomatic-sh-asymptote-v0.2.9) - 2027-01-02
+
+### Features
+
+- *(asymptote)* support recursive/nested workspace `members` across arbitrary directory depths with deterministic sorted traversal, canonical-path cycle/duplicate deduplication, and topmost-only `[hooks]` enforcement
+
 ## [0.2.8](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-asymptote-v0.2.7...idiomatic-sh-asymptote-v0.2.8) - 2026-12-20
 
 ### Bug Fixes

@@ -58,7 +58,7 @@ version or a launcher in the line is the installer's business, not the configura
 
 ### Hooks and `asymptote init`
 
-The root `asymptote.toml` (only the topmost one, like `members`) may map git hooks to the groups they run:
+The root `asymptote.toml` (only the topmost one) may map git hooks to the groups they run:
 
 ```toml
 [hooks]
@@ -153,22 +153,25 @@ no longer reports them (scoped to the named tool(s) when `--tool` is given).
 
 ### Workspaces
 
-A root `asymptote.toml` may carry `members`, globs of directories that each hold an `asymptote.toml`, beside its own
-tools (it may carry only `members`):
+An `asymptote.toml` may carry `members`, globs of directories that each hold an `asymptote.toml`, beside its own
+tools (it may carry only `members`). A member `asymptote.toml` may itself declare nested `members`:
 
 ```toml
-members = ["crates/*"]
+members = ["projects/*"]
 ```
 
-`asymptote check` at the root runs the root's own tools, then each member's, each member against its own lock and
-report, with `--groups`, `--tool`, `--plan`, and `--fix` applied to all of them. Every line is prefixed with the product's path (`.` for the
-root), and the run ends as the worst of them: 2 when a tool failed, then 1 for something new or resolved, then 0.
-Run inside a member (the nearest
-`asymptote.toml` is the member's), `check` runs that member alone, and so do `up` and `down`, which never reach the
-workspace. At the root, `up` and `down` reach the products `check` reaches there, the root's own tools when it has any
-and then each member, each against its own lock and last check, every line prefixed with the product's path; `up`'s
+`asymptote check` runs the current manifest's own tools, then recursively each nested member's in deterministic sorted
+path order (deduplicated by canonical path), each member against its own lock and report, with `--groups`, `--tool`,
+`--plan`, `--diff`, and `--fix` applied to all of them. Every line is prefixed with the product's path relative to the
+invoked manifest (`.` for the invoked manifest itself), and the run ends as the worst of them: 2 when a tool failed,
+then 1 for something new or resolved, then 0. Run inside an intermediate workspace (for example
+`asymptote check --root projects/ryo`), `check` runs that workspace and its nested members only, never sibling products
+or ancestors; inside a leaf member, `check` runs that member alone, and so do `up` and `down`. At any workspace
+manifest, `up` and `down` reach the products `check` reaches there, the manifest's own tools when it has any and then
+each nested member, each against its own lock and last check, every line prefixed with the product's path; `up`'s
 selectors apply within each product. A glob that matches no directory, a path that does not exist, a directory with no
-`asymptote.toml`, and a member that declares `members` are errors naming the member; `members` is allowed only in the topmost `asymptote.toml`.
+`asymptote.toml`, or a member that declares `[hooks]` are errors naming the member; `[hooks]` is allowed only in the
+topmost `asymptote.toml`.
 
 The topmost `asymptote.toml` may pin the asymptote the repository needs. A full version is that version exactly;
 `^0.1` (or `0.1`) is Cargo's caret requirement, met by any 0.1.x, compared as numbers:

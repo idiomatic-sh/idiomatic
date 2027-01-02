@@ -31,10 +31,18 @@ enum Question {
     MemberMissing,
     /// A glob that matches nothing.
     MemberGlobEmpty,
-    /// A member that declares `members`.
-    MemberDeclaresMembers,
-    /// A workspace beneath another.
-    MembersBelowARoot,
+    /// A 3-level workspace hierarchy (`root` -> `projects/*` -> `crates/*`), including a pure aggregator.
+    NestedMembers,
+    /// A nested member reachable through multiple globs is deduplicated.
+    NestedDuplicateDeduplicated,
+    /// Self-inclusion and symlink cycles deduplicate safely without looping.
+    NestedSelfCycleDeduplicated,
+    /// Topmost hooks are read from a 3-level leaf and validate groups declared only in that leaf.
+    NestedHooksFromDeepMember,
+    /// A deeply nested member that declares `[hooks]` is refused by full relative path.
+    NestedMemberDeclaresHooks,
+    /// A nested member glob matching a directory without a manifest is refused by full relative path.
+    NestedMemberWithoutManifest,
     /// The root's `[hooks]`, asked for from a member beneath it.
     HooksFromMember,
     /// No `[hooks]` table: the default.
@@ -167,22 +175,43 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Refusal(|error| refused_member(error, "none/*", "no directory")),
     },
     Case {
-        name: CaseName("a_member_that_declares_members_is_refused_by_name"),
-        word: Word::Refuses,
-        input: || Question::MemberDeclaresMembers,
-        expect: Expect::Refusal(|error| refused_member(error, "crates/a", "declares `members`")),
+        name: CaseName("nested_members_are_expanded_recursively_in_sorted_order_at_each_level"),
+        word: Word::Succeeds,
+        input: || Question::NestedMembers,
+        expect: Expect::Value(true),
     },
     Case {
-        name: CaseName("members_below_another_root_are_refused"),
+        name: CaseName("a_nested_member_reachable_by_multiple_paths_is_deduplicated"),
+        word: Word::Succeeds,
+        input: || Question::NestedDuplicateDeduplicated,
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("self_inclusion_and_cycles_in_members_deduplicate_without_looping"),
+        word: Word::Succeeds,
+        input: || Question::NestedSelfCycleDeduplicated,
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("topmost_hooks_are_found_from_a_deeply_nested_member"),
+        word: Word::Succeeds,
+        input: || Question::NestedHooksFromDeepMember,
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("a_deeply_nested_member_that_declares_hooks_is_refused_by_path"),
         word: Word::Refuses,
-        input: || Question::MembersBelowARoot,
+        input: || Question::NestedMemberDeclaresHooks,
         expect: Expect::Refusal(|error| {
-            if matches!(error, ManifestError::NotRoot { path } if path.ends_with("inner/asymptote.toml"))
-            {
-                crate::cases::Selection::Matches
-            } else {
-                crate::cases::Selection::Differs
-            }
+            refused_member(error, "projects/demo/crates/alpha", "declares `hooks`")
+        }),
+    },
+    Case {
+        name: CaseName("a_nested_member_without_a_manifest_is_refused_by_path"),
+        word: Word::Refuses,
+        input: || Question::NestedMemberWithoutManifest,
+        expect: Expect::Refusal(|error| {
+            refused_member(error, "projects/demo/crates/ghost", "has no asymptote.toml")
         }),
     },
     Case {
@@ -328,6 +357,155 @@ fn symlink_escape(_base: &std::path::Path) -> Result<Value, Failure> {
     })
 }
 
+/// Creates a self-cycle symlink (`self-link -> .`) and a duplicate member symlink (`crates/alpha-link -> alpha`) on Unix.
+#[cfg(unix)]
+fn add_cycle_links(demo: &std::path::Path) {
+    std::os::unix::fs::symlink(".", demo.join("self-link")).expect("a self link");
+    std::os::unix::fs::symlink("alpha", demo.join("crates/alpha-link")).expect("a duplicate link");
+}
+
+/// Non-Unix targets do not create unprivileged symlinks; `.` self-inclusion still tests cycle safety.
+#[cfg(not(unix))]
+fn add_cycle_links(_demo: &std::path::Path) {}
+
+/// Each member's directory beneath `base`, read component by component so separators stay platform-neutral.
+fn relative_parts(base: &std::path::Path, found: &[ProductRoot]) -> Vec<Vec<String>> {
+    found
+        .iter()
+        .map(|member| {
+            std::path::Path::new(&*member.0)
+                .strip_prefix(base)
+                .expect("a member beneath the root")
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                .collect()
+        })
+        .collect()
+}
+
+/// Evaluates the recursive/nested workspace questions over a temporary root at `base`.
+fn nested_workspace(question: Question, base: &std::path::Path) -> Result<Value, Failure> {
+    let manifest = |members: &str| format!("members = {members}\n{TOOL}");
+    match question {
+        Question::NestedMembers => {
+            product(base, ".", &manifest("[\"projects/*\"]"));
+            product(base, "projects/demo", &manifest("[\"crates/*\"]"));
+            product(base, "projects/demo/crates/beta", TOOL);
+            product(base, "projects/demo/crates/alpha", TOOL);
+            product(base, "projects/group", "members = [\"crates/*\"]\n");
+            product(base, "projects/group/crates/gamma", TOOL);
+            product(base, "projects/other", TOOL);
+            let from_root = relative_parts(base, &ManifestTomlAdapter.members(&root(base))?.0);
+            let demo = base.join("projects/demo");
+            let from_demo = relative_parts(&demo, &ManifestTomlAdapter.members(&root(&demo))?.0);
+            let alpha = demo.join("crates/alpha");
+            let from_alpha = ManifestTomlAdapter.members(&root(&alpha))?.0;
+            Ok(from_root
+                == [
+                    vec!["projects", "demo"],
+                    vec!["projects", "demo", "crates", "alpha"],
+                    vec!["projects", "demo", "crates", "beta"],
+                    vec!["projects", "group", "crates", "gamma"],
+                    vec!["projects", "other"],
+                ]
+                && from_demo == [vec!["crates", "alpha"], vec!["crates", "beta"]]
+                && from_alpha.is_empty())
+        }
+        Question::NestedDuplicateDeduplicated => {
+            product(
+                base,
+                ".",
+                &manifest("[\"projects/*\", \"projects/demo/crates/alpha\"]"),
+            );
+            product(base, "projects/demo", &manifest("[\"crates/*\"]"));
+            product(base, "projects/demo/crates/alpha", TOOL);
+            product(base, "projects/demo/crates/beta", TOOL);
+            let found = relative_parts(base, &ManifestTomlAdapter.members(&root(base))?.0);
+            Ok(found
+                == [
+                    vec!["projects", "demo"],
+                    vec!["projects", "demo", "crates", "alpha"],
+                    vec!["projects", "demo", "crates", "beta"],
+                ])
+        }
+        Question::NestedSelfCycleDeduplicated => {
+            product(base, ".", &manifest("[\".\", \"projects/*\"]"));
+            product(
+                base,
+                "projects/demo",
+                &manifest("[\".\", \"self*\", \"crates/*\"]"),
+            );
+            product(base, "projects/demo/crates/alpha", TOOL);
+            add_cycle_links(&base.join("projects/demo"));
+            let found = relative_parts(base, &ManifestTomlAdapter.members(&root(base))?.0);
+            Ok(found
+                == [
+                    vec!["projects", "demo"],
+                    vec!["projects", "demo", "crates", "alpha"],
+                ])
+        }
+        Question::NestedHooksFromDeepMember => {
+            product(
+                base,
+                ".",
+                &format!(
+                    "members = [\"projects/*\"]\n[hooks]\npre-commit = [\"alpha-only\"]\n{TOOL}"
+                ),
+            );
+            product(base, "projects/demo", &manifest("[\"crates/*\"]"));
+            product(
+                base,
+                "projects/demo/crates/alpha",
+                "[[tools]]\nid = \"a\"\nrun = [\"a\"]\ngroups = [\"alpha-only\"]\n",
+            );
+            let alpha = root(&base.join("projects/demo/crates/alpha"));
+            let top = ManifestTomlAdapter.topmost(&alpha)?;
+            let hooks = ManifestTomlAdapter.hooks(&alpha)?.0;
+            Ok(top == root(base) && hooks.len() == 1 && &*hooks[0].name.0 == "pre-commit")
+        }
+        Question::NestedMemberDeclaresHooks => {
+            product(base, ".", &manifest("[\"projects/*\"]"));
+            product(base, "projects/demo", &manifest("[\"crates/*\"]"));
+            product(
+                base,
+                "projects/demo/crates/alpha",
+                &format!("[hooks]\npre-commit = [\"lint\"]\n{TOOL}"),
+            );
+            ManifestTomlAdapter.members(&root(base)).map(|_| true)
+        }
+        Question::NestedMemberWithoutManifest => {
+            product(base, ".", &manifest("[\"projects/*\"]"));
+            product(base, "projects/demo", &manifest("[\"crates/*\"]"));
+            product(base, "projects/demo/crates/alpha", TOOL);
+            std::fs::create_dir_all(base.join("projects/demo/crates/ghost")).expect("a directory");
+            ManifestTomlAdapter.members(&root(base)).map(|_| true)
+        }
+        Question::Contract
+        | Question::Nowhere
+        | Question::Shape
+        | Question::Unreadable
+        | Question::Members
+        | Question::MemberWithoutManifest
+        | Question::MemberMissing
+        | Question::MemberGlobEmpty
+        | Question::HooksFromMember
+        | Question::HooksDefault
+        | Question::HooksUndeclared
+        | Question::MemberDeclaresHooks
+        | Question::Topmost
+        | Question::WriteNew
+        | Question::WriteExists
+        | Question::PinnedHere
+        | Question::PinnedElsewhere
+        | Question::PinnedCaret
+        | Question::MemberEscape
+        | Question::MemberAbsolute
+        | Question::MemberNestedParent
+        | Question::MemberBackslash
+        | Question::MemberSymlinkEscape => Ok(false),
+    }
+}
+
 fn workspace(question: Question, base: &std::path::Path) -> Result<Value, Failure> {
     let manifest = |members: &str| format!("members = {members}\n{TOOL}");
     let root = |text: &str| product(base, ".", text);
@@ -339,18 +517,7 @@ fn workspace(question: Question, base: &std::path::Path) -> Result<Value, Failur
             }
             product(base, "crates/not-a-file", TOOL);
             let found = ManifestTomlAdapter.members(&self::root(base))?.0;
-            // Each member's directory beneath the root, read component by component: the platform's separator is its own.
-            let shown: Vec<Vec<String>> = found
-                .iter()
-                .map(|member| {
-                    std::path::Path::new(&*member.0)
-                        .strip_prefix(base)
-                        .expect("a member beneath the root")
-                        .components()
-                        .map(|part| part.as_os_str().to_string_lossy().into_owned())
-                        .collect()
-                })
-                .collect();
+            let shown = relative_parts(base, &found);
             Ok(shown
                 == [
                     ["crates", "a"],
@@ -373,18 +540,12 @@ fn workspace(question: Question, base: &std::path::Path) -> Result<Value, Failur
             root(&manifest("[\"none/*\"]"));
             ManifestTomlAdapter.members(&self::root(base)).map(|_| true)
         }
-        Question::MemberDeclaresMembers => {
-            root(&manifest("[\"crates/*\"]"));
-            product(base, "crates/a", &manifest("[\"x\"]"));
-            ManifestTomlAdapter.members(&self::root(base)).map(|_| true)
-        }
-        Question::MembersBelowARoot => {
-            root(TOOL);
-            product(base, "inner", &manifest("[\"x\"]"));
-            ManifestTomlAdapter
-                .members(&self::root(&base.join("inner")))
-                .map(|_| true)
-        }
+        Question::NestedMembers
+        | Question::NestedDuplicateDeduplicated
+        | Question::NestedSelfCycleDeduplicated
+        | Question::NestedHooksFromDeepMember
+        | Question::NestedMemberDeclaresHooks
+        | Question::NestedMemberWithoutManifest => nested_workspace(question, base),
         Question::HooksFromMember => {
             root(&format!(
                 "members = [\"crates/*\"]\n{TOOL}\n[hooks]\npre-push = [\"lint\"]\n"
@@ -469,8 +630,12 @@ fn subject(question: Input) -> Result<Value, Failure> {
         | Question::MemberWithoutManifest
         | Question::MemberMissing
         | Question::MemberGlobEmpty
-        | Question::MemberDeclaresMembers
-        | Question::MembersBelowARoot
+        | Question::NestedMembers
+        | Question::NestedDuplicateDeduplicated
+        | Question::NestedSelfCycleDeduplicated
+        | Question::NestedHooksFromDeepMember
+        | Question::NestedMemberDeclaresHooks
+        | Question::NestedMemberWithoutManifest
         | Question::HooksFromMember
         | Question::HooksDefault
         | Question::HooksUndeclared
@@ -548,7 +713,6 @@ fn subject(question: Input) -> Result<Value, Failure> {
                 | ManifestError::Shape { .. }
                 | ManifestError::Unreadable { .. }
                 | ManifestError::Member { .. }
-                | ManifestError::NotRoot { .. }
                 | ManifestError::Hook { .. }
                 | ManifestError::Unwritable { .. }
                 | ManifestError::Pinned { .. }

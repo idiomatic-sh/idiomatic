@@ -2,6 +2,7 @@
 
 mod diff_lock;
 mod dx_polish;
+mod nested_members;
 mod ratchet;
 mod signals;
 mod staged;
