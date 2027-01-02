@@ -5,16 +5,13 @@ use crate::direct_match::concepts::screen_ir::schema::{
     ChunkSlot, CiLiteralChunk, LiteralChunk, LiteralLane, RegexScreenEntry,
 };
 use crate::direct_match::concepts::vm_ir::schema::{
-    BitWord, ClauseId, DescendBits, KindFlagBits, KindTokCount, SourceBytes, TrieId,
+    BitWord, ClauseId, DescendBits, KindFlagBits, KindTokCount, TrieId,
 };
-use crate::direct_match::schema::{DirectProgram, RuleOrdinal};
+use crate::direct_match::schema::RuleOrdinal;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    FileSemanticSummary, KindMask, SyntaxToken, SyntaxTokenList, TokenSelection,
+    FileSemanticSummary, KindMask, TokenSelection,
 };
-use ryo_language::{ByteSpan, Count, Flag, KindBits};
-
-/// Private element alias matching `LiveChunkList::Precomputed(&[usize])`.
-type PrecheckChunkSlot = usize;
+use ryo_language::{ByteSpan, Flag};
 
 /// Transparent 128-bit ASCII byte bitmask (`0..128`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,21 +118,6 @@ pub(super) struct ByteProfileSnapshot {
     pub(super) max_line_len: LineLen,
 }
 
-/// Transparent index into `precheck_live_chunks`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(transparent)]
-pub(super) struct PrecheckPoolStart(pub(super) u32);
-
-/// Transparent slice length inside `precheck_live_chunks`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(transparent)]
-pub(super) struct PrecheckPoolLen(pub(super) u16);
-
-/// Transparent index into `node_token_dispatch` / `precheck_kind_range` by token kind.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(transparent)]
-pub(super) struct TokenKindIndex(pub(super) usize);
-
 /// Transparent index into a 64-bit word bitset slice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(transparent)]
@@ -208,25 +190,10 @@ pub(super) enum TokenScopeMode {
     AllTokens,
 }
 
-/// Transparent token-kind bucket count for precheck scratch resets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(transparent)]
-pub(super) struct KindBucketCount(pub(super) usize);
-
 /// Transparent count of leading `DescendBits` words to bitwise-OR.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(transparent)]
 pub(super) struct DescendWordCount(pub(super) usize);
-
-/// Transparent exclusive byte-end threshold for owner-kind precheck summaries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[repr(transparent)]
-pub(super) struct MaxEndOffset(pub(super) u32);
-
-/// Transparent 16-word packed owner AST kind mask buffer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(transparent)]
-pub(super) struct OwnerKindWords(pub(super) [u64; 16]);
 
 /// Scan state for a lazy 2-level SIMD Teddy literal chunk or 8-needle sub-chunk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -246,15 +213,6 @@ pub(super) enum ChunkScanState {
     Unscanned,
     /// Chunk has already been scanned against the current file.
     Scanned,
-}
-
-/// Per-clause eligibility state during AST-owned token-root prechecking.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PrecheckState {
-    /// Clause is not scheduled for AST-owned token-root prechecking.
-    Inactive,
-    /// Clause is active in AST-owned token-root prechecking.
-    Active,
 }
 
 /// Cached evaluation verdict for a lazy per-file literal finder or regex screen entry.
@@ -318,6 +276,8 @@ pub struct TokenRootPlan {
     pub owner_kind_mask: KindMask,
     /// Raised when at least one active AST-owned token-root clause permits any owner kind.
     pub all_owners_eligible: Flag,
+    /// Raised when at least one active AST-owned token-root clause checks ancestor kind masks.
+    pub needs_anc_mask: Flag,
     /// Whether any context-free flat token-root clause is active for this file.
     pub has_flat_tokens: Flag,
     /// Lexical token selection required across context-free flat token-root clauses.
@@ -366,10 +326,6 @@ pub struct ActiveScreenView<'a> {
     pub active_token_roots: &'a [ClauseId],
     /// Admitted context-free flat token-root clauses active for this file.
     pub active_flat_token_roots: &'a [ClauseId],
-    /// Sorted byte spans of candidate AST-owned root tokens when exact span pruning is active.
-    pub active_tok_spans: &'a [ByteSpan],
-    /// Whether `active_tok_spans` covers every active AST-owned token-root clause in this file.
-    pub has_exact_tok_spans: Flag,
     /// Sorted byte spans of Phase-1 hits eligible for Phase-2 subtree span pruning.
     pub exclude_hit_spans: &'a [ByteSpan],
     /// Whether Phase-2 exclude walk may skip subtrees disjoint from `exclude_hit_spans`.
@@ -388,58 +344,6 @@ pub struct ActiveScreenView<'a> {
     pub last_semantic_summary: FileSemanticSummary,
     /// Raised when at least one clause remains admitted after post-parse kind and semantic pruning.
     pub has_any_active_clauses: Flag,
-}
-
-/// Flat range inside `ScreenWorkerScratch::precheck_live_chunks` for one token kind bucket.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct PrecheckChunkRange {
-    /// Raised once this token kind's live regex chunks have been computed for the current file.
-    pub(super) scanned: Flag,
-    /// Raised when at least one active precheck clause is indexed in `bucket.exact_line`.
-    pub(super) has_active_line_exact: Flag,
-    /// Inclusive start index inside `precheck_live_chunks`.
-    pub(super) start: PrecheckPoolStart,
-    /// Number of live chunk indices belonging to this token kind.
-    pub(super) len: PrecheckPoolLen,
-}
-
-/// Per-bucket `O(R + T)` precheck summary for clauses indexed solely by owning AST kind.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct OwnerBucketPrecheck {
-    /// Raised once `bucket.owner_kind` has been summarized for this bucket.
-    pub(super) initialized: Flag,
-    /// Raised when at least one active owner-kind clause needs neither line-head nor adjacent-same-kind.
-    pub(super) has_any: Flag,
-    /// Largest `max_end` (`u32::MAX` if unbounded) among active plain owner-kind clauses.
-    pub(super) max_any_end: MaxEndOffset,
-    /// Raised when at least one active owner-kind clause requires line-head (and not adjacent-same-kind).
-    pub(super) has_line_head: Flag,
-    /// Largest `max_end` (`u32::MAX` if unbounded) among active line-head owner-kind clauses.
-    pub(super) max_line_head_end: MaxEndOffset,
-    /// Raised when at least one active owner-kind clause requires adjacent-same-kind (and not line-head).
-    pub(super) has_adj: Flag,
-    /// Largest `max_end` (`u32::MAX` if unbounded) among active adjacent-same-kind owner-kind clauses.
-    pub(super) max_adj_end: MaxEndOffset,
-    /// Raised when at least one active owner-kind clause requires both line-head and adjacent-same-kind.
-    pub(super) has_adj_line_head: Flag,
-    /// Largest `max_end` (`u32::MAX` if unbounded) among active adjacent+line-head owner-kind clauses.
-    pub(super) max_adj_line_head_end: MaxEndOffset,
-    /// Raised once at least one token in this bucket was observed.
-    pub(super) seen_any: Flag,
-    /// Smallest `tok.span.end.0` observed among tokens in this bucket.
-    pub(super) min_any_end: MaxEndOffset,
-    /// Raised once at least one line-head token in this bucket was observed.
-    pub(super) seen_line_head: Flag,
-    /// Smallest `tok.span.end.0` observed among line-head tokens in this bucket.
-    pub(super) min_line_head_end: MaxEndOffset,
-    /// Raised once at least one adjacent-same-kind token in this bucket was observed.
-    pub(super) seen_adj: Flag,
-    /// Smallest `tok.span.end.0` observed among adjacent-same-kind tokens in this bucket.
-    pub(super) min_adj_end: MaxEndOffset,
-    /// Raised once at least one adjacent-same-kind line-head token in this bucket was observed.
-    pub(super) seen_adj_line_head: Flag,
-    /// Smallest `tok.span.end.0` observed among adjacent-same-kind line-head tokens in this bucket.
-    pub(super) min_adj_line_head_end: MaxEndOffset,
 }
 
 /// Borrowed slices of `LiteralScreen::Automaton` for lazy per-group evaluation.
@@ -497,40 +401,13 @@ pub(super) struct BulkTokenScreenCtx {
     pub(super) adjacent_tokens: KindMask,
 }
 
-/// Optional previous token kind tracked across `file_tokens(TokenSelection::All)` for adjacency filtering.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PrevTokenKind {
-    /// No preceding token has been observed yet.
-    None,
-    /// Preceding token had this kind.
-    Kind(KindBits),
-}
-
-/// One streamed file token annotated with whether it is immediately preceded by a same-kind token.
+/// Outcome of matching one token-root clause's required token kinds against a file's masks.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct ObservedToken {
-    /// Streamed token metadata.
-    pub(super) tok: SyntaxToken,
-    /// Raised when `tok` is immediately preceded by a same-kind token (or significant token).
-    pub(super) adjacent_same_kind: Flag,
-}
-
-/// Whether a prechecked file token matched at least one candidate AST-owned token-root clause.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum TokenHitState {
-    /// No candidate clause has matched this token yet.
-    Unmatched,
-    /// At least one candidate clause matched this token.
-    Matched,
-}
-
-/// Pre-scanned byte classification flags for fused `RegexSet` chunks during precheck.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct PrecheckSliceClasses {
-    /// Raised when the slice contains at least one ASCII non-whitespace byte.
-    pub(super) has_ascii_non_ws: Flag,
-    /// Raised when the slice contains an ASCII or UTF-8 digit lead byte.
-    pub(super) has_digit: Flag,
+pub(super) enum TokenRootKindMatch {
+    /// None of the clause's required token kinds appear in the file.
+    Absent,
+    /// At least one required token kind appears (or the clause matches any token kind).
+    Matched(KindMask),
 }
 
 /// Borrowed per-file table preparation context pairing worker scratch with one syntax tree.
@@ -541,92 +418,12 @@ pub(super) struct TablePrepareCtx<'a, T> {
     pub(super) tree: &'a T,
 }
 
-/// Borrowed per-token precheck context keeping `PrecheckDispatchState::dispatch_bucket` compact.
-pub(super) struct PrecheckTokenCtx<'a> {
-    /// Streamed token and adjacency metadata currently under precheck.
-    pub(super) observed: ObservedToken,
-    /// Raw bytes of `observed.tok`.
-    pub(super) tbytes: SourceBytes<'a>,
-    /// Full file source bytes.
-    pub(super) source: SourceBytes<'a>,
-    /// Compiled pack program.
-    pub(super) program: &'a DirectProgram,
-}
-
-/// Mutable split-borrowed precheck tables and hit status for one token bucket dispatch (zero clone).
-pub(super) struct PrecheckDispatchState<'a> {
-    /// Per-clause eligibility state for active AST-owned token roots.
-    pub(super) clause_precheck: &'a [PrecheckState],
-    /// Per-clause survival flags updated when a candidate token matches.
-    pub(super) clause_survived: &'a mut [Flag],
-    /// Whether the token matched at least one candidate clause so far.
-    pub(super) tok_matched: TokenHitState,
-}
-
-/// Mutable accumulator tracking AST-owned and flat token-root plan state during screening.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct PlanState {
-    /// Raised when at least one AST-owned token-root clause is active.
-    pub(super) check_tokens: Flag,
-    /// Kind mask required by AST-owned token-root clauses.
-    pub(super) tok_mask: KindMask,
-    /// Raised when any AST-owned token-root clause requires `TokenSelection::All`.
-    pub(super) tok_whole: Flag,
-    /// Union of owner AST kinds (packed as 16 words) required by active AST-owned token-root clauses.
-    pub(super) owner_kind_words: OwnerKindWords,
-    /// Raised when at least one active AST-owned token-root clause allows any owner kind.
-    pub(super) all_owners_eligible: Flag,
-    /// Raised when at least one flat token-root clause is active.
-    pub(super) has_flat: Flag,
-    /// Kind mask required by flat token-root clauses.
-    pub(super) flat_mask: KindMask,
-    /// Raised when any flat token-root clause requires `TokenSelection::All`.
-    pub(super) flat_whole: Flag,
-    /// Kind mask of tokens to precheck from the file token stream.
-    pub(super) precheck_mask: KindMask,
-    /// Subset of `precheck_mask` having at least one active clause WITHOUT `require_adjacent_same_kind`.
-    pub(super) non_adj_precheck_mask: KindMask,
-    /// Subset of `precheck_mask` having at least one active `AdjacentSameKind::Prior` clause.
-    pub(super) prior_adj_mask: KindMask,
-    /// Raised when at least one active clause requires `AdjacentSameKind::Prior`.
-    pub(super) any_prior_adj: Flag,
-    /// Raised when at least one active clause requires `AdjacentSameKind::Prev`.
-    pub(super) any_prev_adj: Flag,
-    /// Raised when at least one active clause has `AdjacentSameKind::None`.
-    pub(super) any_non_adj: Flag,
-    /// Raised when at least one AST-owned token-root clause requires prechecking.
-    pub(super) any_precheck: Flag,
-    /// Raised when at least one active AST-owned token-root clause is a wildcard token root (`kinds.is_empty()`).
-    pub(super) any_wildcard_precheck: Flag,
-    /// Raised when at least one active wildcard precheck clause is indexed in `node_any_token_dispatch.exact_line`.
-    pub(super) any_bucket_line_exact: Flag,
-}
-
-/// Accumulator converting 16 packed `u64` owner-kind words into a `KindMask`.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct OwnerMaskBuilder {
-    /// Accumulated `KindMask` value.
-    pub(super) mask: KindMask,
-}
-
 /// Cohesive per-file table merger pairing worker scratch with the compiled `BaseAdmitState`.
 pub(super) struct TableMerger<'a> {
     /// Reusable per-worker screening buffers.
     pub(super) scratch: &'a mut ScreenWorkerScratch,
     /// Compiled base-admit tables and deltas for the active program.
     pub(super) base: &'a BaseAdmitState,
-}
-
-/// Cohesive per-file token-root plan builder owning mutable scratch and plan accumulator state.
-pub(super) struct TokenPlanBuilder<'a> {
-    /// Reusable per-worker screening scratch buffers.
-    pub(super) scratch: &'a mut ScreenWorkerScratch,
-    /// Compiled pack program.
-    pub(super) program: &'a DirectProgram,
-    /// Accumulated per-file token-root plan state.
-    pub(super) state: PlanState,
-    /// Owner-kind precheck summary for `node_any_token_dispatch`.
-    pub(super) any_owner: OwnerBucketPrecheck,
 }
 
 /// Reusable per-worker screening scratch buffers (zero per-file heap churn).
@@ -670,10 +467,6 @@ pub(super) struct ScreenWorkerScratch {
     pub(super) active_token_roots: Vec<ClauseId>,
     /// Admitted context-free flat token-root clauses for the current file.
     pub(super) active_flat_token_roots: Vec<ClauseId>,
-    /// Sorted candidate root-token byte spans for exact subtree pruning.
-    pub(super) active_tok_spans: Vec<ByteSpan>,
-    /// Raised when `active_tok_spans` covers all active AST-owned token-root clauses.
-    pub(super) has_exact_tok_spans: Flag,
     /// Sorted Phase-1 hit byte spans used to prune Phase-2 exclude subtrees.
     pub(super) exclude_hit_spans: Vec<ByteSpan>,
     /// Sorted Phase-1 `(rule, span)` hits for per-clause exclude dispatch pruning.
@@ -684,26 +477,6 @@ pub(super) struct ScreenWorkerScratch {
     pub(super) has_exclude_hit_spans: Flag,
     /// Raised when `exclude_rule_hits` may be used for per-clause exclude pruning.
     pub(super) has_exclude_rule_hits: Flag,
-    /// Reusable token buffer for AST-owned token-root prechecking.
-    pub(super) tok_precheck: SyntaxTokenList,
-    /// Per-clause survival flags during indexed AST-owned token prechecking.
-    pub(super) tok_clause_survived: Vec<Flag>,
-    /// Per-clause eligibility state for prechecked AST-owned token roots.
-    pub(super) tok_clause_precheck: Vec<PrecheckState>,
-    /// Reusable flat pool of live regex chunk indices for token-root prechecking.
-    pub(super) precheck_live_chunks: Vec<PrecheckChunkSlot>,
-    /// Reusable per-token-kind lazy range table into `precheck_live_chunks`.
-    pub(super) precheck_kind_range: Vec<PrecheckChunkRange>,
-    /// Reusable dirty list of token kinds whose `precheck_kind_range` was populated this file.
-    pub(super) precheck_touched_chunks: Vec<TokenKindIndex>,
-    /// Reusable per-token-kind `O(R + T)` owner-kind precheck summaries.
-    pub(super) precheck_owner_by_kind: Vec<OwnerBucketPrecheck>,
-    /// Reusable dirty list of token kinds whose `precheck_owner_by_kind` was populated this file.
-    pub(super) precheck_touched_owners: Vec<TokenKindIndex>,
-    /// Reusable live regex chunk indices for `node_any_token_dispatch`.
-    pub(super) precheck_live_any_chunks: Vec<PrecheckChunkSlot>,
-    /// Reusable lazy file line-start offsets during token-root prechecking.
-    pub(super) precheck_line_starts: Vec<Count>,
     /// Per-kind bitmask table (`KF_DESCEND | KF_ACTIVE | KF_CACHE_TOKS`).
     pub(super) kind_flags: Vec<KindFlagBits>,
     /// Per-kind collapsed effective root `TrieId` table for the active pass.

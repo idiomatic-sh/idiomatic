@@ -13,7 +13,7 @@ use crate::direct_match::concepts::compiler_shape::types::{
     WordSlice,
 };
 use crate::direct_match::concepts::program_ir::schema::{
-    CompiledEdge, CompiledShape, MaxByteOffset, SkipDescendMask,
+    CompiledEdge, CompiledShape, MaxByteOffset, SkipDescendMask, TokenRootPresence,
 };
 use crate::direct_match::concepts::vm_ir::schema::{
     CapturePattern, CompiledRegex, DESCEND_BITS_EMPTY, DescendBits, RequiredNeedle,
@@ -448,6 +448,51 @@ fn compute_clause_descend_bits(
     ])
 }
 
+/// Computes the `DescendBits` mask for a clause targeting every kind raised in `mask`.
+fn compute_clause_descend_bits_from_mask(
+    index: &GrammarReachIndex,
+    mask: &KindMask,
+) -> DescendBits {
+    let mut reach = DESCEND_BITS_EMPTY;
+    for raw in 0_u16..1024_u16 {
+        let kind = KindBits(raw);
+        if mask[kind] == Flag::Raised
+            && let Some(roots) = index.can_reach.get(&kind)
+        {
+            reach = or_descend_bits(reach, *roots);
+        }
+    }
+    let reach = reach.0;
+    let def = &index.defined_roots.0;
+    DescendBits([
+        (!def[0]) | reach[0],
+        (!def[1]) | reach[1],
+        (!def[2]) | reach[2],
+        (!def[3]) | reach[3],
+        (!def[4]) | reach[4],
+        (!def[5]) | reach[5],
+        (!def[6]) | reach[6],
+        (!def[7]) | reach[7],
+        (!def[8]) | reach[8],
+        (!def[9]) | reach[9],
+        (!def[10]) | reach[10],
+        (!def[11]) | reach[11],
+        (!def[12]) | reach[12],
+        (!def[13]) | reach[13],
+        (!def[14]) | reach[14],
+        (!def[15]) | reach[15],
+    ])
+}
+
+/// Bitwise-OR `rhs` into `lhs` word-by-word.
+fn or_descend_bits(lhs: DescendBits, rhs: DescendBits) -> DescendBits {
+    let mut out = lhs.0;
+    for (dst, &src) in out.iter_mut().zip(&rhs.0) {
+        *dst |= src;
+    }
+    DescendBits(out)
+}
+
 /// Computes grammar-based descent bitsets and descendant skip masks for every draft clause.
 pub(super) fn build_descent(
     grammar: &[GrammarClosure],
@@ -465,11 +510,32 @@ pub(super) fn build_descent(
             LineSpatialFilter::Any => &[],
         };
         if is_binding
-            || matches!(draft.root.element, MatchElement::Token | MatchElement::File)
+            || draft.root.element == MatchElement::File
             || (draft.root.element == MatchElement::Line && spatial_kinds.is_empty())
         {
             draft.clause.descend_bits = DESCEND_BITS_EMPTY;
             draft.clause.descend_unknown = Flag::Lowered;
+        } else if draft.root.element == MatchElement::Token {
+            match &draft.clause.token_root {
+                TokenRootPresence::Token(meta) if meta.flat_scope == Flag::Lowered => {
+                    if meta.has_owner_kinds == Flag::Raised && index.has_grammar == Flag::Raised {
+                        draft.clause.descend_bits =
+                            compute_clause_descend_bits_from_mask(&index, &meta.owner_kinds);
+                        draft.clause.descend_unknown = if max_k.0 > KIND_MASK_BITS {
+                            Flag::Raised
+                        } else {
+                            Flag::Lowered
+                        };
+                    } else {
+                        draft.clause.descend_bits = DescendBits([u64::MAX; 16]);
+                        draft.clause.descend_unknown = Flag::Raised;
+                    }
+                }
+                TokenRootPresence::Token(_) | TokenRootPresence::NodeOnly => {
+                    draft.clause.descend_bits = DESCEND_BITS_EMPTY;
+                    draft.clause.descend_unknown = Flag::Lowered;
+                }
+            }
         } else {
             let target_kinds: &[KindBits] = if draft.root.element == MatchElement::Line {
                 spatial_kinds
@@ -492,6 +558,19 @@ pub(super) fn build_descent(
             } else {
                 Flag::Lowered
             };
+            if draft.root.element == MatchElement::Element
+                && let TokenRootPresence::Token(meta) = &draft.clause.token_root
+                && meta.flat_scope == Flag::Lowered
+            {
+                if meta.has_owner_kinds == Flag::Raised && index.has_grammar == Flag::Raised {
+                    let tok_desc = compute_clause_descend_bits_from_mask(&index, &meta.owner_kinds);
+                    draft.clause.descend_bits =
+                        or_descend_bits(draft.clause.descend_bits, tok_desc);
+                } else {
+                    draft.clause.descend_bits = DescendBits([u64::MAX; 16]);
+                    draft.clause.descend_unknown = Flag::Raised;
+                }
+            }
         }
         if index.has_grammar == Flag::Raised && !draft.root.edges.is_empty() {
             stack.push(&mut draft.root.edges);

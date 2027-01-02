@@ -620,8 +620,6 @@ pub(super) struct WalkPassState<Node> {
     pub(super) binding_groups: Vec<BindingGroupSpan>,
     /// Current preorder nesting depth.
     pub(super) walk_depth: Count,
-    /// Depth at which token-root subtree pruning became active (0 if unpruned).
-    pub(super) token_pruned_depth: Count,
     /// Kind mask of AST nodes whose spans are recorded for line spatial filtering.
     pub(super) active_spatial_mask: KindMask,
     /// Raised when any active line clause uses a spatial filter.
@@ -746,6 +744,4 @@ pub(super) struct EnterGuardStep {
     pub(super) kidx: Count,
     /// Child walk depth to apply after guard evaluation.
     pub(super) next_depth: Count,
-    /// Raised when token-root pruning activated at this node.
-    pub(super) pruned_here: Flag,
 }

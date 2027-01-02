@@ -326,8 +326,6 @@ pub(super) fn active_view<'a>(
         admitted_bits,
         active_token_roots: &[],
         active_flat_token_roots: &[],
-        active_tok_spans: &[],
-        has_exact_tok_spans: Flag::Lowered,
         exclude_hit_spans: &[],
         has_exclude_hit_spans: Flag::Lowered,
         exclude_rule_hits: &[],

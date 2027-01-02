@@ -22,19 +22,16 @@ use instrumentation::{Instruments, PointName};
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    FileSemanticSummary, KindMask, MaskAvailability, SyntaxTokenList, TokenKindMasks,
+    FileSemanticSummary, KindMask, MaskAvailability, TokenKindMasks,
 };
 use ryo_language::{ByteSpan, Flag, KindBits};
 
 mod bytes;
 mod bytes_regex;
-mod precheck_bucket;
 mod screen;
 mod tables;
 mod tables_effective_trie;
 mod tables_screens;
-mod token_plan;
-mod token_plan_owner;
 mod trie_eval;
 
 /// Maximum retained capacity for per-rule hit tracking buffers across files.
@@ -115,23 +112,11 @@ impl ScreenWorkerScratch {
             file_guards_matched: Flag::Lowered,
             active_token_roots: Vec::new(),
             active_flat_token_roots: Vec::new(),
-            active_tok_spans: Vec::new(),
-            has_exact_tok_spans: Flag::Lowered,
             exclude_hit_spans: Vec::new(),
             exclude_rule_hits: Vec::new(),
             exclude_spans_exact: Flag::Lowered,
             has_exclude_hit_spans: Flag::Lowered,
             has_exclude_rule_hits: Flag::Lowered,
-            tok_precheck: SyntaxTokenList(Vec::new()),
-            tok_clause_survived: Vec::new(),
-            tok_clause_precheck: Vec::new(),
-            precheck_live_chunks: Vec::new(),
-            precheck_kind_range: Vec::new(),
-            precheck_touched_chunks: Vec::new(),
-            precheck_owner_by_kind: Vec::new(),
-            precheck_touched_owners: Vec::new(),
-            precheck_live_any_chunks: Vec::new(),
-            precheck_line_starts: Vec::new(),
             kind_flags: Vec::new(),
             effective_kind_trie: Vec::new(),
             kind_tok_scratch: Vec::new(),
@@ -282,8 +267,6 @@ impl<E: EvaluatorServicePort, I: Instruments> ScreenerServicePort for ScreenerSe
             admitted_bits: &scratch.0.admitted_bits,
             active_token_roots: &scratch.0.active_token_roots,
             active_flat_token_roots: &scratch.0.active_flat_token_roots,
-            active_tok_spans: &scratch.0.active_tok_spans,
-            has_exact_tok_spans: scratch.0.has_exact_tok_spans,
             exclude_hit_spans: &scratch.0.exclude_hit_spans,
             has_exclude_hit_spans: scratch.0.has_exclude_hit_spans,
             exclude_rule_hits: &scratch.0.exclude_rule_hits,
@@ -405,26 +388,18 @@ impl<'a, Owner, T> From<(&'a Owner, &'a mut ScreenScratch, &'a T)>
 impl<E: EvaluatorServicePort, I: Instruments, T: SyntaxTreeServicePort>
     ScreenerTableSessionServicePort for ScreenerTableReader<'_, ScreenerService<E, I>, T>
 {
-    fn prepare_tables(
-        &mut self,
-        program: &DirectProgram,
-        source: SourceBytes<'_>,
-    ) -> TokenRootPlan {
+    fn prepare_tables(&mut self, program: &DirectProgram) -> TokenRootPlan {
         let started = self.owner.instruments.enter(ScreenPoint::Prepare.into());
         let mut ctx = TablePrepareCtx {
             scratch: &mut self.scratch.0,
             tree: self.tree,
         };
-        let plan = ctx.prepare_emit_tables_session(program, source);
+        let plan = ctx.prepare_emit_tables_session(program);
         self.owner.instruments.leave(started, &[]);
         plan
     }
 
-    fn prepare_exclude_tables(
-        &mut self,
-        program: &DirectProgram,
-        source: SourceBytes<'_>,
-    ) -> ExcludePlan {
+    fn prepare_exclude_tables(&mut self, program: &DirectProgram) -> ExcludePlan {
         let started = self
             .owner
             .instruments
@@ -433,7 +408,7 @@ impl<E: EvaluatorServicePort, I: Instruments, T: SyntaxTreeServicePort>
             scratch: &mut self.scratch.0,
             tree: self.tree,
         };
-        let plan = ctx.prepare_exclude_tables_session(program, source);
+        let plan = ctx.prepare_exclude_tables_session(program);
         self.owner.instruments.leave(started, &[]);
         plan
     }

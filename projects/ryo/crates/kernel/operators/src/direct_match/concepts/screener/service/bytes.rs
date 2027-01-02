@@ -36,10 +36,6 @@ const SWAR_CR: u64 = 0x0D0D_0D0D_0D0D_0D0D;
 const ASCII_LIMIT: u8 = 0x80;
 /// Control-byte upper exclusive bound (`0x20`).
 const CTRL_LIMIT: u8 = 0x20;
-/// Bit shift converting an ASCII byte into its 64-bit word index.
-const BYTE_WORD_SHIFT: u8 = 6;
-/// Bit mask extracting a byte's bit position inside a 64-bit word.
-const BYTE_WORD_MASK: u8 = 63;
 /// Bit shift converting a global `ScreenId` into its 64-bit word index.
 const WORD_SHIFT: u32 = 6;
 /// Bit mask extracting a `ScreenId` bit offset inside one 64-bit word.
@@ -66,20 +62,6 @@ impl AsciiMaskPair {
     #[inline]
     pub(super) fn to_high_mask(self) -> HighByteMask {
         HighByteMask(u128::from(self.0[0]) | (u128::from(self.0[1]) << HALF_MASK_SHIFT))
-    }
-
-    /// Test whether an ASCII byte is present in this 128-bit ASCII bitset.
-    #[inline]
-    pub(super) fn contains_byte(self, byte: ByteNeedle) -> Flag {
-        if byte.0 < ASCII_LIMIT {
-            let word_idx = usize::from(byte.0 >> BYTE_WORD_SHIFT);
-            if let Some(&word) = self.0.get(word_idx)
-                && (word & (1_u64 << (byte.0 & BYTE_WORD_MASK))) != 0
-            {
-                return Flag::Raised;
-            }
-        }
-        Flag::Lowered
     }
 }
 

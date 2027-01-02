@@ -12,7 +12,7 @@ use super::passes::scratch::{
     self as scratch_pass, LazyScoping, OxcReaderScratch, OxcTreeInput, OxcTreeStorage, OxcViewSpec,
 };
 use super::passes::walk::{self, OxcPreorderTraversal, OxcWalkStep};
-use super::passes::{children, early_syntax, flow, flow_reach, single_child};
+use super::passes::{children, early_syntax, flow, flow_reach, single_child, tokens};
 use super::schemas;
 use super::types::{
     DeferredFacts, InterestTable, LazySemantic, NativeLookup, NumericExactSpec, OxcNode,
@@ -647,6 +647,10 @@ where
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
+        if tokens::selection_wants_only_comments(selection) == Flag::Raised {
+            tokens::emit_file_comment_tokens(self.parsed, self.source_len, selection, &mut out.0);
+            return;
+        }
         ryo_language::collect_tree_tokens!(self, self.root(), selection, out);
     }
 

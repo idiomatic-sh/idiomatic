@@ -29,6 +29,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     SemanticSummaryMask, SyntaxFactBytes, SyntaxFactOwnedBytes,
 };
 use ryo_language::{Flag, Offset, SyntaxProperty};
+use semantics_locate::BindingKindCtx;
 
 /// Active `Scoping` borrow guard avoiding callback parameters on `OxcTreeReader`.
 pub(in super::super) enum ActiveScoping<'a, 'ast> {
@@ -441,12 +442,16 @@ pub(in super::super) fn eval_scoping_fact_bytes<'ast>(
         ) {
             return SyntaxFactBytes::Absent;
         }
+        let bk_ctx = BindingKindCtx {
+            root: file.root,
+            source: file.source,
+            source_len: file.source_len,
+            program: file.program,
+            imports: file.imports,
+        };
         return match semantics_locate::scoping_binding_kind_str(
             scopes,
-            file.root,
-            file.source_len,
-            file.program,
-            file.imports,
+            bk_ctx,
             native,
             &mut scratch.locate_cache,
         ) {
@@ -681,16 +686,22 @@ pub(in super::super) fn eval_scoping_fact<'ast>(
         return SyntaxValue::Absent;
     }
     if property == SyntaxProperty::BindingKind {
-        return semantics_locate::scoping_binding_kind_fact(
+        let bk_ctx = BindingKindCtx {
+            root: file.root,
+            source: file.source,
+            source_len: file.source_len,
+            program: file.program,
+            imports: file.imports,
+        };
+        return semantics_locate::scoping_binding_kind_str(
             scopes,
-            file.root,
-            file.source_len,
-            file.program,
-            file.imports,
+            bk_ctx,
             native,
             &mut scratch.locate_cache,
         )
-        .unwrap_or(SyntaxValue::Absent);
+        .map_or(SyntaxValue::Absent, |label| {
+            SyntaxValue::Text(label.0.into())
+        });
     }
     facts::scoping_binding_fact(scopes, native, property, scratch.access_counts)
 }

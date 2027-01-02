@@ -2,8 +2,8 @@
 
 use super::super::interface::RootScanHit;
 use super::super::types::{
-    AdmittedClauses, AdmittedTokenHit, BucketEvalTarget, BucketHitSink, BucketQuery, FlatEvalCtx,
-    LazySliceByteClasses, NodeTokenEvalCtx, TokenSliceClasses,
+    AdmittedTokenHit, BucketEvalTarget, BucketHitSink, BucketQuery, FlatEvalCtx, NodeTokenEvalCtx,
+    TokenSliceClasses,
 };
 use super::gate;
 use crate::direct_match::concepts::program_ir::schema::{TokenRootMeta, TokenRootPresence};
@@ -53,17 +53,6 @@ fn token_owner_context_matches(
         return Flag::Lowered;
     }
     Flag::Raised
-}
-
-/// Report whether any clause in `clauses` is admitted in `admitted`.
-#[inline]
-fn chunk_has_admitted(admitted: AdmittedClauses<'_>, clauses: &[ClauseId]) -> Flag {
-    for cid in clauses {
-        if admitted.0.get(cid.0) == Some(&Flag::Raised) {
-            return Flag::Raised;
-        }
-    }
-    Flag::Lowered
 }
 
 /// Report whether `bucket` contains zero indexed clauses.
@@ -245,15 +234,6 @@ impl FlatEvalCtx<'_> {
 }
 
 impl<'a> BucketEvalTarget<'a> {
-    /// Borrow per-clause admission flags from the active evaluation context.
-    #[inline]
-    fn admitted(self) -> AdmittedClauses<'a> {
-        match self {
-            Self::Node(ctx) => AdmittedClauses(ctx.active.admitted),
-            Self::Flat(ctx) => AdmittedClauses(ctx.active.admitted),
-        }
-    }
-
     /// Borrow the candidate token's source bytes from the active evaluation context.
     #[inline]
     fn tbytes(self) -> SourceBytes<'a> {
@@ -342,7 +322,7 @@ impl BucketHitSink<'_, '_> {
         Ok(())
     }
 
-    /// Dispatch all live regex chunks inside `bucket` according to `live_chunks`.
+    /// Dispatch all precomputed live regex chunks inside `bucket`.
     #[inline]
     fn dispatch_regex_chunks(
         &mut self,
@@ -350,36 +330,13 @@ impl BucketHitSink<'_, '_> {
         live_chunks: LiveChunkList<'_>,
         src: SourceBytes<'_>,
     ) -> Result<(), WalkError> {
-        if bucket.regex_chunks.is_empty() {
+        if bucket.regex_chunks.is_empty() || live_chunks.0.is_empty() {
             return Ok(());
         }
-        match live_chunks {
-            LiveChunkList::Precomputed(idxs) => {
-                if !idxs.is_empty() {
-                    let classes = classify_slice_bytes(src);
-                    for &ci in idxs {
-                        if let Some(chunk) = bucket.regex_chunks.get(ci) {
-                            self.dispatch_regex_chunk(chunk, src, classes)?;
-                        }
-                    }
-                }
-            }
-            LiveChunkList::All => {
-                let admitted = self.target.admitted();
-                let mut lazy_classes = LazySliceByteClasses::Uncomputed;
-                for chunk in &bucket.regex_chunks {
-                    if chunk_has_admitted(admitted, &chunk.clauses) == Flag::Raised {
-                        let classes = match lazy_classes {
-                            LazySliceByteClasses::Ready(ready) => ready,
-                            LazySliceByteClasses::Uncomputed => {
-                                let computed = classify_slice_bytes(src);
-                                lazy_classes = LazySliceByteClasses::Ready(computed);
-                                computed
-                            }
-                        };
-                        self.dispatch_regex_chunk(chunk, src, classes)?;
-                    }
-                }
+        let classes = classify_slice_bytes(src);
+        for &ci in live_chunks.0 {
+            if let Some(chunk) = bucket.regex_chunks.get(ci) {
+                self.dispatch_regex_chunk(chunk, src, classes)?;
             }
         }
         Ok(())

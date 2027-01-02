@@ -150,8 +150,11 @@ impl<V: PreorderVisitorServicePort<SemNodeId>> PreorderWalkServicePort for SemWa
 pub(super) struct SemTree<'a> {
     pub(super) nodes: &'a [SemNode],
     pub(super) summary: FileSemanticSummary,
+    pub(super) absent_nodes: AbsentNodeMask,
     preorder_runs: &'a Cell<usize>,
     summary_calls: &'a Cell<usize>,
+    fact_calls: &'a Cell<usize>,
+    semantic_edge_calls: &'a Cell<usize>,
     pub(super) binding_calls: &'a RefCell<Vec<BindingNodeFilter>>,
 }
 
@@ -212,12 +215,13 @@ impl<'t> SyntaxTreeServicePort for SemTree<'t> {
         Flag::Lowered
     }
     fn absent_node_mask(&self) -> AbsentNodeMask {
-        AbsentNodeMask::Unsupported
+        self.absent_nodes
     }
     fn token_kind_masks(&self) -> TokenKindMasks {
         TokenKindMasks::UNSUPPORTED
     }
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
+        self.fact_calls.set(self.fact_calls.get() + 1);
         let item = &self.nodes[node.0];
         let val = match property {
             SyntaxProperty::BindingReads => item
@@ -343,6 +347,8 @@ impl<'t> SyntaxTreeServicePort for SemTree<'t> {
         Err(WalkError::Unsupported)
     }
     fn semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> NodeLookup<Self::Node> {
+        self.semantic_edge_calls
+            .set(self.semantic_edge_calls.get() + 1);
         match edge {
             SemanticEdge::Shadowed => self.nodes[node.0]
                 .shadowed_target
@@ -378,9 +384,12 @@ impl<'t> SyntaxTreeServicePort for SemTree<'t> {
 pub(super) struct SemProvider {
     pub(super) nodes: Vec<SemNode>,
     pub(super) summary: FileSemanticSummary,
+    pub(super) absent_nodes: AbsentNodeMask,
     pub(super) caps: ProviderCapabilities,
     pub(super) preorder_runs: Cell<usize>,
     pub(super) summary_calls: Cell<usize>,
+    pub(super) fact_calls: Cell<usize>,
+    pub(super) semantic_edge_calls: Cell<usize>,
     pub(super) binding_calls: RefCell<Vec<BindingNodeFilter>>,
 }
 
@@ -393,11 +402,19 @@ impl SemProvider {
         Self {
             nodes,
             summary,
+            absent_nodes: AbsentNodeMask::Unsupported,
             caps,
             preorder_runs: Cell::new(0),
             summary_calls: Cell::new(0),
+            fact_calls: Cell::new(0),
+            semantic_edge_calls: Cell::new(0),
             binding_calls: RefCell::new(Vec::new()),
         }
+    }
+
+    pub(super) fn with_absent_nodes(mut self, absent_nodes: AbsentNodeMask) -> Self {
+        self.absent_nodes = absent_nodes;
+        self
     }
 }
 
@@ -426,8 +443,11 @@ impl<C: TreeConsumerServicePort> SyntaxTreeSessionServicePort for SemSession<'_,
         let tree = SemTree {
             nodes: &self.0.nodes,
             summary: self.0.summary,
+            absent_nodes: self.0.absent_nodes,
             preorder_runs: &self.0.preorder_runs,
             summary_calls: &self.0.summary_calls,
+            fact_calls: &self.0.fact_calls,
+            semantic_edge_calls: &self.0.semantic_edge_calls,
             binding_calls: &self.0.binding_calls,
         };
         C::Walk::from((&mut *self.1, &tree)).run()?;

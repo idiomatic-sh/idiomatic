@@ -10,15 +10,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 /// Per-file table preparation session borrowing one stateless screener, worker scratch, and live tree.
 pub trait ScreenerTableSessionServicePort {
     /// Populate per-file trie liveness, kind flags, semantic summary pruning, and token-root plan after parsing.
-    fn prepare_tables(&mut self, program: &DirectProgram, source: SourceBytes<'_>)
-    -> TokenRootPlan;
+    fn prepare_tables(&mut self, program: &DirectProgram) -> TokenRootPlan;
 
     /// Populate targeted Phase-2 tables strictly for admitted `exclude` clauses of rules that hit.
-    fn prepare_exclude_tables(
-        &mut self,
-        program: &DirectProgram,
-        source: SourceBytes<'_>,
-    ) -> ExcludePlan;
+    fn prepare_exclude_tables(&mut self, program: &DirectProgram) -> ExcludePlan;
 }
 
 /// Per-file lexical table preparation session borrowing one stateless screener, worker scratch, and lexical file.

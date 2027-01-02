@@ -98,7 +98,7 @@ pub(super) enum BucketEvalTarget<'a> {
 /// Per-token query parameters for dispatching one `FusedBucket`.
 #[derive(Clone, Copy)]
 pub(super) struct BucketQuery<'a> {
-    /// Pre-filtered live regex chunk indices (or `LiveChunkList::All` to check `admitted`).
+    /// Pre-filtered live regex chunk indices.
     pub(super) live_chunks: LiveChunkList<'a>,
     /// Optional 1-based line number for `exact_line` lookup.
     pub(super) line_num: LineNumberQuery,
@@ -113,15 +113,6 @@ pub(super) struct TokenSliceClasses {
     pub(super) has_ascii_non_ws: Flag,
     /// Raised when the slice contains an ASCII or UTF-8 digit lead byte.
     pub(super) has_digit: Flag,
-}
-
-/// Lazily computed `TokenSliceClasses` avoiding byte scans when zero regex chunks are live.
-#[derive(Clone, Copy, Debug)]
-pub(super) enum LazySliceByteClasses {
-    /// Not yet classified for this byte slice.
-    Uncomputed,
-    /// Already classified.
-    Ready(TokenSliceClasses),
 }
 
 /// Co-mutated hit sink pairing the active clause evaluation target with the destination hit buffer.

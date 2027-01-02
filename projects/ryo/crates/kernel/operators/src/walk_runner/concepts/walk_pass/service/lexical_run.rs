@@ -57,7 +57,7 @@ impl<
         };
         local_helpers::collect_fused_bucket_clauses(
             bucket,
-            LiveChunkList::Precomputed(live_slice),
+            LiveChunkList(live_slice),
             probe,
             one_based,
             &mut raw_cids,

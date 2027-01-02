@@ -369,6 +369,7 @@ pub(super) const fn empty_walk_pass_state<Node>() -> WalkPassState<Node> {
             selection: TokenSelection::Only(KindMask::EMPTY),
             owner_kind_mask: KindMask::EMPTY,
             all_owners_eligible: Flag::Lowered,
+            needs_anc_mask: Flag::Lowered,
             has_flat_tokens: Flag::Lowered,
             flat_selection: TokenSelection::Only(KindMask::EMPTY),
         },
@@ -381,7 +382,6 @@ pub(super) const fn empty_walk_pass_state<Node>() -> WalkPassState<Node> {
         binding_nodes: NodeList(Vec::new()),
         binding_groups: Vec::new(),
         walk_depth: Count(0),
-        token_pruned_depth: Count(0),
         active_spatial_mask: KindMask::EMPTY,
         has_spatial: Flag::Lowered,
         balance: WalkBalanceState::Balanced,
@@ -605,7 +605,6 @@ impl<Node: Copy + Eq> WalkPassState<Node> {
             self.binding_groups.shrink_to(BINDING_GROUPS_RETAIN_CAP);
         }
         self.walk_depth = Count(0);
-        self.token_pruned_depth = Count(0);
         self.balance = WalkBalanceState::Balanced;
         self.active_guards = GuardMask(0);
         self.guard_depths = [GuardDepth(0); 64];

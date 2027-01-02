@@ -211,7 +211,6 @@ where
             let _ex = ScreenerTableSessionServicePort::prepare_exclude_tables(
                 &mut tbl,
                 self.probe.program,
-                self.probe.source,
             );
         }
         let mut tr_scratch = TokenRootsServicePort::new_scratch(self.probe.token_roots);

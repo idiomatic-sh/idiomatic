@@ -53,18 +53,6 @@ fn slice_span(src: SourceBytes<'_>, span: ByteSpan) -> Result<SourceBytes<'_>, W
     src.0.get(lo..hi).map(SourceBytes).ok_or(WalkError::Library)
 }
 
-/// Test whether sorted `spans` contains exact `target` byte span in O(log S).
-#[inline]
-fn exact_tok_span_present(spans: &[ByteSpan], target: ByteSpan) -> Flag {
-    let idx =
-        spans.partition_point(|span| (span.start.0, span.end.0) < (target.start.0, target.end.0));
-    if spans.get(idx) == Some(&target) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
 impl AdmittedClauses<'_> {
     /// Return `Flag::Raised` iff any clause in `clauses` is admitted.
     #[inline]
@@ -102,6 +90,7 @@ impl RootScanScratch {
             self.kind_range
                 .resize(kind_count.0, unscanned_chunk_range());
         }
+        self.node_any_ready = Flag::Lowered;
     }
 
     /// Populate `live_any_chunks` for `bucket` under `active`.
@@ -122,6 +111,12 @@ impl RootScanScratch {
         bucket: &FusedBucket,
         active: ActiveScreenView<'_>,
     ) -> Result<&[LiveChunkSlot], WalkError> {
+        if bucket.regex_chunks.is_empty() {
+            return Ok(&[]);
+        }
+        if self.kind_range.len() <= tk.0 {
+            self.kind_range.resize(tk.0 + 1, unscanned_chunk_range());
+        }
         let range = if let Some(entry) = self.kind_range.get(tk.0).copied()
             && entry.scanned == Flag::Raised
         {
@@ -162,6 +157,16 @@ impl RootScanScratch {
             Some(slice) => Ok(slice),
             None => Ok(&[]),
         }
+    }
+
+    /// Lazily populate `live_any_chunks` for `node_any_token_dispatch` once per file.
+    #[inline]
+    fn ensure_node_any_chunks(&mut self, bucket: &FusedBucket, active: ActiveScreenView<'_>) {
+        if self.node_any_ready == Flag::Raised {
+            return;
+        }
+        self.node_any_ready = Flag::Raised;
+        self.populate_any_chunks(bucket, active);
     }
 
     /// Evaluate flat token-root clauses across already-collected `self.scratch_tokens`.
@@ -237,6 +242,7 @@ impl<I: Instruments> TokenRootsServicePort for TokenRootsService<I> {
             kind_range: Vec::new(),
             touched_kinds: Vec::new(),
             live_any_chunks: Vec::new(),
+            node_any_ready: Flag::Lowered,
         }
     }
 
@@ -350,6 +356,7 @@ impl NodeTokenEvalCtx<'_> {
     fn dispatch_bucket(
         &self,
         bucket: &FusedBucket,
+        live_chunks: LiveChunkList<'_>,
         line_num: LineNumberQuery,
         out: &mut Vec<RootScanHit>,
     ) -> Result<(), WalkError> {
@@ -357,7 +364,7 @@ impl NodeTokenEvalCtx<'_> {
             bucket,
             BucketEvalTarget::Node(self),
             BucketQuery {
-                live_chunks: LiveChunkList::All,
+                live_chunks,
                 line_num,
                 owner_kind: OwnerKindQuery::Kind(self.owner_kind),
             },
@@ -392,7 +399,7 @@ impl FlatTokenRunner<'_> {
                 bucket,
                 BucketEvalTarget::Flat(&ctx),
                 BucketQuery {
-                    live_chunks: LiveChunkList::Precomputed(live_idxs),
+                    live_chunks: LiveChunkList(live_idxs),
                     line_num,
                     owner_kind: OwnerKindQuery::None,
                 },
@@ -410,7 +417,7 @@ impl FlatTokenRunner<'_> {
                 &self.program.body.flat_any_token_dispatch,
                 BucketEvalTarget::Flat(&ctx),
                 BucketQuery {
-                    live_chunks: LiveChunkList::Precomputed(&self.scratch.live_any_chunks),
+                    live_chunks: LiveChunkList(&self.scratch.live_any_chunks),
                     line_num,
                     owner_kind: OwnerKindQuery::None,
                 },
@@ -431,81 +438,88 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
         input: RootScanInput<'_, T::Node>,
         out: &mut RootScanHitList,
     ) -> Result<(), WalkError> {
-        self.owner
-            .instruments
-            .measure_leaf(PointName::from(module_path!()), || {
-                out.0.clear();
-                if input.token_plan.all_owners_eligible == Flag::Lowered
-                    && input.token_plan.owner_kind_mask[input.facts.kind] == Flag::Lowered
+        out.0.clear();
+        if input.token_plan.all_owners_eligible == Flag::Lowered
+            && input.token_plan.owner_kind_mask[input.facts.kind] == Flag::Lowered
+        {
+            return Ok(());
+        }
+        self.scratch.scratch_tokens.0.clear();
+        if self.scratch.scratch_tokens.0.capacity() > SCRATCH_TOKENS_RETAIN_CAP {
+            self.scratch
+                .scratch_tokens
+                .0
+                .shrink_to(SCRATCH_TOKENS_RETAIN_CAP);
+        }
+        self.tree.tokens(
+            input.node,
+            input.token_plan.selection,
+            &mut self.scratch.scratch_tokens,
+        );
+        if self.scratch.scratch_tokens.0.is_empty() {
+            return Ok(());
+        }
+        let owner_kind = input.facts.kind;
+        let proper_anc_mask: KindMask = if input.token_plan.needs_anc_mask == Flag::Raised {
+            input.ancestors.iter().map(|anc| anc.kind).collect()
+        } else {
+            KindMask::EMPTY
+        };
+        let mut seen_kinds = KindMask::EMPTY;
+        let tokens = mem::take(&mut self.scratch.scratch_tokens.0);
+        let any_bucket = &input.program.body.node_any_token_dispatch;
+        let has_any_bucket = fused::bucket_is_empty(any_bucket) == Flag::Lowered;
+        if has_any_bucket {
+            self.scratch.ensure_node_any_chunks(any_bucket, active);
+        }
+        let outcome = (|| -> Result<(), WalkError> {
+            for (ti, &tok) in tokens.iter().enumerate() {
+                let has_prior_same_kind = seen_kinds[tok.kind];
+                seen_kinds.extend([tok.kind]);
+                let tbytes = slice_span(input.source, tok.span)?;
+                let tk = TokenKindSlot(usize::from(u16::from(tok.kind)));
+                let ctx = NodeTokenEvalCtx {
+                    active,
+                    program: input.program,
+                    source: input.source,
+                    owner_kind,
+                    proper_anc_mask,
+                    has_prior_same_kind,
+                    token_index: Count(ti),
+                    tok,
+                    tbytes,
+                };
+                if let Some(bucket) = input.program.body.node_token_dispatch.get(tk.0)
+                    && fused::bucket_is_empty(bucket) == Flag::Lowered
                 {
-                    return Ok(());
+                    let live_idxs = self.scratch.live_chunks_for_kind(tk, bucket, active)?;
+                    let line_num = fused::resolve_bucket_line_query(
+                        bucket,
+                        input.source,
+                        tok.span.start,
+                        input.line_starts,
+                    );
+                    ctx.dispatch_bucket(bucket, LiveChunkList(live_idxs), line_num, &mut out.0)?;
                 }
-                self.scratch.scratch_tokens.0.clear();
-                if self.scratch.scratch_tokens.0.capacity() > SCRATCH_TOKENS_RETAIN_CAP {
-                    self.scratch
-                        .scratch_tokens
-                        .0
-                        .shrink_to(SCRATCH_TOKENS_RETAIN_CAP);
+                if has_any_bucket {
+                    let line_num = fused::resolve_bucket_line_query(
+                        any_bucket,
+                        input.source,
+                        tok.span.start,
+                        input.line_starts,
+                    );
+                    ctx.dispatch_bucket(
+                        any_bucket,
+                        LiveChunkList(&self.scratch.live_any_chunks),
+                        line_num,
+                        &mut out.0,
+                    )?;
                 }
-                self.tree.tokens(
-                    input.node,
-                    input.token_plan.selection,
-                    &mut self.scratch.scratch_tokens,
-                );
-                if self.scratch.scratch_tokens.0.is_empty() {
-                    return Ok(());
-                }
-                let owner_kind = input.facts.kind;
-                let proper_anc_mask: KindMask =
-                    input.ancestors.iter().map(|anc| anc.kind).collect();
-                let mut seen_kinds = KindMask::EMPTY;
-                let filter_exact_spans = active.has_exact_tok_spans == Flag::Raised;
-                for (ti, &tok) in self.scratch.scratch_tokens.0.iter().enumerate() {
-                    let has_prior_same_kind = seen_kinds[tok.kind];
-                    seen_kinds.extend([tok.kind]);
-                    if filter_exact_spans
-                        && exact_tok_span_present(active.active_tok_spans, tok.span)
-                            == Flag::Lowered
-                    {
-                        continue;
-                    }
-                    let tbytes = slice_span(input.source, tok.span)?;
-                    let tk = usize::from(u16::from(tok.kind));
-                    let ctx = NodeTokenEvalCtx {
-                        active,
-                        program: input.program,
-                        source: input.source,
-                        owner_kind,
-                        proper_anc_mask,
-                        has_prior_same_kind,
-                        token_index: Count(ti),
-                        tok,
-                        tbytes,
-                    };
-                    if let Some(bucket) = input.program.body.node_token_dispatch.get(tk)
-                        && fused::bucket_is_empty(bucket) == Flag::Lowered
-                    {
-                        let line_num = fused::resolve_bucket_line_query(
-                            bucket,
-                            input.source,
-                            tok.span.start,
-                            input.line_starts,
-                        );
-                        ctx.dispatch_bucket(bucket, line_num, &mut out.0)?;
-                    }
-                    let any_bucket = &input.program.body.node_any_token_dispatch;
-                    if fused::bucket_is_empty(any_bucket) == Flag::Lowered {
-                        let line_num = fused::resolve_bucket_line_query(
-                            any_bucket,
-                            input.source,
-                            tok.span.start,
-                            input.line_starts,
-                        );
-                        ctx.dispatch_bucket(any_bucket, line_num, &mut out.0)?;
-                    }
-                }
-                Ok(())
-            })
+            }
+            Ok(())
+        })();
+        self.scratch.scratch_tokens.0 = tokens;
+        outcome
     }
 
     fn eval_flat(

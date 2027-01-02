@@ -46,14 +46,16 @@ pub(super) struct FlatChunkRange {
 pub struct RootScanScratch {
     /// Reusable buffer for per-node or per-file syntax tokens.
     pub(super) scratch_tokens: SyntaxTokenList,
-    /// Reusable flat pool of live regex chunk indices for `eval_flat`.
+    /// Reusable flat pool of live regex chunk indices shared across `eval_node` and `eval_flat`.
     pub(super) live_chunks: Vec<LiveChunkSlot>,
     /// Reusable per-token-kind lazy range table into `live_chunks`.
     pub(super) kind_range: Vec<FlatChunkRange>,
     /// Reusable dirty list of token kinds populated in `kind_range`.
     pub(super) touched_kinds: Vec<TokenKindSlot>,
-    /// Reusable live regex chunk indices for `flat_any_token_dispatch`.
+    /// Reusable live regex chunk indices for wildcard token dispatch (`node_any` / `flat_any`).
     pub(super) live_any_chunks: Vec<LiveChunkSlot>,
+    /// Raised once `live_any_chunks` has been populated for `node_any_token_dispatch` in this file.
+    pub(super) node_any_ready: Flag,
 }
 
 /// Borrowed inputs for evaluating active token-root clauses on one visited AST node.
@@ -73,8 +75,6 @@ pub struct RootScanInput<'a, Node> {
     pub facts: NodeFacts,
     /// Proper AST ancestor frames enclosing `node` (excludes `node` itself).
     pub ancestors: &'a [AncestorFrame<Node>],
-    /// Source slice covering `facts.span`.
-    pub nbytes: SourceBytes<'a>,
 }
 
 /// One admitted lifetime-free token-root candidate emitted for matcher evaluation.
