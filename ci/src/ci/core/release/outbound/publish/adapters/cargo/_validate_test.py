@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -12,8 +14,12 @@ from ci.core.release.outbound.publish.adapters.cargo._validate import (
     is_valid_spdx_expression,
     is_wildcard_version_req,
     manifest_badges,
+    tarball_path,
     validate_publish_metadata,
+    verify_tarball,
 )
+
+ROOT = Path(__file__).resolve().parents[9]
 
 
 def _dep(
@@ -296,3 +302,60 @@ def test_validate_publish_metadata_checks_all_crates_io_limits(tmp_path: Path) -
         "1001 UTF-8 bytes" in i
         for i in validate_publish_metadata(_pkg(tmp_path, "over-1001", description=("é" * 500) + "a"))
     )
+
+
+def test_verify_tarball_reads_real_cargo_publish_dry_run_archive(tmp_path: Path) -> None:
+    """Real `cargo publish --dry-run` places the `.crate` archive where `tarball_path()` expects it."""
+    reg = tmp_path / "reg"
+    reg.mkdir()
+    (reg / "config.json").write_text('{"dl":"https://example.invalid/dl","api":"https://example.invalid/api"}\n')
+    for git_argv in (
+        ["git", "init", "-q"],
+        ["git", "add", "config.json"],
+        ["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "init"],
+    ):
+        subprocess.run(git_argv, cwd=reg, check=True, capture_output=True, text=True)
+
+    crate_dir = tmp_path / "crate"
+    (crate_dir / "src").mkdir(parents=True)
+    (crate_dir / "Cargo.toml").write_text(
+        '[package]\nname = "tiny-demo"\nversion = "0.1.0"\nedition = "2024"\n',
+        encoding="utf-8",
+    )
+    (crate_dir / "src" / "lib.rs").write_text("pub fn ok() {}\n", encoding="utf-8")
+
+    target_dir = tmp_path / "target"
+    env = {
+        **os.environ,
+        "CARGO_TARGET_DIR": str(target_dir),
+        "CARGO_REGISTRIES_LOCAL_INDEX": reg.as_uri(),
+        "RUSTC_WRAPPER": "",
+    }
+    subprocess.run(
+        [
+            "cargo",
+            "publish",
+            "--dry-run",
+            "--no-verify",
+            "--allow-dirty",
+            "--registry",
+            "local",
+            "--manifest-path",
+            str(crate_dir / "Cargo.toml"),
+        ],
+        cwd=ROOT,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    metadata = {"target_directory": str(target_dir)}
+    pkg = {"name": "tiny-demo", "version": "0.1.0"}
+    archive = tarball_path(metadata, pkg)
+    assert archive.is_file()
+    assert verify_tarball(metadata, pkg) > 0
+
+    archive.unlink()
+    with pytest.raises(RuntimeError, match="packaged tarball missing"):
+        verify_tarball(metadata, pkg)
