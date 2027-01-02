@@ -1,14 +1,21 @@
 //! Deterministic Multi-Language BMF Ratchet (`e2e-shootout bmf-ratchet`).
 //!
-//! Executes a fixed synthetic multi-language workload (`python`, `typescript`,
-//! `json-vacuum`, `yaml-vacuum`) single-threaded through the public `ryo` SDK with
-//! `ExclusiveProfiler` and process-wide `CountingAlloc` (`ALLOC_TRACKING = true`),
-//! emitting a valid Asymptote Bencher Metric Format (BMF) JSON object containing
-//! deterministic, runner-independent public-SDK allocation metrics:
+//! Executes a fixed synthetic 14-language workload (`python`, `typescript`,
+//! `json-vacuum`, `yaml-vacuum`, `rust`, `go`, `elixir`, `haskell`, `bash`,
+//! `sql`, `css`, `html`, `markdown`, `toml`) single-threaded through the public
+//! `ryo` SDK with `ExclusiveProfiler` and process-wide `CountingAlloc`
+//! (`ALLOC_TRACKING = true`), emitting a valid Asymptote Bencher Metric Format
+//! (BMF) JSON object containing deterministic, runner-independent public-SDK
+//! allocation and structural work metrics:
 //! - `alloc_count` (full-pipeline `CountingAlloc` delta: `fs::read` + parse + match + publish)
 //! - `alloc_bytes` (full-pipeline `CountingAlloc` delta: `fs::read` + parse + match + publish)
 //! - `alloc_bytes_per_source_byte` (`alloc_bytes / source_bytes`)
 //! - `allocs_per_kb` (`alloc_count * 1024 / source_bytes`)
+//! - `nodes_visited` (total AST nodes visited during execution; catches broken `SkipSubtree` pruning)
+//! - `anchor_dispatches` (total anchor dispatches; catches screening regressions)
+//! - `dispatches_per_1k_nodes` (`anchor_dispatches * 1000 / nodes_visited`)
+//! - `parse_calls` (syntax-tree parse point calls from `ExclusiveProfiler`; catches duplicate parses)
+//! - `semantic_calls` (syntax-tree semantic/cfg/flow/bindings point calls; catches eager semantics)
 //!
 //! Instrumented-stage allocation totals (`stage_alloc_count`, `stage_alloc_bytes`) are also
 //! recorded on `RatchetMetrics` and cross-checked (`alloc_bytes >= stage_alloc_bytes`).
@@ -95,6 +102,152 @@ const YAML_VACUUM_EXPECTATION: WorkloadExpectation<'static> = WorkloadExpectatio
     min_anchor_dispatches: 150,
 };
 
+/// Exhaustive mapping of every `PackLanguage` variant to its BMF ratchet coverage.
+///
+/// Adding a new language variant to `PackLanguage` fails to compile until it is either
+/// wired to a direct BMF ratchet workload or explicitly declared as a secondary pack
+/// on an already-ratcheted language adapter (zero wildcard `_ =>` arms).
+#[derive(Clone, Copy)]
+pub(crate) enum RatchetCoverage {
+    Direct(&'static str),
+    SecondaryPackOf(PackLanguage),
+}
+
+#[cfg(test)]
+const ALL_PACK_LANGUAGES: [PackLanguage; 18] = [
+    PackLanguage::Typescript,
+    PackLanguage::Rust,
+    PackLanguage::Python,
+    PackLanguage::Tastemaker,
+    PackLanguage::Go,
+    PackLanguage::Css,
+    PackLanguage::Sql,
+    PackLanguage::Html,
+    PackLanguage::Markdown,
+    PackLanguage::Vale,
+    PackLanguage::Yaml,
+    PackLanguage::YamlVacuum,
+    PackLanguage::Json,
+    PackLanguage::JsonVacuum,
+    PackLanguage::Toml,
+    PackLanguage::Bash,
+    PackLanguage::Haskell,
+    PackLanguage::Elixir,
+];
+
+pub(crate) const fn ratchet_coverage(language: PackLanguage) -> RatchetCoverage {
+    match language {
+        PackLanguage::Python => RatchetCoverage::Direct("e2e-ratchet/python"),
+        PackLanguage::Typescript => RatchetCoverage::Direct("e2e-ratchet/typescript"),
+        PackLanguage::JsonVacuum => RatchetCoverage::Direct("e2e-ratchet/json-vacuum"),
+        PackLanguage::YamlVacuum => RatchetCoverage::Direct("e2e-ratchet/yaml-vacuum"),
+        PackLanguage::Rust => RatchetCoverage::Direct("e2e-ratchet/rust"),
+        PackLanguage::Go => RatchetCoverage::Direct("e2e-ratchet/go"),
+        PackLanguage::Elixir => RatchetCoverage::Direct("e2e-ratchet/elixir"),
+        PackLanguage::Haskell => RatchetCoverage::Direct("e2e-ratchet/haskell"),
+        PackLanguage::Bash => RatchetCoverage::Direct("e2e-ratchet/bash"),
+        PackLanguage::Sql => RatchetCoverage::Direct("e2e-ratchet/sql"),
+        PackLanguage::Css => RatchetCoverage::Direct("e2e-ratchet/css"),
+        PackLanguage::Html => RatchetCoverage::Direct("e2e-ratchet/html"),
+        PackLanguage::Markdown => RatchetCoverage::Direct("e2e-ratchet/markdown"),
+        PackLanguage::Toml => RatchetCoverage::Direct("e2e-ratchet/toml"),
+        PackLanguage::Tastemaker => RatchetCoverage::SecondaryPackOf(PackLanguage::Rust),
+        PackLanguage::Vale => RatchetCoverage::SecondaryPackOf(PackLanguage::Markdown),
+        PackLanguage::Yaml => RatchetCoverage::SecondaryPackOf(PackLanguage::YamlVacuum),
+        PackLanguage::Json => RatchetCoverage::SecondaryPackOf(PackLanguage::JsonVacuum),
+    }
+}
+
+const RUST_EXPECTATION: WorkloadExpectation<'static> = WorkloadExpectation {
+    expected_files: 1,
+    expected_rules: 70,
+    expected_dedup_hits: 20,
+    expected_sha256_dedup: "83b31bd5ac411157e67a39612b0ef4c44145c69f64e97751f49113217ba1a8da",
+    min_nodes_visited: 3_500,
+    min_anchor_dispatches: 500,
+};
+
+const GO_EXPECTATION: WorkloadExpectation<'static> = WorkloadExpectation {
+    expected_files: 1,
+    expected_rules: 65,
+    expected_dedup_hits: 21,
+    expected_sha256_dedup: "2f80354dbb6b22123767a67a0939b66e929950e75c7e8e216c197d4fef39825b",
+    min_nodes_visited: 2_800,
+    min_anchor_dispatches: 600,
+};
+
+const ELIXIR_EXPECTATION: WorkloadExpectation<'static> = WorkloadExpectation {
+    expected_files: 1,
+    expected_rules: 90,
+    expected_dedup_hits: 40,
+    expected_sha256_dedup: "1fa6573b356695f928cba454e2d835731412de5a5108f74d8606ea5e3f9c2927",
+    min_nodes_visited: 1_800,
+    min_anchor_dispatches: 4_000,
+};
+
+const HASKELL_EXPECTATION: WorkloadExpectation<'static> = WorkloadExpectation {
+    expected_files: 1,
+    expected_rules: 142,
+    expected_dedup_hits: 20,
+    expected_sha256_dedup: "9baab325d13edb91de988017dd7fc0185afb9f9c8d2f96bcf91cb2640921c7de",
+    min_nodes_visited: 2_100,
+    min_anchor_dispatches: 450,
+};
+
+const BASH_EXPECTATION: WorkloadExpectation<'static> = WorkloadExpectation {
+    expected_files: 1,
+    expected_rules: 132,
+    expected_dedup_hits: 40,
+    expected_sha256_dedup: "66039dc38b22060c483e0caaafb950fba7f824a69f90818f8e1a1251097cb5ba",
+    min_nodes_visited: 1_400,
+    min_anchor_dispatches: 800,
+};
+
+const SQL_EXPECTATION: WorkloadExpectation<'static> = WorkloadExpectation {
+    expected_files: 1,
+    expected_rules: 64,
+    expected_dedup_hits: 320,
+    expected_sha256_dedup: "55aea3952f5e2fcb3f5b1d7743ba5b3072c88d3076285116e0d0852e8a66ccf3",
+    min_nodes_visited: 1_900,
+    min_anchor_dispatches: 12_000,
+};
+
+const CSS_EXPECTATION: WorkloadExpectation<'static> = WorkloadExpectation {
+    expected_files: 1,
+    expected_rules: 78,
+    expected_dedup_hits: 20,
+    expected_sha256_dedup: "df72cf393f62679edd49684d6425beb7b6021a91f769ed89bf53447888860ec3",
+    min_nodes_visited: 900,
+    min_anchor_dispatches: 12_000,
+};
+
+const HTML_EXPECTATION: WorkloadExpectation<'static> = WorkloadExpectation {
+    expected_files: 1,
+    expected_rules: 85,
+    expected_dedup_hits: 20,
+    expected_sha256_dedup: "4fa95bdf2b17fbd300e971d315d8a84f84efe7ec9faac1f3a46648cf95ba9889",
+    min_nodes_visited: 950,
+    min_anchor_dispatches: 1_800,
+};
+
+const MARKDOWN_EXPECTATION: WorkloadExpectation<'static> = WorkloadExpectation {
+    expected_files: 1,
+    expected_rules: 47,
+    expected_dedup_hits: 133,
+    expected_sha256_dedup: "7067f0e86ef1e35204db5443386a4190e6a531d352e4e7d6aa91d05efc4730e8",
+    min_nodes_visited: 550,
+    min_anchor_dispatches: 1_200,
+};
+
+const TOML_EXPECTATION: WorkloadExpectation<'static> = WorkloadExpectation {
+    expected_files: 1,
+    expected_rules: 45,
+    expected_dedup_hits: 14,
+    expected_sha256_dedup: "ad07f14743f80cd521d701d752ed0875c2d7f6b77bf40683bda7f2622eb2f929",
+    min_nodes_visited: 800,
+    min_anchor_dispatches: 400,
+};
+
 /// Deterministic execution and allocation metrics for one synthetic workload.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RatchetMetrics {
@@ -105,6 +258,8 @@ pub(crate) struct RatchetMetrics {
     pub(crate) nodes_visited: u64,
     pub(crate) anchor_dispatches: u64,
     pub(crate) dispatches_per_1k_nodes: f64,
+    pub(crate) parse_calls: u64,
+    pub(crate) semantic_calls: u64,
     /// Instrumented-stage allocation count (`ExclusiveProfiler` stages only).
     pub(crate) stage_alloc_count: u64,
     /// Instrumented-stage allocated bytes (`ExclusiveProfiler` stages only).
@@ -160,6 +315,18 @@ impl RatchetMetrics {
             "nodes_visited",
             BmfMeasure {
                 value: self.nodes_visited as f64,
+            },
+        );
+        measures.insert(
+            "parse_calls",
+            BmfMeasure {
+                value: self.parse_calls as f64,
+            },
+        );
+        measures.insert(
+            "semantic_calls",
+            BmfMeasure {
+                value: self.semantic_calls as f64,
             },
         );
         measures
@@ -276,6 +443,295 @@ fn synth_yaml_vacuum_fixture() -> String {
     out
 }
 
+fn synth_rust_fixture() -> String {
+    let mut out = String::with_capacity(24 * 1024);
+    out.push_str("pub fn dispatch(x: i32) -> i32 {\n    match x {\n");
+    for i in 0..160_usize {
+        if writeln!(&mut out, "        {i} => x.wrapping_add({i}),").is_err() {
+            unreachable!("writing to String cannot fail");
+        }
+    }
+    out.push_str("        _ => 0,\n    }\n}\n\n");
+    for i in 0..60_usize {
+        if i % 6 == 0 {
+            if writeln!(
+                &mut out,
+                "pub fn range_{i}() -> std::ops::Range<char> {{ 'a'..'z' }}"
+            )
+            .is_err()
+            {
+                unreachable!("writing to String cannot fail");
+            }
+        } else if i % 6 == 1 {
+            if writeln!(
+                &mut out,
+                "pub fn parens_{i}(x: i32) -> i32 {{ ((x + {i})) }}"
+            )
+            .is_err()
+            {
+                unreachable!("writing to String cannot fail");
+            }
+        } else if writeln!(
+            &mut out,
+            "pub fn compute_{i}(a: i32, b: i32) -> i32 {{ a.wrapping_add(b).wrapping_add({i}) }}"
+        )
+        .is_err()
+        {
+            unreachable!("writing to String cannot fail");
+        }
+    }
+    out
+}
+
+fn synth_go_fixture() -> String {
+    let mut out = String::with_capacity(24 * 1024);
+    out.push_str("package ratchet\n\nimport (\n\t\"fmt\"\n\t_ \"os\"\n)\n\nvar (\n");
+    for i in 0..120_usize {
+        if writeln!(&mut out, "\tval{i} = fmt.Sprintf(\"%d\", {i})").is_err() {
+            unreachable!("writing to String cannot fail");
+        }
+    }
+    out.push_str(")\n\n");
+    for i in 0..80_usize {
+        if i % 8 == 0 {
+            if writeln!(
+                &mut out,
+                "func check{i}(flag bool) bool {{ return flag == true }}"
+            )
+            .is_err()
+            {
+                unreachable!("writing to String cannot fail");
+            }
+        } else if i % 8 == 1 {
+            if writeln!(
+                &mut out,
+                "func naked{i}() (res int) {{ res = {i}; return }}"
+            )
+            .is_err()
+            {
+                unreachable!("writing to String cannot fail");
+            }
+        } else if writeln!(
+            &mut out,
+            "func compute{i}(x int) int {{ if x > {i} {{ return x + 1 }}; return x + {i} }}"
+        )
+        .is_err()
+        {
+            unreachable!("writing to String cannot fail");
+        }
+    }
+    out
+}
+
+fn synth_elixir_fixture() -> String {
+    let mut out = String::with_capacity(20 * 1024);
+    out.push_str("defmodule Ratchet do\n  @moduledoc \"Ratchet workload.\"\n");
+    for i in 0..150_usize {
+        if i % 15 == 0 {
+            if writeln!(
+                &mut out,
+                "  # TODO: simplify branch {i}\n  def call_{i}(x), do: Alpha.Beta.one() + x + {i}"
+            )
+            .is_err()
+            {
+                unreachable!("writing to String cannot fail");
+            }
+        } else if i % 15 == 1 {
+            if writeln!(
+                &mut out,
+                "  def call_{i}(x), do: Alpha.Beta.two() + x + 100000 + {i}"
+            )
+            .is_err()
+            {
+                unreachable!("writing to String cannot fail");
+            }
+        } else if writeln!(&mut out, "  def fn_{i}(x), do: x + {i}").is_err() {
+            unreachable!("writing to String cannot fail");
+        }
+    }
+    out.push_str("end\n");
+    out
+}
+
+fn synth_haskell_fixture() -> String {
+    let mut out = String::with_capacity(20 * 1024);
+    out.push_str("module Ratchet where\n\n");
+    for i in 0..160_usize {
+        if i % 16 == 0 {
+            if writeln!(
+                &mut out,
+                "fmt{i} :: [Int] -> [String]\nfmt{i} = map (\\x -> show x)"
+            )
+            .is_err()
+            {
+                unreachable!("writing to String cannot fail");
+            }
+        } else if i % 16 == 1 {
+            if writeln!(&mut out, "eta{i} :: Int -> String\neta{i} x = show x").is_err() {
+                unreachable!("writing to String cannot fail");
+            }
+        } else if writeln!(&mut out, "fn{i} :: Int -> Int\nfn{i} x = x + {i}").is_err() {
+            unreachable!("writing to String cannot fail");
+        }
+    }
+    out
+}
+
+fn synth_bash_fixture() -> String {
+    let mut out = String::with_capacity(20 * 1024);
+    out.push_str("#!/usr/bin/env bash\nset -euo pipefail\narr=(a b c)\n");
+    for i in 0..160_usize {
+        if i % 16 == 0 {
+            if writeln!(&mut out, "out_{i}=`echo \"item_{i}\"`\necho \"$arr[0]\"").is_err() {
+                unreachable!("writing to String cannot fail");
+            }
+        } else if writeln!(&mut out, "var_{i}=\"hello_{i}\"\necho \"${{var_{i}}}\"").is_err() {
+            unreachable!("writing to String cannot fail");
+        }
+    }
+    out
+}
+
+fn synth_sql_fixture() -> String {
+    let mut out = String::with_capacity(20 * 1024);
+    for i in 0..160_usize {
+        if i % 16 == 0 {
+            if writeln!(
+                &mut out,
+                "SELECT a.id FROM users_{} a WHERE a.status = {i};",
+                i % 16
+            )
+            .is_err()
+            {
+                unreachable!("writing to String cannot fail");
+            }
+        } else if i % 16 == 1 {
+            if writeln!(
+                &mut out,
+                "SELECT id user_id FROM users_{} WHERE status = {i};",
+                i % 16
+            )
+            .is_err()
+            {
+                unreachable!("writing to String cannot fail");
+            }
+        } else if writeln!(
+            &mut out,
+            "SELECT u.id, u.name FROM users_{} AS u WHERE u.status = {i};",
+            i % 16
+        )
+        .is_err()
+        {
+            unreachable!("writing to String cannot fail");
+        }
+    }
+    out
+}
+
+fn synth_css_fixture() -> String {
+    let mut out = String::with_capacity(20 * 1024);
+    for i in 0..160_usize {
+        if i % 16 == 0 {
+            if writeln!(&mut out, ".fade-{i} {{ opacity: 50%; color: #123456; }}").is_err() {
+                unreachable!("writing to String cannot fail");
+            }
+        } else if i % 16 == 1 {
+            if writeln!(&mut out, ".empty-{i} {{}}").is_err() {
+                unreachable!("writing to String cannot fail");
+            }
+        } else if writeln!(
+            &mut out,
+            ".cls-{i} {{ color: #123456; margin: 4px 8px; padding: 2px; display: flex; }}"
+        )
+        .is_err()
+        {
+            unreachable!("writing to String cannot fail");
+        }
+    }
+    out
+}
+
+fn synth_html_fixture() -> String {
+    let mut out = String::with_capacity(24 * 1024);
+    out.push_str(
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head><title>Ratchet</title></head>\n<body>\n",
+    );
+    for i in 0..180_usize {
+        if i % 18 == 0 {
+            if writeln!(
+                &mut out,
+                "<div aria-label=\"Box {i}\"><img src=\"img_{i}.png\"></div>"
+            )
+            .is_err()
+            {
+                unreachable!("writing to String cannot fail");
+            }
+        } else if writeln!(
+            &mut out,
+            "<div class=\"c{}\" data-id=\"{i}\"><span>item {i}</span></div>",
+            i % 16
+        )
+        .is_err()
+        {
+            unreachable!("writing to String cannot fail");
+        }
+    }
+    out.push_str("</body>\n</html>\n");
+    out
+}
+
+fn synth_markdown_fixture() -> String {
+    let mut out = String::with_capacity(18 * 1024);
+    out.push_str("# Ratchet Document\n\n");
+    for i in 0..120_usize {
+        if i % 20 == 0 {
+            if writeln!(
+                &mut out,
+                "### Skipped Level {i}\n\n* First item {i}\n- Mixed marker {i}\n"
+            )
+            .is_err()
+            {
+                unreachable!("writing to String cannot fail");
+            }
+        } else if writeln!(
+            &mut out,
+            "## Section {i}\n\n- Entry {i} describing deterministic analysis.\n"
+        )
+        .is_err()
+        {
+            unreachable!("writing to String cannot fail");
+        }
+    }
+    out
+}
+
+fn synth_toml_fixture() -> String {
+    let mut out = String::with_capacity(16 * 1024);
+    out.push_str(
+        "[package]\nname = \"ratchet-demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\ndescription = \"Deterministic TOML ratchet fixture.\"\nlicense = \"MIT\"\n\n[dependencies]\n",
+    );
+    for i in 0..140_usize {
+        if i % 20 == 0 {
+            if writeln!(&mut out, "dep_{i} = \"*\"").is_err() {
+                unreachable!("writing to String cannot fail");
+            }
+        } else if i % 20 == 1 {
+            if writeln!(&mut out, "dep_{i} = \"\"").is_err() {
+                unreachable!("writing to String cannot fail");
+            }
+        } else if writeln!(&mut out, "dep_{i} = \"1.0.{i}\"").is_err() {
+            unreachable!("writing to String cannot fail");
+        }
+    }
+    out.push_str("\n[features]\ndefault = []\n");
+    for i in 0..80_usize {
+        if writeln!(&mut out, "feat_{i} = []").is_err() {
+            unreachable!("writing to String cannot fail");
+        }
+    }
+    out
+}
+
 fn load_pack_rules(pack: &Path, fragment_prefix: &str) -> Result<Vec<Rule>, String> {
     let rules = discover_rule_names(pack)?;
     let mod_paths = module_paths(pack, None, Some(fragment_prefix))?;
@@ -365,7 +821,7 @@ fn load_pack_rules(pack: &Path, fragment_prefix: &str) -> Result<Vec<Rule>, Stri
     )
 }
 
-/// Measure all four deterministic synthetic workloads and return their BMF document.
+/// Measure all 14 deterministic synthetic language workloads and return their BMF document.
 pub(crate) fn collect_bmf_ratchet()
 -> Result<BTreeMap<String, BTreeMap<&'static str, BmfMeasure>>, String> {
     let _alloc_guard = AllocTrackingGuard::enable();
@@ -389,88 +845,172 @@ pub(crate) fn collect_bmf_ratchet()
         }};
     }
 
-    // 1. Python (Ruff)
-    {
-        let spec = spec_for(PackLanguage::Python);
-        let pack = canonical_pack_dir(spec.language_dir, spec.linter_dir);
-        let rules = load_pack_rules(&pack, spec.fragment_prefix)?;
-        let py_src = synth_python_fixture();
-        let input = WorkloadInput {
-            rules,
-            file_name: "ratchet.py",
-            warmup_content: b"x = 1\n",
-            content: py_src.as_bytes(),
-            expect: PYTHON_EXPECTATION,
-        };
-        let metrics = measure_provider!(
-            |kit| ryo_python::factory::new(kit, PythonSettings::new(TargetVersion::Py312)),
-            input
-        )?;
-        bmf.insert(
-            String::from("e2e-ratchet/python"),
-            metrics.to_bmf_measures(),
-        );
+    macro_rules! run_ratchet_workload {
+        ($lang:expr, $file_name:expr, $warmup:expr, $content:expr, $expect:expr, $make_provider:expr) => {{
+            let spec = spec_for($lang);
+            let pack = canonical_pack_dir(spec.language_dir, spec.linter_dir);
+            let rules = load_pack_rules(&pack, spec.fragment_prefix)?;
+            let src = $content;
+            let input = WorkloadInput {
+                rules,
+                file_name: $file_name,
+                warmup_content: $warmup,
+                content: src.as_bytes(),
+                expect: $expect,
+            };
+            let metrics = measure_provider!($make_provider, input)?;
+            let bench_name = match ratchet_coverage($lang) {
+                RatchetCoverage::Direct(name) => name,
+                RatchetCoverage::SecondaryPackOf(primary) => {
+                    unreachable!(
+                        "direct workload language must map to RatchetCoverage::Direct, not secondary pack of {}",
+                        spec_for(primary).mode
+                    )
+                }
+            };
+            bmf.insert(String::from(bench_name), metrics.to_bmf_measures());
+        }};
     }
+
+    // 1. Python (Ruff)
+    run_ratchet_workload!(
+        PackLanguage::Python,
+        "ratchet.py",
+        b"x = 1\n",
+        synth_python_fixture(),
+        PYTHON_EXPECTATION,
+        |kit| ryo_python::factory::new(kit, PythonSettings::new(TargetVersion::Py312))
+    );
 
     // 2. TypeScript (Oxlint)
-    {
-        let spec = spec_for(PackLanguage::Typescript);
-        let pack = canonical_pack_dir(spec.language_dir, spec.linter_dir);
-        let rules = load_pack_rules(&pack, spec.fragment_prefix)?;
-        let ts_src = synth_typescript_fixture();
-        let input = WorkloadInput {
-            rules,
-            file_name: "ratchet.ts",
-            warmup_content: b"export const x = 1;\n",
-            content: ts_src.as_bytes(),
-            expect: TYPESCRIPT_EXPECTATION,
-        };
-        let metrics = measure_provider!(ryo_typescript::factory::new, input)?;
-        bmf.insert(
-            String::from("e2e-ratchet/typescript"),
-            metrics.to_bmf_measures(),
-        );
-    }
+    run_ratchet_workload!(
+        PackLanguage::Typescript,
+        "ratchet.ts",
+        b"export const x = 1;\n",
+        synth_typescript_fixture(),
+        TYPESCRIPT_EXPECTATION,
+        ryo_typescript::factory::new
+    );
 
     // 3. JSON (Vacuum)
-    {
-        let spec = spec_for(PackLanguage::JsonVacuum);
-        let pack = canonical_pack_dir(spec.language_dir, spec.linter_dir);
-        let rules = load_pack_rules(&pack, spec.fragment_prefix)?;
-        let json_src = synth_json_vacuum_fixture();
-        let input = WorkloadInput {
-            rules,
-            file_name: "ratchet.json",
-            warmup_content: b"{\"openapi\":\"3.0.3\"}\n",
-            content: json_src.as_bytes(),
-            expect: JSON_VACUUM_EXPECTATION,
-        };
-        let metrics = measure_provider!(ryo_json::factory::new, input)?;
-        bmf.insert(
-            String::from("e2e-ratchet/json-vacuum"),
-            metrics.to_bmf_measures(),
-        );
-    }
+    run_ratchet_workload!(
+        PackLanguage::JsonVacuum,
+        "ratchet.json",
+        b"{\"openapi\":\"3.0.3\"}\n",
+        synth_json_vacuum_fixture(),
+        JSON_VACUUM_EXPECTATION,
+        ryo_json::factory::new
+    );
 
     // 4. YAML (Vacuum)
-    {
-        let spec = spec_for(PackLanguage::YamlVacuum);
-        let pack = canonical_pack_dir(spec.language_dir, spec.linter_dir);
-        let rules = load_pack_rules(&pack, spec.fragment_prefix)?;
-        let yaml_src = synth_yaml_vacuum_fixture();
-        let input = WorkloadInput {
-            rules,
-            file_name: "ratchet.yaml",
-            warmup_content: b"openapi: '3.0.3'\n",
-            content: yaml_src.as_bytes(),
-            expect: YAML_VACUUM_EXPECTATION,
-        };
-        let metrics = measure_provider!(ryo_yaml::factory::new, input)?;
-        bmf.insert(
-            String::from("e2e-ratchet/yaml-vacuum"),
-            metrics.to_bmf_measures(),
-        );
-    }
+    run_ratchet_workload!(
+        PackLanguage::YamlVacuum,
+        "ratchet.yaml",
+        b"openapi: '3.0.3'\n",
+        synth_yaml_vacuum_fixture(),
+        YAML_VACUUM_EXPECTATION,
+        ryo_yaml::factory::new
+    );
+
+    // 5. Rust (Clippy)
+    run_ratchet_workload!(
+        PackLanguage::Rust,
+        "ratchet.rs",
+        b"pub fn x() {}\n",
+        synth_rust_fixture(),
+        RUST_EXPECTATION,
+        ryo_rust::factory::new
+    );
+
+    // 6. Go (Revive)
+    run_ratchet_workload!(
+        PackLanguage::Go,
+        "ratchet.go",
+        b"package p\n",
+        synth_go_fixture(),
+        GO_EXPECTATION,
+        ryo_go::factory::new
+    );
+
+    // 7. Elixir (Credo)
+    run_ratchet_workload!(
+        PackLanguage::Elixir,
+        "ratchet.ex",
+        b"defmodule Warmup do\nend\n",
+        synth_elixir_fixture(),
+        ELIXIR_EXPECTATION,
+        ryo_elixir::factory::new
+    );
+
+    // 8. Haskell (HLint)
+    run_ratchet_workload!(
+        PackLanguage::Haskell,
+        "ratchet.hs",
+        b"module Warmup where\nx = 1\n",
+        synth_haskell_fixture(),
+        HASKELL_EXPECTATION,
+        |kit| ryo_haskell::factory::new(kit, ryo_haskell::settings::Settings::latest())
+    );
+
+    // 9. Bash (ShellCheck)
+    run_ratchet_workload!(
+        PackLanguage::Bash,
+        "ratchet.sh",
+        b"#!/usr/bin/env bash\necho ok\n",
+        synth_bash_fixture(),
+        BASH_EXPECTATION,
+        |kit| ryo_bash::factory::new(kit, ryo_bash::settings::Settings::latest())
+    );
+
+    // 10. SQL (SQLFluff)
+    run_ratchet_workload!(
+        PackLanguage::Sql,
+        "ratchet.sql",
+        b"SELECT 1;\n",
+        synth_sql_fixture(),
+        SQL_EXPECTATION,
+        ryo_sql::factory::new
+    );
+
+    // 11. CSS (Stylelint)
+    run_ratchet_workload!(
+        PackLanguage::Css,
+        "ratchet.css",
+        b".a { color: #000; }\n",
+        synth_css_fixture(),
+        CSS_EXPECTATION,
+        ryo_css::factory::new
+    );
+
+    // 12. HTML (html-validate)
+    run_ratchet_workload!(
+        PackLanguage::Html,
+        "ratchet.html",
+        b"<!DOCTYPE html><html lang=\"en\"><head><title>W</title></head><body></body></html>\n",
+        synth_html_fixture(),
+        HTML_EXPECTATION,
+        ryo_html::factory::new
+    );
+
+    // 13. Markdown (markdownlint)
+    run_ratchet_workload!(
+        PackLanguage::Markdown,
+        "ratchet.md",
+        b"# Warmup\n",
+        synth_markdown_fixture(),
+        MARKDOWN_EXPECTATION,
+        ryo_markdown::factory::new
+    );
+
+    // 14. TOML (Taplo)
+    run_ratchet_workload!(
+        PackLanguage::Toml,
+        "Cargo.toml",
+        b"[package]\nname = \"w\"\nversion = \"0.1.0\"\n",
+        synth_toml_fixture(),
+        TOML_EXPECTATION,
+        ryo_toml::factory::new
+    );
 
     Ok(bmf)
 }
@@ -652,9 +1192,30 @@ fn verify_workload_expectation(
     Ok(())
 }
 
+enum SyntaxTreePointKind {
+    Parse,
+    Semantic,
+    Other,
+}
+
+fn classify_syntax_tree_point(point: &str) -> SyntaxTreePointKind {
+    let Some((prefix, suffix)) = point.rsplit_once('.') else {
+        return SyntaxTreePointKind::Other;
+    };
+    if prefix.split_once("::syntax_tree::").is_none() {
+        return SyntaxTreePointKind::Other;
+    }
+    match suffix {
+        "parse" => SyntaxTreePointKind::Parse,
+        "semantic" | "cfg" | "flow" | "bindings" => SyntaxTreePointKind::Semantic,
+        _ => SyntaxTreePointKind::Other,
+    }
+}
+
 fn verify_stage_instrumentation(
     file_name: &str,
     stage_count: usize,
+    parse_calls: u64,
     stage_alloc_count: u64,
     stage_alloc_bytes: u64,
     process_alloc_count: u64,
@@ -663,6 +1224,11 @@ fn verify_stage_instrumentation(
     if stage_count == 0 {
         return Err(format_error(format_args!(
             "{file_name}: BMF ratchet recorded 0 instrumented stages (instrumentation disconnected)"
+        )));
+    }
+    if parse_calls == 0 {
+        return Err(format_error(format_args!(
+            "{file_name}: BMF ratchet recorded 0 syntax_tree parse calls (provider instrumentation disconnected)"
         )));
     }
     if stage_alloc_count == 0 || stage_alloc_bytes == 0 {
@@ -757,6 +1323,19 @@ fn measure_with_client<C: Client>(
         stage_alloc_count = stage_alloc_count.saturating_add(totals.self_alloc_count);
         stage_alloc_bytes = stage_alloc_bytes.saturating_add(totals.self_alloc_bytes);
     }
+    let mut parse_calls = 0_u64;
+    let mut semantic_calls = 0_u64;
+    for (&point, totals) in &snapshot.points {
+        match classify_syntax_tree_point(point) {
+            SyntaxTreePointKind::Parse => {
+                parse_calls = parse_calls.saturating_add(totals.calls);
+            }
+            SyntaxTreePointKind::Semantic => {
+                semantic_calls = semantic_calls.saturating_add(totals.calls);
+            }
+            SyntaxTreePointKind::Other => {}
+        }
+    }
 
     verify_workload_expectation(
         &WorkloadObserved {
@@ -787,6 +1366,7 @@ fn measure_with_client<C: Client>(
     verify_stage_instrumentation(
         file_name,
         snapshot.stages.len(),
+        parse_calls,
         stage_alloc_count_u64,
         stage_alloc_bytes_u64,
         process_alloc_count,
@@ -809,6 +1389,8 @@ fn measure_with_client<C: Client>(
         nodes_visited,
         anchor_dispatches,
         dispatches_per_1k_nodes,
+        parse_calls,
+        semantic_calls,
         stage_alloc_count: stage_alloc_count_u64,
         stage_alloc_bytes: stage_alloc_bytes_u64,
         alloc_count: process_alloc_count,
@@ -852,13 +1434,24 @@ mod tests {
         let first = collect_bmf_ratchet().expect("first bmf-ratchet run");
         let second = collect_bmf_ratchet().expect("second bmf-ratchet run");
 
-        assert_eq!(first.len(), 4);
-        for expected_bench in [
+        assert_eq!(first.len(), 14);
+        let expected_benches = [
+            "e2e-ratchet/bash",
+            "e2e-ratchet/css",
+            "e2e-ratchet/elixir",
+            "e2e-ratchet/go",
+            "e2e-ratchet/haskell",
+            "e2e-ratchet/html",
             "e2e-ratchet/json-vacuum",
+            "e2e-ratchet/markdown",
             "e2e-ratchet/python",
+            "e2e-ratchet/rust",
+            "e2e-ratchet/sql",
+            "e2e-ratchet/toml",
             "e2e-ratchet/typescript",
             "e2e-ratchet/yaml-vacuum",
-        ] {
+        ];
+        for expected_bench in expected_benches {
             let m1 = first
                 .get(expected_bench)
                 .unwrap_or_else(|| panic!("missing benchmark {expected_bench}"));
@@ -874,6 +1467,8 @@ mod tests {
                 "anchor_dispatches",
                 "dispatches_per_1k_nodes",
                 "nodes_visited",
+                "parse_calls",
+                "semantic_calls",
             ] {
                 let v1 = m1
                     .get(expected_measure)
@@ -911,7 +1506,56 @@ mod tests {
                 m1["anchor_dispatches"].value > 0.0,
                 "{expected_bench} recorded 0 anchor_dispatches"
             );
+            assert_eq!(
+                m1["parse_calls"].value, 1.0,
+                "{expected_bench} expected exactly 1 parse call on 1-file workload"
+            );
         }
+
+        // Verify exhaustive PackLanguage coverage: every Direct language is present in the BMF
+        // output, and every SecondaryPackOf maps to a Direct language with the same language_dir.
+        let mut direct_language_dirs = std::collections::BTreeSet::new();
+        for lang in ALL_PACK_LANGUAGES {
+            let lang_spec = spec_for(lang);
+            match ratchet_coverage(lang) {
+                RatchetCoverage::Direct(bench) => {
+                    assert!(
+                        first.contains_key(bench),
+                        "Direct PackLanguage `{}` bench `{bench}` missing from BMF output",
+                        lang_spec.mode
+                    );
+                    assert!(
+                        direct_language_dirs.insert(lang_spec.language_dir),
+                        "duplicate direct ratchet workload for language_dir `{}`",
+                        lang_spec.language_dir
+                    );
+                }
+                RatchetCoverage::SecondaryPackOf(primary) => {
+                    let primary_spec = spec_for(primary);
+                    assert_eq!(
+                        lang_spec.language_dir, primary_spec.language_dir,
+                        "secondary pack `{}` must map to a primary pack with the same language_dir",
+                        lang_spec.mode
+                    );
+                    match ratchet_coverage(primary) {
+                        RatchetCoverage::Direct(bench) => {
+                            assert!(
+                                first.contains_key(bench),
+                                "primary bench `{bench}` missing for secondary pack `{}`",
+                                lang_spec.mode
+                            );
+                        }
+                        RatchetCoverage::SecondaryPackOf(_) => {
+                            panic!(
+                                "secondary pack `{}` must map directly to a RatchetCoverage::Direct language",
+                                lang_spec.mode
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(direct_language_dirs.len(), 14);
 
         // Verify JSON wire format matches Asymptote's MetricsSchema exactly (no unknown fields).
         let text = serde_json::to_string_pretty(&first).expect("serialize BMF");
@@ -1025,14 +1669,22 @@ mod tests {
 
     #[test]
     fn disconnected_instrumentation_fails_bmf_validation_loudly() {
-        let err_empty_stages = verify_stage_instrumentation("ratchet.json", 0, 10, 1024, 20, 2048)
-            .expect_err("empty stages must fail loudly");
+        let err_empty_stages =
+            verify_stage_instrumentation("ratchet.json", 0, 1, 10, 1024, 20, 2048)
+                .expect_err("empty stages must fail loudly");
         assert!(
             err_empty_stages.contains("0 instrumented stages"),
             "{err_empty_stages}"
         );
 
-        let err_zero_allocs = verify_stage_instrumentation("ratchet.json", 3, 0, 0, 20, 2048)
+        let err_zero_parse = verify_stage_instrumentation("ratchet.json", 3, 0, 10, 1024, 20, 2048)
+            .expect_err("zero parse calls must fail loudly");
+        assert!(
+            err_zero_parse.contains("0 syntax_tree parse calls"),
+            "{err_zero_parse}"
+        );
+
+        let err_zero_allocs = verify_stage_instrumentation("ratchet.json", 3, 1, 0, 0, 20, 2048)
             .expect_err("zero stage allocations must fail loudly");
         assert!(
             err_zero_allocs.contains("zero stage allocations"),
