@@ -5,9 +5,9 @@ use super::schema::{
     AuditRequest, AuditSpanHit, BindingsView, CompiledStreamBranch, CompiledStreamCond,
     ContainEntry, DirCodeKey, DirectFactEntry, DirectiveMarks, EvalFrame, EvalInt, EvalReject,
     EvalSpanKey, ExcludedKey, FactHead, GovernedHit, GroupWinTask, HitBufferLen, HitKey, IdxRange,
-    MarkedRange, MinSegment, OpEntry, PendingStreamSlot, PublishedHit, RuleDirectiveTarget,
-    SharedBytes, StackVal, StartMinEntry, StreamSlotExpr, TaggedContainEntry, TaggedInterval,
-    TargetLineKey, WinKey,
+    MarkedRange, MinSegment, OpEntry, OverlayIdx, PendingStreamSlot, PoolRange, PoolSlotCount,
+    PoolSlotIdx, PublishedHit, RuleDirectiveTarget, SharedBytes, StackVal, StartMinEntry,
+    StreamSlotExpr, TaggedContainEntry, TaggedInterval, TargetLineKey, WinKey,
 };
 use crate::compare::schema::{CompiledExtractSpec, EvalCell};
 use crate::direct_match::concepts::program_ir::schema::{
@@ -23,6 +23,7 @@ use ryo_language::{ByteSpan, Flag, KindBits, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{BoundPathQuery, MatchValue};
 use ryo_relations::table::types::Count;
 use std::collections::BTreeMap;
+use std::marker::PhantomData;
 
 /// Typed reusable owned byte scratch buffer for scalar transforms.
 #[repr(transparent)]
@@ -89,7 +90,7 @@ pub(super) enum FactView<'a> {
     },
 }
 
-/// Zero-`Rc` `Copy` surviving structural hit referencing per-file flat pools.
+/// Zero-`Rc` `Copy` surviving structural hit referencing per-file flat pools (`28 B`).
 #[derive(Clone, Copy)]
 pub(super) struct FactRow<N> {
     /// Captured slot bindings handle referencing `RowWorkBufs::binding_pool`.
@@ -97,7 +98,7 @@ pub(super) struct FactRow<N> {
     /// Head of lazy syntax facts linked inside `RowWorkBufs::fact_pool`.
     pub(super) facts: FactHead,
     /// Precomputed `ancestor_count` slice inside `RowWorkBufs::anc_pool`.
-    pub(super) anc_counts: IdxRange,
+    pub(super) anc_counts: PoolRange,
 }
 
 /// Borrowed context for evaluating a scalar `where` condition.
@@ -545,10 +546,10 @@ pub(super) struct StreamSlotBuilder<'a> {
     pub(super) scratch: StreamSlotCompileScratch<'a>,
 }
 
-/// Fact row paired with its original index for stable preorder sorting.
+/// Compact fact row paired with its arrival index for in-place unstable preorder sorting (`32 B`).
 pub(super) struct IndexedFactRow<N> {
     /// Original arrival index.
-    pub(super) idx: Count,
+    pub(super) idx: PoolSlotIdx,
     /// Fact row payload.
     pub(super) row: FactRow<N>,
 }
@@ -700,19 +701,28 @@ pub(super) enum LazyDirectiveState<'s> {
     },
 }
 
-/// Zero-`Rc` `Copy` bindings handle referencing `RowWorkBufs::binding_pool` with optional inline override.
+/// Zero-`Rc` compact (`16 B`) `Copy` bindings handle referencing `RowWorkBufs::binding_pool`.
 #[derive(Clone, Copy)]
 pub(super) enum RowBindings<N> {
     /// Contiguous slice inside `binding_pool`.
-    Pool(IdxRange),
-    /// Shared base slice inside `binding_pool` with a single inline overridden slot.
+    Pool {
+        /// Inclusive start index inside `binding_pool`.
+        start: PoolSlotIdx,
+        /// Number of slots in this binding slice.
+        len: PoolSlotCount,
+    },
+    /// Shared base slice inside `binding_pool` with a single overridden slot stored in `binding_pool`.
     Overlay {
-        /// Base bindings range inside `binding_pool`.
-        base: IdxRange,
-        /// Overridden index inside `base`.
-        patch_idx: Count,
-        /// Replacement binding at `patch_idx`.
-        patch: BoundSlot<N>,
+        /// Inclusive start index of the base bindings slice inside `binding_pool`.
+        base_start: PoolSlotIdx,
+        /// Number of slots in the base bindings slice.
+        base_len: PoolSlotCount,
+        /// Overridden index inside the base slice.
+        patch_idx: OverlayIdx,
+        /// Index of the replacement `BoundSlot<N>` inside `binding_pool`.
+        patch_slot: PoolSlotIdx,
+        /// Node type marker (zero-sized).
+        marker: PhantomData<fn() -> N>,
     },
 }
 
@@ -731,6 +741,6 @@ pub(super) enum BindingSource<'a, N> {
         /// Pooled or overlaid binding handle.
         bindings: RowBindings<N>,
         /// Ancestor counts range inside `anc_pool`.
-        anc_counts: IdxRange,
+        anc_counts: PoolRange,
     },
 }

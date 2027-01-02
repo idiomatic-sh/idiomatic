@@ -10,7 +10,7 @@ use super::super::types::{
     AcceptedExtractRow, DeferredOutput, DeferredQueue, ExtentTrack, ExtractExtentOutcome,
     ExtractOutState, FactRow, FactView, WinScalar,
 };
-use super::{EvaluatorStreamService, extent, policy, row_eval, window};
+use super::{EvaluatorStreamService, extent, policy, window};
 use crate::compare::schema::{
     CompiledExtractColumn, CompiledExtractSpec, EvalCell, EvalRow, ExtractedRow,
 };
@@ -84,7 +84,7 @@ where
         &mut self,
         template: &AcceptedExtractRow<T::Node>,
         span: EvalSpanKey,
-    ) -> AcceptedExtractRow<T::Node> {
+    ) -> Result<AcceptedExtractRow<T::Node>, WalkError> {
         let dir_id = NodeIdentity {
             start: span.start,
             end: span.end,
@@ -102,7 +102,7 @@ where
         {
             let base = self
                 .bufs
-                .prepare_overlay_base(template.row.bindings, slot0_pos);
+                .prepare_overlay_base(template.row.bindings, slot0_pos)?;
             let patch = BoundSlot {
                 slot: entry.slot,
                 id: dir_id,
@@ -112,11 +112,11 @@ where
                 node: DirectBoundNode::Leaf,
                 anc_ref: entry.anc_ref,
             };
-            row_eval::overlay_bindings(base, patch_idx, patch)
+            policy::overlay_bindings(&mut self.bufs.binding_pool, base, patch_idx, patch)?
         } else {
             template.row.bindings
         };
-        AcceptedExtractRow {
+        Ok(AcceptedExtractRow {
             clause: template.clause,
             published: PublishedHit {
                 hit: DirectHit {
@@ -132,7 +132,7 @@ where
                 facts: template.row.facts,
                 anc_counts: template.row.anc_counts,
             },
-        }
+        })
     }
 
     /// Record one surviving extraction row with canonical attribute, exclusion, and directive tracking.
@@ -245,7 +245,7 @@ where
                     self.bufs.rewind_fact_pool(pool_mark.facts);
                     continue;
                 };
-                let row = self.bufs.push_row_slices(bindings, anc_counts, facts);
+                let row = self.bufs.push_row_slices(bindings, anc_counts, facts)?;
                 self.bufs.populate_lines_for_extent(clause.extent);
                 self.record_extract_with_policy(clause, clause_id, row)?;
                 if self.extract.out.retained_row_count() == out_before {
@@ -333,7 +333,7 @@ where
                 rule: audit_item.published.hit.rule,
                 span: hit.span,
             }) {
-                let audit_row = self.build_audit_extract_row(audit_item, hit.span);
+                let audit_row = self.build_audit_extract_row(audit_item, hit.span)?;
                 self.extract.out.accepted.push(audit_row);
             }
         }

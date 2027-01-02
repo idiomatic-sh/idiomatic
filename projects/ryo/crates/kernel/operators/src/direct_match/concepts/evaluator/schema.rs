@@ -45,6 +45,30 @@ pub(super) struct IdxRange {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct FactHead(pub(super) u32);
 
+/// Zero-based position inside a base binding slice replaced by a pooled overlay slot.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct OverlayIdx(pub(super) u16);
+
+/// Number of bound capture slots stored in one pooled binding slice.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PoolSlotCount(pub(super) u16);
+
+/// Index of a single entry stored inside a per-file flat pool (`binding_pool` or `anc_pool`).
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct PoolSlotIdx(pub(super) u32);
+
+/// Compact 8-byte half-open `[start, end)` range into a per-file flat pool (`binding_pool` or `anc_pool`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PoolRange {
+    /// Inclusive start index inside the flat pool.
+    pub(super) start: PoolSlotIdx,
+    /// Exclusive end index inside the flat pool.
+    pub(super) end: PoolSlotIdx,
+}
+
 /// Snapshot of flat pool lengths enabling O(1) rollback after non-deferred hits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct PoolMark {

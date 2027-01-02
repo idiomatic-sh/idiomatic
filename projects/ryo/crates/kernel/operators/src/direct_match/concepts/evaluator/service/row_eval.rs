@@ -3,8 +3,8 @@
 use super::super::constants::{EMPTY_STR, FACT_HEAD_EMPTY_RAW};
 use super::super::interface::EvaluatorServicePort;
 use super::super::schema::{
-    BindingSlotPos, BoundLookup, DirectFactEntry, EvalReject, FactHead, IdxRange, PoolMark,
-    SimpleClauseOutcome,
+    BindingSlotPos, BoundLookup, DirectFactEntry, EvalReject, FactHead, PoolMark, PoolRange,
+    PoolSlotCount, PoolSlotIdx, SimpleClauseOutcome,
 };
 use super::super::types::{
     BindingSource, EvalCtx, FactPoolEntry, FactRow, FactView, GroupWinPlan, RowBindings, RowStep,
@@ -130,25 +130,6 @@ where
     Ok(updated)
 }
 
-/// Apply a single-slot inline overlay onto a prepared `Pool` base.
-#[inline]
-pub(super) fn overlay_bindings<N>(
-    base_bindings: RowBindings<N>,
-    patch_idx: Count,
-    patch: BoundSlot<N>,
-) -> RowBindings<N>
-where
-    N: Copy,
-{
-    match base_bindings {
-        RowBindings::Pool(base) | RowBindings::Overlay { base, .. } => RowBindings::Overlay {
-            base,
-            patch_idx,
-            patch,
-        },
-    }
-}
-
 impl<N> RowWorkBufs<'_, N>
 where
     N: Copy,
@@ -218,62 +199,42 @@ where
         bindings: &[BoundSlot<N>],
         anc_counts: &[SlotAncCount],
         facts: FactHead,
-    ) -> FactRow<N> {
-        let b_start = self.binding_pool.len();
+    ) -> Result<FactRow<N>, WalkError> {
+        let b_start = u32::try_from(self.binding_pool.len()).map_err(|_| WalkError::Library)?;
+        let b_len = u16::try_from(bindings.len()).map_err(|_| WalkError::Library)?;
         self.binding_pool.extend_from_slice(bindings);
-        let b_range = IdxRange {
-            start: Count(b_start),
-            end: Count(self.binding_pool.len()),
-        };
         let a_range = if anc_counts.is_empty() {
-            IdxRange {
-                start: Count(0),
-                end: Count(0),
+            PoolRange {
+                start: PoolSlotIdx(0_u32),
+                end: PoolSlotIdx(0_u32),
             }
         } else {
-            let a_start = self.anc_pool.len();
+            let a_start = u32::try_from(self.anc_pool.len()).map_err(|_| WalkError::Library)?;
             self.anc_pool.extend_from_slice(anc_counts);
-            IdxRange {
-                start: Count(a_start),
-                end: Count(self.anc_pool.len()),
+            let a_end = u32::try_from(self.anc_pool.len()).map_err(|_| WalkError::Library)?;
+            PoolRange {
+                start: PoolSlotIdx(a_start),
+                end: PoolSlotIdx(a_end),
             }
         };
-        FactRow {
-            bindings: RowBindings::Pool(b_range),
+        Ok(FactRow {
+            bindings: RowBindings::Pool {
+                start: PoolSlotIdx(b_start),
+                len: PoolSlotCount(b_len),
+            },
             facts,
             anc_counts: a_range,
-        }
+        })
     }
 
     /// Materialize an existing overlay into `binding_pool` only if a different slot is about to be overlaid.
+    #[inline]
     pub(super) fn prepare_overlay_base(
         &mut self,
         bindings: RowBindings<N>,
         target_pos: BindingSlotPos,
-    ) -> RowBindings<N> {
-        let RowBindings::Overlay {
-            base,
-            patch_idx,
-            patch,
-        } = bindings
-        else {
-            return bindings;
-        };
-        if matches!(target_pos, BindingSlotPos::At(pos) if pos == patch_idx) {
-            return RowBindings::Pool(base);
-        }
-        let start = self.binding_pool.len();
-        if base.start.0 <= base.end.0 && base.end.0 <= self.binding_pool.len() {
-            self.binding_pool
-                .extend_from_within(base.start.0..base.end.0);
-        }
-        if let Some(dst) = self.binding_pool.get_mut(start + patch_idx.0) {
-            *dst = patch;
-        }
-        RowBindings::Pool(IdxRange {
-            start: Count(start),
-            end: Count(self.binding_pool.len()),
-        })
+    ) -> Result<RowBindings<N>, WalkError> {
+        policy::prepare_overlay_base(&mut self.binding_pool, bindings, target_pos)
     }
 
     /// Populate `self.line_starts` lazily if projecting `extent_kind` needs physical line offsets.
@@ -301,14 +262,19 @@ where
             BindingSlotPos::At(idx) => row.bindings.get_at(&self.binding_pool, idx),
             BindingSlotPos::Absent => BoundLookup::Absent,
         };
-        let base_bindings = self.prepare_overlay_base(row.bindings, slot_pos);
+        let base_bindings = self.prepare_overlay_base(row.bindings, slot_pos)?;
         self.work.reserve(items.len());
         for item in items.iter().rev() {
             let rendered = render_collection_item(property, item)?;
             let bindings = match (slot_pos, base_entry) {
                 (BindingSlotPos::At(patch_idx), BoundLookup::Found(entry)) => {
                     let patch = project_item_binding(property, parent_binding, entry, item)?;
-                    overlay_bindings(base_bindings, patch_idx, patch)
+                    policy::overlay_bindings(
+                        &mut self.binding_pool,
+                        base_bindings,
+                        patch_idx,
+                        patch,
+                    )?
                 }
                 _ => base_bindings,
             };
@@ -339,7 +305,7 @@ where
             BindingSlotPos::At(idx) => row.bindings.get_at(&self.binding_pool, idx),
             BindingSlotPos::Absent => BoundLookup::Absent,
         };
-        let base_bindings = self.prepare_overlay_base(row.bindings, slot_pos);
+        let base_bindings = self.prepare_overlay_base(row.bindings, slot_pos)?;
         let facts = self.push_fact(row.facts, slot, property, val)?;
         self.next.reserve(spans.len());
         for &span in spans {
@@ -347,7 +313,12 @@ where
                 (BindingSlotPos::At(patch_idx), BoundLookup::Found(mut patch)) => {
                     patch.start = span.start;
                     patch.end = span.end;
-                    overlay_bindings(base_bindings, patch_idx, patch)
+                    policy::overlay_bindings(
+                        &mut self.binding_pool,
+                        base_bindings,
+                        patch_idx,
+                        patch,
+                    )?
                 }
                 _ => base_bindings,
             };
@@ -746,9 +717,9 @@ where
         if self.bufs.rows.capacity() > ROW_SCRATCH_RETAIN_CAP {
             self.bufs.rows.shrink_to(ROW_SCRATCH_RETAIN_CAP);
         }
-        let seed = self
-            .bufs
-            .push_row_slices(bindings, anc_counts, FactHead(FACT_HEAD_EMPTY_RAW));
+        let seed =
+            self.bufs
+                .push_row_slices(bindings, anc_counts, FactHead(FACT_HEAD_EMPTY_RAW))?;
         self.bufs.rows.push(seed);
         for cond in &clause.conditions {
             if self.bufs.rows.is_empty() {

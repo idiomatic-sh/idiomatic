@@ -3,7 +3,7 @@
 use super::super::interface::EvaluatorServicePort;
 use super::super::schema::{
     BoundLookup, CompiledStreamCond, EvalInt, EvalReject, GroupWinTask, IdxRange, OpEntry,
-    PreorderKey,
+    PoolRange, PoolSlotIdx, PreorderKey,
 };
 use super::super::types::{
     BindingSource, FactRow, GroupWinPlan, GroupWinTaskCollector, RowBindings, WinScalar,
@@ -289,9 +289,9 @@ where
             expr,
             BindingSource::Pooled {
                 bindings,
-                anc_counts: IdxRange {
-                    start: Count(0),
-                    end: Count(0),
+                anc_counts: PoolRange {
+                    start: PoolSlotIdx(0_u32),
+                    end: PoolSlotIdx(0_u32),
                 },
             },
         );

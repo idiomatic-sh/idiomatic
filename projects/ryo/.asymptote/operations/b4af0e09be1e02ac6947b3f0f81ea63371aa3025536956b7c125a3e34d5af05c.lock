@@ -1,0 +1,55 @@
+version = 1
+parents = ["390e755cb85936b180dded259cd6c63b1dd6812971012aeb259e1cf7f812ff31"]
+
+[[perf]]
+reasons = ["0.5.0 pure-SDK Program::query + Stats provenance + Starlark pack cutover (Python -13.6% alloc_bytes/-14.1% allocs, YAML -12.9% alloc_bytes)", "seed initial e2e-bmf-ratchet baseline for ryo 0.5.0"]
+records = [
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/json-vacuum", measure = "alloc_count", best = 435.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/json-vacuum", measure = "allocs_per_kb", best = 22.26643339165209 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/typescript", measure = "alloc_bytes", best = 890224.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/typescript", measure = "alloc_bytes_per_source_byte", best = 60.92834166039285 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/typescript", measure = "alloc_count", best = 430.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/typescript", measure = "allocs_per_kb", best = 30.13619875436315 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/yaml-vacuum", measure = "alloc_count", best = 420.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/yaml-vacuum", measure = "allocs_per_kb", best = 33.417249417249415 },
+]
+
+[[perf]]
+reasons = ["expand e2e-bmf-ratchet from 4 to all 14 languages with deterministic work counters"]
+records = [
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/bash", measure = "alloc_bytes", best = 829471.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/bash", measure = "alloc_bytes_per_source_byte", best = 142.08136348064406 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/bash", measure = "alloc_count", best = 944.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/bash", measure = "allocs_per_kb", best = 165.57999314833847 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/css", measure = "alloc_bytes", best = 1103950.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/css", measure = "alloc_bytes_per_source_byte", best = 100.63354603463992 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/css", measure = "alloc_count", best = 1695.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/css", measure = "allocs_per_kb", best = 158.22060164083865 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/go", measure = "alloc_count", best = 667.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/go", measure = "allocs_per_kb", best = 75.22943055402577 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/haskell", measure = "alloc_count", best = 1979.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/haskell", measure = "allocs_per_kb", best = 337.2996005326232 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/html", measure = "alloc_count", best = 3187.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/html", measure = "allocs_per_kb", best = 315.16059874456784 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/markdown", measure = "alloc_count", best = 3368.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/markdown", measure = "allocs_per_kb", best = 462.9304697986577 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/rust", measure = "alloc_bytes", best = 957547.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/rust", measure = "alloc_bytes_per_source_byte", best = 97.47017508143324 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/rust", measure = "alloc_count", best = 11190.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/rust", measure = "allocs_per_kb", best = 1166.384364820847 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/sql", measure = "alloc_bytes", best = 17666988.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/sql", measure = "alloc_bytes_per_source_byte", best = 1889.51743315508 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/sql", measure = "alloc_count", best = 38161.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/sql", measure = "allocs_per_kb", best = 4179.343743315508 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/toml", measure = "alloc_bytes", best = 575396.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/toml", measure = "alloc_bytes_per_source_byte", best = 155.2187752899919 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/toml", measure = "alloc_count", best = 337.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/toml", measure = "allocs_per_kb", best = 93.0909090909091 },
+]
+
+[[perf]]
+reasons = ["seed initial e2e-bmf-ratchet baseline for ryo 0.5.0"]
+records = [
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/yaml-vacuum", measure = "alloc_bytes", best = 378785.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/yaml-vacuum", measure = "alloc_bytes_per_source_byte", best = 29.431623931623932 },
+]

@@ -2,8 +2,8 @@
 
 use super::super::constants::FACT_HEAD_EMPTY_RAW;
 use super::super::schema::{
-    AttributeDecision, BindingSlotPos, BindingsView, BoundLookup, EvalReject, IdxRange,
-    NearestDirective, PreorderKey, SharedBytes, SpanWidth,
+    AttributeDecision, BindingSlotPos, BindingsView, BoundLookup, EvalReject, NearestDirective,
+    OverlayIdx, PoolRange, PoolSlotCount, PoolSlotIdx, PreorderKey, SharedBytes, SpanWidth,
 };
 use super::super::types::{
     BindingSource, CondEvalScratch, EvalCtx, FactView, RowBindings, WinScalar,
@@ -23,6 +23,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
 use ryo_language::{ByteSpan, Flag, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::PolicyScope;
 use ryo_relations::table::types::Count;
+use std::marker::PhantomData;
 use std::rc::Rc;
 
 impl WinScalar {
@@ -81,10 +82,29 @@ impl<'a> FactView<'a> {
     }
 }
 
-/// Slice a flat pool by `range`, returning an empty slice if out of bounds.
+/// Slice a flat pool by a compact `PoolRange`, returning an empty slice if out of bounds.
 #[inline]
-pub(super) fn pool_slice<T>(pool: &[T], range: IdxRange) -> &[T] {
-    match pool.get(range.start.0..range.end.0) {
+pub(super) fn pool_slice<T>(pool: &[T], range: PoolRange) -> &[T] {
+    let (Ok(start), Ok(end)) = (usize::try_from(range.start.0), usize::try_from(range.end.0))
+    else {
+        return &[];
+    };
+    match pool.get(start..end) {
+        Some(slice) => slice,
+        None => &[],
+    }
+}
+
+/// Slice a flat pool by `(start, len)`, returning an empty slice if out of bounds.
+#[inline]
+fn binding_slice<T>(pool: &[T], start: PoolSlotIdx, len: PoolSlotCount) -> &[T] {
+    let Ok(base) = usize::try_from(start.0) else {
+        return &[];
+    };
+    let Some(end) = base.checked_add(usize::from(len.0)) else {
+        return &[];
+    };
+    match pool.get(base..end) {
         Some(slice) => slice,
         None => &[],
     }
@@ -127,16 +147,26 @@ where
     #[inline]
     pub(super) fn view(self, pool: &[BoundSlot<N>]) -> BindingsView<'_, N> {
         match self {
-            Self::Pool(range) => BindingsView::Slice(pool_slice(pool, range)),
+            Self::Pool { start, len } => BindingsView::Slice(binding_slice(pool, start, len)),
             Self::Overlay {
-                base,
+                base_start,
+                base_len,
                 patch_idx,
-                patch,
-            } => BindingsView::Overlay {
-                base: pool_slice(pool, base),
-                patch_idx,
-                patch,
-            },
+                patch_slot,
+                ..
+            } => {
+                if let Ok(slot_idx) = usize::try_from(patch_slot.0)
+                    && let Some(&patch) = pool.get(slot_idx)
+                {
+                    BindingsView::Overlay {
+                        base: binding_slice(pool, base_start, base_len),
+                        patch_idx: Count(usize::from(patch_idx.0)),
+                        patch,
+                    }
+                } else {
+                    BindingsView::Slice(binding_slice(pool, base_start, base_len))
+                }
+            }
         }
     }
 
@@ -144,16 +174,21 @@ where
     #[inline]
     pub(super) fn slot_pos(self, pool: &[BoundSlot<N>], slot: Count) -> BindingSlotPos {
         let slice = match self {
-            Self::Pool(range) => pool_slice(pool, range),
+            Self::Pool { start, len } => binding_slice(pool, start, len),
             Self::Overlay {
-                base,
+                base_start,
+                base_len,
                 patch_idx,
-                patch,
+                patch_slot,
+                ..
             } => {
-                if patch.slot == slot {
-                    return BindingSlotPos::At(patch_idx);
+                if let Ok(slot_idx) = usize::try_from(patch_slot.0)
+                    && let Some(patch) = pool.get(slot_idx)
+                    && patch.slot == slot
+                {
+                    return BindingSlotPos::At(Count(usize::from(patch_idx.0)));
                 }
-                pool_slice(pool, base)
+                binding_slice(pool, base_start, base_len)
             }
         };
         if let Some(entry) = slice.get(slot.0)
@@ -173,19 +208,27 @@ where
     #[inline]
     pub(super) fn get_at(self, pool: &[BoundSlot<N>], pos: Count) -> BoundLookup<N> {
         match self {
-            Self::Pool(range) => match pool_slice(pool, range).get(pos.0) {
+            Self::Pool { start, len } => match binding_slice(pool, start, len).get(pos.0) {
                 Some(&entry) => BoundLookup::Found(entry),
                 None => BoundLookup::Absent,
             },
             Self::Overlay {
-                base,
+                base_start,
+                base_len,
                 patch_idx,
-                patch,
+                patch_slot,
+                ..
             } => {
-                if pos == patch_idx {
-                    BoundLookup::Found(patch)
+                if usize::from(patch_idx.0) == pos.0 {
+                    match usize::try_from(patch_slot.0) {
+                        Ok(slot_idx) => match pool.get(slot_idx) {
+                            Some(&entry) => BoundLookup::Found(entry),
+                            None => BoundLookup::Absent,
+                        },
+                        Err(_) => BoundLookup::Absent,
+                    }
                 } else {
-                    match pool_slice(pool, base).get(pos.0) {
+                    match binding_slice(pool, base_start, base_len).get(pos.0) {
                         Some(&entry) => BoundLookup::Found(entry),
                         None => BoundLookup::Absent,
                     }
@@ -193,6 +236,94 @@ where
             }
         }
     }
+}
+
+/// Push a single-slot pooled overlay onto `binding_pool` over a prepared `Pool` base.
+#[inline]
+pub(super) fn overlay_bindings<N>(
+    binding_pool: &mut Vec<BoundSlot<N>>,
+    base_bindings: RowBindings<N>,
+    patch_idx: Count,
+    patch: BoundSlot<N>,
+) -> Result<RowBindings<N>, WalkError>
+where
+    N: Copy,
+{
+    let patch_idx_u16 = u16::try_from(patch_idx.0).map_err(|_| WalkError::Library)?;
+    let patch_slot = u32::try_from(binding_pool.len()).map_err(|_| WalkError::Library)?;
+    binding_pool.push(patch);
+    Ok(match base_bindings {
+        RowBindings::Pool { start, len } => RowBindings::Overlay {
+            base_start: start,
+            base_len: len,
+            patch_idx: OverlayIdx(patch_idx_u16),
+            patch_slot: PoolSlotIdx(patch_slot),
+            marker: PhantomData,
+        },
+        RowBindings::Overlay {
+            base_start,
+            base_len,
+            ..
+        } => RowBindings::Overlay {
+            base_start,
+            base_len,
+            patch_idx: OverlayIdx(patch_idx_u16),
+            patch_slot: PoolSlotIdx(patch_slot),
+            marker: PhantomData,
+        },
+    })
+}
+
+/// Materialize an existing overlay into `binding_pool` only if a different slot is about to be overlaid.
+pub(super) fn prepare_overlay_base<N>(
+    binding_pool: &mut Vec<BoundSlot<N>>,
+    bindings: RowBindings<N>,
+    target_pos: BindingSlotPos,
+) -> Result<RowBindings<N>, WalkError>
+where
+    N: Copy,
+{
+    let RowBindings::Overlay {
+        base_start,
+        base_len,
+        patch_idx,
+        patch_slot,
+        ..
+    } = bindings
+    else {
+        return Ok(bindings);
+    };
+    let patch_idx_usize = usize::from(patch_idx.0);
+    if matches!(target_pos, BindingSlotPos::At(pos) if pos.0 == patch_idx_usize) {
+        return Ok(RowBindings::Pool {
+            start: base_start,
+            len: base_len,
+        });
+    }
+    let patch = match usize::try_from(patch_slot.0) {
+        Ok(slot_idx) => binding_pool.get(slot_idx).copied(),
+        Err(_) => None,
+    };
+    let start = binding_pool.len();
+    let base_from = usize::try_from(base_start.0).map_err(|_| WalkError::Library)?;
+    let base_end = base_from
+        .checked_add(usize::from(base_len.0))
+        .ok_or(WalkError::Library)?;
+    if base_end <= binding_pool.len() {
+        binding_pool.extend_from_within(base_from..base_end);
+    }
+    if let Some(patch_entry) = patch
+        && let Some(dst) = binding_pool.get_mut(start + patch_idx_usize)
+    {
+        *dst = patch_entry;
+    }
+    let new_start = u32::try_from(start).map_err(|_| WalkError::Library)?;
+    let new_len =
+        u16::try_from(binding_pool.len().saturating_sub(start)).map_err(|_| WalkError::Library)?;
+    Ok(RowBindings::Pool {
+        start: PoolSlotIdx(new_start),
+        len: PoolSlotCount(new_len),
+    })
 }
 
 /// Test whether `name` matches any target diagnostic name inside `policy`.

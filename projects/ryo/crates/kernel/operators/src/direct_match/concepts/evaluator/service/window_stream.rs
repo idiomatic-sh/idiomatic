@@ -3,7 +3,7 @@
 use super::super::interface::EvaluatorServicePort;
 use super::super::schema::{
     CompiledStreamBranch, CompiledStreamCond, EvalInt, EvalReject, IdxRange, PendingSlotKind,
-    PendingStreamSlot, StreamSlotExpr,
+    PendingStreamSlot, PoolSlotIdx, StreamSlotExpr,
 };
 use super::super::types::{
     BindingSource, CompiledStreamSlots, FactRow, IndexedFactRow, StreamSlotBuilder,
@@ -106,7 +106,7 @@ impl<'a> StreamSlotCompileScratch<'a> {
     }
 }
 
-/// Sort indexed fact rows by preorder key, breaking ties by original arrival index.
+/// Sort indexed fact rows by preorder key, breaking ties by original arrival index and reusing `rows`.
 fn sort_rows_preorder<N>(
     mut rows: Vec<FactRow<N>>,
     binding_pool: &[BoundSlot<N>],
@@ -120,15 +120,19 @@ where
     let mut indexed: Vec<IndexedFactRow<N>> = rows
         .drain(..)
         .enumerate()
-        .map(|(idx, row)| IndexedFactRow {
-            idx: Count(idx),
-            row,
+        .map(|(idx, row)| {
+            let ordinal = match u32::try_from(idx) {
+                Ok(val) => PoolSlotIdx(val),
+                Err(_) => PoolSlotIdx(u32::MAX),
+            };
+            IndexedFactRow { idx: ordinal, row }
         })
         .collect();
     indexed.sort_unstable_by_key(|entry| {
         (window::row_preorder_key(entry.row, binding_pool), entry.idx)
     });
-    indexed.into_iter().map(|entry| entry.row).collect()
+    rows.extend(indexed.into_iter().map(|entry| entry.row));
+    rows
 }
 
 impl<'s, Owner, T, H> EvaluatorStreamService<'s, Owner, T, H>
